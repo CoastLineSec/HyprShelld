@@ -5,11 +5,12 @@
   "type": "module",
   "scripts": {
     "bundle": "mkdir -p build && ags bundle src/main.tsx build/hgs --root . --gtk 4",
-    "check": "npm run syntaxcheck && npm run typecheck && npm test && npm run bundle",
+    "check": "npm run syntaxcheck && npm run typecheck && npm test && npm run verify:systemd",
     "syntaxcheck": "tsc --noEmit --noCheck",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "typecheck": "tsc -p tsconfig.pure.json",
-    "types": "ags types Astal-4.0 -u -d . && ts-for-gir generate Adw-1 --ignoreVersionConflicts --outdir @girs"
+    "types": "node scripts/generate-types.mjs",
+    "verify:systemd": "npm run bundle && node scripts/verify-systemd.mjs"
   },
   "devDependencies": {
     "@ts-for-gir/cli": "4.1.0",

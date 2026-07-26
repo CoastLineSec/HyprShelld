@@ -1,0 +1,19 @@
+DESTDIR ?=
+
+.PHONY: build check install uninstall
+
+build:
+	npm run bundle
+
+check:
+	npm run check
+
+install: build
+	install -Dm755 build/hgs "$(DESTDIR)/usr/bin/hgs"
+	install -Dm644 distro/systemd/hgs.service "$(DESTDIR)/usr/lib/systemd/user/hgs.service"
+	install -Dm644 README.md "$(DESTDIR)/usr/share/doc/hgs/README.md"
+
+uninstall:
+	rm -f "$(DESTDIR)/usr/bin/hgs"
+	rm -f "$(DESTDIR)/usr/lib/systemd/user/hgs.service"
+	rm -f "$(DESTDIR)/usr/share/doc/hgs/README.md"

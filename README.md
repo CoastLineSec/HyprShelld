@@ -43,3 +43,28 @@ The running process accepts a small local lifecycle interface:
 ./build/hgs status
 ./build/hgs quit
 ```
+
+## Session service
+
+The staged installation includes `hgs.service`, a systemd user service tied to
+`graphical-session.target`. It requires a session manager such as UWSM to
+publish the active Wayland environment to the user service manager.
+
+To inspect the installation layout without writing to the host system:
+
+```sh
+make install DESTDIR=/tmp/hgs-stage
+```
+
+Distribution packages can install the same layout with:
+
+```sh
+make install DESTDIR="$pkgdir"
+```
+
+The install target does not enable or start the user service. Once packaged,
+enable it for future graphical sessions:
+
+```sh
+systemctl --user enable hgs.service
+```
