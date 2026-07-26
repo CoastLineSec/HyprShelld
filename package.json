@@ -1,0 +1,25 @@
+{
+  "name": "hyprglassshell",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bundle": "mkdir -p build && ags bundle src/main.tsx build/hgs --root . --gtk 4",
+    "check": "npm run syntaxcheck && npm run typecheck && npm test && npm run bundle",
+    "syntaxcheck": "tsc --noEmit --noCheck",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "typecheck": "tsc -p tsconfig.pure.json",
+    "types": "ags types Astal-4.0 -u -d . && ts-for-gir generate Adw-1 --ignoreVersionConflicts --outdir @girs"
+  },
+  "devDependencies": {
+    "@ts-for-gir/cli": "4.1.0",
+    "typescript": "5.9.3"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "prettier": {
+    "semi": false,
+    "tabWidth": 2
+  }
+}

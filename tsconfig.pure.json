@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "compilerOptions": {
+    "strict": true,
+    "module": "ES2022",
+    "target": "ES2022",
+    "lib": ["ES2023"],
+    "moduleResolution": "Bundler",
+    "noEmit": true
+  },
+  "include": [
+    "src/application/requests.ts",
+    "src/surfaces/outputId.ts"
+  ]
+}
