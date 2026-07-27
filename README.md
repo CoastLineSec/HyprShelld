@@ -3,7 +3,9 @@
 HyprGlassShell is a Hyprland-first desktop shell built with AGS, Astal, Gnim,
 and GTK 4. The current build provides the shell runtime foundation, including
 one output-aware layer surface per detected monitor and a local lifecycle
-command interface.
+command interface. When explicitly enabled, it integrates with a compatible
+HyprFluidGlass v2 plugin and keeps a neutral GTK material unless the compositor
+confirms that the current surface was drawn.
 
 HyprGlassShell is in early development. The foundation surface is not a
 user-configurable bar, and the repository is not ready for normal system

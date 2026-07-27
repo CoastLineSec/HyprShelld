@@ -5,10 +5,22 @@ export interface RequestContext {
   }>
   fluidGlass?: Readonly<{
     configured: boolean
+    transportActive: boolean
+    pluginAvailable: boolean
+    protocolCompatible: boolean
+    rendererReady: boolean
+    eventConnection: string
     phase: string
     desiredTargets: number
+    resolvedTargets: number
     drawnTargets: number
+    neutralTargets: number
+    activeGeneration: number | null
     fallbackRequired: boolean
+    lastSynchronization: string
+    maximumReadinessSequence: number
+    compositorInstance: string | null
+    lastError: Readonly<{ code: string }> | null
   }>
   hyprland?: Readonly<{
     available: boolean
@@ -19,6 +31,10 @@ export interface RequestContext {
     }> | null
   }>
   surfaceCount: number
+  presentation?: Readonly<{
+    glass: number
+    neutral: number
+  }>
 }
 
 export interface RequestResult {
@@ -53,10 +69,25 @@ export function routeRequest(
         },
         fluidGlass: {
           configured: context.fluidGlass?.configured ?? false,
+          transportActive: context.fluidGlass?.transportActive ?? false,
+          pluginAvailable: context.fluidGlass?.pluginAvailable ?? false,
+          protocolCompatible: context.fluidGlass?.protocolCompatible ?? false,
+          rendererReady: context.fluidGlass?.rendererReady ?? false,
+          eventConnection: context.fluidGlass?.eventConnection ?? "stopped",
           phase: context.fluidGlass?.phase ?? "closed",
           desiredTargets: context.fluidGlass?.desiredTargets ?? 0,
+          resolvedTargets: context.fluidGlass?.resolvedTargets ?? 0,
           drawnTargets: context.fluidGlass?.drawnTargets ?? 0,
+          neutralTargets: context.fluidGlass?.neutralTargets ?? 0,
+          activeGeneration: context.fluidGlass?.activeGeneration ?? null,
           fallbackRequired: context.fluidGlass?.fallbackRequired ?? false,
+          lastSynchronization:
+            context.fluidGlass?.lastSynchronization ?? "not-started",
+          maximumReadinessSequence:
+            context.fluidGlass?.maximumReadinessSequence ?? 0,
+          compositorInstance:
+            context.fluidGlass?.compositorInstance ?? null,
+          lastErrorCode: context.fluidGlass?.lastError?.code ?? null,
         },
         hyprland: {
           available: context.hyprland?.available ?? false,
@@ -70,6 +101,10 @@ export function routeRequest(
         },
         running: true,
         surfaces: context.surfaceCount,
+        presentation: {
+          glass: context.presentation?.glass ?? 0,
+          neutral: context.presentation?.neutral ?? context.surfaceCount,
+        },
       })
     case "quit":
       return {

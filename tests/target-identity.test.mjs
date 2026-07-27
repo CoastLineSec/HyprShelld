@@ -13,7 +13,20 @@ test("uses one deterministic namespace source for surface and plugin identity", 
     namespace: "hgs:foundation:DP-1",
     targetId: "foundation-DP-1",
   })
-  assert.equal(foundationGlassTarget(identity).selector.namespace, identity.namespace)
+  const target = foundationGlassTarget(identity, {
+    x: 12,
+    y: 8,
+    width: 1000,
+    height: 44,
+  })
+  assert.equal(target.selector.namespace, identity.namespace)
+  assert.deepEqual(target.geometry, {
+    space: "surface-local",
+    x: 12,
+    y: 8,
+    width: 1000,
+    height: 44,
+  })
 })
 
 test("different allocated surface ids cannot produce duplicate identities", () => {

@@ -1,0 +1,798 @@
+import assert from "node:assert/strict"
+import { spawn, spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
+import {
+  accessSync,
+  chmodSync,
+  closeSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
+import { delimiter, dirname, isAbsolute, join } from "node:path"
+import { tmpdir } from "node:os"
+import { fileURLToPath } from "node:url"
+
+const projectRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
+const pluginRoot =
+  process.env.HGS_HYPRFLUIDGLASS_ROOT ??
+  join(dirname(projectRoot), "HyprFluidGlass")
+const shellExecutable = join(projectRoot, "build", "hgs")
+const REQUIRED_TOOLS = [
+  "Hyprland",
+  "hyprctl",
+  "dbus-run-session",
+  "gdbus",
+  "cmake",
+  "c++",
+  "ctest",
+  "git",
+  "pkg-config",
+]
+const POLL_INTERVAL_MS = 100
+const START_TIMEOUT_MS = 20_000
+const GLASS_TIMEOUT_MS = 30_000
+const COMMAND_TIMEOUT_MS = 5_000
+const PRESERVE_ARTIFACTS = process.env.HGS_PRESERVE_GLASS_ARTIFACTS === "1"
+
+class RuntimeSkip extends Error {}
+
+function toolPath(name) {
+  for (const directory of (process.env.PATH ?? "").split(delimiter)) {
+    if (!directory) continue
+    const candidate = join(directory, name)
+    try {
+      accessSync(candidate, constants.X_OK)
+      return candidate
+    } catch {}
+  }
+  return ""
+}
+
+function run(argv, options = {}) {
+  const result = spawnSync(argv[0], argv.slice(1), {
+    cwd: options.cwd ?? projectRoot,
+    encoding: "utf8",
+    timeout: options.timeoutMs ?? COMMAND_TIMEOUT_MS,
+    env: options.env ?? process.env,
+    maxBuffer: 16 * 1024 * 1024,
+  })
+  return {
+    status: result.status,
+    signal: result.signal,
+    error: result.error,
+    stdout: result.stdout ?? "",
+    stderr: result.stderr ?? "",
+  }
+}
+
+function checked(argv, options = {}) {
+  const result = run(argv, options)
+  if (result.status !== 0) {
+    throw new Error(
+      `${argv[0]} failed with status ${String(result.status)}: ` +
+      `${(result.stderr || result.stdout).slice(0, 4_000)}`,
+    )
+  }
+  return result
+}
+
+function sleep(milliseconds) {
+  return new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds))
+}
+
+async function poll(description, callback, timeoutMs = START_TIMEOUT_MS) {
+  const deadline = Date.now() + timeoutMs
+  let lastError = null
+  while (Date.now() < deadline) {
+    try {
+      const value = await callback()
+      if (value) return value
+    } catch (error) {
+      if (error instanceof RuntimeSkip) throw error
+      lastError = error
+    }
+    await sleep(POLL_INTERVAL_MS)
+  }
+  const suffix = lastError instanceof Error ? `: ${lastError.message}` : ""
+  throw new Error(`Timed out waiting for ${description}${suffix}`)
+}
+
+function discoverInstance(runtimeRoot) {
+  const hyprRoot = join(runtimeRoot, "hypr")
+  if (!existsSync(hyprRoot)) return null
+  for (const entry of readdirSync(hyprRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const instanceRoot = join(hyprRoot, entry.name)
+    if (
+      existsSync(join(instanceRoot, ".socket.sock")) &&
+      existsSync(join(instanceRoot, ".socket2.sock"))
+    ) {
+      return entry.name
+    }
+  }
+  return null
+}
+
+function discoverWaylandDisplay(runtimeRoot) {
+  for (const name of readdirSync(runtimeRoot)) {
+    if (!/^wayland-[0-9]+$/.test(name)) continue
+    const path = join(runtimeRoot, name)
+    try {
+      if (statSync(path).isSocket()) return path
+    } catch {}
+  }
+  return null
+}
+
+function scopedHyprctl(environment, nestedInstance, args, timeoutMs) {
+  const primaryInstance = process.env.HYPRLAND_INSTANCE_SIGNATURE ?? ""
+  assert.ok(nestedInstance, "nested Hyprland instance is empty")
+  assert.notEqual(
+    nestedInstance,
+    primaryInstance,
+    "refusing to mutate the primary Hyprland instance",
+  )
+  return run(
+    ["hyprctl", "--instance", nestedInstance, ...args],
+    { env: environment, timeoutMs },
+  )
+}
+
+function checkedHyprctl(environment, nestedInstance, args, timeoutMs) {
+  const result = scopedHyprctl(
+    environment,
+    nestedInstance,
+    args,
+    timeoutMs,
+  )
+  if (result.status !== 0) {
+    throw new Error(
+      `nested hyprctl ${args[0]} failed: ` +
+      `${(result.stderr || result.stdout).slice(0, 4_000)}`,
+    )
+  }
+  return result
+}
+
+function hfgRequest(environment, nestedInstance, operation) {
+  const result = checkedHyprctl(
+    environment,
+    nestedInstance,
+    ["-j", "hyprfluidglass", JSON.stringify({
+      version: 2,
+      operation,
+      request_id: `nested-${operation}`,
+    })],
+  )
+  const payload = JSON.parse(result.stdout)
+  assert.equal(payload.ok, true, JSON.stringify(payload.error ?? payload))
+  return payload.result
+}
+
+function pluginList(environment, nestedInstance) {
+  const result = checkedHyprctl(
+    environment,
+    nestedInstance,
+    ["-j", "plugin", "list"],
+  )
+  const parsed = JSON.parse(result.stdout)
+  return Array.isArray(parsed) ? parsed : []
+}
+
+function applicationNameOwned(environment) {
+  const result = run(
+    [
+      "gdbus",
+      "call",
+      "--session",
+      "--dest",
+      "org.freedesktop.DBus",
+      "--object-path",
+      "/org/freedesktop/DBus",
+      "--method",
+      "org.freedesktop.DBus.NameHasOwner",
+      "io.github.coastlinesec.hgs",
+    ],
+    { env: environment },
+  )
+  if (result.status !== 0) {
+    throw new Error(result.stderr || result.stdout || "D-Bus ownership query failed")
+  }
+  return result.stdout.includes("true")
+}
+
+function shellStatus(environment) {
+  const result = run([shellExecutable, "status"], { env: environment })
+  if (result.status !== 0) return null
+  const parsed = JSON.parse(result.stdout)
+  return parsed?.ok ? parsed.result : null
+}
+
+function processGroupAlive(processGroupId) {
+  if (!processGroupId) return false
+  try {
+    process.kill(-processGroupId, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function stopProcessGroup(child) {
+  if (!child || !processGroupAlive(child.pid)) return true
+  try {
+    process.kill(-child.pid, "SIGTERM")
+  } catch {}
+  const deadline = Date.now() + 3_000
+  while (processGroupAlive(child.pid) && Date.now() < deadline) {
+    await sleep(50)
+  }
+  if (processGroupAlive(child.pid)) {
+    try {
+      process.kill(-child.pid, "SIGKILL")
+    } catch {}
+    const killDeadline = Date.now() + 1_000
+    while (processGroupAlive(child.pid) && Date.now() < killDeadline) {
+      await sleep(25)
+    }
+  }
+  return !processGroupAlive(child.pid)
+}
+
+function collectStrings(value, output = []) {
+  if (typeof value === "string") {
+    output.push(value)
+  } else if (Array.isArray(value)) {
+    for (const item of value) collectStrings(item, output)
+  } else if (value && typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) {
+      output.push(key)
+      collectStrings(item, output)
+    }
+  }
+  return output
+}
+
+function printLogs(root) {
+  for (const name of [
+    "hyprland.stdout.log",
+    "hyprland.stderr.log",
+    "hgs.stdout.log",
+    "hgs.stderr.log",
+  ]) {
+    const path = join(root, name)
+    if (!existsSync(path)) continue
+    const contents = readFileSync(path, "utf8").trim()
+    if (contents) process.stderr.write(`\n--- ${name} ---\n${contents}\n`)
+  }
+}
+
+function buildPlugin(buildRoot) {
+  if (!existsSync(join(pluginRoot, "CMakeLists.txt"))) {
+    throw new RuntimeSkip(`HyprFluidGlass checkout not found at ${pluginRoot}`)
+  }
+  const pluginCommit = checked(
+    ["git", "rev-parse", "HEAD"],
+    { cwd: pluginRoot },
+  ).stdout.trim()
+  const pluginStatus = checked(
+    ["git", "status", "--short"],
+    { cwd: pluginRoot },
+  ).stdout.trim()
+  assert.equal(pluginStatus, "", "HyprFluidGlass checkout must be clean")
+
+  checked(
+    [
+      "cmake",
+      "-S",
+      pluginRoot,
+      "-B",
+      buildRoot,
+      "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
+      "-DBUILD_TESTING=ON",
+    ],
+    { cwd: pluginRoot, timeoutMs: 180_000 },
+  )
+  checked(
+    ["cmake", "--build", buildRoot, "--parallel", "2"],
+    { cwd: pluginRoot, timeoutMs: 900_000 },
+  )
+  const testResult = checked(
+    ["ctest", "--test-dir", buildRoot, "--output-on-failure"],
+    { cwd: pluginRoot, timeoutMs: 600_000 },
+  )
+  const artifact = join(buildRoot, "hyprfluidglass.so")
+  assert.equal(existsSync(artifact), true, "plugin artifact was not produced")
+  const pluginVersion = readFileSync(join(pluginRoot, "CMakeLists.txt"), "utf8")
+    .match(/project\(hyprfluidglass VERSION ([^ ]+)/)?.[1]
+  const hyprlandVersion = checked(
+    ["pkg-config", "--modversion", "hyprland"],
+    { cwd: pluginRoot },
+  ).stdout.trim()
+  const compiler = checked(
+    ["c++", "--version"],
+    { cwd: pluginRoot },
+  ).stdout.split("\n")[0]
+  const pluginTests = Number(
+    testResult.stdout.match(/out of ([0-9]+)/)?.[1] ?? "0",
+  )
+  assert.ok(pluginTests > 0, "plugin test count was not reported")
+  return {
+    artifact,
+    artifactHash: createHash("sha256")
+      .update(readFileSync(artifact))
+      .digest("hex"),
+    buildType: "RelWithDebInfo",
+    compiler,
+    hyprlandVersion,
+    pluginCommit,
+    pluginTests,
+    pluginVersion,
+  }
+}
+
+async function executeHarness() {
+  for (const tool of REQUIRED_TOOLS) {
+    if (!toolPath(tool)) throw new RuntimeSkip(`${tool} is not available`)
+  }
+  if (!existsSync(shellExecutable)) {
+    throw new Error("build/hgs does not exist; run npm run bundle first")
+  }
+
+  const parentRuntime = process.env.XDG_RUNTIME_DIR
+  const parentDisplay = process.env.WAYLAND_DISPLAY
+  const primaryInstance = process.env.HYPRLAND_INSTANCE_SIGNATURE
+  if (!parentRuntime || !parentDisplay || !primaryInstance) {
+    throw new RuntimeSkip("a primary Hyprland Wayland session is required")
+  }
+  const parentSocket = isAbsolute(parentDisplay)
+    ? parentDisplay
+    : join(parentRuntime, parentDisplay)
+  if (!existsSync(parentSocket)) {
+    throw new RuntimeSkip(`parent Wayland socket does not exist: ${parentSocket}`)
+  }
+  const primaryPluginsBefore = checked(
+    ["hyprctl", "-j", "--instance", primaryInstance, "plugin", "list"],
+  ).stdout
+
+  const root = mkdtempSync(join(tmpdir(), "hgs-glass-"))
+  const runtimeRoot = mkdtempSync(join(parentRuntime, "h-"))
+  const configHome = join(root, "config")
+  const stateHome = join(root, "state")
+  const cacheHome = join(root, "cache")
+  const home = join(root, "home")
+  const buildRoot = join(root, "plugin-build")
+  let build = null
+  let fds = {}
+  const hyprlandConfig = join(root, "hyprland.conf")
+  const logPaths = {
+    hyprlandOut: join(root, "hyprland.stdout.log"),
+    hyprlandErr: join(root, "hyprland.stderr.log"),
+    hgsOut: join(root, "hgs.stdout.log"),
+    hgsErr: join(root, "hgs.stderr.log"),
+  }
+  try {
+    for (const path of [configHome, stateHome, cacheHome, home, buildRoot]) {
+      mkdirSync(path, { recursive: true })
+    }
+    chmodSync(runtimeRoot, 0o700)
+
+    build = buildPlugin(buildRoot)
+    const installedHyprlandVersion = checked(["Hyprland", "--version"]).stdout
+      .match(/Hyprland ([0-9.]+)/)?.[1]
+    assert.ok(
+      installedHyprlandVersion,
+      "installed Hyprland version could not be determined",
+    )
+    assert.equal(
+      build.hyprlandVersion,
+      installedHyprlandVersion,
+      "HyprFluidGlass headers do not match the installed Hyprland version",
+    )
+
+    writeFileSync(
+      hyprlandConfig,
+      [
+        "monitor = ,1280x720@60,auto,1",
+        "general {",
+        "    gaps_in = 0",
+        "    gaps_out = 0",
+        "    border_size = 1",
+        "}",
+        "decoration {",
+        "    rounding = 0",
+        "    blur {",
+        "        enabled = false",
+        "    }",
+        "}",
+        "animations {",
+        "    enabled = false",
+        "}",
+        "misc {",
+        "    disable_hyprland_logo = true",
+        "    disable_splash_rendering = true",
+        "}",
+        "",
+      ].join("\n"),
+      { mode: 0o600 },
+    )
+    const hgsConfigRoot = join(configHome, "hyprglassshell")
+    mkdirSync(hgsConfigRoot, { recursive: true })
+    writeFileSync(
+      join(hgsConfigRoot, "config.json"),
+      JSON.stringify({
+        version: 1,
+        diagnostics: { level: "debug" },
+        fluidGlass: {
+          enabled: true,
+          material: {
+            glassLevel: 0.5,
+            tintEnabled: true,
+            tintColor: "#DCEBFF",
+          },
+        },
+      }),
+      { mode: 0o600 },
+    )
+
+    fds = Object.fromEntries(
+      Object.entries(logPaths).map(([key, path]) => [
+        key,
+        openSync(path, "w", 0o600),
+      ]),
+    )
+  } catch (error) {
+    printLogs(root)
+    for (const fd of Object.values(fds)) closeSync(fd)
+    if (!PRESERVE_ARTIFACTS) {
+      rmSync(root, { recursive: true, force: true })
+      rmSync(runtimeRoot, { recursive: true, force: true })
+    }
+    throw error
+  }
+
+  const environment = {
+    ...process.env,
+    AQ_BACKEND: "wayland",
+    HOME: home,
+    WAYLAND_DISPLAY: parentSocket,
+    XDG_CACHE_HOME: cacheHome,
+    XDG_CONFIG_HOME: configHome,
+    XDG_RUNTIME_DIR: runtimeRoot,
+    XDG_STATE_HOME: stateHome,
+  }
+  delete environment.HYPRLAND_INSTANCE_SIGNATURE
+
+  let compositor = null
+  let shell = null
+  let nestedInstance = null
+  let nestedEnvironment = null
+  let pluginLoaded = false
+  let shellStopped = false
+  let compositorStopped = false
+  let firstOwner = null
+  let secondOwner = null
+  const observed = []
+
+  try {
+    compositor = spawn("Hyprland", ["--config", hyprlandConfig], {
+      cwd: root,
+      detached: true,
+      env: environment,
+      stdio: ["ignore", fds.hyprlandOut, fds.hyprlandErr],
+    })
+    nestedInstance = await poll("nested Hyprland control sockets", () => {
+      if (compositor.exitCode !== null || compositor.signalCode !== null) {
+        throw new RuntimeSkip("nested Hyprland exited before creating control sockets")
+      }
+      return discoverInstance(runtimeRoot)
+    })
+    assert.notEqual(nestedInstance, primaryInstance)
+    const nestedDisplay = await poll("nested Wayland display socket", () =>
+      discoverWaylandDisplay(runtimeRoot),
+    )
+    nestedEnvironment = {
+      ...environment,
+      HYPRLAND_INSTANCE_SIGNATURE: nestedInstance,
+      WAYLAND_DISPLAY: nestedDisplay,
+    }
+
+    assert.equal(pluginList(nestedEnvironment, nestedInstance).length, 0)
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["plugin", "load", build.artifact],
+      10_000,
+    )
+    pluginLoaded = true
+    const plugins = pluginList(nestedEnvironment, nestedInstance)
+    const loaded = plugins.find(({ name }) => name === "hyprfluidglass")
+    assert.ok(loaded, "HyprFluidGlass is absent from the nested plugin list")
+    assert.equal(loaded.version, build.pluginVersion)
+
+    const capabilities = await poll(
+      "HyprFluidGlass renderer readiness",
+      () => {
+        const current = hfgRequest(
+          nestedEnvironment,
+          nestedInstance,
+          "capabilities",
+        )
+        return current.rendering_ready ? current : null
+      },
+    )
+    assert.equal(capabilities.protocol_versions.includes(2), true)
+    assert.equal(capabilities.target_kinds.includes("layer"), true)
+    assert.equal(capabilities.shapes.includes("rounded-rect"), true)
+
+    shell = spawn(shellExecutable, [], {
+      cwd: projectRoot,
+      detached: true,
+      env: nestedEnvironment,
+      stdio: ["ignore", fds.hgsOut, fds.hgsErr],
+    })
+    await poll("the HGS application bus name", () => {
+      if (shell.exitCode !== null || shell.signalCode !== null) {
+        throw new Error("HGS exited before registering its application bus name")
+      }
+      return applicationNameOwned(nestedEnvironment)
+    })
+
+    const final = await poll("one drawn HGS foundation target", () => {
+      const status = shellStatus(nestedEnvironment)
+      if (!status) return null
+      observed.push({
+        desired: status.fluidGlass.desiredTargets,
+        drawn: status.fluidGlass.drawnTargets,
+        glass: status.presentation.glass,
+      })
+      return status.fluidGlass.drawnTargets === 1 &&
+        status.presentation.glass === 1
+        ? status
+        : null
+    }, GLASS_TIMEOUT_MS)
+    assert.equal(final.fluidGlass.configured, true)
+    assert.equal(final.fluidGlass.transportActive, true)
+    assert.equal(final.fluidGlass.pluginAvailable, true)
+    assert.equal(final.fluidGlass.protocolCompatible, true)
+    assert.equal(final.fluidGlass.rendererReady, true)
+    assert.equal(final.fluidGlass.eventConnection, "connected")
+    assert.equal(final.fluidGlass.desiredTargets, 1)
+    assert.equal(final.fluidGlass.resolvedTargets, 1)
+    assert.equal(final.fluidGlass.neutralTargets, 0)
+    assert.equal(final.fluidGlass.fallbackRequired, false)
+    assert.equal(final.fluidGlass.lastSynchronization, "drawn")
+    assert.equal(final.fluidGlass.lastErrorCode, null)
+    assert.equal(final.fluidGlass.compositorInstance, nestedInstance)
+    assert.ok(final.fluidGlass.maximumReadinessSequence >= 4)
+    assert.equal(final.presentation.neutral, 0)
+    assert.equal(
+      observed.some(({ desired, drawn, glass }) =>
+        desired === 1 && drawn === 0 && glass === 0),
+      true,
+      "neutral presentation was not observed before drawn acknowledgement",
+    )
+
+    const layers = checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["-j", "layers"],
+    )
+    assert.equal(
+      collectStrings(JSON.parse(layers.stdout))
+        .includes("hgs:foundation:WAYLAND-1"),
+      true,
+    )
+
+    const firstPluginStatus = hfgRequest(
+      nestedEnvironment,
+      nestedInstance,
+      "status",
+    )
+    assert.equal(firstPluginStatus.totals.sessions, 1)
+    assert.equal(firstPluginStatus.totals.dynamic_targets, 1)
+    assert.equal(firstPluginStatus.readiness.drawn, 1)
+    firstOwner = firstPluginStatus.sessions[0].owner
+
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["hyprfluidglass-material", "off"],
+    )
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["plugin", "unload", build.artifact],
+      10_000,
+    )
+    pluginLoaded = false
+    assert.equal(pluginList(nestedEnvironment, nestedInstance).length, 0)
+
+    const lost = await poll("neutral fallback after nested plugin loss", () => {
+      const status = shellStatus(nestedEnvironment)
+      return status &&
+        status.fluidGlass.drawnTargets === 0 &&
+        status.presentation.glass === 0 &&
+        status.presentation.neutral === 1
+        ? status
+        : null
+    })
+    assert.equal(lost.fluidGlass.fallbackRequired, true)
+    assert.notEqual(lost.fluidGlass.lastErrorCode, null)
+
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["plugin", "load", build.artifact],
+      10_000,
+    )
+    pluginLoaded = true
+    const recovered = await poll("fresh session and redrawn target after reload", () => {
+      const status = shellStatus(nestedEnvironment)
+      if (!status ||
+          status.fluidGlass.drawnTargets !== 1 ||
+          status.presentation.glass !== 1) {
+        return null
+      }
+      const pluginStatus = hfgRequest(
+        nestedEnvironment,
+        nestedInstance,
+        "status",
+      )
+      if (pluginStatus.totals.sessions !== 1 ||
+          pluginStatus.totals.dynamic_targets !== 1 ||
+          pluginStatus.readiness.drawn !== 1) {
+        return null
+      }
+      return { status, pluginStatus }
+    }, GLASS_TIMEOUT_MS)
+    secondOwner = recovered.pluginStatus.sessions[0].owner
+    assert.notEqual(secondOwner, firstOwner)
+    assert.equal(recovered.status.fluidGlass.activeGeneration, 1)
+
+    const quit = run([shellExecutable, "quit"], { env: nestedEnvironment })
+    assert.equal(quit.status, 0, quit.stderr || quit.stdout)
+    await poll(
+      "HGS to release its application bus name",
+      () => !applicationNameOwned(nestedEnvironment),
+    )
+    await poll("the HGS process group to exit", () =>
+      !processGroupAlive(shell.pid),
+    )
+    await poll("the v2 session to close", () => {
+      const status = hfgRequest(nestedEnvironment, nestedInstance, "status")
+      return status.totals.sessions === 0 &&
+        status.totals.dynamic_targets === 0
+        ? status
+        : null
+    })
+    await poll("foundation layer teardown", () => {
+      const result = checkedHyprctl(
+        nestedEnvironment,
+        nestedInstance,
+        ["-j", "layers"],
+      )
+      return !collectStrings(JSON.parse(result.stdout))
+        .some((value) => value.startsWith("hgs:foundation:"))
+    })
+
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["hyprfluidglass-material", "off"],
+    )
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["plugin", "unload", build.artifact],
+      10_000,
+    )
+    pluginLoaded = false
+    assert.equal(pluginList(nestedEnvironment, nestedInstance).length, 0)
+  } catch (error) {
+    printLogs(root)
+    throw error
+  } finally {
+    if (pluginLoaded && nestedEnvironment && nestedInstance && build) {
+      scopedHyprctl(
+        nestedEnvironment,
+        nestedInstance,
+        ["hyprfluidglass-material", "off"],
+      )
+      scopedHyprctl(
+        nestedEnvironment,
+        nestedInstance,
+        ["plugin", "unload", build.artifact],
+        10_000,
+      )
+    }
+    shellStopped = await stopProcessGroup(shell)
+    compositorStopped = await stopProcessGroup(compositor)
+    for (const fd of Object.values(fds)) closeSync(fd)
+    if (!PRESERVE_ARTIFACTS) {
+      rmSync(root, { recursive: true, force: true })
+      rmSync(runtimeRoot, { recursive: true, force: true })
+    }
+  }
+
+  assert.equal(shellStopped, true, "owned HGS process group did not exit")
+  assert.equal(compositorStopped, true, "nested Hyprland process group did not exit")
+  assert.ok(build, "plugin build metadata is unavailable")
+  if (!PRESERVE_ARTIFACTS) {
+    assert.equal(existsSync(root), false, "temporary runtime tree was not removed")
+    assert.equal(
+      existsSync(runtimeRoot),
+      false,
+      "temporary socket tree was not removed",
+    )
+  }
+  const primaryPluginsAfter = checked(
+    ["hyprctl", "-j", "--instance", primaryInstance, "plugin", "list"],
+  ).stdout
+  assert.deepEqual(
+    JSON.parse(primaryPluginsAfter),
+    JSON.parse(primaryPluginsBefore),
+    "primary compositor plugin state changed",
+  )
+
+  process.stdout.write(
+    `PASS: HyprFluidGlass ${build.pluginVersion} ${build.pluginCommit.slice(0, 12)} ` +
+    `drew hgs:foundation:WAYLAND-1, failed neutral, and recovered in nested Hyprland; ` +
+    `Hyprland ${build.hyprlandVersion}; ${build.compiler}; ${build.buildType}; ` +
+    `${build.pluginTests} plugin tests; artifact ${build.artifact}; ` +
+    `SHA256 ${build.artifactHash}\n`,
+  )
+  if (PRESERVE_ARTIFACTS) {
+    process.stdout.write(`PRESERVED: ${root} and ${runtimeRoot}\n`)
+  }
+}
+
+function runInPrivateBus() {
+  if (!toolPath("dbus-run-session")) {
+    process.stdout.write("SKIP: dbus-run-session is not available\n")
+    process.exit(77)
+  }
+  const result = spawnSync(
+    "dbus-run-session",
+    ["--", process.execPath, fileURLToPath(import.meta.url)],
+    {
+      cwd: projectRoot,
+      encoding: "utf8",
+      env: { ...process.env, HGS_NESTED_GLASS_DBUS: "1" },
+      timeout: 1_200_000,
+      maxBuffer: 32 * 1024 * 1024,
+    },
+  )
+  if (result.stdout) process.stdout.write(result.stdout)
+  if (result.stderr) process.stderr.write(result.stderr)
+  if (result.error) {
+    process.stderr.write(`FAIL: ${result.error.message}\n`)
+    process.exit(1)
+  }
+  process.exit(result.status ?? 1)
+}
+
+if (process.env.HGS_NESTED_GLASS_DBUS !== "1") {
+  runInPrivateBus()
+} else {
+  try {
+    await executeHarness()
+  } catch (error) {
+    if (error instanceof RuntimeSkip) {
+      process.stdout.write(`SKIP: ${error.message}\n`)
+      process.exit(77)
+    }
+    process.stderr.write(
+      `FAIL: ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`,
+    )
+    process.exit(1)
+  }
+}

@@ -15,6 +15,10 @@ window.hgs-foundation-window {
     0 8px 28px rgba(0, 0, 0, 0.24);
 }
 
+.hgs-foundation-surface.hgs-foundation-glass {
+  background: transparent;
+}
+
 .hgs-foundation-title {
   font-weight: 700;
 }

@@ -23,8 +23,14 @@ updated.
 `dbus-run-session`, `gdbus`, and a parent Wayland session. Exit status 77 is a
 skip and does not verify runtime behavior.
 
-The harness uses temporary XDG directories and a private D-Bus session. It does
-not load or unload Hyprland plugins.
+The no-plugin harness uses temporary XDG directories and a private D-Bus
+session. It does not load or unload Hyprland plugins.
+
+`npm run verify:runtime:glass` additionally requires the adjacent
+HyprFluidGlass checkout and its CMake build dependencies. It builds a temporary
+artifact and loads it only into the nested compositor. Set
+`HGS_PRESERVE_GLASS_ARTIFACTS=1` when a failed run must retain its temporary
+logs and build files for diagnosis.
 
 ## The wrong `hgs` runs
 
@@ -53,10 +59,22 @@ surface continues to render.
 
 ## Fluid Glass remains neutral
 
-This is expected in the current build. Fluid Glass configuration and protocol
-handling exist, but the application starts them with production protocol
-activation disabled. Foundation surfaces therefore retain the neutral GTK
-material and report no drawn targets.
+Fluid Glass is disabled by default. Confirm that the effective configuration
+sets `fluidGlass.enabled` to `true`, then inspect:
+
+```sh
+./build/hgs status
+```
+
+The surface remains neutral while the plugin is missing, incompatible, not
+renderer-ready, disconnected, opening a session, publishing a target, or
+waiting for current draw confirmation. `fluidGlass.phase`,
+`lastSynchronization`, `lastErrorCode`, and the target counts identify the
+current safe failure state.
+
+If a compatible plugin reloads, HyprGlassShell discards the previous session,
+keeps the surface neutral, opens a fresh session, republishes the target, and
+waits for a new draw confirmation.
 
 ## Collect non-secret runtime state
 
@@ -67,5 +85,5 @@ With the repository build running:
 ```
 
 The JSON response contains the current configuration validity, Hyprland
-availability, Fluid Glass phase, and surface counts without exposing Fluid
-Glass session credentials.
+availability, Fluid Glass compatibility and synchronization state, and
+surface counts without exposing Fluid Glass session credentials.

@@ -38,12 +38,20 @@ Returns exit status 0 and JSON containing:
 - whether Hyprland state is available
 - active workspace ID, name, and monitor when available
 - whether Fluid Glass is configured
-- Fluid Glass phase and desired/drawn target counts
+- whether Fluid Glass transport, plugin compatibility, and renderer readiness
+  are active
+- event connection and synchronization state
+- Fluid Glass phase, generation, and desired/resolved/drawn/neutral target
+  counts
 - whether any desired surface still requires its neutral fallback
+- the last safe Fluid Glass error code, when present
+- the selected compositor-instance identity
 - current foundation-surface count
+- current glass and neutral presentation counts
 - running state
 
-The response does not expose Fluid Glass session credentials.
+The response does not expose Fluid Glass session credentials or private
+protocol responses.
 
 ## `quit`
 

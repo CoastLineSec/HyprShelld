@@ -21,6 +21,12 @@ export function createFoundationTargetIdentity(
 
 export function foundationGlassTarget(
   identity: FoundationTargetIdentity,
+  geometry: Readonly<{
+    x: number
+    y: number
+    width: number
+    height: number
+  }>,
 ): FluidGlassLayerTarget {
   return Object.freeze({
     id: identity.targetId,
@@ -28,5 +34,9 @@ export function foundationGlassTarget(
     selector: Object.freeze({ namespace: identity.namespace }),
     material: Object.freeze({ source: "session", name: "foundation" }),
     shape: Object.freeze({ kind: "rounded-rect", radius: 18 }),
+    geometry: Object.freeze({
+      space: "surface-local",
+      ...geometry,
+    }),
   })
 }

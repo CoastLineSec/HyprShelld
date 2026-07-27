@@ -133,8 +133,15 @@ class FakeClient {
       owner: `client:hyprglassshell:${session.sessionId}`,
       generation: session.generation,
       targetId,
+      namespace: targetId.replace("foundation-", "hgs:foundation:"),
       state: "accepted",
-      presentationStates: ["attached"],
+      presentations: [{
+        output: "DP-1",
+        outputGeneration: 1,
+        stage: "post-layer",
+        state: "attached",
+        sequence: 1,
+      }],
     })
   }
 
@@ -157,6 +164,35 @@ class FakeClient {
   }
 }
 
+class FakeEventMonitor {
+  constructor() {
+    this.listener = null
+    this.connectionState = "stopped"
+  }
+
+  subscribe(listener) {
+    this.listener = listener
+    listener({ kind: "connection", state: this.connectionState })
+    return () => {
+      if (this.listener === listener) this.listener = null
+    }
+  }
+
+  start() {
+    this.connectionState = "connected"
+    this.listener?.({ kind: "connection", state: "connected" })
+  }
+
+  stop() {
+    this.connectionState = "stopped"
+    this.listener?.({ kind: "connection", state: "stopped" })
+  }
+
+  emit(event) {
+    this.listener?.(event)
+  }
+}
+
 function target(id = "foundation-DP-1", namespace = "hgs:foundation:DP-1") {
   return {
     id,
@@ -164,42 +200,67 @@ function target(id = "foundation-DP-1", namespace = "hgs:foundation:DP-1") {
     selector: { namespace },
     material: { source: "session", name: "foundation" },
     shape: { kind: "rounded-rect", radius: 18 },
+    geometry: {
+      space: "surface-local",
+      x: 12,
+      y: 8,
+      width: 1256,
+      height: 44,
+    },
   }
+}
+
+function inspection({
+  owner = "client:hyprglassshell:session-1",
+  generation = 2,
+  targetId = "foundation-DP-1",
+  namespace = "hgs:foundation:DP-1",
+  state = "accepted",
+  presentationStates = ["attached"],
+} = {}) {
+  return ok({
+    owner,
+    generation,
+    targetId,
+    namespace,
+    state,
+    presentations: presentationStates.map((presentationState, index) => ({
+      output: "DP-1",
+      outputGeneration: 1,
+      stage: "post-layer",
+      state: presentationState,
+      sequence: index + 1,
+    })),
+  })
 }
 
 function harness() {
   const clock = { value: 0, nowMs() { return this.value } }
   const scheduler = new ManualScheduler(clock)
   const client = new FakeClient()
+  const events = new FakeEventMonitor()
   const records = []
   const service = new FluidGlassService(
     client,
     new DiagnosticService("debug", (record) => records.push(record)),
     scheduler,
     clock,
+    events,
     { maximumAttempts: 3, baseDelayMs: 100 },
   )
   const options = {
     enabled: true,
-    activateProtocol: true,
     material: { glassLevel: 0.5, tintEnabled: true, tintColor: "#DCEBFF" },
+    compositorInstance: "nested-instance",
+    eventSocketPath: "/tmp/nested/.socket2.sock",
   }
-  return { clock, scheduler, client, records, service, options }
+  return { clock, scheduler, client, events, records, service, options }
 }
 
 test("disabled configuration never contacts the plugin", async () => {
   const { service, client, options } = harness()
   await service.start({ ...options, enabled: false })
   assert.equal(service.status.phase, "disabled")
-  assert.equal(client.calls.length, 0)
-})
-
-test("application integration can remain intentionally inert", async () => {
-  const { service, client, options } = harness()
-  await service.start({ ...options, activateProtocol: false })
-  await service.setDesiredTargets([target()])
-  assert.equal(service.status.phase, "renderer-not-ready")
-  assert.equal(service.status.fallbackRequired, true)
   assert.equal(client.calls.length, 0)
 })
 
@@ -216,6 +277,34 @@ test("rejects unsupported capabilities without opening a session", async () => {
   assert.equal(service.status.phase, "plugin-incompatible")
   assert.equal(client.calls.some(({ operation }) => operation === "session.open"), false)
 })
+
+for (const [name, change] of [
+  ["a required operation", {
+    operations: REQUIRED_OPERATIONS.filter(
+      (operation) => operation !== "target.inspect",
+    ),
+  }],
+  ["layer targets", { targetKinds: ["window", "region"] }],
+  ["rounded rectangles", { shapes: ["ring", "compound"] }],
+]) {
+  test(`rejects capabilities missing ${name}`, async () => {
+    const { service, client, options } = harness()
+    client.capabilityResult = ok({
+      protocolVersions: [2],
+      renderingReady: true,
+      targetKinds: ["window", "layer", "region"],
+      shapes: ["rounded-rect", "ring", "compound"],
+      operations: REQUIRED_OPERATIONS,
+      ...change,
+    })
+    await service.start(options)
+    assert.equal(service.status.phase, "plugin-incompatible")
+    assert.equal(
+      client.calls.some(({ operation }) => operation === "session.open"),
+      false,
+    )
+  })
+}
 
 test("renderer readiness is separate from plugin compatibility", async () => {
   const { service, client, scheduler, options } = harness()
@@ -270,37 +359,96 @@ test("attached targets remain on fallback until positively drawn", async () => {
 test("a current inspect acknowledgement authorizes only its target", async () => {
   const { service, client, options } = harness()
   await service.start(options)
-  client.inspectResults.push(ok({
-    owner: "client:hyprglassshell:session-1",
-    generation: 2,
-    targetId: "foundation-DP-1",
-    state: "accepted",
-    presentationStates: ["drawn"],
-  }))
+  client.inspectResults.push(inspection({ presentationStates: ["drawn"] }))
   await service.setDesiredTargets([target()])
   assert.equal(service.status.phase, "target-drawn")
   assert.equal(service.isTargetDrawn("foundation-DP-1"), true)
   assert.equal(service.status.fallbackRequired, false)
 })
 
-test("stale readiness events cannot authorize a newer generation", async () => {
-  const { service, options } = harness()
+test("event notifications never authorize glass without reinspection", async () => {
+  const { service, client, events, options } = harness()
   await service.start(options)
   await service.setDesiredTargets([target()])
-  service.observeReadiness({
-    owner: "client:hyprglassshell:session-1",
-    generation: 1,
-    targetId: "foundation-DP-1",
-    state: "drawn",
+  events.emit({
+    kind: "fluid-glass",
+    source: "hyprfluidglass",
+    signal: "readiness",
   })
+  await new Promise((resolve) => setImmediate(resolve))
   assert.equal(service.status.drawnTargets, 0)
-  service.observeReadiness({
-    owner: "client:hyprglassshell:session-1",
-    generation: 2,
-    targetId: "foundation-DP-1",
-    state: "drawn",
+  client.inspectResults.push(inspection({ presentationStates: ["drawn"] }))
+  events.emit({
+    kind: "fluid-glass",
+    source: "hyprfluidglass",
+    signal: "readiness",
   })
+  await new Promise((resolve) => setImmediate(resolve))
   assert.equal(service.status.drawnTargets, 1)
+})
+
+for (const [name, change] of [
+  ["wrong owner", { owner: "client:someone-else:session-1" }],
+  ["stale generation", { generation: 1 }],
+  ["wrong target", { targetId: "foundation-HDMI-A-1" }],
+  ["wrong namespace", { namespace: "hgs:foundation:stale" }],
+]) {
+  test(`draw acknowledgement with ${name} remains neutral`, async () => {
+    const { service, client, options } = harness()
+    await service.start(options)
+    client.inspectResults.push(inspection({
+      ...change,
+      state: "drawn",
+      presentationStates: ["drawn"],
+    }))
+    await service.setDesiredTargets([target()])
+    assert.equal(service.status.drawnTargets, 0)
+    assert.equal(service.status.fallbackRequired, true)
+  })
+}
+
+test("event disconnect revokes glass until authoritative reinspection", async () => {
+  const { service, client, events, options } = harness()
+  await service.start(options)
+  client.inspectResults.push(inspection({
+    state: "drawn",
+    presentationStates: ["drawn"],
+  }))
+  await service.setDesiredTargets([target()])
+  assert.equal(service.status.drawnTargets, 1)
+  events.emit({ kind: "connection", state: "disconnected" })
+  assert.equal(service.status.drawnTargets, 0)
+  assert.equal(service.status.phase, "degraded")
+  client.inspectResults.push(inspection({
+    state: "drawn",
+    presentationStates: ["drawn"],
+  }))
+  events.emit({ kind: "connection", state: "connected" })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(service.status.drawnTargets, 1)
+  assert.equal(service.status.phase, "target-drawn")
+  assert.equal(service.status.lastError, null)
+})
+
+test("per-target inspection keeps non-drawn monitors neutral", async () => {
+  const { service, client, options } = harness()
+  await service.start(options)
+  client.inspectResults.push(
+    inspection({ state: "drawn", presentationStates: ["drawn"] }),
+    inspection({
+      targetId: "foundation-HDMI-A-1",
+      namespace: "hgs:foundation:HDMI-A-1",
+      presentationStates: ["capture-ready"],
+    }),
+  )
+  await service.setDesiredTargets([
+    target(),
+    target("foundation-HDMI-A-1", "hgs:foundation:HDMI-A-1"),
+  ])
+  assert.equal(service.isTargetDrawn("foundation-DP-1"), true)
+  assert.equal(service.isTargetDrawn("foundation-HDMI-A-1"), false)
+  assert.equal(service.status.drawnTargets, 1)
+  assert.equal(service.status.neutralTargets, 1)
 })
 
 test("rapid desired-state changes coalesce behind an in-flight generation", async () => {
@@ -362,10 +510,7 @@ test("heartbeat response for another session is rejected", async () => {
 test("heartbeat failure immediately revokes drawn readiness and reconnects", async () => {
   const { service, client, scheduler, options } = harness()
   await service.start(options)
-  client.inspectResults.push(ok({
-    owner: "client:hyprglassshell:session-1",
-    generation: 2,
-    targetId: "foundation-DP-1",
+  client.inspectResults.push(inspection({
     state: "drawn",
     presentationStates: ["drawn"],
   }))
@@ -420,6 +565,29 @@ test("plugin reload creates a fresh session and republishes desired state", asyn
   )
 })
 
+test("plugin reload during inspection ignores the stale result", async () => {
+  const { service, client, scheduler, options } = harness()
+  await service.start(options)
+  const staleInspection = deferred()
+  client.inspectResults.push(staleInspection.promise)
+  const publishing = service.setDesiredTargets([target()])
+  await Promise.resolve()
+
+  service.notifyPluginReload()
+  await scheduler.runNext()
+  assert.equal(service.status.activeGeneration, 0)
+
+  staleInspection.resolve(inspection({
+    state: "drawn",
+    presentationStates: ["drawn"],
+  }))
+  await publishing
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(service.status.activeGeneration, 1)
+  assert.equal(service.status.drawnTargets, 0)
+  assert.equal(service.status.phase, "awaiting-draw-acknowledgement")
+})
+
 test("bounded retries end in plugin-unavailable", async () => {
   const { service, client, scheduler, options } = harness()
   client.capabilityResult = failed("transport-failed", "missing")
@@ -432,41 +600,47 @@ test("bounded retries end in plugin-unavailable", async () => {
   assert.equal(service.status.phase, "plugin-unavailable")
 })
 
-test("current non-drawn readiness immediately restores fallback", async () => {
-  const { service, client, options } = harness()
+test("current non-drawn inspection immediately restores fallback", async () => {
+  const { service, client, events, options } = harness()
   await service.start(options)
-  client.inspectResults.push(ok({
-    owner: "client:hyprglassshell:session-1",
-    generation: 2,
-    targetId: "foundation-DP-1",
+  client.inspectResults.push(inspection({
     state: "drawn",
     presentationStates: ["drawn"],
   }))
   await service.setDesiredTargets([target()])
   assert.equal(service.status.fallbackRequired, false)
-  service.observeReadiness({
-    owner: "client:hyprglassshell:session-1",
-    generation: 2,
-    targetId: "foundation-DP-1",
+  client.inspectResults.push(inspection({
     state: "detached",
-    presentation: {
-      output: "DP-1",
-      outputGeneration: 1,
-      stage: "post-layer",
-    },
+    presentationStates: ["detached"],
+  }))
+  events.emit({
+    kind: "fluid-glass",
+    source: "hgsglass",
+    signal: "readiness",
   })
+  await new Promise((resolve) => setImmediate(resolve))
   assert.equal(service.status.drawnTargets, 0)
   assert.equal(service.status.fallbackRequired, true)
   assert.equal(service.status.phase, "awaiting-draw-acknowledgement")
 })
 
+test("terminal target state reports a safe error and stops polling", async () => {
+  const { service, client, options } = harness()
+  await service.start(options)
+  client.inspectResults.push(inspection({
+    state: "shader-failed",
+    presentationStates: ["shader-failed"],
+  }))
+  await service.setDesiredTargets([target()])
+  assert.equal(service.status.drawnTargets, 0)
+  assert.equal(service.status.lastSynchronization, "terminal-target-failure")
+  assert.equal(service.status.lastError.code, "terminal-target-failure")
+})
+
 test("unresolved targets remain in the resolution phase", async () => {
   const { service, client, options } = harness()
   await service.start(options)
-  client.inspectResults.push(ok({
-    owner: "client:hyprglassshell:session-1",
-    generation: 2,
-    targetId: "foundation-DP-1",
+  client.inspectResults.push(inspection({
     state: "unresolved",
     presentationStates: [],
   }))
@@ -509,10 +683,7 @@ test("unchanged targets do not publish another generation", async () => {
 test("removing and recreating the same target revokes stale draw readiness", async () => {
   const { service, client, options } = harness()
   await service.start(options)
-  client.inspectResults.push(ok({
-    owner: "client:hyprglassshell:session-1",
-    generation: 2,
-    targetId: "foundation-DP-1",
+  client.inspectResults.push(inspection({
     state: "drawn",
     presentationStates: ["drawn"],
   }))
@@ -576,6 +747,23 @@ test("shutdown during session open prevents stale completion", async () => {
   await Promise.all([starting, stopping])
   assert.equal(service.status.phase, "closed")
   assert.equal(service.status.activeGeneration, null)
+})
+
+test("shutdown during inspection prevents stale draw authorization", async () => {
+  const { service, client, options } = harness()
+  await service.start(options)
+  const inspecting = deferred()
+  client.inspectResults.push(inspecting.promise)
+  const publishing = service.setDesiredTargets([target()])
+  await Promise.resolve()
+  await service.stop()
+  inspecting.resolve(inspection({
+    state: "drawn",
+    presentationStates: ["drawn"],
+  }))
+  await publishing
+  assert.equal(service.status.phase, "closed")
+  assert.equal(service.status.drawnTargets, 0)
 })
 
 test("ownership tokens never enter diagnostic records", async () => {

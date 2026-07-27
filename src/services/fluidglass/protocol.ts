@@ -239,24 +239,48 @@ export function parseInspection(payload: string): FluidGlassResult<FluidGlassRea
     !finiteInteger(value.generation) ||
     !isObject(value.target) ||
     typeof value.target.id !== "string" ||
+    !isObject(value.target.selector) ||
+    typeof value.target.selector.namespace !== "string" ||
     typeof value.state !== "string" ||
     !Array.isArray(value.presentations)
   ) {
     return protocolError("invalid-response", "HyprFluidGlass target inspection has an unexpected shape")
   }
-  const presentationStates: string[] = []
+  const presentations: Array<Readonly<{
+    output: string
+    outputGeneration: number
+    stage: string
+    state: string
+    sequence: number
+  }>> = []
   for (const presentation of value.presentations) {
-    if (!isObject(presentation) || typeof presentation.state !== "string") {
+    if (
+      !isObject(presentation) ||
+      typeof presentation.output !== "string" ||
+      presentation.output.length === 0 ||
+      !finiteInteger(presentation.output_generation) ||
+      typeof presentation.stage !== "string" ||
+      presentation.stage.length === 0 ||
+      typeof presentation.state !== "string" ||
+      !finiteInteger(presentation.sequence)
+    ) {
       return protocolError("invalid-response", "HyprFluidGlass presentation readiness is invalid")
     }
-    presentationStates.push(presentation.state)
+    presentations.push(Object.freeze({
+      output: presentation.output,
+      outputGeneration: presentation.output_generation,
+      stage: presentation.stage,
+      state: presentation.state,
+      sequence: presentation.sequence,
+    }))
   }
   return { ok: true, value: Object.freeze({
     owner: value.owner,
     generation: value.generation,
     targetId: value.target.id,
+    namespace: value.target.selector.namespace,
     state: value.state,
-    presentationStates: Object.freeze(presentationStates),
+    presentations: Object.freeze(presentations),
   }) }
 }
 

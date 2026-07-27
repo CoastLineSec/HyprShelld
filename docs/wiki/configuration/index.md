@@ -34,7 +34,7 @@ defaults:
 | --- | --- | --- | --- |
 | `version` | Integer `1` | Required | Selects the configuration schema. |
 | `diagnostics.level` | `debug`, `info`, `warning`, or `error` | `info` | Sets the minimum diagnostic level after configuration loads. |
-| `fluidGlass.enabled` | Boolean | `false` | Records whether Fluid Glass is configured. Production rendering activation remains disabled. |
+| `fluidGlass.enabled` | Boolean | `false` | Enables the HyprFluidGlass v2 session and target lifecycle. The neutral material remains active unless current drawing is confirmed. |
 | `fluidGlass.material.glassLevel` | Finite number from `0` through `1` | `0.5` | Supplies the configured Fluid Glass material level. |
 | `fluidGlass.material.tintEnabled` | Boolean | `true` | Supplies the configured tint state. |
 | `fluidGlass.material.tintColor` | Six-digit hexadecimal color | `#DCEBFF` | Supplies the configured tint color. Accepted lowercase digits are normalized to uppercase in memory. |
@@ -53,6 +53,10 @@ defaults:
 
 Configuration loading is read-only. It does not create, rewrite, migrate, or
 back up `config.json`.
+
+Enabling Fluid Glass requires a compatible, renderer-ready HyprFluidGlass
+plugin in the same Hyprland instance. Missing or incompatible plugin support
+does not prevent the shell from running; foundation surfaces remain neutral.
 
 Use the local status command to see the selected path and current validity:
 

@@ -128,17 +128,33 @@ test("parses session, replacement, heartbeat, inspection, and close results", ()
       success({
         owner: "client:hyprglassshell:session",
         generation: 1,
-        target: { id: "foundation-DP-1" },
+        target: {
+          id: "foundation-DP-1",
+          selector: { namespace: "hgs:foundation:DP-1" },
+        },
         state: "accepted",
-        presentations: [{ state: "drawn", output: "DP-1" }],
+        presentations: [{
+          state: "drawn",
+          output: "DP-1",
+          output_generation: 7,
+          stage: "post-layer",
+          sequence: 5,
+        }],
       }),
     ).value,
     {
       owner: "client:hyprglassshell:session",
       generation: 1,
       targetId: "foundation-DP-1",
+      namespace: "hgs:foundation:DP-1",
       state: "accepted",
-      presentationStates: ["drawn"],
+      presentations: [{
+        output: "DP-1",
+        outputGeneration: 7,
+        stage: "post-layer",
+        state: "drawn",
+        sequence: 5,
+      }],
     },
   )
   assert.deepEqual(parseClose(success({ closed: true })).value, { closed: true })
@@ -229,14 +245,22 @@ test("uses only the v2 hyprctl command and one JSON argument", async () => {
       }
     },
   }
-  const client = new FluidGlassClient(new HyprctlFluidGlassTransport(runner, 900))
+  const client = new FluidGlassClient(
+    new HyprctlFluidGlassTransport(runner, "nested-signature", 900),
+  )
   const result = await client.capabilities()
   assert.equal(result.ok, true)
   const call = runner.calls[0]
-  assert.deepEqual(call.argv.slice(0, 3), ["hyprctl", "-j", "hyprfluidglass"])
-  assert.equal(call.argv.length, 4)
+  assert.deepEqual(call.argv.slice(0, 5), [
+    "hyprctl",
+    "--instance",
+    "nested-signature",
+    "-j",
+    "hyprfluidglass",
+  ])
+  assert.equal(call.argv.length, 6)
   assert.equal(call.options.timeoutMs, 900)
-  const request = JSON.parse(call.argv[3])
+  const request = JSON.parse(call.argv[5])
   assert.equal(request.version, 2)
   assert.equal(request.operation, "capabilities")
   assert.match(request.request_id, /^hgs-/)
@@ -299,7 +323,7 @@ test("turns transport timeouts into typed protocol failure", async () => {
     },
   }
   const result = await new FluidGlassClient(
-    new HyprctlFluidGlassTransport(runner),
+    new HyprctlFluidGlassTransport(runner, "nested-signature"),
   ).capabilities()
   assert.equal(result.ok, false)
   assert.equal(result.error.code, "transport-timeout")

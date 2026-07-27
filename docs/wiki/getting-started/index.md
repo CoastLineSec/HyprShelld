@@ -55,6 +55,18 @@ It launches the repository build in a temporary nested Hyprland session. Exit
 status 77 means the required nested environment was unavailable; it is a skip,
 not a pass.
 
+The Fluid Glass runtime check is also separate:
+
+```sh
+npm run verify:runtime:glass
+```
+
+It builds and tests the current HyprFluidGlass checkout in a temporary
+directory, then loads that artifact only into a disposable nested Hyprland
+instance. The check verifies drawing, fallback after plugin loss, recovery
+after reload, and cleanup. It does not install the plugin or alter the primary
+Hyprland instance.
+
 ## Launch and stop the development build
 
 From an active Hyprland session:

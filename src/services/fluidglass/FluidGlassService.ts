@@ -1,13 +1,16 @@
 import type { FluidGlassMaterialConfig } from "../../config/types.ts"
 import type { DiagnosticService } from "../../diagnostics/DiagnosticService.ts"
 import { CancellationController } from "../process/CommandRunner.ts"
+import type {
+  HyprlandEventMonitor,
+  HyprlandEventMonitorListener,
+} from "../hyprland/HyprlandEventMonitor.ts"
 import type { FluidGlassClock, FluidGlassScheduler, ScheduledTask } from "./scheduler.ts"
 import type {
   FluidGlassLayerTarget,
   FluidGlassMaterial,
   FluidGlassPhase,
   FluidGlassProtocolClient,
-  FluidGlassReadinessEvent,
   FluidGlassSession,
   FluidGlassStatus,
 } from "./types.ts"
@@ -24,8 +27,9 @@ const REQUIRED_OPERATIONS = [
 
 export interface FluidGlassStartOptions {
   readonly enabled: boolean
-  readonly activateProtocol: boolean
   readonly material: FluidGlassMaterialConfig
+  readonly compositorInstance: string
+  readonly eventSocketPath: string
 }
 
 export interface FluidGlassRetryPolicy {
@@ -44,8 +48,12 @@ export class FluidGlassService {
   private readonly scheduler: FluidGlassScheduler
   private readonly clock: FluidGlassClock
   private readonly retryPolicy: FluidGlassRetryPolicy
+  private readonly eventMonitor: HyprlandEventMonitor
   private configured = false
-  private activateProtocol = false
+  private transportActive = false
+  private pluginAvailable = false
+  private protocolCompatible = false
+  private rendererReady = false
   private running = false
   private phase: FluidGlassPhase = "closed"
   private material: FluidGlassMaterial = {
@@ -56,6 +64,7 @@ export class FluidGlassService {
   private desired = new Map<string, FluidGlassLayerTarget>()
   private desiredRevision = 0
   private publishedRevision = -1
+  private resolved = new Set<string>()
   private drawn = new Set<string>()
   private session: FluidGlassSession | null = null
   private owner: string | null = null
@@ -65,7 +74,17 @@ export class FluidGlassService {
   private heartbeatTask: ScheduledTask | null = null
   private leaseTask: ScheduledTask | null = null
   private retryTask: ScheduledTask | null = null
+  private inspectionTask: ScheduledTask | null = null
+  private inspectionPromise: Promise<void> | null = null
+  private inspectionRequested = false
+  private inspectionAttempts = 0
   private retryAttempts = 0
+  private eventConnection: FluidGlassStatus["eventConnection"] = "stopped"
+  private compositorInstance: string | null = null
+  private lastSynchronization = "not-started"
+  private maximumReadinessSequence = 0
+  private stopEventSubscription: (() => void) | null = null
+  private readonly statusListeners = new Set<(status: FluidGlassStatus) => void>()
   private lastError: { code: string; message: string } | null = null
 
   constructor(
@@ -73,26 +92,44 @@ export class FluidGlassService {
     diagnostics: DiagnosticService,
     scheduler: FluidGlassScheduler,
     clock: FluidGlassClock,
+    eventMonitor: HyprlandEventMonitor,
     retryPolicy: FluidGlassRetryPolicy = DEFAULT_RETRY,
   ) {
     this.client = client
     this.diagnostics = diagnostics
     this.scheduler = scheduler
     this.clock = clock
+    this.eventMonitor = eventMonitor
     this.retryPolicy = retryPolicy
   }
 
   get status(): FluidGlassStatus {
     return Object.freeze({
       configured: this.configured,
+      transportActive: this.transportActive,
+      pluginAvailable: this.pluginAvailable,
+      protocolCompatible: this.protocolCompatible,
+      rendererReady: this.rendererReady,
+      eventConnection: this.eventConnection,
       phase: this.phase,
       desiredTargets: this.desired.size,
+      resolvedTargets: this.resolved.size,
       drawnTargets: this.drawn.size,
+      neutralTargets: Math.max(0, this.desired.size - this.drawn.size),
       activeGeneration: this.session?.generation ?? null,
       fallbackRequired:
         this.desired.size > 0 && this.drawn.size !== this.desired.size,
+      lastSynchronization: this.lastSynchronization,
+      maximumReadinessSequence: this.maximumReadinessSequence,
+      compositorInstance: this.compositorInstance,
       lastError: this.lastError ? Object.freeze({ ...this.lastError }) : null,
     })
+  }
+
+  subscribeStatus(listener: (status: FluidGlassStatus) => void): () => void {
+    this.statusListeners.add(listener)
+    listener(this.status)
+    return () => this.statusListeners.delete(listener)
   }
 
   isTargetDrawn(targetId: string): boolean {
@@ -103,13 +140,20 @@ export class FluidGlassService {
     this.cancelAll()
     this.running = true
     this.configured = options.enabled
-    this.activateProtocol = options.activateProtocol
+    this.transportActive = options.enabled
+    this.compositorInstance = options.compositorInstance
     this.material = {
       glass_level: options.material.glassLevel,
       tint_enabled: options.material.tintEnabled,
       tint_color: options.material.tintColor,
     }
     this.lastError = null
+    this.pluginAvailable = false
+    this.protocolCompatible = false
+    this.rendererReady = false
+    this.eventConnection = "stopped"
+    this.lastSynchronization = options.enabled ? "starting" : "disabled"
+    this.maximumReadinessSequence = 0
     this.retryAttempts = 0
     this.invalidateSession()
 
@@ -117,14 +161,10 @@ export class FluidGlassService {
       this.setPhase("disabled")
       return
     }
-    if (!options.activateProtocol) {
-      this.fail(
-        "renderer-not-ready",
-        "activation-deferred",
-        "Fluid Glass protocol activation is intentionally deferred",
-      )
-      return
-    }
+    this.stopEventSubscription = this.eventMonitor.subscribe((event) =>
+      this.onEventNotification(event),
+    )
+    this.eventMonitor.start(options.eventSocketPath)
     await this.connectNow()
   }
 
@@ -154,22 +194,29 @@ export class FluidGlassService {
           selector: Object.freeze({ ...target.selector }),
           material: Object.freeze({ ...target.material }),
           shape: Object.freeze({ ...target.shape }),
+          geometry: Object.freeze({ ...target.geometry }),
         }),
       )
     }
     if (this.targetsEqual(next)) {
+      if (this.publishPromise) {
+        await this.publishPromise
+      }
       return
     }
     this.desired = next
     this.desiredRevision += 1
+    this.maximumReadinessSequence = 0
+    this.resolved.clear()
     this.drawn.clear()
-    if (this.session && this.activateProtocol) {
+    this.emitStatus()
+    if (this.session && this.transportActive) {
       await this.reconcile()
     }
   }
 
   async connectNow(): Promise<void> {
-    if (!this.running || !this.configured || !this.activateProtocol) {
+    if (!this.running || !this.configured || !this.transportActive) {
       return
     }
     this.cancelSessionTimers()
@@ -183,6 +230,7 @@ export class FluidGlassService {
       this.connectionFailed(capabilities.error.code, capabilities.error.message)
       return
     }
+    this.pluginAvailable = true
     const compatible =
       capabilities.value.protocolVersions.includes(2) &&
       capabilities.value.targetKinds.includes("layer") &&
@@ -191,6 +239,7 @@ export class FluidGlassService {
         capabilities.value.operations.includes(operation),
       )
     if (!compatible) {
+      this.protocolCompatible = false
       this.fail(
         "plugin-incompatible",
         "unsupported-capabilities",
@@ -198,7 +247,9 @@ export class FluidGlassService {
       )
       return
     }
+    this.protocolCompatible = true
     if (!capabilities.value.renderingReady) {
+      this.rendererReady = false
       const status = await this.client.runtimeStatus(cancellation.signal)
       if (!this.isCurrent(epoch, cancellation)) return
       const rendererError = status.ok ? status.value.renderer.lastError : null
@@ -211,6 +262,7 @@ export class FluidGlassService {
       this.scheduleReconnect()
       return
     }
+    this.rendererReady = true
 
     const opened = await this.client.openSession(cancellation.signal)
     if (!this.isCurrent(epoch, cancellation)) return
@@ -223,6 +275,7 @@ export class FluidGlassService {
     this.publishedRevision = -1
     this.retryAttempts = 0
     this.lastError = null
+    this.lastSynchronization = "session-opened"
     this.setPhase("session-active")
     this.scheduleSessionTimers()
     await this.reconcile()
@@ -230,14 +283,46 @@ export class FluidGlassService {
 
   async refreshReadiness(): Promise<void> {
     const session = this.session
-    if (!session || this.desired.size === 0 || !this.running) return
+    if (!session || !this.running) return
     const epoch = this.operationEpoch
     const generation = session.generation
     const cancellation = this.newOperation(false)
+    const runtimeStatus = await this.client.runtimeStatus(cancellation.signal)
+    if (!this.isCurrent(epoch, cancellation) || this.session?.generation !== generation) {
+      return
+    }
+    if (!runtimeStatus.ok) {
+      this.lastSynchronization = "runtime-status-failed"
+      this.sessionFailed(runtimeStatus.error.code, runtimeStatus.error.message)
+      return
+    }
+    this.pluginAvailable = true
+    this.rendererReady = runtimeStatus.value.renderer.renderingReady
+    if (!this.rendererReady) {
+      this.lastSynchronization = "renderer-not-ready"
+      this.sessionFailed(
+        runtimeStatus.value.renderer.lastError?.code ?? "renderer-not-ready",
+        runtimeStatus.value.renderer.lastError?.message ??
+          "HyprFluidGlass renderer readiness could not be confirmed",
+      )
+      return
+    }
+    if (this.desired.size === 0) {
+      this.resolved.clear()
+      this.drawn.clear()
+      this.lastError = null
+      this.lastSynchronization = "no-targets"
+      this.setPhase("session-active")
+      this.emitStatus()
+      return
+    }
+    const resolved = new Set<string>()
     const drawn = new Set<string>()
     let awaitingResolution = false
+    let terminalFailure = false
+    let inspectionError: { code: string; message: string } | null = null
 
-    for (const targetId of this.desired.keys()) {
+    for (const [targetId, target] of this.desired) {
       const inspected = await this.client.inspectTarget(session, targetId, cancellation.signal)
       if (!this.isCurrent(epoch, cancellation) || this.session?.generation !== generation) {
         return
@@ -247,30 +332,69 @@ export class FluidGlassService {
           this.sessionFailed(inspected.error.code, inspected.error.message)
           return
         }
-        this.lastError = {
+        inspectionError = {
           code: inspected.error.code,
           message: inspected.error.message,
         }
         continue
       }
       const readiness = inspected.value
-      if (
+      const identityMatches =
         readiness.generation === generation &&
         readiness.owner === this.owner &&
         readiness.targetId === targetId &&
-        (readiness.state === "drawn" ||
-          (readiness.presentationStates.length > 0 &&
-            readiness.presentationStates.every((state) => state === "drawn")))
+        readiness.namespace === target.selector.namespace
+      if (!identityMatches) {
+        inspectionError = {
+          code: "stale-inspection",
+          message: "HyprFluidGlass inspection did not match the current target identity",
+        }
+        continue
+      }
+      if (readiness.presentations.length > 0) {
+        resolved.add(targetId)
+        this.maximumReadinessSequence = Math.max(
+          this.maximumReadinessSequence,
+          ...readiness.presentations.map(({ sequence }) => sequence),
+        )
+      }
+      if (
+        readiness.presentations.length > 0 &&
+        readiness.presentations.every((presentation) => presentation.state === "drawn")
       ) {
         drawn.add(targetId)
       } else if (
-        readiness.presentationStates.length === 0 &&
+        readiness.presentations.length === 0 &&
         (readiness.state === "accepted" || readiness.state === "unresolved")
       ) {
         awaitingResolution = true
+      } else if (
+        ["invalid", "unsupported", "capture-failed", "shader-failed", "resource-limited", "expired", "detached"]
+          .includes(readiness.state) ||
+        readiness.presentations.some((presentation) =>
+          ["invalid", "unsupported", "capture-failed", "shader-failed", "resource-limited", "expired", "detached"]
+            .includes(presentation.state),
+        )
+      ) {
+        terminalFailure = true
       }
     }
+    this.resolved = resolved
     this.drawn = drawn
+    this.lastError = terminalFailure
+      ? {
+          code: "terminal-target-failure",
+          message: "HyprFluidGlass reported a terminal target presentation failure",
+        }
+      : inspectionError
+    this.lastSynchronization =
+      drawn.size === this.desired.size
+        ? "drawn"
+        : terminalFailure
+          ? "terminal-target-failure"
+          : awaitingResolution
+            ? "awaiting-resolution"
+            : "awaiting-draw"
     this.setPhase(
       drawn.size === this.desired.size
         ? "target-drawn"
@@ -278,28 +402,11 @@ export class FluidGlassService {
           ? "awaiting-target-resolution"
           : "awaiting-draw-acknowledgement",
     )
-  }
-
-  observeReadiness(event: FluidGlassReadinessEvent): void {
-    if (
-      event.owner !== this.owner ||
-      event.generation !== this.session?.generation ||
-      !this.desired.has(event.targetId)
-    ) {
-      return
-    }
-    if (event.state !== "drawn") {
-      this.drawn.delete(event.targetId)
-      this.setPhase(
-        event.state === "accepted" || event.state === "unresolved"
-          ? "awaiting-target-resolution"
-          : "awaiting-draw-acknowledgement",
-      )
-      return
-    }
-    this.drawn.add(event.targetId)
-    if (this.drawn.size === this.desired.size) {
-      this.setPhase("target-drawn")
+    this.emitStatus()
+    if (drawn.size !== this.desired.size && !terminalFailure) {
+      this.scheduleInspection()
+    } else {
+      this.inspectionAttempts = 0
     }
   }
 
@@ -335,9 +442,18 @@ export class FluidGlassService {
   }
 
   notifyPluginReload(): void {
-    if (!this.running || !this.configured || !this.activateProtocol) return
+    if (!this.running || !this.configured || !this.transportActive) return
     this.invalidateSession()
+    this.pluginAvailable = false
+    this.protocolCompatible = false
+    this.rendererReady = false
+    this.resolved.clear()
     this.drawn.clear()
+    this.lastSynchronization = "plugin-reload"
+    this.lastError = {
+      code: "plugin-reload",
+      message: "HyprFluidGlass reloaded; a fresh session is required",
+    }
     this.setPhase("reconnecting")
     this.scheduleReconnect(0)
   }
@@ -345,9 +461,15 @@ export class FluidGlassService {
   async stop(): Promise<void> {
     if (this.phase === "closed") return
     this.running = false
+    this.transportActive = false
     this.setPhase("closing")
     const session = this.session
     this.cancelAll()
+    this.eventMonitor.stop()
+    this.stopEventSubscription?.()
+    this.stopEventSubscription = null
+    this.eventConnection = "stopped"
+    this.resolved.clear()
     this.drawn.clear()
     this.session = null
     this.owner = null
@@ -364,10 +486,21 @@ export class FluidGlassService {
 
   private reconcile(): Promise<void> {
     if (this.publishPromise) return this.publishPromise
-    this.publishPromise = this.publishLoop().finally(() => {
+    const publishing = this.publishLoop()
+    this.publishPromise = publishing
+    const finished = (): void => {
+      if (this.publishPromise !== publishing) return
       this.publishPromise = null
-    })
-    return this.publishPromise
+      if (
+        this.running &&
+        this.session &&
+        this.publishedRevision !== this.desiredRevision
+      ) {
+        void this.reconcile()
+      }
+    }
+    void publishing.then(finished, finished)
+    return publishing
   }
 
   private async publishLoop(): Promise<void> {
@@ -411,6 +544,11 @@ export class FluidGlassService {
       })
       this.owner = result.value.owner
       this.publishedRevision = revision
+      this.resolved.clear()
+      this.drawn.clear()
+      this.inspectionAttempts = 0
+      this.lastSynchronization =
+        targets.length === 0 ? "published-empty-generation" : "generation-published"
       this.setPhase(
         targets.length === 0 ? "session-active" : "awaiting-target-resolution",
       )
@@ -447,13 +585,16 @@ export class FluidGlassService {
   }
 
   private connectionFailed(code: string, message: string): void {
+    this.pluginAvailable = false
+    this.protocolCompatible = false
+    this.rendererReady = false
     this.invalidateSession()
     this.fail("degraded", code, message)
     this.scheduleReconnect()
   }
 
   private scheduleReconnect(delay?: number): void {
-    if (!this.running || !this.activateProtocol) return
+    if (!this.running || !this.transportActive) return
     if (this.retryAttempts >= this.retryPolicy.maximumAttempts) {
       this.setPhase("plugin-unavailable")
       return
@@ -469,6 +610,7 @@ export class FluidGlassService {
     code: string,
     message: string,
   ): void {
+    this.resolved.clear()
     this.drawn.clear()
     this.lastError = { code, message }
     this.setPhase(phase)
@@ -479,8 +621,15 @@ export class FluidGlassService {
     this.session = null
     this.owner = null
     this.publishedRevision = -1
+    this.resolved.clear()
     this.drawn.clear()
+    this.maximumReadinessSequence = 0
     this.cancelSessionTimers()
+    this.inspectionTask?.cancel()
+    this.inspectionTask = null
+    this.inspectionPromise = null
+    this.inspectionRequested = false
+    this.inspectionAttempts = 0
     this.operationEpoch += 1
     this.operationCancellation?.cancel()
     this.operationCancellation = null
@@ -500,6 +649,10 @@ export class FluidGlassService {
     this.cancelSessionTimers()
     this.retryTask?.cancel()
     this.retryTask = null
+    this.inspectionTask?.cancel()
+    this.inspectionTask = null
+    this.inspectionPromise = null
+    this.inspectionRequested = false
   }
 
   private newOperation(replace = true): CancellationController {
@@ -555,6 +708,87 @@ export class FluidGlassService {
       this.diagnostics.debug("fluidglass-transition", "Fluid Glass service state changed", {
         phase,
       })
+      this.emitStatus()
     }
+  }
+
+  private onEventNotification(event: HyprlandEventMonitorListener): void {
+    if (!this.running || !this.configured) return
+    if (event.kind === "connection") {
+      this.eventConnection = event.state
+      if (event.state === "disconnected") {
+        this.resolved.clear()
+        this.drawn.clear()
+        this.lastSynchronization = "event-disconnected"
+        this.lastError = {
+          code: "event-disconnected",
+          message: "Hyprland event notifications disconnected; readiness must be revalidated",
+        }
+        this.setPhase("degraded")
+      } else if (event.state === "connected") {
+        this.lastSynchronization = "event-connected"
+        this.requestInspection()
+      }
+      this.emitStatus()
+      return
+    }
+    if (event.kind === "fluid-glass") {
+      if (event.signal === "farewell") {
+        this.notifyPluginReload()
+      } else {
+        this.lastSynchronization = "event-reinspection"
+        this.requestInspection()
+      }
+      return
+    }
+    this.lastSynchronization = event.reason
+    this.requestInspection()
+  }
+
+  private requestInspection(): void {
+    if (!this.session || !this.running) return
+    this.inspectionTask?.cancel()
+    this.inspectionTask = null
+    if (this.inspectionPromise) {
+      this.inspectionRequested = true
+      return
+    }
+    this.inspectionRequested = false
+    const inspection = this.refreshReadiness()
+    this.inspectionPromise = inspection
+    const finished = (): void => {
+      if (this.inspectionPromise !== inspection) return
+      this.inspectionPromise = null
+      if (this.inspectionRequested) {
+        this.inspectionRequested = false
+        this.requestInspection()
+      }
+    }
+    void inspection.then(finished, finished)
+  }
+
+  private scheduleInspection(): void {
+    if (!this.running || !this.session || this.desired.size === 0) return
+    if (this.inspectionAttempts >= 40) {
+      this.lastSynchronization = "inspection-timeout"
+      this.lastError = {
+        code: "inspection-timeout",
+        message: "Fluid Glass target did not reach drawn readiness in time",
+      }
+      this.emitStatus()
+      return
+    }
+    const delay = Math.min(1_000, 100 + this.inspectionAttempts * 50)
+    this.inspectionAttempts += 1
+    this.inspectionTask?.cancel()
+    this.inspectionTask = this.scheduler.schedule(delay, () => {
+      this.inspectionTask = null
+      this.requestInspection()
+    })
+  }
+
+  private emitStatus(): void {
+    const current = this.status
+    for (const listener of this.statusListeners) listener(current)
   }
 }

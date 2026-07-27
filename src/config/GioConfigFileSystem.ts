@@ -15,7 +15,20 @@ export class GioConfigFileSystem implements ConfigFileSystem {
     }
 
     try {
-      const [bytes] = await file.load_contents_async(null)
+      const bytes = await new Promise<Uint8Array>((resolve, reject) => {
+        file.load_contents_async(null, (source, result) => {
+          try {
+            const [loaded, contents] = source?.load_contents_finish(result) ?? []
+            if (!loaded || !contents) {
+              reject(new Error("GIO did not return configuration contents"))
+              return
+            }
+            resolve(contents)
+          } catch (error) {
+            reject(error)
+          }
+        })
+      })
       return { status: "found", content: decoder.decode(bytes) }
     } catch (error) {
       return {

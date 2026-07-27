@@ -49,6 +49,7 @@ Collisions within one process receive a numeric suffix.
 | `npm run verify:systemd` | Validate the user unit against the local bundle. |
 | `npm run verify:install` | Exercise a temporary staged installation. |
 | `npm run verify:runtime` | Exercise the bundle in nested Hyprland. |
+| `npm run verify:runtime:glass` | Build and test HyprFluidGlass, then prove drawing and recovery in nested Hyprland. |
 | `npm run check` | Run the normal complete repository check. |
 | `npm run preflight:legacy` | Inspect for a legacy installation collision without modifying it. |
 

@@ -19,6 +19,8 @@ import { FluidGlassClient } from "../services/fluidglass/FluidGlassClient.ts"
 import { FluidGlassService } from "../services/fluidglass/FluidGlassService.ts"
 import { HyprctlFluidGlassTransport } from "../services/fluidglass/transport.ts"
 import { HyprlandClient } from "../services/hyprland/HyprlandClient.ts"
+import { GioEventConnector } from "../services/hyprland/GioEventConnector.ts"
+import { HyprlandEventMonitor } from "../services/hyprland/HyprlandEventMonitor.ts"
 import { HyprlandService } from "../services/hyprland/HyprlandService.ts"
 import { AgsCommandRunner } from "../services/process/AgsCommandRunner.ts"
 import { SurfaceManager } from "../surfaces/SurfaceManager"
@@ -39,6 +41,8 @@ export const HgsApplication = GObject.registerClass(
     private readonly signalSources = new Set<number>()
     private surfaces: SurfaceManager | null = null
     private stopTargetSubscription: (() => void) | null = null
+    private stopPresentationSubscription: (() => void) | null = null
+    private presentationRevision = 0
     private started = false
     private stopping: Promise<void> | null = null
 
@@ -61,13 +65,20 @@ export const HgsApplication = GObject.registerClass(
         new HyprlandClient(this.commandRunner),
         this.diagnostics,
       )
+      const compositorInstance =
+        GLib.getenv("HYPRLAND_INSTANCE_SIGNATURE") ?? ""
+      const scheduler = new AgsScheduler()
       this.fluidGlass = new FluidGlassService(
         new FluidGlassClient(
-          new HyprctlFluidGlassTransport(this.commandRunner),
+          new HyprctlFluidGlassTransport(
+            this.commandRunner,
+            compositorInstance,
+          ),
         ),
         this.diagnostics,
-        new AgsScheduler(),
+        scheduler,
         AGS_MONOTONIC_CLOCK,
+        new HyprlandEventMonitor(new GioEventConnector(), scheduler),
       )
 
       this.connect("shutdown", () => {
@@ -113,6 +124,12 @@ export const HgsApplication = GObject.registerClass(
           activeWorkspace: this.hyprland.status.activeWorkspace,
         },
         surfaceCount: this.surfaces?.size ?? 0,
+        presentation: {
+          glass: this.surfaces?.glassReadyCount ?? 0,
+          neutral:
+            (this.surfaces?.size ?? 0) -
+            (this.surfaces?.glassReadyCount ?? 0),
+        },
       })
 
       commandLine.print_literal(`${result.response}\n`)
@@ -167,20 +184,39 @@ export const HgsApplication = GObject.registerClass(
         startFluidGlass: ({ effective }) =>
           this.fluidGlass.start({
             enabled: effective.fluidGlass.enabled,
-            activateProtocol: false,
             material: effective.fluidGlass.material,
+            compositorInstance:
+              GLib.getenv("HYPRLAND_INSTANCE_SIGNATURE") ?? "",
+            eventSocketPath: GLib.build_filenamev([
+              GLib.getenv("XDG_RUNTIME_DIR") ?? "",
+              "hypr",
+              GLib.getenv("HYPRLAND_INSTANCE_SIGNATURE") ?? "",
+              ".socket2.sock",
+            ]),
           }),
         startSurfaces: () => {
           if (!this.surfaces) return
           this.stopTargetSubscription = this.surfaces.subscribeTargets(
-            (targets) => {
-              void this.fluidGlass.setDesiredTargets(targets).catch((error) => {
+            (targets) =>
+              this.fluidGlass.setDesiredTargets(targets).catch((error) => {
                 this.diagnostics.error(
                   "surface-target-reconcile-failed",
                   "Fluid Glass desired targets could not be reconciled",
                   { message: error instanceof Error ? error.message : String(error) },
                 )
-              })
+              }),
+          )
+          this.stopPresentationSubscription = this.fluidGlass.subscribeStatus(
+            () => {
+              if (!this.surfaces) return
+              const revision = ++this.presentationRevision
+              for (const target of this.surfaces.glassTargets) {
+                this.surfaces.setTargetGlassReady(
+                  target.id,
+                  this.fluidGlass.isTargetDrawn(target.id),
+                  revision,
+                )
+              }
             },
           )
           this.surfaces.start()
@@ -188,6 +224,8 @@ export const HgsApplication = GObject.registerClass(
         stopSurfaceTargetChanges: () => {
           this.stopTargetSubscription?.()
           this.stopTargetSubscription = null
+          this.stopPresentationSubscription?.()
+          this.stopPresentationSubscription = null
         },
         clearDesiredTargets: () => this.fluidGlass.setDesiredTargets([]),
         stopFluidGlass: () => this.fluidGlass.stop(),

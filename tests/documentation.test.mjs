@@ -21,6 +21,7 @@ const requiredWikiFiles = [
   "getting-started/index.md",
   "concepts/index.md",
   "configuration/index.md",
+  "appearance/fluid-glass.md",
   "command-line/index.md",
   "troubleshooting/index.md",
   "reference/index.md",
@@ -184,6 +185,24 @@ test("documents the implemented configuration schema and defaults", () => {
   const result = validateConfigDocument(example)
   assert.equal(result.validity, "valid")
   assert.deepEqual(result.effective, DEFAULT_CONFIG)
+})
+
+test("documents the active Fluid Glass setting without exposing credentials", () => {
+  const page = readFileSync(
+    join(wikiRoot, "appearance", "fluid-glass.md"),
+    "utf8",
+  )
+  const block = page.match(/```json\n([\s\S]*?)\n```/)
+  assert.ok(block, "Fluid Glass page must contain a JSON example")
+  const example = JSON.parse(block[1])
+  const result = validateConfigDocument(example)
+  assert.equal(result.validity, "valid")
+  assert.equal(result.effective.fluidGlass.enabled, true)
+  assert.deepEqual(
+    result.effective.fluidGlass.material,
+    DEFAULT_CONFIG.fluidGlass.material,
+  )
+  assert.doesNotMatch(page, /owner-token|session[_-]?token|password\s*[:=]/i)
 })
 
 test("documents exactly the implemented local commands", () => {

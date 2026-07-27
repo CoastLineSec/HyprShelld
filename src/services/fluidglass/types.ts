@@ -58,6 +58,13 @@ export interface FluidGlassLayerTarget {
     kind: "rounded-rect"
     radius: number
   }>
+  readonly geometry: Readonly<{
+    space: "surface-local"
+    x: number
+    y: number
+    width: number
+    height: number
+  }>
   readonly enabled?: boolean
 }
 
@@ -71,8 +78,15 @@ export interface FluidGlassReadiness {
   readonly owner: string
   readonly generation: number
   readonly targetId: string
+  readonly namespace: string
   readonly state: string
-  readonly presentationStates: readonly string[]
+  readonly presentations: readonly Readonly<{
+    output: string
+    outputGeneration: number
+    stage: string
+    state: string
+    sequence: number
+  }>[]
 }
 
 export interface FluidGlassError {
@@ -120,11 +134,21 @@ export interface FluidGlassProtocolClient {
 
 export interface FluidGlassStatus {
   readonly configured: boolean
+  readonly transportActive: boolean
+  readonly pluginAvailable: boolean
+  readonly protocolCompatible: boolean
+  readonly rendererReady: boolean
+  readonly eventConnection: "stopped" | "connecting" | "connected" | "disconnected"
   readonly phase: FluidGlassPhase
   readonly desiredTargets: number
+  readonly resolvedTargets: number
   readonly drawnTargets: number
+  readonly neutralTargets: number
   readonly activeGeneration: number | null
   readonly fallbackRequired: boolean
+  readonly lastSynchronization: string
+  readonly maximumReadinessSequence: number
+  readonly compositorInstance: string | null
   readonly lastError: Readonly<{
     code: string
     message: string

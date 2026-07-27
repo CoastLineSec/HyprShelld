@@ -34,9 +34,14 @@ The current build does not continuously follow workspace events.
 ## Fluid Glass and the neutral material
 
 HyprFluidGlass is the compositor plugin that can render Fluid Glass for shell
-surfaces. HyprGlassShell currently contains configuration and protocol handling
-for that integration, but production protocol activation is disabled.
+surfaces. Fluid Glass is disabled by default. When enabled, HyprGlassShell
+requires a compatible v2 plugin, opens a process-owned session, publishes the
+current foundation surfaces, and monitors their compositor presentation.
 
-A foundation surface therefore keeps its opaque neutral GTK material even when
-`fluidGlass.enabled` is `true`. HyprGlassShell does not make a surface
-transparent merely because the plugin is installed or configured.
+A foundation surface starts with an opaque neutral GTK material. It becomes
+transparent only after HyprGlassShell confirms that the compositor drew the
+exact current target. Plugin loss, session loss, event disconnection without
+authoritative confirmation, or a stale target restores the neutral material.
+
+See [Fluid Glass](../appearance/fluid-glass.md) for the current configuration
+and runtime behavior.

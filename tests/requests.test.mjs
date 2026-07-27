@@ -13,14 +13,27 @@ test("defaults to a status response", () => {
       configuration: { path: null, validity: "loading" },
       fluidGlass: {
         configured: false,
+        transportActive: false,
+        pluginAvailable: false,
+        protocolCompatible: false,
+        rendererReady: false,
+        eventConnection: "stopped",
         phase: "closed",
         desiredTargets: 0,
+        resolvedTargets: 0,
         drawnTargets: 0,
+        neutralTargets: 0,
+        activeGeneration: null,
         fallbackRequired: false,
+        lastSynchronization: "not-started",
+        maximumReadinessSequence: 0,
+        compositorInstance: null,
+        lastErrorCode: null,
       },
       hyprland: { available: false, activeWorkspace: null },
       running: true,
       surfaces: 3,
+      presentation: { glass: 0, neutral: 3 },
     },
   })
 })
@@ -38,11 +51,21 @@ test("reports service ownership without exposing plugin secrets", () => {
     },
     fluidGlass: {
       configured: true,
+      transportActive: true,
+      pluginAvailable: true,
+      protocolCompatible: true,
+      rendererReady: true,
+      eventConnection: "connected",
       phase: "awaiting-draw-acknowledgement",
       desiredTargets: 2,
+      resolvedTargets: 2,
       drawnTargets: 1,
+      neutralTargets: 1,
       fallbackRequired: true,
       activeGeneration: 9,
+      lastSynchronization: "awaiting-draw",
+      maximumReadinessSequence: 7,
+      compositorInstance: "nested-signature",
       lastError: { code: "invalid-token", message: "owner-token" },
       token: "owner-token",
     },
@@ -52,13 +75,25 @@ test("reports service ownership without exposing plugin secrets", () => {
   assert.equal(result.hyprland.activeWorkspace.name, "3")
   assert.deepEqual(result.fluidGlass, {
     configured: true,
+    transportActive: true,
+    pluginAvailable: true,
+    protocolCompatible: true,
+    rendererReady: true,
+    eventConnection: "connected",
     phase: "awaiting-draw-acknowledgement",
     desiredTargets: 2,
+    resolvedTargets: 2,
     drawnTargets: 1,
+    neutralTargets: 1,
+    activeGeneration: 9,
     fallbackRequired: true,
+    lastSynchronization: "awaiting-draw",
+    maximumReadinessSequence: 7,
+    compositorInstance: "nested-signature",
+    lastErrorCode: "invalid-token",
   })
-  assert.equal(JSON.stringify(result).includes("token"), false)
-  assert.equal(JSON.stringify(result).includes("lastError"), false)
+  assert.equal(JSON.stringify(result).includes("owner-token"), false)
+  assert.equal(JSON.stringify(result).includes("message"), false)
 })
 
 test("answers health probes", () => {

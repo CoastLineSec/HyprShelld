@@ -8,16 +8,31 @@ export interface FluidGlassTransport {
 
 export class HyprctlFluidGlassTransport implements FluidGlassTransport {
   private readonly runner: CommandRunner
+  private readonly instance: string
   private readonly timeoutMs: number
 
-  constructor(runner: CommandRunner, timeoutMs = 2_000) {
+  constructor(runner: CommandRunner, instance: string, timeoutMs = 2_000) {
     this.runner = runner
+    this.instance = instance
     this.timeoutMs = timeoutMs
   }
 
   async send(payload: string, signal?: CancellationSignal): Promise<FluidGlassResult<string>> {
+    if (!this.instance) {
+      return transportFailure(
+        "transport-unavailable",
+        "No Hyprland instance is selected",
+      )
+    }
     const result = await this.runner.run(
-      ["hyprctl", "-j", "hyprfluidglass", payload],
+      [
+        "hyprctl",
+        "--instance",
+        this.instance,
+        "-j",
+        "hyprfluidglass",
+        payload,
+      ],
       { timeoutMs: this.timeoutMs, signal },
     )
     if (result.ok) {
