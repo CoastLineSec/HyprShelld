@@ -89,6 +89,7 @@ health check. Use `npm run verify:environment` and `npm run check` instead.
 | `npm run bundle` | Build the AGS executable at `build/hgs`. |
 | `npm run verify:systemd` | Verify the user unit against the local bundle using a temporary copy. |
 | `npm run verify:install` | Stage and remove the install layout in a temporary directory. |
+| `npm run verify:runtime` | Run the local bundle in an isolated nested Hyprland session. |
 | `npm run check:fast` | Run environment, semantic, and automated test checks. |
 | `npm run check` | Run the complete local and CI-suitable verification sequence. |
 | `npm run preflight:legacy` | Read-only inspection for an older HGS executable or unit collision. |
@@ -114,9 +115,73 @@ make install DESTDIR="$stage"
 make uninstall DESTDIR="$stage"
 ```
 
-The repository does not yet provide a committed nested-Hyprland harness. Use an
-isolated compositor for future runtime integration checks; do not restart the
-primary session for routine verification.
+Run the isolated layer-shell smoke test after bundling:
+
+```sh
+npm run verify:runtime
+```
+
+The harness uses temporary XDG directories, a private D-Bus session, an
+explicit nested Wayland socket, and the repository's `build/hgs`. It verifies
+`ping`, structured status, the foundation namespace, orderly HGS shutdown,
+layer teardown, nested-compositor exit, and temporary-file cleanup. It never
+loads a plugin or addresses the primary compositor. Exit status 77 is a skip,
+not a passing runtime result. See [`tests/runtime/README.md`](../tests/runtime/README.md).
+
+## Configuration
+
+The shell reads versioned JSON from:
+
+```text
+${XDG_CONFIG_HOME:-$HOME/.config}/hyprglassshell/config.json
+```
+
+The current schema is version 1. A minimal valid document is:
+
+```json
+{
+  "version": 1,
+  "diagnostics": {
+    "level": "info"
+  },
+  "fluidGlass": {
+    "enabled": false,
+    "material": {
+      "glassLevel": 0.5,
+      "tintEnabled": true,
+      "tintColor": "#DCEBFF"
+    }
+  }
+}
+```
+
+Missing or invalid files use built-in defaults and emit diagnostics. Invalid
+known fields recover independently; unknown fields are ignored with warnings.
+Loading never creates, rewrites, backs up, or migrates a configuration file.
+The future atomic-write contract is recorded in
+[`docs/architecture/0001-shell-service-foundation.md`](architecture/0001-shell-service-foundation.md).
+
+## Runtime status
+
+The local command interface is available through the repository bundle:
+
+```sh
+./build/hgs ping
+./build/hgs status
+./build/hgs quit
+```
+
+`status` returns JSON containing the application id, configuration path and
+validity, Hyprland availability and active-workspace subset, Fluid Glass
+configuration and state, owned surface count, desired target count, drawn
+target count, and fallback requirement. It never includes plugin session ids or
+ownership tokens.
+
+Fluid Glass protocol activation is currently disabled in the application even
+when `fluidGlass.enabled` is true. The v2 client and state machine are present
+and tested, but HGS does not open a real plugin session, publish live targets,
+or switch a GTK surface to transparency. Foundation surfaces remain visually
+unchanged and use their neutral GTK material.
 
 ## Legacy installation preflight
 

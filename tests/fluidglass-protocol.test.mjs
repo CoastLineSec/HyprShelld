@@ -1,0 +1,306 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+
+import { FluidGlassClient } from "../src/services/fluidglass/FluidGlassClient.ts"
+import {
+  parseCapabilities,
+  parseClose,
+  parseHeartbeat,
+  parseInspection,
+  parseReadinessEvent,
+  parseReplacement,
+  parseSession,
+  parseStatus,
+} from "../src/services/fluidglass/protocol.ts"
+import { HyprctlFluidGlassTransport } from "../src/services/fluidglass/transport.ts"
+
+function success(result) {
+  return JSON.stringify({ ok: true, version: 2, result })
+}
+
+test("parses the authoritative v2 capability response", () => {
+  const parsed = parseCapabilities(
+    success({
+      protocol_versions: [2],
+      rendering_ready: true,
+      target_kinds: ["window", "layer", "region"],
+      shapes: ["rounded-rect", "ring", "compound"],
+      operations: [
+        "capabilities",
+        "status",
+        "session.open",
+        "session.replace",
+        "session.heartbeat",
+        "session.close",
+        "target.inspect",
+      ],
+      limits: { sessions: 64 },
+    }),
+  )
+  assert.equal(parsed.ok, true)
+  assert.equal(parsed.value.renderingReady, true)
+  assert.deepEqual(parsed.value.protocolVersions, [2])
+})
+
+test("preserves structured plugin errors without exposing a result", () => {
+  const parsed = parseCapabilities(
+    JSON.stringify({
+      ok: false,
+      version: 2,
+      error: {
+        code: "unsupported-version",
+        path: "version",
+        message: "protocol version must be 2",
+      },
+    }),
+  )
+  assert.deepEqual(parsed, {
+    ok: false,
+    error: {
+      code: "unsupported-version",
+      path: "version",
+      message: "protocol version must be 2",
+    },
+  })
+})
+
+test("rejects malformed and wrong-version response envelopes", () => {
+  assert.equal(parseCapabilities("{").error.code, "invalid-json")
+  assert.equal(
+    parseCapabilities('{"ok":true,"version":1,"result":{}}').error.code,
+    "invalid-response",
+  )
+})
+
+test("parses session, replacement, heartbeat, inspection, and close results", () => {
+  assert.deepEqual(
+    parseSession(
+      success({
+        session_id: "session",
+        token: "secret-token",
+        generation: 0,
+        lease_ms: 15000,
+        expires_at_ms: 16000,
+      }),
+    ).value,
+    {
+      sessionId: "session",
+      token: "secret-token",
+      generation: 0,
+      leaseMs: 15000,
+      expiresAtMs: 16000,
+    },
+  )
+  assert.deepEqual(
+    parseReplacement(
+      success({
+        owner: "client:hyprglassshell:session",
+        generation: 1,
+        expires_at_ms: 17000,
+        materials: 1,
+        targets: 1,
+      }),
+    ).value,
+    {
+      owner: "client:hyprglassshell:session",
+      generation: 1,
+      expiresAtMs: 17000,
+    },
+  )
+  assert.deepEqual(
+    parseHeartbeat(
+      success({
+        session_id: "session",
+        generation: 1,
+        lease_ms: 15000,
+        expires_at_ms: 18000,
+      }),
+    ).value,
+    {
+      sessionId: "session",
+      generation: 1,
+      leaseMs: 15000,
+      expiresAtMs: 18000,
+    },
+  )
+  assert.deepEqual(
+    parseInspection(
+      success({
+        owner: "client:hyprglassshell:session",
+        generation: 1,
+        target: { id: "foundation-DP-1" },
+        state: "accepted",
+        presentations: [{ state: "drawn", output: "DP-1" }],
+      }),
+    ).value,
+    {
+      owner: "client:hyprglassshell:session",
+      generation: 1,
+      targetId: "foundation-DP-1",
+      state: "accepted",
+      presentationStates: ["drawn"],
+    },
+  )
+  assert.deepEqual(parseClose(success({ closed: true })).value, { closed: true })
+})
+
+test("parses runtime status and readiness events without secrets", () => {
+  assert.deepEqual(
+    parseStatus(
+      success({
+        renderer: {
+          state: "failed",
+          rendering_ready: false,
+          presentations: 0,
+          last_error: {
+            code: "shader-failed",
+            path: "renderer",
+            message: "shader setup failed",
+          },
+        },
+      }),
+    ).value,
+    {
+      renderer: {
+        state: "failed",
+        renderingReady: false,
+        lastError: {
+          code: "shader-failed",
+          path: "renderer",
+          message: "shader setup failed",
+        },
+      },
+    },
+  )
+  assert.deepEqual(
+    parseReadinessEvent(
+      JSON.stringify({
+        version: 2,
+        event: "target.readiness",
+        owner: "client:hyprglassshell:session",
+        generation: 4,
+        target_id: "foundation-DP-1",
+        presentation: {
+          output: "DP-1",
+          output_generation: 7,
+          stage: "post-layer",
+        },
+        state: "drawn",
+      }),
+    ).value,
+    {
+      owner: "client:hyprglassshell:session",
+      generation: 4,
+      targetId: "foundation-DP-1",
+      state: "drawn",
+      presentation: {
+        output: "DP-1",
+        outputGeneration: 7,
+        stage: "post-layer",
+      },
+    },
+  )
+})
+
+test("rejects incomplete operation results", () => {
+  assert.equal(parseSession(success({})).error.code, "invalid-response")
+  assert.equal(parseReplacement(success({})).error.code, "invalid-response")
+  assert.equal(parseHeartbeat(success({})).error.code, "invalid-response")
+  assert.equal(parseInspection(success({})).error.code, "invalid-response")
+  assert.equal(parseClose(success({ closed: false })).error.code, "invalid-response")
+})
+
+test("uses only the v2 hyprctl command and one JSON argument", async () => {
+  const runner = {
+    calls: [],
+    async run(argv, options) {
+      this.calls.push({ argv, options })
+      return {
+        ok: true,
+        stdout: success({
+          protocol_versions: [2],
+          rendering_ready: false,
+          target_kinds: ["layer"],
+          shapes: ["rounded-rect"],
+          operations: ["capabilities"],
+        }),
+        stderr: "",
+        exitCode: 0,
+      }
+    },
+  }
+  const client = new FluidGlassClient(new HyprctlFluidGlassTransport(runner, 900))
+  const result = await client.capabilities()
+  assert.equal(result.ok, true)
+  const call = runner.calls[0]
+  assert.deepEqual(call.argv.slice(0, 3), ["hyprctl", "-j", "hyprfluidglass"])
+  assert.equal(call.argv.length, 4)
+  assert.equal(call.options.timeoutMs, 900)
+  const request = JSON.parse(call.argv[3])
+  assert.equal(request.version, 2)
+  assert.equal(request.operation, "capabilities")
+  assert.match(request.request_id, /^hgs-/)
+  assert.equal(call.argv.some((part) => part.includes("apply-json")), false)
+})
+
+test("serializes complete session generations without shell evaluation", async () => {
+  const payloads = []
+  const transport = {
+    async send(payload) {
+      payloads.push(JSON.parse(payload))
+      return {
+        ok: true,
+        value: success({
+          owner: "client:hyprglassshell:s",
+          generation: 1,
+          expires_at_ms: 20000,
+        }),
+      }
+    },
+  }
+  const client = new FluidGlassClient(transport)
+  await client.replaceSession(
+    {
+      sessionId: "s",
+      token: "t",
+      generation: 0,
+      leaseMs: 15000,
+      expiresAtMs: 15000,
+    },
+    {
+      generation: 1,
+      materials: {
+        foundation: {
+          glass_level: 0.5,
+          tint_enabled: true,
+          tint_color: "#DCEBFF",
+        },
+      },
+      targets: [],
+    },
+  )
+  assert.equal(payloads[0].operation, "session.replace")
+  assert.equal(payloads[0].generation, 1)
+  assert.deepEqual(payloads[0].targets, [])
+  assert.equal(payloads[0].token, "t")
+})
+
+test("turns transport timeouts into typed protocol failure", async () => {
+  const runner = {
+    async run() {
+      return {
+        ok: false,
+        kind: "timeout",
+        message: "timed out",
+        stdout: "",
+        stderr: "",
+        exitCode: null,
+      }
+    },
+  }
+  const result = await new FluidGlassClient(
+    new HyprctlFluidGlassTransport(runner),
+  ).capabilities()
+  assert.equal(result.ok, false)
+  assert.equal(result.error.code, "transport-timeout")
+})

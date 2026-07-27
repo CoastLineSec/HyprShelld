@@ -1,0 +1,324 @@
+import type {
+  FluidGlassCapabilities,
+  FluidGlassError,
+  FluidGlassReadiness,
+  FluidGlassReadinessEvent,
+  FluidGlassRuntimeStatus,
+  FluidGlassResult,
+  FluidGlassSession,
+} from "./types.ts"
+
+interface ResponseEnvelope {
+  readonly ok: boolean
+  readonly version: number
+  readonly result?: unknown
+  readonly error?: unknown
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function protocolError(code: string, message: string, path = ""): FluidGlassResult<never> {
+  return { ok: false, error: { code, path, message } }
+}
+
+function parseEnvelope(payload: string): FluidGlassResult<unknown> {
+  let value: unknown
+  try {
+    value = JSON.parse(payload)
+  } catch {
+    return protocolError("invalid-json", "HyprFluidGlass returned malformed JSON")
+  }
+  if (!isObject(value) || typeof value.ok !== "boolean" || value.version !== 2) {
+    return protocolError("invalid-response", "HyprFluidGlass response envelope is invalid")
+  }
+  const envelope = value as unknown as ResponseEnvelope
+  if (!envelope.ok) {
+    if (
+      !isObject(envelope.error) ||
+      typeof envelope.error.code !== "string" ||
+      typeof envelope.error.path !== "string" ||
+      typeof envelope.error.message !== "string"
+    ) {
+      return protocolError("invalid-response", "HyprFluidGlass error envelope is invalid")
+    }
+    return {
+      ok: false,
+      error: Object.freeze({
+        code: envelope.error.code,
+        path: envelope.error.path,
+        message: envelope.error.message,
+      }),
+    }
+  }
+  if (envelope.result === undefined) {
+    return protocolError("invalid-response", "HyprFluidGlass success response has no result")
+  }
+  return { ok: true, value: envelope.result }
+}
+
+function stringArray(value: unknown): readonly string[] | null {
+  if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) {
+    return null
+  }
+  return Object.freeze([...value])
+}
+
+export function parseCapabilities(payload: string): FluidGlassResult<FluidGlassCapabilities> {
+  const envelope = parseEnvelope(payload)
+  if (!envelope.ok) return envelope
+  const value = envelope.value
+  const versions = isObject(value) && Array.isArray(value.protocol_versions)
+    ? value.protocol_versions
+    : null
+  const targetKinds = isObject(value) ? stringArray(value.target_kinds) : null
+  const shapes = isObject(value) ? stringArray(value.shapes) : null
+  const operations = isObject(value) ? stringArray(value.operations) : null
+  if (
+    !isObject(value) ||
+    !versions ||
+    !versions.every((entry) => Number.isInteger(entry)) ||
+    typeof value.rendering_ready !== "boolean" ||
+    !targetKinds ||
+    !shapes ||
+    !operations
+  ) {
+    return protocolError("invalid-response", "HyprFluidGlass capabilities have an unexpected shape")
+  }
+  return {
+    ok: true,
+    value: Object.freeze({
+      protocolVersions: Object.freeze([...versions]) as readonly number[],
+      renderingReady: value.rendering_ready,
+      targetKinds,
+      shapes,
+      operations,
+    }),
+  }
+}
+
+export function parseStatus(payload: string): FluidGlassResult<FluidGlassRuntimeStatus> {
+  const envelope = parseEnvelope(payload)
+  if (!envelope.ok) return envelope
+  const value = envelope.value
+  const renderer = isObject(value) ? value.renderer : null
+  if (
+    !isObject(renderer) ||
+    typeof renderer.state !== "string" ||
+    typeof renderer.rendering_ready !== "boolean"
+  ) {
+    return protocolError(
+      "invalid-response",
+      "HyprFluidGlass runtime status has an unexpected shape",
+    )
+  }
+  let lastError: FluidGlassError | null = null
+  if (renderer.last_error !== null && renderer.last_error !== undefined) {
+    if (
+      !isObject(renderer.last_error) ||
+      typeof renderer.last_error.code !== "string" ||
+      typeof renderer.last_error.path !== "string" ||
+      typeof renderer.last_error.message !== "string"
+    ) {
+      return protocolError(
+        "invalid-response",
+        "HyprFluidGlass renderer error has an unexpected shape",
+      )
+    }
+    lastError = Object.freeze({
+      code: renderer.last_error.code,
+      path: renderer.last_error.path,
+      message: renderer.last_error.message,
+    })
+  }
+  return {
+    ok: true,
+    value: Object.freeze({
+      renderer: Object.freeze({
+        state: renderer.state,
+        renderingReady: renderer.rendering_ready,
+        lastError,
+      }),
+    }),
+  }
+}
+
+function finiteInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+}
+
+export function parseSession(payload: string): FluidGlassResult<FluidGlassSession> {
+  const envelope = parseEnvelope(payload)
+  if (!envelope.ok) return envelope
+  const value = envelope.value
+  if (
+    !isObject(value) ||
+    typeof value.session_id !== "string" ||
+    value.session_id.length === 0 ||
+    typeof value.token !== "string" ||
+    value.token.length === 0 ||
+    !finiteInteger(value.generation) ||
+    !finiteInteger(value.lease_ms) ||
+    value.lease_ms === 0 ||
+    !finiteInteger(value.expires_at_ms)
+  ) {
+    return protocolError("invalid-response", "HyprFluidGlass session response has an unexpected shape")
+  }
+  return {
+    ok: true,
+    value: Object.freeze({
+      sessionId: value.session_id,
+      token: value.token,
+      generation: value.generation,
+      leaseMs: value.lease_ms,
+      expiresAtMs: value.expires_at_ms,
+    }),
+  }
+}
+
+export function parseReplacement(payload: string): FluidGlassResult<Readonly<{
+  owner: string
+  generation: number
+  expiresAtMs: number
+}>> {
+  const envelope = parseEnvelope(payload)
+  if (!envelope.ok) return envelope
+  const value = envelope.value
+  if (
+    !isObject(value) ||
+    typeof value.owner !== "string" ||
+    value.owner.length === 0 ||
+    !finiteInteger(value.generation) ||
+    !finiteInteger(value.expires_at_ms)
+  ) {
+    return protocolError("invalid-response", "HyprFluidGlass replacement response has an unexpected shape")
+  }
+  return { ok: true, value: Object.freeze({
+    owner: value.owner,
+    generation: value.generation,
+    expiresAtMs: value.expires_at_ms,
+  }) }
+}
+
+export function parseHeartbeat(payload: string): FluidGlassResult<Readonly<{
+  sessionId: string
+  generation: number
+  leaseMs: number
+  expiresAtMs: number
+}>> {
+  const envelope = parseEnvelope(payload)
+  if (!envelope.ok) return envelope
+  const value = envelope.value
+  if (
+    !isObject(value) ||
+    typeof value.session_id !== "string" ||
+    value.session_id.length === 0 ||
+    !finiteInteger(value.generation) ||
+    !finiteInteger(value.lease_ms) ||
+    value.lease_ms === 0 ||
+    !finiteInteger(value.expires_at_ms)
+  ) {
+    return protocolError("invalid-response", "HyprFluidGlass heartbeat response has an unexpected shape")
+  }
+  return { ok: true, value: Object.freeze({
+    sessionId: value.session_id,
+    generation: value.generation,
+    leaseMs: value.lease_ms,
+    expiresAtMs: value.expires_at_ms,
+  }) }
+}
+
+export function parseInspection(payload: string): FluidGlassResult<FluidGlassReadiness> {
+  const envelope = parseEnvelope(payload)
+  if (!envelope.ok) return envelope
+  const value = envelope.value
+  if (
+    !isObject(value) ||
+    typeof value.owner !== "string" ||
+    !finiteInteger(value.generation) ||
+    !isObject(value.target) ||
+    typeof value.target.id !== "string" ||
+    typeof value.state !== "string" ||
+    !Array.isArray(value.presentations)
+  ) {
+    return protocolError("invalid-response", "HyprFluidGlass target inspection has an unexpected shape")
+  }
+  const presentationStates: string[] = []
+  for (const presentation of value.presentations) {
+    if (!isObject(presentation) || typeof presentation.state !== "string") {
+      return protocolError("invalid-response", "HyprFluidGlass presentation readiness is invalid")
+    }
+    presentationStates.push(presentation.state)
+  }
+  return { ok: true, value: Object.freeze({
+    owner: value.owner,
+    generation: value.generation,
+    targetId: value.target.id,
+    state: value.state,
+    presentationStates: Object.freeze(presentationStates),
+  }) }
+}
+
+export function parseReadinessEvent(
+  payload: string,
+): FluidGlassResult<FluidGlassReadinessEvent> {
+  let value: unknown
+  try {
+    value = JSON.parse(payload)
+  } catch {
+    return protocolError("invalid-json", "HyprFluidGlass emitted malformed event JSON")
+  }
+  const presentation = isObject(value) ? value.presentation : null
+  if (
+    !isObject(value) ||
+    value.version !== 2 ||
+    value.event !== "target.readiness" ||
+    typeof value.owner !== "string" ||
+    value.owner.length === 0 ||
+    !finiteInteger(value.generation) ||
+    typeof value.target_id !== "string" ||
+    value.target_id.length === 0 ||
+    typeof value.state !== "string" ||
+    !isObject(presentation) ||
+    typeof presentation.output !== "string" ||
+    presentation.output.length === 0 ||
+    !finiteInteger(presentation.output_generation) ||
+    typeof presentation.stage !== "string"
+  ) {
+    return protocolError(
+      "invalid-response",
+      "HyprFluidGlass readiness event has an unexpected shape",
+    )
+  }
+  return {
+    ok: true,
+    value: Object.freeze({
+      owner: value.owner,
+      generation: value.generation,
+      targetId: value.target_id,
+      state: value.state,
+      presentation: Object.freeze({
+        output: presentation.output,
+        outputGeneration: presentation.output_generation,
+        stage: presentation.stage,
+      }),
+    }),
+  }
+}
+
+export function parseClose(payload: string): FluidGlassResult<Readonly<{ closed: boolean }>> {
+  const envelope = parseEnvelope(payload)
+  if (!envelope.ok) return envelope
+  if (!isObject(envelope.value) || envelope.value.closed !== true) {
+    return protocolError("invalid-response", "HyprFluidGlass close response has an unexpected shape")
+  }
+  return { ok: true, value: Object.freeze({ closed: true }) }
+}
+
+export function transportFailure(
+  code: string,
+  message: string,
+): FluidGlassResult<never> {
+  return protocolError(code, message)
+}

@@ -6,6 +6,21 @@ import GObject from "gi://GObject?version=2.0"
 import Gtk from "gi://Gtk?version=4.0"
 
 import { routeRequest } from "./requests"
+import { ShellLifecycle } from "./ShellLifecycle.ts"
+import { ConfigService } from "../config/ConfigService.ts"
+import { GioConfigFileSystem } from "../config/GioConfigFileSystem.ts"
+import { resolveConfigPath } from "../config/paths.ts"
+import { DiagnosticService } from "../diagnostics/DiagnosticService.ts"
+import {
+  AGS_MONOTONIC_CLOCK,
+  AgsScheduler,
+} from "../services/fluidglass/AgsScheduler.ts"
+import { FluidGlassClient } from "../services/fluidglass/FluidGlassClient.ts"
+import { FluidGlassService } from "../services/fluidglass/FluidGlassService.ts"
+import { HyprctlFluidGlassTransport } from "../services/fluidglass/transport.ts"
+import { HyprlandClient } from "../services/hyprland/HyprlandClient.ts"
+import { HyprlandService } from "../services/hyprland/HyprlandService.ts"
+import { AgsCommandRunner } from "../services/process/AgsCommandRunner.ts"
 import { SurfaceManager } from "../surfaces/SurfaceManager"
 
 const APPLICATION_ID = "io.github.coastlinesec.hgs"
@@ -14,10 +29,18 @@ const SIGTERM = 15
 
 export const HgsApplication = GObject.registerClass(
   class HgsApplication extends Gtk.Application {
+    private readonly diagnostics = new DiagnosticService()
+    private readonly commandRunner = new AgsCommandRunner()
+    private readonly configService: ConfigService
+    private readonly hyprland: HyprlandService
+    private readonly fluidGlass: FluidGlassService
     private cssProvider: Gtk.CssProvider | null = null
+    private lifecycle: ShellLifecycle | null = null
     private readonly signalSources = new Set<number>()
     private surfaces: SurfaceManager | null = null
+    private stopTargetSubscription: (() => void) | null = null
     private started = false
+    private stopping: Promise<void> | null = null
 
     constructor(private readonly stylesheet: string) {
       super({
@@ -25,7 +48,31 @@ export const HgsApplication = GObject.registerClass(
         flags: Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
       })
 
-      this.connect("shutdown", () => this.stopShell())
+      const configPath = resolveConfigPath({
+        XDG_CONFIG_HOME: GLib.getenv("XDG_CONFIG_HOME") ?? undefined,
+        HOME: GLib.getenv("HOME") ?? undefined,
+      })
+      this.configService = new ConfigService(
+        configPath,
+        new GioConfigFileSystem(),
+        this.diagnostics,
+      )
+      this.hyprland = new HyprlandService(
+        new HyprlandClient(this.commandRunner),
+        this.diagnostics,
+      )
+      this.fluidGlass = new FluidGlassService(
+        new FluidGlassClient(
+          new HyprctlFluidGlassTransport(this.commandRunner),
+        ),
+        this.diagnostics,
+        new AgsScheduler(),
+        AGS_MONOTONIC_CLOCK,
+      )
+
+      this.connect("shutdown", () => {
+        void this.stopShell().catch(() => undefined)
+      })
       this.watchSignal(SIGINT)
       this.watchSignal(SIGTERM)
     }
@@ -35,16 +82,16 @@ export const HgsApplication = GObject.registerClass(
         return
       }
 
-      const display = Gdk.Display.get_default()
-      if (!display) {
-        throw new Error("No GDK display is available")
-      }
-
       this.started = true
       this.hold()
-      this.cssProvider = this.loadStyles(display)
-      this.surfaces = new SurfaceManager(this, display)
-      this.surfaces.start()
+      void this.startShell().catch((error) => {
+        this.diagnostics.error(
+          "lifecycle-start-failed",
+          "Shell startup failed",
+          { message: error instanceof Error ? error.message : String(error) },
+        )
+        void this.requestShutdown()
+      })
     }
 
     vfunc_command_line(commandLine: Gio.ApplicationCommandLine): number {
@@ -56,6 +103,15 @@ export const HgsApplication = GObject.registerClass(
 
       const args = commandLine.get_arguments()
       const result = routeRequest(args, {
+        configuration: {
+          path: this.configService.current?.path ?? null,
+          validity: this.configService.current?.validity ?? "loading",
+        },
+        fluidGlass: this.fluidGlass.status,
+        hyprland: {
+          available: this.hyprland.status.available,
+          activeWorkspace: this.hyprland.status.activeWorkspace,
+        },
         surfaceCount: this.surfaces?.size ?? 0,
       })
 
@@ -65,7 +121,7 @@ export const HgsApplication = GObject.registerClass(
 
       if (result.action === "quit") {
         GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-          this.quit()
+          void this.requestShutdown()
           return GLib.SOURCE_REMOVE
         })
       }
@@ -88,13 +144,68 @@ export const HgsApplication = GObject.registerClass(
       let sourceId = 0
       sourceId = GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal, () => {
         this.signalSources.delete(sourceId)
-        this.quit()
+        void this.requestShutdown()
         return GLib.SOURCE_REMOVE
       })
       this.signalSources.add(sourceId)
     }
 
-    private stopShell(): void {
+    private async startShell(): Promise<void> {
+      const display = Gdk.Display.get_default()
+      if (!display) {
+        throw new Error("No GDK display is available")
+      }
+
+      this.cssProvider = this.loadStyles(display)
+      this.surfaces = new SurfaceManager(this, display)
+      this.lifecycle = new ShellLifecycle({
+        loadConfiguration: () => this.configService.load(),
+        configurationLoaded: ({ effective }) => {
+          this.diagnostics.setMinimumLevel(effective.diagnostics.level)
+        },
+        startHyprland: () => this.hyprland.start(),
+        startFluidGlass: ({ effective }) =>
+          this.fluidGlass.start({
+            enabled: effective.fluidGlass.enabled,
+            activateProtocol: false,
+            material: effective.fluidGlass.material,
+          }),
+        startSurfaces: () => {
+          if (!this.surfaces) return
+          this.stopTargetSubscription = this.surfaces.subscribeTargets(
+            (targets) => {
+              void this.fluidGlass.setDesiredTargets(targets).catch((error) => {
+                this.diagnostics.error(
+                  "surface-target-reconcile-failed",
+                  "Fluid Glass desired targets could not be reconciled",
+                  { message: error instanceof Error ? error.message : String(error) },
+                )
+              })
+            },
+          )
+          this.surfaces.start()
+        },
+        stopSurfaceTargetChanges: () => {
+          this.stopTargetSubscription?.()
+          this.stopTargetSubscription = null
+        },
+        clearDesiredTargets: () => this.fluidGlass.setDesiredTargets([]),
+        stopFluidGlass: () => this.fluidGlass.stop(),
+        stopHyprland: () => this.hyprland.stop(),
+        stopSurfaces: () => this.surfaces?.stop(),
+      })
+      await this.lifecycle.start()
+    }
+
+    private stopShell(): Promise<void> {
+      if (this.stopping) {
+        return this.stopping
+      }
+      this.stopping = this.stopShellOnce()
+      return this.stopping
+    }
+
+    private async stopShellOnce(): Promise<void> {
       for (const sourceId of this.signalSources) {
         GLib.Source.remove(sourceId)
       }
@@ -104,7 +215,18 @@ export const HgsApplication = GObject.registerClass(
         return
       }
 
-      this.surfaces?.stop()
+      let stopError: unknown = null
+      try {
+        await this.lifecycle?.stop()
+      } catch (error) {
+        stopError = error
+        this.diagnostics.error(
+          "lifecycle-stop-failed",
+          "One or more shell cleanup operations failed",
+          { message: error instanceof Error ? error.message : String(error) },
+        )
+      }
+      this.lifecycle = null
       this.surfaces = null
 
       const display = Gdk.Display.get_default()
@@ -115,6 +237,17 @@ export const HgsApplication = GObject.registerClass(
       this.cssProvider = null
       this.started = false
       this.release()
+      if (stopError !== null) throw stopError
+    }
+
+    private async requestShutdown(): Promise<void> {
+      try {
+        await this.stopShell()
+      } catch {
+        // stopShellOnce has already recorded the cleanup failure.
+      } finally {
+        this.quit()
+      }
     }
   },
 )

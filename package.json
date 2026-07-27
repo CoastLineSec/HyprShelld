@@ -13,6 +13,7 @@
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "typecheck": "tsc -p tsconfig.json",
     "types": "npm run bootstrap",
+    "verify:runtime": "node tests/runtime/nested-hyprland.mjs",
     "verify:environment": "node scripts/verify-environment.mjs",
     "verify:install": "node --test tests/integration/install-layout.test.mjs",
     "verify:systemd": "node scripts/verify-systemd.mjs"

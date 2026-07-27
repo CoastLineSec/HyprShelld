@@ -34,6 +34,9 @@ npm run check
 
 The bootstrap and verification model is documented in
 [`docs/development.md`](docs/development.md).
+The configuration, service ownership, Hyprland boundary, and Fluid Glass v2
+fallback contract are recorded in
+[`docs/architecture/0001-shell-service-foundation.md`](docs/architecture/0001-shell-service-foundation.md).
 
 Start the development build from a Hyprland session:
 

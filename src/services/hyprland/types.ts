@@ -1,0 +1,30 @@
+export interface ActiveWorkspace {
+  readonly id: number
+  readonly name: string
+  readonly monitor: string
+}
+
+export type HyprlandFailureCode =
+  | "missing-executable"
+  | "command-failed"
+  | "timeout"
+  | "cancelled"
+  | "invalid-json"
+  | "invalid-response"
+
+export type HyprlandResult<T> =
+  | Readonly<{ ok: true; value: T }>
+  | Readonly<{
+      ok: false
+      code: HyprlandFailureCode
+      message: string
+    }>
+
+export interface HyprlandStatus {
+  readonly available: boolean
+  readonly activeWorkspace: ActiveWorkspace | null
+  readonly failure: Readonly<{
+    code: HyprlandFailureCode
+    message: string
+  }> | null
+}

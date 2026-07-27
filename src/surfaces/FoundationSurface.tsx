@@ -3,6 +3,7 @@ import { Astal, Gdk, Gtk } from "ags/gtk4"
 interface FoundationSurfaceProps {
   application: Gtk.Application
   monitor: Gdk.Monitor
+  namespace: string
   outputId: string
   surfaceId: string
 }
@@ -10,6 +11,7 @@ interface FoundationSurfaceProps {
 export function FoundationSurface({
   application,
   monitor,
+  namespace,
   outputId,
   surfaceId,
 }: FoundationSurfaceProps): Astal.Window {
@@ -19,7 +21,7 @@ export function FoundationSurface({
     <window
       name={`foundation-${surfaceId}`}
       application={application}
-      namespace={`hgs:foundation:${surfaceId}`}
+      namespace={namespace}
       class="hgs-foundation-window"
       visible
       gdkmonitor={monitor}

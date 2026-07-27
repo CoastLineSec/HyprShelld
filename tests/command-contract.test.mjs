@@ -20,6 +20,7 @@ test("exposes the development command hierarchy", () => {
     "typecheck",
     "verify:environment",
     "verify:install",
+    "verify:runtime",
     "verify:systemd",
   ]) {
     assert.equal(typeof manifest.scripts[name], "string", `${name} is missing`)
