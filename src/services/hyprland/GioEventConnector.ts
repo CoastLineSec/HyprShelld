@@ -6,6 +6,7 @@ import type {
   HyprlandEventConnectionHandlers,
   HyprlandEventConnector,
 } from "./HyprlandEventMonitor.ts"
+import { HyprlandEventByteDecoder } from "./EventByteDecoder.ts"
 
 export class GioEventConnector implements HyprlandEventConnector {
   private readonly pending = new Set<Gio.Cancellable>()
@@ -37,7 +38,7 @@ export class GioEventConnector implements HyprlandEventConnector {
           }
 
           const input = connection.get_input_stream()
-          const decoder = new TextDecoder("utf-8", { fatal: true })
+          const decoder = new HyprlandEventByteDecoder()
           let closed = false
           const close = (): void => {
             if (closed) return
@@ -70,7 +71,7 @@ export class GioEventConnector implements HyprlandEventConnector {
                     handlers.onError()
                     return
                   }
-                  handlers.onData(decoder.decode(data, { stream: true }))
+                  handlers.onData(decoder.push(data))
                   readNext()
                 } catch {
                   close()
