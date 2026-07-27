@@ -2,18 +2,17 @@
 
 This is the official HyprGlassShell Wiki.
 
-HyprGlassShell is an AGS, Astal, Gnim, and GTK 4 shell foundation for
-Hyprland. The current build creates an output-aware layer surface on each
-detected monitor, reads a versioned local configuration, reports a small
-read-only Hyprland state subset, exposes local lifecycle commands, and can
-activate verified HyprFluidGlass v2 presentation with a fail-safe neutral
-fallback.
+HyprGlassShell is an AGS, Astal, Gnim, and GTK 4 shell for Hyprland. The
+current build creates a top bar on each detected monitor, displays the active
+workspace for that monitor and a shared local clock, reads versioned local
+configuration, exposes local lifecycle commands, and can activate verified
+HyprFluidGlass v2 presentation with a fail-safe neutral fallback.
 
-The project is in early development. The current surface is a foundation
-runtime surface rather than a configurable bar, and normal system installation
-is not currently supported.
+The project is in early development. The current bar has a fixed layout and
+normal system installation is not currently supported.
 
 - [Getting started](getting-started/index.md)
+- [Shell](shell/index.md)
 - [Concepts](concepts/index.md)
 - [Configuration](configuration/index.md)
 - [Fluid Glass](appearance/fluid-glass.md)

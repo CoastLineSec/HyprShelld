@@ -37,6 +37,7 @@ Returns exit status 0 and JSON containing:
 - configuration path and validity
 - whether Hyprland state is available
 - active workspace ID, name, and monitor when available
+- authoritative workspace state for each monitor
 - whether Fluid Glass is configured
 - whether Fluid Glass transport, plugin compatibility, and renderer readiness
   are active
@@ -46,8 +47,10 @@ Returns exit status 0 and JSON containing:
 - whether any desired surface still requires its neutral fallback
 - the last safe Fluid Glass error code, when present
 - the selected compositor-instance identity
-- current foundation-surface count
-- current glass and neutral presentation counts
+- current bar count
+- shared clock availability and formatted text
+- per-output bar namespace, target ID, presentation mode, and workspace state
+- current glass and neutral bar counts
 - running state
 
 The response does not expose Fluid Glass session credentials or private

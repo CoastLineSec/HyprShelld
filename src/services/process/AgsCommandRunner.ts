@@ -1,5 +1,5 @@
 import GLib from "gi://GLib?version=2.0"
-import { subprocess } from "ags/process"
+import Gio from "gi://Gio?version=2.0"
 import { timeout, type Timer } from "ags/time"
 
 import type {
@@ -38,9 +38,8 @@ export class AgsCommandRunner implements CommandRunner {
       let settled = false
       let timer: Timer | null = null
       let unsubscribe: () => void = () => undefined
-      const stdout: string[] = []
-      const stderr: string[] = []
-      let process: ReturnType<typeof subprocess>
+      const cancellable = new Gio.Cancellable()
+      let process: Gio.Subprocess | null = null
 
       const finish = (result: CommandResult): void => {
         if (settled) {
@@ -52,11 +51,23 @@ export class AgsCommandRunner implements CommandRunner {
         resolve(result)
       }
 
+      if (options.signal?.cancelled) {
+        finish({
+          ok: false,
+          kind: "cancelled",
+          message: "Command was cancelled",
+          stdout: "",
+          stderr: "",
+          exitCode: null,
+        })
+        return
+      }
+
       try {
-        process = subprocess(
+        process = Gio.Subprocess.new(
           [...argv],
-          (line) => stdout.push(line),
-          (line) => stderr.push(line),
+          Gio.SubprocessFlags.STDOUT_PIPE |
+            Gio.SubprocessFlags.STDERR_PIPE,
         )
       } catch (error) {
         finish({
@@ -70,56 +81,92 @@ export class AgsCommandRunner implements CommandRunner {
         return
       }
 
-      process.connect("exit", (_source, code, signaled) => {
-        const out = stdout.join("\n").trim()
-        const err = stderr.join("\n").trim()
-        if (signaled) {
-          finish({
-            ok: false,
-            kind: options.signal?.cancelled ? "cancelled" : "nonzero-exit",
-            message: `Command terminated by signal ${code}`,
-            stdout: out,
-            stderr: err,
-            exitCode: null,
-          })
-        } else if (code !== 0) {
-          finish({
-            ok: false,
-            kind: "nonzero-exit",
-            message: err || `Command exited with status ${code}`,
-            stdout: out,
-            stderr: err,
-            exitCode: code,
-          })
-        } else {
-          finish({ ok: true, stdout: out, stderr: err, exitCode: 0 })
-        }
-      })
-
       timer = timeout(Math.max(1, options.timeoutMs), () => {
-        process.kill()
         finish({
           ok: false,
           kind: "timeout",
           message: `Command exceeded ${options.timeoutMs} ms`,
-          stdout: stdout.join("\n").trim(),
-          stderr: stderr.join("\n").trim(),
+          stdout: "",
+          stderr: "",
           exitCode: null,
         })
+        cancellable.cancel()
+        process?.force_exit()
       })
 
       unsubscribe =
         options.signal?.subscribe(() => {
-          process.kill()
           finish({
             ok: false,
             kind: "cancelled",
             message: "Command was cancelled",
-            stdout: stdout.join("\n").trim(),
-            stderr: stderr.join("\n").trim(),
+            stdout: "",
+            stderr: "",
             exitCode: null,
           })
+          cancellable.cancel()
+          process?.force_exit()
         }) ?? (() => undefined)
+
+      process.communicate_utf8_async(
+        null,
+        cancellable,
+        (source, result) => {
+          if (settled) {
+            try {
+              source?.communicate_utf8_finish(result)
+            } catch {
+              // Cancellation and forced exit are expected after settlement.
+            }
+            return
+          }
+          try {
+            const [, stdout, stderr] =
+              source?.communicate_utf8_finish(result) ?? [false, "", ""]
+            const out = stdout.trim()
+            const err = stderr.trim()
+            if (process?.get_if_signaled()) {
+              finish({
+                ok: false,
+                kind: "nonzero-exit",
+                message: `Command terminated by signal ${process.get_term_sig()}`,
+                stdout: out,
+                stderr: err,
+                exitCode: null,
+              })
+            } else {
+              const exitCode = process?.get_exit_status() ?? 1
+              if (exitCode !== 0) {
+                finish({
+                  ok: false,
+                  kind: "nonzero-exit",
+                  message: err || `Command exited with status ${exitCode}`,
+                  stdout: out,
+                  stderr: err,
+                  exitCode,
+                })
+              } else {
+                finish({
+                  ok: true,
+                  stdout: out,
+                  stderr: err,
+                  exitCode: 0,
+                })
+              }
+            }
+          } catch (error) {
+            finish({
+              ok: false,
+              kind: "spawn-error",
+              message:
+                error instanceof Error ? error.message : String(error),
+              stdout: "",
+              stderr: "",
+              exitCode: null,
+            })
+          }
+        },
+      )
     })
   }
 }

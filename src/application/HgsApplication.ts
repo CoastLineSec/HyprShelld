@@ -23,6 +23,7 @@ import { GioEventConnector } from "../services/hyprland/GioEventConnector.ts"
 import { HyprlandEventMonitor } from "../services/hyprland/HyprlandEventMonitor.ts"
 import { HyprlandService } from "../services/hyprland/HyprlandService.ts"
 import { AgsCommandRunner } from "../services/process/AgsCommandRunner.ts"
+import { ClockService } from "../services/time/ClockService.ts"
 import { SurfaceManager } from "../surfaces/SurfaceManager"
 
 const APPLICATION_ID = "io.github.coastlinesec.hgs"
@@ -34,14 +35,18 @@ export const HgsApplication = GObject.registerClass(
     private readonly diagnostics = new DiagnosticService()
     private readonly commandRunner = new AgsCommandRunner()
     private readonly configService: ConfigService
+    private readonly eventMonitor: HyprlandEventMonitor
     private readonly hyprland: HyprlandService
     private readonly fluidGlass: FluidGlassService
+    private readonly clock: ClockService
     private cssProvider: Gtk.CssProvider | null = null
     private lifecycle: ShellLifecycle | null = null
     private readonly signalSources = new Set<number>()
     private surfaces: SurfaceManager | null = null
     private stopTargetSubscription: (() => void) | null = null
     private stopPresentationSubscription: (() => void) | null = null
+    private stopWorkspaceSubscription: (() => void) | null = null
+    private stopClockSubscription: (() => void) | null = null
     private presentationRevision = 0
     private started = false
     private stopping: Promise<void> | null = null
@@ -61,13 +66,20 @@ export const HgsApplication = GObject.registerClass(
         new GioConfigFileSystem(),
         this.diagnostics,
       )
-      this.hyprland = new HyprlandService(
-        new HyprlandClient(this.commandRunner),
-        this.diagnostics,
-      )
       const compositorInstance =
         GLib.getenv("HYPRLAND_INSTANCE_SIGNATURE") ?? ""
       const scheduler = new AgsScheduler()
+      this.eventMonitor = new HyprlandEventMonitor(
+        new GioEventConnector(),
+        scheduler,
+      )
+      this.hyprland = new HyprlandService(
+        new HyprlandClient(this.commandRunner),
+        this.diagnostics,
+        this.eventMonitor,
+        scheduler,
+      )
+      this.clock = new ClockService(scheduler)
       this.fluidGlass = new FluidGlassService(
         new FluidGlassClient(
           new HyprctlFluidGlassTransport(
@@ -78,7 +90,7 @@ export const HgsApplication = GObject.registerClass(
         this.diagnostics,
         scheduler,
         AGS_MONOTONIC_CLOCK,
-        new HyprlandEventMonitor(new GioEventConnector(), scheduler),
+        this.eventMonitor,
       )
 
       this.connect("shutdown", () => {
@@ -122,14 +134,9 @@ export const HgsApplication = GObject.registerClass(
         hyprland: {
           available: this.hyprland.status.available,
           activeWorkspace: this.hyprland.status.activeWorkspace,
+          workspaces: this.hyprland.status.workspaces,
         },
-        surfaceCount: this.surfaces?.size ?? 0,
-        presentation: {
-          glass: this.surfaces?.glassReadyCount ?? 0,
-          neutral:
-            (this.surfaces?.size ?? 0) -
-            (this.surfaces?.glassReadyCount ?? 0),
-        },
+        bars: this.surfaces?.status,
       })
 
       commandLine.print_literal(`${result.response}\n`)
@@ -180,22 +187,31 @@ export const HgsApplication = GObject.registerClass(
         configurationLoaded: ({ effective }) => {
           this.diagnostics.setMinimumLevel(effective.diagnostics.level)
         },
-        startHyprland: () => this.hyprland.start(),
+        startHyprland: async () => {
+          this.eventMonitor.start(this.eventSocketPath())
+          try {
+            await this.hyprland.start()
+          } catch (error) {
+            this.eventMonitor.stop()
+            throw error
+          }
+        },
         startFluidGlass: ({ effective }) =>
           this.fluidGlass.start({
             enabled: effective.fluidGlass.enabled,
             material: effective.fluidGlass.material,
             compositorInstance:
               GLib.getenv("HYPRLAND_INSTANCE_SIGNATURE") ?? "",
-            eventSocketPath: GLib.build_filenamev([
-              GLib.getenv("XDG_RUNTIME_DIR") ?? "",
-              "hypr",
-              GLib.getenv("HYPRLAND_INSTANCE_SIGNATURE") ?? "",
-              ".socket2.sock",
-            ]),
           }),
         startSurfaces: () => {
           if (!this.surfaces) return
+          this.clock.start()
+          this.stopWorkspaceSubscription = this.hyprland.subscribeStatus(
+            (status) => this.surfaces?.setWorkspaceStatus(status),
+          )
+          this.stopClockSubscription = this.clock.subscribe(
+            (status) => this.surfaces?.setClockStatus(status),
+          )
           this.stopTargetSubscription = this.surfaces.subscribeTargets(
             (targets) =>
               this.fluidGlass.setDesiredTargets(targets).catch((error) => {
@@ -226,13 +242,30 @@ export const HgsApplication = GObject.registerClass(
           this.stopTargetSubscription = null
           this.stopPresentationSubscription?.()
           this.stopPresentationSubscription = null
+          this.stopWorkspaceSubscription?.()
+          this.stopWorkspaceSubscription = null
+          this.stopClockSubscription?.()
+          this.stopClockSubscription = null
+          this.clock.stop()
         },
         clearDesiredTargets: () => this.fluidGlass.setDesiredTargets([]),
         stopFluidGlass: () => this.fluidGlass.stop(),
-        stopHyprland: () => this.hyprland.stop(),
+        stopHyprland: () => {
+          this.hyprland.stop()
+          this.eventMonitor.stop()
+        },
         stopSurfaces: () => this.surfaces?.stop(),
       })
       await this.lifecycle.start()
+    }
+
+    private eventSocketPath(): string {
+      return GLib.build_filenamev([
+        GLib.getenv("XDG_RUNTIME_DIR") ?? "",
+        "hypr",
+        GLib.getenv("HYPRLAND_INSTANCE_SIGNATURE") ?? "",
+        ".socket2.sock",
+      ])
     }
 
     private stopShell(): Promise<void> {

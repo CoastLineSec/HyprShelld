@@ -1,3 +1,5 @@
+import type { BarStatus } from "../bar/types.ts"
+
 export interface RequestContext {
   configuration?: Readonly<{
     path: string | null
@@ -29,12 +31,14 @@ export interface RequestContext {
       name: string
       monitor: string
     }> | null
+    workspaces: readonly Readonly<{
+      id: number
+      name: string
+      monitor: string
+      focused: boolean
+    }>[]
   }>
-  surfaceCount: number
-  presentation?: Readonly<{
-    glass: number
-    neutral: number
-  }>
+  bars?: BarStatus
 }
 
 export interface RequestResult {
@@ -98,12 +102,36 @@ export function routeRequest(
                 monitor: context.hyprland.activeWorkspace.monitor,
               }
             : null,
+          workspaces: (context.hyprland?.workspaces ?? []).map(
+            ({ id, name, monitor, focused }) => ({
+              id,
+              name,
+              monitor,
+              focused,
+            }),
+          ),
         },
         running: true,
-        surfaces: context.surfaceCount,
-        presentation: {
-          glass: context.presentation?.glass ?? 0,
-          neutral: context.presentation?.neutral ?? context.surfaceCount,
+        bars: {
+          count: context.bars?.count ?? 0,
+          glass: context.bars?.glass ?? 0,
+          neutral: context.bars?.neutral ?? context.bars?.count ?? 0,
+          clock: {
+            available: context.bars?.clock.available ?? false,
+            text: context.bars?.clock.text ?? "Time unavailable",
+          },
+          outputs: (context.bars?.outputs ?? []).map((output) => ({
+            outputId: output.outputId,
+            namespace: output.namespace,
+            targetId: output.targetId,
+            presentation: output.presentation,
+            workspace: {
+              available: output.workspace.available,
+              id: output.workspace.id,
+              name: output.workspace.name,
+              text: output.workspace.text,
+            },
+          })),
         },
       })
     case "quit":

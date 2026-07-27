@@ -2,8 +2,26 @@ import type {
   CancellationSignal,
   CommandRunner,
 } from "../process/CommandRunner.ts"
-import { parseActiveWorkspace } from "./protocol.ts"
-import type { ActiveWorkspace, HyprlandResult } from "./types.ts"
+import {
+  parseActiveWorkspace,
+  parseMonitorWorkspaces,
+} from "./protocol.ts"
+import type {
+  ActiveWorkspace,
+  HyprlandFailureCode,
+  HyprlandResult,
+  MonitorWorkspace,
+} from "./types.ts"
+
+function failureCode(kind: string): HyprlandFailureCode {
+  return kind === "missing-executable"
+    ? "missing-executable"
+    : kind === "timeout"
+      ? "timeout"
+      : kind === "cancelled"
+        ? "cancelled"
+        : "command-failed"
+}
 
 export class HyprlandClient {
   private readonly runner: CommandRunner
@@ -22,16 +40,29 @@ export class HyprlandClient {
       { timeoutMs: this.timeoutMs, signal },
     )
     if (!command.ok) {
-      const code =
-        command.kind === "missing-executable"
-          ? "missing-executable"
-          : command.kind === "timeout"
-            ? "timeout"
-            : command.kind === "cancelled"
-              ? "cancelled"
-              : "command-failed"
-      return { ok: false, code, message: command.message }
+      return {
+        ok: false,
+        code: failureCode(command.kind),
+        message: command.message,
+      }
     }
     return parseActiveWorkspace(command.stdout)
+  }
+
+  async monitorWorkspaces(
+    signal?: CancellationSignal,
+  ): Promise<HyprlandResult<readonly MonitorWorkspace[]>> {
+    const command = await this.runner.run(
+      ["hyprctl", "-j", "monitors"],
+      { timeoutMs: this.timeoutMs, signal },
+    )
+    if (!command.ok) {
+      return {
+        ok: false,
+        code: failureCode(command.kind),
+        message: command.message,
+      }
+    }
+    return parseMonitorWorkspaces(command.stdout)
   }
 }

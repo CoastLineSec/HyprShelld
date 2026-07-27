@@ -74,6 +74,10 @@ test("event stream handles complete, split, and multiple events", () => {
       signal: "readiness",
     },
     {
+      kind: "workspace",
+      signal: "workspace-changed",
+    },
+    {
       kind: "fluid-glass",
       source: "hgsglass",
       signal: "liveness",
@@ -83,7 +87,11 @@ test("event stream handles complete, split, and multiple events", () => {
 
 test("malformed irrelevant events are ignored while relevant uncertainty is surfaced", () => {
   const stream = new HyprlandEventStream()
-  assert.deepEqual(stream.push("workspace>>not-json\n"), [])
+  assert.deepEqual(stream.push("irrelevant-without-separator\n"), [])
+  assert.deepEqual(stream.push("workspace\n"), [{
+    kind: "workspace-uncertain",
+    reason: "malformed-relevant-event",
+  }])
   assert.deepEqual(stream.push("hyprfluidglass>>not-json\n"), [{
     kind: "fluid-glass-uncertain",
     reason: "malformed-relevant-event",
@@ -93,14 +101,37 @@ test("malformed irrelevant events are ignored while relevant uncertainty is surf
 test("event buffering is bounded and resets after overflow", () => {
   const stream = new HyprlandEventStream(64)
   assert.deepEqual(stream.push("x".repeat(65)), [{
-    kind: "fluid-glass-uncertain",
-    reason: "buffer-limit",
-  }])
+      kind: "fluid-glass-uncertain",
+      reason: "buffer-limit",
+    }, {
+      kind: "workspace-uncertain",
+      reason: "buffer-limit",
+    }])
   assert.deepEqual(stream.push('hgsglass>>{"kind":"farewell"}\n'), [{
     kind: "fluid-glass",
     source: "hgsglass",
     signal: "farewell",
   }])
+})
+
+test("workspace and monitor events become typed refresh signals without payload retention", () => {
+  const stream = new HyprlandEventStream()
+  assert.deepEqual(
+    stream.push(
+      "workspacev2>>7,private-name\n" +
+      "renameworkspace>>7,renamed\n" +
+      "focusedmon>>DP-1,7\n" +
+      "monitoraddedv2>>2,DP-2,private-description\n" +
+      "monitorremoved>>DP-3\n",
+    ),
+    [
+      { kind: "workspace", signal: "workspace-changed" },
+      { kind: "workspace", signal: "workspace-renamed" },
+      { kind: "workspace", signal: "focused-monitor-changed" },
+      { kind: "workspace", signal: "monitors-changed" },
+      { kind: "workspace", signal: "monitors-changed" },
+    ],
+  )
 })
 
 test("typed notifications never retain ownership tokens or raw payloads", () => {

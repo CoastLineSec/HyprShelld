@@ -4,6 +4,10 @@ export interface ActiveWorkspace {
   readonly monitor: string
 }
 
+export interface MonitorWorkspace extends ActiveWorkspace {
+  readonly focused: boolean
+}
+
 export type HyprlandFailureCode =
   | "missing-executable"
   | "command-failed"
@@ -23,6 +27,7 @@ export type HyprlandResult<T> =
 export interface HyprlandStatus {
   readonly available: boolean
   readonly activeWorkspace: ActiveWorkspace | null
+  readonly workspaces: readonly MonitorWorkspace[]
   readonly failure: Readonly<{
     code: HyprlandFailureCode
     message: string

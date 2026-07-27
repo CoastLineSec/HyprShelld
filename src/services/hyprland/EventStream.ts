@@ -8,9 +8,34 @@ export type HyprlandEventNotification =
       kind: "fluid-glass-uncertain"
       reason: "malformed-relevant-event" | "buffer-limit"
     }>
+  | Readonly<{
+      kind: "workspace"
+      signal:
+        | "workspace-changed"
+        | "workspace-renamed"
+        | "focused-monitor-changed"
+        | "monitors-changed"
+    }>
+  | Readonly<{
+      kind: "workspace-uncertain"
+      reason: "malformed-relevant-event" | "buffer-limit"
+    }>
 
 const EVENT_SEPARATOR = ">>"
 const FLUID_GLASS_EVENTS = new Set(["hyprfluidglass", "hgsglass"])
+type WorkspaceSignal = Extract<
+  HyprlandEventNotification,
+  { kind: "workspace" }
+>["signal"]
+const WORKSPACE_EVENTS: ReadonlyMap<string, WorkspaceSignal> = new Map([
+  ["workspace", "workspace-changed"],
+  ["workspacev2", "workspace-changed"],
+  ["renameworkspace", "workspace-renamed"],
+  ["focusedmon", "focused-monitor-changed"],
+  ["monitoradded", "monitors-changed"],
+  ["monitoraddedv2", "monitors-changed"],
+  ["monitorremoved", "monitors-changed"],
+] as const)
 
 export class HyprlandEventStream {
   private buffered = ""
@@ -25,10 +50,16 @@ export class HyprlandEventStream {
     this.buffered += chunk
     if (this.buffered.length > this.maximumBufferBytes) {
       this.buffered = ""
-      return [{
-        kind: "fluid-glass-uncertain",
-        reason: "buffer-limit",
-      }]
+      return [
+        {
+          kind: "fluid-glass-uncertain",
+          reason: "buffer-limit",
+        },
+        {
+          kind: "workspace-uncertain",
+          reason: "buffer-limit",
+        },
+      ]
     }
 
     const notifications: HyprlandEventNotification[] = []
@@ -50,16 +81,32 @@ export class HyprlandEventStream {
   private parseLine(line: string): HyprlandEventNotification | null {
     const separator = line.indexOf(EVENT_SEPARATOR)
     if (separator < 0) {
-      return FLUID_GLASS_EVENTS.has(line.trim())
-        ? {
+      const name = line.trim()
+      if (FLUID_GLASS_EVENTS.has(name)) {
+        return {
             kind: "fluid-glass-uncertain",
+            reason: "malformed-relevant-event",
+          }
+      }
+      return WORKSPACE_EVENTS.has(name)
+        ? {
+            kind: "workspace-uncertain",
             reason: "malformed-relevant-event",
           }
         : null
     }
     const name = line.slice(0, separator)
-    if (!FLUID_GLASS_EVENTS.has(name)) return null
     const payload = line.slice(separator + EVENT_SEPARATOR.length)
+    const workspaceSignal = WORKSPACE_EVENTS.get(name)
+    if (workspaceSignal) {
+      return payload.length > 0
+        ? { kind: "workspace", signal: workspaceSignal }
+        : {
+            kind: "workspace-uncertain",
+            reason: "malformed-relevant-event",
+          }
+    }
+    if (!FLUID_GLASS_EVENTS.has(name)) return null
     let parsed: Record<string, unknown>
     try {
       const value: unknown = JSON.parse(payload)

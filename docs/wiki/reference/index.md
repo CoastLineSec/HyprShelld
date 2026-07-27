@@ -10,12 +10,21 @@
 | Configuration | `${XDG_CONFIG_HOME:-$HOME/.config}/hyprglassshell/config.json` |
 | Repository build | `build/hgs` |
 | User service name | `hgs.service` |
-| Foundation window name | `foundation-<output-id>` |
-| Layer namespace | `hgs:foundation:<output-id>` |
-| Fluid Glass target ID | `foundation-<output-id>` |
+| Bar window name | `bar-<output-id>` |
+| Layer namespace | `hgs:bar:<output-id>` |
+| Fluid Glass target ID | `bar-<output-id>` |
+| Bar edge and layer | Top edge, top layer |
+| Bar content height | 44 logical pixels |
+| Bar outer margins | 12 horizontal, 8 vertical logical pixels |
+| Bar material radius | 18 logical pixels |
+| Clock format | Locale-formatted abbreviated weekday, month and day, ` · `, then hour and minute |
 
 Output IDs contain ASCII letters, digits, dots, underscores, and hyphens.
 Collisions within one process receive a numeric suffix.
+
+The bar contains a leading workspace region, a true-centered clock region, and
+an empty trailing region. The workspace item is read-only. The clock uses
+local system time and does not display seconds.
 
 ## Configuration defaults
 

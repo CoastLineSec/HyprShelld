@@ -19,6 +19,8 @@ const wikiIndex = join(wikiRoot, "index.md")
 const requiredWikiFiles = [
   "index.md",
   "getting-started/index.md",
+  "shell/index.md",
+  "shell/bar.md",
   "concepts/index.md",
   "configuration/index.md",
   "appearance/fluid-glass.md",
@@ -205,6 +207,22 @@ test("documents the active Fluid Glass setting without exposing credentials", ()
   assert.doesNotMatch(page, /owner-token|session[_-]?token|password\s*[:=]/i)
 })
 
+test("documents only the implemented bar contract", () => {
+  const page = readFileSync(
+    join(wikiRoot, "shell", "bar.md"),
+    "utf8",
+  )
+  assert.match(page, /one exclusive top bar for each monitor/i)
+  assert.match(page, /workspace unavailable/i)
+  assert.match(page, /hgs:bar:<output-id>/)
+  assert.match(page, /right region is structurally present but empty/i)
+  assert.match(page, /read-only/i)
+  assert.doesNotMatch(
+    page,
+    /configurable edge|multiple bars|system tray|audio control|network control/i,
+  )
+})
+
 test("documents exactly the implemented local commands", () => {
   const page = readFileSync(
     join(wikiRoot, "command-line", "index.md"),
@@ -218,13 +236,13 @@ test("documents exactly the implemented local commands", () => {
 
   for (const command of expected) {
     assert.equal(
-      routeRequest([command], { surfaceCount: 0 }).exitCode,
+      routeRequest([command], {}).exitCode,
       0,
       `${command} must remain implemented`,
     )
   }
   assert.equal(
-    routeRequest(["not-a-command"], { surfaceCount: 0 }).exitCode,
+    routeRequest(["not-a-command"], {}).exitCode,
     2,
   )
 })

@@ -4,7 +4,7 @@ import test from "node:test"
 import { routeRequest } from "../src/application/requests.ts"
 
 test("defaults to a status response", () => {
-  const response = routeRequest([], { surfaceCount: 3 })
+  const response = routeRequest([], {})
   assert.equal(response.exitCode, 0)
   assert.deepEqual(JSON.parse(response.response), {
     ok: true,
@@ -30,17 +30,21 @@ test("defaults to a status response", () => {
         compositorInstance: null,
         lastErrorCode: null,
       },
-      hyprland: { available: false, activeWorkspace: null },
+      hyprland: { available: false, activeWorkspace: null, workspaces: [] },
       running: true,
-      surfaces: 3,
-      presentation: { glass: 0, neutral: 3 },
+      bars: {
+        count: 0,
+        glass: 0,
+        neutral: 0,
+        clock: { available: false, text: "Time unavailable" },
+        outputs: [],
+      },
     },
   })
 })
 
 test("reports service ownership without exposing plugin secrets", () => {
   const response = routeRequest(["status"], {
-    surfaceCount: 2,
     configuration: {
       path: "/tmp/config/hyprglassshell/config.json",
       validity: "valid",
@@ -48,6 +52,28 @@ test("reports service ownership without exposing plugin secrets", () => {
     hyprland: {
       available: true,
       activeWorkspace: { id: 3, name: "3", monitor: "DP-1" },
+      workspaces: [
+        { id: 3, name: "3", monitor: "DP-1", focused: true },
+        { id: 7, name: "docs", monitor: "HDMI-A-1", focused: false },
+      ],
+    },
+    bars: {
+      count: 2,
+      glass: 1,
+      neutral: 1,
+      clock: { available: true, text: "Mon, Jul 27 · 8:42 AM" },
+      outputs: [{
+        outputId: "DP-1",
+        namespace: "hgs:bar:DP-1",
+        targetId: "bar-DP-1",
+        presentation: "glass",
+        workspace: {
+          available: true,
+          id: 3,
+          name: "3",
+          text: "Workspace 3",
+        },
+      }],
     },
     fluidGlass: {
       configured: true,
@@ -73,6 +99,9 @@ test("reports service ownership without exposing plugin secrets", () => {
   const result = JSON.parse(response.response).result
   assert.equal(result.configuration.validity, "valid")
   assert.equal(result.hyprland.activeWorkspace.name, "3")
+  assert.equal(result.hyprland.workspaces[1].name, "docs")
+  assert.equal(result.bars.count, 2)
+  assert.equal(result.bars.outputs[0].namespace, "hgs:bar:DP-1")
   assert.deepEqual(result.fluidGlass, {
     configured: true,
     transportActive: true,
@@ -94,10 +123,12 @@ test("reports service ownership without exposing plugin secrets", () => {
   })
   assert.equal(JSON.stringify(result).includes("owner-token"), false)
   assert.equal(JSON.stringify(result).includes("message"), false)
+  assert.equal(JSON.stringify(result).includes("foundation"), false)
+  assert.equal(Object.hasOwn(result, "surfaces"), false)
 })
 
 test("answers health probes", () => {
-  const response = routeRequest(["ping"], { surfaceCount: 0 })
+  const response = routeRequest(["ping"], {})
   assert.deepEqual(JSON.parse(response.response), {
     ok: true,
     result: { reply: "pong" },
@@ -105,13 +136,13 @@ test("answers health probes", () => {
 })
 
 test("requests an orderly shutdown", () => {
-  const response = routeRequest(["quit"], { surfaceCount: 1 })
+  const response = routeRequest(["quit"], {})
   assert.equal(response.action, "quit")
   assert.equal(response.exitCode, 0)
 })
 
 test("rejects unknown commands", () => {
-  const response = routeRequest(["launch"], { surfaceCount: 1 })
+  const response = routeRequest(["launch"], {})
   assert.equal(response.action, "none")
   assert.equal(response.exitCode, 2)
   assert.equal(JSON.parse(response.response).error.code, "unknown-command")

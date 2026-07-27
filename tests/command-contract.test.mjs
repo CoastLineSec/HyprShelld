@@ -21,11 +21,23 @@ test("exposes the development command hierarchy", () => {
     "verify:environment",
     "verify:install",
     "verify:runtime",
+    "verify:runtime:glass",
     "verify:systemd",
   ]) {
     assert.equal(typeof manifest.scripts[name], "string", `${name} is missing`)
   }
   assert.equal(manifest.scripts.types, "npm run bootstrap")
+})
+
+test("collects finite command output before reporting process completion", () => {
+  const source = readFileSync(
+    join(projectRoot, "src", "services", "process", "AgsCommandRunner.ts"),
+    "utf8",
+  )
+  assert.match(source, /communicate_utf8_async/)
+  assert.match(source, /communicate_utf8_finish/)
+  assert.doesNotMatch(source, /from "ags\/process"/)
+  assert.doesNotMatch(source, /\bsh\b|shell_parse_argv/)
 })
 
 test("runs complete verification stages in the intended order", () => {

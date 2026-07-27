@@ -1,65 +1,204 @@
 import type { DiagnosticService } from "../../diagnostics/DiagnosticService.ts"
+import type {
+  FluidGlassScheduler as Scheduler,
+  ScheduledTask,
+} from "../fluidglass/scheduler.ts"
 import {
   CancellationController,
 } from "../process/CommandRunner.ts"
 import type { HyprlandClient } from "./HyprlandClient.ts"
-import type { HyprlandStatus } from "./types.ts"
+import type {
+  HyprlandEventMonitor,
+  HyprlandEventMonitorListener,
+} from "./HyprlandEventMonitor.ts"
+import type {
+  HyprlandFailureCode,
+  HyprlandStatus,
+} from "./types.ts"
 
 const INITIAL_STATUS: HyprlandStatus = Object.freeze({
   available: false,
   activeWorkspace: null,
+  workspaces: Object.freeze([]),
   failure: null,
 })
 
 export class HyprlandService {
   private readonly client: HyprlandClient
   private readonly diagnostics: DiagnosticService
+  private readonly events: HyprlandEventMonitor
+  private readonly scheduler: Scheduler
   private cancellation: CancellationController | null = null
   private serviceStatus: HyprlandStatus = INITIAL_STATUS
+  private readonly listeners = new Set<(status: HyprlandStatus) => void>()
+  private stopEvents: (() => void) | null = null
+  private refreshTask: ScheduledTask | null = null
+  private refreshPromise: Promise<void> | null = null
+  private refreshRequested = false
+  private retryAttempts = 0
+  private epoch = 0
+  private running = false
 
-  constructor(client: HyprlandClient, diagnostics: DiagnosticService) {
+  constructor(
+    client: HyprlandClient,
+    diagnostics: DiagnosticService,
+    events: HyprlandEventMonitor,
+    scheduler: Scheduler,
+  ) {
     this.client = client
     this.diagnostics = diagnostics
+    this.events = events
+    this.scheduler = scheduler
   }
 
   get status(): HyprlandStatus {
     return this.serviceStatus
   }
 
+  subscribeStatus(listener: (status: HyprlandStatus) => void): () => void {
+    this.listeners.add(listener)
+    listener(this.serviceStatus)
+    return () => this.listeners.delete(listener)
+  }
+
   async start(): Promise<void> {
     this.stop()
-    const cancellation = new CancellationController()
-    this.cancellation = cancellation
-    const result = await this.client.activeWorkspace(cancellation.signal)
-    if (this.cancellation !== cancellation || cancellation.signal.cancelled) {
-      return
-    }
-    if (result.ok) {
-      this.serviceStatus = Object.freeze({
-        available: true,
-        activeWorkspace: result.value,
-        failure: null,
-      })
-      this.diagnostics.info("hyprland-available", "Hyprland state adapter is available", {
-        workspaceId: result.value.id,
-        monitor: result.value.monitor,
-      })
-    } else {
-      this.serviceStatus = Object.freeze({
-        available: false,
-        activeWorkspace: null,
-        failure: Object.freeze({ code: result.code, message: result.message }),
-      })
-      this.diagnostics.warning(
-        "hyprland-unavailable",
-        "Hyprland state is temporarily unavailable",
-        { code: result.code },
-      )
-    }
+    this.running = true
+    this.epoch += 1
+    this.stopEvents = this.events.subscribe((event) => this.onEvent(event))
+    await this.refreshAuthoritative()
   }
 
   stop(): void {
+    this.running = false
+    this.epoch += 1
     this.cancellation?.cancel()
     this.cancellation = null
+    this.refreshTask?.cancel()
+    this.refreshTask = null
+    this.refreshPromise = null
+    this.refreshRequested = false
+    this.retryAttempts = 0
+    this.stopEvents?.()
+    this.stopEvents = null
+    this.setStatus(INITIAL_STATUS)
+  }
+
+  private requestRefresh(delayMs = 40): void {
+    if (!this.running || this.refreshTask) return
+    this.refreshTask = this.scheduler.schedule(delayMs, () => {
+      this.refreshTask = null
+      void this.refreshAuthoritative()
+    })
+  }
+
+  private refreshAuthoritative(): Promise<void> {
+    this.refreshTask?.cancel()
+    this.refreshTask = null
+    if (!this.running) return Promise.resolve()
+    if (this.refreshPromise) {
+      this.refreshRequested = true
+      return this.refreshPromise
+    }
+
+    const refresh = this.refreshOnce()
+    this.refreshPromise = refresh
+    const finished = (): void => {
+      if (this.refreshPromise !== refresh) return
+      this.refreshPromise = null
+      if (this.refreshRequested) {
+        this.refreshRequested = false
+        this.requestRefresh(1)
+      }
+    }
+    void refresh.then(finished, finished)
+    return refresh
+  }
+
+  private async refreshOnce(): Promise<void> {
+    const epoch = this.epoch
+    const cancellation = new CancellationController()
+    this.cancellation?.cancel()
+    this.cancellation = cancellation
+    const result = await this.client.monitorWorkspaces(cancellation.signal)
+    if (
+      !this.running ||
+      this.epoch !== epoch ||
+      this.cancellation !== cancellation ||
+      cancellation.signal.cancelled
+    ) {
+      return
+    }
+    this.cancellation = null
+    if (result.ok) {
+      this.retryAttempts = 0
+      const activeWorkspace =
+        result.value.find(({ focused }) => focused) ?? null
+      this.setStatus(Object.freeze({
+        available: true,
+        activeWorkspace,
+        workspaces: result.value,
+        failure: null,
+      }))
+      this.diagnostics.info(
+        "hyprland-available",
+        "Hyprland monitor workspace state is available",
+        { monitors: result.value.length },
+      )
+      return
+    }
+
+    this.setUnavailable(result.code, result.message)
+    if (result.code !== "cancelled" && this.retryAttempts < 3) {
+      const delay = 100 * 2 ** this.retryAttempts
+      this.retryAttempts += 1
+      this.requestRefresh(delay)
+    }
+  }
+
+  private onEvent(event: HyprlandEventMonitorListener): void {
+    if (!this.running) return
+    if (event.kind === "connection") {
+      if (event.state === "disconnected") {
+        this.cancellation?.cancel()
+        this.cancellation = null
+        this.refreshTask?.cancel()
+        this.refreshTask = null
+        this.setUnavailable(
+          "command-failed",
+          "Hyprland event connection is unavailable",
+        )
+      } else if (event.state === "connected") {
+        this.retryAttempts = 0
+        this.requestRefresh(1)
+      }
+      return
+    }
+    if (event.kind === "workspace" || event.kind === "workspace-uncertain") {
+      this.requestRefresh(event.kind === "workspace" ? 40 : 1)
+    }
+  }
+
+  private setUnavailable(
+    code: HyprlandFailureCode,
+    message: string,
+  ): void {
+    this.setStatus(Object.freeze({
+      available: false,
+      activeWorkspace: null,
+      workspaces: Object.freeze([]),
+      failure: Object.freeze({ code, message }),
+    }))
+    this.diagnostics.warning(
+      "hyprland-unavailable",
+      "Hyprland workspace state is temporarily unavailable",
+      { code },
+    )
+  }
+
+  private setStatus(status: HyprlandStatus): void {
+    if (this.serviceStatus === status) return
+    this.serviceStatus = status
+    for (const listener of this.listeners) listener(status)
   }
 }

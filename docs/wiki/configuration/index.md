@@ -56,7 +56,7 @@ back up `config.json`.
 
 Enabling Fluid Glass requires a compatible, renderer-ready HyprFluidGlass
 plugin in the same Hyprland instance. Missing or incompatible plugin support
-does not prevent the shell from running; foundation surfaces remain neutral.
+does not prevent the shell from running; bars remain neutral.
 
 Use the local status command to see the selected path and current validity:
 

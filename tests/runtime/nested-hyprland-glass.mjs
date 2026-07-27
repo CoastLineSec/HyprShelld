@@ -546,16 +546,16 @@ async function executeHarness() {
       return applicationNameOwned(nestedEnvironment)
     })
 
-    const final = await poll("one drawn HGS foundation target", () => {
+    const final = await poll("one drawn HGS bar target", () => {
       const status = shellStatus(nestedEnvironment)
       if (!status) return null
       observed.push({
         desired: status.fluidGlass.desiredTargets,
         drawn: status.fluidGlass.drawnTargets,
-        glass: status.presentation.glass,
+        glass: status.bars?.glass,
       })
       return status.fluidGlass.drawnTargets === 1 &&
-        status.presentation.glass === 1
+        status.bars?.glass === 1
         ? status
         : null
     }, GLASS_TIMEOUT_MS)
@@ -573,7 +573,14 @@ async function executeHarness() {
     assert.equal(final.fluidGlass.lastErrorCode, null)
     assert.equal(final.fluidGlass.compositorInstance, nestedInstance)
     assert.ok(final.fluidGlass.maximumReadinessSequence >= 4)
-    assert.equal(final.presentation.neutral, 0)
+    assert.equal(final.bars.count, 1)
+    assert.equal(final.bars.neutral, 0)
+    assert.equal(final.bars.clock.available, true)
+    assert.match(final.bars.clock.text, / · /)
+    assert.equal(final.bars.outputs[0].namespace, "hgs:bar:WAYLAND-1")
+    assert.equal(final.bars.outputs[0].targetId, "bar-WAYLAND-1")
+    assert.equal(final.bars.outputs[0].presentation, "glass")
+    assert.equal(final.bars.outputs[0].workspace.available, true)
     assert.equal(
       observed.some(({ desired, drawn, glass }) =>
         desired === 1 && drawn === 0 && glass === 0),
@@ -588,7 +595,7 @@ async function executeHarness() {
     )
     assert.equal(
       collectStrings(JSON.parse(layers.stdout))
-        .includes("hgs:foundation:WAYLAND-1"),
+        .includes("hgs:bar:WAYLAND-1"),
       true,
     )
 
@@ -620,8 +627,8 @@ async function executeHarness() {
       const status = shellStatus(nestedEnvironment)
       return status &&
         status.fluidGlass.drawnTargets === 0 &&
-        status.presentation.glass === 0 &&
-        status.presentation.neutral === 1
+        status.bars.glass === 0 &&
+        status.bars.neutral === 1
         ? status
         : null
     })
@@ -639,7 +646,7 @@ async function executeHarness() {
       const status = shellStatus(nestedEnvironment)
       if (!status ||
           status.fluidGlass.drawnTargets !== 1 ||
-          status.presentation.glass !== 1) {
+          status.bars.glass !== 1) {
         return null
       }
       const pluginStatus = hfgRequest(
@@ -657,6 +664,8 @@ async function executeHarness() {
     secondOwner = recovered.pluginStatus.sessions[0].owner
     assert.notEqual(secondOwner, firstOwner)
     assert.equal(recovered.status.fluidGlass.activeGeneration, 1)
+    assert.equal(recovered.status.bars.outputs[0].workspace.available, true)
+    assert.equal(recovered.status.bars.clock.available, true)
 
     const quit = run([shellExecutable, "quit"], { env: nestedEnvironment })
     assert.equal(quit.status, 0, quit.stderr || quit.stdout)
@@ -674,14 +683,14 @@ async function executeHarness() {
         ? status
         : null
     })
-    await poll("foundation layer teardown", () => {
+    await poll("bar layer teardown", () => {
       const result = checkedHyprctl(
         nestedEnvironment,
         nestedInstance,
         ["-j", "layers"],
       )
       return !collectStrings(JSON.parse(result.stdout))
-        .some((value) => value.startsWith("hgs:foundation:"))
+        .some((value) => value.startsWith("hgs:bar:"))
     })
 
     checkedHyprctl(
@@ -745,7 +754,7 @@ async function executeHarness() {
 
   process.stdout.write(
     `PASS: HyprFluidGlass ${build.pluginVersion} ${build.pluginCommit.slice(0, 12)} ` +
-    `drew hgs:foundation:WAYLAND-1, failed neutral, and recovered in nested Hyprland; ` +
+    `drew hgs:bar:WAYLAND-1, failed neutral, and recovered in nested Hyprland; ` +
     `Hyprland ${build.hyprlandVersion}; ${build.compiler}; ${build.buildType}; ` +
     `${build.pluginTests} plugin tests; artifact ${build.artifact}; ` +
     `SHA256 ${build.artifactHash}\n`,

@@ -6,11 +6,11 @@ import {
 } from "../src/surfaces/presentation.ts"
 
 test("presentation acknowledgement applies only to the current surface lifetime", () => {
-  const expected = { targetId: "foundation-DP-1", lifetime: 7, revision: 11 }
+  const expected = { targetId: "bar-DP-1", lifetime: 7, revision: 11 }
 
   assert.equal(
     presentationAppliesToCurrentSurface(expected, {
-      targetId: "foundation-DP-1",
+      targetId: "bar-DP-1",
       lifetime: 7,
       revision: 11,
     }),
@@ -18,7 +18,7 @@ test("presentation acknowledgement applies only to the current surface lifetime"
   )
   assert.equal(
     presentationAppliesToCurrentSurface(expected, {
-      targetId: "foundation-DP-1",
+      targetId: "bar-DP-1",
       lifetime: 8,
       revision: 11,
     }),
@@ -26,7 +26,7 @@ test("presentation acknowledgement applies only to the current surface lifetime"
   )
   assert.equal(
     presentationAppliesToCurrentSurface(expected, {
-      targetId: "foundation-HDMI-A-1",
+      targetId: "bar-HDMI-A-1",
       lifetime: 7,
       revision: 11,
     }),
@@ -34,7 +34,7 @@ test("presentation acknowledgement applies only to the current surface lifetime"
   )
   assert.equal(
     presentationAppliesToCurrentSurface(expected, {
-      targetId: "foundation-DP-1",
+      targetId: "bar-DP-1",
       lifetime: 7,
       revision: 12,
     }),

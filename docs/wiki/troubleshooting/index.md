@@ -51,11 +51,16 @@ The report checks PATH resolution, standard executable locations, user and
 system unit locations, and readable user-service state. It does not modify the
 legacy installation.
 
-## Hyprland state is unavailable
+## A bar reports `Workspace unavailable`
 
-The status response reports `hyprland.available` as `false` when `hyprctl`
-cannot provide a valid active-workspace response. The neutral GTK foundation
-surface continues to render.
+The workspace item uses this restrained state when HyprGlassShell cannot
+confirm authoritative monitor workspace data. The status response reports
+`hyprland.available` as `false`, or the matching entry under
+`bars.outputs` has `workspace.available` set to `false`.
+
+The bar continues to render. HyprGlassShell reconnects its Hyprland event
+socket and refreshes structured monitor state after relevant events. A
+temporary query failure is retried with bounded delays.
 
 ## Fluid Glass remains neutral
 
@@ -66,14 +71,14 @@ sets `fluidGlass.enabled` to `true`, then inspect:
 ./build/hgs status
 ```
 
-The surface remains neutral while the plugin is missing, incompatible, not
+The bar remains neutral while the plugin is missing, incompatible, not
 renderer-ready, disconnected, opening a session, publishing a target, or
 waiting for current draw confirmation. `fluidGlass.phase`,
 `lastSynchronization`, `lastErrorCode`, and the target counts identify the
 current safe failure state.
 
 If a compatible plugin reloads, HyprGlassShell discards the previous session,
-keeps the surface neutral, opens a fresh session, republishes the target, and
+keeps the bar neutral, opens a fresh session, republishes the target, and
 waits for a new draw confirmation.
 
 ## Collect non-secret runtime state
@@ -86,4 +91,4 @@ With the repository build running:
 
 The JSON response contains the current configuration validity, Hyprland
 availability, Fluid Glass compatibility and synchronization state, and
-surface counts without exposing Fluid Glass session credentials.
+bar state without exposing Fluid Glass session credentials.

@@ -129,8 +129,8 @@ test("parses session, replacement, heartbeat, inspection, and close results", ()
         owner: "client:hyprglassshell:session",
         generation: 1,
         target: {
-          id: "foundation-DP-1",
-          selector: { namespace: "hgs:foundation:DP-1" },
+          id: "bar-DP-1",
+          selector: { namespace: "hgs:bar:DP-1" },
         },
         state: "accepted",
         presentations: [{
@@ -145,8 +145,8 @@ test("parses session, replacement, heartbeat, inspection, and close results", ()
     {
       owner: "client:hyprglassshell:session",
       generation: 1,
-      targetId: "foundation-DP-1",
-      namespace: "hgs:foundation:DP-1",
+      targetId: "bar-DP-1",
+      namespace: "hgs:bar:DP-1",
       state: "accepted",
       presentations: [{
         output: "DP-1",
@@ -195,7 +195,7 @@ test("parses runtime status and readiness events without secrets", () => {
         event: "target.readiness",
         owner: "client:hyprglassshell:session",
         generation: 4,
-        target_id: "foundation-DP-1",
+        target_id: "bar-DP-1",
         presentation: {
           output: "DP-1",
           output_generation: 7,
@@ -207,7 +207,7 @@ test("parses runtime status and readiness events without secrets", () => {
     {
       owner: "client:hyprglassshell:session",
       generation: 4,
-      targetId: "foundation-DP-1",
+      targetId: "bar-DP-1",
       state: "drawn",
       presentation: {
         output: "DP-1",
@@ -294,7 +294,7 @@ test("serializes complete session generations without shell evaluation", async (
     {
       generation: 1,
       materials: {
-        foundation: {
+        bar: {
           glass_level: 0.5,
           tint_enabled: true,
           tint_color: "#DCEBFF",

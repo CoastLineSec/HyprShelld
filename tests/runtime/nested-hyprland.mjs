@@ -323,7 +323,7 @@ async function executeHarness() {
       const result = run([shellExecutable, "status"], { env: nestedEnvironment })
       if (result.status !== 0) return null
       const parsed = JSON.parse(result.stdout)
-      return parsed?.ok && parsed?.result?.surfaces > 0 ? parsed : null
+      return parsed?.ok && parsed?.result?.bars?.count > 0 ? parsed : null
     })
 
     assert.equal(status.result.running, true)
@@ -333,22 +333,55 @@ async function executeHarness() {
     assert.equal(status.result.fluidGlass.drawnTargets, 0)
     assert.equal(status.result.fluidGlass.fallbackRequired, true)
     assert.equal(status.result.configuration.validity, "defaults")
+    assert.equal(status.result.bars.count, 1)
+    assert.equal(status.result.bars.glass, 0)
+    assert.equal(status.result.bars.neutral, 1)
+    assert.equal(status.result.bars.clock.available, true)
+    assert.match(status.result.bars.clock.text, / · /)
+    assert.equal(status.result.bars.outputs.length, 1)
+    assert.equal(status.result.bars.outputs[0].presentation, "neutral")
+    assert.equal(status.result.bars.outputs[0].workspace.available, true)
+    assert.equal(
+      status.result.bars.outputs[0].namespace,
+      "hgs:bar:WAYLAND-1",
+    )
 
-    const layers = await poll("the HGS foundation layer namespace", () => {
+    const workspaceChange = nestedCommand(
+      environment,
+      instance,
+      ["hyprctl", "dispatch", "workspace", "2"],
+    )
+    assert.equal(
+      workspaceChange.status,
+      0,
+      workspaceChange.stderr || workspaceChange.stdout,
+    )
+    await poll("the bar workspace item to refresh", () => {
+      const result = run([shellExecutable, "status"], {
+        env: nestedEnvironment,
+      })
+      if (result.status !== 0) return null
+      const current = JSON.parse(result.stdout)?.result
+      return current?.bars?.outputs?.[0]?.workspace?.id === 2
+        ? current
+        : null
+    })
+
+    const layers = await poll("the HGS bar layer namespace", () => {
       const result = nestedCommand(environment, instance, ["hyprctl", "-j", "layers"])
       if (result.status !== 0) {
         throw new Error(result.stderr || result.stdout || "hyprctl layers failed")
       }
       const parsed = JSON.parse(result.stdout)
       const namespace = collectStrings(parsed).find((value) =>
-        value.startsWith("hgs:foundation:"),
+        value.startsWith("hgs:bar:"),
       )
       if (!namespace) {
         throw new Error(`namespace absent from ${result.stdout.slice(0, 1_000)}`)
       }
       return { parsed, namespace }
     })
-    assert.match(layers.namespace, /^hgs:foundation:[A-Za-z0-9-]+$/)
+    assert.equal(layers.namespace, "hgs:bar:WAYLAND-1")
 
     const quit = run([shellExecutable, "quit"], { env: nestedEnvironment })
     assert.equal(quit.status, 0, quit.stderr || quit.stdout)
@@ -362,13 +395,13 @@ async function executeHarness() {
     await poll("the owned HGS process group to exit", () =>
       !processGroupAlive(shell.pid),
     )
-    await poll("foundation layer teardown", () => {
+    await poll("bar layer teardown", () => {
       const result = nestedCommand(environment, instance, ["hyprctl", "-j", "layers"])
       if (result.status !== 0) {
         throw new Error(result.stderr || result.stdout || "hyprctl layers failed")
       }
       const values = collectStrings(JSON.parse(result.stdout))
-      if (values.some((value) => value.startsWith("hgs:foundation:"))) {
+      if (values.some((value) => value.startsWith("hgs:bar:"))) {
         throw new Error(`namespace remained in ${result.stdout.slice(0, 1_000)}`)
       }
       return true

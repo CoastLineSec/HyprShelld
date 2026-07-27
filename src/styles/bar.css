@@ -1,0 +1,45 @@
+window.hgs-bar-window {
+  background: transparent;
+  color: rgba(248, 250, 255, 0.96);
+}
+
+.hgs-bar-surface {
+  min-height: 44px;
+  margin: 8px 12px;
+  padding: 0 16px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 18px;
+  background: rgba(20, 24, 34, 0.88);
+  box-shadow:
+    inset 0 1px rgba(255, 255, 255, 0.16),
+    0 8px 28px rgba(0, 0, 0, 0.24);
+}
+
+.hgs-bar-surface.hgs-bar-glass {
+  background: transparent;
+}
+
+.hgs-bar-region {
+  min-width: 0;
+}
+
+.hgs-bar-region-start {
+  padding-right: 12px;
+}
+
+.hgs-bar-region-end {
+  padding-left: 12px;
+}
+
+.hgs-bar-workspace,
+.hgs-bar-clock {
+  font-weight: 600;
+}
+
+.hgs-bar-clock {
+  color: rgba(248, 250, 255, 0.92);
+}
+
+.hgs-bar-unavailable {
+  color: rgba(226, 232, 244, 0.62);
+}

@@ -1,0 +1,59 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import test from "node:test"
+import { fileURLToPath } from "node:url"
+
+const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)))
+const barSource = readFileSync(
+  join(projectRoot, "src", "bar", "BarSurface.tsx"),
+  "utf8",
+)
+const applicationSource = readFileSync(
+  join(projectRoot, "src", "application", "HgsApplication.ts"),
+  "utf8",
+)
+
+test("bar uses GTK true-centering and bounded single-line labels", () => {
+  assert.match(barSource, /<centerbox[\s\S]*shrinkCenterLast/)
+  assert.match(barSource, /ellipsize=\{Pango\.EllipsizeMode\.END\}/)
+  assert.match(barSource, /maxWidthChars=\{workspaceCharacterLimit\(layoutWidth\)\}/)
+  assert.match(barSource, /singleLineMode/)
+})
+
+test("right region is structurally present without fabricated content", () => {
+  assert.match(
+    barSource,
+    /<box\s+\$type="end"[\s\S]*?\/>/,
+  )
+  const endRegion = barSource.match(/<box\s+\$type="end"[\s\S]*?\/>/)?.[0]
+  assert.ok(endRegion)
+  assert.doesNotMatch(endRegion, /<label|<image|<button/)
+})
+
+test("bar reserves top-edge space without keyboard or interaction handlers", () => {
+  assert.match(barSource, /anchor=\{TOP \| LEFT \| RIGHT\}/)
+  assert.match(barSource, /exclusivity=\{Astal\.Exclusivity\.EXCLUSIVE\}/)
+  assert.match(barSource, /keymode=\{Astal\.Keymode\.NONE\}/)
+  assert.doesNotMatch(barSource, /onClicked|onScroll|Gesture|EventControllerKey/)
+})
+
+test("destroyed bars reject late presentation, workspace, and clock updates", () => {
+  assert.match(barSource, /if \(destroyed \|\| !content\) return/)
+  assert.match(barSource, /if \(destroyed \|\| !workspaceLabel\) return/)
+  assert.match(barSource, /if \(destroyed \|\| !clockLabel\) return/)
+  assert.match(barSource, /destroyed = true/)
+})
+
+test("application owns one shared clock and one shared event monitor", () => {
+  assert.equal(
+    [...applicationSource.matchAll(/new ClockService\(/g)].length,
+    1,
+  )
+  assert.equal(
+    [...applicationSource.matchAll(/new HyprlandEventMonitor\(/g)].length,
+    1,
+  )
+  assert.match(applicationSource, /this\.eventMonitor\.start/)
+  assert.match(applicationSource, /this\.eventMonitor\.stop/)
+})

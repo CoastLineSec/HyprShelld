@@ -1,26 +1,26 @@
 import type { FluidGlassLayerTarget } from "../services/fluidglass/types.ts"
 
-export interface FoundationTargetIdentity {
+export interface BarTargetIdentity {
   readonly surfaceId: string
   readonly namespace: string
   readonly targetId: string
 }
 
-export function createFoundationTargetIdentity(
+export function createBarTargetIdentity(
   surfaceId: string,
-): FoundationTargetIdentity {
+): BarTargetIdentity {
   if (!surfaceId || !/^[A-Za-z0-9._-]+$/.test(surfaceId)) {
-    throw new Error(`Invalid foundation surface id: ${surfaceId}`)
+    throw new Error(`Invalid bar surface id: ${surfaceId}`)
   }
   return Object.freeze({
     surfaceId,
-    namespace: `hgs:foundation:${surfaceId}`,
-    targetId: `foundation-${surfaceId}`,
+    namespace: `hgs:bar:${surfaceId}`,
+    targetId: `bar-${surfaceId}`,
   })
 }
 
-export function foundationGlassTarget(
-  identity: FoundationTargetIdentity,
+export function barGlassTarget(
+  identity: BarTargetIdentity,
   geometry: Readonly<{
     x: number
     y: number
@@ -32,7 +32,7 @@ export function foundationGlassTarget(
     id: identity.targetId,
     kind: "layer",
     selector: Object.freeze({ namespace: identity.namespace }),
-    material: Object.freeze({ source: "session", name: "foundation" }),
+    material: Object.freeze({ source: "session", name: "bar" }),
     shape: Object.freeze({ kind: "rounded-rect", radius: 18 }),
     geometry: Object.freeze({
       space: "surface-local",

@@ -29,7 +29,6 @@ export interface FluidGlassStartOptions {
   readonly enabled: boolean
   readonly material: FluidGlassMaterialConfig
   readonly compositorInstance: string
-  readonly eventSocketPath: string
 }
 
 export interface FluidGlassRetryPolicy {
@@ -164,7 +163,6 @@ export class FluidGlassService {
     this.stopEventSubscription = this.eventMonitor.subscribe((event) =>
       this.onEventNotification(event),
     )
-    this.eventMonitor.start(options.eventSocketPath)
     await this.connectNow()
   }
 
@@ -465,7 +463,6 @@ export class FluidGlassService {
     this.setPhase("closing")
     const session = this.session
     this.cancelAll()
-    this.eventMonitor.stop()
     this.stopEventSubscription?.()
     this.stopEventSubscription = null
     this.eventConnection = "stopped"
@@ -521,7 +518,7 @@ export class FluidGlassService {
         session,
         {
           generation,
-          materials: { foundation: this.material },
+          materials: { bar: this.material },
           targets,
         },
         cancellation.signal,
@@ -739,6 +736,9 @@ export class FluidGlassService {
         this.lastSynchronization = "event-reinspection"
         this.requestInspection()
       }
+      return
+    }
+    if (event.kind === "workspace" || event.kind === "workspace-uncertain") {
       return
     }
     this.lastSynchronization = event.reason

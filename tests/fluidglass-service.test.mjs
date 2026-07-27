@@ -133,7 +133,7 @@ class FakeClient {
       owner: `client:hyprglassshell:${session.sessionId}`,
       generation: session.generation,
       targetId,
-      namespace: targetId.replace("foundation-", "hgs:foundation:"),
+      namespace: targetId.replace("bar-", "hgs:bar:"),
       state: "accepted",
       presentations: [{
         output: "DP-1",
@@ -168,6 +168,8 @@ class FakeEventMonitor {
   constructor() {
     this.listener = null
     this.connectionState = "stopped"
+    this.startCalls = 0
+    this.stopCalls = 0
   }
 
   subscribe(listener) {
@@ -179,11 +181,13 @@ class FakeEventMonitor {
   }
 
   start() {
+    this.startCalls += 1
     this.connectionState = "connected"
     this.listener?.({ kind: "connection", state: "connected" })
   }
 
   stop() {
+    this.stopCalls += 1
     this.connectionState = "stopped"
     this.listener?.({ kind: "connection", state: "stopped" })
   }
@@ -193,12 +197,12 @@ class FakeEventMonitor {
   }
 }
 
-function target(id = "foundation-DP-1", namespace = "hgs:foundation:DP-1") {
+function target(id = "bar-DP-1", namespace = "hgs:bar:DP-1") {
   return {
     id,
     kind: "layer",
     selector: { namespace },
-    material: { source: "session", name: "foundation" },
+    material: { source: "session", name: "bar" },
     shape: { kind: "rounded-rect", radius: 18 },
     geometry: {
       space: "surface-local",
@@ -213,8 +217,8 @@ function target(id = "foundation-DP-1", namespace = "hgs:foundation:DP-1") {
 function inspection({
   owner = "client:hyprglassshell:session-1",
   generation = 2,
-  targetId = "foundation-DP-1",
-  namespace = "hgs:foundation:DP-1",
+  targetId = "bar-DP-1",
+  namespace = "hgs:bar:DP-1",
   state = "accepted",
   presentationStates = ["attached"],
 } = {}) {
@@ -262,6 +266,16 @@ test("disabled configuration never contacts the plugin", async () => {
   await service.start({ ...options, enabled: false })
   assert.equal(service.status.phase, "disabled")
   assert.equal(client.calls.length, 0)
+})
+
+test("Fluid Glass subscribes without owning the shared event monitor", async () => {
+  const { events, service, options } = harness()
+  events.start()
+  await service.start(options)
+  await service.stop()
+  assert.equal(events.startCalls, 1)
+  assert.equal(events.stopCalls, 0)
+  assert.equal(events.listener, null)
 })
 
 test("rejects unsupported capabilities without opening a session", async () => {
@@ -327,10 +341,10 @@ test("opens one session and publishes complete monotonic generations", async () 
   await service.setDesiredTargets([target()])
   await service.setDesiredTargets([
     target(),
-    target("foundation-HDMI-A-1", "hgs:foundation:HDMI-A-1"),
+    target("bar-HDMI-A-1", "hgs:bar:HDMI-A-1"),
   ])
   await service.setDesiredTargets([
-    target("foundation-HDMI-A-1", "hgs:foundation:HDMI-A-1"),
+    target("bar-HDMI-A-1", "hgs:bar:HDMI-A-1"),
   ])
 
   const replacements = client.calls.filter(
@@ -362,7 +376,7 @@ test("a current inspect acknowledgement authorizes only its target", async () =>
   client.inspectResults.push(inspection({ presentationStates: ["drawn"] }))
   await service.setDesiredTargets([target()])
   assert.equal(service.status.phase, "target-drawn")
-  assert.equal(service.isTargetDrawn("foundation-DP-1"), true)
+  assert.equal(service.isTargetDrawn("bar-DP-1"), true)
   assert.equal(service.status.fallbackRequired, false)
 })
 
@@ -390,8 +404,8 @@ test("event notifications never authorize glass without reinspection", async () 
 for (const [name, change] of [
   ["wrong owner", { owner: "client:someone-else:session-1" }],
   ["stale generation", { generation: 1 }],
-  ["wrong target", { targetId: "foundation-HDMI-A-1" }],
-  ["wrong namespace", { namespace: "hgs:foundation:stale" }],
+  ["wrong target", { targetId: "bar-HDMI-A-1" }],
+  ["wrong namespace", { namespace: "hgs:bar:stale" }],
 ]) {
   test(`draw acknowledgement with ${name} remains neutral`, async () => {
     const { service, client, options } = harness()
@@ -436,17 +450,17 @@ test("per-target inspection keeps non-drawn monitors neutral", async () => {
   client.inspectResults.push(
     inspection({ state: "drawn", presentationStates: ["drawn"] }),
     inspection({
-      targetId: "foundation-HDMI-A-1",
-      namespace: "hgs:foundation:HDMI-A-1",
+      targetId: "bar-HDMI-A-1",
+      namespace: "hgs:bar:HDMI-A-1",
       presentationStates: ["capture-ready"],
     }),
   )
   await service.setDesiredTargets([
     target(),
-    target("foundation-HDMI-A-1", "hgs:foundation:HDMI-A-1"),
+    target("bar-HDMI-A-1", "hgs:bar:HDMI-A-1"),
   ])
-  assert.equal(service.isTargetDrawn("foundation-DP-1"), true)
-  assert.equal(service.isTargetDrawn("foundation-HDMI-A-1"), false)
+  assert.equal(service.isTargetDrawn("bar-DP-1"), true)
+  assert.equal(service.isTargetDrawn("bar-HDMI-A-1"), false)
   assert.equal(service.status.drawnTargets, 1)
   assert.equal(service.status.neutralTargets, 1)
 })
@@ -456,8 +470,8 @@ test("rapid desired-state changes coalesce behind an in-flight generation", asyn
   await service.start(options)
   const first = deferred()
   client.replaceResults.push(first.promise)
-  const updateA = service.setDesiredTargets([target("a", "hgs:foundation:a")])
-  const updateB = service.setDesiredTargets([target("b", "hgs:foundation:b")])
+  const updateA = service.setDesiredTargets([target("a", "hgs:bar:a")])
+  const updateB = service.setDesiredTargets([target("b", "hgs:bar:b")])
   first.resolve(ok({
     owner: "client:hyprglassshell:session-1",
     generation: 2,
@@ -561,7 +575,7 @@ test("plugin reload creates a fresh session and republishes desired state", asyn
   assert.equal(replacements.at(-1).replacement.generation, 1)
   assert.deepEqual(
     replacements.at(-1).replacement.targets.map(({ id }) => id),
-    ["foundation-DP-1"],
+    ["bar-DP-1"],
   )
 })
 
@@ -688,12 +702,12 @@ test("removing and recreating the same target revokes stale draw readiness", asy
     presentationStates: ["drawn"],
   }))
   await service.setDesiredTargets([target()])
-  assert.equal(service.isTargetDrawn("foundation-DP-1"), true)
+  assert.equal(service.isTargetDrawn("bar-DP-1"), true)
 
   await service.setDesiredTargets([])
   await service.setDesiredTargets([target()])
 
-  assert.equal(service.isTargetDrawn("foundation-DP-1"), false)
+  assert.equal(service.isTargetDrawn("bar-DP-1"), false)
   assert.equal(service.status.fallbackRequired, true)
   assert.equal(service.status.activeGeneration, 4)
   assert.deepEqual(
@@ -710,8 +724,8 @@ test("duplicate layer namespaces are rejected before publication", async () => {
   await service.start(options)
   await assert.rejects(
     service.setDesiredTargets([
-      target("one", "hgs:foundation:DP-1"),
-      target("two", "hgs:foundation:DP-1"),
+      target("one", "hgs:bar:DP-1"),
+      target("two", "hgs:bar:DP-1"),
     ]),
     /Duplicate Fluid Glass layer namespace/,
   )

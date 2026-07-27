@@ -3,7 +3,7 @@
 [Back to the HyprGlassShell Wiki](../index.md)
 
 HyprGlassShell supports the HyprFluidGlass v2 runtime protocol for its current
-foundation surfaces. The integration is disabled by default.
+bar surfaces. The integration is disabled by default.
 
 ## Enable the integration
 
@@ -25,17 +25,16 @@ Set `fluidGlass.enabled` in
 ```
 
 The current material fields control the glass level, tint state, and tint
-color. HyprGlassShell publishes one rounded foundation target for each current
-surface under:
+color. HyprGlassShell publishes one rounded target for each current bar under:
 
 ```text
-hgs:foundation:<output-id>
+hgs:bar:<output-id>
 ```
 
 ## Safe presentation behavior
 
-Every foundation surface begins with the neutral GTK material. Configuring
-Fluid Glass or finding the plugin is not enough to make that surface
+Every bar begins with the neutral GTK material. Configuring Fluid Glass or
+finding the plugin is not enough to make that bar
 transparent. HyprGlassShell waits until the compositor reports that the exact
 current target was drawn.
 
@@ -57,13 +56,13 @@ Run:
 
 The `fluidGlass` object reports configuration, transport, plugin compatibility,
 renderer readiness, event connection, session phase, generation, target
-counts, synchronization result, and a safe error code. The `presentation`
-object reports current glass and neutral surface counts. Session credentials
-and private protocol responses are not included.
+counts, synchronization result, and a safe error code. The `bars` object
+reports each output's target identity and current neutral or glass mode.
+Session credentials and private protocol responses are not included.
 
 ## Current scope
 
-Fluid Glass currently applies only to the foundation layer surfaces. The
-surface remains the same fixed diagnostic foundation surface; enabling glass
-does not make it a configurable bar or change its geometry, layer, monitor
-ownership, input behavior, or visible content.
+Fluid Glass currently applies only to the fixed top bars. Enabling it changes
+the material presentation after current drawing is confirmed; it does not
+change bar geometry, placement, monitor ownership, input behavior, or visible
+content.
