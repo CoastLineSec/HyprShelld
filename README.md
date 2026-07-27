@@ -10,25 +10,30 @@ complete.
 
 ## Development
 
-The current development environment requires:
+The Arch-first development environment requires:
 
-- AGS 3.1 with the Astal GTK 4 and Gnim libraries
+- AGS 3 with the Astal GTK 4 and Gnim libraries
+- GJS, GTK 4, and gtk4-layer-shell
 - Node.js 20 or newer
 - npm
 
-Install the JavaScript development dependencies and generate the local
-GObject-introspection declarations:
+Install the JavaScript tooling, then generate the ignored GIR declarations,
+AGS/Gnim declaration boundary, and system-package links:
 
 ```sh
 npm ci
-npm run types
+npm run bootstrap
 ```
 
-Run the checks and create `build/hgs`:
+Verify the environment and run semantic type-checking, tests, bundling, systemd
+validation, and staged-install validation:
 
 ```sh
 npm run check
 ```
+
+The bootstrap and verification model is documented in
+[`docs/development.md`](docs/development.md).
 
 Start the development build from a Hyprland session:
 
@@ -68,3 +73,18 @@ enable it for future graphical sessions:
 ```sh
 systemctl --user enable hgs.service
 ```
+
+Before installing, inspect the machine for an abandoned Go or Quickshell HGS
+installation that could shadow this rewrite:
+
+```sh
+npm run preflight:legacy
+```
+
+The preflight is read-only. It does not remove an executable, alter a unit, or
+change a running service.
+
+## License
+
+No project license has been selected yet. Until a license is added, the
+repository does not grant general reuse or redistribution rights.

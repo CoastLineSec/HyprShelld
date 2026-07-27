@@ -12,7 +12,7 @@ import { dirname, join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 
-const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)))
+const projectRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 
 function runMake(target, installRoot) {
   return spawnSync("make", [target, `DESTDIR=${installRoot}`], {

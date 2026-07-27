@@ -4,13 +4,18 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "bootstrap": "node scripts/bootstrap.mjs",
     "bundle": "mkdir -p build && ags bundle src/main.tsx build/hgs --root . --gtk 4",
-    "check": "npm run syntaxcheck && npm run typecheck && npm test && npm run verify:systemd",
-    "syntaxcheck": "tsc --noEmit --noCheck",
+    "check": "npm run verify:environment && npm run typecheck && npm run test && npm run bundle && npm run verify:systemd && npm run verify:install",
+    "check:fast": "npm run verify:environment && npm run typecheck && npm run test",
+    "preflight:legacy": "node scripts/check-legacy-installation.mjs",
+    "syntaxcheck": "tsc -p tsconfig.json --noEmit --noCheck",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
-    "typecheck": "tsc -p tsconfig.pure.json",
-    "types": "node scripts/generate-types.mjs",
-    "verify:systemd": "npm run bundle && node scripts/verify-systemd.mjs"
+    "typecheck": "tsc -p tsconfig.json",
+    "types": "npm run bootstrap",
+    "verify:environment": "node scripts/verify-environment.mjs",
+    "verify:install": "node --test tests/integration/install-layout.test.mjs",
+    "verify:systemd": "node scripts/verify-systemd.mjs"
   },
   "devDependencies": {
     "@ts-for-gir/cli": "4.1.0",

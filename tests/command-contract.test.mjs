@@ -1,0 +1,58 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import test from "node:test"
+import { fileURLToPath } from "node:url"
+
+const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)))
+const manifest = JSON.parse(readFileSync(join(projectRoot, "package.json"), "utf8"))
+const tsconfig = JSON.parse(readFileSync(join(projectRoot, "tsconfig.json"), "utf8"))
+
+test("exposes the development command hierarchy", () => {
+  for (const name of [
+    "bootstrap",
+    "bundle",
+    "check",
+    "check:fast",
+    "preflight:legacy",
+    "syntaxcheck",
+    "test",
+    "typecheck",
+    "verify:environment",
+    "verify:install",
+    "verify:systemd",
+  ]) {
+    assert.equal(typeof manifest.scripts[name], "string", `${name} is missing`)
+  }
+  assert.equal(manifest.scripts.types, "npm run bootstrap")
+})
+
+test("runs complete verification stages in the intended order", () => {
+  const complete = manifest.scripts.check
+  const stages = [
+    "verify:environment",
+    "typecheck",
+    "test",
+    "bundle",
+    "verify:systemd",
+    "verify:install",
+  ]
+  let previous = -1
+  for (const stage of stages) {
+    const index = complete.indexOf(`npm run ${stage}`)
+    assert.ok(index > previous, `${stage} is absent or out of order`)
+    previous = index
+  }
+  assert.doesNotMatch(complete, /preflight:legacy/)
+})
+
+test("typechecks every first-party TypeScript and TSX source", () => {
+  assert.equal(tsconfig.compilerOptions.strict, true)
+  assert.equal(tsconfig.compilerOptions.noEmit, true)
+  assert.deepEqual(
+    tsconfig.include.filter((path) => path.startsWith("src/")),
+    ["src/**/*.ts", "src/**/*.tsx"],
+  )
+  assert.doesNotMatch(manifest.scripts.typecheck, /--noCheck/)
+  assert.match(tsconfig.compilerOptions.paths["ags/*"][0], /^\.\/\.generated\/types/)
+})
