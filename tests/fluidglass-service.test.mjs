@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
+import { DEFAULT_CONFIG } from "../src/config/defaults.ts"
 import { DiagnosticService } from "../src/diagnostics/DiagnosticService.ts"
 import { FluidGlassService } from "../src/services/fluidglass/FluidGlassService.ts"
 
@@ -254,7 +255,7 @@ function harness() {
   )
   const options = {
     enabled: true,
-    material: { glassLevel: 0.5, tintEnabled: true, tintColor: "#DCEBFF" },
+    material: DEFAULT_CONFIG.fluidGlass.material,
     compositorInstance: "nested-instance",
     eventSocketPath: "/tmp/nested/.socket2.sock",
   }
@@ -730,6 +731,76 @@ test("unchanged targets do not publish another generation", async () => {
     ({ operation }) => operation === "session.replace",
   ).length
   assert.equal(after, before)
+})
+
+test("a material change republishes the complete current generation", async () => {
+  const { service, client, options } = harness()
+  await service.start(options)
+  await service.setDesiredTargets([target()])
+
+  await service.setMaterial({
+    ...DEFAULT_CONFIG.fluidGlass.material,
+    glassLevel: 0.8,
+    blurLevel: 0.6,
+  })
+
+  const replacement = client.calls
+    .filter(({ operation }) => operation === "session.replace")
+    .at(-1).replacement
+  assert.equal(replacement.generation, 3)
+  assert.equal(replacement.targets.length, 1)
+  assert.equal(replacement.materials.bar.glass_level, 0.8)
+  assert.equal(replacement.materials.bar.blur_level, 0.6)
+  assert.equal(replacement.materials.bar.tint_enabled, true)
+  assert.equal(replacement.materials.bar.tint_color, "#323232")
+  assert.equal(service.status.drawnTargets, 0)
+  assert.equal(service.status.fallbackRequired, true)
+})
+
+test("an unchanged material does not publish another generation", async () => {
+  const { service, client, options } = harness()
+  await service.start(options)
+  await service.setDesiredTargets([target()])
+  const before = client.calls.filter(
+    ({ operation }) => operation === "session.replace",
+  ).length
+
+  await service.setMaterial({ ...DEFAULT_CONFIG.fluidGlass.material })
+
+  const after = client.calls.filter(
+    ({ operation }) => operation === "session.replace",
+  ).length
+  assert.equal(after, before)
+})
+
+test("a material change during publication queues a fresh generation", async () => {
+  const { service, client, options } = harness()
+  await service.start(options)
+  const pending = deferred()
+  client.replaceResults.push(pending.promise)
+  const targetUpdate = service.setDesiredTargets([target()])
+  await Promise.resolve()
+  const materialUpdate = service.setMaterial({
+    ...DEFAULT_CONFIG.fluidGlass.material,
+    glassLevel: 0.8,
+  })
+
+  pending.resolve(ok({
+    owner: "client:hyprglassshell:session-1",
+    generation: 2,
+    expiresAtMs: 3000,
+  }))
+  await Promise.all([targetUpdate, materialUpdate])
+
+  const replacements = client.calls
+    .filter(({ operation }) => operation === "session.replace")
+    .slice(-2)
+  assert.deepEqual(
+    replacements.map(({ replacement }) => replacement.generation),
+    [2, 3],
+  )
+  assert.equal(replacements[0].replacement.materials.bar.glass_level, 0.5)
+  assert.equal(replacements[1].replacement.materials.bar.glass_level, 0.8)
 })
 
 test("removing and recreating the same target revokes stale draw readiness", async () => {

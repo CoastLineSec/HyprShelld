@@ -15,8 +15,17 @@ window.hgs-bar-window {
     0 8px 28px rgba(0, 0, 0, 0.24);
 }
 
+/*
+ * Glass state: the compositor draws the whole material, including the rim,
+ * bevel, specular edge and inner highlight. Leaving the GTK border, inset
+ * highlight and drop shadow in place stacks a second edge treatment on top of
+ * the shader's and adds a shadow the reference does not have, so all of the
+ * neutral material's chrome is cleared here — not just its background.
+ */
 .hgs-bar-surface.hgs-bar-glass {
   background: transparent;
+  border-color: transparent;
+  box-shadow: none;
 }
 
 .hgs-bar-region {

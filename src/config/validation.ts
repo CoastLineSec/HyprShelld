@@ -46,6 +46,66 @@ function unknownFields(
   }
 }
 
+/**
+ * Numeric material bounds. These mirror the renderer's own validation
+ * (`HyprFluidGlass/src/v2/model/Material.cpp`), which hard-rejects an entire
+ * material when any field is out of range — so a value accepted here is a
+ * value the compositor will accept.
+ */
+const MATERIAL_RANGES: Readonly<Record<string, readonly [number, number]>> =
+  Object.freeze({
+    glassLevel: [0, 1],
+    blurLevel: [0, 1],
+    tintLevel: [0, 1],
+    refraction: [0, 200],
+    rimBand: [0, 200],
+    bevel: [0, 200],
+    rimWidth: [0, 50],
+    highlight: [0, 2],
+    shadow: [0, 2],
+    lightAngle: [0, 360],
+    specular: [0, 2],
+    chroma: [0, 1],
+    edgeDepth: [0, 2],
+    lens: [0, 1],
+    lensBand: [0, 200],
+    gloss: [0, 2],
+  })
+
+/** Material fields that accept null as "derive from the glass level". */
+const NULLABLE_LEVELS = new Set(["blurLevel", "tintLevel"])
+
+function readMaterialNumber(
+  material: Record<string, unknown>,
+  key: string,
+  fallback: number | null,
+  diagnostics: ConfigDiagnostic[],
+): number | null {
+  const raw = material[key]
+  if (raw === undefined) return fallback
+  if (raw === null && NULLABLE_LEVELS.has(key)) return null
+
+  const [minimum, maximum] = MATERIAL_RANGES[key]
+  if (
+    typeof raw === "number" &&
+    Number.isFinite(raw) &&
+    raw >= minimum &&
+    raw <= maximum
+  ) {
+    return raw
+  }
+  diagnostics.push({
+    severity: "error",
+    code: "invalid-field",
+    path: `fluidGlass.material.${key}`,
+    message:
+      `Expected a finite number from ${minimum} to ${maximum}` +
+      (NULLABLE_LEVELS.has(key) ? " or null" : "") +
+      "; default was used",
+  })
+  return fallback
+}
+
 export interface ValidationResult {
   readonly validity: ConfigValidity
   readonly effective: HgsConfig
@@ -158,9 +218,15 @@ export function validateConfigDocument(value: unknown): ValidationResult {
   }
 
   let enabled = DEFAULT_CONFIG.fluidGlass.enabled
-  let glassLevel = DEFAULT_CONFIG.fluidGlass.material.glassLevel
-  let tintEnabled = DEFAULT_CONFIG.fluidGlass.material.tintEnabled
-  let tintColor = DEFAULT_CONFIG.fluidGlass.material.tintColor
+  const defaultMaterial = DEFAULT_CONFIG.fluidGlass.material
+  const numbers = new Map<string, number | null>(
+    Object.keys(MATERIAL_RANGES).map((key) => [
+      key,
+      defaultMaterial[key as keyof typeof defaultMaterial] as number | null,
+    ]),
+  )
+  let lightMode = defaultMaterial.lightMode
+  let tintColor = defaultMaterial.tintColor
 
   if (value.fluidGlass !== undefined) {
     if (!isObject(value.fluidGlass)) {
@@ -200,36 +266,40 @@ export function validateConfigDocument(value: unknown): ValidationResult {
         } else {
           unknownFields(
             material,
-            new Set(["glassLevel", "tintEnabled", "tintColor"]),
+            new Set([
+              ...Object.keys(MATERIAL_RANGES),
+              "lightMode",
+              "tintColor",
+            ]),
             "fluidGlass.material",
             diagnostics,
           )
-          if (
-            typeof material.glassLevel === "number" &&
-            Number.isFinite(material.glassLevel) &&
-            material.glassLevel >= 0 &&
-            material.glassLevel <= 1
-          ) {
-            glassLevel = material.glassLevel
-          } else if (material.glassLevel !== undefined) {
-            diagnostics.push({
-              severity: "error",
-              code: "invalid-field",
-              path: "fluidGlass.material.glassLevel",
-              message: "Expected a finite number from 0 to 1; default was used",
-            })
+          for (const key of Object.keys(MATERIAL_RANGES)) {
+            numbers.set(
+              key,
+              readMaterialNumber(
+                material,
+                key,
+                numbers.get(key) ?? null,
+                diagnostics,
+              ),
+            )
           }
-          if (typeof material.tintEnabled === "boolean") {
-            tintEnabled = material.tintEnabled
-          } else if (material.tintEnabled !== undefined) {
+          if (typeof material.lightMode === "boolean") {
+            lightMode = material.lightMode
+          } else if (material.lightMode !== undefined) {
             diagnostics.push({
               severity: "error",
               code: "invalid-field",
-              path: "fluidGlass.material.tintEnabled",
+              path: "fluidGlass.material.lightMode",
               message: "Expected a boolean; default was used",
             })
           }
-          if (
+          // null keeps the calibrated neutral veil, which is the default and
+          // the only value guaranteed to preserve the reference brightness.
+          if (material.tintColor === null) {
+            tintColor = null
+          } else if (
             typeof material.tintColor === "string" &&
             COLOR.test(material.tintColor)
           ) {
@@ -239,7 +309,8 @@ export function validateConfigDocument(value: unknown): ValidationResult {
               severity: "error",
               code: "invalid-field",
               path: "fluidGlass.material.tintColor",
-              message: "Expected a six-digit hexadecimal color; default was used",
+              message:
+                "Expected a six-digit hexadecimal color or null; default was used",
             })
           }
         }
@@ -247,12 +318,35 @@ export function validateConfigDocument(value: unknown): ValidationResult {
     }
   }
 
+  const required = (key: string): number =>
+    numbers.get(key) ??
+    (defaultMaterial[key as keyof typeof defaultMaterial] as number)
+
   const effective = freezeConfig({
     version: CURRENT_CONFIG_VERSION,
     diagnostics: { level },
     fluidGlass: {
       enabled,
-      material: { glassLevel, tintEnabled, tintColor },
+      material: {
+        glassLevel: required("glassLevel"),
+        blurLevel: numbers.get("blurLevel") ?? null,
+        tintLevel: numbers.get("tintLevel") ?? null,
+        lightMode,
+        tintColor,
+        refraction: required("refraction"),
+        rimBand: required("rimBand"),
+        bevel: required("bevel"),
+        rimWidth: required("rimWidth"),
+        highlight: required("highlight"),
+        shadow: required("shadow"),
+        lightAngle: required("lightAngle"),
+        specular: required("specular"),
+        chroma: required("chroma"),
+        edgeDepth: required("edgeDepth"),
+        lens: required("lens"),
+        lensBand: required("lensBand"),
+        gloss: required("gloss"),
+      },
     },
   })
   return {

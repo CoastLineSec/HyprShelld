@@ -8,6 +8,7 @@ import Gtk from "gi://Gtk?version=4.0"
 import { routeRequest } from "./requests"
 import { ShellLifecycle } from "./ShellLifecycle.ts"
 import { ConfigService } from "../config/ConfigService.ts"
+import { ConfigurationReloadController } from "../config/ConfigurationReloadController.ts"
 import { GioConfigFileSystem } from "../config/GioConfigFileSystem.ts"
 import { resolveConfigPath } from "../config/paths.ts"
 import { DiagnosticService } from "../diagnostics/DiagnosticService.ts"
@@ -35,6 +36,7 @@ export const HgsApplication = GObject.registerClass(
     private readonly diagnostics = new DiagnosticService()
     private readonly commandRunner = new AgsCommandRunner()
     private readonly configService: ConfigService
+    private readonly configurationReloader: ConfigurationReloadController
     private readonly eventMonitor: HyprlandEventMonitor
     private readonly hyprland: HyprlandService
     private readonly fluidGlass: FluidGlassService
@@ -92,6 +94,36 @@ export const HgsApplication = GObject.registerClass(
         AGS_MONOTONIC_CLOCK,
         this.eventMonitor,
       )
+      this.configurationReloader = new ConfigurationReloadController({
+        load: () => this.configService.load(),
+        apply: async ({ effective }) => {
+          await this.fluidGlass.setMaterial(effective.fluidGlass.material)
+          this.diagnostics.setMinimumLevel(effective.diagnostics.level)
+        },
+        applied: ({ validity }) => {
+          this.diagnostics.info(
+            "configuration-reloaded",
+            "Configuration was reloaded",
+            { validity },
+          )
+        },
+        rejected: ({ validity }) => {
+          this.diagnostics.warning(
+            "configuration-reload-rejected",
+            "Configuration reload was rejected; running values are unchanged",
+            { validity },
+          )
+        },
+        failed: (error) => {
+          this.diagnostics.error(
+            "configuration-reload-failed",
+            "Configuration reload failed",
+            {
+              message: error instanceof Error ? error.message : String(error),
+            },
+          )
+        },
+      })
 
       this.connect("shutdown", () => {
         void this.stopShell().catch(() => undefined)
@@ -146,6 +178,13 @@ export const HgsApplication = GObject.registerClass(
       if (result.action === "quit") {
         GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
           void this.requestShutdown()
+          return GLib.SOURCE_REMOVE
+        })
+      }
+
+      if (result.action === "reload") {
+        GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+          void this.configurationReloader.request()
           return GLib.SOURCE_REMOVE
         })
       }

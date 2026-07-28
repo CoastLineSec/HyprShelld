@@ -56,6 +56,30 @@ Returns exit status 0 and JSON containing:
 The response does not expose Fluid Glass session credentials or private
 protocol responses.
 
+## `reload`
+
+```sh
+./build/hgs reload
+```
+
+Re-reads `config.json` and applies it to the running shell. A successful
+request returns exit status 0 and:
+
+```json
+{"ok":true,"result":{"reloading":true}}
+```
+
+Reload applies the diagnostic level and the Fluid Glass material. It does not
+recreate surfaces, change monitor ownership, or reopen the compositor session,
+so changing `fluidGlass.enabled` still requires a restart.
+
+A material change republishes the current target generation, which means the
+bar returns to its neutral material until the compositor confirms it drew the
+new generation — the same rule every other republish follows.
+
+An unreadable or invalid file reports a diagnostic and leaves the running
+material in place rather than falling back to defaults.
+
 ## `quit`
 
 ```sh
@@ -70,7 +94,7 @@ Requests orderly shutdown. A successful request returns exit status 0 and:
 
 ## Exit behavior
 
-The three implemented commands return status 0 when accepted. An unknown
+The four implemented commands return status 0 when accepted. An unknown
 command returns status 2 with an `unknown-command` error envelope.
 
 If no primary HyprGlassShell process is running, invoking the executable starts

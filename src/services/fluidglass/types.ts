@@ -40,10 +40,35 @@ export interface FluidGlassSession {
   readonly expiresAtMs: number
 }
 
+/**
+ * The v2 wire material. Field names are snake_case and every numeric value is
+ * range-checked by the renderer, which rejects the whole material on any
+ * violation rather than clamping.
+ *
+ * `blur_level` and `tint_level` are omitted (not null) when they should be
+ * derived from `glass_level` — the renderer treats an absent optional as
+ * "derive", and rejects an explicit null.
+ */
 export interface FluidGlassMaterial {
   readonly glass_level: number
+  readonly blur_level?: number
+  readonly tint_level?: number
+  readonly light_mode: boolean
   readonly tint_enabled: boolean
   readonly tint_color: string
+  readonly refraction: number
+  readonly rim_band: number
+  readonly bevel: number
+  readonly rim_width: number
+  readonly highlight: number
+  readonly shadow: number
+  readonly light_angle: number
+  readonly specular: number
+  readonly chroma: number
+  readonly edge_depth: number
+  readonly lens: number
+  readonly lens_band: number
+  readonly gloss: number
 }
 
 export interface FluidGlassLayerTarget {

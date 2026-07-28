@@ -184,18 +184,12 @@ export class SurfaceManager {
       ) {
         current.glassReady = ready
         current.surface.setGlassReady(ready)
-        if (ready) {
-          current.surface.window.add_css_class("hgs-glass-ready")
-        } else {
-          current.surface.window.remove_css_class("hgs-glass-ready")
-        }
       }
       return GLib.SOURCE_REMOVE
     })
     if (sourceId === 0) {
       entry.glassReady = false
       entry.surface.setGlassReady(false)
-      entry.surface.window.remove_css_class("hgs-glass-ready")
     }
   }
 

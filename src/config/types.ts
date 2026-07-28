@@ -2,10 +2,37 @@ import type { DiagnosticLevel } from "../diagnostics/DiagnosticService.ts"
 
 export const CURRENT_CONFIG_VERSION = 1
 
+/**
+ * The Fluid Glass material vocabulary, matching the renderer's own model.
+ *
+ * `blurLevel` and `tintLevel` are optional refinements of `glassLevel`: null
+ * means "derive from the glass level", which is what the reference calls the
+ * Frosted preset. Setting them decouples frost from tint.
+ *
+ * `tintColor` is the veil colour, and the veil is a luminance compression —
+ * its brightness is the material's brightness. Null selects the calibrated
+ * neutral for the current mode; an accent is luma-normalised against that
+ * neutral before being sent. See `services/fluidglass/materialTint.ts`.
+ */
 export interface FluidGlassMaterialConfig {
   readonly glassLevel: number
-  readonly tintEnabled: boolean
-  readonly tintColor: string
+  readonly blurLevel: number | null
+  readonly tintLevel: number | null
+  readonly lightMode: boolean
+  readonly tintColor: string | null
+  readonly refraction: number
+  readonly rimBand: number
+  readonly bevel: number
+  readonly rimWidth: number
+  readonly highlight: number
+  readonly shadow: number
+  readonly lightAngle: number
+  readonly specular: number
+  readonly chroma: number
+  readonly edgeDepth: number
+  readonly lens: number
+  readonly lensBand: number
+  readonly gloss: number
 }
 
 export interface FluidGlassConfig {

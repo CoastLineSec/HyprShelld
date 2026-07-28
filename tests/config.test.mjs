@@ -61,8 +61,10 @@ test("loads and freezes a valid configuration", async () => {
       enabled: true,
       material: {
         glassLevel: 0.25,
-        tintEnabled: false,
+        blurLevel: 0.8,
+        lightMode: true,
         tintColor: "#abcdef",
+        highlight: 0.5,
       },
     },
   }
@@ -79,8 +81,23 @@ test("loads and freezes a valid configuration", async () => {
       enabled: true,
       material: {
         glassLevel: 0.25,
-        tintEnabled: false,
+        blurLevel: 0.8,
+        tintLevel: null,
+        lightMode: true,
         tintColor: "#ABCDEF",
+        refraction: 45,
+        rimBand: 30,
+        bevel: 30,
+        rimWidth: 3,
+        highlight: 0.5,
+        shadow: 0.07,
+        lightAngle: 90,
+        specular: 0.21,
+        chroma: 0.15,
+        edgeDepth: 0.1,
+        lens: 0.12,
+        lensBand: 40,
+        gloss: 0.14,
       },
     },
   })
@@ -98,6 +115,7 @@ for (const [name, content, code] of [
     assert.equal(result.validity, "invalid")
     assert.deepEqual(result.effective, DEFAULT_CONFIG)
     assert.equal(result.diagnostics[0].code, code)
+    assert.doesNotMatch(result.diagnostics[0].message, /active/i)
   })
 }
 
@@ -136,7 +154,7 @@ test("recovers invalid fields independently and reports unknown keys", () => {
       enabled: "yes",
       material: {
         glassLevel: 4,
-        tintEnabled: "yes",
+        refraction: 500,
         tintColor: "blue",
         future: true,
       },
@@ -152,6 +170,32 @@ test("recovers invalid fields independently and reports unknown keys", () => {
   assert.equal(
     result.diagnostics.filter(({ code }) => code === "invalid-field").length,
     5,
+  )
+})
+
+test("reads the previous version 1 tint shape without failing the document", () => {
+  const result = validateConfigDocument({
+    version: 1,
+    fluidGlass: {
+      enabled: true,
+      material: {
+        glassLevel: 0.5,
+        tintEnabled: false,
+        tintColor: "#7aa2f7",
+      },
+    },
+  })
+
+  assert.equal(result.validity, "valid")
+  assert.equal(result.effective.fluidGlass.enabled, true)
+  assert.equal(result.effective.fluidGlass.material.tintColor, "#7AA2F7")
+  assert.equal(
+    result.diagnostics.some(
+      ({ code, path }) =>
+        code === "unknown-field" &&
+        path === "fluidGlass.material.tintEnabled",
+    ),
+    true,
   )
 })
 

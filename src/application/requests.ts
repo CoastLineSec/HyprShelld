@@ -42,7 +42,7 @@ export interface RequestContext {
 }
 
 export interface RequestResult {
-  action: "none" | "quit"
+  action: "none" | "quit" | "reload"
   exitCode: number
   response: string
 }
@@ -134,6 +134,15 @@ export function routeRequest(
           })),
         },
       })
+    case "reload":
+      // Re-reads the configuration file and applies the diagnostic level and
+      // Fluid Glass material in place. Surfaces, sessions and monitor
+      // ownership are untouched; a material change republishes and re-proves
+      // drawing the same way any other change does.
+      return {
+        ...success({ reloading: true }),
+        action: "reload",
+      }
     case "quit":
       return {
         ...success({ quitting: true }),

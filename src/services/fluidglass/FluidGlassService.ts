@@ -1,6 +1,8 @@
+import { DEFAULT_CONFIG } from "../../config/defaults.ts"
 import type { FluidGlassMaterialConfig } from "../../config/types.ts"
 import type { DiagnosticService } from "../../diagnostics/DiagnosticService.ts"
 import { CancellationController } from "../process/CommandRunner.ts"
+import { buildWireMaterial, materialsEqual } from "./material.ts"
 import type {
   HyprlandEventMonitor,
   HyprlandEventMonitorListener,
@@ -57,11 +59,9 @@ export class FluidGlassService {
   private rendererReady = false
   private running = false
   private phase: FluidGlassPhase = "closed"
-  private material: FluidGlassMaterial = {
-    glass_level: 0.5,
-    tint_enabled: true,
-    tint_color: "#DCEBFF",
-  }
+  private material: FluidGlassMaterial = buildWireMaterial(
+    DEFAULT_CONFIG.fluidGlass.material,
+  )
   private desired = new Map<string, FluidGlassLayerTarget>()
   private desiredRevision = 0
   private publishedRevision = -1
@@ -143,11 +143,7 @@ export class FluidGlassService {
     this.configured = options.enabled
     this.transportActive = options.enabled
     this.compositorInstance = options.compositorInstance
-    this.material = {
-      glass_level: options.material.glassLevel,
-      tint_enabled: options.material.tintEnabled,
-      tint_color: options.material.tintColor,
-    }
+    this.material = buildWireMaterial(options.material)
     this.lastError = null
     this.pluginAvailable = false
     this.protocolCompatible = false
@@ -205,6 +201,37 @@ export class FluidGlassService {
       return
     }
     this.desired = next
+    this.desiredRevision += 1
+    this.maximumReadinessSequence = 0
+    this.resolved.clear()
+    this.drawn.clear()
+    this.emitStatus()
+    if (this.session && this.transportActive) {
+      await this.reconcile()
+    }
+  }
+
+  /**
+   * Applies a new material without restarting the shell.
+   *
+   * The material rides on the session replacement alongside the targets, so a
+   * material-only change still needs a fresh generation. Readiness is dropped
+   * with it: the surface returns to the neutral GTK material until the
+   * compositor confirms it drew the new generation, which is the same rule
+   * every other republish follows.
+   */
+  async setMaterial(config: FluidGlassMaterialConfig): Promise<void> {
+    if (!this.running || this.phase === "closing" || this.phase === "closed") {
+      return
+    }
+    const next = buildWireMaterial(config)
+    if (materialsEqual(this.material, next)) {
+      if (this.publishPromise) {
+        await this.publishPromise
+      }
+      return
+    }
+    this.material = next
     this.desiredRevision += 1
     this.maximumReadinessSequence = 0
     this.resolved.clear()

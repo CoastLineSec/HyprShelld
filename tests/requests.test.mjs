@@ -141,6 +141,16 @@ test("requests an orderly shutdown", () => {
   assert.equal(response.exitCode, 0)
 })
 
+test("accepts a configuration reload request", () => {
+  const response = routeRequest(["reload"], {})
+  assert.equal(response.action, "reload")
+  assert.equal(response.exitCode, 0)
+  assert.deepEqual(JSON.parse(response.response), {
+    ok: true,
+    result: { reloading: true },
+  })
+})
+
 test("rejects unknown commands", () => {
   const response = routeRequest(["launch"], {})
   assert.equal(response.action, "none")

@@ -231,7 +231,7 @@ test("documents exactly the implemented local commands", () => {
   const documented = [...page.matchAll(/^## `([^`]+)`$/gm)]
     .map(([, command]) => command)
     .sort()
-  const expected = ["ping", "quit", "status"]
+  const expected = ["ping", "quit", "reload", "status"]
   assert.deepEqual(documented, expected)
 
   for (const command of expected) {

@@ -431,14 +431,9 @@ async function executeHarness() {
       JSON.stringify({
         version: 1,
         diagnostics: { level: "debug" },
-        fluidGlass: {
-          enabled: true,
-          material: {
-            glassLevel: 0.5,
-            tintEnabled: true,
-            tintColor: "#DCEBFF",
-          },
-        },
+        // Material is omitted so the harness exercises the shipped defaults,
+        // which is what a live session actually runs.
+        fluidGlass: { enabled: true },
       }),
       { mode: 0o600 },
     )

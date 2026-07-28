@@ -14,18 +14,37 @@ Set `fluidGlass.enabled` in
 {
   "version": 1,
   "fluidGlass": {
-    "enabled": true,
-    "material": {
-      "glassLevel": 0.5,
-      "tintEnabled": true,
-      "tintColor": "#DCEBFF"
-    }
+    "enabled": true
   }
 }
 ```
 
-The current material fields control the glass level, tint state, and tint
-color. HyprGlassShell publishes one rounded target for each current bar under:
+Every material field is optional and defaults to the calibrated reference
+material, so enabling the integration is enough to get the intended look. See
+[Configuration](../configuration/index.md) for the full field list.
+
+## The veil
+
+The material's most consequential field is `tintColor`, because the veil is a
+luminance compression rather than an overlay: the veil color's brightness
+becomes the glass's brightness. `null`, the default, selects a calibrated
+neutral derived from `glassLevel` and `lightMode`.
+
+Setting a color does not override that calibration. The color is
+luminance-normalized against the neutral first, so its hue rides in while the
+material keeps the brightness it was calibrated for:
+
+```json
+{
+  "version": 1,
+  "fluidGlass": {
+    "enabled": true,
+    "material": { "tintColor": "#7AA2F7" }
+  }
+}
+```
+
+HyprGlassShell publishes one rounded target for each current bar under:
 
 ```text
 hgs:bar:<output-id>
