@@ -301,6 +301,7 @@ for (const [name, change] of [
   }],
   ["layer targets", { targetKinds: ["window", "region"] }],
   ["rounded rectangles", { shapes: ["ring", "compound"] }],
+  ["compound shapes", { shapes: ["rounded-rect", "ring"] }],
 ]) {
   test(`rejects capabilities missing ${name}`, async () => {
     const { service, client, options } = harness()
@@ -327,7 +328,7 @@ test("renderer readiness is separate from plugin compatibility", async () => {
     protocolVersions: [2],
     renderingReady: false,
     targetKinds: ["layer"],
-    shapes: ["rounded-rect"],
+    shapes: ["rounded-rect", "compound"],
     operations: REQUIRED_OPERATIONS,
   })
   await service.start(options)

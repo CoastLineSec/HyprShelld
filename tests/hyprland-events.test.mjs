@@ -78,6 +78,10 @@ test("event stream handles complete, split, and multiple events", () => {
       signal: "workspace-changed",
     },
     {
+      kind: "attachment",
+      eventName: "workspace",
+    },
+    {
       kind: "fluid-glass",
       source: "hgsglass",
       signal: "liveness",
@@ -90,6 +94,9 @@ test("malformed irrelevant events are ignored while relevant uncertainty is surf
   assert.deepEqual(stream.push("irrelevant-without-separator\n"), [])
   assert.deepEqual(stream.push("workspace\n"), [{
     kind: "workspace-uncertain",
+    reason: "malformed-relevant-event",
+  }, {
+    kind: "attachment-uncertain",
     reason: "malformed-relevant-event",
   }])
   assert.deepEqual(stream.push("hyprfluidglass>>not-json\n"), [{
@@ -105,6 +112,9 @@ test("event buffering is bounded and resets after overflow", () => {
       reason: "buffer-limit",
     }, {
       kind: "workspace-uncertain",
+      reason: "buffer-limit",
+    }, {
+      kind: "attachment-uncertain",
       reason: "buffer-limit",
     }])
   assert.deepEqual(stream.push('hgsglass>>{"kind":"farewell"}\n'), [{
@@ -126,11 +136,41 @@ test("workspace and monitor events become typed refresh signals without payload 
     ),
     [
       { kind: "workspace", signal: "workspace-changed" },
+      { kind: "attachment", eventName: "workspacev2" },
       { kind: "workspace", signal: "workspace-renamed" },
       { kind: "workspace", signal: "focused-monitor-changed" },
+      { kind: "attachment", eventName: "focusedmon" },
       { kind: "workspace", signal: "monitors-changed" },
       { kind: "workspace", signal: "monitors-changed" },
+      { kind: "attachment", eventName: "monitorremoved" },
     ],
+  )
+})
+
+test("window events become attachment refresh signals without payload retention", () => {
+  const stream = new HyprlandEventStream()
+  assert.deepEqual(
+    stream.push(
+      "openwindow>>private-window-data\n" +
+      "closewindow>>private-window-data\n" +
+      "movewindowv2>>private-window-data\n" +
+      "fullscreen>>1\n" +
+      "changefloatingmode>>private-window-data\n" +
+      "activewindowv2>>private-window-data\n" +
+      "irrelevant>>private-window-data\n",
+    ),
+    [
+      { kind: "attachment", eventName: "openwindow" },
+      { kind: "attachment", eventName: "closewindow" },
+      { kind: "attachment", eventName: "movewindowv2" },
+      { kind: "attachment", eventName: "fullscreen" },
+      { kind: "attachment", eventName: "changefloatingmode" },
+      { kind: "attachment", eventName: "activewindowv2" },
+    ],
+  )
+  assert.equal(
+    JSON.stringify(stream).includes("private-window-data"),
+    false,
   )
 })
 

@@ -262,6 +262,7 @@ export class FluidGlassService {
       capabilities.value.protocolVersions.includes(2) &&
       capabilities.value.targetKinds.includes("layer") &&
       capabilities.value.shapes.includes("rounded-rect") &&
+      capabilities.value.shapes.includes("compound") &&
       REQUIRED_OPERATIONS.every((operation) =>
         capabilities.value.operations.includes(operation),
       )
@@ -778,7 +779,12 @@ export class FluidGlassService {
       }
       return
     }
-    if (event.kind === "workspace" || event.kind === "workspace-uncertain") {
+    if (
+      event.kind === "workspace" ||
+      event.kind === "workspace-uncertain" ||
+      event.kind === "attachment" ||
+      event.kind === "attachment-uncertain"
+    ) {
       return
     }
     this.lastSynchronization = event.reason

@@ -62,6 +62,25 @@ The bar continues to render. HyprGlassShell reconnects its Hyprland event
 socket and refreshes structured monitor state after relevant events. A
 temporary query failure is retried with bounded delays.
 
+## A maximized window does not attach the bar
+
+Attachment follows the compositor-granted state on each monitor's active
+workspace. Inspect `hyprland.attachments` and the matching entry under
+`bars.outputs`:
+
+```sh
+./build/hgs status
+```
+
+An attached output reports `attachment` as `attached`,
+`attachmentReason` as `active-workspace-maximized`, zero margins, and a
+reserved height of 44. A maximized window on an inactive workspace does not
+attach the visible bar. Ordinary fullscreen uses a different Hyprland mode and
+does not use attached bar geometry.
+
+Hyprland's own `gaps_out` can still leave compositor-managed space around
+application windows. HyprGlassShell does not change that setting.
+
 ## Fluid Glass remains neutral
 
 Fluid Glass is disabled by default. Confirm that the effective configuration

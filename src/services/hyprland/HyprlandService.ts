@@ -15,11 +15,16 @@ import type {
   HyprlandFailureCode,
   HyprlandStatus,
 } from "./types.ts"
+import {
+  affectsAttachment,
+  resolveMonitorAttachmentStatus,
+} from "./monitorAttachment.ts"
 
 const INITIAL_STATUS: HyprlandStatus = Object.freeze({
   available: false,
   activeWorkspace: null,
   workspaces: Object.freeze([]),
+  attachments: Object.freeze([]),
   failure: null,
 })
 
@@ -37,6 +42,7 @@ export class HyprlandService {
   private refreshRequested = false
   private retryAttempts = 0
   private epoch = 0
+  private refreshRevision = 0
   private running = false
 
   constructor(
@@ -65,6 +71,7 @@ export class HyprlandService {
     this.stop()
     this.running = true
     this.epoch += 1
+    this.refreshRevision += 1
     this.stopEvents = this.events.subscribe((event) => this.onEvent(event))
     await this.refreshAuthoritative()
   }
@@ -72,6 +79,7 @@ export class HyprlandService {
   stop(): void {
     this.running = false
     this.epoch += 1
+    this.refreshRevision += 1
     this.cancellation?.cancel()
     this.cancellation = null
     this.refreshTask?.cancel()
@@ -85,7 +93,9 @@ export class HyprlandService {
   }
 
   private requestRefresh(delayMs = 40): void {
-    if (!this.running || this.refreshTask) return
+    if (!this.running) return
+    this.refreshRevision += 1
+    if (this.refreshTask) return
     this.refreshTask = this.scheduler.schedule(delayMs, () => {
       this.refreshTask = null
       void this.refreshAuthoritative()
@@ -101,7 +111,8 @@ export class HyprlandService {
       return this.refreshPromise
     }
 
-    const refresh = this.refreshOnce()
+    const revision = this.refreshRevision
+    const refresh = this.refreshOnce(revision)
     this.refreshPromise = refresh
     const finished = (): void => {
       if (this.refreshPromise !== refresh) return
@@ -115,15 +126,19 @@ export class HyprlandService {
     return refresh
   }
 
-  private async refreshOnce(): Promise<void> {
+  private async refreshOnce(revision: number): Promise<void> {
     const epoch = this.epoch
     const cancellation = new CancellationController()
     this.cancellation?.cancel()
     this.cancellation = cancellation
-    const result = await this.client.monitorWorkspaces(cancellation.signal)
+    const [result, clientResult] = await Promise.all([
+      this.client.monitorWorkspaces(cancellation.signal),
+      this.client.monitorAttachmentClients(cancellation.signal),
+    ])
     if (
       !this.running ||
       this.epoch !== epoch ||
+      this.refreshRevision !== revision ||
       this.cancellation !== cancellation ||
       cancellation.signal.cancelled
     ) {
@@ -131,19 +146,44 @@ export class HyprlandService {
     }
     this.cancellation = null
     if (result.ok) {
+      if (!clientResult.ok) {
+        this.setUnavailable(clientResult.code, clientResult.message)
+        if (
+          clientResult.code !== "cancelled" &&
+          this.retryAttempts < 3
+        ) {
+          const delay = 100 * 2 ** this.retryAttempts
+          this.retryAttempts += 1
+          this.requestRefresh(delay)
+        }
+        return
+      }
       this.retryAttempts = 0
       const activeWorkspace =
         result.value.find(({ focused }) => focused) ?? null
+      const attachments = resolveMonitorAttachmentStatus(
+        result.value.map(({ monitor, id }) => ({
+          name: monitor,
+          activeWorkspaceId: id,
+        })),
+        clientResult.value,
+      )
       this.setStatus(Object.freeze({
         available: true,
         activeWorkspace,
         workspaces: result.value,
+        attachments,
         failure: null,
       }))
       this.diagnostics.info(
         "hyprland-available",
         "Hyprland monitor workspace state is available",
-        { monitors: result.value.length },
+        {
+          monitors: result.value.length,
+          attached: attachments.filter(
+            ({ attachment }) => attachment === "attached"
+          ).length,
+        },
       )
       return
     }
@@ -160,6 +200,7 @@ export class HyprlandService {
     if (!this.running) return
     if (event.kind === "connection") {
       if (event.state === "disconnected") {
+        this.refreshRevision += 1
         this.cancellation?.cancel()
         this.cancellation = null
         this.refreshTask?.cancel()
@@ -176,6 +217,17 @@ export class HyprlandService {
     }
     if (event.kind === "workspace" || event.kind === "workspace-uncertain") {
       this.requestRefresh(event.kind === "workspace" ? 40 : 1)
+      return
+    }
+    if (
+      event.kind === "attachment" &&
+      affectsAttachment(event.eventName)
+    ) {
+      this.requestRefresh(40)
+      return
+    }
+    if (event.kind === "attachment-uncertain") {
+      this.requestRefresh(1)
     }
   }
 
@@ -187,6 +239,7 @@ export class HyprlandService {
       available: false,
       activeWorkspace: null,
       workspaces: Object.freeze([]),
+      attachments: this.serviceStatus.attachments,
       failure: Object.freeze({ code, message }),
     }))
     this.diagnostics.warning(

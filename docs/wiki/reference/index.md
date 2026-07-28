@@ -15,12 +15,21 @@
 | Fluid Glass target ID | `bar-<output-id>` |
 | Bar edge and layer | Top edge, top layer |
 | Bar content height | 44 logical pixels |
-| Bar outer margins | 12 horizontal, 8 vertical logical pixels |
-| Bar material radius | 18 logical pixels |
 | Clock format | Locale-formatted abbreviated weekday, month and day, ` · `, then hour and minute |
 
 Output IDs contain ASCII letters, digits, dots, underscores, and hyphens.
 Collisions within one process receive a numeric suffix.
+
+## Bar geometry
+
+| State | Margins (top, right, bottom, left) | Corner radii (top-left, top-right, bottom-right, bottom-left) | Reserved height | Fluid Glass shape |
+| --- | --- | --- | --- | --- |
+| Floating | `8, 12, 8, 12` | `18, 18, 18, 18` | `60` | Rounded rectangle |
+| Attached | `0, 0, 0, 0` | `0, 0, 18, 18` | `44` | Compound |
+
+All dimensions are logical pixels. The material rectangle begins at the left
+and top margins, is 44 pixels high, and spans the monitor width minus both
+horizontal margins.
 
 The bar contains a leading workspace region, a true-centered clock region, and
 an empty trailing region. The workspace item is read-only. The clock uses

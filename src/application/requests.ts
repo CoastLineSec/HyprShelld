@@ -37,6 +37,14 @@ export interface RequestContext {
       monitor: string
       focused: boolean
     }>[]
+    attachments: readonly Readonly<{
+      monitor: string
+      activeWorkspaceId: number
+      attachment: "floating" | "attached"
+      reason:
+        | "active-workspace-maximized"
+        | "active-workspace-not-maximized"
+    }>[]
   }>
   bars?: BarStatus
 }
@@ -110,6 +118,19 @@ export function routeRequest(
               focused,
             }),
           ),
+          attachments: (context.hyprland?.attachments ?? []).map(
+            ({
+              monitor,
+              activeWorkspaceId,
+              attachment,
+              reason,
+            }) => ({
+              monitor,
+              activeWorkspaceId,
+              attachment,
+              reason,
+            }),
+          ),
         },
         running: true,
         bars: {
@@ -122,6 +143,7 @@ export function routeRequest(
           },
           outputs: (context.bars?.outputs ?? []).map((output) => ({
             outputId: output.outputId,
+            connector: output.connector,
             namespace: output.namespace,
             targetId: output.targetId,
             presentation: output.presentation,
@@ -131,6 +153,9 @@ export function routeRequest(
               name: output.workspace.name,
               text: output.workspace.text,
             },
+            attachment: output.attachment,
+            attachmentReason: output.attachmentReason,
+            geometry: output.geometry,
           })),
         },
       })

@@ -3,9 +3,12 @@ window.hgs-bar-window {
   color: rgba(248, 250, 255, 0.96);
 }
 
+/*
+ * Outer spacing and height are set as widget properties from the resolved bar
+ * geometry, not here, so the surface and the compositor material cannot
+ * describe different rectangles. This stylesheet owns appearance only.
+ */
 .hgs-bar-surface {
-  min-height: 44px;
-  margin: 8px 12px;
   padding: 0 16px;
   border: 1px solid rgba(255, 255, 255, 0.24);
   border-radius: 18px;
@@ -26,6 +29,15 @@ window.hgs-bar-window {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
+}
+
+/*
+ * Attached state meets the monitor's top corners, so those corners square off
+ * while the lower edge stays rounded. The radii match the corner values the
+ * Fluid Glass target is given for the same state.
+ */
+.hgs-bar-surface.hgs-bar-attached {
+  border-radius: 0 0 18px 18px;
 }
 
 .hgs-bar-region {

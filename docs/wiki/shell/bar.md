@@ -35,12 +35,42 @@ monitor. If current state cannot be confirmed, the item displays
 All bars consume one application-owned clock. It updates on minute boundaries
 and recalculates from local system time on every update.
 
+## Floating and attached geometry
+
+Each monitor owns its bar geometry independently.
+
+The normal bar floats with 12 logical pixels of space at each side and 8
+logical pixels above and below its 44-pixel content. All four corners have an
+18-pixel radius, and the surface reserves 60 logical pixels at the top of the
+workspace.
+
+When the monitor's active workspace contains a visible window in Hyprland's
+compositor-granted maximized state, that monitor's bar attaches to the display
+edge:
+
+- all four shell-owned margins become zero
+- the top corners become square
+- the bottom corners retain their 18-pixel radius
+- the exclusive area becomes exactly the 44-pixel bar height
+
+Restoring the window or changing to an active workspace without a maximized
+window returns that monitor's bar to floating geometry. A maximized window on
+an inactive workspace does not attach the visible bar. Hyprland's ordinary
+fullscreen mode does not use attached bar geometry.
+
+This behavior does not alter Hyprland's `gaps_out` setting. Any compositor
+outer gap around application windows remains controlled by Hyprland.
+
 ## Material presentation
 
 Each bar starts with the readable neutral GTK material. When Fluid Glass is
 enabled, the bar changes to glass only after the compositor confirms that the
 exact current target was drawn. Plugin loss or an unconfirmed replacement
 restores the neutral material.
+
+Floating glass uses a rounded rectangle. Attached glass uses the same
+per-corner geometry as the GTK bar, with square top corners and rounded bottom
+corners.
 
 Bar namespaces use:
 
@@ -53,6 +83,6 @@ behavior.
 
 ## Current fixed behavior
 
-The current implementation provides one top bar per monitor. Bar edge, size,
-layout, and workspace interaction are not user-configurable. The right region
-contains no system-status items.
+The current implementation provides one top bar per monitor. Bar edge,
+attachment dimensions, layout, and workspace interaction are not
+user-configurable. The right region contains no system-status items.

@@ -3,12 +3,14 @@ import Gio from "gi://Gio?version=2.0"
 import GLib from "gi://GLib?version=2.0"
 import Gtk from "gi://Gtk?version=4.0"
 
+import { BarSurface, type BarSurfaceHandle } from "../bar/BarSurface.tsx"
 import {
-  BAR_SURFACE_METRICS,
-  BarSurface,
-  type BarSurfaceGeometry,
-  type BarSurfaceHandle,
-} from "../bar/BarSurface.tsx"
+  barGeometryEquals,
+  barGeometryFor,
+  barReservedHeight,
+  type BarAttachment,
+  type BarGeometry,
+} from "../bar/geometry.ts"
 import type {
   BarClockView,
   BarStatus,
@@ -18,6 +20,7 @@ import { UNAVAILABLE_WORKSPACE, workspaceView } from "../bar/workspaceItem.ts"
 import { UNAVAILABLE_CLOCK } from "../services/time/ClockService.ts"
 import type { FluidGlassLayerTarget } from "../services/fluidglass/types.ts"
 import type { HyprlandStatus } from "../services/hyprland/types.ts"
+import type { MonitorAttachmentReason } from "../services/hyprland/monitorAttachment.ts"
 import { reconcileMonitorOwnership } from "./monitorOwnership.ts"
 import { normalizeOutputId } from "./outputId.ts"
 import { presentationAppliesToCurrentSurface } from "./presentation.ts"
@@ -32,7 +35,9 @@ interface SurfaceEntry {
   outputId: string
   connector: string
   surface: BarSurfaceHandle
-  geometry: BarSurfaceGeometry | null
+  geometry: BarGeometry | null
+  attachment: BarAttachment
+  attachmentReason: MonitorAttachmentReason
   workspace: BarWorkspaceView
   glassReady: boolean
   lifetime: number
@@ -56,6 +61,10 @@ export class SurfaceManager {
   private clock: BarClockView = UNAVAILABLE_CLOCK
   private workspaceAvailable = false
   private workspaces = new Map<string, HyprlandStatus["workspaces"][number]>()
+  private attachments = new Map<
+    string,
+    HyprlandStatus["attachments"][number]
+  >()
 
   constructor(
     private readonly application: Gtk.Application,
@@ -71,13 +80,31 @@ export class SurfaceManager {
   get status(): BarStatus {
     const outputs = [...this.entries.values()]
       .sort((left, right) => left.outputId.localeCompare(right.outputId))
-      .map((entry) => Object.freeze({
-        outputId: entry.outputId,
-        namespace: entry.identity.namespace,
-        targetId: entry.identity.targetId,
-        presentation: entry.glassReady ? "glass" as const : "neutral" as const,
-        workspace: entry.workspace,
-      }))
+      .map((entry) => {
+        const target = entry.geometry
+          ? barGlassTarget(entry.identity, entry.geometry)
+          : null
+        return Object.freeze({
+          outputId: entry.outputId,
+          connector: entry.connector,
+          namespace: entry.identity.namespace,
+          targetId: entry.identity.targetId,
+          presentation: entry.glassReady ? "glass" as const : "neutral" as const,
+          workspace: entry.workspace,
+          attachment: entry.attachment,
+          attachmentReason: entry.attachmentReason,
+          geometry: entry.geometry && target
+            ? Object.freeze({
+                margins: entry.geometry.margins,
+                barHeight: entry.geometry.rect.height,
+                reservedHeight: barReservedHeight(entry.geometry),
+                materialRect: entry.geometry.rect,
+                cornerRadii: entry.geometry.corners,
+                fluidGlassShape: target.shape.kind,
+              })
+            : null,
+        })
+      })
     const glass = outputs.filter(
       ({ presentation }) => presentation === "glass",
     ).length
@@ -130,6 +157,9 @@ export class SurfaceManager {
       }
     }
     this.entries.clear()
+    this.attachments.clear()
+    this.workspaces.clear()
+    this.workspaceAvailable = false
     for (const entry of this.retiredSurfaces) {
       entry.surface.destroy()
     }
@@ -142,11 +172,26 @@ export class SurfaceManager {
     this.workspaces = new Map(
       status.workspaces.map((workspace) => [workspace.monitor, workspace]),
     )
+    this.attachments = new Map(
+      status.attachments.map((attachment) => [
+        attachment.monitor,
+        attachment,
+      ]),
+    )
+    let geometryChanged = false
     for (const entry of this.entries.values()) {
       const next = this.workspaceForConnector(entry.connector)
       entry.workspace = next
       entry.surface.setWorkspace(next)
+      const attachment = this.attachments.get(entry.connector)
+      entry.attachmentReason = attachment?.reason ??
+        "active-workspace-not-maximized"
+      geometryChanged = this.setMonitorAttachment(
+        entry.connector,
+        attachment?.attachment ?? "floating",
+      ) || geometryChanged
     }
+    if (geometryChanged) void this.emitTargets()
   }
 
   setClockStatus(status: BarClockView): void {
@@ -242,14 +287,17 @@ export class SurfaceManager {
       const identity = createBarTargetIdentity(outputId)
       const lifetime = ++this.nextLifetime
       const connector = monitor.get_connector() ?? outputId
-      const geometry = this.geometryForMonitor(monitor)
+      const attachmentStatus = this.attachments.get(connector)
+      const attachment: BarAttachment =
+        attachmentStatus?.attachment ?? "floating"
+      const geometry = this.geometryForMonitor(monitor, attachment)
       const workspace = this.workspaceForConnector(connector)
       const surface = BarSurface({
         application: this.application,
         monitor,
         namespace: identity.namespace,
         surfaceId: outputId,
-        layoutWidth: geometry?.width ?? 0,
+        geometry,
         workspace,
         clock: this.clock,
       })
@@ -258,6 +306,9 @@ export class SurfaceManager {
         outputId,
         connector,
         geometry,
+        attachment,
+        attachmentReason: attachmentStatus?.reason ??
+          "active-workspace-not-maximized",
         workspace,
         glassReady: false,
         lifetime,
@@ -272,10 +323,15 @@ export class SurfaceManager {
         ) {
           return
         }
-        currentEntry.geometry = this.geometryForMonitor(monitor)
-        currentEntry.surface.setLayoutWidth(
-          currentEntry.geometry?.width ?? 0,
+        const nextGeometry = this.geometryForMonitor(
+          monitor,
+          currentEntry.attachment,
         )
+        if (barGeometryEquals(currentEntry.geometry, nextGeometry)) return
+        currentEntry.glassReady = false
+        currentEntry.surface.setGlassReady(false)
+        currentEntry.geometry = nextGeometry
+        currentEntry.surface.setGeometry(nextGeometry)
         void this.emitTargets()
       })
       this.entries.set(monitor, entry)
@@ -316,16 +372,32 @@ export class SurfaceManager {
 
   private geometryForMonitor(
     monitor: Gdk.Monitor,
-  ): BarSurfaceGeometry | null {
-    const monitorGeometry = monitor.get_geometry()
-    const width =
-      monitorGeometry.width - BAR_SURFACE_METRICS.horizontalMargin * 2
-    if (width <= 0) return null
-    return Object.freeze({
-      x: BAR_SURFACE_METRICS.horizontalMargin,
-      y: BAR_SURFACE_METRICS.verticalMargin,
-      width,
-      height: BAR_SURFACE_METRICS.contentHeight,
-    })
+    attachment: BarAttachment,
+  ): BarGeometry | null {
+    return barGeometryFor(attachment, monitor.get_geometry().width)
   }
+
+  /**
+   * Applies a new attachment state to one monitor.
+   *
+   * The surface and the glass target are updated from the same resolved
+   * geometry, so the widget and the compositor material cannot describe
+   * different rectangles.
+   */
+  setMonitorAttachment(connector: string, attachment: BarAttachment): boolean {
+    let changed = false
+    for (const [monitor, entry] of this.entries) {
+      if (entry.connector !== connector) continue
+      if (entry.attachment === attachment) continue
+      const geometry = this.geometryForMonitor(monitor, attachment)
+      entry.glassReady = false
+      entry.surface.setGlassReady(false)
+      entry.attachment = attachment
+      entry.geometry = geometry
+      entry.surface.setGeometry(geometry)
+      changed = true
+    }
+    return changed
+  }
+
 }

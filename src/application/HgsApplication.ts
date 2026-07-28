@@ -167,6 +167,7 @@ export const HgsApplication = GObject.registerClass(
           available: this.hyprland.status.available,
           activeWorkspace: this.hyprland.status.activeWorkspace,
           workspaces: this.hyprland.status.workspaces,
+          attachments: this.hyprland.status.attachments,
         },
         bars: this.surfaces?.status,
       })

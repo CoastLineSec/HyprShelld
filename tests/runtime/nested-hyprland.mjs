@@ -20,7 +20,13 @@ import { fileURLToPath } from "node:url"
 
 const projectRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 const shellExecutable = join(projectRoot, "build", "hgs")
-const REQUIRED_TOOLS = ["Hyprland", "hyprctl", "dbus-run-session", "gdbus"]
+const REQUIRED_TOOLS = [
+  "Hyprland",
+  "hyprctl",
+  "dbus-run-session",
+  "gdbus",
+  "gjs",
+]
 const START_TIMEOUT_MS = 15_000
 const COMMAND_TIMEOUT_MS = 3_000
 const POLL_INTERVAL_MS = 100
@@ -104,9 +110,75 @@ function discoverWaylandDisplay(runtimeRoot) {
 }
 
 function nestedCommand(environment, instance, argv) {
-  return run(argv, {
+  const primaryInstance = process.env.HYPRLAND_INSTANCE_SIGNATURE ?? ""
+  assert.ok(instance, "nested Hyprland instance is empty")
+  assert.notEqual(
+    instance,
+    primaryInstance,
+    "refusing to mutate the primary Hyprland instance",
+  )
+  return run(["hyprctl", "--instance", instance, ...argv], {
     env: { ...environment, HYPRLAND_INSTANCE_SIGNATURE: instance },
   })
+}
+
+function nestedJson(environment, instance, command) {
+  const result = nestedCommand(
+    environment,
+    instance,
+    ["-j", command],
+  )
+  assert.equal(result.status, 0, result.stderr || result.stdout)
+  return JSON.parse(result.stdout)
+}
+
+function shellStatus(environment) {
+  const result = run([shellExecutable, "status"], { env: environment })
+  if (result.status !== 0) return null
+  const parsed = JSON.parse(result.stdout)
+  return parsed?.ok ? parsed.result : null
+}
+
+function assertFloatingGeometry(output, width) {
+  assert.equal(output.attachment, "floating")
+  assert.equal(output.attachmentReason, "active-workspace-not-maximized")
+  assert.deepEqual(output.geometry, {
+    margins: { top: 8, right: 12, bottom: 8, left: 12 },
+    barHeight: 44,
+    reservedHeight: 60,
+    materialRect: { x: 12, y: 8, width: width - 24, height: 44 },
+    cornerRadii: {
+      topLeft: 18,
+      topRight: 18,
+      bottomRight: 18,
+      bottomLeft: 18,
+    },
+    fluidGlassShape: "rounded-rect",
+  })
+}
+
+function assertAttachedGeometry(output, width) {
+  assert.equal(output.attachment, "attached")
+  assert.equal(output.attachmentReason, "active-workspace-maximized")
+  assert.deepEqual(output.geometry, {
+    margins: { top: 0, right: 0, bottom: 0, left: 0 },
+    barHeight: 44,
+    reservedHeight: 44,
+    materialRect: { x: 0, y: 0, width, height: 44 },
+    cornerRadii: {
+      topLeft: 0,
+      topRight: 0,
+      bottomRight: 18,
+      bottomLeft: 18,
+    },
+    fluidGlassShape: "compound",
+  })
+}
+
+function resolvedMonitorWidth(output) {
+  return output.geometry.materialRect.width +
+    output.geometry.margins.left +
+    output.geometry.margins.right
 }
 
 function applicationNameOwned(environment) {
@@ -222,6 +294,7 @@ async function executeHarness() {
   chmodSync(runtimeRoot, 0o700)
 
   const configPath = join(root, "hyprland.conf")
+  const clientPath = join(root, "runtime-client.mjs")
   writeFileSync(
     configPath,
     [
@@ -244,6 +317,30 @@ async function executeHarness() {
       "    disable_hyprland_logo = true",
       "    disable_splash_rendering = true",
       "}",
+      "",
+    ].join("\n"),
+    { mode: 0o600 },
+  )
+  writeFileSync(
+    clientPath,
+    [
+      'import Gtk from "gi://Gtk?version=4.0"',
+      "const identity = ARGV[0] ?? \"one\"",
+      "const title = `HGS runtime ${identity}`",
+      "const application = new Gtk.Application({",
+      "  application_id: `io.github.coastlinesec.hgs.runtime.${identity}`,",
+      "})",
+      "application.connect(\"activate\", () => {",
+      "  const window = new Gtk.ApplicationWindow({",
+      "    application,",
+      "    title,",
+      "    default_width: 480,",
+      "    default_height: 320,",
+      "  })",
+      "  window.set_child(new Gtk.Label({ label: title }))",
+      "  window.present()",
+      "})",
+      "application.run([])",
       "",
     ].join("\n"),
     { mode: 0o600 },
@@ -273,6 +370,7 @@ async function executeHarness() {
   const hgsStderrFd = openSync(hgsStderrPath, "w", 0o600)
   let compositor = null
   let shell = null
+  const clients = []
   let verifiedNamespace = null
   let shellStopped = false
   let compositorStopped = false
@@ -323,7 +421,12 @@ async function executeHarness() {
       const result = run([shellExecutable, "status"], { env: nestedEnvironment })
       if (result.status !== 0) return null
       const parsed = JSON.parse(result.stdout)
-      return parsed?.ok && parsed?.result?.bars?.count > 0 ? parsed : null
+      return parsed?.ok &&
+        parsed?.result?.bars?.count > 0 &&
+        parsed?.result?.hyprland?.available &&
+        parsed?.result?.bars?.outputs?.[0]?.workspace?.available
+        ? parsed
+        : null
     })
 
     assert.equal(status.result.running, true)
@@ -345,30 +448,260 @@ async function executeHarness() {
       status.result.bars.outputs[0].namespace,
       "hgs:bar:WAYLAND-1",
     )
+    assert.equal(status.result.hyprland.attachments.length, 1)
+    const primaryBarWidth = resolvedMonitorWidth(status.result.bars.outputs[0])
+    assertFloatingGeometry(status.result.bars.outputs[0], primaryBarWidth)
+
+    const firstClient = spawn("gjs", ["-m", clientPath, "one"], {
+      cwd: root,
+      detached: true,
+      env: nestedEnvironment,
+      stdio: "ignore",
+    })
+    clients.push(firstClient)
+    await poll("the first nested test client", () => {
+      if (firstClient.exitCode !== null || firstClient.signalCode !== null) {
+        throw new Error("first nested test client exited")
+      }
+      const active = nestedJson(environment, instance, "activewindow")
+      return active?.title === "HGS runtime one" ? active : null
+    })
+
+    const maximize = nestedCommand(
+      environment,
+      instance,
+      ["dispatch", "fullscreenstate", "1", "1"],
+    )
+    assert.equal(maximize.status, 0, maximize.stderr || maximize.stdout)
+    const attached = await poll("the active bar to attach", () => {
+      const current = shellStatus(nestedEnvironment)
+      const output = current?.bars?.outputs?.find(
+        ({ connector }) => connector === "WAYLAND-1",
+      )
+      return output?.attachment === "attached" ? current : null
+    })
+    assertAttachedGeometry(attached.bars.outputs[0], primaryBarWidth)
+    assert.equal(attached.hyprland.attachments[0].activeWorkspaceId, 1)
+    assert.equal(
+      nestedJson(environment, instance, "monitors")[0].reserved[1],
+      44,
+    )
 
     const workspaceChange = nestedCommand(
       environment,
       instance,
-      ["hyprctl", "dispatch", "workspace", "2"],
+      ["dispatch", "workspace", "2"],
     )
     assert.equal(
       workspaceChange.status,
       0,
       workspaceChange.stderr || workspaceChange.stdout,
     )
+    await poll("Hyprland to activate workspace 2", () => {
+      const monitors = nestedJson(environment, instance, "monitors")
+      return monitors[0]?.activeWorkspace?.id === 2 ? monitors : null
+    })
     await poll("the bar workspace item to refresh", () => {
       const result = run([shellExecutable, "status"], {
         env: nestedEnvironment,
       })
       if (result.status !== 0) return null
       const current = JSON.parse(result.stdout)?.result
-      return current?.bars?.outputs?.[0]?.workspace?.id === 2
+      return current?.bars?.outputs?.[0]?.workspace?.id === 2 &&
+        current?.bars?.outputs?.[0]?.attachment === "floating"
+        ? current
+        : null
+    })
+    const inactive = shellStatus(nestedEnvironment)
+    assertFloatingGeometry(inactive.bars.outputs[0], primaryBarWidth)
+    assert.equal(
+      nestedJson(environment, instance, "monitors")[0].reserved[1],
+      60,
+    )
+
+    const returnToMaximized = nestedCommand(
+      environment,
+      instance,
+      ["dispatch", "workspace", "1"],
+    )
+    assert.equal(
+      returnToMaximized.status,
+      0,
+      returnToMaximized.stderr || returnToMaximized.stdout,
+    )
+    await poll("the maximized workspace to reattach its bar", () => {
+      const current = shellStatus(nestedEnvironment)
+      return current?.bars?.outputs?.[0]?.attachment === "attached"
+        ? current
+        : null
+    })
+
+    const restore = nestedCommand(
+      environment,
+      instance,
+      ["dispatch", "fullscreenstate", "0", "0"],
+    )
+    assert.equal(restore.status, 0, restore.stderr || restore.stdout)
+    const restored = await poll("the restored bar to float", () => {
+      const current = shellStatus(nestedEnvironment)
+      return current?.bars?.outputs?.[0]?.attachment === "floating"
+        ? current
+        : null
+    })
+    assertFloatingGeometry(restored.bars.outputs[0], primaryBarWidth)
+
+    const fullscreen = nestedCommand(
+      environment,
+      instance,
+      ["dispatch", "fullscreenstate", "2", "2"],
+    )
+    assert.equal(fullscreen.status, 0, fullscreen.stderr || fullscreen.stdout)
+    await poll("fullscreen mode 2 to remain floating", () => {
+      const current = shellStatus(nestedEnvironment)
+      const client = nestedJson(environment, instance, "clients").find(
+        ({ title }) => title === "HGS runtime one",
+      )
+      return client?.fullscreen === 2 &&
+        current?.bars?.outputs?.[0]?.attachment === "floating"
+        ? current
+        : null
+    })
+    const unfullscreen = nestedCommand(
+      environment,
+      instance,
+      ["dispatch", "fullscreenstate", "0", "0"],
+    )
+    assert.equal(
+      unfullscreen.status,
+      0,
+      unfullscreen.stderr || unfullscreen.stdout,
+    )
+
+    const createOutput = nestedCommand(
+      environment,
+      instance,
+      ["output", "create", "headless", "HGS-SECOND"],
+    )
+    assert.equal(createOutput.status, 0, createOutput.stderr || createOutput.stdout)
+    const secondMonitor = await poll("the second headless output", () => {
+      const monitors = nestedJson(environment, instance, "monitors")
+      return monitors.find(({ name }) => name !== "WAYLAND-1") ?? null
+    })
+    const secondConnector = secondMonitor.name
+    const configureOutput = nestedCommand(
+      environment,
+      instance,
+      [
+        "keyword",
+        "monitor",
+        `${secondConnector},1024x768@60,1280x0,1`,
+      ],
+    )
+    assert.equal(
+      configureOutput.status,
+      0,
+      configureOutput.stderr || configureOutput.stdout,
+    )
+    await poll("the second independent bar", () => {
+      const current = shellStatus(nestedEnvironment)
+      return current?.bars?.count === 2 ? current : null
+    })
+
+    const focusPrimary = nestedCommand(
+      environment,
+      instance,
+      ["dispatch", "focusmonitor", "WAYLAND-1"],
+    )
+    assert.equal(
+      focusPrimary.status,
+      0,
+      focusPrimary.stderr || focusPrimary.stdout,
+    )
+    const primaryWorkspace = nestedCommand(
+      environment,
+      instance,
+      ["dispatch", "workspace", "1"],
+    )
+    assert.equal(
+      primaryWorkspace.status,
+      0,
+      primaryWorkspace.stderr || primaryWorkspace.stdout,
+    )
+    await poll("the first client to be active on the primary output", () => {
+      const active = nestedJson(environment, instance, "activewindow")
+      return active?.title === "HGS runtime one" ? active : null
+    })
+    const maximizePrimary = nestedCommand(
+      environment,
+      instance,
+      ["dispatch", "fullscreenstate", "1", "1"],
+    )
+    assert.equal(
+      maximizePrimary.status,
+      0,
+      maximizePrimary.stderr || maximizePrimary.stdout,
+    )
+    const independent = await poll("only the primary bar to attach", () => {
+      const current = shellStatus(nestedEnvironment)
+      const byConnector = new Map(
+        current?.bars?.outputs?.map((output) => [output.connector, output]),
+      )
+      if (byConnector.get("WAYLAND-1")?.attachment === "attached" &&
+        [...byConnector.values()].filter(
+          ({ connector }) => connector !== "WAYLAND-1",
+        ).every(({ attachment }) => attachment === "floating")
+      ) {
+        return current
+      }
+      return null
+    })
+    const primaryOutput = independent.bars.outputs.find(
+      ({ connector }) => connector === "WAYLAND-1",
+    )
+    const syntheticOutput = independent.bars.outputs.find(
+      ({ connector }) => connector !== "WAYLAND-1",
+    )
+    assertAttachedGeometry(
+      primaryOutput,
+      resolvedMonitorWidth(primaryOutput),
+    )
+    assertFloatingGeometry(
+      syntheticOutput,
+      resolvedMonitorWidth(syntheticOutput),
+    )
+
+    const removeOutput = nestedCommand(
+      environment,
+      instance,
+      ["output", "remove", secondConnector],
+    )
+    assert.equal(removeOutput.status, 0, removeOutput.stderr || removeOutput.stdout)
+    await poll("the removed monitor bar to be destroyed", () => {
+      const current = shellStatus(nestedEnvironment)
+      return current?.bars?.count === 1 &&
+        current.bars.outputs[0].connector === "WAYLAND-1"
+        ? current
+        : null
+    })
+    const restoreAfterHotplug = nestedCommand(
+      environment,
+      instance,
+      ["dispatch", "fullscreenstate", "0", "0"],
+    )
+    assert.equal(
+      restoreAfterHotplug.status,
+      0,
+      restoreAfterHotplug.stderr || restoreAfterHotplug.stdout,
+    )
+    await poll("the remaining bar to float after restore", () => {
+      const current = shellStatus(nestedEnvironment)
+      return current?.bars?.outputs?.[0]?.attachment === "floating"
         ? current
         : null
     })
 
     const layers = await poll("the HGS bar layer namespace", () => {
-      const result = nestedCommand(environment, instance, ["hyprctl", "-j", "layers"])
+      const result = nestedCommand(environment, instance, ["-j", "layers"])
       if (result.status !== 0) {
         throw new Error(result.stderr || result.stdout || "hyprctl layers failed")
       }
@@ -396,7 +729,7 @@ async function executeHarness() {
       !processGroupAlive(shell.pid),
     )
     await poll("bar layer teardown", () => {
-      const result = nestedCommand(environment, instance, ["hyprctl", "-j", "layers"])
+      const result = nestedCommand(environment, instance, ["-j", "layers"])
       if (result.status !== 0) {
         throw new Error(result.stderr || result.stdout || "hyprctl layers failed")
       }
@@ -412,6 +745,9 @@ async function executeHarness() {
     printLogs(root)
     throw error
   } finally {
+    for (const client of clients) {
+      await stopProcessGroup(client)
+    }
     shellStopped = await stopProcessGroup(shell)
     compositorStopped = await stopProcessGroup(compositor)
     closeSync(stdoutFd)

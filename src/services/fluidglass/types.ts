@@ -71,6 +71,27 @@ export interface FluidGlassMaterial {
   readonly gloss: number
 }
 
+/**
+ * Per-corner radii use the renderer's snake_case wire names.
+ *
+ * Only the compound form carries them; a uniform radius is expressed as a
+ * `rounded-rect`, which the renderer draws without the compound refraction
+ * clamp.
+ */
+export interface FluidGlassCornerRadii {
+  readonly top_left: number
+  readonly top_right: number
+  readonly bottom_right: number
+  readonly bottom_left: number
+}
+
+export type FluidGlassShape =
+  | Readonly<{ kind: "rounded-rect"; radius: number }>
+  | Readonly<{
+      kind: "compound"
+      base: Readonly<{ corner_radii: FluidGlassCornerRadii }>
+    }>
+
 export interface FluidGlassLayerTarget {
   readonly id: string
   readonly kind: "layer"
@@ -79,10 +100,7 @@ export interface FluidGlassLayerTarget {
     source: "session"
     name: string
   }>
-  readonly shape: Readonly<{
-    kind: "rounded-rect"
-    radius: number
-  }>
+  readonly shape: FluidGlassShape
   readonly geometry: Readonly<{
     space: "surface-local"
     x: number

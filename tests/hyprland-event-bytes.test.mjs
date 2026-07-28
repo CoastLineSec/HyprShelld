@@ -23,10 +23,16 @@ test("preserves split multibyte window titles without losing later events", () =
     notifications.push(...stream.push(decoder.push(Uint8Array.of(byte))))
   }
 
-  assert.deepEqual(notifications, [{
-    kind: "workspace",
-    signal: "workspace-changed",
-  }])
+  assert.deepEqual(notifications, [
+    {
+      kind: "workspace",
+      signal: "workspace-changed",
+    },
+    {
+      kind: "attachment",
+      eventName: "workspace",
+    },
+  ])
 })
 
 test("malformed title bytes cannot disconnect or poison a later workspace event", () => {
@@ -41,10 +47,16 @@ test("malformed title bytes cannot disconnect or poison a later workspace event"
   assert.deepEqual(stream.push(decoder.push(first)), [])
   assert.deepEqual(
     stream.push(decoder.push(new TextEncoder().encode("workspace>>2\n"))),
-    [{
-      kind: "workspace",
-      signal: "workspace-changed",
-    }],
+    [
+      {
+        kind: "workspace",
+        signal: "workspace-changed",
+      },
+      {
+        kind: "attachment",
+        eventName: "workspace",
+      },
+    ],
   )
 })
 

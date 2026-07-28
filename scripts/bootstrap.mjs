@@ -211,6 +211,11 @@ try {
     ["types", "GLibUnix-2.0", "--directory", girRoot],
     "GLibUnix GIR declaration generation",
   )
+  run(
+    "ags",
+    ["types", "Gtk4LayerShell-1.0", "--directory", girRoot],
+    "Gtk4LayerShell GIR declaration generation",
+  )
   emitDeclarations(join(agsRoot, "lib"), join(declarationRoot, "ags"), "AGS")
   emitDeclarations(join(gnimRoot, "dist"), join(declarationRoot, "gnim"), "Gnim")
   writeFileSync(
@@ -229,6 +234,7 @@ try {
 
   assertGenerated(join(girRoot, "@girs/astal-4.0.d.ts"))
   assertGenerated(join(girRoot, "@girs/glibunix-2.0.d.ts"))
+  assertGenerated(join(girRoot, "@girs/gtk4layershell-1.0.d.ts"))
   assertGenerated(join(declarationRoot, "ags/gtk4/jsx-runtime.d.ts"))
   assertGenerated(join(declarationRoot, "gnim/gtk4/jsx-runtime.d.ts"))
   assertGenerated(join(declarationRoot, "manifest.json"))

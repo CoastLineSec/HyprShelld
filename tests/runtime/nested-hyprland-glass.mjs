@@ -30,6 +30,7 @@ const REQUIRED_TOOLS = [
   "hyprctl",
   "dbus-run-session",
   "gdbus",
+  "gjs",
   "cmake",
   "c++",
   "ctest",
@@ -187,6 +188,62 @@ function pluginList(environment, nestedInstance) {
   return Array.isArray(parsed) ? parsed : []
 }
 
+function materialStatus(environment, nestedInstance) {
+  const result = checkedHyprctl(
+    environment,
+    nestedInstance,
+    ["-j", "hyprfluidglass-material", "status"],
+  )
+  return JSON.parse(result.stdout)
+}
+
+function verifyPluginLoaded(
+  environment,
+  nestedInstance,
+  pluginVersion,
+) {
+  const plugins = pluginList(environment, nestedInstance)
+  const loaded = plugins.find(({ name }) => name === "hyprfluidglass")
+  assert.ok(loaded, "HyprFluidGlass is absent from the nested plugin list")
+  assert.equal(loaded.version, pluginVersion)
+  return loaded
+}
+
+function setMaterialEnabled(environment, nestedInstance, enabled) {
+  checkedHyprctl(
+    environment,
+    nestedInstance,
+    ["hyprfluidglass-material", enabled ? "on" : "off"],
+  )
+  const status = materialStatus(environment, nestedInstance)
+  assert.equal(
+    status.enabled,
+    enabled,
+    `HyprFluidGlass did not verify ${enabled ? "enabled" : "disabled"}`,
+  )
+  return status
+}
+
+function unloadVerifiedPlugin(
+  environment,
+  nestedInstance,
+  artifact,
+) {
+  setMaterialEnabled(environment, nestedInstance, false)
+  checkedHyprctl(
+    environment,
+    nestedInstance,
+    ["plugin", "unload", artifact],
+    10_000,
+  )
+  assert.equal(
+    pluginList(environment, nestedInstance)
+      .some(({ name }) => name === "hyprfluidglass"),
+    false,
+    "HyprFluidGlass remained loaded after nested unload",
+  )
+}
+
 function applicationNameOwned(environment) {
   const result = run(
     [
@@ -214,6 +271,46 @@ function shellStatus(environment) {
   if (result.status !== 0) return null
   const parsed = JSON.parse(result.stdout)
   return parsed?.ok ? parsed.result : null
+}
+
+function assertFloatingBar(output) {
+  assert.equal(output.attachment, "floating")
+  assert.equal(output.attachmentReason, "active-workspace-not-maximized")
+  assert.deepEqual(output.geometry.margins, {
+    top: 8,
+    right: 12,
+    bottom: 8,
+    left: 12,
+  })
+  assert.equal(output.geometry.barHeight, 44)
+  assert.equal(output.geometry.reservedHeight, 60)
+  assert.deepEqual(output.geometry.cornerRadii, {
+    topLeft: 18,
+    topRight: 18,
+    bottomRight: 18,
+    bottomLeft: 18,
+  })
+  assert.equal(output.geometry.fluidGlassShape, "rounded-rect")
+}
+
+function assertAttachedBar(output) {
+  assert.equal(output.attachment, "attached")
+  assert.equal(output.attachmentReason, "active-workspace-maximized")
+  assert.deepEqual(output.geometry.margins, {
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  })
+  assert.equal(output.geometry.barHeight, 44)
+  assert.equal(output.geometry.reservedHeight, 44)
+  assert.deepEqual(output.geometry.cornerRadii, {
+    topLeft: 0,
+    topRight: 0,
+    bottomRight: 18,
+    bottomLeft: 18,
+  })
+  assert.equal(output.geometry.fluidGlassShape, "compound")
 }
 
 function processGroupAlive(processGroupId) {
@@ -373,6 +470,7 @@ async function executeHarness() {
   let build = null
   let fds = {}
   const hyprlandConfig = join(root, "hyprland.conf")
+  const clientPath = join(root, "runtime-client.mjs")
   const logPaths = {
     hyprlandOut: join(root, "hyprland.stdout.log"),
     hyprlandErr: join(root, "hyprland.stderr.log"),
@@ -424,6 +522,28 @@ async function executeHarness() {
       ].join("\n"),
       { mode: 0o600 },
     )
+    writeFileSync(
+      clientPath,
+      [
+        'import Gtk from "gi://Gtk?version=4.0"',
+        "const application = new Gtk.Application({",
+        "  application_id: \"io.github.coastlinesec.hgs.runtime.glass\",",
+        "})",
+        "application.connect(\"activate\", () => {",
+        "  const window = new Gtk.ApplicationWindow({",
+        "    application,",
+        "    title: \"HGS glass runtime\",",
+        "    default_width: 480,",
+        "    default_height: 320,",
+        "  })",
+        "  window.set_child(new Gtk.Label({ label: \"HGS glass runtime\" }))",
+        "  window.present()",
+        "})",
+        "application.run([])",
+        "",
+      ].join("\n"),
+      { mode: 0o600 },
+    )
     const hgsConfigRoot = join(configHome, "hyprglassshell")
     mkdirSync(hgsConfigRoot, { recursive: true })
     writeFileSync(
@@ -468,6 +588,7 @@ async function executeHarness() {
 
   let compositor = null
   let shell = null
+  let clientWindow = null
   let nestedInstance = null
   let nestedEnvironment = null
   let pluginLoaded = false
@@ -508,10 +629,17 @@ async function executeHarness() {
       10_000,
     )
     pluginLoaded = true
-    const plugins = pluginList(nestedEnvironment, nestedInstance)
-    const loaded = plugins.find(({ name }) => name === "hyprfluidglass")
-    assert.ok(loaded, "HyprFluidGlass is absent from the nested plugin list")
-    assert.equal(loaded.version, build.pluginVersion)
+    verifyPluginLoaded(
+      nestedEnvironment,
+      nestedInstance,
+      build.pluginVersion,
+    )
+    assert.equal(
+      materialStatus(nestedEnvironment, nestedInstance).enabled,
+      false,
+      "a freshly loaded nested plugin was unexpectedly enabled",
+    )
+    setMaterialEnabled(nestedEnvironment, nestedInstance, true)
 
     const capabilities = await poll(
       "HyprFluidGlass renderer readiness",
@@ -527,6 +655,7 @@ async function executeHarness() {
     assert.equal(capabilities.protocol_versions.includes(2), true)
     assert.equal(capabilities.target_kinds.includes("layer"), true)
     assert.equal(capabilities.shapes.includes("rounded-rect"), true)
+    assert.equal(capabilities.shapes.includes("compound"), true)
 
     shell = spawn(shellExecutable, [], {
       cwd: projectRoot,
@@ -576,6 +705,7 @@ async function executeHarness() {
     assert.equal(final.bars.outputs[0].targetId, "bar-WAYLAND-1")
     assert.equal(final.bars.outputs[0].presentation, "glass")
     assert.equal(final.bars.outputs[0].workspace.available, true)
+    assertFloatingBar(final.bars.outputs[0])
     assert.equal(
       observed.some(({ desired, drawn, glass }) =>
         desired === 1 && drawn === 0 && glass === 0),
@@ -604,19 +734,62 @@ async function executeHarness() {
     assert.equal(firstPluginStatus.readiness.drawn, 1)
     firstOwner = firstPluginStatus.sessions[0].owner
 
+    clientWindow = spawn("gjs", ["-m", clientPath], {
+      cwd: root,
+      detached: true,
+      env: nestedEnvironment,
+      stdio: "ignore",
+    })
+    await poll("the nested glass test client", () => {
+      if (
+        clientWindow.exitCode !== null ||
+        clientWindow.signalCode !== null
+      ) {
+        throw new Error("nested glass test client exited")
+      }
+      const active = checkedHyprctl(
+        nestedEnvironment,
+        nestedInstance,
+        ["-j", "activewindow"],
+      )
+      return JSON.parse(active.stdout)?.title === "HGS glass runtime"
+        ? true
+        : null
+    })
     checkedHyprctl(
       nestedEnvironment,
       nestedInstance,
-      ["hyprfluidglass-material", "off"],
+      ["dispatch", "fullscreenstate", "1", "1"],
     )
-    checkedHyprctl(
+    const attached = await poll("the compound attached bar to be drawn", () => {
+      const status = shellStatus(nestedEnvironment)
+      return status?.bars?.outputs?.[0]?.attachment === "attached" &&
+        status?.bars?.outputs?.[0]?.presentation === "glass" &&
+        status?.fluidGlass?.drawnTargets === 1
+        ? status
+        : null
+    }, GLASS_TIMEOUT_MS)
+    assertAttachedBar(attached.bars.outputs[0])
+    const nestedMonitors = checkedHyprctl(
       nestedEnvironment,
       nestedInstance,
-      ["plugin", "unload", build.artifact],
-      10_000,
+      ["-j", "monitors"],
+    )
+    assert.equal(JSON.parse(nestedMonitors.stdout)[0].reserved[1], 44)
+    const attachedPluginStatus = hfgRequest(
+      nestedEnvironment,
+      nestedInstance,
+      "status",
+    )
+    assert.equal(attachedPluginStatus.readiness.drawn, 1)
+    assert.equal(attachedPluginStatus.totals.dynamic_targets, 1)
+
+    unloadVerifiedPlugin(
+      nestedEnvironment,
+      nestedInstance,
+      build.artifact,
     )
     pluginLoaded = false
-    assert.equal(pluginList(nestedEnvironment, nestedInstance).length, 0)
 
     const lost = await poll("neutral fallback after nested plugin loss", () => {
       const status = shellStatus(nestedEnvironment)
@@ -629,6 +802,7 @@ async function executeHarness() {
     })
     assert.equal(lost.fluidGlass.fallbackRequired, true)
     assert.notEqual(lost.fluidGlass.lastErrorCode, null)
+    assertAttachedBar(lost.bars.outputs[0])
 
     checkedHyprctl(
       nestedEnvironment,
@@ -637,6 +811,17 @@ async function executeHarness() {
       10_000,
     )
     pluginLoaded = true
+    verifyPluginLoaded(
+      nestedEnvironment,
+      nestedInstance,
+      build.pluginVersion,
+    )
+    assert.equal(
+      materialStatus(nestedEnvironment, nestedInstance).enabled,
+      false,
+      "a reloaded nested plugin was unexpectedly enabled",
+    )
+    setMaterialEnabled(nestedEnvironment, nestedInstance, true)
     const recovered = await poll("fresh session and redrawn target after reload", () => {
       const status = shellStatus(nestedEnvironment)
       if (!status ||
@@ -661,6 +846,32 @@ async function executeHarness() {
     assert.equal(recovered.status.fluidGlass.activeGeneration, 1)
     assert.equal(recovered.status.bars.outputs[0].workspace.available, true)
     assert.equal(recovered.status.bars.clock.available, true)
+    assertAttachedBar(recovered.status.bars.outputs[0])
+
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "fullscreenstate", "0", "0"],
+    )
+    const floatingAgain = await poll(
+      "the restored rounded bar to be drawn",
+      () => {
+        const status = shellStatus(nestedEnvironment)
+        return status?.bars?.outputs?.[0]?.attachment === "floating" &&
+          status?.bars?.outputs?.[0]?.presentation === "glass" &&
+          status?.fluidGlass?.drawnTargets === 1
+          ? status
+          : null
+      },
+      GLASS_TIMEOUT_MS,
+    )
+    assertFloatingBar(floatingAgain.bars.outputs[0])
+    const restoredMonitors = checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["-j", "monitors"],
+    )
+    assert.equal(JSON.parse(restoredMonitors.stdout)[0].reserved[1], 60)
 
     const quit = run([shellExecutable, "quit"], { env: nestedEnvironment })
     assert.equal(quit.status, 0, quit.stderr || quit.stdout)
@@ -688,36 +899,26 @@ async function executeHarness() {
         .some((value) => value.startsWith("hgs:bar:"))
     })
 
-    checkedHyprctl(
+    unloadVerifiedPlugin(
       nestedEnvironment,
       nestedInstance,
-      ["hyprfluidglass-material", "off"],
-    )
-    checkedHyprctl(
-      nestedEnvironment,
-      nestedInstance,
-      ["plugin", "unload", build.artifact],
-      10_000,
+      build.artifact,
     )
     pluginLoaded = false
-    assert.equal(pluginList(nestedEnvironment, nestedInstance).length, 0)
   } catch (error) {
     printLogs(root)
     throw error
   } finally {
     if (pluginLoaded && nestedEnvironment && nestedInstance && build) {
-      scopedHyprctl(
-        nestedEnvironment,
-        nestedInstance,
-        ["hyprfluidglass-material", "off"],
-      )
-      scopedHyprctl(
-        nestedEnvironment,
-        nestedInstance,
-        ["plugin", "unload", build.artifact],
-        10_000,
-      )
+      try {
+        unloadVerifiedPlugin(
+          nestedEnvironment,
+          nestedInstance,
+          build.artifact,
+        )
+      } catch {}
     }
+    await stopProcessGroup(clientWindow)
     shellStopped = await stopProcessGroup(shell)
     compositorStopped = await stopProcessGroup(compositor)
     for (const fd of Object.values(fds)) closeSync(fd)

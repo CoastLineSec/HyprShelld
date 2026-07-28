@@ -1,6 +1,12 @@
 import Pango from "gi://Pango?version=1.0"
+import Gtk4LayerShell from "gi://Gtk4LayerShell?version=1.0"
 import { Astal, Gdk, Gtk } from "ags/gtk4"
 
+import {
+  BAR_CONTENT_HEIGHT,
+  barReservedHeight,
+  type BarGeometry,
+} from "./geometry.ts"
 import { workspaceCharacterLimit } from "./layout.ts"
 import type { BarClockView, BarWorkspaceView } from "./types.ts"
 
@@ -9,29 +15,15 @@ interface BarSurfaceProps {
   monitor: Gdk.Monitor
   namespace: string
   surfaceId: string
-  layoutWidth: number
+  geometry: BarGeometry | null
   workspace: BarWorkspaceView
   clock: BarClockView
 }
 
-export interface BarSurfaceGeometry {
-  readonly x: number
-  readonly y: number
-  readonly width: number
-  readonly height: number
-}
-
-export const BAR_SURFACE_METRICS = Object.freeze({
-  horizontalMargin: 12,
-  verticalMargin: 8,
-  contentHeight: 44,
-  radius: 18,
-})
-
 export interface BarSurfaceHandle {
   readonly window: Astal.Window
   setGlassReady(ready: boolean): void
-  setLayoutWidth(width: number): void
+  setGeometry(geometry: BarGeometry | null): void
   setWorkspace(workspace: BarWorkspaceView): void
   setClock(clock: BarClockView): void
   destroy(): void
@@ -42,11 +34,12 @@ export function BarSurface({
   monitor,
   namespace,
   surfaceId,
-  layoutWidth,
+  geometry,
   workspace,
   clock,
 }: BarSurfaceProps): BarSurfaceHandle {
   const { LEFT, RIGHT, TOP } = Astal.WindowAnchor
+  let layerWindow: Astal.Window | null = null
   let content: Gtk.Widget | null = null
   let workspaceLabel: Gtk.Label | null = null
   let clockLabel: Gtk.Label | null = null
@@ -71,6 +64,41 @@ export function BarSurface({
     }
   }
 
+  /**
+   * Applies one resolved geometry to the surface.
+   *
+   * Margins come from the geometry rather than the stylesheet so the widget
+   * and the Fluid Glass target always describe the same rectangle. The CSS
+   * class carries only the corner treatment, which cannot be expressed as a
+   * widget property.
+   */
+  const applyGeometry = (value: BarGeometry | null): void => {
+    if (destroyed || !content) return
+    const margins = value?.margins ?? { top: 0, right: 0, bottom: 0, left: 0 }
+    content.marginTop = margins.top
+    content.marginBottom = margins.bottom
+    content.marginStart = margins.left
+    content.marginEnd = margins.right
+    content.heightRequest = value?.rect.height ?? BAR_CONTENT_HEIGHT
+    if (value?.attachment === "attached") {
+      content.add_css_class("hgs-bar-attached")
+    } else {
+      content.remove_css_class("hgs-bar-attached")
+    }
+    if (workspaceLabel) {
+      workspaceLabel.maxWidthChars = workspaceCharacterLimit(
+        value?.rect.width ?? 0,
+      )
+    }
+    if (layerWindow) {
+      Gtk4LayerShell.set_exclusive_zone(
+        layerWindow,
+        value ? barReservedHeight(value) : 0,
+      )
+    }
+    content.queue_resize()
+  }
+
   const window = (
     <window
       name={`bar-${surfaceId}`}
@@ -90,6 +118,7 @@ export function BarSurface({
         shrinkCenterLast
         $={(widget) => {
           content = widget
+          applyGeometry(geometry)
         }}
       >
         <box
@@ -101,7 +130,7 @@ export function BarSurface({
             class="hgs-bar-workspace"
             label={workspace.text}
             ellipsize={Pango.EllipsizeMode.END}
-            maxWidthChars={workspaceCharacterLimit(layoutWidth)}
+            maxWidthChars={workspaceCharacterLimit(geometry?.rect.width ?? 0)}
             singleLineMode
             xalign={0}
             $={(label) => {
@@ -133,6 +162,8 @@ export function BarSurface({
       </centerbox>
     </window>
   ) as Astal.Window
+  layerWindow = window
+  applyGeometry(geometry)
 
   return {
     window,
@@ -144,9 +175,8 @@ export function BarSurface({
         content.remove_css_class("hgs-bar-glass")
       }
     },
-    setLayoutWidth(width: number): void {
-      if (destroyed || !workspaceLabel) return
-      workspaceLabel.maxWidthChars = workspaceCharacterLimit(width)
+    setGeometry(value: BarGeometry | null): void {
+      applyGeometry(value)
     },
     setWorkspace(value: BarWorkspaceView): void {
       applyWorkspace(value)
@@ -160,6 +190,7 @@ export function BarSurface({
       content?.remove_css_class("hgs-bar-glass")
       window.destroy()
       content = null
+      layerWindow = null
       workspaceLabel = null
       clockLabel = null
     },

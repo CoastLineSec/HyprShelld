@@ -30,7 +30,12 @@ test("defaults to a status response", () => {
         compositorInstance: null,
         lastErrorCode: null,
       },
-      hyprland: { available: false, activeWorkspace: null, workspaces: [] },
+      hyprland: {
+        available: false,
+        activeWorkspace: null,
+        workspaces: [],
+        attachments: [],
+      },
       running: true,
       bars: {
         count: 0,
@@ -56,6 +61,20 @@ test("reports service ownership without exposing plugin secrets", () => {
         { id: 3, name: "3", monitor: "DP-1", focused: true },
         { id: 7, name: "docs", monitor: "HDMI-A-1", focused: false },
       ],
+      attachments: [
+        {
+          monitor: "DP-1",
+          activeWorkspaceId: 3,
+          attachment: "attached",
+          reason: "active-workspace-maximized",
+        },
+        {
+          monitor: "HDMI-A-1",
+          activeWorkspaceId: 7,
+          attachment: "floating",
+          reason: "active-workspace-not-maximized",
+        },
+      ],
     },
     bars: {
       count: 2,
@@ -64,6 +83,7 @@ test("reports service ownership without exposing plugin secrets", () => {
       clock: { available: true, text: "Mon, Jul 27 · 8:42 AM" },
       outputs: [{
         outputId: "DP-1",
+        connector: "DP-1",
         namespace: "hgs:bar:DP-1",
         targetId: "bar-DP-1",
         presentation: "glass",
@@ -72,6 +92,21 @@ test("reports service ownership without exposing plugin secrets", () => {
           id: 3,
           name: "3",
           text: "Workspace 3",
+        },
+        attachment: "attached",
+        attachmentReason: "active-workspace-maximized",
+        geometry: {
+          margins: { top: 0, right: 0, bottom: 0, left: 0 },
+          barHeight: 44,
+          reservedHeight: 44,
+          materialRect: { x: 0, y: 0, width: 3440, height: 44 },
+          cornerRadii: {
+            topLeft: 0,
+            topRight: 0,
+            bottomRight: 18,
+            bottomLeft: 18,
+          },
+          fluidGlassShape: "compound",
         },
       }],
     },
@@ -100,8 +135,22 @@ test("reports service ownership without exposing plugin secrets", () => {
   assert.equal(result.configuration.validity, "valid")
   assert.equal(result.hyprland.activeWorkspace.name, "3")
   assert.equal(result.hyprland.workspaces[1].name, "docs")
+  assert.equal(result.hyprland.attachments[0].attachment, "attached")
   assert.equal(result.bars.count, 2)
   assert.equal(result.bars.outputs[0].namespace, "hgs:bar:DP-1")
+  assert.deepEqual(result.bars.outputs[0].geometry, {
+    margins: { top: 0, right: 0, bottom: 0, left: 0 },
+    barHeight: 44,
+    reservedHeight: 44,
+    materialRect: { x: 0, y: 0, width: 3440, height: 44 },
+    cornerRadii: {
+      topLeft: 0,
+      topRight: 0,
+      bottomRight: 18,
+      bottomLeft: 18,
+    },
+    fluidGlassShape: "compound",
+  })
   assert.deepEqual(result.fluidGlass, {
     configured: true,
     transportActive: true,

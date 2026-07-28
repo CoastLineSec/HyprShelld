@@ -1,3 +1,8 @@
+import type {
+  HyprlandClientState,
+  MonitorAttachmentStatus,
+} from "./monitorAttachment.ts"
+
 export interface ActiveWorkspace {
   readonly id: number
   readonly name: string
@@ -28,8 +33,11 @@ export interface HyprlandStatus {
   readonly available: boolean
   readonly activeWorkspace: ActiveWorkspace | null
   readonly workspaces: readonly MonitorWorkspace[]
+  readonly attachments: readonly MonitorAttachmentStatus[]
   readonly failure: Readonly<{
     code: HyprlandFailureCode
     message: string
   }> | null
 }
+
+export type { HyprlandClientState }

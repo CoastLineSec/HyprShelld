@@ -13,11 +13,18 @@ const applicationSource = readFileSync(
   join(projectRoot, "src", "application", "HgsApplication.ts"),
   "utf8",
 )
+const surfaceManagerSource = readFileSync(
+  join(projectRoot, "src", "surfaces", "SurfaceManager.ts"),
+  "utf8",
+)
 
 test("bar uses GTK true-centering and bounded single-line labels", () => {
   assert.match(barSource, /<centerbox[\s\S]*shrinkCenterLast/)
   assert.match(barSource, /ellipsize=\{Pango\.EllipsizeMode\.END\}/)
-  assert.match(barSource, /maxWidthChars=\{workspaceCharacterLimit\(layoutWidth\)\}/)
+  assert.match(
+    barSource,
+    /maxWidthChars=\{workspaceCharacterLimit\(geometry\?\.rect\.width \?\? 0\)\}/,
+  )
   assert.match(barSource, /singleLineMode/)
 })
 
@@ -56,4 +63,21 @@ test("application owns one shared clock and one shared event monitor", () => {
   )
   assert.match(applicationSource, /this\.eventMonitor\.start/)
   assert.match(applicationSource, /this\.eventMonitor\.stop/)
+})
+
+test("authoritative monitor attachment updates the live bar geometry", () => {
+  assert.match(
+    surfaceManagerSource,
+    /status\.attachments\.map\(\(attachment\)/,
+  )
+  assert.match(
+    surfaceManagerSource,
+    /this\.setMonitorAttachment\(\s*entry\.connector,/,
+  )
+  assert.match(barSource, /content\.queue_resize\(\)/)
+  assert.match(barSource, /exclusivity=\{Astal\.Exclusivity\.EXCLUSIVE\}/)
+  assert.match(
+    barSource,
+    /Gtk4LayerShell\.set_exclusive_zone\([\s\S]*barReservedHeight\(value\)/,
+  )
 })

@@ -1,3 +1,5 @@
+import { affectsAttachment } from "./monitorAttachment.ts"
+
 export type HyprlandEventNotification =
   | Readonly<{
       kind: "fluid-glass"
@@ -18,6 +20,14 @@ export type HyprlandEventNotification =
     }>
   | Readonly<{
       kind: "workspace-uncertain"
+      reason: "malformed-relevant-event" | "buffer-limit"
+    }>
+  | Readonly<{
+      kind: "attachment"
+      eventName: string
+    }>
+  | Readonly<{
+      kind: "attachment-uncertain"
       reason: "malformed-relevant-event" | "buffer-limit"
     }>
 
@@ -59,6 +69,10 @@ export class HyprlandEventStream {
           kind: "workspace-uncertain",
           reason: "buffer-limit",
         },
+        {
+          kind: "attachment-uncertain",
+          reason: "buffer-limit",
+        },
       ]
     }
 
@@ -67,8 +81,7 @@ export class HyprlandEventStream {
     while (newline >= 0) {
       const line = this.buffered.slice(0, newline).replace(/\r$/, "")
       this.buffered = this.buffered.slice(newline + 1)
-      const parsed = this.parseLine(line)
-      if (parsed) notifications.push(parsed)
+      notifications.push(...this.parseLine(line))
       newline = this.buffered.indexOf("\n")
     }
     return notifications
@@ -78,35 +91,53 @@ export class HyprlandEventStream {
     this.buffered = ""
   }
 
-  private parseLine(line: string): HyprlandEventNotification | null {
+  private parseLine(line: string): readonly HyprlandEventNotification[] {
     const separator = line.indexOf(EVENT_SEPARATOR)
     if (separator < 0) {
       const name = line.trim()
       if (FLUID_GLASS_EVENTS.has(name)) {
-        return {
+        return [{
             kind: "fluid-glass-uncertain",
             reason: "malformed-relevant-event",
-          }
+        }]
       }
-      return WORKSPACE_EVENTS.has(name)
-        ? {
+      const uncertain: HyprlandEventNotification[] = []
+      if (WORKSPACE_EVENTS.has(name)) {
+        uncertain.push({
             kind: "workspace-uncertain",
             reason: "malformed-relevant-event",
-          }
-        : null
+        })
+      }
+      if (affectsAttachment(name)) {
+        uncertain.push({
+          kind: "attachment-uncertain",
+          reason: "malformed-relevant-event",
+        })
+      }
+      return uncertain
     }
     const name = line.slice(0, separator)
     const payload = line.slice(separator + EVENT_SEPARATOR.length)
+    const notifications: HyprlandEventNotification[] = []
     const workspaceSignal = WORKSPACE_EVENTS.get(name)
     if (workspaceSignal) {
-      return payload.length > 0
+      notifications.push(payload.length > 0
         ? { kind: "workspace", signal: workspaceSignal }
         : {
             kind: "workspace-uncertain",
             reason: "malformed-relevant-event",
-          }
+        })
     }
-    if (!FLUID_GLASS_EVENTS.has(name)) return null
+    if (affectsAttachment(name)) {
+      notifications.push(payload.length > 0
+        ? { kind: "attachment", eventName: name }
+        : {
+            kind: "attachment-uncertain",
+            reason: "malformed-relevant-event",
+          })
+    }
+    if (notifications.length > 0) return notifications
+    if (!FLUID_GLASS_EVENTS.has(name)) return []
     let parsed: Record<string, unknown>
     try {
       const value: unknown = JSON.parse(payload)
@@ -115,12 +146,12 @@ export class HyprlandEventStream {
       }
       parsed = value as Record<string, unknown>
     } catch {
-      return {
+      return [{
         kind: "fluid-glass-uncertain",
         reason: "malformed-relevant-event",
-      }
+      }]
     }
-    return {
+    return [{
       kind: "fluid-glass",
       source: name as "hyprfluidglass" | "hgsglass",
       signal:
@@ -129,6 +160,6 @@ export class HyprlandEventStream {
           : parsed.event === "target.readiness" || parsed.kind === "readiness"
             ? "readiness"
             : "liveness",
-    }
+    }]
   }
 }

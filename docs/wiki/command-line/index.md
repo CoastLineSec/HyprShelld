@@ -37,7 +37,7 @@ Returns exit status 0 and JSON containing:
 - configuration path and validity
 - whether Hyprland state is available
 - active workspace ID, name, and monitor when available
-- authoritative workspace state for each monitor
+- authoritative workspace and floating-or-attached state for each monitor
 - whether Fluid Glass is configured
 - whether Fluid Glass transport, plugin compatibility, and renderer readiness
   are active
@@ -49,7 +49,10 @@ Returns exit status 0 and JSON containing:
 - the selected compositor-instance identity
 - current bar count
 - shared clock availability and formatted text
-- per-output bar namespace, target ID, presentation mode, and workspace state
+- per-output bar namespace, target ID, presentation mode, workspace state, and
+  attachment reason
+- per-output margins, bar and reserved heights, material rectangle, corner
+  radii, and Fluid Glass shape
 - current glass and neutral bar counts
 - running state
 
