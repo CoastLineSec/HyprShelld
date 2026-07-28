@@ -250,7 +250,7 @@ function harness() {
     scheduler,
     clock,
     events,
-    { maximumAttempts: 3, baseDelayMs: 100 },
+    { maximumAttempts: 3, baseDelayMs: 100, unavailableDelayMs: 5_000 },
   )
   const options = {
     enabled: true,
@@ -602,7 +602,7 @@ test("plugin reload during inspection ignores the stale result", async () => {
   assert.equal(service.status.phase, "awaiting-draw-acknowledgement")
 })
 
-test("bounded retries end in plugin-unavailable", async () => {
+test("bounded fast retries enter plugin-unavailable with a low-frequency probe", async () => {
   const { service, client, scheduler, options } = harness()
   client.capabilityResult = failed("transport-failed", "missing")
   await service.start(options)
@@ -612,6 +612,44 @@ test("bounded retries end in plugin-unavailable", async () => {
   await scheduler.runNext()
   await Promise.resolve()
   assert.equal(service.status.phase, "plugin-unavailable")
+  assert.deepEqual(scheduler.activeDelays(), [5_000])
+})
+
+test("a plugin restored after the unavailable state opens a fresh session", async () => {
+  const { service, client, scheduler, options } = harness()
+  client.capabilityResult = failed("transport-failed", "missing")
+  await service.start(options)
+  await service.setDesiredTargets([target()])
+  await scheduler.runNext()
+  await scheduler.runNext()
+  await scheduler.runNext()
+  assert.equal(service.status.phase, "plugin-unavailable")
+  assert.deepEqual(scheduler.activeDelays(), [5_000])
+
+  client.capabilityResult = ok({
+    protocolVersions: [2],
+    renderingReady: true,
+    targetKinds: ["window", "layer", "region"],
+    shapes: ["rounded-rect", "ring", "compound"],
+    operations: REQUIRED_OPERATIONS,
+  })
+  await scheduler.runNext()
+  await Promise.resolve()
+  await Promise.resolve()
+
+  assert.equal(service.status.pluginAvailable, true)
+  assert.equal(service.status.activeGeneration, 1)
+  assert.equal(
+    client.calls.filter(({ operation }) => operation === "session.open").length,
+    1,
+  )
+  const replacement = client.calls
+    .filter(({ operation }) => operation === "session.replace")
+    .at(-1)
+  assert.deepEqual(
+    replacement.replacement.targets.map(({ id }) => id),
+    ["bar-DP-1"],
+  )
 })
 
 test("current non-drawn inspection immediately restores fallback", async () => {

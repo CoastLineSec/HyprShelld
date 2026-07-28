@@ -34,11 +34,13 @@ export interface FluidGlassStartOptions {
 export interface FluidGlassRetryPolicy {
   readonly maximumAttempts: number
   readonly baseDelayMs: number
+  readonly unavailableDelayMs?: number
 }
 
 const DEFAULT_RETRY: FluidGlassRetryPolicy = Object.freeze({
   maximumAttempts: 3,
   baseDelayMs: 250,
+  unavailableDelayMs: 5_000,
 })
 
 export class FluidGlassService {
@@ -592,12 +594,23 @@ export class FluidGlassService {
 
   private scheduleReconnect(delay?: number): void {
     if (!this.running || !this.transportActive) return
-    if (this.retryAttempts >= this.retryPolicy.maximumAttempts) {
+    const fastAttemptsExhausted =
+      this.retryAttempts >= this.retryPolicy.maximumAttempts
+    if (fastAttemptsExhausted) {
       this.setPhase("plugin-unavailable")
-      return
     }
-    const attempt = this.retryAttempts++
-    const retryDelay = delay ?? this.retryPolicy.baseDelayMs * 2 ** attempt
+    const attempt = Math.min(
+      this.retryAttempts,
+      Math.max(0, this.retryPolicy.maximumAttempts - 1),
+    )
+    if (!fastAttemptsExhausted) {
+      this.retryAttempts += 1
+    }
+    const retryDelay =
+      delay ??
+      (fastAttemptsExhausted
+        ? (this.retryPolicy.unavailableDelayMs ?? 5_000)
+        : this.retryPolicy.baseDelayMs * 2 ** attempt)
     this.retryTask?.cancel()
     this.retryTask = this.scheduler.schedule(retryDelay, () => void this.connectNow())
   }
