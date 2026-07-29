@@ -73,6 +73,10 @@ test("loads and freezes a valid configuration", async () => {
         id: "dash1",
         displayName: "Primary Panel",
         enabled: true,
+        monitorTarget: {
+          mode: "selected",
+          connectors: ["HDMI-A-2", "DP-2"],
+        },
       }],
     },
   }
@@ -114,6 +118,10 @@ test("loads and freezes a valid configuration", async () => {
         id: "dash1",
         displayName: "Primary Panel",
         enabled: true,
+        monitorTarget: {
+          mode: "selected",
+          connectors: ["DP-2", "HDMI-A-2"],
+        },
       }],
     },
   })
@@ -122,6 +130,12 @@ test("loads and freezes a valid configuration", async () => {
   assert.equal(Object.isFrozen(result.effective.dashPanels), true)
   assert.equal(Object.isFrozen(result.effective.dashPanels.panels), true)
   assert.equal(Object.isFrozen(result.effective.dashPanels.panels[0]), true)
+  assert.equal(
+    Object.isFrozen(
+      result.effective.dashPanels.panels[0].monitorTarget.connectors,
+    ),
+    true,
+  )
 })
 
 for (const [name, content, code] of [
@@ -254,6 +268,7 @@ test("migrates version 1 in memory without losing existing user intent", () => {
       id: "dash1",
       displayName: "Dash Panel",
       enabled: true,
+      monitorTarget: { mode: "all" },
     }],
   })
   assert.equal(
@@ -302,8 +317,173 @@ test("validates the current mandatory primary panel contract", () => {
       id: "dash1",
       displayName: "Work Panel",
       enabled: false,
+      monitorTarget: { mode: "all" },
     }],
   })
+})
+
+test("defaults a missing schema version 2 target to all monitors", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    dashPanels: {
+      nextOrdinal: 2,
+      panels: [{
+        id: "dash1",
+        displayName: "Dash Panel",
+        enabled: true,
+      }],
+    },
+  })
+
+  assert.equal(result.validity, "valid")
+  assert.deepEqual(
+    result.effective.dashPanels.panels[0].monitorTarget,
+    { mode: "all" },
+  )
+})
+
+test("normalizes selected connector targeting as a deterministic set", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    dashPanels: {
+      nextOrdinal: 2,
+      panels: [{
+        id: "dash1",
+        displayName: "Dash Panel",
+        enabled: true,
+        monitorTarget: {
+          mode: "selected",
+          connectors: [" HDMI-A-2 ", "DP-2", "HDMI-A-2"],
+        },
+      }],
+    },
+  })
+
+  assert.equal(result.validity, "valid")
+  assert.deepEqual(
+    result.effective.dashPanels.panels[0].monitorTarget,
+    {
+      mode: "selected",
+      connectors: ["DP-2", "HDMI-A-2"],
+    },
+  )
+  assert.equal(
+    result.diagnostics.some(
+      ({ code }) => code === "duplicate-monitor-connector",
+    ),
+    true,
+  )
+})
+
+test("all-monitor targeting ignores connector names without storing them", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    dashPanels: {
+      panels: [{
+        id: "dash1",
+        monitorTarget: {
+          mode: "all",
+          connectors: ["DP-2"],
+        },
+      }],
+    },
+  })
+
+  assert.equal(result.validity, "valid")
+  assert.deepEqual(
+    result.effective.dashPanels.panels[0].monitorTarget,
+    { mode: "all" },
+  )
+  assert.equal(
+    result.diagnostics.some(
+      ({ code, path }) =>
+        code === "ignored-field" &&
+        path === "dashPanels.panels.0.monitorTarget.connectors",
+    ),
+    true,
+  )
+})
+
+for (const [name, monitorTarget, path] of [
+  [
+    "an empty selected set",
+    { mode: "selected", connectors: [] },
+    "dashPanels.panels.0.monitorTarget.connectors",
+  ],
+  [
+    "a missing selected set",
+    { mode: "selected" },
+    "dashPanels.panels.0.monitorTarget.connectors",
+  ],
+  [
+    "a whitespace-only connector",
+    { mode: "selected", connectors: ["  "] },
+    "dashPanels.panels.0.monitorTarget.connectors.0",
+  ],
+  [
+    "a malformed connector",
+    { mode: "selected", connectors: ["DP-2", 7] },
+    "dashPanels.panels.0.monitorTarget.connectors.1",
+  ],
+  [
+    "an unsupported mode",
+    { mode: "nearest" },
+    "dashPanels.panels.0.monitorTarget.mode",
+  ],
+]) {
+  test(`rejects ${name} without applying an unsafe target fallback`, () => {
+    const result = validateConfigDocument({
+      version: 2,
+      dashPanels: {
+        panels: [{
+          id: "dash1",
+          displayName: "Dash Panel",
+          enabled: true,
+          monitorTarget,
+        }],
+      },
+    })
+
+    assert.equal(result.validity, "invalid")
+    assert.deepEqual(
+      result.effective.dashPanels.panels[0].monitorTarget,
+      { mode: "all" },
+    )
+    assert.equal(
+      result.diagnostics.some(
+        ({ code, path: diagnosticPath }) =>
+          code === "invalid-monitor-target" &&
+          diagnosticPath === path,
+      ),
+      true,
+    )
+  })
+}
+
+test("reports unknown monitor-target fields without changing eligibility", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    dashPanels: {
+      panels: [{
+        id: "dash1",
+        monitorTarget: { mode: "selected", connectors: ["DP-2"], future: true },
+      }],
+    },
+  })
+
+  assert.equal(result.validity, "valid")
+  assert.deepEqual(
+    result.effective.dashPanels.panels[0].monitorTarget,
+    { mode: "selected", connectors: ["DP-2"] },
+  )
+  assert.equal(
+    result.diagnostics.some(
+      ({ code, path }) =>
+        code === "unknown-field" &&
+        path === "dashPanels.panels.0.monitorTarget.future",
+    ),
+    true,
+  )
 })
 
 for (const [name, dashPanels, diagnosticCode] of [

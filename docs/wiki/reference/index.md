@@ -42,7 +42,7 @@ local system time and does not display seconds.
 | Field | Default |
 | --- | --- |
 | Schema version | `2` |
-| Primary Dash Panel | `dash1`, display name `Dash Panel`, enabled |
+| Primary Dash Panel | `dash1`, display name `Dash Panel`, enabled, targets all monitors |
 | Diagnostic level | `info` |
 | Fluid Glass enabled | `false` |
 | Glass level | `0.5` |

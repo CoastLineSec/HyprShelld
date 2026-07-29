@@ -347,7 +347,11 @@ async function executeHarness() {
   )
   const hgsConfigRoot = join(configHome, "hyprglassshell")
   const hgsConfigPath = join(hgsConfigRoot, "config.json")
-  const writeDashPanelConfig = (displayName, enabled) => {
+  const writeDashPanelConfig = (
+    displayName,
+    enabled,
+    monitorTarget = { mode: "all" },
+  ) => {
     mkdirSync(hgsConfigRoot, { recursive: true })
     writeFileSync(
       hgsConfigPath,
@@ -359,6 +363,7 @@ async function executeHarness() {
             id: "dash1",
             displayName,
             enabled,
+            monitorTarget,
           }],
         },
       }),
@@ -463,6 +468,13 @@ async function executeHarness() {
       id: "dash1",
       displayName: "Dash Panel",
       enabled: true,
+      monitorTarget: {
+        mode: "all",
+        configuredConnectors: [],
+        resolvedConnectors: ["WAYLAND-1"],
+        unresolvedConnectors: [],
+      },
+      runtimeInstanceIds: ["dash1@WAYLAND-1"],
     }])
     assert.equal(status.result.bars.clock.available, true)
     assert.match(status.result.bars.clock.text, / · /)
@@ -567,9 +579,10 @@ async function executeHarness() {
     })
     assertAttachedGeometry(attached.bars.outputs[0], primaryBarWidth)
     assert.equal(attached.hyprland.attachments[0].activeWorkspaceId, 1)
-    assert.equal(
-      nestedJson(environment, instance, "monitors")[0].reserved[1],
-      44,
+    await poll("the attached exclusive zone to reach Hyprland", () =>
+      nestedJson(environment, instance, "monitors")[0].reserved[1] === 44
+        ? true
+        : null
     )
 
     const workspaceChange = nestedCommand(
@@ -599,9 +612,10 @@ async function executeHarness() {
     })
     const inactive = shellStatus(nestedEnvironment)
     assertFloatingGeometry(inactive.bars.outputs[0], primaryBarWidth)
-    assert.equal(
-      nestedJson(environment, instance, "monitors")[0].reserved[1],
-      60,
+    await poll("the floating exclusive zone to reach Hyprland", () =>
+      nestedJson(environment, instance, "monitors")[0].reserved[1] === 60
+        ? true
+        : null
     )
 
     const returnToMaximized = nestedCommand(
@@ -690,6 +704,219 @@ async function executeHarness() {
     await poll("the second independent bar", () => {
       const current = shellStatus(nestedEnvironment)
       return current?.bars?.count === 2 ? current : null
+    })
+    const allTargets = shellStatus(nestedEnvironment)
+    assert.deepEqual(
+      allTargets.bars.panels[0].monitorTarget,
+      {
+        mode: "all",
+        configuredConnectors: [],
+        resolvedConnectors: [secondConnector, "WAYLAND-1"].sort(),
+        unresolvedConnectors: [],
+      },
+    )
+
+    writeDashPanelConfig("Development Panel", true, {
+      mode: "selected",
+      connectors: [],
+    })
+    const invalidTargetReload = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      invalidTargetReload.status,
+      0,
+      invalidTargetReload.stderr || invalidTargetReload.stdout,
+    )
+    const rejectedTarget = await poll(
+      "invalid selected targeting to be rejected",
+      () => {
+        const current = shellStatus(nestedEnvironment)
+        return current?.configuration?.validity === "invalid" &&
+          current?.bars?.count === 2 &&
+          current?.bars?.panels?.[0]?.monitorTarget?.mode === "all"
+          ? current
+          : null
+      },
+    )
+    assert.deepEqual(
+      rejectedTarget.bars.panels[0].runtimeInstanceIds,
+      allTargets.bars.panels[0].runtimeInstanceIds,
+    )
+
+    writeDashPanelConfig("Development Panel", true, {
+      mode: "selected",
+      connectors: [secondConnector],
+    })
+    const selectSecond = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(selectSecond.status, 0, selectSecond.stderr || selectSecond.stdout)
+    const selectedSecond = await poll(
+      "only the selected second output to retain its panel",
+      () => {
+        const current = shellStatus(nestedEnvironment)
+        return current?.bars?.count === 1 &&
+          current?.bars?.outputs?.[0]?.connector === secondConnector
+          ? current
+          : null
+      },
+    )
+    assert.deepEqual(selectedSecond.bars.panels[0].monitorTarget, {
+      mode: "selected",
+      configuredConnectors: [secondConnector],
+      resolvedConnectors: [secondConnector],
+      unresolvedConnectors: [],
+    })
+    assert.deepEqual(
+      selectedSecond.bars.panels[0].runtimeInstanceIds,
+      [`dash1@${secondConnector}`],
+    )
+
+    writeDashPanelConfig("Development Panel", false, {
+      mode: "selected",
+      connectors: [secondConnector],
+    })
+    const disableSelected = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      disableSelected.status,
+      0,
+      disableSelected.stderr || disableSelected.stdout,
+    )
+    await poll("the disabled selected panel to retire", () => {
+      const current = shellStatus(nestedEnvironment)
+      return current?.bars?.count === 0 &&
+        current?.bars?.panels?.[0]?.enabled === false &&
+        current?.bars?.panels?.[0]?.monitorTarget
+          ?.resolvedConnectors?.[0] === secondConnector
+        ? current
+        : null
+    })
+
+    writeDashPanelConfig("Development Panel", true, {
+      mode: "selected",
+      connectors: [secondConnector],
+    })
+    const reenableSelected = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      reenableSelected.status,
+      0,
+      reenableSelected.stderr || reenableSelected.stdout,
+    )
+    const reenabledSelected = await poll(
+      "the re-enabled selected panel instance",
+      () => {
+        const current = shellStatus(nestedEnvironment)
+        return current?.bars?.count === 1 &&
+          current?.bars?.outputs?.[0]?.instanceId ===
+            `dash1@${secondConnector}`
+          ? current
+          : null
+      },
+    )
+    assert.deepEqual(
+      reenabledSelected.bars.panels[0].runtimeInstanceIds,
+      [`dash1@${secondConnector}`],
+    )
+
+    const disconnectSelected = nestedCommand(
+      environment,
+      instance,
+      ["output", "remove", secondConnector],
+    )
+    assert.equal(
+      disconnectSelected.status,
+      0,
+      disconnectSelected.stderr || disconnectSelected.stdout,
+    )
+    const unresolvedSelected = await poll(
+      "the disconnected selection to remain configured without fallback",
+      () => {
+        const current = shellStatus(nestedEnvironment)
+        return current?.bars?.count === 0 &&
+          current?.bars?.panels?.[0]?.monitorTarget
+            ?.unresolvedConnectors?.[0] === secondConnector
+          ? current
+          : null
+      },
+    )
+    assert.deepEqual(unresolvedSelected.bars.panels[0], {
+      id: "dash1",
+      displayName: "Development Panel",
+      enabled: true,
+      monitorTarget: {
+        mode: "selected",
+        configuredConnectors: [secondConnector],
+        resolvedConnectors: [],
+        unresolvedConnectors: [secondConnector],
+      },
+      runtimeInstanceIds: [],
+    })
+
+    const reconnectSelected = nestedCommand(
+      environment,
+      instance,
+      ["output", "create", "headless", secondConnector],
+    )
+    assert.equal(
+      reconnectSelected.status,
+      0,
+      reconnectSelected.stderr || reconnectSelected.stdout,
+    )
+    await poll("the selected output connector to return", () => {
+      const monitors = nestedJson(environment, instance, "monitors")
+      return monitors.find(({ name }) => name === secondConnector) ?? null
+    })
+    const reconfigureSelected = nestedCommand(
+      environment,
+      instance,
+      [
+        "keyword",
+        "monitor",
+        `${secondConnector},1024x768@60,1280x0,1`,
+      ],
+    )
+    assert.equal(
+      reconfigureSelected.status,
+      0,
+      reconfigureSelected.stderr || reconfigureSelected.stdout,
+    )
+    const reconnectedSelected = await poll(
+      "the selected connector instance to return",
+      () => {
+        const current = shellStatus(nestedEnvironment)
+        return current?.bars?.count === 1 &&
+          current?.bars?.outputs?.[0]?.instanceId ===
+            `dash1@${secondConnector}`
+          ? current
+          : null
+      },
+    )
+    assert.deepEqual(
+      reconnectedSelected.bars.panels[0].runtimeInstanceIds,
+      [`dash1@${secondConnector}`],
+    )
+
+    writeDashPanelConfig("Development Panel", true)
+    const restoreAll = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(restoreAll.status, 0, restoreAll.stderr || restoreAll.stdout)
+    await poll("all-monitor targeting to restore the primary panel", () => {
+      const current = shellStatus(nestedEnvironment)
+      return current?.bars?.count === 2 &&
+        current?.bars?.outputs?.some(
+          ({ connector }) => connector === "WAYLAND-1",
+        ) &&
+        current?.bars?.outputs?.some(
+          ({ connector }) => connector === secondConnector,
+        )
+        ? current
+        : null
     })
 
     const focusPrimary = nestedCommand(

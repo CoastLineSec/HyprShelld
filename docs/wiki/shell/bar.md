@@ -2,9 +2,9 @@
 
 [Back to Shell](index.md) · [Back to the HyprGlassShell Wiki](../index.md)
 
-HyprGlassShell creates one runtime instance of its primary Dash Panel for each
-monitor reported by GTK. The panel has fixed top placement and a fixed current
-layout.
+HyprGlassShell creates runtime instances of its primary Dash Panel on the
+monitors selected by its configuration. All monitors are selected by default.
+The panel has fixed top placement and a fixed current layout.
 
 ## Layout
 
@@ -78,11 +78,18 @@ The primary panel has the stable ID `dash1`. Its display name defaults to
 hgs:dash:dash1:<output-id>
 ```
 
+The panel can target all monitors or an explicit set of connector names.
+Selected connectors are matched exactly and remain configured while
+disconnected. An unresolved selection does not move the panel to another
+monitor, so `dash1` may temporarily have no visible instance. See
+[Configuration](../configuration/index.md#monitor-targeting) for the current
+JSON form.
+
 See [Fluid Glass](../appearance/fluid-glass.md) for configuration and fallback
 behavior.
 
 ## Current fixed behavior
 
-The current implementation provides one top bar per monitor. Bar edge,
-attachment dimensions, layout, and workspace interaction are not
+The current implementation provides one primary top Dash Panel definition.
+Bar edge, attachment dimensions, layout, and workspace interaction are not
 user-configurable. The right region contains no system-status items.

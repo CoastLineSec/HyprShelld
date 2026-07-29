@@ -88,6 +88,21 @@ test("configuration owns the live primary Dash Panel definition", () => {
   )
 })
 
+test("monitor targeting observes authoritative connector availability", () => {
+  assert.match(
+    surfaceManagerSource,
+    /resolveMonitorTarget\(\s*this\.panelDefinition\.monitorTarget,/,
+  )
+  assert.match(
+    surfaceManagerSource,
+    /monitor\.connect\("notify::connector"/,
+  )
+  assert.match(
+    surfaceManagerSource,
+    /connector !== null &&\s*connector !== entry\.connector/,
+  )
+})
+
 test("authoritative monitor attachment updates the live bar geometry", () => {
   assert.match(
     surfaceManagerSource,

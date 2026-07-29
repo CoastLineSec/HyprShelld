@@ -46,7 +46,10 @@ defaults:
       {
         "id": "dash1",
         "displayName": "Dash Panel",
-        "enabled": true
+        "enabled": true,
+        "monitorTarget": {
+          "mode": "all"
+        }
       }
     ]
   }
@@ -64,7 +67,40 @@ defaults:
 | `dashPanels.panels` | Exactly one `dash1` record | Built-in primary panel | Defines the mandatory primary Dash Panel. |
 | `dashPanels.panels[0].id` | `dash1` | `dash1` | Stable identity of the primary panel. |
 | `dashPanels.panels[0].displayName` | Non-empty string, up to 128 characters | `Dash Panel` | Names the panel in status and future shell controls without changing runtime identity. |
-| `dashPanels.panels[0].enabled` | Boolean | `true` | Creates one runtime instance on every detected monitor when enabled. |
+| `dashPanels.panels[0].enabled` | Boolean | `true` | Allows the panel to create instances on its targeted monitors. |
+| `dashPanels.panels[0].monitorTarget.mode` | `all` or `selected` | `all` | Selects every connected monitor or an explicit connector set. |
+| `dashPanels.panels[0].monitorTarget.connectors` | Non-empty list of connector names in `selected` mode | Not stored in `all` mode | Selects exact monitor connectors such as `DP-2`. |
+
+### Monitor targeting
+
+The default `all` target creates one `dash1` instance on every monitor reported
+by GTK. To select exact connectors instead:
+
+```json
+{
+  "version": 2,
+  "dashPanels": {
+    "nextOrdinal": 2,
+    "panels": [
+      {
+        "id": "dash1",
+        "displayName": "Dash Panel",
+        "enabled": true,
+        "monitorTarget": {
+          "mode": "selected",
+          "connectors": ["DP-2", "HDMI-A-2"]
+        }
+      }
+    ]
+  }
+}
+```
+
+Connector names are matched exactly. A disconnected selected connector remains
+configured and appears as unresolved in `./build/hgs status`. The panel does
+not move to an unselected monitor; when no selected connector is connected,
+the configured panel temporarily has no visible instance. Reconnecting the
+same connector restores its instance.
 
 ### Material
 
@@ -100,11 +136,14 @@ Pixel values are design pixels; the compositor applies the output scale once.
 - An empty file, invalid JSON, unreadable file, or non-object root uses all
   built-in defaults and reports an invalid configuration.
 - Missing fields in a version 2 document use their individual defaults.
+- A missing `monitorTarget` in a version 2 panel defaults to `all`.
 - Invalid known fields recover independently to their individual defaults.
+- An invalid selected monitor target rejects a reload so it cannot replace the
+  running valid target policy.
 - Unknown fields are ignored and reported as warnings.
 - A version 1 document is migrated in memory to version 2. Diagnostics and the
   complete Fluid Glass configuration are preserved, and the mandatory
-  `dash1` definition is added.
+  all-monitor `dash1` definition is added.
 - A version greater than 2 is reported as unsupported and uses defaults.
 - A version less than 1 cannot be migrated and uses defaults.
 

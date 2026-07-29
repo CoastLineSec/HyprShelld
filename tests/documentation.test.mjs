@@ -214,10 +214,14 @@ test("documents only the implemented Dash Panel contract", () => {
   )
   assert.match(
     page,
-    /one runtime instance of its primary Dash Panel for each\s+monitor/i,
+    /monitors selected by its configuration/i,
   )
   assert.match(page, /workspace unavailable/i)
   assert.match(page, /hgs:dash:dash1:<output-id>/)
+  assert.match(page, /all monitors are selected by default/i)
+  assert.match(page, /explicit set of connector names/i)
+  assert.match(page, /remain configured while\s+disconnected/i)
+  assert.match(page, /does not move the panel to another\s+monitor/i)
   assert.match(page, /right region is structurally present but empty/i)
   assert.match(page, /read-only/i)
   assert.match(page, /12 logical pixels of space at each side/i)
@@ -231,6 +235,26 @@ test("documents only the implemented Dash Panel contract", () => {
   assert.doesNotMatch(
     page,
     /configurable edge|multiple bars|system tray|audio control|network control/i,
+  )
+})
+
+test("documents a valid selected-monitor configuration", () => {
+  const page = readFileSync(
+    join(wikiRoot, "configuration", "index.md"),
+    "utf8",
+  )
+  const blocks = [...page.matchAll(/```json\n([\s\S]*?)\n```/g)]
+  assert.equal(blocks.length >= 2, true)
+  const selected = JSON.parse(blocks[1][1])
+  const result = validateConfigDocument(selected)
+
+  assert.equal(result.validity, "valid")
+  assert.deepEqual(
+    result.effective.dashPanels.panels[0].monitorTarget,
+    {
+      mode: "selected",
+      connectors: ["DP-2", "HDMI-A-2"],
+    },
   )
 })
 

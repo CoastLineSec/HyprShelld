@@ -19,6 +19,11 @@ import type {
 import { UNAVAILABLE_WORKSPACE, workspaceView } from "../bar/workspaceItem.ts"
 import { UNAVAILABLE_CLOCK } from "../services/time/ClockService.ts"
 import type { DashPanelDefinition } from "../dash/types.ts"
+import {
+  monitorTargetsEqual,
+  resolveMonitorTarget,
+  type MonitorTargetResolution,
+} from "../dash/monitorTarget.ts"
 import type { FluidGlassLayerTarget } from "../services/fluidglass/types.ts"
 import type { HyprlandStatus } from "../services/hyprland/types.ts"
 import type { MonitorAttachmentReason } from "../services/hyprland/monitorAttachment.ts"
@@ -54,6 +59,7 @@ export type SurfaceTargetListener = (
 export class SurfaceManager {
   private readonly entries = new Map<string, SurfaceEntry>()
   private readonly monitors: Gio.ListModel<Gdk.Monitor>
+  private readonly monitorConnectorSignals = new Map<Gdk.Monitor, number>()
   private readonly targetListeners = new Set<SurfaceTargetListener>()
   private monitorSignal = 0
   private nextLifetime = 0
@@ -63,6 +69,7 @@ export class SurfaceManager {
   private readonly retiredSurfaces = new Set<SurfaceEntry>()
   private clock: BarClockView = UNAVAILABLE_CLOCK
   private workspaceAvailable = false
+  private targetResolution: MonitorTargetResolution<Gdk.Monitor>
   private workspaces = new Map<string, HyprlandStatus["workspaces"][number]>()
   private attachments = new Map<
     string,
@@ -75,6 +82,10 @@ export class SurfaceManager {
     private panelDefinition: DashPanelDefinition,
   ) {
     this.monitors = display.get_monitors() as Gio.ListModel<Gdk.Monitor>
+    this.targetResolution = resolveMonitorTarget(
+      panelDefinition.monitorTarget,
+      [],
+    )
   }
 
   get size(): number {
@@ -116,12 +127,28 @@ export class SurfaceManager {
     const glass = outputs.filter(
       ({ presentation }) => presentation === "glass",
     ).length
+    const runtimeInstanceIds = Object.freeze(
+      outputs.map(({ instanceId }) => instanceId),
+    )
     return Object.freeze({
       count: outputs.length,
       glass,
       neutral: outputs.length - glass,
       panels: Object.freeze([
-        Object.freeze({ ...this.panelDefinition }),
+        Object.freeze({
+          id: this.panelDefinition.id,
+          displayName: this.panelDefinition.displayName,
+          enabled: this.panelDefinition.enabled,
+          monitorTarget: Object.freeze({
+            mode: this.panelDefinition.monitorTarget.mode,
+            configuredConnectors:
+              this.targetResolution.configuredConnectors,
+            resolvedConnectors: this.targetResolution.resolvedConnectors,
+            unresolvedConnectors:
+              this.targetResolution.unresolvedConnectors,
+          }),
+          runtimeInstanceIds,
+        }),
       ]),
       clock: this.clock,
       outputs: Object.freeze(outputs),
@@ -159,6 +186,10 @@ export class SurfaceManager {
       this.monitors.disconnect(this.monitorSignal)
       this.monitorSignal = 0
     }
+    for (const [monitor, signal] of this.monitorConnectorSignals) {
+      monitor.disconnect(signal)
+    }
+    this.monitorConnectorSignals.clear()
 
     for (const entry of this.entries.values()) {
       entry.glassReady = false
@@ -216,9 +247,16 @@ export class SurfaceManager {
     if (definition.id !== this.panelDefinition.id) {
       throw new Error("The primary Dash Panel identity cannot change")
     }
+    const targetChanged = !monitorTargetsEqual(
+      definition.monitorTarget,
+      this.panelDefinition.monitorTarget,
+    )
+    const enabledChanged =
+      definition.enabled !== this.panelDefinition.enabled
     if (
       definition.displayName === this.panelDefinition.displayName &&
-      definition.enabled === this.panelDefinition.enabled
+      !enabledChanged &&
+      !targetChanged
     ) {
       return
     }
@@ -227,7 +265,7 @@ export class SurfaceManager {
     for (const entry of this.entries.values()) {
       entry.panel = this.panelDefinition
     }
-    if (this.running) this.reconcile()
+    if (this.running && (enabledChanged || targetChanged)) this.reconcile()
   }
 
   setTargetGlassReady(
@@ -269,8 +307,20 @@ export class SurfaceManager {
 
   private reconcile(): void {
     if (!this.running || this.removalInProgress) return
+    const monitors = this.currentMonitors()
+    this.syncMonitorConnectorSignals(monitors)
+    const candidates = monitors.map((monitor) =>
+      Object.freeze({
+        connector: this.monitorConnector(monitor),
+        value: monitor,
+      })
+    )
+    this.targetResolution = resolveMonitorTarget(
+      this.panelDefinition.monitorTarget,
+      candidates,
+    )
     const current = this.panelDefinition.enabled
-      ? this.currentMonitors()
+      ? this.targetResolution.eligible
       : []
     const changes = reconcileMonitorOwnership(
       new Set(
@@ -278,9 +328,21 @@ export class SurfaceManager {
       ),
       current,
     )
+    const identityChanges = [...this.entries.values()]
+      .filter((entry) => {
+        const connector = this.monitorConnector(entry.monitor)
+        return current.includes(entry.monitor) &&
+          connector !== null &&
+          connector !== entry.connector
+      })
+      .map(({ monitor }) => monitor)
+    const removedMonitors = new Set([
+      ...changes.removed,
+      ...identityChanges,
+    ])
     const removed: SurfaceEntry[] = []
 
-    for (const monitor of changes.removed) {
+    for (const monitor of removedMonitors) {
       const entry = this.entryForMonitor(monitor)
       if (!entry) continue
       entry.glassReady = false
@@ -322,7 +384,7 @@ export class SurfaceManager {
         outputId,
       )
       const lifetime = ++this.nextLifetime
-      const connector = monitor.get_connector() ?? outputId
+      const connector = this.monitorConnector(monitor) ?? outputId
       const attachmentStatus = this.attachments.get(connector)
       const attachment: BarAttachment =
         attachmentStatus?.attachment ?? "floating"
@@ -390,6 +452,27 @@ export class SurfaceManager {
       if (monitor) result.push(monitor)
     }
     return result
+  }
+
+  private monitorConnector(monitor: Gdk.Monitor): string | null {
+    const connector = monitor.get_connector()?.trim()
+    return connector || null
+  }
+
+  private syncMonitorConnectorSignals(monitors: readonly Gdk.Monitor[]): void {
+    const current = new Set(monitors)
+    for (const [monitor, signal] of this.monitorConnectorSignals) {
+      if (current.has(monitor)) continue
+      monitor.disconnect(signal)
+      this.monitorConnectorSignals.delete(monitor)
+    }
+    for (const monitor of monitors) {
+      if (this.monitorConnectorSignals.has(monitor)) continue
+      const signal = monitor.connect("notify::connector", () => {
+        if (this.running) this.reconcile()
+      })
+      this.monitorConnectorSignals.set(monitor, signal)
+    }
   }
 
   private entryForMonitor(monitor: Gdk.Monitor): SurfaceEntry | null {

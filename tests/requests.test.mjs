@@ -85,6 +85,13 @@ test("reports service ownership without exposing plugin secrets", () => {
         id: "dash1",
         displayName: "Primary",
         enabled: true,
+        monitorTarget: {
+          mode: "selected",
+          configuredConnectors: ["DP-1", "HDMI-A-1"],
+          resolvedConnectors: ["DP-1"],
+          unresolvedConnectors: ["HDMI-A-1"],
+        },
+        runtimeInstanceIds: ["dash1@DP-1"],
       }],
       clock: { available: true, text: "Mon, Jul 27 · 8:42 AM" },
       outputs: [{
@@ -151,6 +158,13 @@ test("reports service ownership without exposing plugin secrets", () => {
     id: "dash1",
     displayName: "Primary",
     enabled: true,
+    monitorTarget: {
+      mode: "selected",
+      configuredConnectors: ["DP-1", "HDMI-A-1"],
+      resolvedConnectors: ["DP-1"],
+      unresolvedConnectors: ["HDMI-A-1"],
+    },
+    runtimeInstanceIds: ["dash1@DP-1"],
   }])
   assert.equal(result.bars.outputs[0].panelId, "dash1")
   assert.equal(result.bars.outputs[0].displayName, "Primary")

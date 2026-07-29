@@ -138,10 +138,29 @@ export function routeRequest(
           glass: context.bars?.glass ?? 0,
           neutral: context.bars?.neutral ?? context.bars?.count ?? 0,
           panels: (context.bars?.panels ?? []).map(
-            ({ id, displayName, enabled }) => ({
+            ({
               id,
               displayName,
               enabled,
+              monitorTarget,
+              runtimeInstanceIds,
+            }) => ({
+              id,
+              displayName,
+              enabled,
+              monitorTarget: {
+                mode: monitorTarget.mode,
+                configuredConnectors: [
+                  ...monitorTarget.configuredConnectors,
+                ],
+                resolvedConnectors: [
+                  ...monitorTarget.resolvedConnectors,
+                ],
+                unresolvedConnectors: [
+                  ...monitorTarget.unresolvedConnectors,
+                ],
+              },
+              runtimeInstanceIds: [...runtimeInstanceIds],
             }),
           ),
           clock: {

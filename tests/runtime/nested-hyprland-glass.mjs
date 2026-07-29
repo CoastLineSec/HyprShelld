@@ -358,6 +358,22 @@ function collectStrings(value, output = []) {
   return output
 }
 
+function dashLayersByOutput(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {}
+  return Object.fromEntries(
+    Object.entries(value)
+      .map(([output, layers]) => [
+        output,
+        [...new Set(
+          collectStrings(layers)
+            .filter((item) => item.startsWith("hgs:dash:")),
+        )].sort(),
+      ])
+      .filter(([, namespaces]) => namespaces.length > 0)
+      .sort(([left], [right]) => left.localeCompare(right)),
+  )
+}
+
 function printLogs(root) {
   for (const name of [
     "hyprland.stdout.log",
@@ -468,6 +484,7 @@ async function executeHarness() {
   const home = join(root, "home")
   const buildRoot = join(root, "plugin-build")
   let build = null
+  let writeMonitorTarget = null
   let fds = {}
   const hyprlandConfig = join(root, "hyprland.conf")
   const clientPath = join(root, "runtime-client.mjs")
@@ -545,9 +562,10 @@ async function executeHarness() {
       { mode: 0o600 },
     )
     const hgsConfigRoot = join(configHome, "hyprglassshell")
+    const hgsConfigPath = join(hgsConfigRoot, "config.json")
     mkdirSync(hgsConfigRoot, { recursive: true })
     writeFileSync(
-      join(hgsConfigRoot, "config.json"),
+      hgsConfigPath,
       JSON.stringify({
         version: 1,
         diagnostics: { level: "debug" },
@@ -557,6 +575,26 @@ async function executeHarness() {
       }),
       { mode: 0o600 },
     )
+    writeMonitorTarget = (monitorTarget) => {
+      writeFileSync(
+        hgsConfigPath,
+        JSON.stringify({
+          version: 2,
+          diagnostics: { level: "debug" },
+          fluidGlass: { enabled: true },
+          dashPanels: {
+            nextOrdinal: 2,
+            panels: [{
+              id: "dash1",
+              displayName: "Dash Panel",
+              enabled: true,
+              monitorTarget,
+            }],
+          },
+        }),
+        { mode: 0o600 },
+      )
+    }
 
     fds = Object.fromEntries(
       Object.entries(logPaths).map(([key, path]) => [
@@ -704,6 +742,13 @@ async function executeHarness() {
       id: "dash1",
       displayName: "Dash Panel",
       enabled: true,
+      monitorTarget: {
+        mode: "all",
+        configuredConnectors: [],
+        resolvedConnectors: ["WAYLAND-1"],
+        unresolvedConnectors: [],
+      },
+      runtimeInstanceIds: ["dash1@WAYLAND-1"],
     }])
     assert.equal(final.bars.clock.available, true)
     assert.match(final.bars.clock.text, / · /)
@@ -767,6 +812,284 @@ async function executeHarness() {
         ? true
         : null
     })
+
+    const createSecondOutput = checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["output", "create", "headless", "HGS-GLASS-SECOND"],
+    )
+    assert.equal(createSecondOutput.status, 0)
+    const secondMonitor = await poll("the second glass output", () => {
+      const monitors = JSON.parse(
+        checkedHyprctl(
+          nestedEnvironment,
+          nestedInstance,
+          ["-j", "monitors"],
+        ).stdout,
+      )
+      return monitors.find(({ name }) => name !== "WAYLAND-1") ?? null
+    })
+    const secondConnector = secondMonitor.name
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      [
+        "keyword",
+        "monitor",
+        `${secondConnector},1024x768@60,1280x0,1`,
+      ],
+    )
+    await poll("both Dash layer surfaces to map to their outputs", () => {
+      const layerStatus = JSON.parse(
+        checkedHyprctl(
+          nestedEnvironment,
+          nestedInstance,
+          ["-j", "layers"],
+        ).stdout,
+      )
+      const namespaces = dashLayersByOutput(layerStatus)
+      return namespaces["WAYLAND-1"]?.includes(
+        "hgs:dash:dash1:WAYLAND-1",
+      ) &&
+        namespaces[secondConnector]?.includes(
+          `hgs:dash:dash1:${secondConnector}`,
+        )
+        ? namespaces
+        : null
+    })
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "focusmonitor", secondConnector],
+    )
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "focusmonitor", "WAYLAND-1"],
+    )
+    const allPublished = await poll(
+      "both all-targeted bars and plugin targets",
+      () => {
+        const status = shellStatus(nestedEnvironment)
+        const pluginStatus = hfgRequest(
+          nestedEnvironment,
+          nestedInstance,
+          "status",
+        )
+        return status?.bars?.count === 2 &&
+          status?.fluidGlass?.desiredTargets === 2 &&
+          pluginStatus.totals.dynamic_targets === 2 &&
+          pluginStatus.readiness.accepted === 2
+          ? { status, pluginStatus }
+          : null
+      },
+      GLASS_TIMEOUT_MS,
+    )
+    assert.deepEqual(
+      allPublished.status.bars.panels[0].monitorTarget.resolvedConnectors,
+      [secondConnector, "WAYLAND-1"].sort(),
+    )
+    assert.deepEqual(
+      allPublished.status.bars.panels[0].runtimeInstanceIds,
+      [
+        `dash1@${secondConnector}`,
+        "dash1@WAYLAND-1",
+      ].sort(),
+    )
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "focuswindow", "title:HGS glass runtime"],
+    )
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "movewindow", `mon:${secondConnector}`],
+    )
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "focusmonitor", secondConnector],
+    )
+
+    assert.equal(typeof writeMonitorTarget, "function")
+    writeMonitorTarget({
+      mode: "selected",
+      connectors: [secondConnector],
+    })
+    const selectSecondary = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      selectSecondary.status,
+      0,
+      selectSecondary.stderr || selectSecondary.stdout,
+    )
+    const secondaryOnly = await poll(
+      "the selected secondary target to remain drawn",
+      () => {
+        const status = shellStatus(nestedEnvironment)
+        return status?.bars?.count === 1 &&
+          status?.bars?.outputs?.[0]?.connector === secondConnector &&
+          status?.bars?.glass === 1 &&
+          status?.fluidGlass?.desiredTargets === 1 &&
+          status?.fluidGlass?.drawnTargets === 1
+          ? status
+          : null
+      },
+      GLASS_TIMEOUT_MS,
+    )
+    assert.deepEqual(secondaryOnly.bars.panels[0].monitorTarget, {
+      mode: "selected",
+      configuredConnectors: [secondConnector],
+      resolvedConnectors: [secondConnector],
+      unresolvedConnectors: [],
+    })
+    assert.deepEqual(
+      secondaryOnly.bars.panels[0].runtimeInstanceIds,
+      [`dash1@${secondConnector}`],
+    )
+    const secondaryOnlyPluginStatus = hfgRequest(
+      nestedEnvironment,
+      nestedInstance,
+      "status",
+    )
+    assert.equal(secondaryOnlyPluginStatus.totals.dynamic_targets, 1)
+    assert.equal(secondaryOnlyPluginStatus.readiness.drawn, 1)
+
+    writeMonitorTarget({
+      mode: "selected",
+      connectors: ["HGS-DISCONNECTED"],
+    })
+    const selectDisconnected = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      selectDisconnected.status,
+      0,
+      selectDisconnected.stderr || selectDisconnected.stdout,
+    )
+    const noMatchingTarget = await poll(
+      "the disconnected target to publish no fallback",
+      () => {
+        const status = shellStatus(nestedEnvironment)
+        return status?.bars?.count === 0 &&
+          status?.fluidGlass?.desiredTargets === 0 &&
+          status?.bars?.panels?.[0]?.monitorTarget
+            ?.unresolvedConnectors?.[0] === "HGS-DISCONNECTED"
+          ? status
+          : null
+      },
+      GLASS_TIMEOUT_MS,
+    )
+    assert.deepEqual(noMatchingTarget.bars.panels[0].runtimeInstanceIds, [])
+    const noTargetPluginStatus = hfgRequest(
+      nestedEnvironment,
+      nestedInstance,
+      "status",
+    )
+    assert.equal(noTargetPluginStatus.totals.dynamic_targets, 0)
+
+    writeMonitorTarget({
+      mode: "selected",
+      connectors: [secondConnector],
+    })
+    const restoreSecond = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      restoreSecond.status,
+      0,
+      restoreSecond.stderr || restoreSecond.stdout,
+    )
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "focusmonitor", secondConnector],
+    )
+    const restoredSecondary = await poll(
+      "the selected secondary target to be drawn",
+      () => {
+        const status = shellStatus(nestedEnvironment)
+        return status?.bars?.count === 1 &&
+          status?.bars?.outputs?.[0]?.instanceId ===
+            `dash1@${secondConnector}` &&
+          status?.bars?.glass === 1 &&
+          status?.fluidGlass?.drawnTargets === 1
+          ? status
+          : null
+      },
+      GLASS_TIMEOUT_MS,
+    )
+    assert.equal(
+      restoredSecondary.bars.panels[0].runtimeInstanceIds[0],
+      `dash1@${secondConnector}`,
+    )
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["output", "remove", secondConnector],
+    )
+    const disconnectedSecondary = await poll(
+      "the selected secondary output to disconnect without fallback",
+      () => {
+        const status = shellStatus(nestedEnvironment)
+        return status?.bars?.count === 0 &&
+          status?.fluidGlass?.desiredTargets === 0 &&
+          status?.bars?.panels?.[0]?.monitorTarget
+            ?.unresolvedConnectors?.[0] === secondConnector
+          ? status
+          : null
+      },
+      GLASS_TIMEOUT_MS,
+    )
+    assert.deepEqual(
+      disconnectedSecondary.bars.panels[0].runtimeInstanceIds,
+      [],
+    )
+    assert.equal(
+      hfgRequest(nestedEnvironment, nestedInstance, "status")
+        .totals.dynamic_targets,
+      0,
+    )
+
+    writeMonitorTarget({
+      mode: "selected",
+      connectors: ["WAYLAND-1"],
+    })
+    const restorePrimary = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      restorePrimary.status,
+      0,
+      restorePrimary.stderr || restorePrimary.stdout,
+    )
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "focuswindow", "title:HGS glass runtime"],
+    )
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "movewindow", "mon:WAYLAND-1"],
+    )
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "focusmonitor", "WAYLAND-1"],
+    )
+    await poll("the selected primary target to be redrawn", () => {
+      const status = shellStatus(nestedEnvironment)
+      return status?.bars?.count === 1 &&
+        status?.bars?.outputs?.[0]?.instanceId === "dash1@WAYLAND-1" &&
+        status?.bars?.glass === 1 &&
+        status?.fluidGlass?.drawnTargets === 1
+        ? status
+        : null
+    }, GLASS_TIMEOUT_MS)
+
     checkedHyprctl(
       nestedEnvironment,
       nestedInstance,
@@ -786,7 +1109,12 @@ async function executeHarness() {
       nestedInstance,
       ["-j", "monitors"],
     )
-    assert.equal(JSON.parse(nestedMonitors.stdout)[0].reserved[1], 44)
+    assert.equal(
+      JSON.parse(nestedMonitors.stdout).find(
+        ({ name }) => name === "WAYLAND-1",
+      ).reserved[1],
+      44,
+    )
     const attachedPluginStatus = hfgRequest(
       nestedEnvironment,
       nestedInstance,
@@ -882,7 +1210,12 @@ async function executeHarness() {
       nestedInstance,
       ["-j", "monitors"],
     )
-    assert.equal(JSON.parse(restoredMonitors.stdout)[0].reserved[1], 60)
+    assert.equal(
+      JSON.parse(restoredMonitors.stdout).find(
+        ({ name }) => name === "WAYLAND-1",
+      ).reserved[1],
+      60,
+    )
 
     const quit = run([shellExecutable, "quit"], { env: nestedEnvironment })
     assert.equal(quit.status, 0, quit.stderr || quit.stdout)

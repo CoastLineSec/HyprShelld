@@ -1,10 +1,12 @@
 import { DEFAULT_CONFIG } from "./defaults.ts"
 import {
   DEFAULT_DASH_PANEL_COLLECTION,
+  DEFAULT_DASH_PANEL_MONITOR_TARGET,
   DEFAULT_DASH_PANEL_NAME,
   PRIMARY_DASH_PANEL_ID,
   type DashPanelCollection,
   type DashPanelDefinition,
+  type DashPanelMonitorTarget,
 } from "../dash/types.ts"
 import {
   CURRENT_CONFIG_VERSION,
@@ -38,7 +40,17 @@ function freezeConfig(config: HgsConfig): HgsConfig {
       nextOrdinal: config.dashPanels.nextOrdinal,
       panels: Object.freeze(
         config.dashPanels.panels.map((panel) =>
-          Object.freeze({ ...panel })
+          Object.freeze({
+            ...panel,
+            monitorTarget: panel.monitorTarget.mode === "all"
+              ? DEFAULT_DASH_PANEL_MONITOR_TARGET
+              : Object.freeze({
+                  mode: "selected" as const,
+                  connectors: Object.freeze([
+                    ...panel.monitorTarget.connectors,
+                  ]),
+                }),
+          })
         ),
       ),
     }),
@@ -139,7 +151,7 @@ function readDashPanelDefinition(
 
   unknownFields(
     value,
-    new Set(["id", "displayName", "enabled"]),
+    new Set(["id", "displayName", "enabled", "monitorTarget"]),
     "dashPanels.panels.0",
     diagnostics,
   )
@@ -187,10 +199,109 @@ function readDashPanelDefinition(
     }
   }
 
+  const monitorTarget = readDashPanelMonitorTarget(
+    value.monitorTarget,
+    diagnostics,
+  )
+
   return Object.freeze({
     id: PRIMARY_DASH_PANEL_ID,
     displayName,
     enabled,
+    monitorTarget,
+  })
+}
+
+function invalidMonitorTarget(
+  path: string,
+  message: string,
+  diagnostics: ConfigDiagnostic[],
+): DashPanelMonitorTarget {
+  diagnostics.push({
+    severity: "error",
+    code: "invalid-monitor-target",
+    path,
+    message,
+  })
+  return DEFAULT_DASH_PANEL_MONITOR_TARGET
+}
+
+function readDashPanelMonitorTarget(
+  value: unknown,
+  diagnostics: ConfigDiagnostic[],
+): DashPanelMonitorTarget {
+  if (value === undefined) return DEFAULT_DASH_PANEL_MONITOR_TARGET
+  if (!isObject(value)) {
+    return invalidMonitorTarget(
+      "dashPanels.panels.0.monitorTarget",
+      "Expected an all-monitor or selected-connector target object",
+      diagnostics,
+    )
+  }
+
+  unknownFields(
+    value,
+    new Set(["mode", "connectors"]),
+    "dashPanels.panels.0.monitorTarget",
+    diagnostics,
+  )
+
+  if (value.mode === "all") {
+    if (value.connectors !== undefined) {
+      diagnostics.push({
+        severity: "warning",
+        code: "ignored-field",
+        path: "dashPanels.panels.0.monitorTarget.connectors",
+        message: "Connector names are ignored when monitor targeting uses all",
+      })
+    }
+    return DEFAULT_DASH_PANEL_MONITOR_TARGET
+  }
+
+  if (value.mode !== "selected") {
+    return invalidMonitorTarget(
+      "dashPanels.panels.0.monitorTarget.mode",
+      "Expected all or selected",
+      diagnostics,
+    )
+  }
+  if (!Array.isArray(value.connectors) || value.connectors.length === 0) {
+    return invalidMonitorTarget(
+      "dashPanels.panels.0.monitorTarget.connectors",
+      "Selected monitor targeting requires at least one connector name",
+      diagnostics,
+    )
+  }
+
+  const connectors: string[] = []
+  const seen = new Set<string>()
+  for (let index = 0; index < value.connectors.length; index += 1) {
+    const raw = value.connectors[index]
+    if (typeof raw !== "string" || raw.trim().length === 0) {
+      return invalidMonitorTarget(
+        `dashPanels.panels.0.monitorTarget.connectors.${index}`,
+        "Expected a non-empty monitor connector name",
+        diagnostics,
+      )
+    }
+    const connector = raw.trim()
+    if (seen.has(connector)) {
+      diagnostics.push({
+        severity: "warning",
+        code: "duplicate-monitor-connector",
+        path: `dashPanels.panels.0.monitorTarget.connectors.${index}`,
+        message: "Duplicate monitor connector name was ignored",
+      })
+      continue
+    }
+    seen.add(connector)
+    connectors.push(connector)
+  }
+  connectors.sort()
+
+  return Object.freeze({
+    mode: "selected",
+    connectors: Object.freeze(connectors),
   })
 }
 
@@ -518,8 +629,17 @@ export function validateConfigDocument(value: unknown): ValidationResult {
       : readDashPanels(value.dashPanels, diagnostics),
   })
   const recovered = diagnostics.some(({ severity }) => severity === "error")
+  const invalidTargeting = diagnostics.some(
+    ({ code }) => code === "invalid-monitor-target",
+  )
   return {
-    validity: recovered ? "recovered" : migrating ? "migrated" : "valid",
+    validity: invalidTargeting
+      ? "invalid"
+      : recovered
+        ? "recovered"
+        : migrating
+          ? "migrated"
+          : "valid",
     effective,
     diagnostics: Object.freeze(diagnostics),
     parsed: value,
