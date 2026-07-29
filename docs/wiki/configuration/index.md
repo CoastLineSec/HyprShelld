@@ -8,12 +8,12 @@ HyprGlassShell reads configuration from:
 ${XDG_CONFIG_HOME:-$HOME/.config}/hyprglassshell/config.json
 ```
 
-The current schema version is 1. This complete document matches the built-in
+The current schema version is 2. This complete document matches the built-in
 defaults:
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "diagnostics": {
     "level": "info"
   },
@@ -39,6 +39,16 @@ defaults:
       "lensBand": 40,
       "gloss": 0.14
     }
+  },
+  "dashPanels": {
+    "nextOrdinal": 2,
+    "panels": [
+      {
+        "id": "dash1",
+        "displayName": "Dash Panel",
+        "enabled": true
+      }
+    ]
   }
 }
 ```
@@ -47,9 +57,14 @@ defaults:
 
 | Field | Valid values | Default | Current effect |
 | --- | --- | --- | --- |
-| `version` | Integer `1` | Required | Selects the configuration schema. |
+| `version` | Integer `2` | Required | Selects the configuration schema. |
 | `diagnostics.level` | `debug`, `info`, `warning`, or `error` | `info` | Sets the minimum diagnostic level after configuration loads. |
 | `fluidGlass.enabled` | Boolean | `false` | Enables the HyprFluidGlass v2 session and target lifecycle. The neutral material remains active unless current drawing is confirmed. |
+| `dashPanels.nextOrdinal` | Safe integer of at least `2` | `2` | Reserves the next stable Dash Panel ordinal. Creation is not currently exposed. |
+| `dashPanels.panels` | Exactly one `dash1` record | Built-in primary panel | Defines the mandatory primary Dash Panel. |
+| `dashPanels.panels[0].id` | `dash1` | `dash1` | Stable identity of the primary panel. |
+| `dashPanels.panels[0].displayName` | Non-empty string, up to 128 characters | `Dash Panel` | Names the panel in status and future shell controls without changing runtime identity. |
+| `dashPanels.panels[0].enabled` | Boolean | `true` | Creates one runtime instance on every detected monitor when enabled. |
 
 ### Material
 
@@ -84,15 +99,17 @@ Pixel values are design pixels; the compositor applies the output scale once.
 - A missing file uses all built-in defaults.
 - An empty file, invalid JSON, unreadable file, or non-object root uses all
   built-in defaults and reports an invalid configuration.
-- Missing fields in a version 1 document use their individual defaults.
+- Missing fields in a version 2 document use their individual defaults.
 - Invalid known fields recover independently to their individual defaults.
 - Unknown fields are ignored and reported as warnings.
-- A version greater than 1 is reported as unsupported and uses defaults.
-- A version less than 1 is rejected because no migration is implemented and
-  uses defaults.
+- A version 1 document is migrated in memory to version 2. Diagnostics and the
+  complete Fluid Glass configuration are preserved, and the mandatory
+  `dash1` definition is added.
+- A version greater than 2 is reported as unsupported and uses defaults.
+- A version less than 1 cannot be migrated and uses defaults.
 
-Configuration loading is read-only. It does not create, rewrite, migrate, or
-back up `config.json`.
+Configuration loading is read-only. In-memory migration does not create,
+rewrite, or back up `config.json`.
 
 Enabling Fluid Glass requires a compatible, renderer-ready HyprFluidGlass
 plugin in the same Hyprland instance. Missing or incompatible plugin support

@@ -207,14 +207,17 @@ test("documents the active Fluid Glass setting without exposing credentials", ()
   assert.doesNotMatch(page, /owner-token|session[_-]?token|password\s*[:=]/i)
 })
 
-test("documents only the implemented bar contract", () => {
+test("documents only the implemented Dash Panel contract", () => {
   const page = readFileSync(
     join(wikiRoot, "shell", "bar.md"),
     "utf8",
   )
-  assert.match(page, /one exclusive top bar for each monitor/i)
+  assert.match(
+    page,
+    /one runtime instance of its primary Dash Panel for each\s+monitor/i,
+  )
   assert.match(page, /workspace unavailable/i)
-  assert.match(page, /hgs:bar:<output-id>/)
+  assert.match(page, /hgs:dash:dash1:<output-id>/)
   assert.match(page, /right region is structurally present but empty/i)
   assert.match(page, /read-only/i)
   assert.match(page, /12 logical pixels of space at each side/i)

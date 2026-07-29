@@ -2,6 +2,7 @@ import {
   CURRENT_CONFIG_VERSION,
   type HgsConfig,
 } from "./types.ts"
+import { DEFAULT_DASH_PANEL_COLLECTION } from "../dash/types.ts"
 
 /**
  * Material defaults reproduce the Quickshell reference's calibrated look.
@@ -45,4 +46,5 @@ export const DEFAULT_CONFIG: HgsConfig = Object.freeze({
       gloss: 0.14,
     }),
   }),
+  dashPanels: DEFAULT_DASH_PANEL_COLLECTION,
 })

@@ -26,6 +26,7 @@ import { HyprlandService } from "../services/hyprland/HyprlandService.ts"
 import { AgsCommandRunner } from "../services/process/AgsCommandRunner.ts"
 import { ClockService } from "../services/time/ClockService.ts"
 import { SurfaceManager } from "../surfaces/SurfaceManager"
+import { DEFAULT_DASH_PANEL } from "../dash/types.ts"
 
 const APPLICATION_ID = "io.github.coastlinesec.hgs"
 const SIGINT = 2
@@ -98,6 +99,9 @@ export const HgsApplication = GObject.registerClass(
         load: () => this.configService.load(),
         apply: async ({ effective }) => {
           await this.fluidGlass.setMaterial(effective.fluidGlass.material)
+          this.surfaces?.setPanelDefinition(
+            effective.dashPanels.panels[0],
+          )
           this.diagnostics.setMinimumLevel(effective.diagnostics.level)
         },
         applied: ({ validity }) => {
@@ -221,10 +225,17 @@ export const HgsApplication = GObject.registerClass(
       }
 
       this.cssProvider = this.loadStyles(display)
-      this.surfaces = new SurfaceManager(this, display)
+      this.surfaces = new SurfaceManager(
+        this,
+        display,
+        DEFAULT_DASH_PANEL,
+      )
       this.lifecycle = new ShellLifecycle({
         loadConfiguration: () => this.configService.load(),
         configurationLoaded: ({ effective }) => {
+          this.surfaces?.setPanelDefinition(
+            effective.dashPanels.panels[0],
+          )
           this.diagnostics.setMinimumLevel(effective.diagnostics.level)
         },
         startHyprland: async () => {

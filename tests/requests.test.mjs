@@ -41,6 +41,7 @@ test("defaults to a status response", () => {
         count: 0,
         glass: 0,
         neutral: 0,
+        panels: [],
         clock: { available: false, text: "Time unavailable" },
         outputs: [],
       },
@@ -80,12 +81,21 @@ test("reports service ownership without exposing plugin secrets", () => {
       count: 2,
       glass: 1,
       neutral: 1,
+      panels: [{
+        id: "dash1",
+        displayName: "Primary",
+        enabled: true,
+      }],
       clock: { available: true, text: "Mon, Jul 27 · 8:42 AM" },
       outputs: [{
+        panelId: "dash1",
+        displayName: "Primary",
+        instanceId: "dash1@DP-1",
+        monitor: "DP-1",
         outputId: "DP-1",
         connector: "DP-1",
-        namespace: "hgs:bar:DP-1",
-        targetId: "bar-DP-1",
+        namespace: "hgs:dash:dash1:DP-1",
+        targetId: "dash-dash1-DP-1",
         presentation: "glass",
         workspace: {
           available: true,
@@ -137,7 +147,19 @@ test("reports service ownership without exposing plugin secrets", () => {
   assert.equal(result.hyprland.workspaces[1].name, "docs")
   assert.equal(result.hyprland.attachments[0].attachment, "attached")
   assert.equal(result.bars.count, 2)
-  assert.equal(result.bars.outputs[0].namespace, "hgs:bar:DP-1")
+  assert.deepEqual(result.bars.panels, [{
+    id: "dash1",
+    displayName: "Primary",
+    enabled: true,
+  }])
+  assert.equal(result.bars.outputs[0].panelId, "dash1")
+  assert.equal(result.bars.outputs[0].displayName, "Primary")
+  assert.equal(result.bars.outputs[0].instanceId, "dash1@DP-1")
+  assert.equal(result.bars.outputs[0].monitor, "DP-1")
+  assert.equal(
+    result.bars.outputs[0].namespace,
+    "hgs:dash:dash1:DP-1",
+  )
   assert.deepEqual(result.bars.outputs[0].geometry, {
     margins: { top: 0, right: 0, bottom: 0, left: 0 },
     barHeight: 44,

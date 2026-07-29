@@ -5,6 +5,10 @@ import type {
   BarRect,
 } from "./geometry.ts"
 import type { MonitorAttachmentReason } from "../services/hyprland/monitorAttachment.ts"
+import type {
+  DashPanelDefinition,
+  DashPanelId,
+} from "../dash/types.ts"
 
 export interface BarWorkspaceView {
   readonly available: boolean
@@ -19,6 +23,10 @@ export interface BarClockView {
 }
 
 export interface BarOutputStatus {
+  readonly panelId: DashPanelId
+  readonly displayName: string
+  readonly instanceId: string
+  readonly monitor: string
   readonly outputId: string
   readonly connector: string
   readonly namespace: string
@@ -41,6 +49,7 @@ export interface BarStatus {
   readonly count: number
   readonly glass: number
   readonly neutral: number
+  readonly panels: readonly DashPanelDefinition[]
   readonly clock: BarClockView
   readonly outputs: readonly BarOutputStatus[]
 }

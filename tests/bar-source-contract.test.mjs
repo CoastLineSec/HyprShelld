@@ -69,6 +69,25 @@ test("application owns one shared clock and one shared event monitor", () => {
   assert.match(applicationSource, /this\.eventMonitor\.stop/)
 })
 
+test("configuration owns the live primary Dash Panel definition", () => {
+  assert.match(
+    applicationSource,
+    /effective\.dashPanels\.panels\[0\]/,
+  )
+  assert.match(
+    applicationSource,
+    /this\.surfaces\?\.setPanelDefinition/,
+  )
+  assert.match(
+    surfaceManagerSource,
+    /new Map<string, SurfaceEntry>\(\)/,
+  )
+  assert.match(
+    surfaceManagerSource,
+    /this\.entries\.set\(identity\.instanceId, entry\)/,
+  )
+})
+
 test("authoritative monitor attachment updates the live bar geometry", () => {
   assert.match(
     surfaceManagerSource,

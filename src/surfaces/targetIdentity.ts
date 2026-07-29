@@ -7,24 +7,21 @@ import type {
   FluidGlassLayerTarget,
   FluidGlassShape,
 } from "../services/fluidglass/types.ts"
+import {
+  createDashPanelInstanceIdentity,
+} from "../dash/identity.ts"
+import type {
+  DashPanelId,
+  DashPanelInstanceIdentity,
+} from "../dash/types.ts"
 
-export interface BarTargetIdentity {
-  readonly surfaceId: string
-  readonly namespace: string
-  readonly targetId: string
-}
+export type DashPanelTargetIdentity = DashPanelInstanceIdentity
 
-export function createBarTargetIdentity(
-  surfaceId: string,
-): BarTargetIdentity {
-  if (!surfaceId || !/^[A-Za-z0-9._-]+$/.test(surfaceId)) {
-    throw new Error(`Invalid bar surface id: ${surfaceId}`)
-  }
-  return Object.freeze({
-    surfaceId,
-    namespace: `hgs:bar:${surfaceId}`,
-    targetId: `bar-${surfaceId}`,
-  })
+export function createDashPanelTargetIdentity(
+  panelId: DashPanelId,
+  outputId: string,
+): DashPanelTargetIdentity {
+  return createDashPanelInstanceIdentity(panelId, outputId)
 }
 
 /**
@@ -56,7 +53,7 @@ function barGlassShape(corners: BarCorners): FluidGlassShape {
 }
 
 export function barGlassTarget(
-  identity: BarTargetIdentity,
+  identity: DashPanelTargetIdentity,
   geometry: BarGeometry,
 ): FluidGlassLayerTarget {
   return Object.freeze({

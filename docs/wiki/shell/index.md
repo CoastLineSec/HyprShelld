@@ -2,7 +2,7 @@
 
 [Back to the HyprGlassShell Wiki](../index.md)
 
-The current HyprGlassShell interface is one fixed top bar per detected
-monitor.
+The current HyprGlassShell interface is one primary Dash Panel instance per
+detected monitor.
 
-- [Bar](bar.md)
+- [Dash Panel](bar.md)

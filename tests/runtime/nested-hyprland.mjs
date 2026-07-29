@@ -345,6 +345,26 @@ async function executeHarness() {
     ].join("\n"),
     { mode: 0o600 },
   )
+  const hgsConfigRoot = join(configHome, "hyprglassshell")
+  const hgsConfigPath = join(hgsConfigRoot, "config.json")
+  const writeDashPanelConfig = (displayName, enabled) => {
+    mkdirSync(hgsConfigRoot, { recursive: true })
+    writeFileSync(
+      hgsConfigPath,
+      JSON.stringify({
+        version: 2,
+        dashPanels: {
+          nextOrdinal: 2,
+          panels: [{
+            id: "dash1",
+            displayName,
+            enabled,
+          }],
+        },
+      }),
+      { mode: 0o600 },
+    )
+  }
 
   const environment = {
     ...process.env,
@@ -439,18 +459,83 @@ async function executeHarness() {
     assert.equal(status.result.bars.count, 1)
     assert.equal(status.result.bars.glass, 0)
     assert.equal(status.result.bars.neutral, 1)
+    assert.deepEqual(status.result.bars.panels, [{
+      id: "dash1",
+      displayName: "Dash Panel",
+      enabled: true,
+    }])
     assert.equal(status.result.bars.clock.available, true)
     assert.match(status.result.bars.clock.text, / · /)
     assert.equal(status.result.bars.outputs.length, 1)
     assert.equal(status.result.bars.outputs[0].presentation, "neutral")
     assert.equal(status.result.bars.outputs[0].workspace.available, true)
+    assert.equal(status.result.bars.outputs[0].panelId, "dash1")
+    assert.equal(status.result.bars.outputs[0].displayName, "Dash Panel")
+    assert.equal(status.result.bars.outputs[0].instanceId, "dash1@WAYLAND-1")
+    assert.equal(status.result.bars.outputs[0].monitor, "WAYLAND-1")
     assert.equal(
       status.result.bars.outputs[0].namespace,
-      "hgs:bar:WAYLAND-1",
+      "hgs:dash:dash1:WAYLAND-1",
     )
     assert.equal(status.result.hyprland.attachments.length, 1)
     const primaryBarWidth = resolvedMonitorWidth(status.result.bars.outputs[0])
     assertFloatingGeometry(status.result.bars.outputs[0], primaryBarWidth)
+
+    writeDashPanelConfig("Development Panel", true)
+    const renameReload = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(renameReload.status, 0, renameReload.stderr || renameReload.stdout)
+    const renamed = await poll("the Dash Panel display name to reload", () => {
+      const current = shellStatus(nestedEnvironment)
+      return current?.bars?.outputs?.[0]?.displayName === "Development Panel"
+        ? current
+        : null
+    })
+    assert.equal(renamed.configuration.validity, "valid")
+    assert.equal(renamed.bars.panels[0].displayName, "Development Panel")
+    assert.equal(renamed.bars.outputs[0].instanceId, "dash1@WAYLAND-1")
+    assert.equal(
+      renamed.bars.outputs[0].namespace,
+      "hgs:dash:dash1:WAYLAND-1",
+    )
+
+    writeDashPanelConfig("Development Panel", false)
+    const disableReload = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      disableReload.status,
+      0,
+      disableReload.stderr || disableReload.stdout,
+    )
+    const disabled = await poll("the disabled Dash Panel to retire", () => {
+      const current = shellStatus(nestedEnvironment)
+      return current?.bars?.count === 0 &&
+        current?.bars?.panels?.[0]?.enabled === false
+        ? current
+        : null
+    })
+    assert.equal(disabled.fluidGlass.desiredTargets, 0)
+
+    writeDashPanelConfig("Development Panel", true)
+    const enableReload = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      enableReload.status,
+      0,
+      enableReload.stderr || enableReload.stdout,
+    )
+    const reenabled = await poll("the Dash Panel to return", () => {
+      const current = shellStatus(nestedEnvironment)
+      return current?.bars?.count === 1 &&
+        current?.bars?.outputs?.[0]?.instanceId === "dash1@WAYLAND-1"
+        ? current
+        : null
+    })
+    assert.equal(reenabled.bars.outputs[0].displayName, "Development Panel")
+    assertFloatingGeometry(reenabled.bars.outputs[0], primaryBarWidth)
 
     const firstClient = spawn("gjs", ["-m", clientPath, "one"], {
       cwd: root,
@@ -707,14 +792,14 @@ async function executeHarness() {
       }
       const parsed = JSON.parse(result.stdout)
       const namespace = collectStrings(parsed).find((value) =>
-        value.startsWith("hgs:bar:"),
+        value.startsWith("hgs:dash:"),
       )
       if (!namespace) {
         throw new Error(`namespace absent from ${result.stdout.slice(0, 1_000)}`)
       }
       return { parsed, namespace }
     })
-    assert.equal(layers.namespace, "hgs:bar:WAYLAND-1")
+    assert.equal(layers.namespace, "hgs:dash:dash1:WAYLAND-1")
 
     const quit = run([shellExecutable, "quit"], { env: nestedEnvironment })
     assert.equal(quit.status, 0, quit.stderr || quit.stdout)
@@ -734,7 +819,7 @@ async function executeHarness() {
         throw new Error(result.stderr || result.stdout || "hyprctl layers failed")
       }
       const values = collectStrings(JSON.parse(result.stdout))
-      if (values.some((value) => value.startsWith("hgs:bar:"))) {
+      if (values.some((value) => value.startsWith("hgs:dash:"))) {
         throw new Error(`namespace remained in ${result.stdout.slice(0, 1_000)}`)
       }
       return true

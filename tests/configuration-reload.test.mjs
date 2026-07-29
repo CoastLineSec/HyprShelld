@@ -34,11 +34,12 @@ function deferred() {
   return { promise, resolve, reject }
 }
 
-test("applies valid, recovered, and default configurations", async () => {
+test("applies valid, migrated, recovered, and default configurations", async () => {
   const queue = [
     result("valid", 0.2),
-    result("recovered", 0.3),
-    result("defaults", 0.4),
+    result("migrated", 0.3),
+    result("recovered", 0.4),
+    result("defaults", 0.5),
   ]
   const applied = []
   const reports = []
@@ -53,9 +54,10 @@ test("applies valid, recovered, and default configurations", async () => {
   await controller.request()
   await controller.request()
   await controller.request()
+  await controller.request()
 
-  assert.deepEqual(applied, [0.2, 0.3, 0.4])
-  assert.deepEqual(reports, ["valid", "recovered", "defaults"])
+  assert.deepEqual(applied, [0.2, 0.3, 0.4, 0.5])
+  assert.deepEqual(reports, ["valid", "migrated", "recovered", "defaults"])
 })
 
 test("leaves running values unchanged for invalid and unsupported files", async () => {

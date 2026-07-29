@@ -8,16 +8,19 @@ HyprGlassShell runs as one GTK application with the application ID
 `io.github.coastlinesec.hgs`. A second invocation can send a local command to
 the running application.
 
-## Bar surfaces
+## Dash Panel surfaces
 
-The application creates one exclusive top-layer bar for each monitor reported
-by GTK. Each bar reserves its edge area, shows the active workspace assigned
-to its monitor, and shares the application-owned local clock.
+The mandatory primary Dash Panel has the stable ID `dash1` and the default
+display name `Dash Panel`. It creates one exclusive top-layer runtime instance
+for each monitor reported by GTK. Each instance reserves its edge area, shows
+the active workspace assigned to its monitor, and shares the application-owned
+local clock.
 
-Each bar uses a namespace with this form:
+Each runtime instance is owned by its panel ID and output ID and uses a
+namespace with this form:
 
 ```text
-hgs:bar:<output-id>
+hgs:dash:<panel-id>:<output-id>
 ```
 
 ## Hyprland state

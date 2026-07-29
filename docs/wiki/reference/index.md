@@ -10,9 +10,11 @@
 | Configuration | `${XDG_CONFIG_HOME:-$HOME/.config}/hyprglassshell/config.json` |
 | Repository build | `build/hgs` |
 | User service name | `hgs.service` |
-| Bar window name | `bar-<output-id>` |
-| Layer namespace | `hgs:bar:<output-id>` |
-| Fluid Glass target ID | `bar-<output-id>` |
+| Primary Dash Panel ID | `dash1` |
+| Dash Panel runtime instance | `<panel-id>@<output-id>` |
+| Bar window name | `bar-<panel-id>-<output-id>` |
+| Layer namespace | `hgs:dash:<panel-id>:<output-id>` |
+| Fluid Glass target ID | `dash-<panel-id>-<output-id>` |
 | Bar edge and layer | Top edge, top layer |
 | Bar content height | 44 logical pixels |
 | Clock format | Locale-formatted abbreviated weekday, month and day, ` · `, then hour and minute |
@@ -25,7 +27,7 @@ Collisions within one process receive a numeric suffix.
 | State | Margins (top, right, bottom, left) | Corner radii (top-left, top-right, bottom-right, bottom-left) | Reserved height | Fluid Glass shape |
 | --- | --- | --- | --- | --- |
 | Floating | `8, 12, 8, 12` | `18, 18, 18, 18` | `60` | Rounded rectangle |
-| Attached | `0, 0, 0, 0` | `0, 0, 18, 18` | `44` | Compound |
+| Attached | `0, 0, 0, 0` | `0, 0, 0, 0` | `44` | Rounded rectangle with zero radius |
 
 All dimensions are logical pixels. The material rectangle begins at the left
 and top margins, is 44 pixels high, and spans the monitor width minus both
@@ -39,12 +41,12 @@ local system time and does not display seconds.
 
 | Field | Default |
 | --- | --- |
-| Schema version | `1` |
+| Schema version | `2` |
+| Primary Dash Panel | `dash1`, display name `Dash Panel`, enabled |
 | Diagnostic level | `info` |
 | Fluid Glass enabled | `false` |
 | Glass level | `0.5` |
-| Tint enabled | `true` |
-| Tint color | `#DCEBFF` |
+| Tint color | `null` (calibrated neutral) |
 
 ## Local commands
 

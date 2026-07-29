@@ -1,6 +1,7 @@
 import type { DiagnosticLevel } from "../diagnostics/DiagnosticService.ts"
+import type { DashPanelCollection } from "../dash/types.ts"
 
-export const CURRENT_CONFIG_VERSION = 1
+export const CURRENT_CONFIG_VERSION = 2
 
 /**
  * The Fluid Glass material vocabulary, matching the renderer's own model.
@@ -46,6 +47,7 @@ export interface HgsConfig {
     level: DiagnosticLevel
   }>
   readonly fluidGlass: FluidGlassConfig
+  readonly dashPanels: DashPanelCollection
 }
 
 export type ConfigDiagnosticSeverity = "info" | "warning" | "error"
@@ -60,6 +62,7 @@ export interface ConfigDiagnostic {
 export type ConfigValidity =
   | "defaults"
   | "valid"
+  | "migrated"
   | "recovered"
   | "invalid"
   | "unsupported"

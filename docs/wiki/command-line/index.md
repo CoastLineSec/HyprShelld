@@ -48,9 +48,11 @@ Returns exit status 0 and JSON containing:
 - the last safe Fluid Glass error code, when present
 - the selected compositor-instance identity
 - current bar count
+- configured Dash Panel ID, display name, and enabled state
 - shared clock availability and formatted text
-- per-output bar namespace, target ID, presentation mode, workspace state, and
-  attachment reason
+- per-output panel ID, display name, panel/output runtime instance, monitor,
+  namespace, target ID, presentation mode, workspace state, and attachment
+  reason
 - per-output margins, bar and reserved heights, material rectangle, corner
   radii, and Fluid Glass shape
 - current glass and neutral bar counts
@@ -72,9 +74,11 @@ request returns exit status 0 and:
 {"ok":true,"result":{"reloading":true}}
 ```
 
-Reload applies the diagnostic level and the Fluid Glass material. It does not
-recreate surfaces, change monitor ownership, or reopen the compositor session,
-so changing `fluidGlass.enabled` still requires a restart.
+Reload applies the diagnostic level, Fluid Glass material, and primary Dash
+Panel definition. Changing the display name preserves every panel/output
+runtime identity. Disabling the panel retires its monitor instances; enabling
+it creates current monitor instances again. Reload does not reopen the
+compositor session, so changing `fluidGlass.enabled` still requires a restart.
 
 A material change republishes the current target generation, which means the
 bar returns to its neutral material until the compositor confirms it drew the

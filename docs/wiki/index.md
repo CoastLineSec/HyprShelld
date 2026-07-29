@@ -3,10 +3,11 @@
 This is the official HyprGlassShell Wiki.
 
 HyprGlassShell is an AGS, Astal, Gnim, and GTK 4 shell for Hyprland. The
-current build creates a top bar on each detected monitor, displays the active
-workspace for that monitor and a shared local clock, reads versioned local
-configuration, exposes local lifecycle commands, and can activate verified
-HyprFluidGlass v2 presentation with a fail-safe neutral fallback.
+current build creates a primary Dash Panel instance on each detected monitor,
+displays the active workspace for that monitor and a shared local clock, reads
+versioned local configuration, exposes local lifecycle commands, and can
+activate verified HyprFluidGlass v2 presentation with a fail-safe neutral
+fallback.
 
 The project is in early development. The current bar has a fixed layout and
 normal system installation is not currently supported.

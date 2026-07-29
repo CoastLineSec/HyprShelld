@@ -1,5 +1,12 @@
 import { DEFAULT_CONFIG } from "./defaults.ts"
 import {
+  DEFAULT_DASH_PANEL_COLLECTION,
+  DEFAULT_DASH_PANEL_NAME,
+  PRIMARY_DASH_PANEL_ID,
+  type DashPanelCollection,
+  type DashPanelDefinition,
+} from "../dash/types.ts"
+import {
   CURRENT_CONFIG_VERSION,
   type ConfigDiagnostic,
   type ConfigValidity,
@@ -8,6 +15,8 @@ import {
 
 const LOG_LEVELS = new Set(["debug", "info", "warning", "error"])
 const COLOR = /^#[0-9A-Fa-f]{6}$/
+const LEGACY_CONFIG_VERSION = 1
+const MAX_DISPLAY_NAME_LENGTH = 128
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return (
@@ -24,6 +33,14 @@ function freezeConfig(config: HgsConfig): HgsConfig {
     fluidGlass: Object.freeze({
       enabled: config.fluidGlass.enabled,
       material: Object.freeze({ ...config.fluidGlass.material }),
+    }),
+    dashPanels: Object.freeze({
+      nextOrdinal: config.dashPanels.nextOrdinal,
+      panels: Object.freeze(
+        config.dashPanels.panels.map((panel) =>
+          Object.freeze({ ...panel })
+        ),
+      ),
     }),
   })
 }
@@ -106,6 +123,142 @@ function readMaterialNumber(
   return fallback
 }
 
+function readDashPanelDefinition(
+  value: unknown,
+  diagnostics: ConfigDiagnostic[],
+): DashPanelDefinition | null {
+  if (!isObject(value)) {
+    diagnostics.push({
+      severity: "error",
+      code: "invalid-field",
+      path: "dashPanels.panels.0",
+      message: "Expected a Dash Panel object; the default collection was used",
+    })
+    return null
+  }
+
+  unknownFields(
+    value,
+    new Set(["id", "displayName", "enabled"]),
+    "dashPanels.panels.0",
+    diagnostics,
+  )
+
+  if (value.id !== PRIMARY_DASH_PANEL_ID) {
+    diagnostics.push({
+      severity: "error",
+      code: "invalid-primary-panel",
+      path: "dashPanels.panels.0.id",
+      message: "The current collection must contain the primary panel dash1",
+    })
+    return null
+  }
+
+  let displayName = DEFAULT_DASH_PANEL_NAME
+  if (value.displayName !== undefined) {
+    if (
+      typeof value.displayName === "string" &&
+      value.displayName.trim().length > 0 &&
+      value.displayName.trim().length <= MAX_DISPLAY_NAME_LENGTH
+    ) {
+      displayName = value.displayName.trim()
+    } else {
+      diagnostics.push({
+        severity: "error",
+        code: "invalid-field",
+        path: "dashPanels.panels.0.displayName",
+        message:
+          `Expected a non-empty string no longer than ${MAX_DISPLAY_NAME_LENGTH} characters; the default was used`,
+      })
+    }
+  }
+
+  let enabled = true
+  if (value.enabled !== undefined) {
+    if (typeof value.enabled === "boolean") {
+      enabled = value.enabled
+    } else {
+      diagnostics.push({
+        severity: "error",
+        code: "invalid-field",
+        path: "dashPanels.panels.0.enabled",
+        message: "Expected a boolean; the default was used",
+      })
+    }
+  }
+
+  return Object.freeze({
+    id: PRIMARY_DASH_PANEL_ID,
+    displayName,
+    enabled,
+  })
+}
+
+function readDashPanels(
+  value: unknown,
+  diagnostics: ConfigDiagnostic[],
+): DashPanelCollection {
+  if (value === undefined) return DEFAULT_DASH_PANEL_COLLECTION
+  if (!isObject(value)) {
+    diagnostics.push({
+      severity: "error",
+      code: "invalid-field",
+      path: "dashPanels",
+      message: "Expected an object; the default collection was used",
+    })
+    return DEFAULT_DASH_PANEL_COLLECTION
+  }
+
+  unknownFields(
+    value,
+    new Set(["nextOrdinal", "panels"]),
+    "dashPanels",
+    diagnostics,
+  )
+
+  let nextOrdinal = DEFAULT_DASH_PANEL_COLLECTION.nextOrdinal
+  if (value.nextOrdinal !== undefined) {
+    if (
+      typeof value.nextOrdinal === "number" &&
+      Number.isSafeInteger(value.nextOrdinal) &&
+      value.nextOrdinal >= 2
+    ) {
+      nextOrdinal = value.nextOrdinal
+    } else {
+      diagnostics.push({
+        severity: "error",
+        code: "invalid-field",
+        path: "dashPanels.nextOrdinal",
+        message: "Expected a safe integer of at least 2; the default was used",
+      })
+    }
+  }
+
+  if (value.panels === undefined) {
+    return Object.freeze({
+      nextOrdinal,
+      panels: DEFAULT_DASH_PANEL_COLLECTION.panels,
+    })
+  }
+  if (!Array.isArray(value.panels) || value.panels.length !== 1) {
+    diagnostics.push({
+      severity: "error",
+      code: "invalid-panel-collection",
+      path: "dashPanels.panels",
+      message:
+        "The current schema requires exactly one primary Dash Panel; the default collection was used",
+    })
+    return DEFAULT_DASH_PANEL_COLLECTION
+  }
+
+  const panel = readDashPanelDefinition(value.panels[0], diagnostics)
+  if (!panel) return DEFAULT_DASH_PANEL_COLLECTION
+  return Object.freeze({
+    nextOrdinal,
+    panels: Object.freeze([panel]),
+  })
+}
+
 export interface ValidationResult {
   readonly validity: ConfigValidity
   readonly effective: HgsConfig
@@ -162,7 +315,7 @@ export function validateConfigDocument(value: unknown): ValidationResult {
       parsed: value,
     }
   }
-  if (version < CURRENT_CONFIG_VERSION) {
+  if (version < LEGACY_CONFIG_VERSION) {
     return {
       validity: "invalid",
       effective: DEFAULT_CONFIG,
@@ -171,16 +324,28 @@ export function validateConfigDocument(value: unknown): ValidationResult {
           severity: "error",
           code: "migration-required",
           path: "version",
-          message: `Configuration version ${version} requires a migration that is not implemented`,
+          message: `Configuration version ${version} cannot be migrated`,
         },
       ],
       parsed: value,
     }
   }
+  const migrating = version === LEGACY_CONFIG_VERSION
+  if (migrating) {
+    diagnostics.push({
+      severity: "info",
+      code: "configuration-migrated",
+      path: "version",
+      message:
+        `Configuration version ${LEGACY_CONFIG_VERSION} was migrated in memory to version ${CURRENT_CONFIG_VERSION}`,
+    })
+  }
 
   unknownFields(
     value,
-    new Set(["version", "diagnostics", "fluidGlass"]),
+    migrating
+      ? new Set(["version", "diagnostics", "fluidGlass"])
+      : new Set(["version", "diagnostics", "fluidGlass", "dashPanels"]),
     "",
     diagnostics,
   )
@@ -348,11 +513,13 @@ export function validateConfigDocument(value: unknown): ValidationResult {
         gloss: required("gloss"),
       },
     },
+    dashPanels: migrating
+      ? DEFAULT_DASH_PANEL_COLLECTION
+      : readDashPanels(value.dashPanels, diagnostics),
   })
+  const recovered = diagnostics.some(({ severity }) => severity === "error")
   return {
-    validity: diagnostics.some(({ severity }) => severity === "error")
-      ? "recovered"
-      : "valid",
+    validity: recovered ? "recovered" : migrating ? "migrated" : "valid",
     effective,
     diagnostics: Object.freeze(diagnostics),
     parsed: value,

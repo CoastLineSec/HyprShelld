@@ -1,9 +1,10 @@
-# Bar
+# Dash Panel
 
 [Back to Shell](index.md) · [Back to the HyprGlassShell Wiki](../index.md)
 
-HyprGlassShell creates one exclusive top bar for each monitor reported by
-GTK. The bar has fixed placement and a fixed current layout.
+HyprGlassShell creates one runtime instance of its primary Dash Panel for each
+monitor reported by GTK. The panel has fixed top placement and a fixed current
+layout.
 
 ## Layout
 
@@ -70,10 +71,11 @@ restores the neutral material.
 Floating glass uses a rounded rectangle. Attached glass uses the same
 all-square, full-width rectangle as the GTK bar.
 
-Bar namespaces use:
+The primary panel has the stable ID `dash1`. Its display name defaults to
+`Dash Panel`, and each monitor instance uses:
 
 ```text
-hgs:bar:<output-id>
+hgs:dash:dash1:<output-id>
 ```
 
 See [Fluid Glass](../appearance/fluid-glass.md) for configuration and fallback

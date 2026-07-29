@@ -12,7 +12,7 @@ Set `fluidGlass.enabled` in
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "fluidGlass": {
     "enabled": true
   }
@@ -36,7 +36,7 @@ material keeps the brightness it was calibrated for:
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "fluidGlass": {
     "enabled": true,
     "material": { "tintColor": "#7AA2F7" }
@@ -47,7 +47,7 @@ material keeps the brightness it was calibrated for:
 HyprGlassShell publishes one target for each current bar under:
 
 ```text
-hgs:bar:<output-id>
+hgs:dash:<panel-id>:<output-id>
 ```
 
 The target follows the bar's current geometry. A floating bar uses a rounded

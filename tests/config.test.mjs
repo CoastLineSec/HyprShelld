@@ -55,7 +55,7 @@ test("uses defaults without writing when the file is missing", async () => {
 
 test("loads and freezes a valid configuration", async () => {
   const document = {
-    version: 1,
+    version: 2,
     diagnostics: { level: "debug" },
     fluidGlass: {
       enabled: true,
@@ -67,6 +67,14 @@ test("loads and freezes a valid configuration", async () => {
         highlight: 0.5,
       },
     },
+    dashPanels: {
+      nextOrdinal: 8,
+      panels: [{
+        id: "dash1",
+        displayName: "Primary Panel",
+        enabled: true,
+      }],
+    },
   }
   const { config } = serviceFor({
     status: "found",
@@ -75,7 +83,7 @@ test("loads and freezes a valid configuration", async () => {
   const result = await config.load()
   assert.equal(result.validity, "valid")
   assert.deepEqual(result.effective, {
-    version: 1,
+    version: 2,
     diagnostics: { level: "debug" },
     fluidGlass: {
       enabled: true,
@@ -100,9 +108,20 @@ test("loads and freezes a valid configuration", async () => {
         gloss: 0.14,
       },
     },
+    dashPanels: {
+      nextOrdinal: 8,
+      panels: [{
+        id: "dash1",
+        displayName: "Primary Panel",
+        enabled: true,
+      }],
+    },
   })
   assert.equal(Object.isFrozen(result.effective), true)
   assert.equal(Object.isFrozen(result.effective.fluidGlass.material), true)
+  assert.equal(Object.isFrozen(result.effective.dashPanels), true)
+  assert.equal(Object.isFrozen(result.effective.dashPanels.panels), true)
+  assert.equal(Object.isFrozen(result.effective.dashPanels.panels[0]), true)
 })
 
 for (const [name, content, code] of [
@@ -135,8 +154,8 @@ test("rejects a non-object root", () => {
   assert.equal(result.diagnostics[0].code, "wrong-root-type")
 })
 
-test("rejects unsupported future and unmigrated older versions", () => {
-  const future = validateConfigDocument({ version: 2 })
+test("rejects unsupported future and unrecognized older versions", () => {
+  const future = validateConfigDocument({ version: 3 })
   assert.equal(future.validity, "unsupported")
   assert.equal(future.diagnostics[0].code, "unsupported-version")
 
@@ -147,7 +166,7 @@ test("rejects unsupported future and unmigrated older versions", () => {
 
 test("recovers invalid fields independently and reports unknown keys", () => {
   const result = validateConfigDocument({
-    version: 1,
+    version: 2,
     unexpected: true,
     diagnostics: { level: "verbose", extra: 1 },
     fluidGlass: {
@@ -186,7 +205,7 @@ test("reads the previous version 1 tint shape without failing the document", () 
     },
   })
 
-  assert.equal(result.validity, "valid")
+  assert.equal(result.validity, "migrated")
   assert.equal(result.effective.fluidGlass.enabled, true)
   assert.equal(result.effective.fluidGlass.material.tintColor, "#7AA2F7")
   assert.equal(
@@ -202,8 +221,152 @@ test("reads the previous version 1 tint shape without failing the document", () 
 test("does not depend on the real filesystem", async () => {
   const { config, fileSystem } = serviceFor({
     status: "found",
-    content: '{"version":1}',
+    content: '{"version":2}',
   })
   await config.load()
   assert.deepEqual(fileSystem.paths, ["/config/hgs.json"])
+})
+
+test("migrates version 1 in memory without losing existing user intent", () => {
+  const result = validateConfigDocument({
+    version: 1,
+    diagnostics: { level: "warning" },
+    fluidGlass: {
+      enabled: true,
+      material: {
+        glassLevel: 0.8,
+        blurLevel: 0.25,
+        tintColor: "#7aa2f7",
+      },
+    },
+  })
+
+  assert.equal(result.validity, "migrated")
+  assert.equal(result.effective.version, 2)
+  assert.equal(result.effective.diagnostics.level, "warning")
+  assert.equal(result.effective.fluidGlass.enabled, true)
+  assert.equal(result.effective.fluidGlass.material.glassLevel, 0.8)
+  assert.equal(result.effective.fluidGlass.material.blurLevel, 0.25)
+  assert.equal(result.effective.fluidGlass.material.tintColor, "#7AA2F7")
+  assert.deepEqual(result.effective.dashPanels, {
+    nextOrdinal: 2,
+    panels: [{
+      id: "dash1",
+      displayName: "Dash Panel",
+      enabled: true,
+    }],
+  })
+  assert.equal(
+    result.diagnostics.some(
+      ({ code, path }) =>
+        code === "configuration-migrated" && path === "version",
+    ),
+    true,
+  )
+  assert.equal(result.parsed.version, 1)
+})
+
+test("recovers malformed version 1 fields while still establishing dash1", () => {
+  const result = validateConfigDocument({
+    version: 1,
+    diagnostics: { level: "verbose" },
+    fluidGlass: { enabled: "yes" },
+  })
+
+  assert.equal(result.validity, "recovered")
+  assert.deepEqual(result.effective.dashPanels, DEFAULT_CONFIG.dashPanels)
+  assert.equal(result.effective.version, 2)
+  assert.equal(
+    result.diagnostics.some(({ code }) => code === "configuration-migrated"),
+    true,
+  )
+})
+
+test("validates the current mandatory primary panel contract", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    dashPanels: {
+      nextOrdinal: 3,
+      panels: [{
+        id: "dash1",
+        displayName: "  Work Panel  ",
+        enabled: false,
+      }],
+    },
+  })
+
+  assert.equal(result.validity, "valid")
+  assert.deepEqual(result.effective.dashPanels, {
+    nextOrdinal: 3,
+    panels: [{
+      id: "dash1",
+      displayName: "Work Panel",
+      enabled: false,
+    }],
+  })
+})
+
+for (const [name, dashPanels, diagnosticCode] of [
+  [
+    "missing dash1",
+    { nextOrdinal: 2, panels: [] },
+    "invalid-panel-collection",
+  ],
+  [
+    "multiple panels before creation is implemented",
+    {
+      nextOrdinal: 3,
+      panels: [
+        { id: "dash1", displayName: "Dash Panel", enabled: true },
+        { id: "dash2", displayName: "Dash Panel 2", enabled: true },
+      ],
+    },
+    "invalid-panel-collection",
+  ],
+  [
+    "non-primary identity",
+    {
+      nextOrdinal: 3,
+      panels: [{ id: "dash2", displayName: "Dash Panel 2", enabled: true }],
+    },
+    "invalid-primary-panel",
+  ],
+]) {
+  test(`recovers safely for ${name}`, () => {
+    const result = validateConfigDocument({ version: 2, dashPanels })
+    assert.equal(result.validity, "recovered")
+    assert.deepEqual(result.effective.dashPanels, DEFAULT_CONFIG.dashPanels)
+    assert.equal(
+      result.diagnostics.some(({ code }) => code === diagnosticCode),
+      true,
+    )
+  })
+}
+
+test("recovers invalid panel fields independently", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    dashPanels: {
+      nextOrdinal: 1,
+      panels: [{
+        id: "dash1",
+        displayName: "   ",
+        enabled: "yes",
+      }],
+    },
+  })
+
+  assert.equal(result.validity, "recovered")
+  assert.deepEqual(result.effective.dashPanels, DEFAULT_CONFIG.dashPanels)
+  assert.deepEqual(
+    result.diagnostics
+      .filter(({ code }) => code === "invalid-field")
+      .map(({ path }) => path)
+      .sort(),
+    [
+      "dashPanels.nextOrdinal",
+      "dashPanels.panels.0.displayName",
+      "dashPanels.panels.0.enabled",
+    ],
+  )
 })

@@ -699,10 +699,21 @@ async function executeHarness() {
     assert.ok(final.fluidGlass.maximumReadinessSequence >= 4)
     assert.equal(final.bars.count, 1)
     assert.equal(final.bars.neutral, 0)
+    assert.equal(final.configuration.validity, "migrated")
+    assert.deepEqual(final.bars.panels, [{
+      id: "dash1",
+      displayName: "Dash Panel",
+      enabled: true,
+    }])
     assert.equal(final.bars.clock.available, true)
     assert.match(final.bars.clock.text, / · /)
-    assert.equal(final.bars.outputs[0].namespace, "hgs:bar:WAYLAND-1")
-    assert.equal(final.bars.outputs[0].targetId, "bar-WAYLAND-1")
+    assert.equal(final.bars.outputs[0].panelId, "dash1")
+    assert.equal(final.bars.outputs[0].instanceId, "dash1@WAYLAND-1")
+    assert.equal(
+      final.bars.outputs[0].namespace,
+      "hgs:dash:dash1:WAYLAND-1",
+    )
+    assert.equal(final.bars.outputs[0].targetId, "dash-dash1-WAYLAND-1")
     assert.equal(final.bars.outputs[0].presentation, "glass")
     assert.equal(final.bars.outputs[0].workspace.available, true)
     assertFloatingBar(final.bars.outputs[0])
@@ -720,7 +731,7 @@ async function executeHarness() {
     )
     assert.equal(
       collectStrings(JSON.parse(layers.stdout))
-        .includes("hgs:bar:WAYLAND-1"),
+        .includes("hgs:dash:dash1:WAYLAND-1"),
       true,
     )
 
@@ -896,7 +907,7 @@ async function executeHarness() {
         ["-j", "layers"],
       )
       return !collectStrings(JSON.parse(result.stdout))
-        .some((value) => value.startsWith("hgs:bar:"))
+        .some((value) => value.startsWith("hgs:dash:"))
     })
 
     unloadVerifiedPlugin(
@@ -950,7 +961,7 @@ async function executeHarness() {
 
   process.stdout.write(
     `PASS: HyprFluidGlass ${build.pluginVersion} ${build.pluginCommit.slice(0, 12)} ` +
-    `drew hgs:bar:WAYLAND-1, failed neutral, and recovered in nested Hyprland; ` +
+    `drew hgs:dash:dash1:WAYLAND-1, failed neutral, and recovered in nested Hyprland; ` +
     `Hyprland ${build.hyprlandVersion}; ${build.compiler}; ${build.buildType}; ` +
     `${build.pluginTests} plugin tests; artifact ${build.artifact}; ` +
     `SHA256 ${build.artifactHash}\n`,

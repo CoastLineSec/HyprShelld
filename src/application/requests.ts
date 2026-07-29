@@ -137,11 +137,22 @@ export function routeRequest(
           count: context.bars?.count ?? 0,
           glass: context.bars?.glass ?? 0,
           neutral: context.bars?.neutral ?? context.bars?.count ?? 0,
+          panels: (context.bars?.panels ?? []).map(
+            ({ id, displayName, enabled }) => ({
+              id,
+              displayName,
+              enabled,
+            }),
+          ),
           clock: {
             available: context.bars?.clock.available ?? false,
             text: context.bars?.clock.text ?? "Time unavailable",
           },
           outputs: (context.bars?.outputs ?? []).map((output) => ({
+            panelId: output.panelId,
+            displayName: output.displayName,
+            instanceId: output.instanceId,
+            monitor: output.monitor,
             outputId: output.outputId,
             connector: output.connector,
             namespace: output.namespace,
@@ -160,10 +171,10 @@ export function routeRequest(
         },
       })
     case "reload":
-      // Re-reads the configuration file and applies the diagnostic level and
-      // Fluid Glass material in place. Surfaces, sessions and monitor
-      // ownership are untouched; a material change republishes and re-proves
-      // drawing the same way any other change does.
+      // Re-reads the configuration file and applies the diagnostic level,
+      // Fluid Glass material and primary Dash Panel definition. Material
+      // changes republish and re-prove drawing; panel enablement reconciles
+      // its monitor instances without changing the stable panel identity.
       return {
         ...success({ reloading: true }),
         action: "reload",
