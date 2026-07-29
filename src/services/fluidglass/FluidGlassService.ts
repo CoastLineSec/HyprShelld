@@ -262,7 +262,6 @@ export class FluidGlassService {
       capabilities.value.protocolVersions.includes(2) &&
       capabilities.value.targetKinds.includes("layer") &&
       capabilities.value.shapes.includes("rounded-rect") &&
-      capabilities.value.shapes.includes("compound") &&
       REQUIRED_OPERATIONS.every((operation) =>
         capabilities.value.operations.includes(operation),
       )

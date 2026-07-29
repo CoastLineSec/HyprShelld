@@ -51,8 +51,8 @@ hgs:bar:<output-id>
 ```
 
 The target follows the bar's current geometry. A floating bar uses a rounded
-rectangle. A bar attached to a maximized workspace uses a compound shape with
-square top corners and rounded bottom corners.
+rectangle. A bar attached to a maximized workspace uses a full-width
+zero-radius rectangle.
 
 ## Safe presentation behavior
 

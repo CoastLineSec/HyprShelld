@@ -17,6 +17,10 @@ const surfaceManagerSource = readFileSync(
   join(projectRoot, "src", "surfaces", "SurfaceManager.ts"),
   "utf8",
 )
+const barStyles = readFileSync(
+  join(projectRoot, "src", "styles", "bar.css"),
+  "utf8",
+)
 
 test("bar uses GTK true-centering and bounded single-line labels", () => {
   assert.match(barSource, /<centerbox[\s\S]*shrinkCenterLast/)
@@ -80,4 +84,13 @@ test("authoritative monitor attachment updates the live bar geometry", () => {
     barSource,
     /Gtk4LayerShell\.set_exclusive_zone\([\s\S]*barReservedHeight\(value\)/,
   )
+})
+
+test("neutral attached presentation is a square-cornered rectangle", () => {
+  const attachedRule = barStyles.match(
+    /\.hgs-bar-surface\.hgs-bar-attached\s*\{([^}]*)\}/,
+  )?.[1]
+  assert.ok(attachedRule)
+  assert.match(attachedRule, /border-radius:\s*0\s*;/)
+  assert.doesNotMatch(attachedRule, /18px/)
 })

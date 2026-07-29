@@ -168,10 +168,10 @@ function assertAttachedGeometry(output, width) {
     cornerRadii: {
       topLeft: 0,
       topRight: 0,
-      bottomRight: 18,
-      bottomLeft: 18,
+      bottomRight: 0,
+      bottomLeft: 0,
     },
-    fluidGlassShape: "compound",
+    fluidGlassShape: "rounded-rect",
   })
 }
 

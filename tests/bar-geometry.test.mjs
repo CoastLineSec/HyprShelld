@@ -180,7 +180,7 @@ test("floating geometry keeps outer spacing on every side", () => {
   })
 })
 
-test("attached geometry reaches both top corners with no margin", () => {
+test("attached geometry is one full-width rectangle with no margin", () => {
   const geometry = barGeometryFor("attached", MONITOR_WIDTH)
   assert.deepEqual(geometry.margins, {
     top: 0,
@@ -203,12 +203,14 @@ test("per-corner radii follow the attachment state", () => {
     bottomRight: BAR_CORNER_RADIUS,
     bottomLeft: BAR_CORNER_RADIUS,
   })
-  assert.deepEqual(barGeometryFor("attached", MONITOR_WIDTH).corners, {
-    topLeft: 0,
-    topRight: 0,
-    bottomRight: BAR_CORNER_RADIUS,
-    bottomLeft: BAR_CORNER_RADIUS,
-  })
+})
+
+test("attached geometry has four zero corner radii", () => {
+  const corners = barGeometryFor("attached", MONITOR_WIDTH).corners
+  assert.equal(corners.topLeft, 0)
+  assert.equal(corners.topRight, 0)
+  assert.equal(corners.bottomRight, 0)
+  assert.equal(corners.bottomLeft, 0)
 })
 
 test("uniform corners are recognized so the glass can stay a rounded rect", () => {
@@ -218,7 +220,7 @@ test("uniform corners are recognized so the glass can stay a rounded rect", () =
   )
   assert.equal(
     cornersAreUniform(barGeometryFor("attached", MONITOR_WIDTH).corners),
-    false,
+    true,
   )
 })
 

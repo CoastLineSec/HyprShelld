@@ -74,9 +74,11 @@ workspace. Inspect `hyprland.attachments` and the matching entry under
 
 An attached output reports `attachment` as `attached`,
 `attachmentReason` as `active-workspace-maximized`, zero margins, and a
-reserved height of 44. A maximized window on an inactive workspace does not
-attach the visible bar. Ordinary fullscreen uses a different Hyprland mode and
-does not use attached bar geometry.
+reserved height of 44. Its material rectangle spans the full monitor width,
+all four corner radii are zero, and its Fluid Glass shape is a zero-radius
+rounded rectangle. A maximized window on an inactive workspace does not attach
+the visible bar. Ordinary fullscreen uses a different Hyprland mode and does
+not use attached bar geometry.
 
 Hyprland's own `gaps_out` can still leave compositor-managed space around
 application windows. HyprGlassShell does not change that setting.

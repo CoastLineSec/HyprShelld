@@ -307,10 +307,10 @@ function assertAttachedBar(output) {
   assert.deepEqual(output.geometry.cornerRadii, {
     topLeft: 0,
     topRight: 0,
-    bottomRight: 18,
-    bottomLeft: 18,
+    bottomRight: 0,
+    bottomLeft: 0,
   })
-  assert.equal(output.geometry.fluidGlassShape, "compound")
+  assert.equal(output.geometry.fluidGlassShape, "rounded-rect")
 }
 
 function processGroupAlive(processGroupId) {
@@ -761,7 +761,7 @@ async function executeHarness() {
       nestedInstance,
       ["dispatch", "fullscreenstate", "1", "1"],
     )
-    const attached = await poll("the compound attached bar to be drawn", () => {
+    const attached = await poll("the square attached bar to be drawn", () => {
       const status = shellStatus(nestedEnvironment)
       return status?.bars?.outputs?.[0]?.attachment === "attached" &&
         status?.bars?.outputs?.[0]?.presentation === "glass" &&

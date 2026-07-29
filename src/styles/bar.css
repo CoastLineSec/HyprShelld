@@ -31,13 +31,9 @@ window.hgs-bar-window {
   box-shadow: none;
 }
 
-/*
- * Attached state meets the monitor's top corners, so those corners square off
- * while the lower edge stays rounded. The radii match the corner values the
- * Fluid Glass target is given for the same state.
- */
+/* Attached state is one straight rectangular strip across the output. */
 .hgs-bar-surface.hgs-bar-attached {
-  border-radius: 0 0 18px 18px;
+  border-radius: 0;
 }
 
 .hgs-bar-region {

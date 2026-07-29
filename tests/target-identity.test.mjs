@@ -29,7 +29,7 @@ test("uses one deterministic namespace source for surface and plugin identity", 
   })
 })
 
-test("attached bars publish the exact compound geometry accepted by v2", () => {
+test("attached bars publish one full-width square-cornered rectangle", () => {
   const identity = createBarTargetIdentity("DP-1")
   const target = barGlassTarget(identity, barGeometryFor("attached", 3440))
   assert.deepEqual(target.geometry, {
@@ -40,15 +40,8 @@ test("attached bars publish the exact compound geometry accepted by v2", () => {
     height: 44,
   })
   assert.deepEqual(target.shape, {
-    kind: "compound",
-    base: {
-      corner_radii: {
-        top_left: 0,
-        top_right: 0,
-        bottom_right: 18,
-        bottom_left: 18,
-      },
-    },
+    kind: "rounded-rect",
+    radius: 0,
   })
 })
 

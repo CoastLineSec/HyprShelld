@@ -301,7 +301,6 @@ for (const [name, change] of [
   }],
   ["layer targets", { targetKinds: ["window", "region"] }],
   ["rounded rectangles", { shapes: ["ring", "compound"] }],
-  ["compound shapes", { shapes: ["rounded-rect", "ring"] }],
 ]) {
   test(`rejects capabilities missing ${name}`, async () => {
     const { service, client, options } = harness()
@@ -361,6 +360,44 @@ test("opens one session and publishes complete monotonic generations", async () 
     [0, 1, 2, 1],
   )
   assert.equal(service.status.activeGeneration, 4)
+})
+
+test("shape replacement republishes the same target in a fresh generation", async () => {
+  const { service, client, options } = harness()
+  await service.start(options)
+  await service.setDesiredTargets([target()])
+  await service.setDesiredTargets([{
+    ...target(),
+    shape: { kind: "rounded-rect", radius: 0 },
+    geometry: {
+      space: "surface-local",
+      x: 0,
+      y: 0,
+      width: 1280,
+      height: 44,
+    },
+  }])
+
+  const replacements = client.calls.filter(
+    ({ operation }) => operation === "session.replace",
+  )
+  assert.deepEqual(
+    replacements.map(({ replacement }) => replacement.generation),
+    [1, 2, 3],
+  )
+  assert.deepEqual(replacements.at(-1).replacement.targets[0], {
+    ...target(),
+    shape: { kind: "rounded-rect", radius: 0 },
+    geometry: {
+      space: "surface-local",
+      x: 0,
+      y: 0,
+      width: 1280,
+      height: 44,
+    },
+  })
+  assert.equal(service.status.drawnTargets, 0)
+  assert.equal(service.status.fallbackRequired, true)
 })
 
 test("attached targets remain on fallback until positively drawn", async () => {

@@ -49,8 +49,7 @@ compositor-granted maximized state, that monitor's bar attaches to the display
 edge:
 
 - all four shell-owned margins become zero
-- the top corners become square
-- the bottom corners retain their 18-pixel radius
+- all four corners become square, producing one straight full-width strip
 - the exclusive area becomes exactly the 44-pixel bar height
 
 Restoring the window or changing to an active workspace without a maximized
@@ -69,8 +68,7 @@ exact current target was drawn. Plugin loss or an unconfirmed replacement
 restores the neutral material.
 
 Floating glass uses a rounded rectangle. Attached glass uses the same
-per-corner geometry as the GTK bar, with square top corners and rounded bottom
-corners.
+all-square, full-width rectangle as the GTK bar.
 
 Bar namespaces use:
 

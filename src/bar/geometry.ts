@@ -47,7 +47,7 @@ export const BAR_FLOATING_MARGIN = Object.freeze({
   vertical: 8,
 })
 
-/** Corner radius applied to any corner that is not attached to a screen edge. */
+/** Corner radius applied to every corner of the floating bar. */
 export const BAR_CORNER_RADIUS = 18
 
 /**
@@ -78,12 +78,12 @@ const FLOATING_CORNERS: BarCorners = Object.freeze({
   bottomLeft: BAR_CORNER_RADIUS,
 })
 
-/** Top corners meet the monitor edge and must not be rounded away from it. */
+/** Attached presentation is one straight rectangular strip across the output. */
 const ATTACHED_CORNERS: BarCorners = Object.freeze({
   topLeft: 0,
   topRight: 0,
-  bottomRight: BAR_CORNER_RADIUS,
-  bottomLeft: BAR_CORNER_RADIUS,
+  bottomRight: 0,
+  bottomLeft: 0,
 })
 
 /**
