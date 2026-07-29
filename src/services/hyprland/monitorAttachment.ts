@@ -98,8 +98,6 @@ export const ATTACHMENT_EVENTS: ReadonlySet<string> = new Set([
   "movewindow",
   "movewindowv2",
   "fullscreen",
-  "activewindow",
-  "activewindowv2",
   "workspace",
   "workspacev2",
   "focusedmon",

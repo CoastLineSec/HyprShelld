@@ -152,15 +152,25 @@ test("only events that can change on-screen maximized windows refresh", () => {
     "openwindow",
     "closewindow",
     "movewindow",
+    "movewindowv2",
     "fullscreen",
     "workspace",
+    "workspacev2",
     "focusedmon",
     "monitoradded",
     "monitorremoved",
   ])
     assert.equal(affectsAttachment(name), true, `${name} must refresh`)
 
-  for (const name of ["activelayout", "submap", "screencast"])
+  for (const name of [
+    "activewindow",
+    "activewindowv2",
+    "windowtitle",
+    "windowtitlev2",
+    "activelayout",
+    "submap",
+    "screencast",
+  ])
     assert.equal(affectsAttachment(name), false, `${name} must not refresh`)
 })
 

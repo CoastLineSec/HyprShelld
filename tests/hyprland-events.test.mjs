@@ -147,7 +147,7 @@ test("workspace and monitor events become typed refresh signals without payload 
   )
 })
 
-test("window events become attachment refresh signals without payload retention", () => {
+test("state-changing window events become attachment refresh signals without payload retention", () => {
   const stream = new HyprlandEventStream()
   assert.deepEqual(
     stream.push(
@@ -156,7 +156,9 @@ test("window events become attachment refresh signals without payload retention"
       "movewindowv2>>private-window-data\n" +
       "fullscreen>>1\n" +
       "changefloatingmode>>private-window-data\n" +
+      "activewindow>>private-window-data\n" +
       "activewindowv2>>private-window-data\n" +
+      "windowtitle>>private-window-data\n" +
       "irrelevant>>private-window-data\n",
     ),
     [
@@ -165,7 +167,6 @@ test("window events become attachment refresh signals without payload retention"
       { kind: "attachment", eventName: "movewindowv2" },
       { kind: "attachment", eventName: "fullscreen" },
       { kind: "attachment", eventName: "changefloatingmode" },
-      { kind: "attachment", eventName: "activewindowv2" },
     ],
   )
   assert.equal(
