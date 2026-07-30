@@ -359,6 +359,64 @@ export class FluidGlassService {
     }
   }
 
+  async setEnabled(enabled: boolean): Promise<void> {
+    if (!this.running || this.phase === "closing" || this.phase === "closed") {
+      return
+    }
+    if (enabled === this.configured) {
+      if (this.publishPromise) await this.publishPromise
+      return
+    }
+
+    if (!enabled) {
+      const session = this.session
+      this.configured = false
+      this.transportActive = false
+      this.cancelAll()
+      this.stopEventSubscription?.()
+      this.stopEventSubscription = null
+      this.eventConnection = "stopped"
+      this.desired = new Map()
+      this.desiredRevision += 1
+      this.pluginAvailable = false
+      this.protocolCompatible = false
+      this.presentationHandoffSupported = false
+      this.presentationMorphSupported = false
+      this.presentationHandoffTimeoutMs = 0
+      this.rendererReady = false
+      this.retryAttempts = 0
+      this.invalidateSession()
+      this.lastError = null
+      this.lastSynchronization = "disabled"
+      this.setPhase("disabled")
+      if (session) {
+        const cancellation = new CancellationController()
+        try {
+          await this.client.closeSession(session, cancellation.signal)
+        } catch {
+          // Lease expiry safely releases a session that cannot be closed.
+        }
+      }
+      return
+    }
+
+    this.configured = true
+    this.transportActive = true
+    this.pluginAvailable = false
+    this.protocolCompatible = false
+    this.presentationHandoffSupported = false
+    this.presentationMorphSupported = false
+    this.presentationHandoffTimeoutMs = 0
+    this.rendererReady = false
+    this.retryAttempts = 0
+    this.lastError = null
+    this.lastSynchronization = "starting"
+    this.stopEventSubscription = this.eventMonitor.subscribe((event) =>
+      this.onEventNotification(event),
+    )
+    await this.connectNow()
+  }
+
   async connectNow(): Promise<void> {
     if (!this.running || !this.configured || !this.transportActive) {
       return

@@ -128,7 +128,7 @@ test("authoritative monitor attachment updates the live bar geometry", () => {
   )
   assert.match(
     surfaceManagerSource,
-    /attachmentHandoffTargets\([\s\S]*entry\.glassReady,[\s\S]*geometry !== null/,
+    /attachmentHandoffTargets\([\s\S]*entry\.glassReady && this\.entryFluidGlassEligible\(entry\),[\s\S]*geometry !== null/,
   )
   assert.match(
     surfaceManagerSource,
@@ -182,4 +182,23 @@ test("neutral attached presentation is a square-cornered rectangle", () => {
   )
   assert.doesNotMatch(barStyles, /border-radius/)
   assert.doesNotMatch(barStyles, /hgs-bar-attached/)
+})
+
+test("per-panel Fluid Glass policy owns target and morph eligibility", () => {
+  assert.match(
+    surfaceManagerSource,
+    /entry\.geometry && this\.entryFluidGlassEligible\(entry\)[\s\S]*barGlassTarget/,
+  )
+  assert.match(
+    surfaceManagerSource,
+    /entry\.glassReady && this\.entryFluidGlassEligible\(entry\)/,
+  )
+  assert.match(
+    applicationSource,
+    /setPanelDefinition\(\s*effective\.dashPanels\.panels\[0\],\s*effective\.fluidGlass\.enabled/,
+  )
+  assert.match(
+    applicationSource,
+    /this\.fluidGlass\.setEnabled\(effective\.fluidGlass\.enabled\)/,
+  )
 })

@@ -165,6 +165,7 @@ function readDashPanelDefinition(
       "id",
       "displayName",
       "enabled",
+      "fluidGlassEnabled",
       "monitorTarget",
       "floatingGeometry",
     ]),
@@ -215,6 +216,20 @@ function readDashPanelDefinition(
     }
   }
 
+  let fluidGlassEnabled = true
+  if (value.fluidGlassEnabled !== undefined) {
+    if (typeof value.fluidGlassEnabled === "boolean") {
+      fluidGlassEnabled = value.fluidGlassEnabled
+    } else {
+      diagnostics.push({
+        severity: "error",
+        code: "invalid-panel-fluid-glass",
+        path: "dashPanels.panels.0.fluidGlassEnabled",
+        message: "Expected a boolean",
+      })
+    }
+  }
+
   const monitorTarget = readDashPanelMonitorTarget(
     value.monitorTarget,
     diagnostics,
@@ -228,6 +243,7 @@ function readDashPanelDefinition(
     id: PRIMARY_DASH_PANEL_ID,
     displayName,
     enabled,
+    fluidGlassEnabled,
     monitorTarget,
     floatingGeometry,
   })
@@ -773,8 +789,14 @@ export function validateConfigDocument(value: unknown): ValidationResult {
   const invalidFloatingGeometry = diagnostics.some(
     ({ code }) => code === "invalid-floating-geometry",
   )
+  const invalidPanelFluidGlass = diagnostics.some(
+    ({ code }) => code === "invalid-panel-fluid-glass",
+  )
   return {
-    validity: invalidTargeting || invalidFloatingGeometry
+    validity:
+      invalidTargeting ||
+      invalidFloatingGeometry ||
+      invalidPanelFluidGlass
       ? "invalid"
       : recovered
         ? "recovered"

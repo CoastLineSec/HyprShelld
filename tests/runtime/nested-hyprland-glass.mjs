@@ -579,7 +579,11 @@ async function executeHarness() {
       }),
       { mode: 0o600 },
     )
-    writeMonitorTarget = (monitorTarget, floatingGeometry) => {
+    writeMonitorTarget = (
+      monitorTarget,
+      floatingGeometry,
+      fluidGlassEnabled = true,
+    ) => {
       writeFileSync(
         hgsConfigPath,
         JSON.stringify({
@@ -592,6 +596,7 @@ async function executeHarness() {
               id: "dash1",
               displayName: "Dash Panel",
               enabled: true,
+              fluidGlassEnabled,
               monitorTarget,
               ...(floatingGeometry ? { floatingGeometry } : {}),
             }],
@@ -773,6 +778,9 @@ async function executeHarness() {
       id: "dash1",
       displayName: "Dash Panel",
       enabled: true,
+      fluidGlassEnabled: true,
+      globalFluidGlassEnabled: true,
+      fluidGlassEligible: true,
       monitorTarget: {
         mode: "all",
         configuredConnectors: [],
@@ -795,6 +803,13 @@ async function executeHarness() {
     )
     assert.equal(final.bars.outputs[0].targetId, "dash-dash1-WAYLAND-1")
     assert.equal(final.bars.outputs[0].presentation, "glass")
+    assert.equal(final.bars.outputs[0].fluidGlass.mode, "glass")
+    assert.equal(final.bars.outputs[0].fluidGlass.reason, "drawn")
+    assert.equal(final.bars.outputs[0].fluidGlass.targetPublished, true)
+    assert.equal(
+      final.bars.outputs[0].fluidGlass.targetId,
+      "dash-dash1-WAYLAND-1",
+    )
     assert.equal(final.bars.outputs[0].workspace.available, true)
     assertFloatingBar(final.bars.outputs[0])
     assert.equal(
@@ -847,6 +862,154 @@ async function executeHarness() {
         ? true
         : null
     })
+
+    const originalInstanceId = final.bars.outputs[0].instanceId
+    const originalNamespace = final.bars.outputs[0].namespace
+    writeMonitorTarget({ mode: "all" }, undefined, false)
+    const disablePanelGlass = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      disablePanelGlass.status,
+      0,
+      disablePanelGlass.stderr || disablePanelGlass.stdout,
+    )
+    const panelNeutral = await poll(
+      "the panel target and renderer resources to retire",
+      () => {
+        const status = shellStatus(nestedEnvironment)
+        const pluginStatus = hfgRequest(
+          nestedEnvironment,
+          nestedInstance,
+          "status",
+        )
+        return status?.bars?.count === 1 &&
+          status?.bars?.neutral === 1 &&
+          status?.bars?.outputs?.[0]?.fluidGlass?.reason === "panel-disabled" &&
+          status?.fluidGlass?.desiredTargets === 0 &&
+          pluginStatus.totals.dynamic_targets === 0 &&
+          pluginStatus.renderer?.presentations === 0 &&
+          pluginStatus.renderer?.capture_resources === 0
+          ? { status, pluginStatus }
+          : null
+      },
+      GLASS_TIMEOUT_MS,
+    )
+    assert.equal(panelNeutral.status.bars.outputs[0].instanceId, originalInstanceId)
+    assert.equal(panelNeutral.status.bars.outputs[0].namespace, originalNamespace)
+    assert.equal(panelNeutral.status.bars.outputs[0].fluidGlass.targetId, null)
+    assert.equal(panelNeutral.status.bars.panels[0].fluidGlassEnabled, false)
+    assert.equal(panelNeutral.status.bars.panels[0].fluidGlassEligible, false)
+    assert.equal(
+      panelNeutral.pluginStatus.presentation_handoffs?.active ?? 0,
+      0,
+    )
+    assert.equal(
+      panelNeutral.pluginStatus.presentation_morphs?.active ?? 0,
+      0,
+    )
+
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "fullscreenstate", "1", "1"],
+    )
+    const neutralAttached = await poll(
+      "the panel to attach without publishing a glass morph",
+      () => {
+        const status = shellStatus(nestedEnvironment)
+        const pluginStatus = hfgRequest(
+          nestedEnvironment,
+          nestedInstance,
+          "status",
+        )
+        return status?.bars?.outputs?.[0]?.attachment === "attached" &&
+          status?.bars?.outputs?.[0]?.presentation === "neutral" &&
+          status?.bars?.outputs?.[0]?.fluidGlass?.reason === "panel-disabled" &&
+          pluginStatus.totals.dynamic_targets === 0 &&
+          (pluginStatus.presentation_morphs?.active ?? 0) === 0
+          ? { status, pluginStatus }
+          : null
+      },
+      GLASS_TIMEOUT_MS,
+    )
+    assertAttachedBar(neutralAttached.status.bars.outputs[0])
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "fullscreenstate", "0", "0"],
+    )
+    const neutralFloating = await poll(
+      "the neutral panel to restore without a glass target",
+      () => {
+        const status = shellStatus(nestedEnvironment)
+        return status?.bars?.outputs?.[0]?.attachment === "floating" &&
+          status?.bars?.outputs?.[0]?.presentation === "neutral" &&
+          status?.fluidGlass?.desiredTargets === 0
+          ? status
+          : null
+      },
+      GLASS_TIMEOUT_MS,
+    )
+    assertFloatingBar(neutralFloating.bars.outputs[0])
+
+    writeMonitorTarget({ mode: "all" }, undefined, true)
+    const enablePanelGlass = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      enablePanelGlass.status,
+      0,
+      enablePanelGlass.stderr || enablePanelGlass.stdout,
+    )
+    const glassReenabled = await poll(
+      "the re-enabled panel target to reach exact drawn presentation",
+      () => {
+        const status = shellStatus(nestedEnvironment)
+        const pluginStatus = hfgRequest(
+          nestedEnvironment,
+          nestedInstance,
+          "status",
+        )
+        return status?.bars?.outputs?.[0]?.fluidGlass?.mode === "glass" &&
+          status?.bars?.glass === 1 &&
+          status?.fluidGlass?.desiredTargets === 1 &&
+          status?.fluidGlass?.drawnTargets === 1 &&
+          pluginStatus.totals.dynamic_targets === 1 &&
+          pluginStatus.readiness.drawn === 1
+          ? { status, pluginStatus }
+          : null
+      },
+      GLASS_TIMEOUT_MS,
+    )
+    assert.equal(glassReenabled.status.bars.outputs[0].instanceId, originalInstanceId)
+    assert.equal(glassReenabled.status.bars.outputs[0].namespace, originalNamespace)
+
+    writeMonitorTarget({ mode: "all" }, undefined, false)
+    const rapidDisable = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(rapidDisable.status, 0, rapidDisable.stderr || rapidDisable.stdout)
+    writeMonitorTarget({ mode: "all" }, undefined, true)
+    const rapidEnable = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(rapidEnable.status, 0, rapidEnable.stderr || rapidEnable.stdout)
+    await poll("rapid panel toggle to settle on current drawn glass", () => {
+      const status = shellStatus(nestedEnvironment)
+      const pluginStatus = hfgRequest(
+        nestedEnvironment,
+        nestedInstance,
+        "status",
+      )
+      return status?.bars?.panels?.[0]?.fluidGlassEnabled === true &&
+        status?.bars?.outputs?.[0]?.fluidGlass?.mode === "glass" &&
+        status?.fluidGlass?.desiredTargets === 1 &&
+        status?.fluidGlass?.drawnTargets === 1 &&
+        pluginStatus.totals.dynamic_targets === 1
+        ? status
+        : null
+    }, GLASS_TIMEOUT_MS)
 
     checkedHyprctl(
       nestedEnvironment,

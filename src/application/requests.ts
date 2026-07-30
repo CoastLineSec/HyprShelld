@@ -150,6 +150,9 @@ export function routeRequest(
               id,
               displayName,
               enabled,
+              fluidGlassEnabled,
+              globalFluidGlassEnabled,
+              fluidGlassEligible,
               monitorTarget,
               floatingGeometry,
               runtimeInstanceIds,
@@ -157,6 +160,9 @@ export function routeRequest(
               id,
               displayName,
               enabled,
+              fluidGlassEnabled,
+              globalFluidGlassEnabled,
+              fluidGlassEligible,
               monitorTarget: {
                 mode: monitorTarget.mode,
                 configuredConnectors: [
@@ -190,6 +196,7 @@ export function routeRequest(
             namespace: output.namespace,
             targetId: output.targetId,
             presentation: output.presentation,
+            fluidGlass: output.fluidGlass,
             workspace: {
               available: output.workspace.available,
               id: output.workspace.id,
@@ -207,9 +214,9 @@ export function routeRequest(
       })
     case "reload":
       // Re-reads the configuration file and applies the diagnostic level,
-      // Fluid Glass material and primary Dash Panel definition. Material
-      // changes republish and re-prove drawing; panel enablement reconciles
-      // its monitor instances without changing the stable panel identity.
+      // Fluid Glass configuration and the primary Dash Panel definition.
+      // Presentation changes re-prove exact target drawing without changing
+      // the stable panel or runtime-instance identity.
       return {
         ...success({ reloading: true }),
         action: "reload",

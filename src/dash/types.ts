@@ -36,6 +36,7 @@ export interface DashPanelDefinition {
   readonly id: DashPanelId
   readonly displayName: string
   readonly enabled: boolean
+  readonly fluidGlassEnabled: boolean
   readonly monitorTarget: DashPanelMonitorTarget
   readonly floatingGeometry: DashPanelFloatingGeometry
 }
@@ -72,6 +73,7 @@ export const DEFAULT_DASH_PANEL: DashPanelDefinition = Object.freeze({
   id: PRIMARY_DASH_PANEL_ID,
   displayName: DEFAULT_DASH_PANEL_NAME,
   enabled: true,
+  fluidGlassEnabled: true,
   monitorTarget: DEFAULT_DASH_PANEL_MONITOR_TARGET,
   floatingGeometry: DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
 })

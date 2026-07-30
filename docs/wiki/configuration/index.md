@@ -47,6 +47,7 @@ defaults:
         "id": "dash1",
         "displayName": "Dash Panel",
         "enabled": true,
+        "fluidGlassEnabled": true,
         "monitorTarget": {
           "mode": "all"
         },
@@ -77,6 +78,7 @@ defaults:
 | `dashPanels.panels[0].id` | `dash1` | `dash1` | Stable identity of the primary panel. |
 | `dashPanels.panels[0].displayName` | Non-empty string, up to 128 characters | `Dash Panel` | Names the panel in status and future shell controls without changing runtime identity. |
 | `dashPanels.panels[0].enabled` | Boolean | `true` | Allows the panel to create instances on its targeted monitors. |
+| `dashPanels.panels[0].fluidGlassEnabled` | Boolean | `true` | Allows this panel to use Fluid Glass when the global integration is enabled and available. `false` keeps the panel neutral. |
 | `dashPanels.panels[0].monitorTarget.mode` | `all` or `selected` | `all` | Selects every connected monitor or an explicit connector set. |
 | `dashPanels.panels[0].monitorTarget.connectors` | Non-empty list of connector names in `selected` mode | Not stored in `all` mode | Selects exact monitor connectors such as `DP-2`. |
 | `dashPanels.panels[0].floatingGeometry.margins` | Four non-negative integer side values | `8, 12, 8, 12` | Sets top, right, bottom, and left floating margins in logical pixels. |
@@ -148,6 +150,31 @@ Margins that leave no drawable area on a particular monitor make that monitor
 instance unavailable; other monitor instances remain unaffected. The
 `resolvedFloatingGeometry` field in `./build/hgs status` reports this state.
 
+### Panel material
+
+Fluid Glass is enabled for `dash1` by default. To keep this panel on the neutral
+material even when the global integration is enabled:
+
+```json
+{
+  "version": 2,
+  "fluidGlass": {
+    "enabled": true
+  },
+  "dashPanels": {
+    "panels": [
+      {
+        "id": "dash1",
+        "fluidGlassEnabled": false
+      }
+    ]
+  }
+}
+```
+
+`./build/hgs reload` applies this setting without recreating the panel. Enabling
+it keeps the neutral material visible until current glass drawing is confirmed.
+
 ### Material
 
 Every numeric field is range-checked against the renderer's own limits, which
@@ -183,6 +210,7 @@ Pixel values are design pixels; the compositor applies the output scale once.
   built-in defaults and reports an invalid configuration.
 - Missing fields in a version 2 document use their individual defaults.
 - A missing `monitorTarget` in a version 2 panel defaults to `all`.
+- A missing `fluidGlassEnabled` in a version 2 panel defaults to `true`.
 - Missing floating geometry fields use the current `8, 12, 8, 12` margins and
   18-pixel roundness.
 - Invalid known fields recover independently to their individual defaults.

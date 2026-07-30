@@ -23,6 +23,31 @@ Every material field is optional and defaults to the calibrated reference
 material, so enabling the integration is enough to get the intended look. See
 [Configuration](../configuration/index.md) for the full field list.
 
+The primary Dash Panel also has its own `fluidGlassEnabled` boolean, which
+defaults to `true`. Setting it to `false` keeps that panel on the neutral
+material even while the global integration remains enabled:
+
+```json
+{
+  "version": 2,
+  "fluidGlass": {
+    "enabled": true
+  },
+  "dashPanels": {
+    "panels": [
+      {
+        "id": "dash1",
+        "fluidGlassEnabled": false
+      }
+    ]
+  }
+}
+```
+
+Reloading applies the panel setting without restarting or moving the panel.
+When re-enabled, the neutral material remains visible until current glass
+drawing is confirmed.
+
 ## The veil
 
 The material's most consequential field is `tintColor`, because the veil is a

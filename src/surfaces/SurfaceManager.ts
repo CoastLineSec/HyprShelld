@@ -33,6 +33,7 @@ import {
 import type {
   FluidGlassLayerTarget,
   FluidGlassPresentationMorph,
+  FluidGlassStatus,
 } from "../services/fluidglass/types.ts"
 import type { HyprlandStatus } from "../services/hyprland/types.ts"
 import type { MonitorAttachmentReason } from "../services/hyprland/monitorAttachment.ts"
@@ -48,6 +49,10 @@ import {
   createDashPanelTargetIdentity,
   type DashPanelTargetIdentity,
 } from "./targetIdentity.ts"
+import {
+  panelFluidGlassEligible,
+  resolvePanelFluidGlassPolicy,
+} from "./fluidGlassPolicy.ts"
 
 interface SurfaceEntry {
   identity: DashPanelTargetIdentity
@@ -121,11 +126,13 @@ export class SurfaceManager {
     string,
     HyprlandStatus["attachments"][number]
   >()
+  private globalFluidGlassEnabled = false
 
   constructor(
     private readonly application: Gtk.Application,
     display: Gdk.Display,
     private panelDefinition: DashPanelDefinition,
+    private readonly fluidGlassStatus: () => FluidGlassStatus,
   ) {
     this.monitors = display.get_monitors() as Gio.ListModel<Gdk.Monitor>
     this.targetResolution = resolveMonitorTarget(
@@ -153,6 +160,14 @@ export class SurfaceManager {
           entry.identity,
           entry.attachedResolution.geometry,
         )
+        const fluidGlass = resolvePanelFluidGlassPolicy({
+          panel: entry.panel,
+          globalEnabled: this.globalFluidGlassEnabled,
+          runtime: this.fluidGlassStatus(),
+          targetId: entry.identity.targetId,
+          geometryAvailable: entry.geometry !== null,
+          presented: entry.glassReady,
+        })
         return Object.freeze({
           panelId: entry.panel.id,
           displayName: entry.panel.displayName,
@@ -163,6 +178,7 @@ export class SurfaceManager {
           namespace: entry.identity.namespace,
           targetId: entry.identity.targetId,
           presentation: entry.glassReady ? "glass" as const : "neutral" as const,
+          fluidGlass,
           workspace: entry.workspace,
           attachment: entry.attachment,
           attachmentReason: entry.attachmentReason,
@@ -189,6 +205,12 @@ export class SurfaceManager {
           id: this.panelDefinition.id,
           displayName: this.panelDefinition.displayName,
           enabled: this.panelDefinition.enabled,
+          fluidGlassEnabled: this.panelDefinition.fluidGlassEnabled,
+          globalFluidGlassEnabled: this.globalFluidGlassEnabled,
+          fluidGlassEligible: panelFluidGlassEligible(
+            this.panelDefinition,
+            this.globalFluidGlassEnabled,
+          ),
           monitorTarget: Object.freeze({
             mode: this.panelDefinition.monitorTarget.mode,
             configuredConnectors:
@@ -209,7 +231,7 @@ export class SurfaceManager {
   get glassTargets(): readonly FluidGlassLayerTarget[] {
     return Object.freeze(
       [...this.entries.values()].flatMap((entry) => {
-        return entry.geometry
+        return entry.geometry && this.entryFluidGlassEligible(entry)
           ? [barGlassTarget(entry.identity, entry.geometry)]
           : []
       }),
@@ -300,7 +322,10 @@ export class SurfaceManager {
     }
   }
 
-  setPanelDefinition(definition: DashPanelDefinition): void {
+  async setPanelDefinition(
+    definition: DashPanelDefinition,
+    globalFluidGlassEnabled = this.globalFluidGlassEnabled,
+  ): Promise<void> {
     if (definition.id !== this.panelDefinition.id) {
       throw new Error("The primary Dash Panel identity cannot change")
     }
@@ -314,16 +339,33 @@ export class SurfaceManager {
       definition.floatingGeometry,
       this.panelDefinition.floatingGeometry,
     )
+    const previousFluidGlassEligible = panelFluidGlassEligible(
+      this.panelDefinition,
+      this.globalFluidGlassEnabled,
+    )
+    const nextFluidGlassEligible = panelFluidGlassEligible(
+      definition,
+      globalFluidGlassEnabled,
+    )
+    const fluidGlassPolicyChanged =
+      definition.fluidGlassEnabled !==
+        this.panelDefinition.fluidGlassEnabled ||
+      globalFluidGlassEnabled !== this.globalFluidGlassEnabled
     if (
       definition.displayName === this.panelDefinition.displayName &&
       !enabledChanged &&
       !targetChanged &&
-      !floatingGeometryChanged
+      !floatingGeometryChanged &&
+      !fluidGlassPolicyChanged
     ) {
       return
     }
 
     this.panelDefinition = Object.freeze({ ...definition })
+    this.globalFluidGlassEnabled = globalFluidGlassEnabled
+    if (previousFluidGlassEligible && !nextFluidGlassEligible) {
+      this.cancelGlassPresentation()
+    }
     if (this.running && (enabledChanged || targetChanged)) this.reconcile()
     let emitImmediately = false
     for (const entry of this.entries.values()) {
@@ -339,7 +381,15 @@ export class SurfaceManager {
       )
       emitImmediately = result === "immediate" || emitImmediately
     }
-    if (emitImmediately) void this.emitTargets()
+    if (
+      this.running &&
+      (
+        emitImmediately ||
+        previousFluidGlassEligible !== nextFluidGlassEligible
+      )
+    ) {
+      await this.emitTargets()
+    }
   }
 
   setTargetGlassReady(
@@ -360,6 +410,7 @@ export class SurfaceManager {
       )
       if (
         current === entry &&
+        this.entryFluidGlassEligible(current) &&
         presentationAppliesToCurrentSurface(expected, current
           ? {
               targetId: current.identity.targetId,
@@ -584,7 +635,9 @@ export class SurfaceManager {
     const handoffTargetIds = generationHandoffTargets(
       transitionTargetIds,
       [...this.entries.values()]
-        .filter(({ glassReady }) => glassReady)
+        .filter((entry) =>
+          entry.glassReady && this.entryFluidGlassEligible(entry)
+        )
         .map(({ identity }) => identity.targetId),
       [...targetIds],
     )
@@ -706,7 +759,7 @@ export class SurfaceManager {
     if (barGeometryEquals(entry.geometry, geometry)) return "unchanged"
     const handoffTargetIds = attachmentHandoffTargets(
       entry.identity.targetId,
-      entry.glassReady,
+      entry.glassReady && this.entryFluidGlassEligible(entry),
       geometry !== null,
     )
     entry.geometry = geometry
@@ -749,6 +802,25 @@ export class SurfaceManager {
     this.pendingHandoffTransitions.delete(entry.identity.targetId)
     entry.surface.setGeometry(geometry)
     return "immediate"
+  }
+
+  private entryFluidGlassEligible(entry: SurfaceEntry): boolean {
+    return (
+      entry.geometry !== null &&
+      panelFluidGlassEligible(
+        entry.panel,
+        this.globalFluidGlassEnabled,
+      )
+    )
+  }
+
+  private cancelGlassPresentation(): void {
+    this.pendingHandoffTargetIds.clear()
+    this.pendingHandoffTransitions.clear()
+    for (const entry of this.entries.values()) {
+      entry.glassReady = false
+      entry.surface.setGlassReady(false)
+    }
   }
 
   /**

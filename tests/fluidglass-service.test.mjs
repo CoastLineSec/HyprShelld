@@ -368,6 +368,114 @@ test("disabled configuration never contacts the plugin", async () => {
   assert.equal(client.calls.length, 0)
 })
 
+test("global enablement can open and close the transport without restarting", async () => {
+  const { service, client, options } = harness()
+  await service.start({ ...options, enabled: false })
+  await service.setDesiredTargets([target()])
+  assert.equal(client.calls.length, 0)
+
+  await service.setEnabled(true)
+  assert.equal(service.status.configured, true)
+  assert.equal(service.status.transportActive, true)
+  assert.equal(
+    client.calls.some(({ operation }) => operation === "session.open"),
+    true,
+  )
+  assert.equal(
+    client.calls
+      .filter(({ operation }) => operation === "session.replace")
+      .at(-1).replacement.targets.length,
+    1,
+  )
+
+  await service.setEnabled(false)
+  assert.equal(service.status.configured, false)
+  assert.equal(service.status.transportActive, false)
+  assert.equal(service.status.phase, "disabled")
+  assert.equal(service.status.desiredTargets, 0)
+  assert.equal(service.status.drawnTargets, 0)
+  assert.equal(
+    client.calls.some(({ operation }) => operation === "session.close"),
+    true,
+  )
+})
+
+test("global re-enable publishes only targets desired while disabled", async () => {
+  const { service, client, options } = harness()
+  await service.start(options)
+  await service.setDesiredTargets([target()])
+  await service.setEnabled(false)
+
+  const replacementCount = client.calls.filter(
+    ({ operation }) => operation === "session.replace",
+  ).length
+  await service.setDesiredTargets([
+    target("bar-DP-2", "hgs:bar:DP-2"),
+  ])
+  await service.setEnabled(true)
+
+  const replacements = client.calls
+    .filter(({ operation }) => operation === "session.replace")
+    .slice(replacementCount)
+  assert.equal(replacements.length, 1)
+  assert.deepEqual(
+    replacements[0].replacement.targets.map(({ id }) => id),
+    ["bar-DP-2"],
+  )
+  assert.equal(client.sessionNumber, 2)
+})
+
+test("unchanged global enablement causes no transport churn", async () => {
+  const { service, client, options } = harness()
+  await service.start(options)
+  const calls = client.calls.length
+  await service.setEnabled(true)
+  assert.equal(client.calls.length, calls)
+})
+
+test("global disable rejects stale publication completion", async () => {
+  const { service, client, options } = harness()
+  await service.start(options)
+  const replacement = deferred()
+  client.replaceResults.push(replacement.promise)
+  const publishing = service.setDesiredTargets([target()])
+  await Promise.resolve()
+
+  await service.setEnabled(false)
+  replacement.resolve(ok({
+    owner: "client:hyprglassshell:session-1",
+    generation: 2,
+    expiresAtMs: 3000,
+  }))
+  await publishing
+
+  assert.equal(service.status.phase, "disabled")
+  assert.equal(service.status.desiredTargets, 0)
+  assert.equal(service.status.drawnTargets, 0)
+  assert.equal(service.status.activeGeneration, null)
+})
+
+test("rapid global toggles settle on a fresh enabled session", async () => {
+  const { service, client, options } = harness()
+  await service.start(options)
+  await service.setDesiredTargets([target()])
+
+  await service.setEnabled(false)
+  await service.setDesiredTargets([target()])
+  await service.setEnabled(true)
+
+  assert.equal(service.status.configured, true)
+  assert.equal(service.status.transportActive, true)
+  assert.equal(service.status.desiredTargets, 1)
+  assert.equal(client.sessionNumber, 2)
+  assert.equal(
+    client.calls
+      .filter(({ operation }) => operation === "session.replace")
+      .at(-1).replacement.targets.length,
+    1,
+  )
+})
+
 test("Fluid Glass subscribes without owning the shared event monitor", async () => {
   const { events, service, options } = harness()
   events.start()

@@ -98,10 +98,12 @@ export const HgsApplication = GObject.registerClass(
       this.configurationReloader = new ConfigurationReloadController({
         load: () => this.configService.load(),
         apply: async ({ effective }) => {
-          await this.fluidGlass.setMaterial(effective.fluidGlass.material)
-          this.surfaces?.setPanelDefinition(
+          await this.surfaces?.setPanelDefinition(
             effective.dashPanels.panels[0],
+            effective.fluidGlass.enabled,
           )
+          await this.fluidGlass.setMaterial(effective.fluidGlass.material)
+          await this.fluidGlass.setEnabled(effective.fluidGlass.enabled)
           this.diagnostics.setMinimumLevel(effective.diagnostics.level)
         },
         applied: ({ validity }) => {
@@ -229,12 +231,14 @@ export const HgsApplication = GObject.registerClass(
         this,
         display,
         DEFAULT_DASH_PANEL,
+        () => this.fluidGlass.status,
       )
       this.lifecycle = new ShellLifecycle({
         loadConfiguration: () => this.configService.load(),
         configurationLoaded: ({ effective }) => {
-          this.surfaces?.setPanelDefinition(
+          void this.surfaces?.setPanelDefinition(
             effective.dashPanels.panels[0],
+            effective.fluidGlass.enabled,
           )
           this.diagnostics.setMinimumLevel(effective.diagnostics.level)
         },

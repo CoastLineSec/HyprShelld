@@ -228,6 +228,8 @@ test("documents only the implemented Dash Panel contract", () => {
   assert.match(page, /8\s+logical pixels above and below/i)
   assert.match(page, /reserves 60 logical pixels/i)
   assert.match(page, /floating margin and the uniform roundness can be changed/i)
+  assert.match(page, /fluidGlassEnabled/)
+  assert.match(page, /complete neutral material/i)
   assert.match(page, /all four shell-owned margins become zero/i)
   assert.match(page, /all four corners become square/i)
   assert.match(page, /exclusive area becomes exactly the 44-pixel bar height/i)
@@ -278,6 +280,28 @@ test("documents a valid selected-monitor configuration", () => {
       mode: "selected",
       connectors: ["DP-2", "HDMI-A-2"],
     },
+  )
+})
+
+test("documents a valid per-panel Fluid Glass override", () => {
+  const page = readFileSync(
+    join(wikiRoot, "configuration", "index.md"),
+    "utf8",
+  )
+  const blocks = [...page.matchAll(/```json\n([\s\S]*?)\n```/g)]
+  const override = blocks
+    .map((block) => JSON.parse(block[1]))
+    .find((example) =>
+      example.dashPanels?.panels?.[0]?.fluidGlassEnabled === false
+    )
+  assert.ok(override)
+
+  const result = validateConfigDocument(override)
+  assert.equal(result.validity, "valid")
+  assert.equal(result.effective.fluidGlass.enabled, true)
+  assert.equal(
+    result.effective.dashPanels.panels[0].fluidGlassEnabled,
+    false,
   )
 })
 

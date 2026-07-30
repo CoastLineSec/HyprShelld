@@ -77,6 +77,11 @@ restores the neutral material.
 Floating glass uses a rounded rectangle. Attached glass uses the same
 all-square, full-width rectangle as the GTK bar.
 
+Fluid Glass is enabled for `dash1` by default when the global integration is
+enabled. The panel can be kept on its complete neutral material by setting
+`fluidGlassEnabled` to `false`; this applies on reload without moving or
+recreating the panel.
+
 The primary panel has the stable ID `dash1`. Its display name defaults to
 `Dash Panel`, and each monitor instance uses:
 

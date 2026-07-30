@@ -73,6 +73,7 @@ test("loads and freezes a valid configuration", async () => {
         id: "dash1",
         displayName: "Primary Panel",
         enabled: true,
+        fluidGlassEnabled: true,
         monitorTarget: {
           mode: "selected",
           connectors: ["HDMI-A-2", "DP-2"],
@@ -118,6 +119,7 @@ test("loads and freezes a valid configuration", async () => {
         id: "dash1",
         displayName: "Primary Panel",
         enabled: true,
+        fluidGlassEnabled: true,
         monitorTarget: {
           mode: "selected",
           connectors: ["DP-2", "HDMI-A-2"],
@@ -278,6 +280,7 @@ test("migrates version 1 in memory without losing existing user intent", () => {
       id: "dash1",
       displayName: "Dash Panel",
       enabled: true,
+      fluidGlassEnabled: true,
       monitorTarget: { mode: "all" },
       floatingGeometry: {
         margins: { top: 8, right: 12, bottom: 8, left: 12 },
@@ -331,6 +334,7 @@ test("validates the current mandatory primary panel contract", () => {
       id: "dash1",
       displayName: "Work Panel",
       enabled: false,
+      fluidGlassEnabled: true,
       monitorTarget: { mode: "all" },
       floatingGeometry: {
         margins: { top: 8, right: 12, bottom: 8, left: 12 },
@@ -364,6 +368,86 @@ test("defaults a missing schema version 2 target to all monitors", () => {
       margins: { top: 8, right: 12, bottom: 8, left: 12 },
       roundness: 18,
     },
+  )
+  assert.equal(
+    result.effective.dashPanels.panels[0].fluidGlassEnabled,
+    true,
+  )
+})
+
+for (const [name, input, expected] of [
+  ["explicit enabled", true, true],
+  ["explicit disabled", false, false],
+]) {
+  test(`loads ${name} per-panel Fluid Glass`, () => {
+    const result = validateConfigDocument({
+      version: 2,
+      dashPanels: {
+        panels: [{
+          id: "dash1",
+          fluidGlassEnabled: input,
+        }],
+      },
+    })
+
+    assert.equal(result.validity, "valid")
+    assert.equal(
+      result.effective.dashPanels.panels[0].fluidGlassEnabled,
+      expected,
+    )
+  })
+}
+
+test("rejects a non-boolean per-panel Fluid Glass value", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    dashPanels: {
+      panels: [{
+        id: "dash1",
+        fluidGlassEnabled: "yes",
+      }],
+    },
+  })
+
+  assert.equal(result.validity, "invalid")
+  assert.equal(
+    result.effective.dashPanels.panels[0].fluidGlassEnabled,
+    true,
+  )
+  assert.equal(
+    result.diagnostics.some(
+      ({ code, path }) =>
+        code === "invalid-panel-fluid-glass" &&
+        path === "dashPanels.panels.0.fluidGlassEnabled",
+    ),
+    true,
+  )
+})
+
+test("reports unknown panel fields without changing Fluid Glass intent", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    dashPanels: {
+      panels: [{
+        id: "dash1",
+        fluidGlassEnabled: false,
+        materialOverride: "future",
+      }],
+    },
+  })
+
+  assert.equal(result.validity, "valid")
+  assert.equal(
+    result.effective.dashPanels.panels[0].fluidGlassEnabled,
+    false,
+  )
+  assert.equal(
+    result.diagnostics.some(
+      ({ code, path }) =>
+        code === "unknown-field" &&
+        path === "dashPanels.panels.0.materialOverride",
+    ),
+    true,
   )
 })
 

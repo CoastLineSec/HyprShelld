@@ -88,6 +88,9 @@ test("reports service ownership without exposing plugin secrets", () => {
         id: "dash1",
         displayName: "Primary",
         enabled: true,
+        fluidGlassEnabled: true,
+        globalFluidGlassEnabled: true,
+        fluidGlassEligible: true,
         monitorTarget: {
           mode: "selected",
           configuredConnectors: ["DP-1", "HDMI-A-1"],
@@ -111,6 +114,18 @@ test("reports service ownership without exposing plugin secrets", () => {
         namespace: "hgs:dash:dash1:DP-1",
         targetId: "dash-dash1-DP-1",
         presentation: "glass",
+        fluidGlass: {
+          panelEnabled: true,
+          globalEnabled: true,
+          eligible: true,
+          targetPublished: true,
+          targetId: "dash-dash1-DP-1",
+          pluginAvailable: true,
+          protocolCompatible: true,
+          rendererReady: true,
+          mode: "glass",
+          reason: "drawn",
+        },
         workspace: {
           available: true,
           id: 3,
@@ -215,6 +230,9 @@ test("reports service ownership without exposing plugin secrets", () => {
     id: "dash1",
     displayName: "Primary",
     enabled: true,
+    fluidGlassEnabled: true,
+    globalFluidGlassEnabled: true,
+    fluidGlassEligible: true,
     monitorTarget: {
       mode: "selected",
       configuredConnectors: ["DP-1", "HDMI-A-1"],
@@ -231,6 +249,18 @@ test("reports service ownership without exposing plugin secrets", () => {
   assert.equal(result.bars.outputs[0].displayName, "Primary")
   assert.equal(result.bars.outputs[0].instanceId, "dash1@DP-1")
   assert.equal(result.bars.outputs[0].monitor, "DP-1")
+  assert.deepEqual(result.bars.outputs[0].fluidGlass, {
+    panelEnabled: true,
+    globalEnabled: true,
+    eligible: true,
+    targetPublished: true,
+    targetId: "dash-dash1-DP-1",
+    pluginAvailable: true,
+    protocolCompatible: true,
+    rendererReady: true,
+    mode: "glass",
+    reason: "drawn",
+  })
   assert.equal(
     result.bars.outputs[0].namespace,
     "hgs:dash:dash1:DP-1",

@@ -358,18 +358,24 @@ async function executeHarness() {
     enabled,
     monitorTarget = { mode: "all" },
     floatingGeometry,
+    fluidGlassEnabled = true,
+    globalFluidGlassEnabled = false,
   ) => {
     mkdirSync(hgsConfigRoot, { recursive: true })
     writeFileSync(
       hgsConfigPath,
       JSON.stringify({
         version: 2,
+        fluidGlass: {
+          enabled: globalFluidGlassEnabled,
+        },
         dashPanels: {
           nextOrdinal: 2,
           panels: [{
             id: "dash1",
             displayName,
             enabled,
+            fluidGlassEnabled,
             monitorTarget,
             ...(floatingGeometry ? { floatingGeometry } : {}),
           }],
@@ -465,9 +471,9 @@ async function executeHarness() {
     assert.equal(status.result.running, true)
     assert.equal(status.result.fluidGlass.configured, false)
     assert.equal(status.result.fluidGlass.phase, "disabled")
-    assert.ok(status.result.fluidGlass.desiredTargets > 0)
+    assert.equal(status.result.fluidGlass.desiredTargets, 0)
     assert.equal(status.result.fluidGlass.drawnTargets, 0)
-    assert.equal(status.result.fluidGlass.fallbackRequired, true)
+    assert.equal(status.result.fluidGlass.fallbackRequired, false)
     assert.equal(status.result.configuration.validity, "defaults")
     assert.equal(status.result.bars.count, 1)
     assert.equal(status.result.bars.glass, 0)
@@ -476,6 +482,9 @@ async function executeHarness() {
       id: "dash1",
       displayName: "Dash Panel",
       enabled: true,
+      fluidGlassEnabled: true,
+      globalFluidGlassEnabled: false,
+      fluidGlassEligible: false,
       monitorTarget: {
         mode: "all",
         configuredConnectors: [],
@@ -492,6 +501,18 @@ async function executeHarness() {
     assert.match(status.result.bars.clock.text, / · /)
     assert.equal(status.result.bars.outputs.length, 1)
     assert.equal(status.result.bars.outputs[0].presentation, "neutral")
+    assert.deepEqual(status.result.bars.outputs[0].fluidGlass, {
+      panelEnabled: true,
+      globalEnabled: false,
+      eligible: false,
+      targetPublished: false,
+      targetId: null,
+      pluginAvailable: false,
+      protocolCompatible: false,
+      rendererReady: false,
+      mode: "neutral",
+      reason: "global-disabled",
+    })
     assert.equal(status.result.bars.outputs[0].workspace.available, true)
     assert.equal(status.result.bars.outputs[0].panelId, "dash1")
     assert.equal(status.result.bars.outputs[0].displayName, "Dash Panel")
@@ -504,6 +525,104 @@ async function executeHarness() {
     assert.equal(status.result.hyprland.attachments.length, 1)
     const primaryBarWidth = resolvedMonitorWidth(status.result.bars.outputs[0])
     assertFloatingGeometry(status.result.bars.outputs[0], primaryBarWidth)
+
+    const originalInstance = status.result.bars.outputs[0].instanceId
+    const originalNamespace = status.result.bars.outputs[0].namespace
+    writeDashPanelConfig(
+      "Dash Panel",
+      true,
+      { mode: "all" },
+      undefined,
+      false,
+      false,
+    )
+    const panelDisableReload = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      panelDisableReload.status,
+      0,
+      panelDisableReload.stderr || panelDisableReload.stdout,
+    )
+    const panelDisabled = await poll(
+      "the panel-specific Fluid Glass override to remain neutral",
+      () => {
+        const current = shellStatus(nestedEnvironment)
+        const output = current?.bars?.outputs?.[0]
+        return current?.bars?.count === 1 &&
+          output?.fluidGlass?.reason === "panel-disabled"
+          ? current
+          : null
+      },
+    )
+    assert.equal(panelDisabled.fluidGlass.desiredTargets, 0)
+    assert.equal(panelDisabled.bars.outputs[0].instanceId, originalInstance)
+    assert.equal(panelDisabled.bars.outputs[0].namespace, originalNamespace)
+    assert.equal(panelDisabled.bars.outputs[0].fluidGlass.targetId, null)
+    assertFloatingGeometry(panelDisabled.bars.outputs[0], primaryBarWidth)
+
+    writeDashPanelConfig(
+      "Dash Panel",
+      true,
+      { mode: "all" },
+      undefined,
+      true,
+      true,
+    )
+    const unavailablePluginReload = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      unavailablePluginReload.status,
+      0,
+      unavailablePluginReload.stderr || unavailablePluginReload.stdout,
+    )
+    const unavailablePlugin = await poll(
+      "the globally and per-panel enabled target to fail safely without a plugin",
+      () => {
+        const current = shellStatus(nestedEnvironment)
+        const output = current?.bars?.outputs?.[0]
+        return current?.fluidGlass?.desiredTargets === 1 &&
+          output?.fluidGlass?.reason === "plugin-unavailable" &&
+          output?.presentation === "neutral"
+          ? current
+          : null
+      },
+    )
+    assert.equal(unavailablePlugin.bars.outputs[0].fluidGlass.targetPublished, true)
+    assert.equal(
+      unavailablePlugin.bars.outputs[0].fluidGlass.targetId,
+      "dash-dash1-WAYLAND-1",
+    )
+
+    writeDashPanelConfig(
+      "Dash Panel",
+      true,
+      { mode: "all" },
+      undefined,
+      false,
+      true,
+    )
+    const enabledGlobalPanelDisable = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      enabledGlobalPanelDisable.status,
+      0,
+      enabledGlobalPanelDisable.stderr || enabledGlobalPanelDisable.stdout,
+    )
+    const retiredUnavailableTarget = await poll(
+      "the panel-disabled target to retire while global Fluid Glass stays enabled",
+      () => {
+        const current = shellStatus(nestedEnvironment)
+        return current?.fluidGlass?.desiredTargets === 0 &&
+          current?.bars?.outputs?.[0]?.fluidGlass?.reason === "panel-disabled"
+          ? current
+          : null
+      },
+    )
+    assert.equal(retiredUnavailableTarget.bars.count, 1)
+    assert.equal(retiredUnavailableTarget.bars.outputs[0].instanceId, originalInstance)
 
     writeDashPanelConfig("Development Panel", true)
     const renameReload = run([shellExecutable, "reload"], {
@@ -996,6 +1115,9 @@ async function executeHarness() {
       id: "dash1",
       displayName: "Development Panel",
       enabled: true,
+      fluidGlassEnabled: true,
+      globalFluidGlassEnabled: false,
+      fluidGlassEligible: false,
       monitorTarget: {
         mode: "selected",
         configuredConnectors: [secondConnector],

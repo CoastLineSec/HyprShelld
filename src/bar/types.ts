@@ -10,6 +10,9 @@ import type {
   DashPanelId,
   DashPanelMonitorTarget,
 } from "../dash/types.ts"
+import type {
+  PanelFluidGlassPolicy,
+} from "../surfaces/fluidGlassPolicy.ts"
 
 export interface BarWorkspaceView {
   readonly available: boolean
@@ -45,6 +48,7 @@ export interface BarOutputStatus {
   readonly namespace: string
   readonly targetId: string
   readonly presentation: "neutral" | "glass"
+  readonly fluidGlass: PanelFluidGlassPolicy
   readonly workspace: BarWorkspaceView
   readonly attachment: BarAttachment
   readonly attachmentReason: MonitorAttachmentReason
@@ -83,6 +87,9 @@ export interface DashPanelStatus {
   readonly id: DashPanelId
   readonly displayName: string
   readonly enabled: boolean
+  readonly fluidGlassEnabled: boolean
+  readonly globalFluidGlassEnabled: boolean
+  readonly fluidGlassEligible: boolean
   readonly monitorTarget: Readonly<{
     mode: DashPanelMonitorTarget["mode"]
     configuredConnectors: readonly string[]

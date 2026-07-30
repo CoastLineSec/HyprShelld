@@ -109,6 +109,35 @@ test("invalid floating geometry cannot replace the running panel definition", as
   assert.deepEqual(rejected, ["invalid"])
 })
 
+test("invalid per-panel Fluid Glass cannot replace the running definition", async () => {
+  const invalid = validateConfigDocument({
+    version: 2,
+    dashPanels: {
+      panels: [{
+        id: "dash1",
+        fluidGlassEnabled: "disabled",
+      }],
+    },
+  })
+  const applied = []
+  const rejected = []
+  const controller = new ConfigurationReloadController({
+    load: async () => ({
+      ...invalid,
+      path: "/config/hyprglassshell/config.json",
+      rawText: null,
+    }),
+    apply: async (loaded) => applied.push(loaded.effective.dashPanels),
+    applied: () => assert.fail("invalid panel policy must not be applied"),
+    rejected: (loaded) => rejected.push(loaded.validity),
+    failed: (error) => assert.fail(error),
+  })
+
+  await controller.request()
+  assert.deepEqual(applied, [])
+  assert.deepEqual(rejected, ["invalid"])
+})
+
 test("serializes reloads and coalesces requests made during an active load", async () => {
   const first = deferred()
   const second = deferred()
