@@ -357,6 +357,7 @@ async function executeHarness() {
     displayName,
     enabled,
     monitorTarget = { mode: "all" },
+    floatingGeometry,
   ) => {
     mkdirSync(hgsConfigRoot, { recursive: true })
     writeFileSync(
@@ -370,6 +371,7 @@ async function executeHarness() {
             displayName,
             enabled,
             monitorTarget,
+            ...(floatingGeometry ? { floatingGeometry } : {}),
           }],
         },
       }),
@@ -480,6 +482,10 @@ async function executeHarness() {
         resolvedConnectors: ["WAYLAND-1"],
         unresolvedConnectors: [],
       },
+      floatingGeometry: {
+        margins: { top: 8, right: 12, bottom: 8, left: 12 },
+        roundness: 18,
+      },
       runtimeInstanceIds: ["dash1@WAYLAND-1"],
     }])
     assert.equal(status.result.bars.clock.available, true)
@@ -517,6 +523,93 @@ async function executeHarness() {
       renamed.bars.outputs[0].namespace,
       "hgs:dash:dash1:WAYLAND-1",
     )
+
+    const asymmetricFloatingGeometry = {
+      margins: { top: 3, right: 21, bottom: 9, left: 7 },
+      roundness: 6,
+    }
+    writeDashPanelConfig(
+      "Development Panel",
+      true,
+      { mode: "all" },
+      asymmetricFloatingGeometry,
+    )
+    const geometryReload = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      geometryReload.status,
+      0,
+      geometryReload.stderr || geometryReload.stdout,
+    )
+    const customGeometry = await poll(
+      "custom asymmetric floating geometry to apply",
+      () => {
+        const current = shellStatus(nestedEnvironment)
+        const output = current?.bars?.outputs?.[0]
+        return output?.geometry?.margins?.left === 7 &&
+          output.geometry.margins.right === 21 &&
+          output.geometry.cornerRadii.topLeft === 6
+          ? current
+          : null
+      },
+    )
+    assert.deepEqual(
+      customGeometry.bars.panels[0].floatingGeometry,
+      asymmetricFloatingGeometry,
+    )
+    assert.deepEqual(
+      customGeometry.bars.outputs[0].resolvedFloatingGeometry.geometry
+        .materialRect,
+      { x: 7, y: 3, width: primaryBarWidth - 28, height: 44 },
+    )
+    assert.equal(customGeometry.bars.outputs[0].geometry.reservedHeight, 56)
+    assert.equal(customGeometry.bars.outputs[0].transition.exclusiveZone, 56)
+
+    writeDashPanelConfig(
+      "Development Panel",
+      true,
+      { mode: "all" },
+      { margins: { left: -1 } },
+    )
+    const invalidGeometryReload = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      invalidGeometryReload.status,
+      0,
+      invalidGeometryReload.stderr || invalidGeometryReload.stdout,
+    )
+    const rejectedGeometry = await poll(
+      "invalid floating geometry to preserve the running geometry",
+      () => {
+        const current = shellStatus(nestedEnvironment)
+        return current?.configuration?.validity === "invalid" &&
+          current?.bars?.outputs?.[0]?.geometry?.margins?.left === 7
+          ? current
+          : null
+      },
+    )
+    assert.deepEqual(
+      rejectedGeometry.bars.panels[0].floatingGeometry,
+      asymmetricFloatingGeometry,
+    )
+
+    writeDashPanelConfig("Development Panel", true)
+    const restoreGeometry = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      restoreGeometry.status,
+      0,
+      restoreGeometry.stderr || restoreGeometry.stdout,
+    )
+    await poll("default floating geometry to return", () => {
+      const current = shellStatus(nestedEnvironment)
+      return current?.bars?.outputs?.[0]?.geometry?.margins?.left === 12
+        ? current
+        : null
+    })
 
     writeDashPanelConfig("Development Panel", false)
     const disableReload = run([shellExecutable, "reload"], {
@@ -591,6 +684,36 @@ async function executeHarness() {
         : null
     )
 
+    const restoredFloatingGeometry = {
+      margins: { top: 5, right: 18, bottom: 11, left: 6 },
+      roundness: 9,
+    }
+    writeDashPanelConfig(
+      "Development Panel",
+      true,
+      { mode: "all" },
+      restoredFloatingGeometry,
+    )
+    const attachedGeometryReload = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      attachedGeometryReload.status,
+      0,
+      attachedGeometryReload.stderr || attachedGeometryReload.stdout,
+    )
+    const attachedAfterReload = await poll(
+      "attached geometry to remain fixed after floating settings reload",
+      () => {
+        const current = shellStatus(nestedEnvironment)
+        return current?.bars?.outputs?.[0]?.attachment === "attached" &&
+          current?.bars?.panels?.[0]?.floatingGeometry?.roundness === 9
+          ? current
+          : null
+      },
+    )
+    assertAttachedGeometry(attachedAfterReload.bars.outputs[0], primaryBarWidth)
+
     const workspaceChange = nestedCommand(
       environment,
       instance,
@@ -617,7 +740,24 @@ async function executeHarness() {
         : null
     })
     const inactive = shellStatus(nestedEnvironment)
-    assertFloatingGeometry(inactive.bars.outputs[0], primaryBarWidth)
+    assert.deepEqual(inactive.bars.outputs[0].geometry, {
+      margins: restoredFloatingGeometry.margins,
+      barHeight: 44,
+      reservedHeight: 60,
+      materialRect: {
+        x: 6,
+        y: 5,
+        width: primaryBarWidth - 24,
+        height: 44,
+      },
+      cornerRadii: {
+        topLeft: 9,
+        topRight: 9,
+        bottomRight: 9,
+        bottomLeft: 9,
+      },
+      fluidGlassShape: "rounded-rect",
+    })
     await poll("the floating exclusive zone to reach Hyprland", () =>
       nestedJson(environment, instance, "monitors")[0].reserved[1] === 60
         ? true
@@ -653,7 +793,9 @@ async function executeHarness() {
         ? current
         : null
     })
-    assertFloatingGeometry(restored.bars.outputs[0], primaryBarWidth)
+    assert.equal(restored.bars.outputs[0].geometry.margins.left, 6)
+    assert.equal(restored.bars.outputs[0].geometry.margins.right, 18)
+    assert.equal(restored.bars.outputs[0].geometry.cornerRadii.topLeft, 9)
 
     const fullscreen = nestedCommand(
       environment,
@@ -859,6 +1001,10 @@ async function executeHarness() {
         configuredConnectors: [secondConnector],
         resolvedConnectors: [],
         unresolvedConnectors: [secondConnector],
+      },
+      floatingGeometry: {
+        margins: { top: 8, right: 12, bottom: 8, left: 12 },
+        roundness: 18,
       },
       runtimeInstanceIds: [],
     })

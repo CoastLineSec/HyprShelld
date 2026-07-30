@@ -4,8 +4,10 @@
  * Both the GTK surface and the Fluid Glass target are derived from the values
  * here. Reconstructing either one independently allows the compositor material
  * and the widget to disagree, which is visible as a misaligned or stale glass
- * edge, so every consumer takes its numbers from `barGeometryFor`.
+ * edge, so every consumer takes its numbers from `resolveBarGeometry`.
  */
+
+import type { DashPanelFloatingGeometry } from "../dash/types.ts"
 
 export type BarAttachment = "floating" | "attached"
 
@@ -38,17 +40,31 @@ export interface BarGeometry {
   readonly rect: BarRect
 }
 
+export type BarGeometryFailure =
+  | "invalid-monitor-size"
+  | "horizontal-margins-exceed-monitor"
+  | "vertical-margins-exceed-monitor"
+  | "roundness-exceeds-panel"
+
+export type BarGeometryResolution =
+  | Readonly<{
+      state: "resolved"
+      reason: null
+      geometry: BarGeometry
+    }>
+  | Readonly<{
+      state: "unavailable"
+      reason: BarGeometryFailure
+      geometry: null
+    }>
+
+export interface BarMonitorGeometry {
+  readonly width: number
+  readonly height: number
+}
+
 /** Content height of the bar itself, excluding any outer margin. */
 export const BAR_CONTENT_HEIGHT = 44
-
-/** Outer spacing that makes the floating bar read as a detached surface. */
-export const BAR_FLOATING_MARGIN = Object.freeze({
-  horizontal: 12,
-  vertical: 8,
-})
-
-/** Corner radius applied to every corner of the floating bar. */
-export const BAR_CORNER_RADIUS = 18
 
 /**
  * Attached state collapses every margin, not only the top and sides.
@@ -64,20 +80,6 @@ const ATTACHED_MARGINS: BarMargins = Object.freeze({
   left: 0,
 })
 
-const FLOATING_MARGINS: BarMargins = Object.freeze({
-  top: BAR_FLOATING_MARGIN.vertical,
-  right: BAR_FLOATING_MARGIN.horizontal,
-  bottom: BAR_FLOATING_MARGIN.vertical,
-  left: BAR_FLOATING_MARGIN.horizontal,
-})
-
-const FLOATING_CORNERS: BarCorners = Object.freeze({
-  topLeft: BAR_CORNER_RADIUS,
-  topRight: BAR_CORNER_RADIUS,
-  bottomRight: BAR_CORNER_RADIUS,
-  bottomLeft: BAR_CORNER_RADIUS,
-})
-
 /** Attached presentation is one straight rectangular strip across the output. */
 const ATTACHED_CORNERS: BarCorners = Object.freeze({
   topLeft: 0,
@@ -87,36 +89,88 @@ const ATTACHED_CORNERS: BarCorners = Object.freeze({
 })
 
 /**
- * Resolves the complete geometry for one monitor.
+ * Resolves one endpoint against a monitor's logical geometry.
  *
- * Returns null when the monitor is too narrow to hold a bar, which the caller
- * treats as "publish no surface for this output" rather than as an error.
+ * Configuration stores intent. This resolver is the only place that turns
+ * that intent into GTK, input-region and Fluid Glass geometry.
  */
-export function barGeometryFor(
+export function resolveBarGeometry(
   attachment: BarAttachment,
-  monitorWidth: number,
-): BarGeometry | null {
-  if (!Number.isFinite(monitorWidth) || monitorWidth <= 0) return null
+  monitor: BarMonitorGeometry,
+  floating: DashPanelFloatingGeometry,
+): BarGeometryResolution {
+  if (
+    !Number.isFinite(monitor.width) ||
+    !Number.isFinite(monitor.height) ||
+    monitor.width <= 0 ||
+    monitor.height <= 0
+  ) {
+    return Object.freeze({
+      state: "unavailable",
+      reason: "invalid-monitor-size",
+      geometry: null,
+    })
+  }
 
-  const margins = attachment === "attached"
+  const margins: BarMargins = attachment === "attached"
     ? ATTACHED_MARGINS
-    : FLOATING_MARGINS
-  const width = monitorWidth - margins.left - margins.right
-  if (width <= 0) return null
+    : floating.margins
+  const width = monitor.width - margins.left - margins.right
+  if (width <= 0) {
+    return Object.freeze({
+      state: "unavailable",
+      reason: "horizontal-margins-exceed-monitor",
+      geometry: null,
+    })
+  }
+  if (margins.top + BAR_CONTENT_HEIGHT + margins.bottom > monitor.height) {
+    return Object.freeze({
+      state: "unavailable",
+      reason: "vertical-margins-exceed-monitor",
+      geometry: null,
+    })
+  }
+
+  const roundness = attachment === "attached" ? 0 : floating.roundness
+  if (roundness > Math.min(width, BAR_CONTENT_HEIGHT) / 2) {
+    return Object.freeze({
+      state: "unavailable",
+      reason: "roundness-exceeds-panel",
+      geometry: null,
+    })
+  }
+  const corners = attachment === "attached"
+    ? ATTACHED_CORNERS
+    : Object.freeze({
+        topLeft: roundness,
+        topRight: roundness,
+        bottomRight: roundness,
+        bottomLeft: roundness,
+      })
 
   return Object.freeze({
-    attachment,
-    margins,
-    corners: attachment === "attached"
-      ? ATTACHED_CORNERS
-      : FLOATING_CORNERS,
-    rect: Object.freeze({
-      x: margins.left,
-      y: margins.top,
-      width,
-      height: BAR_CONTENT_HEIGHT,
+    state: "resolved",
+    reason: null,
+    geometry: Object.freeze({
+      attachment,
+      margins: Object.freeze({ ...margins }),
+      corners,
+      rect: Object.freeze({
+        x: margins.left,
+        y: margins.top,
+        width,
+        height: BAR_CONTENT_HEIGHT,
+      }),
     }),
   })
+}
+
+export function barGeometryFor(
+  attachment: BarAttachment,
+  monitor: BarMonitorGeometry,
+  floating: DashPanelFloatingGeometry,
+): BarGeometry | null {
+  return resolveBarGeometry(attachment, monitor, floating).geometry
 }
 
 /**

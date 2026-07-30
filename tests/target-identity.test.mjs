@@ -3,6 +3,9 @@ import test from "node:test"
 
 import { barGeometryFor } from "../src/bar/geometry.ts"
 import {
+  DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
+} from "../src/dash/types.ts"
+import {
   barGlassTarget,
   createDashPanelTargetIdentity,
 } from "../src/surfaces/targetIdentity.ts"
@@ -17,7 +20,14 @@ test("uses one deterministic namespace source for surface and plugin identity", 
     namespace: "hgs:dash:dash1:DP-1",
     targetId: "dash-dash1-DP-1",
   })
-  const target = barGlassTarget(identity, barGeometryFor("floating", 1024))
+  const target = barGlassTarget(
+    identity,
+    barGeometryFor(
+      "floating",
+      { width: 1024, height: 768 },
+      DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
+    ),
+  )
   assert.equal(target.selector.namespace, identity.namespace)
   assert.deepEqual(target.geometry, {
     space: "surface-local",
@@ -34,7 +44,14 @@ test("uses one deterministic namespace source for surface and plugin identity", 
 
 test("attached bars publish one full-width square-cornered rectangle", () => {
   const identity = createDashPanelTargetIdentity("dash1", "DP-1")
-  const target = barGlassTarget(identity, barGeometryFor("attached", 3440))
+  const target = barGlassTarget(
+    identity,
+    barGeometryFor(
+      "attached",
+      { width: 3440, height: 1440 },
+      DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
+    ),
+  )
   assert.deepEqual(target.geometry, {
     space: "surface-local",
     x: 0,

@@ -64,6 +64,8 @@ export function BarSurface({
   let destroyed = false
   let tickCallback = 0
   let realizeSignal = 0
+  let radiusProvider: Gtk.CssProvider | null = null
+  let appliedRadius: number | null = null
   let transitionRevision = 0
   const prepareWaiters = new Set<() => void>()
   let currentRect = geometry?.rect ?? null
@@ -104,6 +106,7 @@ export function BarSurface({
     envelopeHeight: number,
   ): void => {
     if (destroyed || !content || !envelope) return
+    content.visible = true
     const monitorWidth = monitor.get_geometry().width
     content.marginTop = rect.y
     content.marginBottom = Math.max(
@@ -114,10 +117,18 @@ export function BarSurface({
     content.marginEnd = Math.max(0, monitorWidth - rect.x - rect.width)
     content.heightRequest = rect.height
     envelope.heightRequest = envelopeHeight
-    if (radius === 0) {
-      content.add_css_class("hgs-bar-attached")
-    } else {
-      content.remove_css_class("hgs-bar-attached")
+    if (radius !== appliedRadius) {
+      if (!radiusProvider) {
+        radiusProvider = new Gtk.CssProvider()
+        content.get_style_context().add_provider(
+          radiusProvider,
+          Gtk.STYLE_PROVIDER_PRIORITY_USER,
+        )
+      }
+      radiusProvider.load_from_string(
+        `.hgs-bar-surface { border-radius: ${radius}px; }`,
+      )
+      appliedRadius = radius
     }
     if (workspaceLabel) {
       workspaceLabel.maxWidthChars = workspaceCharacterLimit(rect.width)
@@ -161,6 +172,16 @@ export function BarSurface({
     transitionState = "settled"
     activeMorph = null
     destinationGeometry = value
+    if (!value) {
+      content.visible = false
+      envelope.heightRequest = 0
+      currentRect = null
+      currentRadius = 0
+      setInputRegion(null)
+      if (layerWindow) Gtk4LayerShell.set_exclusive_zone(layerWindow, 0)
+      exclusiveZone = 0
+      return
+    }
     const rect = value?.rect ?? {
       x: 0,
       y: 0,
@@ -269,6 +290,9 @@ export function BarSurface({
         state: transitionState,
         transitionId: activeMorph?.transitionId ?? null,
         source: activeMorph?.source ?? null,
+        current: currentRect
+          ? Object.freeze({ rect: currentRect, radius: currentRadius })
+          : null,
         destination: activeMorph?.destination ?? (
           destinationGeometry
             ? Object.freeze({
@@ -400,6 +424,10 @@ export function BarSurface({
         realizeSignal = 0
       }
       content?.remove_css_class("hgs-bar-glass")
+      if (content && radiusProvider) {
+        content.get_style_context().remove_provider(radiusProvider)
+      }
+      radiusProvider = null
       window.destroy()
       content = null
       envelope = null

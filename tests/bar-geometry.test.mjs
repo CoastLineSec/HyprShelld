@@ -3,18 +3,31 @@ import test from "node:test"
 
 import {
   BAR_CONTENT_HEIGHT,
-  BAR_CORNER_RADIUS,
   barGeometryEquals,
   barGeometryFor,
   barReservedHeight,
   cornersAreUniform,
+  resolveBarGeometry,
 } from "../src/bar/geometry.ts"
+import {
+  DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
+} from "../src/dash/types.ts"
 import {
   affectsAttachment,
   resolveMonitorAttachment,
 } from "../src/services/hyprland/monitorAttachment.ts"
 
 const MONITOR_WIDTH = 3440
+const MONITOR_HEIGHT = 1440
+
+function geometry(
+  attachment,
+  width = MONITOR_WIDTH,
+  height = MONITOR_HEIGHT,
+  floating = DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
+) {
+  return barGeometryFor(attachment, { width, height }, floating)
+}
 
 function monitor(name, activeWorkspaceId) {
   return { name, activeWorkspaceId }
@@ -175,14 +188,14 @@ test("only events that can change on-screen maximized windows refresh", () => {
 })
 
 test("floating geometry keeps outer spacing on every side", () => {
-  const geometry = barGeometryFor("floating", MONITOR_WIDTH)
-  assert.deepEqual(geometry.margins, {
+  const value = geometry("floating")
+  assert.deepEqual(value.margins, {
     top: 8,
     right: 12,
     bottom: 8,
     left: 12,
   })
-  assert.deepEqual(geometry.rect, {
+  assert.deepEqual(value.rect, {
     x: 12,
     y: 8,
     width: MONITOR_WIDTH - 24,
@@ -191,14 +204,14 @@ test("floating geometry keeps outer spacing on every side", () => {
 })
 
 test("attached geometry is one full-width rectangle with no margin", () => {
-  const geometry = barGeometryFor("attached", MONITOR_WIDTH)
-  assert.deepEqual(geometry.margins, {
+  const value = geometry("attached")
+  assert.deepEqual(value.margins, {
     top: 0,
     right: 0,
     bottom: 0,
     left: 0,
   })
-  assert.deepEqual(geometry.rect, {
+  assert.deepEqual(value.rect, {
     x: 0,
     y: 0,
     width: MONITOR_WIDTH,
@@ -207,16 +220,16 @@ test("attached geometry is one full-width rectangle with no margin", () => {
 })
 
 test("per-corner radii follow the attachment state", () => {
-  assert.deepEqual(barGeometryFor("floating", MONITOR_WIDTH).corners, {
-    topLeft: BAR_CORNER_RADIUS,
-    topRight: BAR_CORNER_RADIUS,
-    bottomRight: BAR_CORNER_RADIUS,
-    bottomLeft: BAR_CORNER_RADIUS,
+  assert.deepEqual(geometry("floating").corners, {
+    topLeft: 18,
+    topRight: 18,
+    bottomRight: 18,
+    bottomLeft: 18,
   })
 })
 
 test("attached geometry has four zero corner radii", () => {
-  const corners = barGeometryFor("attached", MONITOR_WIDTH).corners
+  const corners = geometry("attached").corners
   assert.equal(corners.topLeft, 0)
   assert.equal(corners.topRight, 0)
   assert.equal(corners.bottomRight, 0)
@@ -225,18 +238,18 @@ test("attached geometry has four zero corner radii", () => {
 
 test("uniform corners are recognized so the glass can stay a rounded rect", () => {
   assert.equal(
-    cornersAreUniform(barGeometryFor("floating", MONITOR_WIDTH).corners),
+    cornersAreUniform(geometry("floating").corners),
     true,
   )
   assert.equal(
-    cornersAreUniform(barGeometryFor("attached", MONITOR_WIDTH).corners),
+    cornersAreUniform(geometry("attached").corners),
     true,
   )
 })
 
 test("attached state reserves exactly the bar so a window sits flush beneath it", () => {
-  const floating = barGeometryFor("floating", MONITOR_WIDTH)
-  const attached = barGeometryFor("attached", MONITOR_WIDTH)
+  const floating = geometry("floating")
+  const attached = geometry("attached")
   assert.equal(barReservedHeight(floating), 8 + BAR_CONTENT_HEIGHT + 8)
   assert.equal(barReservedHeight(attached), BAR_CONTENT_HEIGHT)
 })
@@ -245,47 +258,157 @@ test("the reserved zone always ends where the bar ends", () => {
   // No hidden gap: whatever the state, the bottom of the reserved zone is the
   // bottom of the surface the bar draws.
   for (const attachment of ["floating", "attached"]) {
-    const geometry = barGeometryFor(attachment, MONITOR_WIDTH)
+    const value = geometry(attachment)
     assert.equal(
-      barReservedHeight(geometry),
-      geometry.rect.y + geometry.rect.height + geometry.margins.bottom,
+      barReservedHeight(value),
+      value.rect.y + value.rect.height + value.margins.bottom,
     )
   }
 })
 
 test("a monitor too narrow for the margins publishes no geometry", () => {
-  assert.equal(barGeometryFor("floating", 24), null)
-  assert.equal(barGeometryFor("floating", 0), null)
-  assert.equal(barGeometryFor("floating", Number.NaN), null)
+  assert.equal(geometry("floating", 24), null)
+  assert.equal(geometry("floating", 0), null)
+  assert.equal(geometry("floating", Number.NaN), null)
   // Attached has no horizontal margin, so the same width still resolves.
-  assert.equal(barGeometryFor("attached", 24)?.rect.width, 24)
+  assert.equal(geometry("attached", 24)?.rect.width, 24)
 })
 
 test("resolved geometry equality suppresses only true no-op updates", () => {
   assert.equal(
     barGeometryEquals(
-      barGeometryFor("floating", MONITOR_WIDTH),
-      barGeometryFor("floating", MONITOR_WIDTH),
+      geometry("floating"),
+      geometry("floating"),
     ),
     true,
   )
   assert.equal(
     barGeometryEquals(
-      barGeometryFor("floating", MONITOR_WIDTH),
-      barGeometryFor("attached", MONITOR_WIDTH),
+      geometry("floating"),
+      geometry("attached"),
     ),
     false,
   )
   assert.equal(
     barGeometryEquals(
-      barGeometryFor("floating", MONITOR_WIDTH),
-      barGeometryFor("floating", MONITOR_WIDTH - 1),
+      geometry("floating"),
+      geometry("floating", MONITOR_WIDTH - 1),
     ),
     false,
   )
   assert.equal(barGeometryEquals(null, null), true)
   assert.equal(
-    barGeometryEquals(null, barGeometryFor("floating", MONITOR_WIDTH)),
+    barGeometryEquals(null, geometry("floating")),
     false,
   )
+})
+
+test("custom symmetric and asymmetric margins resolve exactly", () => {
+  const symmetric = geometry("floating", 2560, 1440, {
+    margins: { top: 16, right: 20, bottom: 16, left: 20 },
+    roundness: 10,
+  })
+  assert.deepEqual(symmetric.rect, {
+    x: 20,
+    y: 16,
+    width: 2520,
+    height: 44,
+  })
+  assert.equal(barReservedHeight(symmetric), 76)
+
+  const asymmetric = geometry("floating", 1920, 1080, {
+    margins: { top: 3, right: 21, bottom: 9, left: 7 },
+    roundness: 6,
+  })
+  assert.deepEqual(asymmetric.margins, {
+    top: 3,
+    right: 21,
+    bottom: 9,
+    left: 7,
+  })
+  assert.deepEqual(asymmetric.rect, {
+    x: 7,
+    y: 3,
+    width: 1892,
+    height: 44,
+  })
+  assert.equal(barReservedHeight(asymmetric), 56)
+})
+
+test("zero margins and zero roundness remain a valid floating intent", () => {
+  const value = geometry("floating", 800, 600, {
+    margins: { top: 0, right: 0, bottom: 0, left: 0 },
+    roundness: 0,
+  })
+  assert.deepEqual(value.rect, { x: 0, y: 0, width: 800, height: 44 })
+  assert.deepEqual(value.corners, {
+    topLeft: 0,
+    topRight: 0,
+    bottomRight: 0,
+    bottomLeft: 0,
+  })
+  assert.equal(value.attachment, "floating")
+})
+
+test("the largest valid roundness resolves without clamping", () => {
+  const value = geometry("floating", 80, 120, {
+    margins: { top: 1, right: 2, bottom: 3, left: 2 },
+    roundness: 22,
+  })
+  assert.equal(value.corners.topLeft, 22)
+})
+
+test("geometry fails per monitor when stored intent cannot fit", () => {
+  const floating = {
+    margins: { top: 8, right: 12, bottom: 8, left: 12 },
+    roundness: 18,
+  }
+  assert.deepEqual(
+    resolveBarGeometry("floating", { width: 24, height: 1080 }, floating),
+    {
+      state: "unavailable",
+      reason: "horizontal-margins-exceed-monitor",
+      geometry: null,
+    },
+  )
+  assert.equal(
+    resolveBarGeometry(
+      "floating",
+      { width: 1080, height: 59 },
+      floating,
+    ).reason,
+    "vertical-margins-exceed-monitor",
+  )
+  assert.equal(
+    resolveBarGeometry(
+      "floating",
+      { width: 50, height: 1920 },
+      { ...floating, roundness: 14 },
+    ).reason,
+    "roundness-exceeds-panel",
+  )
+})
+
+test("portrait and landscape monitors resolve the same stored intent independently", () => {
+  const floating = {
+    margins: { top: 4, right: 9, bottom: 10, left: 13 },
+    roundness: 12,
+  }
+  assert.equal(geometry("floating", 3440, 1440, floating).rect.width, 3418)
+  assert.equal(geometry("floating", 1080, 1920, floating).rect.width, 1058)
+})
+
+test("attached geometry ignores floating customization", () => {
+  const attached = geometry("attached", 3440, 1440, {
+    margins: { top: 100, right: 200, bottom: 300, left: 400 },
+    roundness: 22,
+  })
+  assert.deepEqual(attached.rect, {
+    x: 0,
+    y: 0,
+    width: 3440,
+    height: 44,
+  })
+  assert.equal(barReservedHeight(attached), 44)
+  assert.deepEqual(new Set(Object.values(attached.corners)), new Set([0]))
 })

@@ -227,6 +227,7 @@ test("documents only the implemented Dash Panel contract", () => {
   assert.match(page, /12 logical pixels of space at each side/i)
   assert.match(page, /8\s+logical pixels above and below/i)
   assert.match(page, /reserves 60 logical pixels/i)
+  assert.match(page, /floating margin and the uniform roundness can be changed/i)
   assert.match(page, /all four shell-owned margins become zero/i)
   assert.match(page, /all four corners become square/i)
   assert.match(page, /exclusive area becomes exactly the 44-pixel bar height/i)
@@ -236,6 +237,28 @@ test("documents only the implemented Dash Panel contract", () => {
     page,
     /configurable edge|multiple bars|system tray|audio control|network control/i,
   )
+})
+
+test("documents a valid custom floating geometry", () => {
+  const page = readFileSync(
+    join(wikiRoot, "configuration", "index.md"),
+    "utf8",
+  )
+  const blocks = [...page.matchAll(/```json\n([\s\S]*?)\n```/g)]
+  assert.equal(blocks.length >= 3, true)
+  const custom = JSON.parse(blocks[2][1])
+  const result = validateConfigDocument(custom)
+
+  assert.equal(result.validity, "valid")
+  assert.deepEqual(
+    result.effective.dashPanels.panels[0].floatingGeometry,
+    {
+      margins: { top: 10, right: 25, bottom: 6, left: 18 },
+      roundness: 12,
+    },
+  )
+  assert.match(page, /attached panel remains\s+full-width and square/i)
+  assert.match(page, /resolvedFloatingGeometry/)
 })
 
 test("documents a valid selected-monitor configuration", () => {

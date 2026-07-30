@@ -579,7 +579,7 @@ async function executeHarness() {
       }),
       { mode: 0o600 },
     )
-    writeMonitorTarget = (monitorTarget) => {
+    writeMonitorTarget = (monitorTarget, floatingGeometry) => {
       writeFileSync(
         hgsConfigPath,
         JSON.stringify({
@@ -593,6 +593,7 @@ async function executeHarness() {
               displayName: "Dash Panel",
               enabled: true,
               monitorTarget,
+              ...(floatingGeometry ? { floatingGeometry } : {}),
             }],
           },
         }),
@@ -778,6 +779,10 @@ async function executeHarness() {
         resolvedConnectors: ["WAYLAND-1"],
         unresolvedConnectors: [],
       },
+      floatingGeometry: {
+        margins: { top: 8, right: 12, bottom: 8, left: 12 },
+        roundness: 18,
+      },
       runtimeInstanceIds: ["dash1@WAYLAND-1"],
     }])
     assert.equal(final.bars.clock.available, true)
@@ -891,6 +896,108 @@ async function executeHarness() {
         : null
     }, GLASS_TIMEOUT_MS)
     assertFloatingBar(reversed.status.bars.outputs[0])
+
+    const customFloatingGeometry = {
+      margins: { top: 4, right: 22, bottom: 10, left: 6 },
+      roundness: 7,
+    }
+    assert.equal(typeof writeMonitorTarget, "function")
+    writeMonitorTarget({ mode: "all" }, customFloatingGeometry)
+    const customReload = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      customReload.status,
+      0,
+      customReload.stderr || customReload.stdout,
+    )
+    const customReloadActive = await poll(
+      "the custom geometry reload morph to remain glass",
+      () => {
+        const status = shellStatus(nestedEnvironment)
+        const pluginStatus = hfgRequest(
+          nestedEnvironment,
+          nestedInstance,
+          "status",
+        )
+        return status?.bars?.outputs?.[0]?.transition?.state === "active" &&
+          status?.bars?.outputs?.[0]?.presentation === "glass" &&
+          status?.bars?.neutral === 0 &&
+          pluginStatus.presentation_morphs?.active === 1
+          ? { status, pluginStatus }
+          : null
+      },
+      GLASS_TIMEOUT_MS,
+    )
+    assert.equal(
+      customReloadActive.status.bars.outputs[0].transition.destination.radius,
+      7,
+    )
+    const customSettled = await poll(
+      "custom glass geometry to settle",
+      () => {
+        const status = shellStatus(nestedEnvironment)
+        const output = status?.bars?.outputs?.[0]
+        return output?.transition?.state === "settled" &&
+          output?.presentation === "glass" &&
+          output?.geometry?.margins?.left === 6 &&
+          output?.geometry?.margins?.right === 22 &&
+          output?.geometry?.cornerRadii?.topLeft === 7
+          ? status
+          : null
+      },
+      GLASS_TIMEOUT_MS,
+    )
+    assert.deepEqual(
+      customSettled.bars.panels[0].floatingGeometry,
+      customFloatingGeometry,
+    )
+    assert.equal(customSettled.bars.outputs[0].geometry.reservedHeight, 58)
+    assert.deepEqual(
+      customSettled.bars.outputs[0].geometry.materialRect,
+      { x: 6, y: 4, width: 1252, height: 44 },
+    )
+
+    writeMonitorTarget(
+      { mode: "all" },
+      { margins: { left: -1 } },
+    )
+    const invalidGeometryReload = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      invalidGeometryReload.status,
+      0,
+      invalidGeometryReload.stderr || invalidGeometryReload.stdout,
+    )
+    await poll("invalid glass geometry reload to preserve current geometry", () => {
+      const status = shellStatus(nestedEnvironment)
+      return status?.configuration?.validity === "invalid" &&
+        status?.bars?.outputs?.[0]?.geometry?.margins?.left === 6 &&
+        status?.bars?.outputs?.[0]?.presentation === "glass"
+        ? status
+        : null
+    }, GLASS_TIMEOUT_MS)
+
+    writeMonitorTarget({ mode: "all" })
+    const defaultGeometryReload = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      defaultGeometryReload.status,
+      0,
+      defaultGeometryReload.stderr || defaultGeometryReload.stdout,
+    )
+    await poll("default glass geometry to settle again", () => {
+      const status = shellStatus(nestedEnvironment)
+      const output = status?.bars?.outputs?.[0]
+      return output?.transition?.state === "settled" &&
+        output?.presentation === "glass" &&
+        output?.geometry?.margins?.left === 12 &&
+        output?.geometry?.cornerRadii?.topLeft === 18
+        ? status
+        : null
+    }, GLASS_TIMEOUT_MS)
 
     const createSecondOutput = checkedHyprctl(
       nestedEnvironment,

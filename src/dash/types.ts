@@ -10,11 +10,34 @@ export type DashPanelMonitorTarget =
       connectors: readonly string[]
     }>
 
+export interface DashPanelFloatingMargins {
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+  readonly left: number
+}
+
+export interface DashPanelFloatingGeometry {
+  readonly margins: DashPanelFloatingMargins
+  readonly roundness: number
+}
+
+/**
+ * GTK margin and size requests use signed 32-bit integers. Capping each
+ * vertical margin at half the available range keeps top + panel + bottom
+ * representable before monitor-specific validation rejects unusable geometry.
+ */
+export const MAX_DASH_PANEL_FLOATING_MARGIN = 1_073_741_801
+
+/** A 44px-tall panel can carry at most a 22px uniform corner radius. */
+export const MAX_DASH_PANEL_ROUNDNESS = 22
+
 export interface DashPanelDefinition {
   readonly id: DashPanelId
   readonly displayName: string
   readonly enabled: boolean
   readonly monitorTarget: DashPanelMonitorTarget
+  readonly floatingGeometry: DashPanelFloatingGeometry
 }
 
 export interface DashPanelCollection {
@@ -34,11 +57,23 @@ export interface DashPanelInstanceIdentity {
 export const DEFAULT_DASH_PANEL_MONITOR_TARGET: DashPanelMonitorTarget =
   Object.freeze({ mode: "all" })
 
+export const DEFAULT_DASH_PANEL_FLOATING_GEOMETRY: DashPanelFloatingGeometry =
+  Object.freeze({
+    margins: Object.freeze({
+      top: 8,
+      right: 12,
+      bottom: 8,
+      left: 12,
+    }),
+    roundness: 18,
+  })
+
 export const DEFAULT_DASH_PANEL: DashPanelDefinition = Object.freeze({
   id: PRIMARY_DASH_PANEL_ID,
   displayName: DEFAULT_DASH_PANEL_NAME,
   enabled: true,
   monitorTarget: DEFAULT_DASH_PANEL_MONITOR_TARGET,
+  floatingGeometry: DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
 })
 
 export const DEFAULT_DASH_PANEL_COLLECTION: DashPanelCollection =

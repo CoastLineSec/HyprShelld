@@ -26,12 +26,15 @@ Collisions within one process receive a numeric suffix.
 
 | State | Margins (top, right, bottom, left) | Corner radii (top-left, top-right, bottom-right, bottom-left) | Reserved height | Fluid Glass shape |
 | --- | --- | --- | --- | --- |
-| Floating | `8, 12, 8, 12` | `18, 18, 18, 18` | `60` | Rounded rectangle |
+| Floating default | `8, 12, 8, 12` | `18, 18, 18, 18` | `60` | Rounded rectangle |
 | Attached | `0, 0, 0, 0` | `0, 0, 0, 0` | `44` | Rounded rectangle with zero radius |
 
 All dimensions are logical pixels. The material rectangle begins at the left
 and top margins, is 44 pixels high, and spans the monitor width minus both
 horizontal margins.
+
+Floating margins are configurable per side and floating roundness accepts
+integers from 0 through 22. The attached row is fixed.
 
 The bar contains a leading workspace region, a true-centered clock region, and
 an empty trailing region. The workspace item is read-only. The clock uses
@@ -43,6 +46,7 @@ local system time and does not display seconds.
 | --- | --- |
 | Schema version | `2` |
 | Primary Dash Panel | `dash1`, display name `Dash Panel`, enabled, targets all monitors |
+| Floating Dash Panel geometry | Margins `8, 12, 8, 12`; roundness `18` |
 | Diagnostic level | `info` |
 | Fluid Glass enabled | `false` |
 | Glass level | `0.5` |

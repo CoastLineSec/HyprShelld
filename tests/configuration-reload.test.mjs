@@ -3,6 +3,7 @@ import test from "node:test"
 
 import { ConfigurationReloadController } from "../src/config/ConfigurationReloadController.ts"
 import { DEFAULT_CONFIG } from "../src/config/defaults.ts"
+import { validateConfigDocument } from "../src/config/validation.ts"
 
 function result(validity, glassLevel = 0.5) {
   return {
@@ -75,6 +76,37 @@ test("leaves running values unchanged for invalid and unsupported files", async 
   await controller.request()
 
   assert.deepEqual(rejected, ["invalid", "unsupported"])
+})
+
+test("invalid floating geometry cannot replace the running panel definition", async () => {
+  const invalid = validateConfigDocument({
+    version: 2,
+    dashPanels: {
+      panels: [{
+        id: "dash1",
+        floatingGeometry: {
+          margins: { left: -1 },
+        },
+      }],
+    },
+  })
+  const applied = []
+  const rejected = []
+  const controller = new ConfigurationReloadController({
+    load: async () => ({
+      ...invalid,
+      path: "/config/hyprglassshell/config.json",
+      rawText: null,
+    }),
+    apply: async (loaded) => applied.push(loaded.effective.dashPanels),
+    applied: () => assert.fail("invalid geometry must not be applied"),
+    rejected: (loaded) => rejected.push(loaded.validity),
+    failed: (error) => assert.fail(error),
+  })
+
+  await controller.request()
+  assert.deepEqual(applied, [])
+  assert.deepEqual(rejected, ["invalid"])
 })
 
 test("serializes reloads and coalesces requests made during an active load", async () => {

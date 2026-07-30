@@ -6,10 +6,11 @@ import Gtk from "gi://Gtk?version=4.0"
 import { BarSurface, type BarSurfaceHandle } from "../bar/BarSurface.tsx"
 import {
   barGeometryEquals,
-  barGeometryFor,
   barReservedHeight,
+  resolveBarGeometry,
   type BarAttachment,
   type BarGeometry,
+  type BarGeometryResolution,
 } from "../bar/geometry.ts"
 import {
   BAR_ATTACHMENT_MORPH_DURATION_MS,
@@ -23,6 +24,7 @@ import type {
 import { UNAVAILABLE_WORKSPACE, workspaceView } from "../bar/workspaceItem.ts"
 import { UNAVAILABLE_CLOCK } from "../services/time/ClockService.ts"
 import type { DashPanelDefinition } from "../dash/types.ts"
+import { floatingGeometriesEqual } from "../dash/floatingGeometry.ts"
 import {
   monitorTargetsEqual,
   resolveMonitorTarget,
@@ -54,6 +56,8 @@ interface SurfaceEntry {
   outputId: string
   connector: string
   surface: BarSurfaceHandle
+  floatingResolution: BarGeometryResolution
+  attachedResolution: BarGeometryResolution
   geometry: BarGeometry | null
   attachment: BarAttachment
   attachmentReason: MonitorAttachmentReason
@@ -141,6 +145,14 @@ export class SurfaceManager {
         const target = entry.geometry
           ? barGlassTarget(entry.identity, entry.geometry)
           : null
+        const floating = this.serializeGeometryResolution(
+          entry.identity,
+          entry.floatingResolution,
+        )
+        const attached = this.serializeGeometry(
+          entry.identity,
+          entry.attachedResolution.geometry,
+        )
         return Object.freeze({
           panelId: entry.panel.id,
           displayName: entry.panel.displayName,
@@ -155,15 +167,10 @@ export class SurfaceManager {
           attachment: entry.attachment,
           attachmentReason: entry.attachmentReason,
           transition: entry.surface.transitionStatus(),
+          resolvedFloatingGeometry: floating,
+          attachedGeometry: attached,
           geometry: entry.geometry && target
-            ? Object.freeze({
-                margins: entry.geometry.margins,
-                barHeight: entry.geometry.rect.height,
-                reservedHeight: barReservedHeight(entry.geometry),
-                materialRect: entry.geometry.rect,
-                cornerRadii: entry.geometry.corners,
-                fluidGlassShape: target.shape.kind,
-              })
+            ? this.serializeGeometry(entry.identity, entry.geometry)
             : null,
         })
       })
@@ -190,6 +197,7 @@ export class SurfaceManager {
             unresolvedConnectors:
               this.targetResolution.unresolvedConnectors,
           }),
+          floatingGeometry: this.panelDefinition.floatingGeometry,
           runtimeInstanceIds,
         }),
       ]),
@@ -302,19 +310,36 @@ export class SurfaceManager {
     )
     const enabledChanged =
       definition.enabled !== this.panelDefinition.enabled
+    const floatingGeometryChanged = !floatingGeometriesEqual(
+      definition.floatingGeometry,
+      this.panelDefinition.floatingGeometry,
+    )
     if (
       definition.displayName === this.panelDefinition.displayName &&
       !enabledChanged &&
-      !targetChanged
+      !targetChanged &&
+      !floatingGeometryChanged
     ) {
       return
     }
 
     this.panelDefinition = Object.freeze({ ...definition })
+    if (this.running && (enabledChanged || targetChanged)) this.reconcile()
+    let emitImmediately = false
     for (const entry of this.entries.values()) {
       entry.panel = this.panelDefinition
+      if (!floatingGeometryChanged) continue
+      const resolutions = this.geometryResolutionsForMonitor(entry.monitor)
+      entry.floatingResolution = resolutions.floating
+      entry.attachedResolution = resolutions.attached
+      if (entry.attachment !== "floating") continue
+      const result = this.transitionEntryToGeometry(
+        entry,
+        resolutions.floating.geometry,
+      )
+      emitImmediately = result === "immediate" || emitImmediately
     }
-    if (this.running && (enabledChanged || targetChanged)) this.reconcile()
+    if (emitImmediately) void this.emitTargets()
   }
 
   setTargetGlassReady(
@@ -439,7 +464,10 @@ export class SurfaceManager {
       const attachmentStatus = this.attachments.get(connector)
       const attachment: BarAttachment =
         attachmentStatus?.attachment ?? "floating"
-      const geometry = this.geometryForMonitor(monitor, attachment)
+      const resolutions = this.geometryResolutionsForMonitor(monitor)
+      const geometry = attachment === "attached"
+        ? resolutions.attached.geometry
+        : resolutions.floating.geometry
       const workspace = this.workspaceForConnector(connector)
       const surface = BarSurface({
         application: this.application,
@@ -464,6 +492,8 @@ export class SurfaceManager {
         glassReady: false,
         lifetime,
         surface,
+        floatingResolution: resolutions.floating,
+        attachedResolution: resolutions.attached,
         geometrySignal: 0,
       }
       entry.geometrySignal = monitor.connect("notify::geometry", () => {
@@ -474,10 +504,12 @@ export class SurfaceManager {
         ) {
           return
         }
-        const nextGeometry = this.geometryForMonitor(
-          monitor,
-          currentEntry.attachment,
-        )
+        const nextResolutions = this.geometryResolutionsForMonitor(monitor)
+        currentEntry.floatingResolution = nextResolutions.floating
+        currentEntry.attachedResolution = nextResolutions.attached
+        const nextGeometry = currentEntry.attachment === "attached"
+          ? nextResolutions.attached.geometry
+          : nextResolutions.floating.geometry
         if (barGeometryEquals(currentEntry.geometry, nextGeometry)) return
         currentEntry.glassReady = false
         currentEntry.surface.setGlassReady(false)
@@ -617,11 +649,106 @@ export class SurfaceManager {
     }
   }
 
-  private geometryForMonitor(
-    monitor: Gdk.Monitor,
-    attachment: BarAttachment,
-  ): BarGeometry | null {
-    return barGeometryFor(attachment, monitor.get_geometry().width)
+  private geometryResolutionsForMonitor(monitor: Gdk.Monitor): Readonly<{
+    floating: BarGeometryResolution
+    attached: BarGeometryResolution
+  }> {
+    const monitorGeometry = monitor.get_geometry()
+    const size = Object.freeze({
+      width: monitorGeometry.width,
+      height: monitorGeometry.height,
+    })
+    return Object.freeze({
+      floating: resolveBarGeometry(
+        "floating",
+        size,
+        this.panelDefinition.floatingGeometry,
+      ),
+      attached: resolveBarGeometry(
+        "attached",
+        size,
+        this.panelDefinition.floatingGeometry,
+      ),
+    })
+  }
+
+  private serializeGeometry(
+    identity: DashPanelTargetIdentity,
+    geometry: BarGeometry | null,
+  ): BarStatus["outputs"][number]["geometry"] {
+    if (!geometry) return null
+    const target = barGlassTarget(identity, geometry)
+    return Object.freeze({
+      margins: geometry.margins,
+      barHeight: geometry.rect.height,
+      reservedHeight: barReservedHeight(geometry),
+      materialRect: geometry.rect,
+      cornerRadii: geometry.corners,
+      fluidGlassShape: target.shape.kind,
+    })
+  }
+
+  private serializeGeometryResolution(
+    identity: DashPanelTargetIdentity,
+    resolution: BarGeometryResolution,
+  ): BarStatus["outputs"][number]["resolvedFloatingGeometry"] {
+    return Object.freeze({
+      state: resolution.state,
+      reason: resolution.reason,
+      geometry: this.serializeGeometry(identity, resolution.geometry),
+    })
+  }
+
+  private transitionEntryToGeometry(
+    entry: SurfaceEntry,
+    geometry: BarGeometry | null,
+  ): "unchanged" | "immediate" | "deferred" {
+    if (barGeometryEquals(entry.geometry, geometry)) return "unchanged"
+    const handoffTargetIds = attachmentHandoffTargets(
+      entry.identity.targetId,
+      entry.glassReady,
+      geometry !== null,
+    )
+    entry.geometry = geometry
+    if (handoffTargetIds.length > 0 && geometry) {
+      const morph = entry.surface.animationsEnabled()
+        ? Object.freeze({
+            targetId: entry.identity.targetId,
+            transitionId: `dash-morph-${++this.nextTransition}`,
+            durationMs: BAR_ATTACHMENT_MORPH_DURATION_MS,
+            easing: BAR_ATTACHMENT_MORPH_EASING,
+          })
+        : null
+      const transition: PendingHandoffTransition = {
+        entry,
+        lifetime: entry.lifetime,
+        geometry,
+        morph,
+      }
+      for (const targetId of handoffTargetIds) {
+        this.pendingHandoffTargetIds.add(targetId)
+        this.pendingHandoffTransitions.set(targetId, transition)
+      }
+      if (morph) {
+        void entry.surface.prepareMorph(geometry).then(() => {
+          if (
+            this.pendingHandoffTransitions.get(entry.identity.targetId) ===
+              transition
+          ) {
+            void this.emitTargets()
+          }
+        })
+        return "deferred"
+      }
+      return "immediate"
+    }
+
+    entry.glassReady = false
+    entry.surface.setGlassReady(false)
+    this.pendingHandoffTargetIds.delete(entry.identity.targetId)
+    this.pendingHandoffTransitions.delete(entry.identity.targetId)
+    entry.surface.setGeometry(geometry)
+    return "immediate"
   }
 
   /**
@@ -632,63 +759,18 @@ export class SurfaceManager {
    * different rectangles.
    */
   setMonitorAttachment(connector: string, attachment: BarAttachment): boolean {
-    let changed = false
+    let emitImmediately = false
     for (const entry of this.entries.values()) {
       if (entry.connector !== connector) continue
       if (entry.attachment === attachment) continue
-      const geometry = this.geometryForMonitor(entry.monitor, attachment)
-      const handoffTargetIds = attachmentHandoffTargets(
-        entry.identity.targetId,
-        entry.glassReady,
-        geometry !== null,
-      )
-      if (handoffTargetIds.length > 0 && geometry) {
-        const morph = entry.surface.animationsEnabled()
-          ? Object.freeze({
-              targetId: entry.identity.targetId,
-              transitionId: `dash-morph-${++this.nextTransition}`,
-              durationMs: BAR_ATTACHMENT_MORPH_DURATION_MS,
-              easing: BAR_ATTACHMENT_MORPH_EASING,
-            })
-          : null
-        for (const targetId of handoffTargetIds) {
-          this.pendingHandoffTargetIds.add(targetId)
-          this.pendingHandoffTransitions.set(targetId, {
-            entry,
-            lifetime: entry.lifetime,
-            geometry,
-            morph,
-          })
-        }
-        if (morph) {
-          const transition =
-            this.pendingHandoffTransitions.get(entry.identity.targetId)
-          void entry.surface.prepareMorph(geometry).then(() => {
-            if (
-              transition &&
-              this.pendingHandoffTransitions.get(entry.identity.targetId) ===
-                transition
-            ) {
-              void this.emitTargets()
-            }
-          })
-        }
-      } else {
-        entry.glassReady = false
-        entry.surface.setGlassReady(false)
-        this.pendingHandoffTargetIds.delete(entry.identity.targetId)
-        this.pendingHandoffTransitions.delete(entry.identity.targetId)
-        entry.surface.setGeometry(geometry)
-      }
       entry.attachment = attachment
-      entry.geometry = geometry
-      changed = true
+      const geometry = attachment === "attached"
+        ? entry.attachedResolution.geometry
+        : entry.floatingResolution.geometry
+      const result = this.transitionEntryToGeometry(entry, geometry)
+      emitImmediately = result === "immediate" || emitImmediately
     }
-    return changed && ![...this.entries.values()].some(
-      (entry) =>
-        entry.connector === connector &&
-        this.pendingHandoffTransitions.get(entry.identity.targetId)?.morph,
-    )
+    return emitImmediately
   }
 
 }

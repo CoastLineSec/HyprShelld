@@ -122,6 +122,10 @@ test("loads and freezes a valid configuration", async () => {
           mode: "selected",
           connectors: ["DP-2", "HDMI-A-2"],
         },
+        floatingGeometry: {
+          margins: { top: 8, right: 12, bottom: 8, left: 12 },
+          roundness: 18,
+        },
       }],
     },
   })
@@ -133,6 +137,12 @@ test("loads and freezes a valid configuration", async () => {
   assert.equal(
     Object.isFrozen(
       result.effective.dashPanels.panels[0].monitorTarget.connectors,
+    ),
+    true,
+  )
+  assert.equal(
+    Object.isFrozen(
+      result.effective.dashPanels.panels[0].floatingGeometry.margins,
     ),
     true,
   )
@@ -269,6 +279,10 @@ test("migrates version 1 in memory without losing existing user intent", () => {
       displayName: "Dash Panel",
       enabled: true,
       monitorTarget: { mode: "all" },
+      floatingGeometry: {
+        margins: { top: 8, right: 12, bottom: 8, left: 12 },
+        roundness: 18,
+      },
     }],
   })
   assert.equal(
@@ -318,6 +332,10 @@ test("validates the current mandatory primary panel contract", () => {
       displayName: "Work Panel",
       enabled: false,
       monitorTarget: { mode: "all" },
+      floatingGeometry: {
+        margins: { top: 8, right: 12, bottom: 8, left: 12 },
+        roundness: 18,
+      },
     }],
   })
 })
@@ -339,6 +357,158 @@ test("defaults a missing schema version 2 target to all monitors", () => {
   assert.deepEqual(
     result.effective.dashPanels.panels[0].monitorTarget,
     { mode: "all" },
+  )
+  assert.deepEqual(
+    result.effective.dashPanels.panels[0].floatingGeometry,
+    {
+      margins: { top: 8, right: 12, bottom: 8, left: 12 },
+      roundness: 18,
+    },
+  )
+})
+
+test("loads four explicit floating margins and uniform roundness", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    dashPanels: {
+      panels: [{
+        id: "dash1",
+        floatingGeometry: {
+          margins: { top: 3, right: 21, bottom: 9, left: 7 },
+          roundness: 6,
+        },
+      }],
+    },
+  })
+
+  assert.equal(result.validity, "valid")
+  assert.deepEqual(
+    result.effective.dashPanels.panels[0].floatingGeometry,
+    {
+      margins: { top: 3, right: 21, bottom: 9, left: 7 },
+      roundness: 6,
+    },
+  )
+})
+
+test("defaults missing floating geometry fields independently", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    dashPanels: {
+      panels: [{
+        id: "dash1",
+        floatingGeometry: {
+          margins: { left: 30 },
+        },
+      }],
+    },
+  })
+
+  assert.equal(result.validity, "valid")
+  assert.deepEqual(
+    result.effective.dashPanels.panels[0].floatingGeometry,
+    {
+      margins: { top: 8, right: 12, bottom: 8, left: 30 },
+      roundness: 18,
+    },
+  )
+})
+
+for (const [name, floatingGeometry, path] of [
+  [
+    "a negative margin",
+    { margins: { top: -1 } },
+    "dashPanels.panels.0.floatingGeometry.margins.top",
+  ],
+  [
+    "a fractional margin",
+    { margins: { right: 1.5 } },
+    "dashPanels.panels.0.floatingGeometry.margins.right",
+  ],
+  [
+    "a non-finite margin",
+    { margins: { bottom: Number.POSITIVE_INFINITY } },
+    "dashPanels.panels.0.floatingGeometry.margins.bottom",
+  ],
+  [
+    "an excessive margin",
+    { margins: { left: 1_073_741_802 } },
+    "dashPanels.panels.0.floatingGeometry.margins.left",
+  ],
+  [
+    "negative roundness",
+    { roundness: -1 },
+    "dashPanels.panels.0.floatingGeometry.roundness",
+  ],
+  [
+    "fractional roundness",
+    { roundness: 4.5 },
+    "dashPanels.panels.0.floatingGeometry.roundness",
+  ],
+  [
+    "roundness beyond half the fixed panel height",
+    { roundness: 23 },
+    "dashPanels.panels.0.floatingGeometry.roundness",
+  ],
+]) {
+  test(`rejects ${name} so reload cannot replace running geometry`, () => {
+    const result = validateConfigDocument({
+      version: 2,
+      dashPanels: {
+        panels: [{
+          id: "dash1",
+          floatingGeometry,
+        }],
+      },
+    })
+
+    assert.equal(result.validity, "invalid")
+    assert.equal(
+      result.diagnostics.some(
+        ({ code, path: diagnosticPath }) =>
+          code === "invalid-floating-geometry" &&
+          diagnosticPath === path,
+      ),
+      true,
+    )
+  })
+}
+
+test("reports unknown floating geometry fields without changing valid intent", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    dashPanels: {
+      panels: [{
+        id: "dash1",
+        floatingGeometry: {
+          margins: {
+            top: 2,
+            futureSide: 99,
+          },
+          roundness: 4,
+          linked: true,
+        },
+      }],
+    },
+  })
+
+  assert.equal(result.validity, "valid")
+  assert.deepEqual(
+    result.effective.dashPanels.panels[0].floatingGeometry,
+    {
+      margins: { top: 2, right: 12, bottom: 8, left: 12 },
+      roundness: 4,
+    },
+  )
+  assert.deepEqual(
+    result.diagnostics
+      .filter(({ code }) => code === "unknown-field")
+      .map(({ path }) => path)
+      .sort(),
+    [
+      "dashPanels.panels.0.floatingGeometry.linked",
+      "dashPanels.panels.0.floatingGeometry.margins.futureSide",
+    ],
   )
 })
 

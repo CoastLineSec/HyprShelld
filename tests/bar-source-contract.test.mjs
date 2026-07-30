@@ -86,6 +86,14 @@ test("configuration owns the live primary Dash Panel definition", () => {
     surfaceManagerSource,
     /this\.entries\.set\(identity\.instanceId, entry\)/,
   )
+  assert.match(
+    surfaceManagerSource,
+    /this\.panelDefinition\.floatingGeometry/,
+  )
+  assert.match(
+    surfaceManagerSource,
+    /resolveBarGeometry\(/,
+  )
 })
 
 test("monitor targeting observes authoritative connector availability", () => {
@@ -148,11 +156,30 @@ test("animated geometry uses a GTK frame clock and exact input region", () => {
   assert.doesNotMatch(surfaceManagerSource, /session\.replace/)
 })
 
+test("configuration reload reuses the authoritative geometry and morph path", () => {
+  assert.match(
+    surfaceManagerSource,
+    /floatingGeometriesEqual\(/,
+  )
+  assert.match(
+    surfaceManagerSource,
+    /this\.transitionEntryToGeometry\(\s*entry,\s*resolutions\.floating\.geometry/,
+  )
+  assert.match(
+    surfaceManagerSource,
+    /entry\.attachment !== "floating"/,
+  )
+  assert.match(
+    surfaceManagerSource,
+    /serializeGeometryResolution\(\s*entry\.identity,\s*entry\.floatingResolution/,
+  )
+})
+
 test("neutral attached presentation is a square-cornered rectangle", () => {
-  const attachedRule = barStyles.match(
-    /\.hgs-bar-surface\.hgs-bar-attached\s*\{([^}]*)\}/,
-  )?.[1]
-  assert.ok(attachedRule)
-  assert.match(attachedRule, /border-radius:\s*0\s*;/)
-  assert.doesNotMatch(attachedRule, /18px/)
+  assert.match(
+    barSource,
+    /border-radius: \$\{radius\}px/,
+  )
+  assert.doesNotMatch(barStyles, /border-radius/)
+  assert.doesNotMatch(barStyles, /hgs-bar-attached/)
 })

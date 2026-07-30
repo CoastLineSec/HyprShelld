@@ -19,6 +19,10 @@ test("the default collection owns one mandatory primary Dash Panel", () => {
       displayName: "Dash Panel",
       enabled: true,
       monitorTarget: { mode: "all" },
+      floatingGeometry: {
+        margins: { top: 8, right: 12, bottom: 8, left: 12 },
+        roundness: 18,
+      },
     }],
   })
   assert.equal(DEFAULT_DASH_PANEL.id, PRIMARY_DASH_PANEL_ID)
@@ -26,6 +30,11 @@ test("the default collection owns one mandatory primary Dash Panel", () => {
   assert.equal(Object.isFrozen(DEFAULT_DASH_PANEL_COLLECTION.panels), true)
   assert.equal(Object.isFrozen(DEFAULT_DASH_PANEL), true)
   assert.equal(Object.isFrozen(DEFAULT_DASH_PANEL.monitorTarget), true)
+  assert.equal(Object.isFrozen(DEFAULT_DASH_PANEL.floatingGeometry), true)
+  assert.equal(
+    Object.isFrozen(DEFAULT_DASH_PANEL.floatingGeometry.margins),
+    true,
+  )
 })
 
 test("stable panel ids use the permanent dash ordinal format", () => {

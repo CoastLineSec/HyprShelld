@@ -49,6 +49,15 @@ defaults:
         "enabled": true,
         "monitorTarget": {
           "mode": "all"
+        },
+        "floatingGeometry": {
+          "margins": {
+            "top": 8,
+            "right": 12,
+            "bottom": 8,
+            "left": 12
+          },
+          "roundness": 18
         }
       }
     ]
@@ -70,6 +79,8 @@ defaults:
 | `dashPanels.panels[0].enabled` | Boolean | `true` | Allows the panel to create instances on its targeted monitors. |
 | `dashPanels.panels[0].monitorTarget.mode` | `all` or `selected` | `all` | Selects every connected monitor or an explicit connector set. |
 | `dashPanels.panels[0].monitorTarget.connectors` | Non-empty list of connector names in `selected` mode | Not stored in `all` mode | Selects exact monitor connectors such as `DP-2`. |
+| `dashPanels.panels[0].floatingGeometry.margins` | Four non-negative integer side values | `8, 12, 8, 12` | Sets top, right, bottom, and left floating margins in logical pixels. |
+| `dashPanels.panels[0].floatingGeometry.roundness` | Integer from `0` through `22` | `18` | Sets the uniform floating corner radius in logical pixels. |
 
 ### Monitor targeting
 
@@ -101,6 +112,41 @@ configured and appears as unresolved in `./build/hgs status`. The panel does
 not move to an unselected monitor; when no selected connector is connected,
 the configured panel temporarily has no visible instance. Reconnecting the
 same connector restores its instance.
+
+### Floating geometry
+
+Floating margins are stored independently for each side. This minimal example
+uses asymmetric margins and 12-pixel roundness:
+
+```json
+{
+  "version": 2,
+  "dashPanels": {
+    "panels": [
+      {
+        "id": "dash1",
+        "floatingGeometry": {
+          "margins": {
+            "top": 10,
+            "right": 25,
+            "bottom": 6,
+            "left": 18
+          },
+          "roundness": 12
+        }
+      }
+    ]
+  }
+}
+```
+
+`./build/hgs reload` applies changed floating geometry without restarting the
+shell. A floating panel transitions to the new form. An attached panel remains
+full-width and square, then uses the new floating form when restored.
+
+Margins that leave no drawable area on a particular monitor make that monitor
+instance unavailable; other monitor instances remain unaffected. The
+`resolvedFloatingGeometry` field in `./build/hgs status` reports this state.
 
 ### Material
 
@@ -137,9 +183,13 @@ Pixel values are design pixels; the compositor applies the output scale once.
   built-in defaults and reports an invalid configuration.
 - Missing fields in a version 2 document use their individual defaults.
 - A missing `monitorTarget` in a version 2 panel defaults to `all`.
+- Missing floating geometry fields use the current `8, 12, 8, 12` margins and
+  18-pixel roundness.
 - Invalid known fields recover independently to their individual defaults.
 - An invalid selected monitor target rejects a reload so it cannot replace the
   running valid target policy.
+- An invalid floating margin or roundness rejects a reload so it cannot replace
+  the running geometry.
 - Unknown fields are ignored and reported as warnings.
 - A version 1 document is migrated in memory to version 2. Diagnostics and the
   complete Fluid Glass configuration are preserved, and the mandatory

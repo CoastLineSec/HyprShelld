@@ -94,6 +94,10 @@ test("reports service ownership without exposing plugin secrets", () => {
           resolvedConnectors: ["DP-1"],
           unresolvedConnectors: ["HDMI-A-1"],
         },
+        floatingGeometry: {
+          margins: { top: 3, right: 21, bottom: 9, left: 7 },
+          roundness: 6,
+        },
         runtimeInstanceIds: ["dash1@DP-1"],
       }],
       clock: { available: true, text: "Mon, Jul 27 · 8:42 AM" },
@@ -119,6 +123,10 @@ test("reports service ownership without exposing plugin secrets", () => {
           state: "settled",
           transitionId: null,
           source: null,
+          current: {
+            rect: { x: 0, y: 0, width: 3440, height: 44 },
+            radius: 0,
+          },
           destination: {
             rect: { x: 0, y: 0, width: 3440, height: 44 },
             radius: 0,
@@ -127,6 +135,36 @@ test("reports service ownership without exposing plugin secrets", () => {
           envelopeHeight: 44,
           exclusiveZone: 44,
           reducedMotion: false,
+        },
+        resolvedFloatingGeometry: {
+          state: "resolved",
+          reason: null,
+          geometry: {
+            margins: { top: 3, right: 21, bottom: 9, left: 7 },
+            barHeight: 44,
+            reservedHeight: 56,
+            materialRect: { x: 7, y: 3, width: 3412, height: 44 },
+            cornerRadii: {
+              topLeft: 6,
+              topRight: 6,
+              bottomRight: 6,
+              bottomLeft: 6,
+            },
+            fluidGlassShape: "rounded-rect",
+          },
+        },
+        attachedGeometry: {
+          margins: { top: 0, right: 0, bottom: 0, left: 0 },
+          barHeight: 44,
+          reservedHeight: 44,
+          materialRect: { x: 0, y: 0, width: 3440, height: 44 },
+          cornerRadii: {
+            topLeft: 0,
+            topRight: 0,
+            bottomRight: 0,
+            bottomLeft: 0,
+          },
+          fluidGlassShape: "rounded-rect",
         },
         geometry: {
           margins: { top: 0, right: 0, bottom: 0, left: 0 },
@@ -183,6 +221,10 @@ test("reports service ownership without exposing plugin secrets", () => {
       resolvedConnectors: ["DP-1"],
       unresolvedConnectors: ["HDMI-A-1"],
     },
+    floatingGeometry: {
+      margins: { top: 3, right: 21, bottom: 9, left: 7 },
+      roundness: 6,
+    },
     runtimeInstanceIds: ["dash1@DP-1"],
   }])
   assert.equal(result.bars.outputs[0].panelId, "dash1")
@@ -208,6 +250,14 @@ test("reports service ownership without exposing plugin secrets", () => {
   })
   assert.equal(result.bars.outputs[0].transition.state, "settled")
   assert.equal(result.bars.outputs[0].transition.exclusiveZone, 44)
+  assert.deepEqual(
+    result.bars.outputs[0].resolvedFloatingGeometry.geometry.materialRect,
+    { x: 7, y: 3, width: 3412, height: 44 },
+  )
+  assert.equal(
+    result.bars.outputs[0].attachedGeometry.reservedHeight,
+    44,
+  )
   assert.deepEqual(result.fluidGlass, {
     configured: true,
     transportActive: true,

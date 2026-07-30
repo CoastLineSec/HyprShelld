@@ -40,10 +40,11 @@ and recalculates from local system time on every update.
 
 Each monitor owns its bar geometry independently.
 
-The normal bar floats with 12 logical pixels of space at each side and 8
-logical pixels above and below its 44-pixel content. All four corners have an
-18-pixel radius, and the surface reserves 60 logical pixels at the top of the
-workspace.
+By default, the normal bar floats with 12 logical pixels of space at each side
+and 8 logical pixels above and below its 44-pixel content. All four corners
+have an 18-pixel radius, and the surface reserves 60 logical pixels at the top
+of the workspace. Each floating margin and the uniform roundness can be changed
+in [Configuration](../configuration/index.md#floating-geometry).
 
 When the monitor's active workspace contains a visible window in Hyprland's
 compositor-granted maximized state, that monitor's bar attaches to the display
@@ -96,5 +97,5 @@ behavior.
 ## Current fixed behavior
 
 The current implementation provides one primary top Dash Panel definition.
-Bar edge, attachment dimensions, layout, and workspace interaction are not
+Bar edge, attached dimensions, layout, and workspace interaction are not
 user-configurable. The right region contains no system-status items.

@@ -151,6 +151,7 @@ export function routeRequest(
               displayName,
               enabled,
               monitorTarget,
+              floatingGeometry,
               runtimeInstanceIds,
             }) => ({
               id,
@@ -167,6 +168,10 @@ export function routeRequest(
                 unresolvedConnectors: [
                   ...monitorTarget.unresolvedConnectors,
                 ],
+              },
+              floatingGeometry: {
+                margins: { ...floatingGeometry.margins },
+                roundness: floatingGeometry.roundness,
               },
               runtimeInstanceIds: [...runtimeInstanceIds],
             }),
@@ -194,6 +199,8 @@ export function routeRequest(
             attachment: output.attachment,
             attachmentReason: output.attachmentReason,
             transition: output.transition,
+            resolvedFloatingGeometry: output.resolvedFloatingGeometry,
+            attachedGeometry: output.attachedGeometry,
             geometry: output.geometry,
           })),
         },

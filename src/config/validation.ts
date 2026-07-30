@@ -1,11 +1,15 @@
 import { DEFAULT_CONFIG } from "./defaults.ts"
 import {
   DEFAULT_DASH_PANEL_COLLECTION,
+  DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
   DEFAULT_DASH_PANEL_MONITOR_TARGET,
   DEFAULT_DASH_PANEL_NAME,
+  MAX_DASH_PANEL_FLOATING_MARGIN,
+  MAX_DASH_PANEL_ROUNDNESS,
   PRIMARY_DASH_PANEL_ID,
   type DashPanelCollection,
   type DashPanelDefinition,
+  type DashPanelFloatingGeometry,
   type DashPanelMonitorTarget,
 } from "../dash/types.ts"
 import {
@@ -42,6 +46,12 @@ function freezeConfig(config: HgsConfig): HgsConfig {
         config.dashPanels.panels.map((panel) =>
           Object.freeze({
             ...panel,
+            floatingGeometry: Object.freeze({
+              margins: Object.freeze({
+                ...panel.floatingGeometry.margins,
+              }),
+              roundness: panel.floatingGeometry.roundness,
+            }),
             monitorTarget: panel.monitorTarget.mode === "all"
               ? DEFAULT_DASH_PANEL_MONITOR_TARGET
               : Object.freeze({
@@ -151,7 +161,13 @@ function readDashPanelDefinition(
 
   unknownFields(
     value,
-    new Set(["id", "displayName", "enabled", "monitorTarget"]),
+    new Set([
+      "id",
+      "displayName",
+      "enabled",
+      "monitorTarget",
+      "floatingGeometry",
+    ]),
     "dashPanels.panels.0",
     diagnostics,
   )
@@ -203,12 +219,134 @@ function readDashPanelDefinition(
     value.monitorTarget,
     diagnostics,
   )
+  const floatingGeometry = readDashPanelFloatingGeometry(
+    value.floatingGeometry,
+    diagnostics,
+  )
 
   return Object.freeze({
     id: PRIMARY_DASH_PANEL_ID,
     displayName,
     enabled,
     monitorTarget,
+    floatingGeometry,
+  })
+}
+
+function invalidFloatingGeometry(
+  path: string,
+  message: string,
+  diagnostics: ConfigDiagnostic[],
+): void {
+  diagnostics.push({
+    severity: "error",
+    code: "invalid-floating-geometry",
+    path,
+    message,
+  })
+}
+
+function readFloatingInteger(
+  value: unknown,
+  path: string,
+  fallback: number,
+  maximum: number,
+  diagnostics: ConfigDiagnostic[],
+): number {
+  if (value === undefined) return fallback
+  if (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    value <= maximum
+  ) {
+    return value
+  }
+  invalidFloatingGeometry(
+    path,
+    `Expected an integer from 0 to ${maximum}`,
+    diagnostics,
+  )
+  return fallback
+}
+
+function readDashPanelFloatingGeometry(
+  value: unknown,
+  diagnostics: ConfigDiagnostic[],
+): DashPanelFloatingGeometry {
+  if (value === undefined) return DEFAULT_DASH_PANEL_FLOATING_GEOMETRY
+  if (!isObject(value)) {
+    invalidFloatingGeometry(
+      "dashPanels.panels.0.floatingGeometry",
+      "Expected a floating geometry object",
+      diagnostics,
+    )
+    return DEFAULT_DASH_PANEL_FLOATING_GEOMETRY
+  }
+  unknownFields(
+    value,
+    new Set(["margins", "roundness"]),
+    "dashPanels.panels.0.floatingGeometry",
+    diagnostics,
+  )
+
+  let margins = DEFAULT_DASH_PANEL_FLOATING_GEOMETRY.margins
+  if (value.margins !== undefined) {
+    if (!isObject(value.margins)) {
+      invalidFloatingGeometry(
+        "dashPanels.panels.0.floatingGeometry.margins",
+        "Expected a four-side margin object",
+        diagnostics,
+      )
+    } else {
+      unknownFields(
+        value.margins,
+        new Set(["top", "right", "bottom", "left"]),
+        "dashPanels.panels.0.floatingGeometry.margins",
+        diagnostics,
+      )
+      margins = Object.freeze({
+        top: readFloatingInteger(
+          value.margins.top,
+          "dashPanels.panels.0.floatingGeometry.margins.top",
+          margins.top,
+          MAX_DASH_PANEL_FLOATING_MARGIN,
+          diagnostics,
+        ),
+        right: readFloatingInteger(
+          value.margins.right,
+          "dashPanels.panels.0.floatingGeometry.margins.right",
+          margins.right,
+          MAX_DASH_PANEL_FLOATING_MARGIN,
+          diagnostics,
+        ),
+        bottom: readFloatingInteger(
+          value.margins.bottom,
+          "dashPanels.panels.0.floatingGeometry.margins.bottom",
+          margins.bottom,
+          MAX_DASH_PANEL_FLOATING_MARGIN,
+          diagnostics,
+        ),
+        left: readFloatingInteger(
+          value.margins.left,
+          "dashPanels.panels.0.floatingGeometry.margins.left",
+          margins.left,
+          MAX_DASH_PANEL_FLOATING_MARGIN,
+          diagnostics,
+        ),
+      })
+    }
+  }
+
+  return Object.freeze({
+    margins,
+    roundness: readFloatingInteger(
+      value.roundness,
+      "dashPanels.panels.0.floatingGeometry.roundness",
+      DEFAULT_DASH_PANEL_FLOATING_GEOMETRY.roundness,
+      MAX_DASH_PANEL_ROUNDNESS,
+      diagnostics,
+    ),
   })
 }
 
@@ -632,8 +770,11 @@ export function validateConfigDocument(value: unknown): ValidationResult {
   const invalidTargeting = diagnostics.some(
     ({ code }) => code === "invalid-monitor-target",
   )
+  const invalidFloatingGeometry = diagnostics.some(
+    ({ code }) => code === "invalid-floating-geometry",
+  )
   return {
-    validity: invalidTargeting
+    validity: invalidTargeting || invalidFloatingGeometry
       ? "invalid"
       : recovered
         ? "recovered"

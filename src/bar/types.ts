@@ -1,6 +1,7 @@
 import type {
   BarAttachment,
   BarCorners,
+  BarGeometryFailure,
   BarMargins,
   BarRect,
 } from "./geometry.ts"
@@ -26,6 +27,7 @@ export interface BarTransitionStatus {
   readonly state: "settled" | "preparing" | "active"
   readonly transitionId: string | null
   readonly source: Readonly<{ rect: BarRect; radius: number }> | null
+  readonly current: Readonly<{ rect: BarRect; radius: number }> | null
   readonly destination: Readonly<{ rect: BarRect; radius: number }> | null
   readonly durationMs: number | null
   readonly envelopeHeight: number
@@ -47,6 +49,26 @@ export interface BarOutputStatus {
   readonly attachment: BarAttachment
   readonly attachmentReason: MonitorAttachmentReason
   readonly transition: BarTransitionStatus
+  readonly resolvedFloatingGeometry: Readonly<{
+    state: "resolved" | "unavailable"
+    reason: BarGeometryFailure | null
+    geometry: Readonly<{
+      margins: BarMargins
+      barHeight: number
+      reservedHeight: number
+      materialRect: BarRect
+      cornerRadii: BarCorners
+      fluidGlassShape: "rounded-rect" | "compound"
+    }> | null
+  }>
+  readonly attachedGeometry: Readonly<{
+    margins: BarMargins
+    barHeight: number
+    reservedHeight: number
+    materialRect: BarRect
+    cornerRadii: BarCorners
+    fluidGlassShape: "rounded-rect" | "compound"
+  }> | null
   readonly geometry: Readonly<{
     margins: BarMargins
     barHeight: number
@@ -66,6 +88,10 @@ export interface DashPanelStatus {
     configuredConnectors: readonly string[]
     resolvedConnectors: readonly string[]
     unresolvedConnectors: readonly string[]
+  }>
+  readonly floatingGeometry: Readonly<{
+    margins: BarMargins
+    roundness: number
   }>
   readonly runtimeInstanceIds: readonly string[]
 }
