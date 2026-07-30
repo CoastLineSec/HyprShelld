@@ -2,11 +2,15 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import {
-  BAR_CONTENT_HEIGHT,
+  DASH_PANEL_THICKNESS,
   barGeometryEquals,
   barGeometryFor,
-  barReservedHeight,
+  barReservedExtent,
   cornersAreUniform,
+  edgeRectToMonitorRect,
+  edgeRectToSurfaceRect,
+  panelAnchors,
+  panelOrientation,
   resolveBarGeometry,
 } from "../src/bar/geometry.ts"
 import {
@@ -25,8 +29,9 @@ function geometry(
   width = MONITOR_WIDTH,
   height = MONITOR_HEIGHT,
   floating = DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
+  edge = "top",
 ) {
-  return barGeometryFor(attachment, { width, height }, floating)
+  return barGeometryFor(attachment, edge, { width, height }, floating)
 }
 
 function monitor(name, activeWorkspaceId) {
@@ -195,11 +200,11 @@ test("floating geometry keeps outer spacing on every side", () => {
     bottom: 8,
     left: 12,
   })
-  assert.deepEqual(value.rect, {
+  assert.deepEqual(value.monitorRect, {
     x: 12,
     y: 8,
     width: MONITOR_WIDTH - 24,
-    height: BAR_CONTENT_HEIGHT,
+    height: DASH_PANEL_THICKNESS,
   })
 })
 
@@ -211,11 +216,11 @@ test("attached geometry is one full-width rectangle with no margin", () => {
     bottom: 0,
     left: 0,
   })
-  assert.deepEqual(value.rect, {
+  assert.deepEqual(value.monitorRect, {
     x: 0,
     y: 0,
     width: MONITOR_WIDTH,
-    height: BAR_CONTENT_HEIGHT,
+    height: DASH_PANEL_THICKNESS,
   })
 })
 
@@ -250,8 +255,8 @@ test("uniform corners are recognized so the glass can stay a rounded rect", () =
 test("attached state reserves exactly the bar so a window sits flush beneath it", () => {
   const floating = geometry("floating")
   const attached = geometry("attached")
-  assert.equal(barReservedHeight(floating), 8 + BAR_CONTENT_HEIGHT + 8)
-  assert.equal(barReservedHeight(attached), BAR_CONTENT_HEIGHT)
+  assert.equal(barReservedExtent(floating), 8 + DASH_PANEL_THICKNESS + 8)
+  assert.equal(barReservedExtent(attached), DASH_PANEL_THICKNESS)
 })
 
 test("the reserved zone always ends where the bar ends", () => {
@@ -260,8 +265,10 @@ test("the reserved zone always ends where the bar ends", () => {
   for (const attachment of ["floating", "attached"]) {
     const value = geometry(attachment)
     assert.equal(
-      barReservedHeight(value),
-      value.rect.y + value.rect.height + value.margins.bottom,
+      barReservedExtent(value),
+      value.axisMargins.outer +
+        value.thickness +
+        value.axisMargins.inward,
     )
   }
 })
@@ -271,7 +278,7 @@ test("a monitor too narrow for the margins publishes no geometry", () => {
   assert.equal(geometry("floating", 0), null)
   assert.equal(geometry("floating", Number.NaN), null)
   // Attached has no horizontal margin, so the same width still resolves.
-  assert.equal(geometry("attached", 24)?.rect.width, 24)
+  assert.equal(geometry("attached", 24)?.monitorRect.width, 24)
 })
 
 test("resolved geometry equality suppresses only true no-op updates", () => {
@@ -308,13 +315,13 @@ test("custom symmetric and asymmetric margins resolve exactly", () => {
     margins: { top: 16, right: 20, bottom: 16, left: 20 },
     roundness: 10,
   })
-  assert.deepEqual(symmetric.rect, {
+  assert.deepEqual(symmetric.monitorRect, {
     x: 20,
     y: 16,
     width: 2520,
     height: 44,
   })
-  assert.equal(barReservedHeight(symmetric), 76)
+  assert.equal(barReservedExtent(symmetric), 76)
 
   const asymmetric = geometry("floating", 1920, 1080, {
     margins: { top: 3, right: 21, bottom: 9, left: 7 },
@@ -326,13 +333,13 @@ test("custom symmetric and asymmetric margins resolve exactly", () => {
     bottom: 9,
     left: 7,
   })
-  assert.deepEqual(asymmetric.rect, {
+  assert.deepEqual(asymmetric.monitorRect, {
     x: 7,
     y: 3,
     width: 1892,
     height: 44,
   })
-  assert.equal(barReservedHeight(asymmetric), 56)
+  assert.equal(barReservedExtent(asymmetric), 56)
 })
 
 test("zero margins and zero roundness remain a valid floating intent", () => {
@@ -340,7 +347,12 @@ test("zero margins and zero roundness remain a valid floating intent", () => {
     margins: { top: 0, right: 0, bottom: 0, left: 0 },
     roundness: 0,
   })
-  assert.deepEqual(value.rect, { x: 0, y: 0, width: 800, height: 44 })
+  assert.deepEqual(value.monitorRect, {
+    x: 0,
+    y: 0,
+    width: 800,
+    height: 44,
+  })
   assert.deepEqual(value.corners, {
     topLeft: 0,
     topRight: 0,
@@ -364,24 +376,31 @@ test("geometry fails per monitor when stored intent cannot fit", () => {
     roundness: 18,
   }
   assert.deepEqual(
-    resolveBarGeometry("floating", { width: 24, height: 1080 }, floating),
+    resolveBarGeometry(
+      "floating",
+      "top",
+      { width: 24, height: 1080 },
+      floating,
+    ),
     {
       state: "unavailable",
-      reason: "horizontal-margins-exceed-monitor",
+      reason: "primary-margins-exceed-monitor",
       geometry: null,
     },
   )
   assert.equal(
     resolveBarGeometry(
       "floating",
+      "top",
       { width: 1080, height: 59 },
       floating,
     ).reason,
-    "vertical-margins-exceed-monitor",
+    "cross-margins-exceed-monitor",
   )
   assert.equal(
     resolveBarGeometry(
       "floating",
+      "top",
       { width: 50, height: 1920 },
       { ...floating, roundness: 14 },
     ).reason,
@@ -394,8 +413,14 @@ test("portrait and landscape monitors resolve the same stored intent independent
     margins: { top: 4, right: 9, bottom: 10, left: 13 },
     roundness: 12,
   }
-  assert.equal(geometry("floating", 3440, 1440, floating).rect.width, 3418)
-  assert.equal(geometry("floating", 1080, 1920, floating).rect.width, 1058)
+  assert.equal(
+    geometry("floating", 3440, 1440, floating).monitorRect.width,
+    3418,
+  )
+  assert.equal(
+    geometry("floating", 1080, 1920, floating).monitorRect.width,
+    1058,
+  )
 })
 
 test("attached geometry ignores floating customization", () => {
@@ -403,12 +428,127 @@ test("attached geometry ignores floating customization", () => {
     margins: { top: 100, right: 200, bottom: 300, left: 400 },
     roundness: 22,
   })
-  assert.deepEqual(attached.rect, {
+  assert.deepEqual(attached.monitorRect, {
     x: 0,
     y: 0,
     width: 3440,
     height: 44,
   })
-  assert.equal(barReservedHeight(attached), 44)
+  assert.equal(barReservedExtent(attached), 44)
   assert.deepEqual(new Set(Object.values(attached.corners)), new Set([0]))
+})
+
+test("all four edges preserve physical margin meaning", () => {
+  const floating = {
+    margins: { top: 8, right: 12, bottom: 10, left: 14 },
+    roundness: 18,
+  }
+  const expected = {
+    top: {
+      orientation: "horizontal",
+      rect: { x: 14, y: 8, width: 3414, height: 44 },
+      surface: { x: 14, y: 8, width: 3414, height: 44 },
+      reserved: 62,
+      anchors: ["top", "left", "right"],
+    },
+    bottom: {
+      orientation: "horizontal",
+      rect: { x: 14, y: 1386, width: 3414, height: 44 },
+      surface: { x: 14, y: 8, width: 3414, height: 44 },
+      reserved: 62,
+      anchors: ["bottom", "left", "right"],
+    },
+    left: {
+      orientation: "vertical",
+      rect: { x: 14, y: 8, width: 44, height: 1422 },
+      surface: { x: 14, y: 8, width: 44, height: 1422 },
+      reserved: 70,
+      anchors: ["left", "top", "bottom"],
+    },
+    right: {
+      orientation: "vertical",
+      rect: { x: 3384, y: 8, width: 44, height: 1422 },
+      surface: { x: 14, y: 8, width: 44, height: 1422 },
+      reserved: 70,
+      anchors: ["right", "top", "bottom"],
+    },
+  }
+  for (const edge of ["top", "bottom", "left", "right"]) {
+    const value = geometry(
+      "floating",
+      MONITOR_WIDTH,
+      MONITOR_HEIGHT,
+      floating,
+      edge,
+    )
+    assert.equal(value.orientation, expected[edge].orientation)
+    assert.deepEqual(value.monitorRect, expected[edge].rect)
+    assert.deepEqual(value.surfaceRect, expected[edge].surface)
+    assert.equal(value.reservedExtent, expected[edge].reserved)
+    assert.deepEqual(value.anchors, expected[edge].anchors)
+  }
+})
+
+test("all attached endpoints fill one complete monitor edge", () => {
+  const expected = {
+    top: { x: 0, y: 0, width: 3440, height: 44 },
+    bottom: { x: 0, y: 1396, width: 3440, height: 44 },
+    left: { x: 0, y: 0, width: 44, height: 1440 },
+    right: { x: 3396, y: 0, width: 44, height: 1440 },
+  }
+  for (const edge of ["top", "bottom", "left", "right"]) {
+    const value = geometry(
+      "attached",
+      MONITOR_WIDTH,
+      MONITOR_HEIGHT,
+      DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
+      edge,
+    )
+    assert.deepEqual(value.monitorRect, expected[edge])
+    assert.equal(value.reservedExtent, 44)
+    assert.equal(value.envelopeExtent, 44)
+    assert.deepEqual(new Set(Object.values(value.corners)), new Set([0]))
+  }
+})
+
+test("edge-local projection keeps bottom and right origins stable", () => {
+  const bottom = {
+    primary: 12,
+    cross: 8,
+    span: 1000,
+    thickness: 44,
+  }
+  assert.deepEqual(
+    edgeRectToMonitorRect("bottom", { width: 1024, height: 768 }, bottom),
+    { x: 12, y: 716, width: 1000, height: 44 },
+  )
+  assert.deepEqual(
+    edgeRectToSurfaceRect("bottom", 60, bottom),
+    { x: 12, y: 8, width: 1000, height: 44 },
+  )
+  const right = {
+    primary: 8,
+    cross: 12,
+    span: 752,
+    thickness: 44,
+  }
+  assert.deepEqual(
+    edgeRectToMonitorRect("right", { width: 1024, height: 768 }, right),
+    { x: 968, y: 8, width: 44, height: 752 },
+  )
+  assert.deepEqual(
+    edgeRectToSurfaceRect("right", 68, right),
+    { x: 12, y: 8, width: 44, height: 752 },
+  )
+})
+
+test("orientation and anchor helpers expose the accepted four-edge contract", () => {
+  assert.equal(panelOrientation("top"), "horizontal")
+  assert.equal(panelOrientation("bottom"), "horizontal")
+  assert.equal(panelOrientation("left"), "vertical")
+  assert.equal(panelOrientation("right"), "vertical")
+  assert.deepEqual(panelAnchors("top"), ["top", "left", "right"])
+  assert.deepEqual(panelAnchors("bottom"), ["bottom", "left", "right"])
+  assert.deepEqual(panelAnchors("left"), ["left", "top", "bottom"])
+  assert.deepEqual(panelAnchors("right"), ["right", "top", "bottom"])
 })

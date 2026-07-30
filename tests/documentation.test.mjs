@@ -219,25 +219,37 @@ test("documents only the implemented Dash Panel contract", () => {
   assert.match(page, /workspace unavailable/i)
   assert.match(page, /hgs:dash:dash1:<output-id>/)
   assert.match(page, /all monitors are selected by default/i)
+  assert.match(page, /defaults to the top edge/i)
+  assert.match(page, /bottom,\s+left, or right edge/i)
+  assert.match(page, /Left, Center, and Right/i)
+  assert.match(page, /Top, Center, and\s+Bottom/i)
   assert.match(page, /explicit set of connector names/i)
   assert.match(page, /remain configured while\s+disconnected/i)
   assert.match(page, /does not move the panel to another\s+monitor/i)
-  assert.match(page, /right region is structurally present but empty/i)
+  assert.match(page, /end region is structurally present but empty/i)
+  assert.match(page, /Vertical panels keep text upright/i)
+  assert.match(page, /compact rows within the panel\s+thickness/i)
   assert.match(page, /read-only/i)
   assert.match(page, /12 logical pixels of space at each side/i)
   assert.match(page, /8\s+logical pixels above and below/i)
   assert.match(page, /reserves 60 logical pixels/i)
-  assert.match(page, /floating margin and the uniform roundness can be changed/i)
+  assert.match(
+    page,
+    /floating margin and the\s+uniform roundness can be changed/i,
+  )
   assert.match(page, /fluidGlassEnabled/)
   assert.match(page, /complete neutral material/i)
   assert.match(page, /all four shell-owned margins become zero/i)
   assert.match(page, /all four corners become square/i)
-  assert.match(page, /exclusive area becomes exactly the 44-pixel bar height/i)
-  assert.match(page, /fullscreen mode does not use attached bar geometry/i)
+  assert.match(
+    page,
+    /exclusive area becomes exactly the 44-pixel panel thickness/i,
+  )
+  assert.match(page, /fullscreen mode does not use attached panel geometry/i)
   assert.match(page, /gaps_out/)
   assert.doesNotMatch(
     page,
-    /configurable edge|multiple bars|system tray|audio control|network control/i,
+    /multiple bars|system tray|audio control|network control/i,
   )
 })
 
@@ -259,7 +271,9 @@ test("documents a valid custom floating geometry", () => {
       roundness: 12,
     },
   )
-  assert.match(page, /attached panel remains\s+full-width and square/i)
+  assert.equal(result.effective.dashPanels.panels[0].edge, "right")
+  assert.match(page, /Margins always name physical monitor sides/i)
+  assert.match(page, /attached panel remains\s+full-span and square/i)
   assert.match(page, /resolvedFloatingGeometry/)
 })
 

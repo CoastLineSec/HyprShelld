@@ -73,6 +73,7 @@ test("loads and freezes a valid configuration", async () => {
         id: "dash1",
         displayName: "Primary Panel",
         enabled: true,
+        edge: "right",
         fluidGlassEnabled: true,
         monitorTarget: {
           mode: "selected",
@@ -119,6 +120,7 @@ test("loads and freezes a valid configuration", async () => {
         id: "dash1",
         displayName: "Primary Panel",
         enabled: true,
+        edge: "right",
         fluidGlassEnabled: true,
         monitorTarget: {
           mode: "selected",
@@ -280,6 +282,7 @@ test("migrates version 1 in memory without losing existing user intent", () => {
       id: "dash1",
       displayName: "Dash Panel",
       enabled: true,
+      edge: "top",
       fluidGlassEnabled: true,
       monitorTarget: { mode: "all" },
       floatingGeometry: {
@@ -334,6 +337,7 @@ test("validates the current mandatory primary panel contract", () => {
       id: "dash1",
       displayName: "Work Panel",
       enabled: false,
+      edge: "top",
       fluidGlassEnabled: true,
       monitorTarget: { mode: "all" },
       floatingGeometry: {
@@ -371,6 +375,39 @@ test("defaults a missing schema version 2 target to all monitors", () => {
   )
   assert.equal(
     result.effective.dashPanels.panels[0].fluidGlassEnabled,
+    true,
+  )
+  assert.equal(result.effective.dashPanels.panels[0].edge, "top")
+})
+
+for (const edge of ["top", "bottom", "left", "right"]) {
+  test(`accepts the ${edge} Dash Panel edge`, () => {
+    const result = validateConfigDocument({
+      version: 2,
+      dashPanels: {
+        panels: [{ id: "dash1", edge }],
+      },
+    })
+    assert.equal(result.validity, "valid")
+    assert.equal(result.effective.dashPanels.panels[0].edge, edge)
+  })
+}
+
+test("rejects an invalid edge instead of silently changing placement", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    dashPanels: {
+      panels: [{ id: "dash1", edge: "upper" }],
+    },
+  })
+  assert.equal(result.validity, "invalid")
+  assert.equal(result.effective.dashPanels.panels[0].edge, "top")
+  assert.equal(
+    result.diagnostics.some(
+      ({ code, path }) =>
+        code === "invalid-panel-edge" &&
+        path === "dashPanels.panels.0.edge",
+    ),
     true,
   )
 })

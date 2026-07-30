@@ -24,6 +24,7 @@ test("uses one deterministic namespace source for surface and plugin identity", 
     identity,
     barGeometryFor(
       "floating",
+      "top",
       { width: 1024, height: 768 },
       DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
     ),
@@ -48,6 +49,7 @@ test("attached bars publish one full-width square-cornered rectangle", () => {
     identity,
     barGeometryFor(
       "attached",
+      "top",
       { width: 3440, height: 1440 },
       DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
     ),
@@ -62,6 +64,42 @@ test("attached bars publish one full-width square-cornered rectangle", () => {
   assert.deepEqual(target.shape, {
     kind: "rounded-rect",
     radius: 0,
+  })
+})
+
+test("bottom and right targets use settled surface-local geometry", () => {
+  const identity = createDashPanelTargetIdentity("dash1", "DP-1")
+  const bottom = barGlassTarget(
+    identity,
+    barGeometryFor(
+      "floating",
+      "bottom",
+      { width: 1024, height: 768 },
+      DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
+    ),
+  )
+  assert.deepEqual(bottom.geometry, {
+    space: "surface-local",
+    x: 12,
+    y: 8,
+    width: 1000,
+    height: 44,
+  })
+  const right = barGlassTarget(
+    identity,
+    barGeometryFor(
+      "floating",
+      "right",
+      { width: 1024, height: 768 },
+      DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
+    ),
+  )
+  assert.deepEqual(right.geometry, {
+    space: "surface-local",
+    x: 12,
+    y: 8,
+    width: 44,
+    height: 752,
   })
 })
 

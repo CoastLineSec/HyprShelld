@@ -1,15 +1,18 @@
 /**
- * The single source of bar geometry.
+ * The single source of Dash Panel geometry.
  *
- * Both the GTK surface and the Fluid Glass target are derived from the values
- * here. Reconstructing either one independently allows the compositor material
- * and the widget to disagree, which is visible as a misaligned or stale glass
- * edge, so every consumer takes its numbers from `resolveBarGeometry`.
+ * Configuration stores physical four-side intent. This module resolves it
+ * into edge-local, monitor-local and layer-surface-local geometry consumed by
+ * GTK, input regions, exclusive zones and Fluid Glass.
  */
 
-import type { DashPanelFloatingGeometry } from "../dash/types.ts"
+import type {
+  DashPanelEdge,
+  DashPanelFloatingGeometry,
+} from "../dash/types.ts"
 
 export type BarAttachment = "floating" | "attached"
+export type PanelOrientation = "horizontal" | "vertical"
 
 export interface BarMargins {
   readonly top: number
@@ -32,18 +35,48 @@ export interface BarRect {
   readonly height: number
 }
 
+export interface EdgeAxisMargins {
+  readonly start: number
+  readonly end: number
+  readonly outer: number
+  readonly inward: number
+}
+
+export interface EdgeLocalRect {
+  readonly primary: number
+  readonly cross: number
+  readonly span: number
+  readonly thickness: number
+}
+
+export interface BarMonitorGeometry {
+  readonly width: number
+  readonly height: number
+}
+
 export interface BarGeometry {
   readonly attachment: BarAttachment
+  readonly edge: DashPanelEdge
+  readonly orientation: PanelOrientation
+  readonly anchors: readonly DashPanelEdge[]
   readonly margins: BarMargins
+  readonly axisMargins: EdgeAxisMargins
+  readonly thickness: number
+  readonly primarySpan: number
+  readonly reservedExtent: number
+  readonly envelopeExtent: number
+  readonly edgeRect: EdgeLocalRect
+  /** Visible rectangle in monitor-local logical coordinates. */
+  readonly monitorRect: BarRect
+  /** Visible rectangle in the settled layer surface's logical coordinates. */
+  readonly surfaceRect: BarRect
   readonly corners: BarCorners
-  /** Material rectangle, surface-local, in logical pixels. */
-  readonly rect: BarRect
 }
 
 export type BarGeometryFailure =
   | "invalid-monitor-size"
-  | "horizontal-margins-exceed-monitor"
-  | "vertical-margins-exceed-monitor"
+  | "primary-margins-exceed-monitor"
+  | "cross-margins-exceed-monitor"
   | "roundness-exceeds-panel"
 
 export type BarGeometryResolution =
@@ -58,44 +91,211 @@ export type BarGeometryResolution =
       geometry: null
     }>
 
-export interface BarMonitorGeometry {
-  readonly width: number
-  readonly height: number
-}
+/** Visible thickness on the cross axis for every supported edge. */
+export const DASH_PANEL_THICKNESS = 44
 
-/** Content height of the bar itself, excluding any outer margin. */
-export const BAR_CONTENT_HEIGHT = 44
-
-/**
- * Attached state collapses every margin, not only the top and sides.
- *
- * A remaining bottom margin would reserve space the bar does not occupy and
- * leave a gap between the bar and the window beneath it, which is the
- * condition attachment exists to remove.
- */
-const ATTACHED_MARGINS: BarMargins = Object.freeze({
+const ZERO_MARGINS: BarMargins = Object.freeze({
   top: 0,
   right: 0,
   bottom: 0,
   left: 0,
 })
 
-/** Attached presentation is one straight rectangular strip across the output. */
-const ATTACHED_CORNERS: BarCorners = Object.freeze({
+const SQUARE_CORNERS: BarCorners = Object.freeze({
   topLeft: 0,
   topRight: 0,
   bottomRight: 0,
   bottomLeft: 0,
 })
 
-/**
- * Resolves one endpoint against a monitor's logical geometry.
- *
- * Configuration stores intent. This resolver is the only place that turns
- * that intent into GTK, input-region and Fluid Glass geometry.
- */
+export function panelOrientation(
+  edge: DashPanelEdge,
+): PanelOrientation {
+  return edge === "top" || edge === "bottom"
+    ? "horizontal"
+    : "vertical"
+}
+
+export function panelAnchors(
+  edge: DashPanelEdge,
+): readonly DashPanelEdge[] {
+  switch (edge) {
+    case "top":
+      return Object.freeze(["top", "left", "right"])
+    case "bottom":
+      return Object.freeze(["bottom", "left", "right"])
+    case "left":
+      return Object.freeze(["left", "top", "bottom"])
+    case "right":
+      return Object.freeze(["right", "top", "bottom"])
+  }
+}
+
+export function edgeAxisMargins(
+  edge: DashPanelEdge,
+  margins: BarMargins,
+): EdgeAxisMargins {
+  switch (edge) {
+    case "top":
+      return Object.freeze({
+        start: margins.left,
+        end: margins.right,
+        outer: margins.top,
+        inward: margins.bottom,
+      })
+    case "bottom":
+      return Object.freeze({
+        start: margins.left,
+        end: margins.right,
+        outer: margins.bottom,
+        inward: margins.top,
+      })
+    case "left":
+      return Object.freeze({
+        start: margins.top,
+        end: margins.bottom,
+        outer: margins.left,
+        inward: margins.right,
+      })
+    case "right":
+      return Object.freeze({
+        start: margins.top,
+        end: margins.bottom,
+        outer: margins.right,
+        inward: margins.left,
+      })
+  }
+}
+
+function primarySpanFor(
+  edge: DashPanelEdge,
+  monitor: BarMonitorGeometry,
+): number {
+  return panelOrientation(edge) === "horizontal"
+    ? monitor.width
+    : monitor.height
+}
+
+function crossSpanFor(
+  edge: DashPanelEdge,
+  monitor: BarMonitorGeometry,
+): number {
+  return panelOrientation(edge) === "horizontal"
+    ? monitor.height
+    : monitor.width
+}
+
+export function edgeRectToMonitorRect(
+  edge: DashPanelEdge,
+  monitor: BarMonitorGeometry,
+  rect: EdgeLocalRect,
+): BarRect {
+  switch (edge) {
+    case "top":
+      return Object.freeze({
+        x: rect.primary,
+        y: rect.cross,
+        width: rect.span,
+        height: rect.thickness,
+      })
+    case "bottom":
+      return Object.freeze({
+        x: rect.primary,
+        y: monitor.height - rect.cross - rect.thickness,
+        width: rect.span,
+        height: rect.thickness,
+      })
+    case "left":
+      return Object.freeze({
+        x: rect.cross,
+        y: rect.primary,
+        width: rect.thickness,
+        height: rect.span,
+      })
+    case "right":
+      return Object.freeze({
+        x: monitor.width - rect.cross - rect.thickness,
+        y: rect.primary,
+        width: rect.thickness,
+        height: rect.span,
+      })
+  }
+}
+
+export function edgeRectToSurfaceRect(
+  edge: DashPanelEdge,
+  envelopeExtent: number,
+  rect: EdgeLocalRect,
+): BarRect {
+  switch (edge) {
+    case "top":
+      return Object.freeze({
+        x: rect.primary,
+        y: rect.cross,
+        width: rect.span,
+        height: rect.thickness,
+      })
+    case "bottom":
+      return Object.freeze({
+        x: rect.primary,
+        y: envelopeExtent - rect.cross - rect.thickness,
+        width: rect.span,
+        height: rect.thickness,
+      })
+    case "left":
+      return Object.freeze({
+        x: rect.cross,
+        y: rect.primary,
+        width: rect.thickness,
+        height: rect.span,
+      })
+    case "right":
+      return Object.freeze({
+        x: envelopeExtent - rect.cross - rect.thickness,
+        y: rect.primary,
+        width: rect.thickness,
+        height: rect.span,
+      })
+  }
+}
+
+export function monitorRectToSurfaceRect(
+  edge: DashPanelEdge,
+  monitor: BarMonitorGeometry,
+  envelopeExtent: number,
+  rect: BarRect,
+): BarRect {
+  switch (edge) {
+    case "top":
+    case "left":
+      return Object.freeze({ ...rect })
+    case "bottom":
+      return Object.freeze({
+        ...rect,
+        y: rect.y - (monitor.height - envelopeExtent),
+      })
+    case "right":
+      return Object.freeze({
+        ...rect,
+        x: rect.x - (monitor.width - envelopeExtent),
+      })
+  }
+}
+
+export function surfaceRectFor(
+  geometry: BarGeometry,
+  envelopeExtent = geometry.envelopeExtent,
+): BarRect {
+  return edgeRectToSurfaceRect(
+    geometry.edge,
+    envelopeExtent,
+    geometry.edgeRect,
+  )
+}
+
 export function resolveBarGeometry(
   attachment: BarAttachment,
+  edge: DashPanelEdge,
   monitor: BarMonitorGeometry,
   floating: DashPanelFloatingGeometry,
 ): BarGeometryResolution {
@@ -113,26 +313,35 @@ export function resolveBarGeometry(
   }
 
   const margins: BarMargins = attachment === "attached"
-    ? ATTACHED_MARGINS
+    ? ZERO_MARGINS
     : floating.margins
-  const width = monitor.width - margins.left - margins.right
-  if (width <= 0) {
+  const axisMargins = edgeAxisMargins(edge, margins)
+  const monitorPrimarySpan = primarySpanFor(edge, monitor)
+  const monitorCrossSpan = crossSpanFor(edge, monitor)
+  const visibleSpan =
+    monitorPrimarySpan - axisMargins.start - axisMargins.end
+  if (visibleSpan <= 0) {
     return Object.freeze({
       state: "unavailable",
-      reason: "horizontal-margins-exceed-monitor",
+      reason: "primary-margins-exceed-monitor",
       geometry: null,
     })
   }
-  if (margins.top + BAR_CONTENT_HEIGHT + margins.bottom > monitor.height) {
+  const reservedExtent =
+    axisMargins.outer + DASH_PANEL_THICKNESS + axisMargins.inward
+  if (reservedExtent > monitorCrossSpan) {
     return Object.freeze({
       state: "unavailable",
-      reason: "vertical-margins-exceed-monitor",
+      reason: "cross-margins-exceed-monitor",
       geometry: null,
     })
   }
 
   const roundness = attachment === "attached" ? 0 : floating.roundness
-  if (roundness > Math.min(width, BAR_CONTENT_HEIGHT) / 2) {
+  if (
+    roundness >
+      Math.min(visibleSpan, DASH_PANEL_THICKNESS) / 2
+  ) {
     return Object.freeze({
       state: "unavailable",
       reason: "roundness-exceeds-panel",
@@ -140,73 +349,70 @@ export function resolveBarGeometry(
     })
   }
   const corners = attachment === "attached"
-    ? ATTACHED_CORNERS
+    ? SQUARE_CORNERS
     : Object.freeze({
         topLeft: roundness,
         topRight: roundness,
         bottomRight: roundness,
         bottomLeft: roundness,
       })
+  const edgeRect: EdgeLocalRect = Object.freeze({
+    primary: axisMargins.start,
+    cross: axisMargins.outer,
+    span: visibleSpan,
+    thickness: DASH_PANEL_THICKNESS,
+  })
+  const monitorRect = edgeRectToMonitorRect(edge, monitor, edgeRect)
+  const surfaceRect = edgeRectToSurfaceRect(
+    edge,
+    reservedExtent,
+    edgeRect,
+  )
 
   return Object.freeze({
     state: "resolved",
     reason: null,
     geometry: Object.freeze({
       attachment,
+      edge,
+      orientation: panelOrientation(edge),
+      anchors: panelAnchors(edge),
       margins: Object.freeze({ ...margins }),
+      axisMargins,
+      thickness: DASH_PANEL_THICKNESS,
+      primarySpan: monitorPrimarySpan,
+      reservedExtent,
+      envelopeExtent: reservedExtent,
+      edgeRect,
+      monitorRect,
+      surfaceRect,
       corners,
-      rect: Object.freeze({
-        x: margins.left,
-        y: margins.top,
-        width,
-        height: BAR_CONTENT_HEIGHT,
-      }),
     }),
   })
 }
 
 export function barGeometryFor(
   attachment: BarAttachment,
+  edge: DashPanelEdge,
   monitor: BarMonitorGeometry,
   floating: DashPanelFloatingGeometry,
 ): BarGeometry | null {
-  return resolveBarGeometry(attachment, monitor, floating).geometry
+  return resolveBarGeometry(attachment, edge, monitor, floating).geometry
 }
 
-/**
- * Total vertical space the surface occupies, which the layer-shell exclusive
- * zone follows. Attached state reserves exactly the bar, so a maximized window
- * begins where the bar ends.
- */
-export function barReservedHeight(geometry: BarGeometry): number {
-  return geometry.margins.top + geometry.rect.height + geometry.margins.bottom
+export function barReservedExtent(geometry: BarGeometry): number {
+  return geometry.reservedExtent
 }
 
-/** Structural equality for suppressing redundant GTK and target updates. */
 export function barGeometryEquals(
   left: BarGeometry | null,
   right: BarGeometry | null,
 ): boolean {
   if (left === right) return true
   if (!left || !right) return false
-  return (
-    left.attachment === right.attachment &&
-    left.margins.top === right.margins.top &&
-    left.margins.right === right.margins.right &&
-    left.margins.bottom === right.margins.bottom &&
-    left.margins.left === right.margins.left &&
-    left.corners.topLeft === right.corners.topLeft &&
-    left.corners.topRight === right.corners.topRight &&
-    left.corners.bottomRight === right.corners.bottomRight &&
-    left.corners.bottomLeft === right.corners.bottomLeft &&
-    left.rect.x === right.rect.x &&
-    left.rect.y === right.rect.y &&
-    left.rect.width === right.rect.width &&
-    left.rect.height === right.rect.height
-  )
+  return JSON.stringify(left) === JSON.stringify(right)
 }
 
-/** True when every corner shares one radius, which the glass can send as a simple rounded rect. */
 export function cornersAreUniform(corners: BarCorners): boolean {
   return (
     corners.topLeft === corners.topRight &&

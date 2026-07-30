@@ -62,7 +62,7 @@ The bar continues to render. HyprGlassShell reconnects its Hyprland event
 socket and refreshes structured monitor state after relevant events. A
 temporary query failure is retried with bounded delays.
 
-## A maximized window does not attach the bar
+## A maximized window does not attach the Dash Panel
 
 Attachment follows the compositor-granted state on each monitor's active
 workspace. Inspect `hyprland.attachments` and the matching entry under
@@ -74,11 +74,11 @@ workspace. Inspect `hyprland.attachments` and the matching entry under
 
 An attached output reports `attachment` as `attached`,
 `attachmentReason` as `active-workspace-maximized`, zero margins, and a
-reserved height of 44. Its material rectangle spans the full monitor width,
+reserved extent of 44. Its material rectangle spans the configured monitor edge,
 all four corner radii are zero, and its Fluid Glass shape is a zero-radius
 rounded rectangle. A maximized window on an inactive workspace does not attach
-the visible bar. Ordinary fullscreen uses a different Hyprland mode and does
-not use attached bar geometry.
+the visible panel. Ordinary fullscreen uses a different Hyprland mode and does
+not use attached panel geometry.
 
 Hyprland's own `gaps_out` can still leave compositor-managed space around
 application windows. HyprGlassShell does not change that setting.

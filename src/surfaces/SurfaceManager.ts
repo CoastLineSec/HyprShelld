@@ -6,8 +6,10 @@ import Gtk from "gi://Gtk?version=4.0"
 import { BarSurface, type BarSurfaceHandle } from "../bar/BarSurface.tsx"
 import {
   barGeometryEquals,
-  barReservedHeight,
+  barReservedExtent,
+  panelOrientation,
   resolveBarGeometry,
+  surfaceRectFor,
   type BarAttachment,
   type BarGeometry,
   type BarGeometryResolution,
@@ -70,6 +72,7 @@ interface SurfaceEntry {
   glassReady: boolean
   lifetime: number
   geometrySignal: number
+  recreation: "settled" | "retiring" | "creating"
 }
 
 export type SurfaceTargetListener = (
@@ -89,6 +92,9 @@ export interface SurfaceMorphRequest {
   readonly transitionId: string
   readonly durationMs: number
   readonly easing: typeof BAR_ATTACHMENT_MORPH_EASING
+  readonly coordinateSpace?: "surface-local" | "output-local"
+  readonly source?: FluidGlassPresentationMorph["source"]
+  readonly destination?: FluidGlassPresentationMorph["destination"]
 }
 
 export interface SurfaceTargetUpdateResult {
@@ -101,6 +107,7 @@ interface PendingHandoffTransition {
   readonly lifetime: number
   readonly geometry: BarGeometry
   readonly morph: SurfaceMorphRequest | null
+  readonly prepareAfterAcceptance: boolean
 }
 
 export class SurfaceManager {
@@ -182,6 +189,9 @@ export class SurfaceManager {
           workspace: entry.workspace,
           attachment: entry.attachment,
           attachmentReason: entry.attachmentReason,
+          edge: entry.panel.edge,
+          orientation: panelOrientation(entry.panel.edge),
+          recreation: entry.recreation,
           transition: entry.surface.transitionStatus(),
           resolvedFloatingGeometry: floating,
           attachedGeometry: attached,
@@ -211,6 +221,8 @@ export class SurfaceManager {
             this.panelDefinition,
             this.globalFluidGlassEnabled,
           ),
+          edge: this.panelDefinition.edge,
+          orientation: panelOrientation(this.panelDefinition.edge),
           monitorTarget: Object.freeze({
             mode: this.panelDefinition.monitorTarget.mode,
             configuredConnectors:
@@ -231,7 +243,11 @@ export class SurfaceManager {
   get glassTargets(): readonly FluidGlassLayerTarget[] {
     return Object.freeze(
       [...this.entries.values()].flatMap((entry) => {
-        return entry.geometry && this.entryFluidGlassEligible(entry)
+        return (
+            entry.recreation === "settled" &&
+            entry.geometry &&
+            this.entryFluidGlassEligible(entry)
+          )
           ? [barGlassTarget(entry.identity, entry.geometry)]
           : []
       }),
@@ -339,6 +355,7 @@ export class SurfaceManager {
       definition.floatingGeometry,
       this.panelDefinition.floatingGeometry,
     )
+    const edgeChanged = definition.edge !== this.panelDefinition.edge
     const previousFluidGlassEligible = panelFluidGlassEligible(
       this.panelDefinition,
       this.globalFluidGlassEnabled,
@@ -356,6 +373,7 @@ export class SurfaceManager {
       !enabledChanged &&
       !targetChanged &&
       !floatingGeometryChanged &&
+      !edgeChanged &&
       !fluidGlassPolicyChanged
     ) {
       return
@@ -366,11 +384,14 @@ export class SurfaceManager {
     if (previousFluidGlassEligible && !nextFluidGlassEligible) {
       this.cancelGlassPresentation()
     }
+    if (edgeChanged && this.running && definition.enabled) {
+      await this.recreateSurfacesForEdge()
+    }
     if (this.running && (enabledChanged || targetChanged)) this.reconcile()
     let emitImmediately = false
     for (const entry of this.entries.values()) {
       entry.panel = this.panelDefinition
-      if (!floatingGeometryChanged) continue
+      if (!floatingGeometryChanged || edgeChanged) continue
       const resolutions = this.geometryResolutionsForMonitor(entry.monitor)
       entry.floatingResolution = resolutions.floating
       entry.attachedResolution = resolutions.attached
@@ -525,6 +546,7 @@ export class SurfaceManager {
         monitor,
         namespace: identity.namespace,
         surfaceId: identity.surfaceId,
+        edge: this.panelDefinition.edge,
         geometry,
         workspace,
         clock: this.clock,
@@ -546,34 +568,81 @@ export class SurfaceManager {
         floatingResolution: resolutions.floating,
         attachedResolution: resolutions.attached,
         geometrySignal: 0,
+        recreation: "settled",
       }
-      entry.geometrySignal = monitor.connect("notify::geometry", () => {
-        const currentEntry = this.entries.get(identity.instanceId)
-        if (
-          currentEntry !== entry ||
-          currentEntry.lifetime !== lifetime
-        ) {
-          return
-        }
-        const nextResolutions = this.geometryResolutionsForMonitor(monitor)
-        currentEntry.floatingResolution = nextResolutions.floating
-        currentEntry.attachedResolution = nextResolutions.attached
-        const nextGeometry = currentEntry.attachment === "attached"
-          ? nextResolutions.attached.geometry
-          : nextResolutions.floating.geometry
-        if (barGeometryEquals(currentEntry.geometry, nextGeometry)) return
-        currentEntry.glassReady = false
-        currentEntry.surface.setGlassReady(false)
-        this.pendingHandoffTargetIds.delete(currentEntry.identity.targetId)
-        this.pendingHandoffTransitions.delete(currentEntry.identity.targetId)
-        currentEntry.geometry = nextGeometry
-        currentEntry.surface.setGeometry(nextGeometry)
-        void this.emitTargets()
-      })
       this.entries.set(identity.instanceId, entry)
+      this.connectGeometrySignal(entry)
       addedSurface = true
     }
     if (addedSurface) void this.emitTargets()
+  }
+
+  private async recreateSurfacesForEdge(): Promise<void> {
+    this.pendingHandoffTargetIds.clear()
+    this.pendingHandoffTransitions.clear()
+    const entries = [...this.entries.values()]
+    for (const entry of entries) {
+      entry.recreation = "retiring"
+      entry.glassReady = false
+      entry.surface.setGlassReady(false)
+    }
+    await this.emitTargets()
+
+    for (const entry of entries) {
+      if (this.entries.get(entry.identity.instanceId) !== entry) continue
+      if (entry.geometrySignal !== 0) {
+        entry.monitor.disconnect(entry.geometrySignal)
+        entry.geometrySignal = 0
+      }
+      entry.surface.destroy()
+      entry.recreation = "creating"
+      entry.panel = this.panelDefinition
+      const resolutions = this.geometryResolutionsForMonitor(entry.monitor)
+      entry.floatingResolution = resolutions.floating
+      entry.attachedResolution = resolutions.attached
+      entry.geometry = entry.attachment === "attached"
+        ? resolutions.attached.geometry
+        : resolutions.floating.geometry
+      entry.lifetime = ++this.nextLifetime
+      entry.surface = BarSurface({
+        application: this.application,
+        monitor: entry.monitor,
+        namespace: entry.identity.namespace,
+        surfaceId: entry.identity.surfaceId,
+        edge: this.panelDefinition.edge,
+        geometry: entry.geometry,
+        workspace: entry.workspace,
+        clock: this.clock,
+      })
+      this.connectGeometrySignal(entry)
+      entry.recreation = "settled"
+    }
+    await this.emitTargets()
+  }
+
+  private connectGeometrySignal(entry: SurfaceEntry): void {
+    const lifetime = entry.lifetime
+    entry.geometrySignal = entry.monitor.connect(
+      "notify::geometry",
+      () => {
+        const current = this.entries.get(entry.identity.instanceId)
+        if (current !== entry || current.lifetime !== lifetime) return
+        const resolutions = this.geometryResolutionsForMonitor(entry.monitor)
+        current.floatingResolution = resolutions.floating
+        current.attachedResolution = resolutions.attached
+        const nextGeometry = current.attachment === "attached"
+          ? resolutions.attached.geometry
+          : resolutions.floating.geometry
+        if (barGeometryEquals(current.geometry, nextGeometry)) return
+        current.glassReady = false
+        current.surface.setGlassReady(false)
+        this.pendingHandoffTargetIds.delete(current.identity.targetId)
+        this.pendingHandoffTransitions.delete(current.identity.targetId)
+        current.geometry = nextGeometry
+        current.surface.setGeometry(nextGeometry)
+        void this.emitTargets()
+      },
+    )
   }
 
   private workspaceForConnector(connector: string): BarWorkspaceView {
@@ -696,6 +765,15 @@ export class SurfaceManager {
       const morph = transition.morph
         ? acceptedMorphs.get(transition.morph.transitionId)
         : null
+      if (morph && transition.prepareAfterAcceptance) {
+        await current.surface.prepareMorph(transition.geometry)
+        if (
+          this.entries.get(current.identity.instanceId) !== current ||
+          current.lifetime !== transition.lifetime
+        ) {
+          continue
+        }
+      }
       if (!morph || !current.surface.startMorph(morph, transition.geometry)) {
         current.surface.setGeometry(transition.geometry)
       }
@@ -714,11 +792,13 @@ export class SurfaceManager {
     return Object.freeze({
       floating: resolveBarGeometry(
         "floating",
+        this.panelDefinition.edge,
         size,
         this.panelDefinition.floatingGeometry,
       ),
       attached: resolveBarGeometry(
         "attached",
+        this.panelDefinition.edge,
         size,
         this.panelDefinition.floatingGeometry,
       ),
@@ -732,10 +812,17 @@ export class SurfaceManager {
     if (!geometry) return null
     const target = barGlassTarget(identity, geometry)
     return Object.freeze({
+      edge: geometry.edge,
+      orientation: geometry.orientation,
+      anchors: geometry.anchors,
       margins: geometry.margins,
-      barHeight: geometry.rect.height,
-      reservedHeight: barReservedHeight(geometry),
-      materialRect: geometry.rect,
+      thickness: geometry.thickness,
+      primarySpan: geometry.primarySpan,
+      visibleSpan: geometry.edgeRect.span,
+      reservedExtent: barReservedExtent(geometry),
+      envelopeExtent: geometry.envelopeExtent,
+      monitorRect: geometry.monitorRect,
+      surfaceRect: geometry.surfaceRect,
       cornerRadii: geometry.corners,
       fluidGlassShape: target.shape.kind,
     })
@@ -757,6 +844,7 @@ export class SurfaceManager {
     geometry: BarGeometry | null,
   ): "unchanged" | "immediate" | "deferred" {
     if (barGeometryEquals(entry.geometry, geometry)) return "unchanged"
+    const sourceGeometry = entry.geometry
     const handoffTargetIds = attachmentHandoffTargets(
       entry.identity.targetId,
       entry.glassReady && this.entryFluidGlassEligible(entry),
@@ -764,12 +852,34 @@ export class SurfaceManager {
     )
     entry.geometry = geometry
     if (handoffTargetIds.length > 0 && geometry) {
-      const morph = entry.surface.animationsEnabled()
+      const outputLocal =
+        geometry.edge === "bottom" || geometry.edge === "right"
+      const outputLocalSupported =
+        this.fluidGlassStatus()
+          .presentationOutputLocalMorphSupported
+      const morph = (
+          entry.surface.animationsEnabled() &&
+          sourceGeometry &&
+          (!outputLocal || outputLocalSupported)
+        )
         ? Object.freeze({
             targetId: entry.identity.targetId,
             transitionId: `dash-morph-${++this.nextTransition}`,
             durationMs: BAR_ATTACHMENT_MORPH_DURATION_MS,
             easing: BAR_ATTACHMENT_MORPH_EASING,
+            ...(outputLocal
+              ? {
+                  coordinateSpace: "output-local" as const,
+                  source: Object.freeze({
+                    rect: sourceGeometry.monitorRect,
+                    radius: sourceGeometry.corners.topLeft,
+                  }),
+                  destination: Object.freeze({
+                    rect: geometry.monitorRect,
+                    radius: geometry.corners.topLeft,
+                  }),
+                }
+              : {}),
           })
         : null
       const transition: PendingHandoffTransition = {
@@ -777,12 +887,13 @@ export class SurfaceManager {
         lifetime: entry.lifetime,
         geometry,
         morph,
+        prepareAfterAcceptance: outputLocal && morph !== null,
       }
       for (const targetId of handoffTargetIds) {
         this.pendingHandoffTargetIds.add(targetId)
         this.pendingHandoffTransitions.set(targetId, transition)
       }
-      if (morph) {
+      if (morph && !transition.prepareAfterAcceptance) {
         void entry.surface.prepareMorph(geometry).then(() => {
           if (
             this.pendingHandoffTransitions.get(entry.identity.targetId) ===
@@ -792,6 +903,9 @@ export class SurfaceManager {
           }
         })
         return "deferred"
+      }
+      if (morph) {
+        return "immediate"
       }
       return "immediate"
     }

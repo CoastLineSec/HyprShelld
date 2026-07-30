@@ -284,8 +284,13 @@ function assertFloatingBar(output) {
     bottom: 8,
     left: 12,
   })
-  assert.equal(output.geometry.barHeight, 44)
-  assert.equal(output.geometry.reservedHeight, 60)
+  assert.equal(output.edge, "top")
+  assert.equal(output.orientation, "horizontal")
+  assert.equal(output.geometry.edge, "top")
+  assert.deepEqual(output.geometry.anchors, ["top", "left", "right"])
+  assert.equal(output.geometry.thickness, 44)
+  assert.equal(output.geometry.reservedExtent, 60)
+  assert.equal(output.geometry.envelopeExtent, 60)
   assert.deepEqual(output.geometry.cornerRadii, {
     topLeft: 18,
     topRight: 18,
@@ -304,8 +309,13 @@ function assertAttachedBar(output) {
     bottom: 0,
     left: 0,
   })
-  assert.equal(output.geometry.barHeight, 44)
-  assert.equal(output.geometry.reservedHeight, 44)
+  assert.equal(output.edge, "top")
+  assert.equal(output.orientation, "horizontal")
+  assert.equal(output.geometry.edge, "top")
+  assert.deepEqual(output.geometry.anchors, ["top", "left", "right"])
+  assert.equal(output.geometry.thickness, 44)
+  assert.equal(output.geometry.reservedExtent, 44)
+  assert.equal(output.geometry.envelopeExtent, 44)
   assert.deepEqual(output.geometry.cornerRadii, {
     topLeft: 0,
     topRight: 0,
@@ -487,6 +497,10 @@ async function executeHarness() {
   const cacheHome = join(root, "cache")
   const home = join(root, "home")
   const buildRoot = join(root, "plugin-build")
+  const nestedMonitorMode = Object.freeze({
+    width: 1280,
+    height: 720,
+  })
   let build = null
   let writeMonitorTarget = null
   let fds = {}
@@ -520,7 +534,7 @@ async function executeHarness() {
     writeFileSync(
       hyprlandConfig,
       [
-        "monitor = ,1280x720@60,auto,1",
+        `monitor = ,${nestedMonitorMode.width}x${nestedMonitorMode.height}@60,auto,1`,
         "general {",
         "    gaps_in = 0",
         "    gaps_out = 0",
@@ -583,6 +597,7 @@ async function executeHarness() {
       monitorTarget,
       floatingGeometry,
       fluidGlassEnabled = true,
+      edge = "top",
     ) => {
       writeFileSync(
         hgsConfigPath,
@@ -596,6 +611,7 @@ async function executeHarness() {
               id: "dash1",
               displayName: "Dash Panel",
               enabled: true,
+              edge,
               fluidGlassEnabled,
               monitorTarget,
               ...(floatingGeometry ? { floatingGeometry } : {}),
@@ -717,6 +733,7 @@ async function executeHarness() {
       {
         layer_targets: true,
         coordinate_space: "surface-local",
+        coordinate_spaces: ["surface-local", "output-local"],
         shapes: ["rounded-rect-uniform-radius"],
         easings: ["ease-out-cubic"],
         anchor: "compositor-monotonic",
@@ -759,6 +776,10 @@ async function executeHarness() {
     assert.equal(final.fluidGlass.protocolCompatible, true)
     assert.equal(final.fluidGlass.presentationHandoffSupported, true)
     assert.equal(final.fluidGlass.presentationMorphSupported, true)
+    assert.equal(
+      final.fluidGlass.presentationOutputLocalMorphSupported,
+      true,
+    )
     assert.equal(final.fluidGlass.rendererReady, true)
     assert.equal(final.fluidGlass.eventConnection, "connected")
     assert.equal(final.fluidGlass.desiredTargets, 1)
@@ -778,6 +799,8 @@ async function executeHarness() {
       id: "dash1",
       displayName: "Dash Panel",
       enabled: true,
+      edge: "top",
+      orientation: "horizontal",
       fluidGlassEnabled: true,
       globalFluidGlassEnabled: true,
       fluidGlassEligible: true,
@@ -1026,7 +1049,7 @@ async function executeHarness() {
       return status?.bars?.outputs?.[0]?.attachment === "attached" &&
         status?.bars?.outputs?.[0]?.presentation === "glass" &&
         status?.bars?.outputs?.[0]?.transition?.state === "active" &&
-        status?.bars?.outputs?.[0]?.transition?.envelopeHeight === 60 &&
+        status?.bars?.outputs?.[0]?.transition?.envelopeExtent === 60 &&
         status?.bars?.outputs?.[0]?.transition?.exclusiveZone === 44 &&
         pluginStatus.presentation_morphs?.active === 1
         ? { status, pluginStatus }
@@ -1051,7 +1074,7 @@ async function executeHarness() {
       return status?.bars?.outputs?.[0]?.attachment === "floating" &&
         status?.bars?.outputs?.[0]?.presentation === "glass" &&
         status?.bars?.outputs?.[0]?.transition?.state === "settled" &&
-        status?.bars?.outputs?.[0]?.transition?.envelopeHeight === 60 &&
+        status?.bars?.outputs?.[0]?.transition?.envelopeExtent === 60 &&
         status?.bars?.outputs?.[0]?.transition?.exclusiveZone === 60 &&
         status?.fluidGlass?.drawnTargets === 1 &&
         pluginStatus.presentation_morphs?.completed === 1
@@ -1115,9 +1138,9 @@ async function executeHarness() {
       customSettled.bars.panels[0].floatingGeometry,
       customFloatingGeometry,
     )
-    assert.equal(customSettled.bars.outputs[0].geometry.reservedHeight, 58)
+    assert.equal(customSettled.bars.outputs[0].geometry.reservedExtent, 58)
     assert.deepEqual(
-      customSettled.bars.outputs[0].geometry.materialRect,
+      customSettled.bars.outputs[0].geometry.monitorRect,
       { x: 6, y: 4, width: 1252, height: 44 },
     )
 
@@ -1161,6 +1184,193 @@ async function executeHarness() {
         ? status
         : null
     }, GLASS_TIMEOUT_MS)
+
+    const monitorWidth = nestedMonitorMode.width
+    const monitorHeight = nestedMonitorMode.height
+    const edgeGeometry = {
+      top: {
+        orientation: "horizontal",
+        anchors: ["top", "left", "right"],
+        floating: { x: 12, y: 8, width: monitorWidth - 24, height: 44 },
+        attached: { x: 0, y: 0, width: monitorWidth, height: 44 },
+        reserved: 60,
+        coordinateSpace: "surface-local",
+      },
+      bottom: {
+        orientation: "horizontal",
+        anchors: ["bottom", "left", "right"],
+        floating: {
+          x: 12,
+          y: monitorHeight - 52,
+          width: monitorWidth - 24,
+          height: 44,
+        },
+        attached: {
+          x: 0,
+          y: monitorHeight - 44,
+          width: monitorWidth,
+          height: 44,
+        },
+        reserved: 60,
+        coordinateSpace: "output-local",
+      },
+      left: {
+        orientation: "vertical",
+        anchors: ["left", "top", "bottom"],
+        floating: {
+          x: 12,
+          y: 8,
+          width: 44,
+          height: monitorHeight - 16,
+        },
+        attached: { x: 0, y: 0, width: 44, height: monitorHeight },
+        reserved: 68,
+        coordinateSpace: "surface-local",
+      },
+      right: {
+        orientation: "vertical",
+        anchors: ["right", "top", "bottom"],
+        floating: {
+          x: monitorWidth - 56,
+          y: 8,
+          width: 44,
+          height: monitorHeight - 16,
+        },
+        attached: {
+          x: monitorWidth - 44,
+          y: 0,
+          width: 44,
+          height: monitorHeight,
+        },
+        reserved: 68,
+        coordinateSpace: "output-local",
+      },
+    }
+    for (const edge of ["bottom", "left", "right", "top"]) {
+      writeMonitorTarget({ mode: "all" }, undefined, true, edge)
+      const edgeReload = run([shellExecutable, "reload"], {
+        env: nestedEnvironment,
+      })
+      assert.equal(
+        edgeReload.status,
+        0,
+        edgeReload.stderr || edgeReload.stdout,
+      )
+      const placed = await poll(`${edge} edge glass target to draw`, () => {
+        const status = shellStatus(nestedEnvironment)
+        const pluginStatus = hfgRequest(
+          nestedEnvironment,
+          nestedInstance,
+          "status",
+        )
+        const output = status?.bars?.outputs?.[0]
+        return output?.edge === edge &&
+          output?.orientation === edgeGeometry[edge].orientation &&
+          output?.recreation === "settled" &&
+          output?.presentation === "glass" &&
+          status?.fluidGlass?.drawnTargets === 1 &&
+          pluginStatus.totals.dynamic_targets === 1 &&
+          pluginStatus.readiness.drawn === 1
+          ? { status, pluginStatus }
+          : null
+      }, GLASS_TIMEOUT_MS)
+      const floatingOutput = placed.status.bars.outputs[0]
+      assert.equal(floatingOutput.instanceId, originalInstanceId)
+      assert.equal(floatingOutput.namespace, originalNamespace)
+      assert.deepEqual(
+        floatingOutput.geometry.anchors,
+        edgeGeometry[edge].anchors,
+      )
+      assert.deepEqual(
+        floatingOutput.geometry.monitorRect,
+        edgeGeometry[edge].floating,
+      )
+      assert.equal(
+        floatingOutput.geometry.reservedExtent,
+        edgeGeometry[edge].reserved,
+      )
+
+      checkedHyprctl(
+        nestedEnvironment,
+        nestedInstance,
+        ["dispatch", "fullscreenstate", "1", "1"],
+      )
+      const activeEdgeAttach = await poll(
+        `${edge} attachment morph to use its coordinate contract`,
+        () => {
+          const status = shellStatus(nestedEnvironment)
+          const output = status?.bars?.outputs?.[0]
+          return output?.edge === edge &&
+            output?.attachment === "attached" &&
+            output?.transition?.state === "active" &&
+            output?.transition?.coordinateSpace ===
+              edgeGeometry[edge].coordinateSpace &&
+            output?.presentation === "glass"
+            ? status
+            : null
+        },
+        GLASS_TIMEOUT_MS,
+      )
+      assert.equal(activeEdgeAttach.bars.neutral, 0)
+      const attachedEdge = await poll(`${edge} attachment to settle`, () => {
+        const status = shellStatus(nestedEnvironment)
+        const pluginStatus = hfgRequest(
+          nestedEnvironment,
+          nestedInstance,
+          "status",
+        )
+        const output = status?.bars?.outputs?.[0]
+        return output?.edge === edge &&
+          output?.attachment === "attached" &&
+          output?.transition?.state === "settled" &&
+          output?.presentation === "glass" &&
+          (pluginStatus.presentation_morphs?.active ?? 0) === 0 &&
+          (pluginStatus.presentation_morphs?.settling ?? 0) === 0
+          ? { status, pluginStatus }
+          : null
+      }, GLASS_TIMEOUT_MS)
+      assert.deepEqual(
+        attachedEdge.status.bars.outputs[0].geometry.monitorRect,
+        edgeGeometry[edge].attached,
+      )
+      assert.equal(
+        attachedEdge.status.bars.outputs[0].geometry.reservedExtent,
+        44,
+      )
+      assert.deepEqual(
+        new Set(Object.values(
+          attachedEdge.status.bars.outputs[0].geometry.cornerRadii,
+        )),
+        new Set([0]),
+      )
+
+      checkedHyprctl(
+        nestedEnvironment,
+        nestedInstance,
+        ["dispatch", "fullscreenstate", "0", "0"],
+      )
+      const restoredEdge = await poll(`${edge} restore morph to settle`, () => {
+        const status = shellStatus(nestedEnvironment)
+        const pluginStatus = hfgRequest(
+          nestedEnvironment,
+          nestedInstance,
+          "status",
+        )
+        const output = status?.bars?.outputs?.[0]
+        return output?.edge === edge &&
+          output?.attachment === "floating" &&
+          output?.transition?.state === "settled" &&
+          output?.presentation === "glass" &&
+          (pluginStatus.presentation_morphs?.active ?? 0) === 0 &&
+          (pluginStatus.presentation_morphs?.settling ?? 0) === 0
+          ? status
+          : null
+      }, GLASS_TIMEOUT_MS)
+      assert.deepEqual(
+        restoredEdge.bars.outputs[0].geometry.monitorRect,
+        edgeGeometry[edge].floating,
+      )
+    }
 
     const createSecondOutput = checkedHyprctl(
       nestedEnvironment,

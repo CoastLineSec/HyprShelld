@@ -142,11 +142,20 @@ function shellStatus(environment) {
 function assertFloatingGeometry(output, width) {
   assert.equal(output.attachment, "floating")
   assert.equal(output.attachmentReason, "active-workspace-not-maximized")
+  assert.equal(output.edge, "top")
+  assert.equal(output.orientation, "horizontal")
   assert.deepEqual(output.geometry, {
+    edge: "top",
+    orientation: "horizontal",
+    anchors: ["top", "left", "right"],
     margins: { top: 8, right: 12, bottom: 8, left: 12 },
-    barHeight: 44,
-    reservedHeight: 60,
-    materialRect: { x: 12, y: 8, width: width - 24, height: 44 },
+    thickness: 44,
+    primarySpan: width,
+    visibleSpan: width - 24,
+    reservedExtent: 60,
+    envelopeExtent: 60,
+    monitorRect: { x: 12, y: 8, width: width - 24, height: 44 },
+    surfaceRect: { x: 12, y: 8, width: width - 24, height: 44 },
     cornerRadii: {
       topLeft: 18,
       topRight: 18,
@@ -156,18 +165,27 @@ function assertFloatingGeometry(output, width) {
     fluidGlassShape: "rounded-rect",
   })
   assert.equal(output.transition.state, "settled")
-  assert.equal(output.transition.envelopeHeight, 60)
+  assert.equal(output.transition.envelopeExtent, 60)
   assert.equal(output.transition.exclusiveZone, 60)
 }
 
 function assertAttachedGeometry(output, width) {
   assert.equal(output.attachment, "attached")
   assert.equal(output.attachmentReason, "active-workspace-maximized")
+  assert.equal(output.edge, "top")
+  assert.equal(output.orientation, "horizontal")
   assert.deepEqual(output.geometry, {
+    edge: "top",
+    orientation: "horizontal",
+    anchors: ["top", "left", "right"],
     margins: { top: 0, right: 0, bottom: 0, left: 0 },
-    barHeight: 44,
-    reservedHeight: 44,
-    materialRect: { x: 0, y: 0, width, height: 44 },
+    thickness: 44,
+    primarySpan: width,
+    visibleSpan: width,
+    reservedExtent: 44,
+    envelopeExtent: 44,
+    monitorRect: { x: 0, y: 0, width, height: 44 },
+    surfaceRect: { x: 0, y: 0, width, height: 44 },
     cornerRadii: {
       topLeft: 0,
       topRight: 0,
@@ -177,12 +195,12 @@ function assertAttachedGeometry(output, width) {
     fluidGlassShape: "rounded-rect",
   })
   assert.equal(output.transition.state, "settled")
-  assert.equal(output.transition.envelopeHeight, 44)
+  assert.equal(output.transition.envelopeExtent, 44)
   assert.equal(output.transition.exclusiveZone, 44)
 }
 
 function resolvedMonitorWidth(output) {
-  return output.geometry.materialRect.width +
+  return output.geometry.monitorRect.width +
     output.geometry.margins.left +
     output.geometry.margins.right
 }
@@ -360,6 +378,7 @@ async function executeHarness() {
     floatingGeometry,
     fluidGlassEnabled = true,
     globalFluidGlassEnabled = false,
+    edge = "top",
   ) => {
     mkdirSync(hgsConfigRoot, { recursive: true })
     writeFileSync(
@@ -375,6 +394,7 @@ async function executeHarness() {
             id: "dash1",
             displayName,
             enabled,
+            edge,
             fluidGlassEnabled,
             monitorTarget,
             ...(floatingGeometry ? { floatingGeometry } : {}),
@@ -482,6 +502,8 @@ async function executeHarness() {
       id: "dash1",
       displayName: "Dash Panel",
       enabled: true,
+      edge: "top",
+      orientation: "horizontal",
       fluidGlassEnabled: true,
       globalFluidGlassEnabled: false,
       fluidGlassEligible: false,
@@ -679,10 +701,10 @@ async function executeHarness() {
     )
     assert.deepEqual(
       customGeometry.bars.outputs[0].resolvedFloatingGeometry.geometry
-        .materialRect,
+        .monitorRect,
       { x: 7, y: 3, width: primaryBarWidth - 28, height: 44 },
     )
-    assert.equal(customGeometry.bars.outputs[0].geometry.reservedHeight, 56)
+    assert.equal(customGeometry.bars.outputs[0].geometry.reservedExtent, 56)
     assert.equal(customGeometry.bars.outputs[0].transition.exclusiveZone, 56)
 
     writeDashPanelConfig(
@@ -860,10 +882,22 @@ async function executeHarness() {
     })
     const inactive = shellStatus(nestedEnvironment)
     assert.deepEqual(inactive.bars.outputs[0].geometry, {
+      edge: "top",
+      orientation: "horizontal",
+      anchors: ["top", "left", "right"],
       margins: restoredFloatingGeometry.margins,
-      barHeight: 44,
-      reservedHeight: 60,
-      materialRect: {
+      thickness: 44,
+      primarySpan: primaryBarWidth,
+      visibleSpan: primaryBarWidth - 24,
+      reservedExtent: 60,
+      envelopeExtent: 60,
+      monitorRect: {
+        x: 6,
+        y: 5,
+        width: primaryBarWidth - 24,
+        height: 44,
+      },
+      surfaceRect: {
         x: 6,
         y: 5,
         width: primaryBarWidth - 24,
@@ -942,6 +976,179 @@ async function executeHarness() {
       0,
       unfullscreen.stderr || unfullscreen.stdout,
     )
+
+    const monitorState = nestedJson(
+      environment,
+      instance,
+      "monitors",
+    ).find(({ name }) => name === "WAYLAND-1")
+    const monitorHeight = monitorState.height
+    const edgeExpectations = {
+      bottom: {
+        orientation: "horizontal",
+        anchors: ["bottom", "left", "right"],
+        reservedExtent: 60,
+        monitorRect: {
+          x: 12,
+          y: monitorHeight - 52,
+          width: primaryBarWidth - 24,
+          height: 44,
+        },
+        surfaceRect: {
+          x: 12,
+          y: 8,
+          width: primaryBarWidth - 24,
+          height: 44,
+        },
+      },
+      left: {
+        orientation: "vertical",
+        anchors: ["left", "top", "bottom"],
+        reservedExtent: 68,
+        monitorRect: {
+          x: 12,
+          y: 8,
+          width: 44,
+          height: monitorHeight - 16,
+        },
+        surfaceRect: {
+          x: 12,
+          y: 8,
+          width: 44,
+          height: monitorHeight - 16,
+        },
+      },
+      right: {
+        orientation: "vertical",
+        anchors: ["right", "top", "bottom"],
+        reservedExtent: 68,
+        monitorRect: {
+          x: primaryBarWidth - 56,
+          y: 8,
+          width: 44,
+          height: monitorHeight - 16,
+        },
+        surfaceRect: {
+          x: 12,
+          y: 8,
+          width: 44,
+          height: monitorHeight - 16,
+        },
+      },
+      top: {
+        orientation: "horizontal",
+        anchors: ["top", "left", "right"],
+        reservedExtent: 60,
+        monitorRect: {
+          x: 12,
+          y: 8,
+          width: primaryBarWidth - 24,
+          height: 44,
+        },
+        surfaceRect: {
+          x: 12,
+          y: 8,
+          width: primaryBarWidth - 24,
+          height: 44,
+        },
+      },
+    }
+    for (const edge of ["bottom", "left", "right", "top"]) {
+      writeDashPanelConfig(
+        "Development Panel",
+        true,
+        { mode: "all" },
+        undefined,
+        true,
+        false,
+        edge,
+      )
+      const edgeReload = run([shellExecutable, "reload"], {
+        env: nestedEnvironment,
+      })
+      assert.equal(
+        edgeReload.status,
+        0,
+        edgeReload.stderr || edgeReload.stdout,
+      )
+      const placed = await poll(`${edge} edge recreation`, () => {
+        const current = shellStatus(nestedEnvironment)
+        const output = current?.bars?.outputs?.[0]
+        return current?.bars?.count === 1 &&
+          output?.edge === edge &&
+          output?.recreation === "settled" &&
+          output?.transition?.state === "settled"
+          ? current
+          : null
+      })
+      const output = placed.bars.outputs[0]
+      const expected = edgeExpectations[edge]
+      assert.equal(placed.bars.panels[0].edge, edge)
+      assert.equal(
+        placed.bars.panels[0].orientation,
+        expected.orientation,
+      )
+      assert.equal(output.instanceId, originalInstance)
+      assert.equal(output.namespace, originalNamespace)
+      assert.equal(output.orientation, expected.orientation)
+      assert.deepEqual(output.geometry.anchors, expected.anchors)
+      assert.equal(output.geometry.thickness, 44)
+      assert.equal(
+        output.geometry.reservedExtent,
+        expected.reservedExtent,
+      )
+      assert.deepEqual(output.geometry.monitorRect, expected.monitorRect)
+      assert.deepEqual(output.geometry.surfaceRect, expected.surfaceRect)
+      assert.equal(
+        output.transition.exclusiveZone,
+        expected.reservedExtent,
+      )
+      assert.equal(
+        output.transition.envelopeExtent,
+        expected.reservedExtent,
+      )
+    }
+
+    writeDashPanelConfig(
+      "Development Panel",
+      true,
+      { mode: "all" },
+      undefined,
+      true,
+      false,
+      "upper",
+    )
+    const invalidEdgeReload = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      invalidEdgeReload.status,
+      0,
+      invalidEdgeReload.stderr || invalidEdgeReload.stdout,
+    )
+    await poll("invalid edge reload to preserve top placement", () => {
+      const current = shellStatus(nestedEnvironment)
+      return current?.configuration?.validity === "invalid" &&
+        current?.bars?.outputs?.[0]?.edge === "top"
+        ? current
+        : null
+    })
+    writeDashPanelConfig("Development Panel", true)
+    const validTopReload = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      validTopReload.status,
+      0,
+      validTopReload.stderr || validTopReload.stdout,
+    )
+    await poll("valid top placement after rejected reload", () => {
+      const current = shellStatus(nestedEnvironment)
+      return current?.configuration?.validity === "valid" &&
+        current?.bars?.outputs?.[0]?.edge === "top"
+        ? current
+        : null
+    })
 
     const createOutput = nestedCommand(
       environment,
@@ -1115,6 +1322,8 @@ async function executeHarness() {
       id: "dash1",
       displayName: "Development Panel",
       enabled: true,
+      edge: "top",
+      orientation: "horizontal",
       fluidGlassEnabled: true,
       globalFluidGlassEnabled: false,
       fluidGlassEligible: false,

@@ -9,6 +9,9 @@ export interface WallClock {
 }
 
 export type ClockFormatter = (value: Date) => string
+export type VerticalClockFormatter = (
+  value: Date,
+) => BarClockView["vertical"]
 
 export const SYSTEM_WALL_CLOCK: WallClock = Object.freeze({
   now: () => new Date(),
@@ -17,7 +20,60 @@ export const SYSTEM_WALL_CLOCK: WallClock = Object.freeze({
 export const UNAVAILABLE_CLOCK: BarClockView = Object.freeze({
   available: false,
   text: "Time unavailable",
+  vertical: Object.freeze({
+    weekday: "",
+    month: "",
+    day: "",
+    time: "—",
+    dayPeriod: "",
+  }),
 })
+
+function formattedPart(
+  value: Date,
+  locale: string | readonly string[] | undefined,
+  options: Intl.DateTimeFormatOptions,
+  type: Intl.DateTimeFormatPartTypes,
+): string {
+  return new Intl.DateTimeFormat(locale, options)
+    .formatToParts(value)
+    .find((part) => part.type === type)?.value ?? ""
+}
+
+export function formatVerticalBarTime(
+  value: Date,
+  locale?: string | readonly string[],
+): BarClockView["vertical"] {
+  const timeParts = new Intl.DateTimeFormat(locale, {
+    hour: "numeric",
+    minute: "2-digit",
+  }).formatToParts(value)
+  const dayPeriod = timeParts
+    .find((part) => part.type === "dayPeriod")?.value ?? ""
+  const time = timeParts
+    .filter((part) => part.type !== "dayPeriod")
+    .map((part) => part.value)
+    .join("")
+    .trim()
+
+  return Object.freeze({
+    weekday: formattedPart(
+      value,
+      locale,
+      { weekday: "short" },
+      "weekday",
+    ),
+    month: formattedPart(
+      value,
+      locale,
+      { month: "short" },
+      "month",
+    ),
+    day: formattedPart(value, locale, { day: "numeric" }, "day"),
+    time,
+    dayPeriod,
+  })
+}
 
 export function formatBarTime(
   value: Date,
@@ -39,6 +95,7 @@ export class ClockService {
   private readonly scheduler: Scheduler
   private readonly clock: WallClock
   private readonly formatter: ClockFormatter
+  private readonly verticalFormatter: VerticalClockFormatter
   private readonly listeners = new Set<(status: BarClockView) => void>()
   private timer: ScheduledTask | null = null
   private running = false
@@ -48,10 +105,13 @@ export class ClockService {
     scheduler: Scheduler,
     clock: WallClock = SYSTEM_WALL_CLOCK,
     formatter: ClockFormatter = (value) => formatBarTime(value),
+    verticalFormatter: VerticalClockFormatter = (value) =>
+      formatVerticalBarTime(value),
   ) {
     this.scheduler = scheduler
     this.clock = clock
     this.formatter = formatter
+    this.verticalFormatter = verticalFormatter
   }
 
   get status(): BarClockView {
@@ -88,8 +148,10 @@ export class ClockService {
     }
 
     let text: string
+    let vertical: BarClockView["vertical"]
     try {
       text = this.formatter(now)
+      vertical = this.verticalFormatter(now)
     } catch {
       this.setStatus(UNAVAILABLE_CLOCK)
       this.schedule(60_000)
@@ -98,6 +160,7 @@ export class ClockService {
     this.setStatus(Object.freeze({
       available: text.length > 0,
       text: text || UNAVAILABLE_CLOCK.text,
+      vertical,
     }))
 
     const remainder = ((milliseconds % 60_000) + 60_000) % 60_000
@@ -115,7 +178,12 @@ export class ClockService {
   private setStatus(status: BarClockView): void {
     if (
       this.current.available === status.available &&
-      this.current.text === status.text
+      this.current.text === status.text &&
+      this.current.vertical.weekday === status.vertical.weekday &&
+      this.current.vertical.month === status.vertical.month &&
+      this.current.vertical.day === status.vertical.day &&
+      this.current.vertical.time === status.vertical.time &&
+      this.current.vertical.dayPeriod === status.vertical.dayPeriod
     ) {
       return
     }

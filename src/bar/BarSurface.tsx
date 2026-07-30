@@ -4,9 +4,12 @@ import Cairo from "cairo"
 import { Astal, Gdk, Gtk } from "ags/gtk4"
 
 import {
-  BAR_CONTENT_HEIGHT,
-  barReservedHeight,
+  barReservedExtent,
+  monitorRectToSurfaceRect,
+  panelOrientation,
   type BarGeometry,
+  type BarMonitorGeometry,
+  type BarRect,
 } from "./geometry.ts"
 import { workspaceCharacterLimit } from "./layout.ts"
 import {
@@ -18,13 +21,16 @@ import type {
   BarTransitionStatus,
   BarWorkspaceView,
 } from "./types.ts"
+import type { DashPanelEdge } from "../dash/types.ts"
 import type { FluidGlassPresentationMorph } from "../services/fluidglass/types.ts"
+import { verticalWorkspacePresentation } from "./verticalItems.ts"
 
 interface BarSurfaceProps {
   application: Gtk.Application
   monitor: Gdk.Monitor
   namespace: string
   surfaceId: string
+  edge: DashPanelEdge
   geometry: BarGeometry | null
   workspace: BarWorkspaceView
   clock: BarClockView
@@ -46,21 +52,180 @@ export interface BarSurfaceHandle {
   destroy(): void
 }
 
+function monitorSize(monitor: Gdk.Monitor): BarMonitorGeometry {
+  const geometry = monitor.get_geometry()
+  return Object.freeze({
+    width: geometry.width,
+    height: geometry.height,
+  })
+}
+
+function primarySpan(rect: BarRect, edge: DashPanelEdge): number {
+  return panelOrientation(edge) === "horizontal"
+    ? rect.width
+    : rect.height
+}
+
+interface VerticalWorkspaceHandle {
+  readonly widget: Gtk.Box
+  readonly labels: readonly Gtk.Label[]
+  setWorkspace(value: BarWorkspaceView): void
+}
+
+interface VerticalClockHandle {
+  readonly widget: Gtk.Box
+  readonly labels: readonly Gtk.Label[]
+  setClock(value: BarClockView): void
+}
+
+function updateAccessibleText(widget: Gtk.Widget, text: string): void {
+  widget.tooltipText = text
+  widget.update_property(
+    [Gtk.AccessibleProperty.LABEL],
+    [text],
+  )
+}
+
+function compactLabel(
+  className: string,
+  maximumCharacters: number,
+): Gtk.Label {
+  const label = new Gtk.Label({
+    accessibleRole: Gtk.AccessibleRole.NONE,
+    ellipsize: Pango.EllipsizeMode.END,
+    label: "",
+    maxWidthChars: maximumCharacters,
+    justify: Gtk.Justification.CENTER,
+    singleLineMode: true,
+    xalign: 0.5,
+    yalign: 0.5,
+  })
+  label.hexpand = true
+  label.halign = Gtk.Align.FILL
+  label.overflow = Gtk.Overflow.HIDDEN
+  label.add_css_class(className)
+  return label
+}
+
+function createVerticalWorkspace(
+  workspace: BarWorkspaceView,
+): VerticalWorkspaceHandle {
+  const widget = new Gtk.Box({
+    accessibleRole: Gtk.AccessibleRole.LABEL,
+    orientation: Gtk.Orientation.VERTICAL,
+    spacing: 1,
+  })
+  const id = compactLabel("hgs-bar-workspace-id", 5)
+  const name = compactLabel("hgs-bar-workspace-name", 4)
+  const labels = Object.freeze([id, name])
+  widget.add_css_class("hgs-bar-workspace")
+  widget.hexpand = true
+  widget.halign = Gtk.Align.FILL
+  widget.valign = Gtk.Align.START
+  widget.overflow = Gtk.Overflow.HIDDEN
+  widget.append(id)
+  widget.append(name)
+
+  const setWorkspace = (value: BarWorkspaceView): void => {
+    const presentation = verticalWorkspacePresentation(value)
+    id.label = presentation.id
+    name.label = presentation.name
+    name.visible = presentation.name.length > 0
+    updateAccessibleText(widget, presentation.accessibleText)
+  }
+  setWorkspace(workspace)
+
+  return Object.freeze({
+    widget,
+    labels,
+    setWorkspace,
+  })
+}
+
+function createVerticalClock(
+  clock: BarClockView,
+): VerticalClockHandle {
+  const widget = new Gtk.Box({
+    accessibleRole: Gtk.AccessibleRole.LABEL,
+    orientation: Gtk.Orientation.VERTICAL,
+    spacing: 0,
+  })
+  const weekday = compactLabel("hgs-bar-clock-date", 5)
+  const month = compactLabel("hgs-bar-clock-date", 5)
+  const day = compactLabel("hgs-bar-clock-date", 5)
+  const time = compactLabel("hgs-bar-clock-time", 5)
+  const dayPeriod = compactLabel("hgs-bar-clock-period", 5)
+  const labels = Object.freeze([
+    weekday,
+    month,
+    day,
+    time,
+    dayPeriod,
+  ])
+  widget.add_css_class("hgs-bar-clock")
+  widget.hexpand = true
+  widget.halign = Gtk.Align.FILL
+  widget.valign = Gtk.Align.CENTER
+  widget.overflow = Gtk.Overflow.HIDDEN
+  for (const label of labels) widget.append(label)
+
+  const setClock = (value: BarClockView): void => {
+    const rows = value.vertical
+    const values = [
+      rows.weekday,
+      rows.month,
+      rows.day,
+      rows.time,
+      rows.dayPeriod,
+    ]
+    for (let index = 0; index < labels.length; index += 1) {
+      const text = values[index] ?? ""
+      labels[index].label = text
+      labels[index].visible = text.length > 0
+    }
+    updateAccessibleText(widget, value.text)
+  }
+  setClock(clock)
+
+  return Object.freeze({
+    widget,
+    labels,
+    setClock,
+  })
+}
+
 export function BarSurface({
   application,
   monitor,
   namespace,
   surfaceId,
+  edge,
   geometry,
   workspace,
   clock,
 }: BarSurfaceProps): BarSurfaceHandle {
-  const { LEFT, RIGHT, TOP } = Astal.WindowAnchor
+  const { LEFT, RIGHT, TOP, BOTTOM } = Astal.WindowAnchor
+  const orientation = panelOrientation(edge)
+  const horizontal = orientation === "horizontal"
+  const verticalWorkspace = horizontal
+    ? null
+    : createVerticalWorkspace(workspace)
+  const verticalClock = horizontal
+    ? null
+    : createVerticalClock(clock)
+  const anchor = edge === "top"
+    ? TOP | LEFT | RIGHT
+    : edge === "bottom"
+      ? BOTTOM | LEFT | RIGHT
+      : edge === "left"
+        ? LEFT | TOP | BOTTOM
+        : RIGHT | TOP | BOTTOM
   let layerWindow: Astal.Window | null = null
   let envelope: Gtk.Widget | null = null
   let content: Gtk.Widget | null = null
-  let workspaceLabel: Gtk.Label | null = null
-  let clockLabel: Gtk.Label | null = null
+  let workspaceLabel: Gtk.Label | null =
+    verticalWorkspace?.labels[0] ?? null
+  let clockLabel: Gtk.Label | null = verticalClock?.labels[0] ?? null
   let destroyed = false
   let tickCallback = 0
   let realizeSignal = 0
@@ -68,12 +233,13 @@ export function BarSurface({
   let appliedRadius: number | null = null
   let transitionRevision = 0
   const prepareWaiters = new Set<() => void>()
-  let currentRect = geometry?.rect ?? null
+  let currentMonitorRect = geometry?.monitorRect ?? null
   let currentRadius = geometry?.corners.topLeft ?? 0
   let destinationGeometry = geometry
   let transitionState: BarTransitionStatus["state"] = "settled"
   let activeMorph: FluidGlassPresentationMorph | null = null
-  let exclusiveZone = geometry ? barReservedHeight(geometry) : 0
+  let envelopeExtent = geometry?.envelopeExtent ?? 0
+  let exclusiveZone = geometry ? barReservedExtent(geometry) : 0
 
   const removeTickCallback = (): void => {
     transitionRevision += 1
@@ -83,9 +249,7 @@ export function BarSurface({
     tickCallback = 0
   }
 
-  const setInputRegion = (
-    rect: Readonly<{ x: number; y: number; width: number; height: number }> | null,
-  ): void => {
+  const setInputRegion = (rect: BarRect | null): void => {
     const surface = layerWindow?.get_surface()
     if (!surface) return
     const region = new Cairo.Region()
@@ -101,22 +265,40 @@ export function BarSurface({
   }
 
   const applyVisualGeometry = (
-    rect: Readonly<{ x: number; y: number; width: number; height: number }>,
+    monitorRect: BarRect,
     radius: number,
-    envelopeHeight: number,
+    nextEnvelopeExtent: number,
   ): void => {
     if (destroyed || !content || !envelope) return
+    const size = monitorSize(monitor)
+    const rect = monitorRectToSurfaceRect(
+      edge,
+      size,
+      nextEnvelopeExtent,
+      monitorRect,
+    )
+    const surfaceWidth = horizontal ? size.width : nextEnvelopeExtent
+    const surfaceHeight = horizontal ? nextEnvelopeExtent : size.height
     content.visible = true
-    const monitorWidth = monitor.get_geometry().width
-    content.marginTop = rect.y
+    content.marginTop = Math.max(0, rect.y)
     content.marginBottom = Math.max(
       0,
-      envelopeHeight - rect.y - rect.height,
+      surfaceHeight - rect.y - rect.height,
     )
-    content.marginStart = rect.x
-    content.marginEnd = Math.max(0, monitorWidth - rect.x - rect.width)
+    content.marginStart = Math.max(0, rect.x)
+    content.marginEnd = Math.max(
+      0,
+      surfaceWidth - rect.x - rect.width,
+    )
+    content.widthRequest = rect.width
     content.heightRequest = rect.height
-    envelope.heightRequest = envelopeHeight
+    if (horizontal) {
+      envelope.widthRequest = -1
+      envelope.heightRequest = nextEnvelopeExtent
+    } else {
+      envelope.widthRequest = nextEnvelopeExtent
+      envelope.heightRequest = -1
+    }
     if (radius !== appliedRadius) {
       if (!radiusProvider) {
         radiusProvider = new Gtk.CssProvider()
@@ -130,42 +312,53 @@ export function BarSurface({
       )
       appliedRadius = radius
     }
-    if (workspaceLabel) {
-      workspaceLabel.maxWidthChars = workspaceCharacterLimit(rect.width)
+    if (workspaceLabel && horizontal) {
+      const maxCharacters = workspaceCharacterLimit(
+        primarySpan(monitorRect, edge),
+      )
+      workspaceLabel.maxWidthChars = maxCharacters
     }
-    currentRect = Object.freeze({ ...rect })
+    currentMonitorRect = Object.freeze({ ...monitorRect })
     currentRadius = radius
+    envelopeExtent = nextEnvelopeExtent
     setInputRegion(rect)
     content.queue_resize()
   }
 
   const applyWorkspace = (value: BarWorkspaceView): void => {
     if (destroyed || !workspaceLabel) return
-    workspaceLabel.label = value.text
-    if (value.available) {
-      workspaceLabel.remove_css_class("hgs-bar-unavailable")
+    if (verticalWorkspace) {
+      verticalWorkspace.setWorkspace(value)
     } else {
-      workspaceLabel.add_css_class("hgs-bar-unavailable")
+      workspaceLabel.label = value.text
     }
-  }
-  const applyClock = (value: BarClockView): void => {
-    if (destroyed || !clockLabel) return
-    clockLabel.label = value.text
-    if (value.available) {
-      clockLabel.remove_css_class("hgs-bar-unavailable")
-    } else {
-      clockLabel.add_css_class("hgs-bar-unavailable")
+    const labels = verticalWorkspace?.labels ?? [workspaceLabel]
+    for (const label of labels) {
+      if (value.available) {
+        label.remove_css_class("hgs-bar-unavailable")
+      } else {
+        label.add_css_class("hgs-bar-unavailable")
+      }
     }
   }
 
-  /**
-   * Applies one resolved geometry to the surface.
-   *
-   * Margins come from the geometry rather than the stylesheet so the widget
-   * and the Fluid Glass target always describe the same rectangle. The CSS
-   * class carries only the corner treatment, which cannot be expressed as a
-   * widget property.
-   */
+  const applyClock = (value: BarClockView): void => {
+    if (destroyed || !clockLabel) return
+    if (verticalClock) {
+      verticalClock.setClock(value)
+    } else {
+      clockLabel.label = value.text
+    }
+    const labels = verticalClock?.labels ?? [clockLabel]
+    for (const label of labels) {
+      if (value.available) {
+        label.remove_css_class("hgs-bar-unavailable")
+      } else {
+        label.add_css_class("hgs-bar-unavailable")
+      }
+    }
+  }
+
   const applyGeometry = (value: BarGeometry | null): void => {
     if (destroyed || !content || !envelope) return
     removeTickCallback()
@@ -174,32 +367,27 @@ export function BarSurface({
     destinationGeometry = value
     if (!value) {
       content.visible = false
-      envelope.heightRequest = 0
-      currentRect = null
+      envelope.widthRequest = horizontal ? -1 : 0
+      envelope.heightRequest = horizontal ? 0 : -1
+      currentMonitorRect = null
       currentRadius = 0
+      envelopeExtent = 0
       setInputRegion(null)
       if (layerWindow) Gtk4LayerShell.set_exclusive_zone(layerWindow, 0)
       exclusiveZone = 0
       return
     }
-    const rect = value?.rect ?? {
-      x: 0,
-      y: 0,
-      width: monitor.get_geometry().width,
-      height: BAR_CONTENT_HEIGHT,
-    }
-    const radius = value?.corners.topLeft ?? 0
     applyVisualGeometry(
-      rect,
-      radius,
-      value ? barReservedHeight(value) : BAR_CONTENT_HEIGHT,
+      value.monitorRect,
+      value.corners.topLeft,
+      value.envelopeExtent,
     )
     if (layerWindow) {
       Gtk4LayerShell.set_exclusive_zone(
         layerWindow,
-        value ? barReservedHeight(value) : 0,
+        barReservedExtent(value),
       )
-      exclusiveZone = value ? barReservedHeight(value) : 0
+      exclusiveZone = barReservedExtent(value)
     }
   }
 
@@ -211,13 +399,15 @@ export function BarSurface({
       class="hgs-bar-window"
       visible
       gdkmonitor={monitor}
-      anchor={TOP | LEFT | RIGHT}
+      anchor={anchor}
       exclusivity={Astal.Exclusivity.EXCLUSIVE}
       keymode={Astal.Keymode.NONE}
       layer={Astal.Layer.TOP}
     >
       <box
-        orientation={Gtk.Orientation.VERTICAL}
+        orientation={horizontal
+          ? Gtk.Orientation.VERTICAL
+          : Gtk.Orientation.HORIZONTAL}
         $={(widget) => {
           envelope = widget
           applyGeometry(geometry)
@@ -225,7 +415,10 @@ export function BarSurface({
       >
         <centerbox
           cssName="centerbox"
-          class="hgs-bar-surface"
+          class={`hgs-bar-surface hgs-bar-${orientation}`}
+          orientation={horizontal
+            ? Gtk.Orientation.HORIZONTAL
+            : Gtk.Orientation.VERTICAL}
           shrinkCenterLast
           $={(widget) => {
             content = widget
@@ -236,39 +429,58 @@ export function BarSurface({
             $type="start"
             class="hgs-bar-region hgs-bar-region-start"
             hexpand
+            vexpand={!horizontal}
+            halign={Gtk.Align.FILL}
           >
-            <label
-              class="hgs-bar-workspace"
-              label={workspace.text}
-              ellipsize={Pango.EllipsizeMode.END}
-              maxWidthChars={workspaceCharacterLimit(geometry?.rect.width ?? 0)}
-              singleLineMode
-              xalign={0}
-              $={(label) => {
-                workspaceLabel = label
-                applyWorkspace(workspace)
-              }}
-            />
+            {horizontal
+              ? (
+                <label
+                  class="hgs-bar-workspace"
+                  label={workspace.text}
+                  ellipsize={Pango.EllipsizeMode.END}
+                  maxWidthChars={workspaceCharacterLimit(
+                    geometry ? primarySpan(geometry.monitorRect, edge) : 0,
+                  )}
+                  singleLineMode
+                  xalign={0}
+                  $={(label) => {
+                    workspaceLabel = label
+                    applyWorkspace(workspace)
+                  }}
+                />
+              )
+              : verticalWorkspace!.widget}
           </box>
-          <box $type="center" class="hgs-bar-region hgs-bar-region-center">
-            <label
-              class="hgs-bar-clock"
-              label={clock.text}
-              ellipsize={Pango.EllipsizeMode.END}
-              maxWidthChars={32}
-              singleLineMode
-              xalign={0.5}
-              $={(label) => {
-                clockLabel = label
-                applyClock(clock)
-              }}
-            />
+          <box
+            $type="center"
+            class="hgs-bar-region hgs-bar-region-center"
+            hexpand={!horizontal}
+            halign={Gtk.Align.FILL}
+          >
+            {horizontal
+              ? (
+                <label
+                  class="hgs-bar-clock"
+                  label={clock.text}
+                  ellipsize={Pango.EllipsizeMode.END}
+                  maxWidthChars={32}
+                  singleLineMode
+                  xalign={0.5}
+                  $={(label) => {
+                    clockLabel = label
+                    applyClock(clock)
+                  }}
+                />
+              )
+              : verticalClock!.widget}
           </box>
           <box
             $type="end"
             class="hgs-bar-region hgs-bar-region-end"
             hexpand
-            halign={Gtk.Align.END}
+            vexpand={!horizontal}
+            halign={horizontal ? Gtk.Align.END : Gtk.Align.FILL}
+            valign={horizontal ? Gtk.Align.FILL : Gtk.Align.END}
           />
         </centerbox>
       </box>
@@ -276,7 +488,18 @@ export function BarSurface({
   ) as Astal.Window
   layerWindow = window
   realizeSignal = window.connect("realize", () => {
-    setInputRegion(currentRect)
+    if (!currentMonitorRect) {
+      setInputRegion(null)
+      return
+    }
+    setInputRegion(
+      monitorRectToSurfaceRect(
+        edge,
+        monitorSize(monitor),
+        envelopeExtent,
+        currentMonitorRect,
+      ),
+    )
   })
   applyGeometry(geometry)
 
@@ -289,20 +512,24 @@ export function BarSurface({
       return Object.freeze({
         state: transitionState,
         transitionId: activeMorph?.transitionId ?? null,
+        coordinateSpace: activeMorph?.coordinateSpace ?? null,
         source: activeMorph?.source ?? null,
-        current: currentRect
-          ? Object.freeze({ rect: currentRect, radius: currentRadius })
+        current: currentMonitorRect
+          ? Object.freeze({
+              rect: currentMonitorRect,
+              radius: currentRadius,
+            })
           : null,
         destination: activeMorph?.destination ?? (
           destinationGeometry
             ? Object.freeze({
-                rect: destinationGeometry.rect,
+                rect: destinationGeometry.monitorRect,
                 radius: destinationGeometry.corners.topLeft,
               })
             : null
         ),
         durationMs: activeMorph?.durationMs ?? null,
-        envelopeHeight: envelope?.heightRequest ?? 0,
+        envelopeExtent,
         exclusiveZone,
         reducedMotion:
           Gtk.Settings.get_default()?.gtk_enable_animations === false,
@@ -313,21 +540,26 @@ export function BarSurface({
       const previousDestination = destinationGeometry
       destinationGeometry = value
       transitionState = "preparing"
-      const transitionEnvelopeHeight = Math.max(
-        previousDestination ? barReservedHeight(previousDestination) : 0,
-        barReservedHeight(value),
+      const transitionEnvelopeExtent = Math.max(
+        previousDestination?.envelopeExtent ?? 0,
+        value.envelopeExtent,
+        envelopeExtent,
       )
-      envelope.heightRequest = transitionEnvelopeHeight
+      if (horizontal) {
+        envelope.heightRequest = transitionEnvelopeExtent
+      } else {
+        envelope.widthRequest = transitionEnvelopeExtent
+      }
       Gtk4LayerShell.set_exclusive_zone(
         window,
-        barReservedHeight(value),
+        barReservedExtent(value),
       )
-      exclusiveZone = barReservedHeight(value)
-      if (currentRect) {
+      exclusiveZone = barReservedExtent(value)
+      if (currentMonitorRect) {
         applyVisualGeometry(
-          currentRect,
+          currentMonitorRect,
           currentRadius,
-          transitionEnvelopeHeight,
+          transitionEnvelopeExtent,
         )
       }
       return new Promise((resolve) => {
@@ -347,7 +579,9 @@ export function BarSurface({
       value: BarGeometry,
     ): boolean {
       const destination = {
-        rect: value.rect,
+        rect: morph.coordinateSpace === "output-local"
+          ? value.monitorRect
+          : value.surfaceRect,
         radius: value.corners.topLeft,
       }
       if (
@@ -364,12 +598,10 @@ export function BarSurface({
       destinationGeometry = value
       transitionState = "active"
       activeMorph = morph
-      const transitionEnvelopeHeight = Math.max(
-        envelope.heightRequest,
-        Math.ceil(morph.source.rect.y + morph.source.rect.height),
-        Math.ceil(morph.destination.rect.y + morph.destination.rect.height),
+      const transitionEnvelopeExtent = Math.max(
+        envelopeExtent,
+        value.envelopeExtent,
       )
-      envelope.heightRequest = transitionEnvelopeHeight
       const revision = transitionRevision
       tickCallback = content.add_tick_callback((_widget, frameClock) => {
         if (
@@ -387,7 +619,7 @@ export function BarSurface({
         applyVisualGeometry(
           frame.rect,
           frame.radius,
-          transitionEnvelopeHeight,
+          transitionEnvelopeExtent,
         )
         if (!frame.complete) return true
         tickCallback = 0

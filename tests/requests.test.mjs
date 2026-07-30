@@ -18,6 +18,7 @@ test("defaults to a status response", () => {
         protocolCompatible: false,
         presentationHandoffSupported: false,
         presentationMorphSupported: false,
+        presentationOutputLocalMorphSupported: false,
         rendererReady: false,
         eventConnection: "stopped",
         phase: "closed",
@@ -88,6 +89,8 @@ test("reports service ownership without exposing plugin secrets", () => {
         id: "dash1",
         displayName: "Primary",
         enabled: true,
+        edge: "right",
+        orientation: "vertical",
         fluidGlassEnabled: true,
         globalFluidGlassEnabled: true,
         fluidGlassEligible: true,
@@ -134,20 +137,24 @@ test("reports service ownership without exposing plugin secrets", () => {
         },
         attachment: "attached",
         attachmentReason: "active-workspace-maximized",
+        edge: "right",
+        orientation: "vertical",
+        recreation: "settled",
         transition: {
           state: "settled",
           transitionId: null,
           source: null,
           current: {
-            rect: { x: 0, y: 0, width: 3440, height: 44 },
+            rect: { x: 3396, y: 0, width: 44, height: 1440 },
             radius: 0,
           },
           destination: {
-            rect: { x: 0, y: 0, width: 3440, height: 44 },
+            rect: { x: 3396, y: 0, width: 44, height: 1440 },
             radius: 0,
           },
           durationMs: null,
-          envelopeHeight: 44,
+          coordinateSpace: null,
+          envelopeExtent: 44,
           exclusiveZone: 44,
           reducedMotion: false,
         },
@@ -155,10 +162,17 @@ test("reports service ownership without exposing plugin secrets", () => {
           state: "resolved",
           reason: null,
           geometry: {
+            edge: "right",
+            orientation: "vertical",
+            anchors: ["right", "top", "bottom"],
             margins: { top: 3, right: 21, bottom: 9, left: 7 },
-            barHeight: 44,
-            reservedHeight: 56,
-            materialRect: { x: 7, y: 3, width: 3412, height: 44 },
+            thickness: 44,
+            primarySpan: 1440,
+            visibleSpan: 1428,
+            reservedExtent: 72,
+            envelopeExtent: 72,
+            monitorRect: { x: 3375, y: 3, width: 44, height: 1428 },
+            surfaceRect: { x: 21, y: 3, width: 44, height: 1428 },
             cornerRadii: {
               topLeft: 6,
               topRight: 6,
@@ -169,10 +183,17 @@ test("reports service ownership without exposing plugin secrets", () => {
           },
         },
         attachedGeometry: {
+          edge: "right",
+          orientation: "vertical",
+          anchors: ["right", "top", "bottom"],
           margins: { top: 0, right: 0, bottom: 0, left: 0 },
-          barHeight: 44,
-          reservedHeight: 44,
-          materialRect: { x: 0, y: 0, width: 3440, height: 44 },
+          thickness: 44,
+          primarySpan: 1440,
+          visibleSpan: 1440,
+          reservedExtent: 44,
+          envelopeExtent: 44,
+          monitorRect: { x: 3396, y: 0, width: 44, height: 1440 },
+          surfaceRect: { x: 0, y: 0, width: 44, height: 1440 },
           cornerRadii: {
             topLeft: 0,
             topRight: 0,
@@ -182,10 +203,17 @@ test("reports service ownership without exposing plugin secrets", () => {
           fluidGlassShape: "rounded-rect",
         },
         geometry: {
+          edge: "right",
+          orientation: "vertical",
+          anchors: ["right", "top", "bottom"],
           margins: { top: 0, right: 0, bottom: 0, left: 0 },
-          barHeight: 44,
-          reservedHeight: 44,
-          materialRect: { x: 0, y: 0, width: 3440, height: 44 },
+          thickness: 44,
+          primarySpan: 1440,
+          visibleSpan: 1440,
+          reservedExtent: 44,
+          envelopeExtent: 44,
+          monitorRect: { x: 3396, y: 0, width: 44, height: 1440 },
+          surfaceRect: { x: 0, y: 0, width: 44, height: 1440 },
           cornerRadii: {
             topLeft: 0,
             topRight: 0,
@@ -232,7 +260,9 @@ test("reports service ownership without exposing plugin secrets", () => {
     enabled: true,
     fluidGlassEnabled: true,
     globalFluidGlassEnabled: true,
-    fluidGlassEligible: true,
+      fluidGlassEligible: true,
+      edge: "right",
+      orientation: "vertical",
     monitorTarget: {
       mode: "selected",
       configuredConnectors: ["DP-1", "HDMI-A-1"],
@@ -265,11 +295,21 @@ test("reports service ownership without exposing plugin secrets", () => {
     result.bars.outputs[0].namespace,
     "hgs:dash:dash1:DP-1",
   )
+  assert.equal(result.bars.outputs[0].edge, "right")
+  assert.equal(result.bars.outputs[0].orientation, "vertical")
+  assert.equal(result.bars.outputs[0].recreation, "settled")
   assert.deepEqual(result.bars.outputs[0].geometry, {
+    edge: "right",
+    orientation: "vertical",
+    anchors: ["right", "top", "bottom"],
     margins: { top: 0, right: 0, bottom: 0, left: 0 },
-    barHeight: 44,
-    reservedHeight: 44,
-    materialRect: { x: 0, y: 0, width: 3440, height: 44 },
+    thickness: 44,
+    primarySpan: 1440,
+    visibleSpan: 1440,
+    reservedExtent: 44,
+    envelopeExtent: 44,
+    monitorRect: { x: 3396, y: 0, width: 44, height: 1440 },
+    surfaceRect: { x: 0, y: 0, width: 44, height: 1440 },
     cornerRadii: {
       topLeft: 0,
       topRight: 0,
@@ -281,11 +321,11 @@ test("reports service ownership without exposing plugin secrets", () => {
   assert.equal(result.bars.outputs[0].transition.state, "settled")
   assert.equal(result.bars.outputs[0].transition.exclusiveZone, 44)
   assert.deepEqual(
-    result.bars.outputs[0].resolvedFloatingGeometry.geometry.materialRect,
-    { x: 7, y: 3, width: 3412, height: 44 },
+    result.bars.outputs[0].resolvedFloatingGeometry.geometry.monitorRect,
+    { x: 3375, y: 3, width: 44, height: 1428 },
   )
   assert.equal(
-    result.bars.outputs[0].attachedGeometry.reservedHeight,
+    result.bars.outputs[0].attachedGeometry.reservedExtent,
     44,
   )
   assert.deepEqual(result.fluidGlass, {
@@ -295,6 +335,7 @@ test("reports service ownership without exposing plugin secrets", () => {
     protocolCompatible: true,
     presentationHandoffSupported: true,
     presentationMorphSupported: true,
+    presentationOutputLocalMorphSupported: false,
     rendererReady: true,
     eventConnection: "connected",
     phase: "awaiting-draw-acknowledgement",

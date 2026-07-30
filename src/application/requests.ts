@@ -12,6 +12,7 @@ export interface RequestContext {
     protocolCompatible: boolean
     presentationHandoffSupported: boolean
     presentationMorphSupported: boolean
+    presentationOutputLocalMorphSupported: boolean
     rendererReady: boolean
     eventConnection: string
     phase: string
@@ -91,6 +92,9 @@ export function routeRequest(
             context.fluidGlass?.presentationHandoffSupported ?? false,
           presentationMorphSupported:
             context.fluidGlass?.presentationMorphSupported ?? false,
+          presentationOutputLocalMorphSupported:
+            context.fluidGlass
+              ?.presentationOutputLocalMorphSupported ?? false,
           rendererReady: context.fluidGlass?.rendererReady ?? false,
           eventConnection: context.fluidGlass?.eventConnection ?? "stopped",
           phase: context.fluidGlass?.phase ?? "closed",
@@ -153,6 +157,8 @@ export function routeRequest(
               fluidGlassEnabled,
               globalFluidGlassEnabled,
               fluidGlassEligible,
+              edge,
+              orientation,
               monitorTarget,
               floatingGeometry,
               runtimeInstanceIds,
@@ -163,6 +169,8 @@ export function routeRequest(
               fluidGlassEnabled,
               globalFluidGlassEnabled,
               fluidGlassEligible,
+              edge,
+              orientation,
               monitorTarget: {
                 mode: monitorTarget.mode,
                 configuredConnectors: [
@@ -205,6 +213,9 @@ export function routeRequest(
             },
             attachment: output.attachment,
             attachmentReason: output.attachmentReason,
+            edge: output.edge,
+            orientation: output.orientation,
+            recreation: output.recreation,
             transition: output.transition,
             resolvedFloatingGeometry: output.resolvedFloatingGeometry,
             attachedGeometry: output.attachedGeometry,

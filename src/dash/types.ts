@@ -2,6 +2,7 @@ export const PRIMARY_DASH_PANEL_ID = "dash1" as const
 export const DEFAULT_DASH_PANEL_NAME = "Dash Panel"
 
 export type DashPanelId = `dash${number}`
+export type DashPanelEdge = "top" | "bottom" | "left" | "right"
 
 export type DashPanelMonitorTarget =
   | Readonly<{ mode: "all" }>
@@ -36,6 +37,7 @@ export interface DashPanelDefinition {
   readonly id: DashPanelId
   readonly displayName: string
   readonly enabled: boolean
+  readonly edge: DashPanelEdge
   readonly fluidGlassEnabled: boolean
   readonly monitorTarget: DashPanelMonitorTarget
   readonly floatingGeometry: DashPanelFloatingGeometry
@@ -73,6 +75,7 @@ export const DEFAULT_DASH_PANEL: DashPanelDefinition = Object.freeze({
   id: PRIMARY_DASH_PANEL_ID,
   displayName: DEFAULT_DASH_PANEL_NAME,
   enabled: true,
+  edge: "top",
   fluidGlassEnabled: true,
   monitorTarget: DEFAULT_DASH_PANEL_MONITOR_TARGET,
   floatingGeometry: DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,

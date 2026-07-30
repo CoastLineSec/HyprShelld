@@ -4,6 +4,7 @@ import test from "node:test"
 import {
   ClockService,
   formatBarTime,
+  formatVerticalBarTime,
 } from "../src/services/time/ClockService.ts"
 
 class ManualScheduler {
@@ -48,6 +49,13 @@ function harness(initial) {
     scheduler,
     clock,
     (value) => value.toISOString().slice(0, 16),
+    (value) => Object.freeze({
+      weekday: "Mon",
+      month: "Jul",
+      day: "27",
+      time: value.toISOString().slice(11, 16),
+      dayPeriod: "",
+    }),
   )
   return { clock, scheduler, service }
 }
@@ -61,12 +69,37 @@ test("formats the fixed date and minute structure without seconds", () => {
   assert.doesNotMatch(text, /:35/)
 })
 
+test("formats compact locale-aware vertical clock rows", () => {
+  const value = new Date(2026, 6, 27, 20, 42, 35)
+  assert.deepEqual(formatVerticalBarTime(value, "en-US"), {
+    weekday: "Mon",
+    month: "Jul",
+    day: "27",
+    time: "8:42",
+    dayPeriod: "PM",
+  })
+  assert.deepEqual(formatVerticalBarTime(value, "en-GB"), {
+    weekday: "Mon",
+    month: "Jul",
+    day: "27",
+    time: "20:42",
+    dayPeriod: "",
+  })
+})
+
 test("publishes immediately and schedules the next minute boundary", () => {
   const { scheduler, service } = harness("2026-07-27T12:34:59.250Z")
   service.start()
   assert.deepEqual(service.status, {
     available: true,
     text: "2026-07-27T12:34",
+    vertical: {
+      weekday: "Mon",
+      month: "Jul",
+      day: "27",
+      time: "12:34",
+      dayPeriod: "",
+    },
   })
   assert.equal(scheduler.active()[0].delayMs, 750)
 })

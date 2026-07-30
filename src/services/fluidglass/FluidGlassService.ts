@@ -50,6 +50,9 @@ export interface FluidGlassTargetMorphRequest {
   readonly transitionId: string
   readonly durationMs: number
   readonly easing: "ease-out-cubic"
+  readonly coordinateSpace?: "surface-local" | "output-local"
+  readonly source?: FluidGlassPresentationMorph["source"]
+  readonly destination?: FluidGlassPresentationMorph["destination"]
 }
 
 export interface FluidGlassTargetUpdateResult {
@@ -83,6 +86,7 @@ export class FluidGlassService {
   private protocolCompatible = false
   private presentationHandoffSupported = false
   private presentationMorphSupported = false
+  private presentationOutputLocalMorphSupported = false
   private presentationHandoffTimeoutMs = 0
   private rendererReady = false
   private running = false
@@ -151,6 +155,8 @@ export class FluidGlassService {
       protocolCompatible: this.protocolCompatible,
       presentationHandoffSupported: this.presentationHandoffSupported,
       presentationMorphSupported: this.presentationMorphSupported,
+      presentationOutputLocalMorphSupported:
+        this.presentationOutputLocalMorphSupported,
       rendererReady: this.rendererReady,
       eventConnection: this.eventConnection,
       phase: this.phase,
@@ -200,6 +206,7 @@ export class FluidGlassService {
     this.protocolCompatible = false
     this.presentationHandoffSupported = false
     this.presentationMorphSupported = false
+    this.presentationOutputLocalMorphSupported = false
     this.presentationHandoffTimeoutMs = 0
     this.rendererReady = false
     this.eventConnection = "stopped"
@@ -281,9 +288,36 @@ export class FluidGlassService {
         for (const morph of options.morphs ?? []) {
           if (
             handoffCandidates.has(morph.targetId) &&
-            morph.durationMs > 0
+            morph.durationMs > 0 &&
+            (
+              morph.coordinateSpace !== "output-local" ||
+              this.presentationOutputLocalMorphSupported
+            )
           ) {
-            morphCandidates.set(morph.targetId, Object.freeze({ ...morph }))
+            morphCandidates.set(
+              morph.targetId,
+              Object.freeze({
+                ...morph,
+                ...(morph.source
+                  ? {
+                      source: Object.freeze({
+                        rect: Object.freeze({ ...morph.source.rect }),
+                        radius: morph.source.radius,
+                      }),
+                    }
+                  : {}),
+                ...(morph.destination
+                  ? {
+                      destination: Object.freeze({
+                        rect: Object.freeze({
+                          ...morph.destination.rect,
+                        }),
+                        radius: morph.destination.radius,
+                      }),
+                    }
+                  : {}),
+              }),
+            )
           }
         }
       }
@@ -382,6 +416,7 @@ export class FluidGlassService {
       this.protocolCompatible = false
       this.presentationHandoffSupported = false
       this.presentationMorphSupported = false
+      this.presentationOutputLocalMorphSupported = false
       this.presentationHandoffTimeoutMs = 0
       this.rendererReady = false
       this.retryAttempts = 0
@@ -406,6 +441,7 @@ export class FluidGlassService {
     this.protocolCompatible = false
     this.presentationHandoffSupported = false
     this.presentationMorphSupported = false
+    this.presentationOutputLocalMorphSupported = false
     this.presentationHandoffTimeoutMs = 0
     this.rendererReady = false
     this.retryAttempts = 0
@@ -471,6 +507,12 @@ export class FluidGlassService {
       morphCapability.anchor === "compositor-monotonic" &&
       morphCapability.reversal &&
       morphCapability.maximumDurationMs > 0
+    const morphCoordinateSpaces: readonly string[] =
+      morphCapability?.coordinateSpaces ??
+        (morphCapability ? [morphCapability.coordinateSpace] : [])
+    this.presentationOutputLocalMorphSupported =
+      this.presentationMorphSupported &&
+      morphCoordinateSpaces.includes("output-local")
     if (!capabilities.value.renderingReady) {
       this.rendererReady = false
       const status = await this.client.runtimeStatus(cancellation.signal)
@@ -688,6 +730,7 @@ export class FluidGlassService {
     this.protocolCompatible = false
     this.presentationHandoffSupported = false
     this.presentationMorphSupported = false
+    this.presentationOutputLocalMorphSupported = false
     this.presentationHandoffTimeoutMs = 0
     this.rendererReady = false
     this.resolved.clear()
@@ -783,6 +826,23 @@ export class FluidGlassService {
                     ),
                     easing: "ease-out-cubic" as const,
                     anchor: "compositor-monotonic" as const,
+                    ...(requestedMorphs.get(targetId)!.coordinateSpace
+                      ? {
+                          coordinate_space:
+                            requestedMorphs.get(targetId)!.coordinateSpace,
+                        }
+                      : {}),
+                    ...(requestedMorphs.get(targetId)!.source
+                      ? {
+                          source: requestedMorphs.get(targetId)!.source,
+                        }
+                      : {}),
+                    ...(requestedMorphs.get(targetId)!.destination
+                      ? {
+                          destination:
+                            requestedMorphs.get(targetId)!.destination,
+                        }
+                      : {}),
                   },
                 }
               : {}),
@@ -851,6 +911,8 @@ export class FluidGlassService {
               requested &&
               handoff.morph &&
               handoff.morph.transitionId === requested.transitionId &&
+              handoff.morph.coordinateSpace ===
+                (requested.coordinateSpace ?? "surface-local") &&
               handoff.morph.state === "active"
             )
             ? [handoff.morph]
@@ -916,6 +978,7 @@ export class FluidGlassService {
     this.protocolCompatible = false
     this.presentationHandoffSupported = false
     this.presentationMorphSupported = false
+    this.presentationOutputLocalMorphSupported = false
     this.presentationHandoffTimeoutMs = 0
     this.rendererReady = false
     this.invalidateSession()

@@ -140,7 +140,12 @@ function parseHandoff(value: unknown): FluidGlassPresentationHandoff | null {
       !isObject(raw) ||
       typeof raw.transition_id !== "string" ||
       raw.transition_id.length === 0 ||
-      !["active", "completed", "failed"].includes(String(raw.state)) ||
+      !["active", "settling", "completed", "failed"].includes(
+        String(raw.state),
+      ) ||
+      !["surface-local", "output-local"].includes(
+        String(raw.coordinate_space ?? "surface-local"),
+      ) ||
       !finiteInteger(raw.anchor_ms) ||
       !finiteInteger(raw.duration_ms) ||
       raw.duration_ms === 0 ||
@@ -152,7 +157,9 @@ function parseHandoff(value: unknown): FluidGlassPresentationHandoff | null {
     }
     morph = Object.freeze({
       transitionId: raw.transition_id,
-      state: raw.state as "active" | "completed" | "failed",
+      state: raw.state as "active" | "settling" | "completed" | "failed",
+      coordinateSpace: (raw.coordinate_space ?? "surface-local") as
+        "surface-local" | "output-local",
       anchorMs: raw.anchor_ms,
       durationMs: raw.duration_ms,
       easing: "ease-out-cubic" as const,
@@ -193,6 +200,14 @@ export function parseCapabilities(payload: string): FluidGlassResult<FluidGlassC
       : null
     const morphShapes = morph ? stringArray(morph.shapes) : null
     const morphEasings = morph ? stringArray(morph.easings) : null
+    const morphCoordinateSpaces = morph
+      ? (
+          stringArray(morph.coordinate_spaces) ??
+            (morph.coordinate_space === "surface-local"
+              ? Object.freeze(["surface-local"])
+              : null)
+        )
+      : null
     if (
       !isObject(handoffs) ||
       handoffs.retain_until_drawn !== true ||
@@ -215,6 +230,11 @@ export function parseCapabilities(payload: string): FluidGlassResult<FluidGlassC
         : (
             morph.layer_targets === true &&
               morph.coordinate_space === "surface-local" &&
+              morphCoordinateSpaces &&
+              morphCoordinateSpaces.includes("surface-local") &&
+              morphCoordinateSpaces.every((space) =>
+                space === "surface-local" || space === "output-local"
+              ) &&
               morphShapes &&
               morphEasings &&
               morph.anchor === "compositor-monotonic" &&
@@ -225,6 +245,9 @@ export function parseCapabilities(payload: string): FluidGlassResult<FluidGlassC
           ? Object.freeze({
               layerTargets: true,
               coordinateSpace: "surface-local" as const,
+              coordinateSpaces: morphCoordinateSpaces as readonly (
+                "surface-local" | "output-local"
+              )[],
               shapes: morphShapes,
               easings: morphEasings,
               anchor: "compositor-monotonic" as const,

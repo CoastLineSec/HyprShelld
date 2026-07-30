@@ -75,8 +75,8 @@ HyprGlassShell publishes one target for each current bar under:
 hgs:dash:<panel-id>:<output-id>
 ```
 
-The target follows the bar's current geometry. A floating bar uses a rounded
-rectangle. A bar attached to a maximized workspace uses a full-width
+The target follows the panel's current geometry. A floating panel uses a rounded
+rectangle. A panel attached to a maximized workspace uses a full-span
 zero-radius rectangle.
 
 ## Safe presentation behavior
@@ -117,7 +117,7 @@ Session credentials and private protocol responses are not included.
 
 ## Current scope
 
-Fluid Glass currently applies only to the fixed top bars. Enabling it changes
+Fluid Glass applies to Dash Panels on any supported edge. Enabling it changes
 the material presentation after current drawing is confirmed; it does not
-decide whether a bar is floating or attached, change monitor ownership, alter
-input behavior, or add visible content.
+decide whether a panel is floating or attached, change monitor ownership,
+alter input behavior, or add visible content.

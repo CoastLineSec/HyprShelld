@@ -9,6 +9,7 @@ import {
   PRIMARY_DASH_PANEL_ID,
   type DashPanelCollection,
   type DashPanelDefinition,
+  type DashPanelEdge,
   type DashPanelFloatingGeometry,
   type DashPanelMonitorTarget,
 } from "../dash/types.ts"
@@ -165,6 +166,7 @@ function readDashPanelDefinition(
       "id",
       "displayName",
       "enabled",
+      "edge",
       "fluidGlassEnabled",
       "monitorTarget",
       "floatingGeometry",
@@ -230,6 +232,25 @@ function readDashPanelDefinition(
     }
   }
 
+  let edge: DashPanelEdge = "top"
+  if (value.edge !== undefined) {
+    if (
+      value.edge === "top" ||
+      value.edge === "bottom" ||
+      value.edge === "left" ||
+      value.edge === "right"
+    ) {
+      edge = value.edge
+    } else {
+      diagnostics.push({
+        severity: "error",
+        code: "invalid-panel-edge",
+        path: "dashPanels.panels.0.edge",
+        message: "Expected top, bottom, left, or right",
+      })
+    }
+  }
+
   const monitorTarget = readDashPanelMonitorTarget(
     value.monitorTarget,
     diagnostics,
@@ -243,6 +264,7 @@ function readDashPanelDefinition(
     id: PRIMARY_DASH_PANEL_ID,
     displayName,
     enabled,
+    edge,
     fluidGlassEnabled,
     monitorTarget,
     floatingGeometry,
@@ -792,11 +814,15 @@ export function validateConfigDocument(value: unknown): ValidationResult {
   const invalidPanelFluidGlass = diagnostics.some(
     ({ code }) => code === "invalid-panel-fluid-glass",
   )
+  const invalidPanelEdge = diagnostics.some(
+    ({ code }) => code === "invalid-panel-edge",
+  )
   return {
     validity:
       invalidTargeting ||
       invalidFloatingGeometry ||
-      invalidPanelFluidGlass
+      invalidPanelFluidGlass ||
+      invalidPanelEdge
       ? "invalid"
       : recovered
         ? "recovered"

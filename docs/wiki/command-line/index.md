@@ -48,14 +48,15 @@ Returns exit status 0 and JSON containing:
 - the last safe Fluid Glass error code, when present
 - the selected compositor-instance identity
 - current bar count
-- configured Dash Panel ID, display name, enabled state, target mode,
-  configured/resolved/unresolved connectors, and current runtime instance IDs
+- configured Dash Panel ID, display name, enabled state, edge, orientation,
+  target mode, configured/resolved/unresolved connectors, and current runtime
+  instance IDs
 - shared clock availability and formatted text
 - per-output panel ID, display name, panel/output runtime instance, monitor,
   namespace, target ID, presentation mode, workspace state, and attachment
   reason
-- per-output margins, bar and reserved heights, material rectangle, corner
-  radii, and Fluid Glass shape
+- per-output anchors, margins, thickness, reserved and envelope extents,
+  monitor and surface rectangles, corner radii, and Fluid Glass shape
 - current glass and neutral bar counts
 - running state
 

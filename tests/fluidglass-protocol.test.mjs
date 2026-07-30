@@ -99,6 +99,7 @@ test("parses the additive layer geometry morph capability", () => {
     {
       layerTargets: true,
       coordinateSpace: "surface-local",
+      coordinateSpaces: ["surface-local"],
       shapes: ["rounded-rect-uniform-radius"],
       easings: ["ease-out-cubic"],
       anchor: "compositor-monotonic",
@@ -106,6 +107,69 @@ test("parses the additive layer geometry morph capability", () => {
       maximumDurationMs: 1000,
     },
   )
+})
+
+test("parses additive output-local geometry morph support", () => {
+  const parsed = parseCapabilities(
+    success({
+      protocol_versions: [2],
+      rendering_ready: true,
+      target_kinds: ["layer"],
+      shapes: ["rounded-rect"],
+      operations: ["session.replace"],
+      presentation_handoffs: {
+        retain_until_drawn: true,
+        target_kinds: ["layer"],
+        geometry_morph: {
+          layer_targets: true,
+          coordinate_space: "surface-local",
+          coordinate_spaces: ["surface-local", "output-local"],
+          shapes: ["rounded-rect-uniform-radius"],
+          easings: ["ease-out-cubic"],
+          anchor: "compositor-monotonic",
+          reversal: true,
+        },
+      },
+      limits: {
+        presentation_handoff_ms: 2000,
+        presentation_morph_ms: 1000,
+      },
+    }),
+  )
+  assert.equal(parsed.ok, true)
+  assert.deepEqual(
+    parsed.value.presentationHandoffs.geometryMorph.coordinateSpaces,
+    ["surface-local", "output-local"],
+  )
+})
+
+test("rejects morph capability lists that omit the baseline coordinate space", () => {
+  const parsed = parseCapabilities(
+    success({
+      protocol_versions: [2],
+      rendering_ready: true,
+      target_kinds: ["layer"],
+      shapes: ["rounded-rect"],
+      presentation_handoffs: {
+        retain_until_drawn: true,
+        target_kinds: ["layer"],
+        geometry_morph: {
+          layer_targets: true,
+          coordinate_space: "surface-local",
+          coordinate_spaces: ["output-local"],
+          shapes: ["rounded-rect-uniform-radius"],
+          easings: ["ease-out-cubic"],
+          anchor: "compositor-monotonic",
+          reversal: true,
+        },
+      },
+      limits: {
+        maximum_handoff_targets: 16,
+        maximum_handoff_timeout_ms: 1000,
+      },
+    }),
+  )
+  assert.equal(parsed.ok, false)
 })
 
 test("preserves structured plugin errors without exposing a result", () => {

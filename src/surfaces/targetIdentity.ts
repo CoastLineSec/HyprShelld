@@ -1,5 +1,6 @@
 import {
   cornersAreUniform,
+  surfaceRectFor,
   type BarCorners,
   type BarGeometry,
 } from "../bar/geometry.ts"
@@ -56,6 +57,7 @@ export function barGlassTarget(
   identity: DashPanelTargetIdentity,
   geometry: BarGeometry,
 ): FluidGlassLayerTarget {
+  const rect = surfaceRectFor(geometry)
   return Object.freeze({
     id: identity.targetId,
     kind: "layer",
@@ -64,10 +66,10 @@ export function barGlassTarget(
     shape: barGlassShape(geometry.corners),
     geometry: Object.freeze({
       space: "surface-local",
-      x: geometry.rect.x,
-      y: geometry.rect.y,
-      width: geometry.rect.width,
-      height: geometry.rect.height,
+      x: rect.x,
+      y: rect.y,
+      width: rect.width,
+      height: rect.height,
     }),
   })
 }

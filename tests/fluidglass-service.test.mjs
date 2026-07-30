@@ -135,21 +135,25 @@ class FakeClient {
           ? {
               transitionId: handoff.morph.transition_id,
               state: "active",
+              coordinateSpace:
+                handoff.morph.coordinate_space ?? "surface-local",
               anchorMs: 1000,
               durationMs: handoff.morph.duration_ms,
               easing: "ease-out-cubic",
               source: {
-                rect: { x: 12, y: 8, width: 1256, height: 44 },
-                radius: 18,
+                rect: handoff.morph.source?.rect ??
+                  { x: 12, y: 8, width: 1256, height: 44 },
+                radius: handoff.morph.source?.radius ?? 18,
               },
               destination: {
-                rect: {
-                  x: replacement.targets[0].geometry.x,
-                  y: replacement.targets[0].geometry.y,
-                  width: replacement.targets[0].geometry.width,
-                  height: replacement.targets[0].geometry.height,
-                },
-                radius: replacement.targets[0].shape.radius,
+                rect: handoff.morph.destination?.rect ?? {
+                    x: replacement.targets[0].geometry.x,
+                    y: replacement.targets[0].geometry.y,
+                    width: replacement.targets[0].geometry.width,
+                    height: replacement.targets[0].geometry.height,
+                  },
+                radius: handoff.morph.destination?.radius ??
+                  replacement.targets[0].shape.radius,
               },
             }
           : null,
@@ -283,12 +287,19 @@ function enablePresentationMorphs(client) {
   client.capabilityResult.value.presentationHandoffs.geometryMorph = {
     layerTargets: true,
     coordinateSpace: "surface-local",
+    coordinateSpaces: ["surface-local"],
     shapes: ["rounded-rect-uniform-radius"],
     easings: ["ease-out-cubic"],
     anchor: "compositor-monotonic",
     reversal: true,
     maximumDurationMs: 1000,
   }
+}
+
+function enableOutputLocalPresentationMorphs(client) {
+  enablePresentationMorphs(client)
+  client.capabilityResult.value.presentationHandoffs.geometryMorph
+    .coordinateSpaces = ["surface-local", "output-local"]
 }
 
 function inspection({
@@ -853,6 +864,103 @@ test("rapid reversal supersedes an in-flight morph without dropping continuity",
     "dash-morph-restore",
   )
   assert.equal(restored.acceptedMorphs[0].transitionId, "dash-morph-restore")
+})
+
+test("output-local morph is serialized only when the plugin advertises it", async () => {
+  const { service, client, options } = harness()
+  enableOutputLocalPresentationMorphs(client)
+  await service.start(options)
+  client.inspectResults.push(inspection({
+    generation: 2,
+    presentationStates: ["drawn"],
+  }))
+  await service.setDesiredTargets([target()])
+  client.inspectResults.push(inspection({
+    generation: 3,
+    presentationStates: ["attached"],
+    handoff: retainedHandoff("bar-DP-1", "DP-1"),
+  }))
+  const source = {
+    rect: { x: 12, y: 48, width: 1256, height: 44 },
+    radius: 18,
+  }
+  const destination = {
+    rect: { x: 0, y: 56, width: 1280, height: 44 },
+    radius: 0,
+  }
+  const publication = await service.setDesiredTargets(
+    [attachedTarget()],
+    {
+      handoffTargetIds: ["bar-DP-1"],
+      morphs: [{
+        targetId: "bar-DP-1",
+        transitionId: "dash-bottom-attach",
+        durationMs: 240,
+        easing: "ease-out-cubic",
+        coordinateSpace: "output-local",
+        source,
+        destination,
+      }],
+    },
+  )
+  const wire = client.calls
+    .filter(({ operation }) => operation === "session.replace")
+    .at(-1).replacement.handoffs[0].morph
+  assert.deepEqual(wire, {
+    transition_id: "dash-bottom-attach",
+    duration_ms: 240,
+    easing: "ease-out-cubic",
+    anchor: "compositor-monotonic",
+    coordinate_space: "output-local",
+    source,
+    destination,
+  })
+  assert.equal(service.status.presentationOutputLocalMorphSupported, true)
+  assert.deepEqual(publication.acceptedMorphs[0].source, source)
+  assert.deepEqual(publication.acceptedMorphs[0].destination, destination)
+  assert.equal(publication.acceptedMorphs[0].coordinateSpace, "output-local")
+})
+
+test("old morph capability omits unsupported output-local fields", async () => {
+  const { service, client, options } = harness()
+  enablePresentationMorphs(client)
+  await service.start(options)
+  client.inspectResults.push(inspection({
+    generation: 2,
+    presentationStates: ["drawn"],
+  }))
+  await service.setDesiredTargets([target()])
+  client.inspectResults.push(inspection({
+    generation: 3,
+    presentationStates: ["attached"],
+    handoff: retainedHandoff("bar-DP-1", "DP-1"),
+  }))
+  await service.setDesiredTargets(
+    [attachedTarget()],
+    {
+      handoffTargetIds: ["bar-DP-1"],
+      morphs: [{
+        targetId: "bar-DP-1",
+        transitionId: "unsupported-output-space",
+        durationMs: 240,
+        easing: "ease-out-cubic",
+        coordinateSpace: "output-local",
+        source: {
+          rect: { x: 12, y: 48, width: 1256, height: 44 },
+          radius: 18,
+        },
+        destination: {
+          rect: { x: 0, y: 56, width: 1280, height: 44 },
+          radius: 0,
+        },
+      }],
+    },
+  )
+  const wire = client.calls
+    .filter(({ operation }) => operation === "session.replace")
+    .at(-1).replacement.handoffs[0]
+  assert.equal(wire.morph, undefined)
+  assert.equal(service.status.presentationOutputLocalMorphSupported, false)
 })
 
 test("rejected attachment handoff retries without the extension and restores neutral", async () => {

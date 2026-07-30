@@ -9,12 +9,19 @@ window.hgs-bar-window {
  * describe different rectangles. This stylesheet owns appearance only.
  */
 .hgs-bar-surface {
-  padding: 0 16px;
   border: 1px solid rgba(255, 255, 255, 0.24);
   background: rgba(20, 24, 34, 0.88);
   box-shadow:
     inset 0 1px rgba(255, 255, 255, 0.16),
     0 8px 28px rgba(0, 0, 0, 0.24);
+}
+
+.hgs-bar-horizontal {
+  padding: 0 16px;
+}
+
+.hgs-bar-vertical {
+  padding: 16px 0;
 }
 
 /*
@@ -34,12 +41,20 @@ window.hgs-bar-window {
   min-width: 0;
 }
 
-.hgs-bar-region-start {
+.hgs-bar-horizontal .hgs-bar-region-start {
   padding-right: 12px;
 }
 
-.hgs-bar-region-end {
+.hgs-bar-horizontal .hgs-bar-region-end {
   padding-left: 12px;
+}
+
+.hgs-bar-vertical .hgs-bar-region-start {
+  padding-bottom: 12px;
+}
+
+.hgs-bar-vertical .hgs-bar-region-end {
+  padding-top: 12px;
 }
 
 .hgs-bar-workspace,
@@ -49,6 +64,18 @@ window.hgs-bar-window {
 
 .hgs-bar-clock {
   color: rgba(248, 250, 255, 0.92);
+}
+
+.hgs-bar-vertical .hgs-bar-workspace-id,
+.hgs-bar-vertical .hgs-bar-clock-time {
+  font-weight: 700;
+}
+
+.hgs-bar-vertical .hgs-bar-workspace-name,
+.hgs-bar-vertical .hgs-bar-clock-date,
+.hgs-bar-vertical .hgs-bar-clock-period {
+  font-size: 0.82em;
+  color: rgba(226, 232, 244, 0.82);
 }
 
 .hgs-bar-unavailable {

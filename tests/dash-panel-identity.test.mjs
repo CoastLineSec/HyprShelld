@@ -18,6 +18,7 @@ test("the default collection owns one mandatory primary Dash Panel", () => {
       id: "dash1",
       displayName: "Dash Panel",
       enabled: true,
+      edge: "top",
       fluidGlassEnabled: true,
       monitorTarget: { mode: "all" },
       floatingGeometry: {

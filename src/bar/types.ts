@@ -4,10 +4,12 @@ import type {
   BarGeometryFailure,
   BarMargins,
   BarRect,
+  PanelOrientation,
 } from "./geometry.ts"
 import type { MonitorAttachmentReason } from "../services/hyprland/monitorAttachment.ts"
 import type {
   DashPanelId,
+  DashPanelEdge,
   DashPanelMonitorTarget,
 } from "../dash/types.ts"
 import type {
@@ -24,18 +26,42 @@ export interface BarWorkspaceView {
 export interface BarClockView {
   readonly available: boolean
   readonly text: string
+  readonly vertical: Readonly<{
+    readonly weekday: string
+    readonly month: string
+    readonly day: string
+    readonly time: string
+    readonly dayPeriod: string
+  }>
 }
 
 export interface BarTransitionStatus {
   readonly state: "settled" | "preparing" | "active"
   readonly transitionId: string | null
+  readonly coordinateSpace: "surface-local" | "output-local" | null
   readonly source: Readonly<{ rect: BarRect; radius: number }> | null
   readonly current: Readonly<{ rect: BarRect; radius: number }> | null
   readonly destination: Readonly<{ rect: BarRect; radius: number }> | null
   readonly durationMs: number | null
-  readonly envelopeHeight: number
+  readonly envelopeExtent: number
   readonly exclusiveZone: number
   readonly reducedMotion: boolean
+}
+
+export interface BarGeometryStatus {
+  readonly edge: DashPanelEdge
+  readonly orientation: PanelOrientation
+  readonly anchors: readonly DashPanelEdge[]
+  readonly margins: BarMargins
+  readonly thickness: number
+  readonly primarySpan: number
+  readonly visibleSpan: number
+  readonly reservedExtent: number
+  readonly envelopeExtent: number
+  readonly monitorRect: BarRect
+  readonly surfaceRect: BarRect
+  readonly cornerRadii: BarCorners
+  readonly fluidGlassShape: "rounded-rect" | "compound"
 }
 
 export interface BarOutputStatus {
@@ -52,35 +78,17 @@ export interface BarOutputStatus {
   readonly workspace: BarWorkspaceView
   readonly attachment: BarAttachment
   readonly attachmentReason: MonitorAttachmentReason
+  readonly edge: DashPanelEdge
+  readonly orientation: PanelOrientation
+  readonly recreation: "settled" | "retiring" | "creating"
   readonly transition: BarTransitionStatus
   readonly resolvedFloatingGeometry: Readonly<{
     state: "resolved" | "unavailable"
     reason: BarGeometryFailure | null
-    geometry: Readonly<{
-      margins: BarMargins
-      barHeight: number
-      reservedHeight: number
-      materialRect: BarRect
-      cornerRadii: BarCorners
-      fluidGlassShape: "rounded-rect" | "compound"
-    }> | null
+    geometry: BarGeometryStatus | null
   }>
-  readonly attachedGeometry: Readonly<{
-    margins: BarMargins
-    barHeight: number
-    reservedHeight: number
-    materialRect: BarRect
-    cornerRadii: BarCorners
-    fluidGlassShape: "rounded-rect" | "compound"
-  }> | null
-  readonly geometry: Readonly<{
-    margins: BarMargins
-    barHeight: number
-    reservedHeight: number
-    materialRect: BarRect
-    cornerRadii: BarCorners
-    fluidGlassShape: "rounded-rect" | "compound"
-  }> | null
+  readonly attachedGeometry: BarGeometryStatus | null
+  readonly geometry: BarGeometryStatus | null
 }
 
 export interface DashPanelStatus {
@@ -90,6 +98,8 @@ export interface DashPanelStatus {
   readonly fluidGlassEnabled: boolean
   readonly globalFluidGlassEnabled: boolean
   readonly fluidGlassEligible: boolean
+  readonly edge: DashPanelEdge
+  readonly orientation: PanelOrientation
   readonly monitorTarget: Readonly<{
     mode: DashPanelMonitorTarget["mode"]
     configuredConnectors: readonly string[]

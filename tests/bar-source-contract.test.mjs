@@ -27,7 +27,7 @@ test("bar uses GTK true-centering and bounded single-line labels", () => {
   assert.match(barSource, /ellipsize=\{Pango\.EllipsizeMode\.END\}/)
   assert.match(
     barSource,
-    /maxWidthChars=\{workspaceCharacterLimit\(geometry\?\.rect\.width \?\? 0\)\}/,
+    /workspaceCharacterLimit\([\s\S]*primarySpan\(geometry\.monitorRect, edge\)/,
   )
   assert.match(barSource, /singleLineMode/)
 })
@@ -42,8 +42,11 @@ test("right region is structurally present without fabricated content", () => {
   assert.doesNotMatch(endRegion, /<label|<image|<button/)
 })
 
-test("bar reserves top-edge space without keyboard or interaction handlers", () => {
-  assert.match(barSource, /anchor=\{TOP \| LEFT \| RIGHT\}/)
+test("bar derives every accepted edge anchor without interaction handlers", () => {
+  assert.match(barSource, /\? TOP \| LEFT \| RIGHT/)
+  assert.match(barSource, /\? BOTTOM \| LEFT \| RIGHT/)
+  assert.match(barSource, /\? LEFT \| TOP \| BOTTOM/)
+  assert.match(barSource, /: RIGHT \| TOP \| BOTTOM/)
   assert.match(barSource, /exclusivity=\{Astal\.Exclusivity\.EXCLUSIVE\}/)
   assert.match(barSource, /keymode=\{Astal\.Keymode\.NONE\}/)
   assert.doesNotMatch(barSource, /onClicked|onScroll|Gesture|EventControllerKey/)
@@ -124,7 +127,7 @@ test("authoritative monitor attachment updates the live bar geometry", () => {
   assert.match(barSource, /exclusivity=\{Astal\.Exclusivity\.EXCLUSIVE\}/)
   assert.match(
     barSource,
-    /Gtk4LayerShell\.set_exclusive_zone\([\s\S]*barReservedHeight\(value\)/,
+    /Gtk4LayerShell\.set_exclusive_zone\([\s\S]*barReservedExtent\(value\)/,
   )
   assert.match(
     surfaceManagerSource,
@@ -187,7 +190,7 @@ test("neutral attached presentation is a square-cornered rectangle", () => {
 test("per-panel Fluid Glass policy owns target and morph eligibility", () => {
   assert.match(
     surfaceManagerSource,
-    /entry\.geometry && this\.entryFluidGlassEligible\(entry\)[\s\S]*barGlassTarget/,
+    /entry\.geometry &&[\s\S]*this\.entryFluidGlassEligible\(entry\)[\s\S]*barGlassTarget/,
   )
   assert.match(
     surfaceManagerSource,
@@ -201,4 +204,62 @@ test("per-panel Fluid Glass policy owns target and morph eligibility", () => {
     applicationSource,
     /this\.fluidGlass\.setEnabled\(effective\.fluidGlass\.enabled\)/,
   )
+})
+
+test("vertical panels preserve start center end with compact upright rows", () => {
+  assert.match(
+    barSource,
+    /orientation=\{horizontal[\s\S]*Gtk\.Orientation\.HORIZONTAL[\s\S]*Gtk\.Orientation\.VERTICAL/,
+  )
+  assert.match(barSource, /createVerticalWorkspace\(/)
+  assert.match(barSource, /createVerticalClock\(/)
+  assert.match(barSource, /maxWidthChars: maximumCharacters/)
+  assert.match(barSource, /justify: Gtk\.Justification\.CENTER/)
+  assert.match(barSource, /label\.hexpand = true/)
+  assert.match(barSource, /label\.halign = Gtk\.Align\.FILL/)
+  assert.match(barSource, /widget\.hexpand = true/)
+  assert.match(barSource, /widget\.halign = Gtk\.Align\.FILL/)
+  assert.match(barSource, /xalign: 0\.5/)
+  assert.match(
+    barSource,
+    /\$type="center"[\s\S]*hexpand=\{!horizontal\}[\s\S]*halign=\{Gtk\.Align\.FILL\}/,
+  )
+  assert.match(
+    barSource,
+    /\$type="end"[\s\S]*halign=\{horizontal \? Gtk\.Align\.END : Gtk\.Align\.FILL\}/,
+  )
+  assert.match(barSource, /Gtk\.AccessibleProperty\.LABEL/)
+  assert.match(barSource, /widget\.tooltipText = text/)
+  assert.doesNotMatch(barSource, /Gsk\.Transform/)
+  assert.doesNotMatch(barSource, /\.rotate\(/)
+  assert.doesNotMatch(barSource, /characters\.join\("\\n"\)/)
+  assert.doesNotMatch(barSource, /set_property\("angle"/)
+  assert.doesNotMatch(barSource, /set_base_gravity/)
+  assert.match(barSource, /\$type="start"/)
+  assert.match(barSource, /\$type="center"/)
+  assert.match(barSource, /\$type="end"/)
+})
+
+test("edge changes recreate one logical runtime instance safely", () => {
+  assert.match(surfaceManagerSource, /recreateSurfacesForEdge/)
+  assert.match(surfaceManagerSource, /entry\.recreation = "retiring"/)
+  assert.match(surfaceManagerSource, /entry\.surface\.setGlassReady\(false\)/)
+  assert.match(surfaceManagerSource, /entry\.surface\.destroy\(\)/)
+  assert.match(surfaceManagerSource, /entry\.recreation = "creating"/)
+  assert.match(surfaceManagerSource, /entry\.lifetime = \+\+this\.nextLifetime/)
+  assert.match(surfaceManagerSource, /entry\.recreation = "settled"/)
+})
+
+test("trailing edges request output-local morphs only when advertised", () => {
+  assert.match(
+    surfaceManagerSource,
+    /geometry\.edge === "bottom" \|\| geometry\.edge === "right"/,
+  )
+  assert.match(
+    surfaceManagerSource,
+    /presentationOutputLocalMorphSupported/,
+  )
+  assert.match(surfaceManagerSource, /coordinateSpace: "output-local"/)
+  assert.match(surfaceManagerSource, /sourceGeometry\.monitorRect/)
+  assert.match(surfaceManagerSource, /geometry\.monitorRect/)
 })

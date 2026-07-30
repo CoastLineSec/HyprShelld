@@ -47,6 +47,7 @@ defaults:
         "id": "dash1",
         "displayName": "Dash Panel",
         "enabled": true,
+        "edge": "top",
         "fluidGlassEnabled": true,
         "monitorTarget": {
           "mode": "all"
@@ -78,6 +79,7 @@ defaults:
 | `dashPanels.panels[0].id` | `dash1` | `dash1` | Stable identity of the primary panel. |
 | `dashPanels.panels[0].displayName` | Non-empty string, up to 128 characters | `Dash Panel` | Names the panel in status and future shell controls without changing runtime identity. |
 | `dashPanels.panels[0].enabled` | Boolean | `true` | Allows the panel to create instances on its targeted monitors. |
+| `dashPanels.panels[0].edge` | `top`, `bottom`, `left`, or `right` | `top` | Places every current instance of the panel on that monitor edge. |
 | `dashPanels.panels[0].fluidGlassEnabled` | Boolean | `true` | Allows this panel to use Fluid Glass when the global integration is enabled and available. `false` keeps the panel neutral. |
 | `dashPanels.panels[0].monitorTarget.mode` | `all` or `selected` | `all` | Selects every connected monitor or an explicit connector set. |
 | `dashPanels.panels[0].monitorTarget.connectors` | Non-empty list of connector names in `selected` mode | Not stored in `all` mode | Selects exact monitor connectors such as `DP-2`. |
@@ -118,7 +120,8 @@ same connector restores its instance.
 ### Floating geometry
 
 Floating margins are stored independently for each side. This minimal example
-uses asymmetric margins and 12-pixel roundness:
+places the panel on the right edge with asymmetric margins and 12-pixel
+roundness:
 
 ```json
 {
@@ -127,6 +130,7 @@ uses asymmetric margins and 12-pixel roundness:
     "panels": [
       {
         "id": "dash1",
+        "edge": "right",
         "floatingGeometry": {
           "margins": {
             "top": 10,
@@ -142,9 +146,13 @@ uses asymmetric margins and 12-pixel roundness:
 }
 ```
 
+Margins always name physical monitor sides and do not rotate with the panel.
+For example, a right-edge panel uses `right` as its outer margin, `left` as its
+inward margin, and `top`/`bottom` to shorten its vertical span.
+
 `./build/hgs reload` applies changed floating geometry without restarting the
 shell. A floating panel transitions to the new form. An attached panel remains
-full-width and square, then uses the new floating form when restored.
+full-span and square, then uses the new floating form when restored.
 
 Margins that leave no drawable area on a particular monitor make that monitor
 instance unavailable; other monitor instances remain unaffected. The
@@ -211,6 +219,7 @@ Pixel values are design pixels; the compositor applies the output scale once.
 - Missing fields in a version 2 document use their individual defaults.
 - A missing `monitorTarget` in a version 2 panel defaults to `all`.
 - A missing `fluidGlassEnabled` in a version 2 panel defaults to `true`.
+- A missing `edge` in a version 2 panel defaults to `top`.
 - Missing floating geometry fields use the current `8, 12, 8, 12` margins and
   18-pixel roundness.
 - Invalid known fields recover independently to their individual defaults.
@@ -218,6 +227,8 @@ Pixel values are design pixels; the compositor applies the output scale once.
   running valid target policy.
 - An invalid floating margin or roundness rejects a reload so it cannot replace
   the running geometry.
+- An invalid edge rejects a reload. Changing to a valid edge recreates the
+  panel at that edge without changing its runtime identity.
 - Unknown fields are ignored and reported as warnings.
 - A version 1 document is migrated in memory to version 2. Diagnostics and the
   complete Fluid Glass configuration are preserved, and the mandatory

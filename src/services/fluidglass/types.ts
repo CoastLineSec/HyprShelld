@@ -29,6 +29,9 @@ export interface FluidGlassCapabilities {
     geometryMorph: Readonly<{
       layerTargets: boolean
       coordinateSpace: "surface-local"
+      coordinateSpaces: readonly (
+        "surface-local" | "output-local"
+      )[]
       shapes: readonly string[]
       easings: readonly string[]
       anchor: "compositor-monotonic"
@@ -142,6 +145,9 @@ export interface FluidGlassPresentationHandoffRequest {
     duration_ms: number
     easing: "ease-out-cubic"
     anchor: "compositor-monotonic"
+    coordinate_space?: "surface-local" | "output-local"
+    source?: FluidGlassPresentationMorphEndpoint
+    destination?: FluidGlassPresentationMorphEndpoint
   }>
 }
 
@@ -157,7 +163,8 @@ export interface FluidGlassPresentationMorphEndpoint {
 
 export interface FluidGlassPresentationMorph {
   readonly transitionId: string
-  readonly state: "active" | "completed" | "failed"
+  readonly state: "active" | "settling" | "completed" | "failed"
+  readonly coordinateSpace: "surface-local" | "output-local"
   readonly anchorMs: number
   readonly durationMs: number
   readonly easing: "ease-out-cubic"
@@ -247,6 +254,7 @@ export interface FluidGlassStatus {
   readonly protocolCompatible: boolean
   readonly presentationHandoffSupported: boolean
   readonly presentationMorphSupported: boolean
+  readonly presentationOutputLocalMorphSupported: boolean
   readonly rendererReady: boolean
   readonly eventConnection: "stopped" | "connecting" | "connected" | "disconnected"
   readonly phase: FluidGlassPhase
