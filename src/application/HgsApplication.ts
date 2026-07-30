@@ -264,10 +264,10 @@ export const HgsApplication = GObject.registerClass(
             (status) => this.surfaces?.setClockStatus(status),
           )
           this.stopTargetSubscription = this.surfaces.subscribeTargets(
-            ({ targets, handoffTargetIds }) =>
+            ({ targets, handoffTargetIds, morphs }) =>
               this.fluidGlass.setDesiredTargets(
                 targets,
-                { handoffTargetIds },
+                { handoffTargetIds, morphs },
               ).catch((error) => {
                 this.diagnostics.error(
                   "surface-target-reconcile-failed",
@@ -276,6 +276,7 @@ export const HgsApplication = GObject.registerClass(
                 )
                 return Object.freeze({
                   acceptedHandoffTargetIds: Object.freeze([]),
+                  acceptedMorphs: Object.freeze([]),
                 })
               }),
           )

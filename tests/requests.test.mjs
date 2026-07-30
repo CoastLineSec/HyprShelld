@@ -17,6 +17,7 @@ test("defaults to a status response", () => {
         pluginAvailable: false,
         protocolCompatible: false,
         presentationHandoffSupported: false,
+        presentationMorphSupported: false,
         rendererReady: false,
         eventConnection: "stopped",
         phase: "closed",
@@ -114,6 +115,19 @@ test("reports service ownership without exposing plugin secrets", () => {
         },
         attachment: "attached",
         attachmentReason: "active-workspace-maximized",
+        transition: {
+          state: "settled",
+          transitionId: null,
+          source: null,
+          destination: {
+            rect: { x: 0, y: 0, width: 3440, height: 44 },
+            radius: 0,
+          },
+          durationMs: null,
+          envelopeHeight: 44,
+          exclusiveZone: 44,
+          reducedMotion: false,
+        },
         geometry: {
           margins: { top: 0, right: 0, bottom: 0, left: 0 },
           barHeight: 44,
@@ -135,6 +149,7 @@ test("reports service ownership without exposing plugin secrets", () => {
       pluginAvailable: true,
       protocolCompatible: true,
       presentationHandoffSupported: true,
+      presentationMorphSupported: true,
       rendererReady: true,
       eventConnection: "connected",
       phase: "awaiting-draw-acknowledgement",
@@ -191,12 +206,15 @@ test("reports service ownership without exposing plugin secrets", () => {
     },
     fluidGlassShape: "rounded-rect",
   })
+  assert.equal(result.bars.outputs[0].transition.state, "settled")
+  assert.equal(result.bars.outputs[0].transition.exclusiveZone, 44)
   assert.deepEqual(result.fluidGlass, {
     configured: true,
     transportActive: true,
     pluginAvailable: true,
     protocolCompatible: true,
     presentationHandoffSupported: true,
+    presentationMorphSupported: true,
     rendererReady: true,
     eventConnection: "connected",
     phase: "awaiting-draw-acknowledgement",

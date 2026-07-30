@@ -11,6 +11,10 @@ import {
   type BarAttachment,
   type BarGeometry,
 } from "../bar/geometry.ts"
+import {
+  BAR_ATTACHMENT_MORPH_DURATION_MS,
+  BAR_ATTACHMENT_MORPH_EASING,
+} from "../bar/transition.ts"
 import type {
   BarClockView,
   BarStatus,
@@ -24,7 +28,10 @@ import {
   resolveMonitorTarget,
   type MonitorTargetResolution,
 } from "../dash/monitorTarget.ts"
-import type { FluidGlassLayerTarget } from "../services/fluidglass/types.ts"
+import type {
+  FluidGlassLayerTarget,
+  FluidGlassPresentationMorph,
+} from "../services/fluidglass/types.ts"
 import type { HyprlandStatus } from "../services/hyprland/types.ts"
 import type { MonitorAttachmentReason } from "../services/hyprland/monitorAttachment.ts"
 import { reconcileMonitorOwnership } from "./monitorOwnership.ts"
@@ -65,16 +72,26 @@ export type SurfaceTargetListener = (
 export interface SurfaceTargetUpdate {
   readonly targets: readonly FluidGlassLayerTarget[]
   readonly handoffTargetIds: readonly string[]
+  readonly morphs: readonly SurfaceMorphRequest[]
+}
+
+export interface SurfaceMorphRequest {
+  readonly targetId: string
+  readonly transitionId: string
+  readonly durationMs: number
+  readonly easing: typeof BAR_ATTACHMENT_MORPH_EASING
 }
 
 export interface SurfaceTargetUpdateResult {
   readonly acceptedHandoffTargetIds: readonly string[]
+  readonly acceptedMorphs?: readonly FluidGlassPresentationMorph[]
 }
 
 interface PendingHandoffTransition {
   readonly entry: SurfaceEntry
   readonly lifetime: number
   readonly geometry: BarGeometry
+  readonly morph: SurfaceMorphRequest | null
 }
 
 export class SurfaceManager {
@@ -87,6 +104,7 @@ export class SurfaceManager {
     new Map<string, PendingHandoffTransition>()
   private monitorSignal = 0
   private nextLifetime = 0
+  private nextTransition = 0
   private latestPresentationRevision = 0
   private running = false
   private removalInProgress = false
@@ -136,6 +154,7 @@ export class SurfaceManager {
           workspace: entry.workspace,
           attachment: entry.attachment,
           attachmentReason: entry.attachmentReason,
+          transition: entry.surface.transitionStatus(),
           geometry: entry.geometry && target
             ? Object.freeze({
                 margins: entry.geometry.margins,
@@ -194,6 +213,7 @@ export class SurfaceManager {
     void Promise.resolve(listener(Object.freeze({
       targets: this.glassTargets,
       handoffTargetIds: Object.freeze([]),
+      morphs: Object.freeze([]),
     }))).catch(() => {})
     return () => this.targetListeners.delete(listener)
   }
@@ -537,13 +557,22 @@ export class SurfaceManager {
       [...targetIds],
     )
     this.pendingHandoffTargetIds.clear()
-    const update = Object.freeze({ targets, handoffTargetIds })
     const transitions = new Map(
       handoffTargetIds.flatMap((targetId) => {
         const transition = this.pendingHandoffTransitions.get(targetId)
         return transition ? [[targetId, transition] as const] : []
       }),
     )
+    const morphs = Object.freeze(
+      [...transitions.values()]
+        .flatMap((transition) => transition.morph
+          ? [transition.morph]
+          : [])
+        .sort((left, right) =>
+          left.targetId.localeCompare(right.targetId)
+        ),
+    )
+    const update = Object.freeze({ targets, handoffTargetIds, morphs })
     const results = await Promise.allSettled(
       [...this.targetListeners].map((listener) =>
         Promise.resolve(listener(update)),
@@ -553,6 +582,15 @@ export class SurfaceManager {
       results.flatMap((result) =>
         result.status === "fulfilled"
           ? result.value.acceptedHandoffTargetIds
+          : []
+      ),
+    )
+    const acceptedMorphs = new Map(
+      results.flatMap((result) =>
+        result.status === "fulfilled"
+          ? (result.value.acceptedMorphs ?? []).map(
+              (morph) => [morph.transitionId, morph] as const,
+            )
           : []
       ),
     )
@@ -570,7 +608,12 @@ export class SurfaceManager {
         current.glassReady = false
         current.surface.setGlassReady(false)
       }
-      current.surface.setGeometry(transition.geometry)
+      const morph = transition.morph
+        ? acceptedMorphs.get(transition.morph.transitionId)
+        : null
+      if (!morph || !current.surface.startMorph(morph, transition.geometry)) {
+        current.surface.setGeometry(transition.geometry)
+      }
     }
   }
 
@@ -600,12 +643,34 @@ export class SurfaceManager {
         geometry !== null,
       )
       if (handoffTargetIds.length > 0 && geometry) {
+        const morph = entry.surface.animationsEnabled()
+          ? Object.freeze({
+              targetId: entry.identity.targetId,
+              transitionId: `dash-morph-${++this.nextTransition}`,
+              durationMs: BAR_ATTACHMENT_MORPH_DURATION_MS,
+              easing: BAR_ATTACHMENT_MORPH_EASING,
+            })
+          : null
         for (const targetId of handoffTargetIds) {
           this.pendingHandoffTargetIds.add(targetId)
           this.pendingHandoffTransitions.set(targetId, {
             entry,
             lifetime: entry.lifetime,
             geometry,
+            morph,
+          })
+        }
+        if (morph) {
+          const transition =
+            this.pendingHandoffTransitions.get(entry.identity.targetId)
+          void entry.surface.prepareMorph(geometry).then(() => {
+            if (
+              transition &&
+              this.pendingHandoffTransitions.get(entry.identity.targetId) ===
+                transition
+            ) {
+              void this.emitTargets()
+            }
           })
         }
       } else {
@@ -619,7 +684,11 @@ export class SurfaceManager {
       entry.geometry = geometry
       changed = true
     }
-    return changed
+    return changed && ![...this.entries.values()].some(
+      (entry) =>
+        entry.connector === connector &&
+        this.pendingHandoffTransitions.get(entry.identity.targetId)?.morph,
+    )
   }
 
 }

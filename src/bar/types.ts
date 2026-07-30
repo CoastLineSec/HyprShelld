@@ -22,6 +22,17 @@ export interface BarClockView {
   readonly text: string
 }
 
+export interface BarTransitionStatus {
+  readonly state: "settled" | "preparing" | "active"
+  readonly transitionId: string | null
+  readonly source: Readonly<{ rect: BarRect; radius: number }> | null
+  readonly destination: Readonly<{ rect: BarRect; radius: number }> | null
+  readonly durationMs: number | null
+  readonly envelopeHeight: number
+  readonly exclusiveZone: number
+  readonly reducedMotion: boolean
+}
+
 export interface BarOutputStatus {
   readonly panelId: DashPanelId
   readonly displayName: string
@@ -35,6 +46,7 @@ export interface BarOutputStatus {
   readonly workspace: BarWorkspaceView
   readonly attachment: BarAttachment
   readonly attachmentReason: MonitorAttachmentReason
+  readonly transition: BarTransitionStatus
   readonly geometry: Readonly<{
     margins: BarMargins
     barHeight: number

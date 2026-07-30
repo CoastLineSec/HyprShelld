@@ -706,6 +706,20 @@ async function executeHarness() {
       capabilities.presentation_handoffs?.target_kinds,
       ["layer"],
     )
+    assert.deepEqual(
+      capabilities.presentation_handoffs?.geometry_morph,
+      {
+        layer_targets: true,
+        coordinate_space: "surface-local",
+        shapes: ["rounded-rect-uniform-radius"],
+        easings: ["ease-out-cubic"],
+        anchor: "compositor-monotonic",
+        reversal: true,
+        max_active_per_target: 1,
+        max_active: 512,
+      },
+    )
+    assert.equal(capabilities.limits.presentation_morph_ms, 1_000)
 
     shell = spawn(shellExecutable, [], {
       cwd: projectRoot,
@@ -738,6 +752,7 @@ async function executeHarness() {
     assert.equal(final.fluidGlass.pluginAvailable, true)
     assert.equal(final.fluidGlass.protocolCompatible, true)
     assert.equal(final.fluidGlass.presentationHandoffSupported, true)
+    assert.equal(final.fluidGlass.presentationMorphSupported, true)
     assert.equal(final.fluidGlass.rendererReady, true)
     assert.equal(final.fluidGlass.eventConnection, "connected")
     assert.equal(final.fluidGlass.desiredTargets, 1)
@@ -833,27 +848,49 @@ async function executeHarness() {
       nestedInstance,
       ["dispatch", "fullscreenstate", "1", "1"],
     )
-    await poll("the initial attached bar handoff", () => {
+    const activeAttach = await poll("the active attached bar morph", () => {
       const status = shellStatus(nestedEnvironment)
+      const pluginStatus = hfgRequest(
+        nestedEnvironment,
+        nestedInstance,
+        "status",
+      )
       return status?.bars?.outputs?.[0]?.attachment === "attached" &&
         status?.bars?.outputs?.[0]?.presentation === "glass" &&
-        status?.fluidGlass?.drawnTargets === 1
-        ? status
+        status?.bars?.outputs?.[0]?.transition?.state === "active" &&
+        status?.bars?.outputs?.[0]?.transition?.envelopeHeight === 60 &&
+        status?.bars?.outputs?.[0]?.transition?.exclusiveZone === 44 &&
+        pluginStatus.presentation_morphs?.active === 1
+        ? { status, pluginStatus }
         : null
     }, GLASS_TIMEOUT_MS)
+    assert.equal(
+      activeAttach.status.bars.outputs[0].transition.destination.radius,
+      0,
+    )
     checkedHyprctl(
       nestedEnvironment,
       nestedInstance,
       ["dispatch", "fullscreenstate", "0", "0"],
     )
-    await poll("the initial floating bar handoff", () => {
+    const reversed = await poll("the reversed floating bar morph", () => {
       const status = shellStatus(nestedEnvironment)
+      const pluginStatus = hfgRequest(
+        nestedEnvironment,
+        nestedInstance,
+        "status",
+      )
       return status?.bars?.outputs?.[0]?.attachment === "floating" &&
         status?.bars?.outputs?.[0]?.presentation === "glass" &&
-        status?.fluidGlass?.drawnTargets === 1
-        ? status
+        status?.bars?.outputs?.[0]?.transition?.state === "settled" &&
+        status?.bars?.outputs?.[0]?.transition?.envelopeHeight === 60 &&
+        status?.bars?.outputs?.[0]?.transition?.exclusiveZone === 60 &&
+        status?.fluidGlass?.drawnTargets === 1 &&
+        pluginStatus.presentation_morphs?.completed === 1
+        ? { status, pluginStatus }
         : null
     }, GLASS_TIMEOUT_MS)
+    assertFloatingBar(reversed.status.bars.outputs[0])
 
     const createSecondOutput = checkedHyprctl(
       nestedEnvironment,

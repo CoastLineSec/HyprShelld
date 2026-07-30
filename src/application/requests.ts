@@ -11,6 +11,7 @@ export interface RequestContext {
     pluginAvailable: boolean
     protocolCompatible: boolean
     presentationHandoffSupported: boolean
+    presentationMorphSupported: boolean
     rendererReady: boolean
     eventConnection: string
     phase: string
@@ -88,6 +89,8 @@ export function routeRequest(
           protocolCompatible: context.fluidGlass?.protocolCompatible ?? false,
           presentationHandoffSupported:
             context.fluidGlass?.presentationHandoffSupported ?? false,
+          presentationMorphSupported:
+            context.fluidGlass?.presentationMorphSupported ?? false,
           rendererReady: context.fluidGlass?.rendererReady ?? false,
           eventConnection: context.fluidGlass?.eventConnection ?? "stopped",
           phase: context.fluidGlass?.phase ?? "closed",
@@ -190,6 +193,7 @@ export function routeRequest(
             },
             attachment: output.attachment,
             attachmentReason: output.attachmentReason,
+            transition: output.transition,
             geometry: output.geometry,
           })),
         },

@@ -26,6 +26,15 @@ export interface FluidGlassCapabilities {
     retainUntilDrawn: boolean
     targetKinds: readonly string[]
     maximumTimeoutMs: number
+    geometryMorph: Readonly<{
+      layerTargets: boolean
+      coordinateSpace: "surface-local"
+      shapes: readonly string[]
+      easings: readonly string[]
+      anchor: "compositor-monotonic"
+      reversal: boolean
+      maximumDurationMs: number
+    }> | null
   }> | null
 }
 
@@ -128,6 +137,32 @@ export interface FluidGlassPresentationHandoffRequest {
   readonly source_generation: number
   readonly mode: "retain-until-drawn"
   readonly timeout_ms: number
+  readonly morph?: Readonly<{
+    transition_id: string
+    duration_ms: number
+    easing: "ease-out-cubic"
+    anchor: "compositor-monotonic"
+  }>
+}
+
+export interface FluidGlassPresentationMorphEndpoint {
+  readonly rect: Readonly<{
+    x: number
+    y: number
+    width: number
+    height: number
+  }>
+  readonly radius: number
+}
+
+export interface FluidGlassPresentationMorph {
+  readonly transitionId: string
+  readonly state: "active" | "completed" | "failed"
+  readonly anchorMs: number
+  readonly durationMs: number
+  readonly easing: "ease-out-cubic"
+  readonly source: FluidGlassPresentationMorphEndpoint
+  readonly destination: FluidGlassPresentationMorphEndpoint
 }
 
 export interface FluidGlassPresentationHandoff {
@@ -136,6 +171,7 @@ export interface FluidGlassPresentationHandoff {
   readonly successorGeneration: number
   readonly expiresAtMs: number
   readonly state: "retained" | "completed" | "failed"
+  readonly morph: FluidGlassPresentationMorph | null
   readonly presentations: readonly Readonly<{
     output: string
     outputGeneration: number
@@ -210,6 +246,7 @@ export interface FluidGlassStatus {
   readonly pluginAvailable: boolean
   readonly protocolCompatible: boolean
   readonly presentationHandoffSupported: boolean
+  readonly presentationMorphSupported: boolean
   readonly rendererReady: boolean
   readonly eventConnection: "stopped" | "connecting" | "connected" | "disconnected"
   readonly phase: FluidGlassPhase

@@ -58,6 +58,11 @@ window returns that monitor's bar to floating geometry. A maximized window on
 an inactive workspace does not attach the visible bar. Hyprland's ordinary
 fullscreen mode does not use attached bar geometry.
 
+When desktop animations are enabled, the bar smoothly expands or contracts and
+changes its corner radius between the floating and attached forms. Reversing
+the state during the transition continues from the current visible position.
+When GTK animations are disabled, the bar changes state immediately.
+
 This behavior does not alter Hyprland's `gaps_out` setting. Any compositor
 outer gap around application windows remains controlled by Hyprland.
 

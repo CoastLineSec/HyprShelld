@@ -63,7 +63,49 @@ test("parses presentation handoff capabilities", () => {
     retainUntilDrawn: true,
     targetKinds: ["layer"],
     maximumTimeoutMs: 2000,
+    geometryMorph: null,
   })
+})
+
+test("parses the additive layer geometry morph capability", () => {
+  const parsed = parseCapabilities(
+    success({
+      protocol_versions: [2],
+      rendering_ready: true,
+      target_kinds: ["layer"],
+      shapes: ["rounded-rect"],
+      operations: ["session.replace"],
+      presentation_handoffs: {
+        retain_until_drawn: true,
+        target_kinds: ["layer"],
+        geometry_morph: {
+          layer_targets: true,
+          coordinate_space: "surface-local",
+          shapes: ["rounded-rect-uniform-radius"],
+          easings: ["ease-out-cubic"],
+          anchor: "compositor-monotonic",
+          reversal: true,
+        },
+      },
+      limits: {
+        presentation_handoff_ms: 2000,
+        presentation_morph_ms: 1000,
+      },
+    }),
+  )
+  assert.equal(parsed.ok, true)
+  assert.deepEqual(
+    parsed.value.presentationHandoffs.geometryMorph,
+    {
+      layerTargets: true,
+      coordinateSpace: "surface-local",
+      shapes: ["rounded-rect-uniform-radius"],
+      easings: ["ease-out-cubic"],
+      anchor: "compositor-monotonic",
+      reversal: true,
+      maximumDurationMs: 1000,
+    },
+  )
 })
 
 test("preserves structured plugin errors without exposing a result", () => {
@@ -193,6 +235,7 @@ test("parses retained presentation state separately from readiness", () => {
     successor_generation: 2,
     expires_at_ms: 1750,
     state: "retained",
+    morph: null,
     presentations: [{
       output: "DP-1",
       output_generation: 7,
@@ -225,6 +268,47 @@ test("parses retained presentation state separately from readiness", () => {
   assert.equal(inspection.value.presentations.length, 0)
   assert.equal(inspection.value.handoff.state, "retained")
   assert.equal(inspection.value.handoff.successorGeneration, 2)
+})
+
+test("parses authoritative morph timing and endpoint geometry", () => {
+  const parsed = parseReplacement(success({
+    owner: "client:hyprglassshell:session",
+    generation: 2,
+    expires_at_ms: 17000,
+    handoffs: [{
+      target_id: "bar-DP-1",
+      source_generation: 1,
+      successor_generation: 2,
+      expires_at_ms: 1750,
+      state: "retained",
+      presentations: [],
+      morph: {
+        transition_id: "dash-morph-1",
+        state: "active",
+        anchor_ms: 1000,
+        duration_ms: 240,
+        easing: "ease-out-cubic",
+        source: {
+          rect: { x: 12, y: 8, width: 776, height: 44 },
+          radius: 18,
+        },
+        destination: {
+          rect: { x: 0, y: 0, width: 800, height: 44 },
+          radius: 0,
+        },
+      },
+    }],
+  }))
+  assert.equal(parsed.ok, true)
+  assert.equal(parsed.value.handoffs[0].morph.transitionId, "dash-morph-1")
+  assert.equal(parsed.value.handoffs[0].morph.anchorMs, 1000)
+  assert.deepEqual(
+    parsed.value.handoffs[0].morph.destination,
+    {
+      rect: { x: 0, y: 0, width: 800, height: 44 },
+      radius: 0,
+    },
+  )
 })
 
 test("parses runtime status and readiness events without secrets", () => {

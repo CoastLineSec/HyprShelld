@@ -128,7 +128,7 @@ test("authoritative monitor attachment updates the live bar geometry", () => {
   )
   assert.match(
     applicationSource,
-    /setDesiredTargets\(\s*targets,\s*\{ handoffTargetIds \}/,
+    /setDesiredTargets\(\s*targets,\s*\{ handoffTargetIds, morphs \}/,
   )
   assert.match(
     applicationSource,
@@ -136,8 +136,16 @@ test("authoritative monitor attachment updates the live bar geometry", () => {
   )
   assert.match(
     surfaceManagerSource,
-    /accepted\.has\(targetId\)[\s\S]*current\.surface\.setGeometry\(transition\.geometry\)/,
+    /accepted\.has\(targetId\)[\s\S]*current\.surface\.startMorph\([\s\S]*current\.surface\.setGeometry\(transition\.geometry\)/,
   )
+})
+
+test("animated geometry uses a GTK frame clock and exact input region", () => {
+  assert.match(barSource, /add_tick_callback/)
+  assert.match(barSource, /frameClock\.get_frame_time\(\) \/ 1_000/)
+  assert.match(barSource, /surface\.set_input_region\(region\)/)
+  assert.match(barSource, /Gtk\.Settings\.get_default\(\)\?\.gtk_enable_animations/)
+  assert.doesNotMatch(surfaceManagerSource, /session\.replace/)
 })
 
 test("neutral attached presentation is a square-cornered rectangle", () => {

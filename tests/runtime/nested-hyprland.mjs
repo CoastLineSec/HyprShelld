@@ -155,6 +155,9 @@ function assertFloatingGeometry(output, width) {
     },
     fluidGlassShape: "rounded-rect",
   })
+  assert.equal(output.transition.state, "settled")
+  assert.equal(output.transition.envelopeHeight, 60)
+  assert.equal(output.transition.exclusiveZone, 60)
 }
 
 function assertAttachedGeometry(output, width) {
@@ -173,6 +176,9 @@ function assertAttachedGeometry(output, width) {
     },
     fluidGlassShape: "rounded-rect",
   })
+  assert.equal(output.transition.state, "settled")
+  assert.equal(output.transition.envelopeHeight, 44)
+  assert.equal(output.transition.exclusiveZone, 44)
 }
 
 function resolvedMonitorWidth(output) {
