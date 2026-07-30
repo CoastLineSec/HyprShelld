@@ -42,6 +42,8 @@ const START_TIMEOUT_MS = 20_000
 const GLASS_TIMEOUT_MS = 30_000
 const COMMAND_TIMEOUT_MS = 5_000
 const PRESERVE_ARTIFACTS = process.env.HGS_PRESERVE_GLASS_ARTIFACTS === "1"
+const ALLOW_DIRTY_PLUGIN =
+  process.env.HGS_ALLOW_DIRTY_HYPRFLUIDGLASS === "1"
 
 class RuntimeSkip extends Error {}
 
@@ -400,7 +402,9 @@ function buildPlugin(buildRoot) {
     ["git", "status", "--short"],
     { cwd: pluginRoot },
   ).stdout.trim()
-  assert.equal(pluginStatus, "", "HyprFluidGlass checkout must be clean")
+  if (!ALLOW_DIRTY_PLUGIN) {
+    assert.equal(pluginStatus, "", "HyprFluidGlass checkout must be clean")
+  }
 
   checked(
     [
@@ -694,6 +698,14 @@ async function executeHarness() {
     assert.equal(capabilities.target_kinds.includes("layer"), true)
     assert.equal(capabilities.shapes.includes("rounded-rect"), true)
     assert.equal(capabilities.shapes.includes("compound"), true)
+    assert.equal(
+      capabilities.presentation_handoffs?.retain_until_drawn,
+      true,
+    )
+    assert.deepEqual(
+      capabilities.presentation_handoffs?.target_kinds,
+      ["layer"],
+    )
 
     shell = spawn(shellExecutable, [], {
       cwd: projectRoot,
@@ -725,10 +737,13 @@ async function executeHarness() {
     assert.equal(final.fluidGlass.transportActive, true)
     assert.equal(final.fluidGlass.pluginAvailable, true)
     assert.equal(final.fluidGlass.protocolCompatible, true)
+    assert.equal(final.fluidGlass.presentationHandoffSupported, true)
     assert.equal(final.fluidGlass.rendererReady, true)
     assert.equal(final.fluidGlass.eventConnection, "connected")
     assert.equal(final.fluidGlass.desiredTargets, 1)
     assert.equal(final.fluidGlass.resolvedTargets, 1)
+    assert.equal(final.fluidGlass.drawnTargets, 1)
+    assert.equal(final.fluidGlass.retainedTargets, 0)
     assert.equal(final.fluidGlass.neutralTargets, 0)
     assert.equal(final.fluidGlass.fallbackRequired, false)
     assert.equal(final.fluidGlass.lastSynchronization, "drawn")
@@ -812,6 +827,33 @@ async function executeHarness() {
         ? true
         : null
     })
+
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "fullscreenstate", "1", "1"],
+    )
+    await poll("the initial attached bar handoff", () => {
+      const status = shellStatus(nestedEnvironment)
+      return status?.bars?.outputs?.[0]?.attachment === "attached" &&
+        status?.bars?.outputs?.[0]?.presentation === "glass" &&
+        status?.fluidGlass?.drawnTargets === 1
+        ? status
+        : null
+    }, GLASS_TIMEOUT_MS)
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "fullscreenstate", "0", "0"],
+    )
+    await poll("the initial floating bar handoff", () => {
+      const status = shellStatus(nestedEnvironment)
+      return status?.bars?.outputs?.[0]?.attachment === "floating" &&
+        status?.bars?.outputs?.[0]?.presentation === "glass" &&
+        status?.fluidGlass?.drawnTargets === 1
+        ? status
+        : null
+    }, GLASS_TIMEOUT_MS)
 
     const createSecondOutput = checkedHyprctl(
       nestedEnvironment,
@@ -1122,6 +1164,61 @@ async function executeHarness() {
     )
     assert.equal(attachedPluginStatus.readiness.drawn, 1)
     assert.equal(attachedPluginStatus.totals.dynamic_targets, 1)
+    assert.equal(
+      attachedPluginStatus.presentation_handoffs.completed,
+      1,
+      "attached successor draw did not complete a retained presentation",
+    )
+
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "fullscreenstate", "0", "0"],
+    )
+    const floatingAgain = await poll(
+      "the restored floating bar to complete its handoff",
+      () => {
+        const status = shellStatus(nestedEnvironment)
+        const pluginStatus = hfgRequest(
+          nestedEnvironment,
+          nestedInstance,
+          "status",
+        )
+        return status?.bars?.outputs?.[0]?.attachment === "floating" &&
+          status?.bars?.outputs?.[0]?.presentation === "glass" &&
+          status?.fluidGlass?.drawnTargets === 1 &&
+          pluginStatus.presentation_handoffs?.completed === 1
+          ? { status, pluginStatus }
+          : null
+      },
+      GLASS_TIMEOUT_MS,
+    )
+    assertFloatingBar(floatingAgain.status.bars.outputs[0])
+
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "fullscreenstate", "1", "1"],
+    )
+    const attachedAgain = await poll(
+      "the repeated attached bar to complete its handoff",
+      () => {
+        const status = shellStatus(nestedEnvironment)
+        const pluginStatus = hfgRequest(
+          nestedEnvironment,
+          nestedInstance,
+          "status",
+        )
+        return status?.bars?.outputs?.[0]?.attachment === "attached" &&
+          status?.bars?.outputs?.[0]?.presentation === "glass" &&
+          status?.fluidGlass?.drawnTargets === 1 &&
+          pluginStatus.presentation_handoffs?.completed === 1
+          ? { status, pluginStatus }
+          : null
+      },
+      GLASS_TIMEOUT_MS,
+    )
+    assertAttachedBar(attachedAgain.status.bars.outputs[0])
 
     unloadVerifiedPlugin(
       nestedEnvironment,
@@ -1192,7 +1289,7 @@ async function executeHarness() {
       nestedInstance,
       ["dispatch", "fullscreenstate", "0", "0"],
     )
-    const floatingAgain = await poll(
+    const floatingAfterReload = await poll(
       "the restored rounded bar to be drawn",
       () => {
         const status = shellStatus(nestedEnvironment)
@@ -1204,7 +1301,7 @@ async function executeHarness() {
       },
       GLASS_TIMEOUT_MS,
     )
-    assertFloatingBar(floatingAgain.bars.outputs[0])
+    assertFloatingBar(floatingAfterReload.bars.outputs[0])
     const restoredMonitors = checkedHyprctl(
       nestedEnvironment,
       nestedInstance,

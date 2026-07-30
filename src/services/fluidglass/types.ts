@@ -22,6 +22,11 @@ export interface FluidGlassCapabilities {
   readonly targetKinds: readonly string[]
   readonly shapes: readonly string[]
   readonly operations: readonly string[]
+  readonly presentationHandoffs: Readonly<{
+    retainUntilDrawn: boolean
+    targetKinds: readonly string[]
+    maximumTimeoutMs: number
+  }> | null
 }
 
 export interface FluidGlassRuntimeStatus {
@@ -115,6 +120,28 @@ export interface FluidGlassReplacement {
   readonly generation: number
   readonly materials: Readonly<Record<string, FluidGlassMaterial>>
   readonly targets: readonly FluidGlassLayerTarget[]
+  readonly handoffs?: readonly FluidGlassPresentationHandoffRequest[]
+}
+
+export interface FluidGlassPresentationHandoffRequest {
+  readonly target_id: string
+  readonly source_generation: number
+  readonly mode: "retain-until-drawn"
+  readonly timeout_ms: number
+}
+
+export interface FluidGlassPresentationHandoff {
+  readonly targetId: string
+  readonly sourceGeneration: number
+  readonly successorGeneration: number
+  readonly expiresAtMs: number
+  readonly state: "retained" | "completed" | "failed"
+  readonly presentations: readonly Readonly<{
+    output: string
+    outputGeneration: number
+    stage: string
+    state: "retained" | "completed" | "failed"
+  }>[]
 }
 
 export interface FluidGlassReadiness {
@@ -123,6 +150,7 @@ export interface FluidGlassReadiness {
   readonly targetId: string
   readonly namespace: string
   readonly state: string
+  readonly handoff: FluidGlassPresentationHandoff | null
   readonly presentations: readonly Readonly<{
     output: string
     outputGeneration: number
@@ -154,6 +182,7 @@ export interface FluidGlassProtocolClient {
     owner: string
     generation: number
     expiresAtMs: number
+    handoffs: readonly FluidGlassPresentationHandoff[]
   }>>>
   heartbeat(
     session: FluidGlassSession,
@@ -180,12 +209,14 @@ export interface FluidGlassStatus {
   readonly transportActive: boolean
   readonly pluginAvailable: boolean
   readonly protocolCompatible: boolean
+  readonly presentationHandoffSupported: boolean
   readonly rendererReady: boolean
   readonly eventConnection: "stopped" | "connecting" | "connected" | "disconnected"
   readonly phase: FluidGlassPhase
   readonly desiredTargets: number
   readonly resolvedTargets: number
   readonly drawnTargets: number
+  readonly retainedTargets: number
   readonly neutralTargets: number
   readonly activeGeneration: number | null
   readonly fallbackRequired: boolean

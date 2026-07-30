@@ -2,6 +2,8 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import {
+  attachmentHandoffTargets,
+  generationHandoffTargets,
   presentationAppliesToCurrentSurface,
 } from "../src/surfaces/presentation.ts"
 
@@ -41,4 +43,49 @@ test("presentation acknowledgement applies only to the current surface lifetime"
     false,
   )
   assert.equal(presentationAppliesToCurrentSurface(expected, null), false)
+})
+
+test("only an already presented attachment transition requests handoff", () => {
+  assert.deepEqual(
+    attachmentHandoffTargets("bar-DP-1", true, true),
+    ["bar-DP-1"],
+  )
+  assert.deepEqual(
+    attachmentHandoffTargets("bar-DP-1", false, true),
+    [],
+  )
+  assert.deepEqual(
+    attachmentHandoffTargets("bar-DP-1", true, false),
+    [],
+  )
+})
+
+test("an attachment generation retains every still-desired presented monitor", () => {
+  assert.deepEqual(
+    generationHandoffTargets(
+      ["bar-DP-1"],
+      ["bar-HDMI-A-1", "bar-DP-2", "bar-DP-1"],
+      ["bar-DP-1", "bar-DP-2", "bar-HDMI-A-1"],
+    ),
+    ["bar-DP-1", "bar-DP-2", "bar-HDMI-A-1"],
+  )
+})
+
+test("generation handoff excludes removed, neutral, and non-transition targets", () => {
+  assert.deepEqual(
+    generationHandoffTargets(
+      ["bar-DP-1"],
+      ["bar-DP-1", "bar-DP-2", "bar-removed"],
+      ["bar-DP-1", "bar-HDMI-A-1"],
+    ),
+    ["bar-DP-1"],
+  )
+  assert.deepEqual(
+    generationHandoffTargets(
+      [],
+      ["bar-DP-1", "bar-DP-2"],
+      ["bar-DP-1", "bar-DP-2"],
+    ),
+    [],
+  )
 })

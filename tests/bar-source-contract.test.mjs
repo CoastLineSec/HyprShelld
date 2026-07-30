@@ -118,6 +118,26 @@ test("authoritative monitor attachment updates the live bar geometry", () => {
     barSource,
     /Gtk4LayerShell\.set_exclusive_zone\([\s\S]*barReservedHeight\(value\)/,
   )
+  assert.match(
+    surfaceManagerSource,
+    /attachmentHandoffTargets\([\s\S]*entry\.glassReady,[\s\S]*geometry !== null/,
+  )
+  assert.match(
+    surfaceManagerSource,
+    /generationHandoffTargets\([\s\S]*transitionTargetIds,[\s\S]*glassReady/,
+  )
+  assert.match(
+    applicationSource,
+    /setDesiredTargets\(\s*targets,\s*\{ handoffTargetIds \}/,
+  )
+  assert.match(
+    applicationSource,
+    /this\.fluidGlass\.isTargetPresented\(target\.id\)/,
+  )
+  assert.match(
+    surfaceManagerSource,
+    /accepted\.has\(targetId\)[\s\S]*current\.surface\.setGeometry\(transition\.geometry\)/,
+  )
 })
 
 test("neutral attached presentation is a square-cornered rectangle", () => {

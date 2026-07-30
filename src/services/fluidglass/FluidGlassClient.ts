@@ -56,6 +56,9 @@ export class FluidGlassClient implements FluidGlassProtocolClient {
         generation: replacement.generation,
         materials: replacement.materials,
         targets: replacement.targets,
+        ...(replacement.handoffs
+          ? { handoffs: replacement.handoffs }
+          : {}),
       },
       parseReplacement,
       signal,

@@ -80,6 +80,7 @@ class FakeClient {
       targetKinds: ["window", "layer", "region"],
       shapes: ["rounded-rect", "ring", "compound"],
       operations: REQUIRED_OPERATIONS,
+      presentationHandoffs: null,
     })
     this.openResults = []
     this.replaceResults = []
@@ -124,6 +125,19 @@ class FakeClient {
       owner: `client:hyprglassshell:${session.sessionId}`,
       generation: replacement.generation,
       expiresAtMs: session.expiresAtMs + 1000,
+      handoffs: (replacement.handoffs ?? []).map((handoff) => ({
+        targetId: handoff.target_id,
+        sourceGeneration: handoff.source_generation,
+        successorGeneration: replacement.generation,
+        expiresAtMs: 750,
+        state: "retained",
+        presentations: [{
+          output: "DP-1",
+          outputGeneration: 1,
+          stage: "post-layer",
+          state: "retained",
+        }],
+      })),
     })
   }
 
@@ -136,6 +150,7 @@ class FakeClient {
       targetId,
       namespace: targetId.replace("bar-", "hgs:bar:"),
       state: "accepted",
+      handoff: null,
       presentations: [{
         output: "DP-1",
         outputGeneration: 1,
@@ -215,6 +230,31 @@ function target(id = "bar-DP-1", namespace = "hgs:bar:DP-1") {
   }
 }
 
+function attachedTarget() {
+  return {
+    ...target(),
+    shape: { kind: "rounded-rect", radius: 0 },
+    geometry: {
+      space: "surface-local",
+      x: 0,
+      y: 0,
+      width: 1280,
+      height: 44,
+    },
+  }
+}
+
+function enablePresentationHandoffs(client) {
+  client.capabilityResult = ok({
+    ...client.capabilityResult.value,
+    presentationHandoffs: {
+      retainUntilDrawn: true,
+      targetKinds: ["layer"],
+      maximumTimeoutMs: 2000,
+    },
+  })
+}
+
 function inspection({
   owner = "client:hyprglassshell:session-1",
   generation = 2,
@@ -222,6 +262,7 @@ function inspection({
   namespace = "hgs:bar:DP-1",
   state = "accepted",
   presentationStates = ["attached"],
+  handoff = null,
 } = {}) {
   return ok({
     owner,
@@ -229,6 +270,7 @@ function inspection({
     targetId,
     namespace,
     state,
+    handoff,
     presentations: presentationStates.map((presentationState, index) => ({
       output: "DP-1",
       outputGeneration: 1,
@@ -237,6 +279,27 @@ function inspection({
       sequence: index + 1,
     })),
   })
+}
+
+function retainedHandoff(
+  targetId,
+  output,
+  sourceGeneration = 2,
+  successorGeneration = 3,
+) {
+  return {
+    targetId,
+    sourceGeneration,
+    successorGeneration,
+    expiresAtMs: 750,
+    state: "retained",
+    presentations: [{
+      output,
+      outputGeneration: 1,
+      stage: "post-layer",
+      state: "retained",
+    }],
+  }
 }
 
 function harness() {
@@ -398,6 +461,264 @@ test("shape replacement republishes the same target in a fresh generation", asyn
   })
   assert.equal(service.status.drawnTargets, 0)
   assert.equal(service.status.fallbackRequired, true)
+})
+
+test("accepted attachment handoff remains presented until successor draw", async () => {
+  const { service, client, options } = harness()
+  enablePresentationHandoffs(client)
+  await service.start(options)
+  client.inspectResults.push(inspection({
+    generation: 2,
+    presentationStates: ["drawn"],
+  }))
+  await service.setDesiredTargets([target()])
+  assert.equal(service.isTargetDrawn("bar-DP-1"), true)
+
+  client.inspectResults.push(inspection({
+    generation: 3,
+    presentationStates: ["attached"],
+    handoff: {
+      targetId: "bar-DP-1",
+      sourceGeneration: 2,
+      successorGeneration: 3,
+      expiresAtMs: 750,
+      state: "retained",
+      presentations: [{
+        output: "DP-1",
+        outputGeneration: 1,
+        stage: "post-layer",
+        state: "retained",
+      }],
+    },
+  }))
+  const publication = await service.setDesiredTargets(
+    [attachedTarget()],
+    { handoffTargetIds: ["bar-DP-1"] },
+  )
+
+  const replacement = client.calls
+    .filter(({ operation }) => operation === "session.replace")
+    .at(-1).replacement
+  assert.deepEqual(replacement.handoffs, [{
+    target_id: "bar-DP-1",
+    source_generation: 2,
+    mode: "retain-until-drawn",
+    timeout_ms: 750,
+  }])
+  assert.equal(service.isTargetDrawn("bar-DP-1"), false)
+  assert.equal(service.isTargetPresented("bar-DP-1"), true)
+  assert.equal(service.status.retainedTargets, 1)
+  assert.equal(service.status.neutralTargets, 0)
+  assert.deepEqual(publication.acceptedHandoffTargetIds, ["bar-DP-1"])
+
+  client.inspectResults.push(inspection({
+    generation: 3,
+    presentationStates: ["drawn"],
+    handoff: {
+      targetId: "bar-DP-1",
+      sourceGeneration: 2,
+      successorGeneration: 3,
+      expiresAtMs: 750,
+      state: "completed",
+      presentations: [{
+        output: "DP-1",
+        outputGeneration: 1,
+        stage: "post-layer",
+        state: "completed",
+      }],
+    },
+  }))
+  await service.refreshReadiness()
+  assert.equal(service.isTargetDrawn("bar-DP-1"), true)
+  assert.equal(service.isTargetPresented("bar-DP-1"), true)
+  assert.equal(service.status.retainedTargets, 0)
+})
+
+test("one monitor attachment generation retains unchanged drawn monitors", async () => {
+  const { service, client, options } = harness()
+  enablePresentationHandoffs(client)
+  await service.start(options)
+  client.inspectResults.push(
+    inspection({
+      generation: 2,
+      presentationStates: ["drawn"],
+    }),
+    inspection({
+      generation: 2,
+      targetId: "bar-DP-2",
+      namespace: "hgs:bar:DP-2",
+      presentationStates: ["drawn"],
+    }),
+  )
+  const secondTarget = target("bar-DP-2", "hgs:bar:DP-2")
+  await service.setDesiredTargets([target(), secondTarget])
+
+  client.inspectResults.push(
+    inspection({
+      generation: 3,
+      presentationStates: ["attached"],
+      handoff: retainedHandoff("bar-DP-1", "DP-1"),
+    }),
+    inspection({
+      generation: 3,
+      targetId: "bar-DP-2",
+      namespace: "hgs:bar:DP-2",
+      presentationStates: ["attached"],
+      handoff: retainedHandoff("bar-DP-2", "DP-2"),
+    }),
+  )
+  const publication = await service.setDesiredTargets(
+    [attachedTarget(), secondTarget],
+    { handoffTargetIds: ["bar-DP-1", "bar-DP-2"] },
+  )
+
+  const replacement = client.calls
+    .filter(({ operation }) => operation === "session.replace")
+    .at(-1).replacement
+  assert.deepEqual(
+    replacement.handoffs.map(({ target_id }) => target_id),
+    ["bar-DP-1", "bar-DP-2"],
+  )
+  assert.deepEqual(
+    publication.acceptedHandoffTargetIds,
+    ["bar-DP-1", "bar-DP-2"],
+  )
+  assert.equal(service.isTargetPresented("bar-DP-1"), true)
+  assert.equal(service.isTargetPresented("bar-DP-2"), true)
+  assert.equal(service.status.retainedTargets, 2)
+  assert.equal(service.status.neutralTargets, 0)
+})
+
+test("rejected attachment handoff retries without the extension and restores neutral", async () => {
+  const { service, client, options } = harness()
+  enablePresentationHandoffs(client)
+  await service.start(options)
+  client.inspectResults.push(inspection({
+    generation: 2,
+    presentationStates: ["drawn"],
+  }))
+  await service.setDesiredTargets([target()])
+  client.replaceResults.push(failed("unsupported-operation", "handoff rejected"))
+  const publication = await service.setDesiredTargets(
+    [attachedTarget()],
+    { handoffTargetIds: ["bar-DP-1"] },
+  )
+
+  const replacements = client.calls
+    .filter(({ operation }) => operation === "session.replace")
+    .slice(-2)
+  assert.equal(replacements[0].replacement.handoffs.length, 1)
+  assert.equal("handoffs" in replacements[1].replacement, false)
+  assert.equal(service.isTargetPresented("bar-DP-1"), false)
+  assert.equal(service.status.retainedTargets, 0)
+  assert.equal(service.status.neutralTargets, 1)
+  assert.deepEqual(publication.acceptedHandoffTargetIds, [])
+})
+
+test("older plugins never receive presentation handoff fields", async () => {
+  const { service, client, options } = harness()
+  await service.start(options)
+  client.inspectResults.push(inspection({
+    generation: 2,
+    presentationStates: ["drawn"],
+  }))
+  await service.setDesiredTargets([target()])
+  const publication = await service.setDesiredTargets(
+    [attachedTarget()],
+    { handoffTargetIds: ["bar-DP-1"] },
+  )
+  const replacement = client.calls
+    .filter(({ operation }) => operation === "session.replace")
+    .at(-1).replacement
+  assert.equal("handoffs" in replacement, false)
+  assert.equal(service.status.presentationHandoffSupported, false)
+  assert.equal(service.isTargetPresented("bar-DP-1"), false)
+  assert.deepEqual(publication.acceptedHandoffTargetIds, [])
+})
+
+test("handoff failure, plugin loss, and teardown revoke retained presentation", async () => {
+  const { service, client, options } = harness()
+  enablePresentationHandoffs(client)
+  await service.start(options)
+  client.inspectResults.push(inspection({
+    generation: 2,
+    presentationStates: ["drawn"],
+  }))
+  await service.setDesiredTargets([target()])
+  client.inspectResults.push(inspection({
+    generation: 3,
+    presentationStates: ["attached"],
+    handoff: {
+      targetId: "bar-DP-1",
+      sourceGeneration: 2,
+      successorGeneration: 3,
+      expiresAtMs: 750,
+      state: "retained",
+      presentations: [{
+        output: "DP-1",
+        outputGeneration: 1,
+        stage: "post-layer",
+        state: "retained",
+      }],
+    },
+  }))
+  await service.setDesiredTargets(
+    [attachedTarget()],
+    { handoffTargetIds: ["bar-DP-1"] },
+  )
+  assert.equal(service.isTargetPresented("bar-DP-1"), true)
+
+  client.inspectResults.push(inspection({
+    generation: 3,
+    presentationStates: ["attached"],
+    handoff: {
+      targetId: "bar-DP-1",
+      sourceGeneration: 2,
+      successorGeneration: 3,
+      expiresAtMs: 750,
+      state: "failed",
+      presentations: [{
+        output: "DP-1",
+        outputGeneration: 1,
+        stage: "post-layer",
+        state: "failed",
+      }],
+    },
+  }))
+  await service.refreshReadiness()
+  assert.equal(service.isTargetPresented("bar-DP-1"), false)
+  service.notifyPluginReload()
+  assert.equal(service.status.retainedTargets, 0)
+  await service.stop()
+  assert.equal(service.isTargetPresented("bar-DP-1"), false)
+})
+
+test("monitor target removal cannot request retention for a removed surface", async () => {
+  const { service, client, options } = harness()
+  enablePresentationHandoffs(client)
+  await service.start(options)
+  client.inspectResults.push(
+    inspection({ generation: 2, presentationStates: ["drawn"] }),
+    inspection({
+      generation: 2,
+      targetId: "bar-HDMI-A-1",
+      namespace: "hgs:bar:HDMI-A-1",
+      presentationStates: ["drawn"],
+    }),
+  )
+  await service.setDesiredTargets([
+    target(),
+    target("bar-HDMI-A-1", "hgs:bar:HDMI-A-1"),
+  ])
+  await service.setDesiredTargets(
+    [target()],
+    { handoffTargetIds: ["bar-HDMI-A-1"] },
+  )
+  const replacement = client.calls
+    .filter(({ operation }) => operation === "session.replace")
+    .at(-1).replacement
+  assert.equal("handoffs" in replacement, false)
+  assert.equal(service.isTargetPresented("bar-HDMI-A-1"), false)
 })
 
 test("attached targets remain on fallback until positively drawn", async () => {

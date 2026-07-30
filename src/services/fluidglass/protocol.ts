@@ -1,6 +1,7 @@
 import type {
   FluidGlassCapabilities,
   FluidGlassError,
+  FluidGlassPresentationHandoff,
   FluidGlassReadiness,
   FluidGlassReadinessEvent,
   FluidGlassRuntimeStatus,
@@ -65,6 +66,48 @@ function stringArray(value: unknown): readonly string[] | null {
   return Object.freeze([...value])
 }
 
+function parseHandoff(value: unknown): FluidGlassPresentationHandoff | null {
+  if (
+    !isObject(value) ||
+    typeof value.target_id !== "string" ||
+    value.target_id.length === 0 ||
+    !finiteInteger(value.source_generation) ||
+    !finiteInteger(value.successor_generation) ||
+    !finiteInteger(value.expires_at_ms) ||
+    !["retained", "completed", "failed"].includes(String(value.state)) ||
+    !Array.isArray(value.presentations)
+  ) {
+    return null
+  }
+  const presentations: FluidGlassPresentationHandoff["presentations"][number][] = []
+  for (const presentation of value.presentations) {
+    if (
+      !isObject(presentation) ||
+      typeof presentation.output !== "string" ||
+      presentation.output.length === 0 ||
+      !finiteInteger(presentation.output_generation) ||
+      typeof presentation.stage !== "string" ||
+      !["retained", "completed", "failed"].includes(String(presentation.state))
+    ) {
+      return null
+    }
+    presentations.push(Object.freeze({
+      output: presentation.output,
+      outputGeneration: presentation.output_generation,
+      stage: presentation.stage,
+      state: presentation.state as "retained" | "completed" | "failed",
+    }))
+  }
+  return Object.freeze({
+    targetId: value.target_id,
+    sourceGeneration: value.source_generation,
+    successorGeneration: value.successor_generation,
+    expiresAtMs: value.expires_at_ms,
+    state: value.state as "retained" | "completed" | "failed",
+    presentations: Object.freeze(presentations),
+  })
+}
+
 export function parseCapabilities(payload: string): FluidGlassResult<FluidGlassCapabilities> {
   const envelope = parseEnvelope(payload)
   if (!envelope.ok) return envelope
@@ -75,6 +118,32 @@ export function parseCapabilities(payload: string): FluidGlassResult<FluidGlassC
   const targetKinds = isObject(value) ? stringArray(value.target_kinds) : null
   const shapes = isObject(value) ? stringArray(value.shapes) : null
   const operations = isObject(value) ? stringArray(value.operations) : null
+  let presentationHandoffs: FluidGlassCapabilities["presentationHandoffs"] = null
+  if (isObject(value) && value.presentation_handoffs !== undefined) {
+    const handoffs = value.presentation_handoffs
+    const limits = value.limits
+    const handoffTargetKinds = isObject(handoffs)
+      ? stringArray(handoffs.target_kinds)
+      : null
+    if (
+      !isObject(handoffs) ||
+      handoffs.retain_until_drawn !== true ||
+      !handoffTargetKinds ||
+      !isObject(limits) ||
+      !finiteInteger(limits.presentation_handoff_ms) ||
+      limits.presentation_handoff_ms === 0
+    ) {
+      return protocolError(
+        "invalid-response",
+        "HyprFluidGlass presentation handoff capabilities are invalid",
+      )
+    }
+    presentationHandoffs = Object.freeze({
+      retainUntilDrawn: true,
+      targetKinds: handoffTargetKinds,
+      maximumTimeoutMs: limits.presentation_handoff_ms,
+    })
+  }
   if (
     !isObject(value) ||
     !versions ||
@@ -94,6 +163,7 @@ export function parseCapabilities(payload: string): FluidGlassResult<FluidGlassC
       targetKinds,
       shapes,
       operations,
+      presentationHandoffs,
     }),
   }
 }
@@ -181,6 +251,7 @@ export function parseReplacement(payload: string): FluidGlassResult<Readonly<{
   owner: string
   generation: number
   expiresAtMs: number
+  handoffs: readonly FluidGlassPresentationHandoff[]
 }>> {
   const envelope = parseEnvelope(payload)
   if (!envelope.ok) return envelope
@@ -194,10 +265,29 @@ export function parseReplacement(payload: string): FluidGlassResult<Readonly<{
   ) {
     return protocolError("invalid-response", "HyprFluidGlass replacement response has an unexpected shape")
   }
+  const rawHandoffs = value.handoffs ?? []
+  if (!Array.isArray(rawHandoffs)) {
+    return protocolError(
+      "invalid-response",
+      "HyprFluidGlass replacement handoffs have an unexpected shape",
+    )
+  }
+  const handoffs: FluidGlassPresentationHandoff[] = []
+  for (const raw of rawHandoffs) {
+    const handoff = parseHandoff(raw)
+    if (!handoff) {
+      return protocolError(
+        "invalid-response",
+        "HyprFluidGlass replacement handoff is invalid",
+      )
+    }
+    handoffs.push(handoff)
+  }
   return { ok: true, value: Object.freeze({
     owner: value.owner,
     generation: value.generation,
     expiresAtMs: value.expires_at_ms,
+    handoffs: Object.freeze(handoffs),
   }) }
 }
 
@@ -274,12 +364,23 @@ export function parseInspection(payload: string): FluidGlassResult<FluidGlassRea
       sequence: presentation.sequence,
     }))
   }
+  let handoff: FluidGlassPresentationHandoff | null = null
+  if (value.handoff !== undefined && value.handoff !== null) {
+    handoff = parseHandoff(value.handoff)
+    if (!handoff) {
+      return protocolError(
+        "invalid-response",
+        "HyprFluidGlass presentation handoff state is invalid",
+      )
+    }
+  }
   return { ok: true, value: Object.freeze({
     owner: value.owner,
     generation: value.generation,
     targetId: value.target.id,
     namespace: value.target.selector.namespace,
     state: value.state,
+    handoff,
     presentations: Object.freeze(presentations),
   }) }
 }

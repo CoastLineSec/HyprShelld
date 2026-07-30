@@ -29,7 +29,11 @@ import type { HyprlandStatus } from "../services/hyprland/types.ts"
 import type { MonitorAttachmentReason } from "../services/hyprland/monitorAttachment.ts"
 import { reconcileMonitorOwnership } from "./monitorOwnership.ts"
 import { normalizeOutputId } from "./outputId.ts"
-import { presentationAppliesToCurrentSurface } from "./presentation.ts"
+import {
+  attachmentHandoffTargets,
+  generationHandoffTargets,
+  presentationAppliesToCurrentSurface,
+} from "./presentation.ts"
 import {
   barGlassTarget,
   createDashPanelTargetIdentity,
@@ -53,14 +57,34 @@ interface SurfaceEntry {
 }
 
 export type SurfaceTargetListener = (
-  targets: readonly FluidGlassLayerTarget[],
-) => void | Promise<void>
+  update: SurfaceTargetUpdate,
+) =>
+  | SurfaceTargetUpdateResult
+  | Promise<SurfaceTargetUpdateResult>
+
+export interface SurfaceTargetUpdate {
+  readonly targets: readonly FluidGlassLayerTarget[]
+  readonly handoffTargetIds: readonly string[]
+}
+
+export interface SurfaceTargetUpdateResult {
+  readonly acceptedHandoffTargetIds: readonly string[]
+}
+
+interface PendingHandoffTransition {
+  readonly entry: SurfaceEntry
+  readonly lifetime: number
+  readonly geometry: BarGeometry
+}
 
 export class SurfaceManager {
   private readonly entries = new Map<string, SurfaceEntry>()
   private readonly monitors: Gio.ListModel<Gdk.Monitor>
   private readonly monitorConnectorSignals = new Map<Gdk.Monitor, number>()
   private readonly targetListeners = new Set<SurfaceTargetListener>()
+  private readonly pendingHandoffTargetIds = new Set<string>()
+  private readonly pendingHandoffTransitions =
+    new Map<string, PendingHandoffTransition>()
   private monitorSignal = 0
   private nextLifetime = 0
   private latestPresentationRevision = 0
@@ -167,7 +191,10 @@ export class SurfaceManager {
 
   subscribeTargets(listener: SurfaceTargetListener): () => void {
     this.targetListeners.add(listener)
-    listener(this.glassTargets)
+    void Promise.resolve(listener(Object.freeze({
+      targets: this.glassTargets,
+      handoffTargetIds: Object.freeze([]),
+    }))).catch(() => {})
     return () => this.targetListeners.delete(listener)
   }
 
@@ -199,6 +226,8 @@ export class SurfaceManager {
       }
     }
     this.entries.clear()
+    this.pendingHandoffTargetIds.clear()
+    this.pendingHandoffTransitions.clear()
     this.attachments.clear()
     this.workspaces.clear()
     this.workspaceAvailable = false
@@ -302,6 +331,8 @@ export class SurfaceManager {
     if (sourceId === 0) {
       entry.glassReady = false
       entry.surface.setGlassReady(false)
+      this.pendingHandoffTargetIds.delete(entry.identity.targetId)
+      this.pendingHandoffTransitions.delete(entry.identity.targetId)
     }
   }
 
@@ -430,6 +461,8 @@ export class SurfaceManager {
         if (barGeometryEquals(currentEntry.geometry, nextGeometry)) return
         currentEntry.glassReady = false
         currentEntry.surface.setGlassReady(false)
+        this.pendingHandoffTargetIds.delete(currentEntry.identity.targetId)
+        this.pendingHandoffTransitions.delete(currentEntry.identity.targetId)
         currentEntry.geometry = nextGeometry
         currentEntry.surface.setGeometry(nextGeometry)
         void this.emitTargets()
@@ -490,11 +523,55 @@ export class SurfaceManager {
 
   private async emitTargets(): Promise<void> {
     const targets = this.glassTargets
-    await Promise.allSettled(
+    const targetIds = new Set(targets.map(({ id }) => id))
+    const transitionTargetIds = Object.freeze(
+      [...this.pendingHandoffTargetIds]
+        .filter((targetId) => targetIds.has(targetId))
+        .sort((left, right) => left.localeCompare(right)),
+    )
+    const handoffTargetIds = generationHandoffTargets(
+      transitionTargetIds,
+      [...this.entries.values()]
+        .filter(({ glassReady }) => glassReady)
+        .map(({ identity }) => identity.targetId),
+      [...targetIds],
+    )
+    this.pendingHandoffTargetIds.clear()
+    const update = Object.freeze({ targets, handoffTargetIds })
+    const transitions = new Map(
+      handoffTargetIds.flatMap((targetId) => {
+        const transition = this.pendingHandoffTransitions.get(targetId)
+        return transition ? [[targetId, transition] as const] : []
+      }),
+    )
+    const results = await Promise.allSettled(
       [...this.targetListeners].map((listener) =>
-        Promise.resolve(listener(targets)),
+        Promise.resolve(listener(update)),
       ),
     )
+    const accepted = new Set(
+      results.flatMap((result) =>
+        result.status === "fulfilled"
+          ? result.value.acceptedHandoffTargetIds
+          : []
+      ),
+    )
+    for (const [targetId, transition] of transitions) {
+      if (this.pendingHandoffTransitions.get(targetId) !== transition) continue
+      this.pendingHandoffTransitions.delete(targetId)
+      const current = this.entries.get(transition.entry.identity.instanceId)
+      if (
+        current !== transition.entry ||
+        current.lifetime !== transition.lifetime
+      ) {
+        continue
+      }
+      if (!accepted.has(targetId)) {
+        current.glassReady = false
+        current.surface.setGlassReady(false)
+      }
+      current.surface.setGeometry(transition.geometry)
+    }
   }
 
   private geometryForMonitor(
@@ -517,11 +594,29 @@ export class SurfaceManager {
       if (entry.connector !== connector) continue
       if (entry.attachment === attachment) continue
       const geometry = this.geometryForMonitor(entry.monitor, attachment)
-      entry.glassReady = false
-      entry.surface.setGlassReady(false)
+      const handoffTargetIds = attachmentHandoffTargets(
+        entry.identity.targetId,
+        entry.glassReady,
+        geometry !== null,
+      )
+      if (handoffTargetIds.length > 0 && geometry) {
+        for (const targetId of handoffTargetIds) {
+          this.pendingHandoffTargetIds.add(targetId)
+          this.pendingHandoffTransitions.set(targetId, {
+            entry,
+            lifetime: entry.lifetime,
+            geometry,
+          })
+        }
+      } else {
+        entry.glassReady = false
+        entry.surface.setGlassReady(false)
+        this.pendingHandoffTargetIds.delete(entry.identity.targetId)
+        this.pendingHandoffTransitions.delete(entry.identity.targetId)
+        entry.surface.setGeometry(geometry)
+      }
       entry.attachment = attachment
       entry.geometry = geometry
-      entry.surface.setGeometry(geometry)
       changed = true
     }
     return changed

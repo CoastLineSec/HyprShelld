@@ -39,6 +39,20 @@ export interface FluidGlassRetryPolicy {
   readonly unavailableDelayMs?: number
 }
 
+export interface FluidGlassTargetUpdateOptions {
+  readonly handoffTargetIds?: readonly string[]
+}
+
+export interface FluidGlassTargetUpdateResult {
+  readonly acceptedHandoffTargetIds: readonly string[]
+}
+
+const NO_ACCEPTED_HANDOFFS: FluidGlassTargetUpdateResult = Object.freeze({
+  acceptedHandoffTargetIds: Object.freeze([]),
+})
+
+const PRESENTATION_HANDOFF_TIMEOUT_MS = 750
+
 const DEFAULT_RETRY: FluidGlassRetryPolicy = Object.freeze({
   maximumAttempts: 3,
   baseDelayMs: 250,
@@ -56,6 +70,8 @@ export class FluidGlassService {
   private transportActive = false
   private pluginAvailable = false
   private protocolCompatible = false
+  private presentationHandoffSupported = false
+  private presentationHandoffTimeoutMs = 0
   private rendererReady = false
   private running = false
   private phase: FluidGlassPhase = "closed"
@@ -67,6 +83,13 @@ export class FluidGlassService {
   private publishedRevision = -1
   private resolved = new Set<string>()
   private drawn = new Set<string>()
+  private continuing = new Set<string>()
+  private retained = new Set<string>()
+  private requestedHandoffs = new Set<string>()
+  private requestedHandoffRevision = -1
+  private requestedHandoffSourceGeneration: number | null = null
+  private acceptedHandoffRevision = -1
+  private acceptedHandoffs = new Set<string>()
   private session: FluidGlassSession | null = null
   private owner: string | null = null
   private operationEpoch = 0
@@ -110,16 +133,23 @@ export class FluidGlassService {
       transportActive: this.transportActive,
       pluginAvailable: this.pluginAvailable,
       protocolCompatible: this.protocolCompatible,
+      presentationHandoffSupported: this.presentationHandoffSupported,
       rendererReady: this.rendererReady,
       eventConnection: this.eventConnection,
       phase: this.phase,
       desiredTargets: this.desired.size,
       resolvedTargets: this.resolved.size,
       drawnTargets: this.drawn.size,
-      neutralTargets: Math.max(0, this.desired.size - this.drawn.size),
+      retainedTargets: this.retained.size,
+      neutralTargets: Math.max(
+        0,
+        this.desired.size -
+          new Set([...this.drawn, ...this.continuing]).size,
+      ),
       activeGeneration: this.session?.generation ?? null,
       fallbackRequired:
-        this.desired.size > 0 && this.drawn.size !== this.desired.size,
+        this.desired.size > 0 &&
+        new Set([...this.drawn, ...this.continuing]).size !== this.desired.size,
       lastSynchronization: this.lastSynchronization,
       maximumReadinessSequence: this.maximumReadinessSequence,
       compositorInstance: this.compositorInstance,
@@ -137,6 +167,10 @@ export class FluidGlassService {
     return this.drawn.has(targetId)
   }
 
+  isTargetPresented(targetId: string): boolean {
+    return this.drawn.has(targetId) || this.continuing.has(targetId)
+  }
+
   async start(options: FluidGlassStartOptions): Promise<void> {
     this.cancelAll()
     this.running = true
@@ -147,6 +181,8 @@ export class FluidGlassService {
     this.lastError = null
     this.pluginAvailable = false
     this.protocolCompatible = false
+    this.presentationHandoffSupported = false
+    this.presentationHandoffTimeoutMs = 0
     this.rendererReady = false
     this.eventConnection = "stopped"
     this.lastSynchronization = options.enabled ? "starting" : "disabled"
@@ -164,9 +200,12 @@ export class FluidGlassService {
     await this.connectNow()
   }
 
-  async setDesiredTargets(targets: readonly FluidGlassLayerTarget[]): Promise<void> {
+  async setDesiredTargets(
+    targets: readonly FluidGlassLayerTarget[],
+    options: FluidGlassTargetUpdateOptions = {},
+  ): Promise<FluidGlassTargetUpdateResult> {
     if (!this.running || this.phase === "closing" || this.phase === "closed") {
-      return
+      return NO_ACCEPTED_HANDOFFS
     }
     const next = new Map<string, FluidGlassLayerTarget>()
     const namespaces = new Set<string>()
@@ -198,17 +237,61 @@ export class FluidGlassService {
       if (this.publishPromise) {
         await this.publishPromise
       }
-      return
+      return NO_ACCEPTED_HANDOFFS
+    }
+    const handoffCandidates = new Set<string>()
+    if (
+      this.presentationHandoffSupported &&
+      this.session &&
+      this.presentationHandoffTimeoutMs > 0
+    ) {
+      for (const targetId of options.handoffTargetIds ?? []) {
+        const previous = this.desired.get(targetId)
+        const successor = next.get(targetId)
+        if (
+          previous &&
+          successor &&
+          previous.selector.namespace === successor.selector.namespace &&
+          this.drawn.has(targetId)
+        ) {
+          handoffCandidates.add(targetId)
+        }
+      }
     }
     this.desired = next
     this.desiredRevision += 1
+    const requestedRevision = this.desiredRevision
+    this.requestedHandoffs = handoffCandidates
+    this.requestedHandoffRevision = handoffCandidates.size > 0
+      ? this.desiredRevision
+      : -1
+    this.requestedHandoffSourceGeneration = handoffCandidates.size > 0
+      ? this.session?.generation ?? null
+      : null
+    this.acceptedHandoffRevision = -1
+    this.acceptedHandoffs.clear()
     this.maximumReadinessSequence = 0
     this.resolved.clear()
     this.drawn.clear()
+    this.continuing = new Set(handoffCandidates)
+    this.retained.clear()
     this.emitStatus()
     if (this.session && this.transportActive) {
       await this.reconcile()
     }
+    if (
+      this.publishedRevision !== requestedRevision ||
+      this.acceptedHandoffRevision !== requestedRevision
+    ) {
+      return NO_ACCEPTED_HANDOFFS
+    }
+    return Object.freeze({
+      acceptedHandoffTargetIds: Object.freeze(
+        [...this.acceptedHandoffs].sort((left, right) =>
+          left.localeCompare(right)
+        ),
+      ),
+    })
   }
 
   /**
@@ -216,9 +299,9 @@ export class FluidGlassService {
    *
    * The material rides on the session replacement alongside the targets, so a
    * material-only change still needs a fresh generation. Readiness is dropped
-   * with it: the surface returns to the neutral GTK material until the
-   * compositor confirms it drew the new generation, which is the same rule
-   * every other republish follows.
+   * with it: material reload is not an attachment transition, so the surface
+   * returns to the neutral GTK material until the compositor confirms it drew
+   * the new generation.
    */
   async setMaterial(config: FluidGlassMaterialConfig): Promise<void> {
     if (!this.running || this.phase === "closing" || this.phase === "closed") {
@@ -236,6 +319,7 @@ export class FluidGlassService {
     this.maximumReadinessSequence = 0
     this.resolved.clear()
     this.drawn.clear()
+    this.clearHandoffState()
     this.emitStatus()
     if (this.session && this.transportActive) {
       await this.reconcile()
@@ -275,6 +359,17 @@ export class FluidGlassService {
       return
     }
     this.protocolCompatible = true
+    const handoffCapability = capabilities.value.presentationHandoffs
+    this.presentationHandoffSupported =
+      handoffCapability?.retainUntilDrawn === true &&
+      handoffCapability.targetKinds.includes("layer") &&
+      handoffCapability.maximumTimeoutMs > 0
+    this.presentationHandoffTimeoutMs = this.presentationHandoffSupported
+      ? Math.min(
+          PRESENTATION_HANDOFF_TIMEOUT_MS,
+          handoffCapability?.maximumTimeoutMs ?? 0,
+        )
+      : 0
     if (!capabilities.value.renderingReady) {
       this.rendererReady = false
       const status = await this.client.runtimeStatus(cancellation.signal)
@@ -337,6 +432,7 @@ export class FluidGlassService {
     if (this.desired.size === 0) {
       this.resolved.clear()
       this.drawn.clear()
+      this.clearHandoffState()
       this.lastError = null
       this.lastSynchronization = "no-targets"
       this.setPhase("session-active")
@@ -345,6 +441,7 @@ export class FluidGlassService {
     }
     const resolved = new Set<string>()
     const drawn = new Set<string>()
+    const retained = new Set<string>()
     let awaitingResolution = false
     let terminalFailure = false
     let inspectionError: { code: string; message: string } | null = null
@@ -405,9 +502,24 @@ export class FluidGlassService {
       ) {
         terminalFailure = true
       }
+      const handoff = readiness.handoff
+      if (
+        handoff?.state === "retained" &&
+        handoff.targetId === targetId &&
+        handoff.successorGeneration === generation &&
+        handoff.sourceGeneration < generation &&
+        handoff.presentations.length > 0 &&
+        handoff.presentations.every(
+          (presentation) => presentation.state === "retained",
+        )
+      ) {
+        retained.add(targetId)
+      }
     }
     this.resolved = resolved
     this.drawn = drawn
+    this.retained = retained
+    this.continuing = new Set(retained)
     this.lastError = terminalFailure
       ? {
           code: "terminal-target-failure",
@@ -473,9 +585,12 @@ export class FluidGlassService {
     this.invalidateSession()
     this.pluginAvailable = false
     this.protocolCompatible = false
+    this.presentationHandoffSupported = false
+    this.presentationHandoffTimeoutMs = 0
     this.rendererReady = false
     this.resolved.clear()
     this.drawn.clear()
+    this.clearHandoffState()
     this.lastSynchronization = "plugin-reload"
     this.lastError = {
       code: "plugin-reload",
@@ -497,6 +612,7 @@ export class FluidGlassService {
     this.eventConnection = "stopped"
     this.resolved.clear()
     this.drawn.clear()
+    this.clearHandoffState()
     this.session = null
     this.owner = null
     if (session) {
@@ -541,18 +657,48 @@ export class FluidGlassService {
       const generation = session.generation + 1
       const cancellation = this.newOperation(false)
       const targets = [...this.desired.values()]
+      const requestedHandoffIds =
+        this.requestedHandoffRevision === revision &&
+          this.requestedHandoffSourceGeneration === session.generation
+          ? [...this.requestedHandoffs].filter((targetId) =>
+              this.desired.has(targetId),
+            )
+          : []
+      const handoffs = requestedHandoffIds.length > 0
+        ? requestedHandoffIds.map((targetId) => Object.freeze({
+            target_id: targetId,
+            source_generation: session.generation,
+            mode: "retain-until-drawn" as const,
+            timeout_ms: this.presentationHandoffTimeoutMs,
+          }))
+        : undefined
       this.drawn.clear()
       this.setPhase("publishing-generation")
-      const result = await this.client.replaceSession(
+      let result = await this.client.replaceSession(
         session,
         {
           generation,
           materials: { bar: this.material },
           targets,
+          ...(handoffs ? { handoffs } : {}),
         },
         cancellation.signal,
       )
       if (!this.isCurrent(epoch, cancellation) || !this.sessionMatches(session)) return
+      if (!result.ok && handoffs) {
+        this.clearHandoffState()
+        this.emitStatus()
+        result = await this.client.replaceSession(
+          session,
+          {
+            generation,
+            materials: { bar: this.material },
+            targets,
+          },
+          cancellation.signal,
+        )
+        if (!this.isCurrent(epoch, cancellation) || !this.sessionMatches(session)) return
+      }
       if (!result.ok) {
         this.sessionFailed(result.error.code, result.error.message)
         return
@@ -572,6 +718,23 @@ export class FluidGlassService {
       this.publishedRevision = revision
       this.resolved.clear()
       this.drawn.clear()
+      const acceptedHandoffs = new Set(
+        (result.value.handoffs ?? [])
+          .filter((handoff) =>
+            requestedHandoffIds.includes(handoff.targetId) &&
+            handoff.sourceGeneration === session.generation &&
+            handoff.successorGeneration === generation &&
+            handoff.state === "retained"
+          )
+          .map(({ targetId }) => targetId),
+      )
+      this.continuing = acceptedHandoffs
+      this.retained = new Set(acceptedHandoffs)
+      this.acceptedHandoffRevision = revision
+      this.acceptedHandoffs = new Set(acceptedHandoffs)
+      this.requestedHandoffs.clear()
+      this.requestedHandoffRevision = -1
+      this.requestedHandoffSourceGeneration = null
       this.inspectionAttempts = 0
       this.lastSynchronization =
         targets.length === 0 ? "published-empty-generation" : "generation-published"
@@ -613,6 +776,8 @@ export class FluidGlassService {
   private connectionFailed(code: string, message: string): void {
     this.pluginAvailable = false
     this.protocolCompatible = false
+    this.presentationHandoffSupported = false
+    this.presentationHandoffTimeoutMs = 0
     this.rendererReady = false
     this.invalidateSession()
     this.fail("degraded", code, message)
@@ -649,6 +814,7 @@ export class FluidGlassService {
   ): void {
     this.resolved.clear()
     this.drawn.clear()
+    this.clearHandoffState()
     this.lastError = { code, message }
     this.setPhase(phase)
     this.diagnostics.warning("fluidglass-state", message, { code, phase })
@@ -660,6 +826,7 @@ export class FluidGlassService {
     this.publishedRevision = -1
     this.resolved.clear()
     this.drawn.clear()
+    this.clearHandoffState()
     this.maximumReadinessSequence = 0
     this.cancelSessionTimers()
     this.inspectionTask?.cancel()
@@ -756,6 +923,7 @@ export class FluidGlassService {
       if (event.state === "disconnected") {
         this.resolved.clear()
         this.drawn.clear()
+        this.clearHandoffState()
         this.lastSynchronization = "event-disconnected"
         this.lastError = {
           code: "event-disconnected",
@@ -835,5 +1003,15 @@ export class FluidGlassService {
   private emitStatus(): void {
     const current = this.status
     for (const listener of this.statusListeners) listener(current)
+  }
+
+  private clearHandoffState(): void {
+    this.continuing.clear()
+    this.retained.clear()
+    this.requestedHandoffs.clear()
+    this.requestedHandoffRevision = -1
+    this.requestedHandoffSourceGeneration = null
+    this.acceptedHandoffRevision = -1
+    this.acceptedHandoffs.clear()
   }
 }

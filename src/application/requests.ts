@@ -10,12 +10,14 @@ export interface RequestContext {
     transportActive: boolean
     pluginAvailable: boolean
     protocolCompatible: boolean
+    presentationHandoffSupported: boolean
     rendererReady: boolean
     eventConnection: string
     phase: string
     desiredTargets: number
     resolvedTargets: number
     drawnTargets: number
+    retainedTargets: number
     neutralTargets: number
     activeGeneration: number | null
     fallbackRequired: boolean
@@ -84,12 +86,15 @@ export function routeRequest(
           transportActive: context.fluidGlass?.transportActive ?? false,
           pluginAvailable: context.fluidGlass?.pluginAvailable ?? false,
           protocolCompatible: context.fluidGlass?.protocolCompatible ?? false,
+          presentationHandoffSupported:
+            context.fluidGlass?.presentationHandoffSupported ?? false,
           rendererReady: context.fluidGlass?.rendererReady ?? false,
           eventConnection: context.fluidGlass?.eventConnection ?? "stopped",
           phase: context.fluidGlass?.phase ?? "closed",
           desiredTargets: context.fluidGlass?.desiredTargets ?? 0,
           resolvedTargets: context.fluidGlass?.resolvedTargets ?? 0,
           drawnTargets: context.fluidGlass?.drawnTargets ?? 0,
+          retainedTargets: context.fluidGlass?.retainedTargets ?? 0,
           neutralTargets: context.fluidGlass?.neutralTargets ?? 0,
           activeGeneration: context.fluidGlass?.activeGeneration ?? null,
           fallbackRequired: context.fluidGlass?.fallbackRequired ?? false,

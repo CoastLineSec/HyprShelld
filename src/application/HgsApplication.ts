@@ -264,13 +264,19 @@ export const HgsApplication = GObject.registerClass(
             (status) => this.surfaces?.setClockStatus(status),
           )
           this.stopTargetSubscription = this.surfaces.subscribeTargets(
-            (targets) =>
-              this.fluidGlass.setDesiredTargets(targets).catch((error) => {
+            ({ targets, handoffTargetIds }) =>
+              this.fluidGlass.setDesiredTargets(
+                targets,
+                { handoffTargetIds },
+              ).catch((error) => {
                 this.diagnostics.error(
                   "surface-target-reconcile-failed",
                   "Fluid Glass desired targets could not be reconciled",
                   { message: error instanceof Error ? error.message : String(error) },
                 )
+                return Object.freeze({
+                  acceptedHandoffTargetIds: Object.freeze([]),
+                })
               }),
           )
           this.stopPresentationSubscription = this.fluidGlass.subscribeStatus(
@@ -280,7 +286,7 @@ export const HgsApplication = GObject.registerClass(
               for (const target of this.surfaces.glassTargets) {
                 this.surfaces.setTargetGlassReady(
                   target.id,
-                  this.fluidGlass.isTargetDrawn(target.id),
+                  this.fluidGlass.isTargetPresented(target.id),
                   revision,
                 )
               }
@@ -299,7 +305,8 @@ export const HgsApplication = GObject.registerClass(
           this.stopClockSubscription = null
           this.clock.stop()
         },
-        clearDesiredTargets: () => this.fluidGlass.setDesiredTargets([]),
+        clearDesiredTargets: () =>
+          this.fluidGlass.setDesiredTargets([]).then(() => {}),
         stopFluidGlass: () => this.fluidGlass.stop(),
         stopHyprland: () => {
           this.hyprland.stop()

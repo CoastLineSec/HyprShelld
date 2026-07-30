@@ -40,6 +40,30 @@ test("parses the authoritative v2 capability response", () => {
   assert.equal(parsed.ok, true)
   assert.equal(parsed.value.renderingReady, true)
   assert.deepEqual(parsed.value.protocolVersions, [2])
+  assert.equal(parsed.value.presentationHandoffs, null)
+})
+
+test("parses presentation handoff capabilities", () => {
+  const parsed = parseCapabilities(
+    success({
+      protocol_versions: [2],
+      rendering_ready: true,
+      target_kinds: ["layer"],
+      shapes: ["rounded-rect"],
+      operations: ["session.replace"],
+      presentation_handoffs: {
+        retain_until_drawn: true,
+        target_kinds: ["layer"],
+      },
+      limits: { presentation_handoff_ms: 2000 },
+    }),
+  )
+  assert.equal(parsed.ok, true)
+  assert.deepEqual(parsed.value.presentationHandoffs, {
+    retainUntilDrawn: true,
+    targetKinds: ["layer"],
+    maximumTimeoutMs: 2000,
+  })
 })
 
 test("preserves structured plugin errors without exposing a result", () => {
@@ -105,6 +129,7 @@ test("parses session, replacement, heartbeat, inspection, and close results", ()
       owner: "client:hyprglassshell:session",
       generation: 1,
       expiresAtMs: 17000,
+      handoffs: [],
     },
   )
   assert.deepEqual(
@@ -148,6 +173,7 @@ test("parses session, replacement, heartbeat, inspection, and close results", ()
       targetId: "bar-DP-1",
       namespace: "hgs:bar:DP-1",
       state: "accepted",
+      handoff: null,
       presentations: [{
         output: "DP-1",
         outputGeneration: 7,
@@ -158,6 +184,47 @@ test("parses session, replacement, heartbeat, inspection, and close results", ()
     },
   )
   assert.deepEqual(parseClose(success({ closed: true })).value, { closed: true })
+})
+
+test("parses retained presentation state separately from readiness", () => {
+  const handoff = {
+    target_id: "bar-DP-1",
+    source_generation: 1,
+    successor_generation: 2,
+    expires_at_ms: 1750,
+    state: "retained",
+    presentations: [{
+      output: "DP-1",
+      output_generation: 7,
+      stage: "post-layer",
+      state: "retained",
+      detail: "",
+    }],
+  }
+  const replacement = parseReplacement(success({
+    owner: "client:hyprglassshell:session",
+    generation: 2,
+    expires_at_ms: 17000,
+    handoffs: [handoff],
+  }))
+  assert.equal(replacement.ok, true)
+  assert.equal(replacement.value.handoffs[0].state, "retained")
+
+  const inspection = parseInspection(success({
+    owner: "client:hyprglassshell:session",
+    generation: 2,
+    target: {
+      id: "bar-DP-1",
+      selector: { namespace: "hgs:bar:DP-1" },
+    },
+    state: "accepted",
+    presentations: [],
+    handoff,
+  }))
+  assert.equal(inspection.ok, true)
+  assert.equal(inspection.value.presentations.length, 0)
+  assert.equal(inspection.value.handoff.state, "retained")
+  assert.equal(inspection.value.handoff.successorGeneration, 2)
 })
 
 test("parses runtime status and readiness events without secrets", () => {
@@ -301,11 +368,23 @@ test("serializes complete session generations without shell evaluation", async (
         },
       },
       targets: [],
+      handoffs: [{
+        target_id: "bar-DP-1",
+        source_generation: 0,
+        mode: "retain-until-drawn",
+        timeout_ms: 750,
+      }],
     },
   )
   assert.equal(payloads[0].operation, "session.replace")
   assert.equal(payloads[0].generation, 1)
   assert.deepEqual(payloads[0].targets, [])
+  assert.deepEqual(payloads[0].handoffs, [{
+    target_id: "bar-DP-1",
+    source_generation: 0,
+    mode: "retain-until-drawn",
+    timeout_ms: 750,
+  }])
   assert.equal(payloads[0].token, "t")
 })
 

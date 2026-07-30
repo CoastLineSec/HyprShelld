@@ -65,6 +65,13 @@ The surface returns to the neutral material when current drawing can no longer
 be confirmed, including plugin or session loss, heartbeat failure, event
 disconnection, target replacement, monitor removal, and shutdown.
 
+When a compatible plugin supports presentation handoff, changing a Dash Panel
+between floating and maximized attachment keeps the previously drawn glass
+visible until the replacement is drawn. Other drawn panels remain glass during
+the same update. Geometry still changes immediately and is not animated. If the
+handoff is unavailable or rejected, the panel uses the neutral material until
+the replacement draw is confirmed.
+
 After a plugin reload, HyprGlassShell opens a fresh session, republishes the
 current target generation, and waits for a new draw confirmation before
 restoring glass presentation.
