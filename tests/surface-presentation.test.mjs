@@ -63,7 +63,6 @@ test("only an already presented attachment transition requests handoff", () => {
 test("an attachment generation retains every still-desired presented monitor", () => {
   assert.deepEqual(
     generationHandoffTargets(
-      ["bar-DP-1"],
       ["bar-HDMI-A-1", "bar-DP-2", "bar-DP-1"],
       ["bar-DP-1", "bar-DP-2", "bar-HDMI-A-1"],
     ),
@@ -71,10 +70,39 @@ test("an attachment generation retains every still-desired presented monitor", (
   )
 })
 
-test("generation handoff excludes removed, neutral, and non-transition targets", () => {
+test("removing one transitioned target retains every unchanged presented monitor", () => {
+  assert.deepEqual(
+    generationHandoffTargets(
+      ["bar-removed", "bar-DP-1", "bar-DP-2"],
+      ["bar-DP-1", "bar-DP-2"],
+    ),
+    ["bar-DP-1", "bar-DP-2"],
+  )
+})
+
+test("adding a target retains every unchanged presented monitor", () => {
   assert.deepEqual(
     generationHandoffTargets(
       ["bar-DP-1"],
+      ["bar-DP-1", "bar-DP-2"],
+    ),
+    ["bar-DP-1"],
+  )
+})
+
+test("revealing an unpresented target retains other presented monitors", () => {
+  assert.deepEqual(
+    generationHandoffTargets(
+      ["bar-DP-1", "bar-HDMI-A-1"],
+      ["bar-DP-1", "bar-DP-2", "bar-HDMI-A-1"],
+    ),
+    ["bar-DP-1", "bar-HDMI-A-1"],
+  )
+})
+
+test("generation handoff retains every still-desired presented target", () => {
+  assert.deepEqual(
+    generationHandoffTargets(
       ["bar-DP-1", "bar-DP-2", "bar-removed"],
       ["bar-DP-1", "bar-HDMI-A-1"],
     ),
@@ -82,10 +110,9 @@ test("generation handoff excludes removed, neutral, and non-transition targets",
   )
   assert.deepEqual(
     generationHandoffTargets(
-      [],
       ["bar-DP-1", "bar-DP-2"],
       ["bar-DP-1", "bar-DP-2"],
     ),
-    [],
+    ["bar-DP-1", "bar-DP-2"],
   )
 })

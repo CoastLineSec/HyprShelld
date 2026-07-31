@@ -2,8 +2,11 @@ import Pango from "gi://Pango?version=1.0"
 import Gtk4LayerShell from "gi://Gtk4LayerShell?version=1.0"
 import Cairo from "cairo"
 import { Astal, Gdk, Gtk } from "ags/gtk4"
+import type { CCProps } from "gnim"
+import { intrinsicElements } from "gnim/gtk4/jsx-runtime"
 
 import {
+  barRectEquals,
   barReservedExtent,
   monitorRectToSurfaceRect,
   panelOrientation,
@@ -23,7 +26,21 @@ import type {
 } from "./types.ts"
 import type { DashPanelEdge } from "../dash/types.ts"
 import type { FluidGlassPresentationMorph } from "../services/fluidglass/types.ts"
+import type {
+  FluidGlassVisibilityTransition,
+} from "../services/fluidglass/types.ts"
 import { verticalWorkspacePresentation } from "./verticalItems.ts"
+import { visibilityFrame } from "./visibility.ts"
+
+Object.assign(intrinsicElements, { fixed: Gtk.Fixed })
+
+declare global {
+  namespace JSX {
+    interface IntrinsicElements {
+      fixed: CCProps<Gtk.Fixed, Partial<Gtk.Fixed.ConstructorProps>>
+    }
+  }
+}
 
 interface BarSurfaceProps {
   application: Gtk.Application
@@ -49,6 +66,23 @@ export interface BarSurfaceHandle {
   setGeometry(geometry: BarGeometry | null): void
   setWorkspace(workspace: BarWorkspaceView): void
   setClock(clock: BarClockView): void
+  prepareVisibility(
+    direction: "hide" | "reveal",
+    geometry: BarGeometry,
+    initialOffset: Readonly<{ x: number; y: number }>,
+    initialOpacity: number,
+  ): void
+  startVisibility(
+    transition: FluidGlassVisibilityTransition,
+    onComplete: (cancelled: boolean) => void,
+  ): boolean
+  currentVisual(): Readonly<{
+    rect: BarRect
+    radius: number
+    offset: Readonly<{ x: number; y: number }>
+    opacity: number
+  }> | null
+  setInputEmpty(): void
   destroy(): void
 }
 
@@ -221,7 +255,8 @@ export function BarSurface({
         ? LEFT | TOP | BOTTOM
         : RIGHT | TOP | BOTTOM
   let layerWindow: Astal.Window | null = null
-  let envelope: Gtk.Widget | null = null
+  let envelope: Gtk.Fixed | null = null
+  let sizing: Gtk.Box | null = null
   let content: Gtk.Widget | null = null
   let workspaceLabel: Gtk.Label | null =
     verticalWorkspace?.labels[0] ?? null
@@ -240,6 +275,31 @@ export function BarSurface({
   let activeMorph: FluidGlassPresentationMorph | null = null
   let envelopeExtent = geometry?.envelopeExtent ?? 0
   let exclusiveZone = geometry ? barReservedExtent(geometry) : 0
+  let visibilityOffset: Readonly<{ x: number; y: number }> =
+    Object.freeze({ x: 0, y: 0 })
+  let visibilityOpacity = 1
+  let visibilityInputEnabled = true
+  let pendingVisibilityComplete:
+    ((cancelled: boolean) => void) | null = null
+
+  const setEnvelopeExtent = (nextEnvelopeExtent: number): void => {
+    if (!sizing) return
+    if (horizontal) {
+      sizing.widthRequest = -1
+      sizing.heightRequest = nextEnvelopeExtent
+      if (layerWindow) {
+        layerWindow.set_default_size(0, nextEnvelopeExtent)
+      }
+    } else {
+      sizing.widthRequest = nextEnvelopeExtent
+      sizing.heightRequest = -1
+      if (layerWindow) {
+        layerWindow.set_default_size(nextEnvelopeExtent, 0)
+      }
+    }
+    sizing.queue_resize()
+    layerWindow?.queue_resize()
+  }
 
   const removeTickCallback = (): void => {
     transitionRevision += 1
@@ -264,12 +324,114 @@ export function BarSurface({
     surface.set_input_region(region)
   }
 
+  /**
+   * Installs the input region for wherever the panel currently is, not for
+   * where it rests. Every writer goes through here so a realize or a geometry
+   * change during a visibility transition cannot hand pointer input to a
+   * panel that has been translated off the output.
+   */
+  const applyVisibilityInputRegion = (): void => {
+    if (!visibilityInputEnabled || !currentMonitorRect) {
+      setInputRegion(null)
+      return
+    }
+    const base = monitorRectToSurfaceRect(
+      edge,
+      monitorSize(monitor),
+      envelopeExtent,
+      currentMonitorRect,
+    )
+    const surfaceWidth = horizontal
+      ? monitorSize(monitor).width
+      : envelopeExtent
+    const surfaceHeight = horizontal
+      ? envelopeExtent
+      : monitorSize(monitor).height
+    const translated = {
+      x: base.x + visibilityOffset.x,
+      y: base.y + visibilityOffset.y,
+      width: base.width,
+      height: base.height,
+    }
+    const left = Math.max(0, translated.x)
+    const top = Math.max(0, translated.y)
+    const right = Math.min(surfaceWidth, translated.x + translated.width)
+    const bottom = Math.min(
+      surfaceHeight,
+      translated.y + translated.height,
+    )
+    setInputRegion(
+      right > left && bottom > top
+        ? {
+            x: left,
+            y: top,
+            width: right - left,
+            height: bottom - top,
+          }
+        : null,
+    )
+  }
+
+  const applyVisibilityVisual = (
+    offset: Readonly<{ x: number; y: number }>,
+    opacity: number,
+    inputEnabled: boolean,
+  ): void => {
+    if (!content || !envelope || destroyed) return
+    visibilityOffset = Object.freeze({ ...offset })
+    visibilityOpacity = opacity
+    visibilityInputEnabled = inputEnabled
+    if (currentMonitorRect) {
+      const base = monitorRectToSurfaceRect(
+        edge,
+        monitorSize(monitor),
+        envelopeExtent,
+        currentMonitorRect,
+      )
+      envelope.move(
+        content,
+        base.x + offset.x,
+        base.y + offset.y,
+      )
+    }
+    content.opacity = Math.max(0, Math.min(1, opacity))
+    applyVisibilityInputRegion()
+  }
+
+  const resetVisibilityVisual = (): void => {
+    visibilityOffset = Object.freeze({ x: 0, y: 0 })
+    visibilityOpacity = 1
+    visibilityInputEnabled = true
+    if (content) content.opacity = 1
+    if (content && envelope && currentMonitorRect) {
+      const rect = monitorRectToSurfaceRect(
+        edge,
+        monitorSize(monitor),
+        envelopeExtent,
+        currentMonitorRect,
+      )
+      envelope.move(content, rect.x, rect.y)
+    }
+  }
+
+  /**
+   * Hands the pending visibility completion back to its owner exactly once.
+   * A transition interrupted by a geometry change would otherwise never call
+   * back, stranding the shell in `hiding` or `revealing-*` with an input
+   * state that no longer matches the panel on screen.
+   */
+  const finishVisibility = (cancelled: boolean): void => {
+    const finish = pendingVisibilityComplete
+    pendingVisibilityComplete = null
+    if (finish) finish(cancelled)
+  }
+
   const applyVisualGeometry = (
     monitorRect: BarRect,
     radius: number,
     nextEnvelopeExtent: number,
   ): void => {
-    if (destroyed || !content || !envelope) return
+    if (destroyed || !content || !envelope || !sizing) return
     const size = monitorSize(monitor)
     const rect = monitorRectToSurfaceRect(
       edge,
@@ -280,25 +442,13 @@ export function BarSurface({
     const surfaceWidth = horizontal ? size.width : nextEnvelopeExtent
     const surfaceHeight = horizontal ? nextEnvelopeExtent : size.height
     content.visible = true
-    content.marginTop = Math.max(0, rect.y)
-    content.marginBottom = Math.max(
-      0,
-      surfaceHeight - rect.y - rect.height,
-    )
-    content.marginStart = Math.max(0, rect.x)
-    content.marginEnd = Math.max(
-      0,
-      surfaceWidth - rect.x - rect.width,
-    )
+    content.marginTop = 0
+    content.marginBottom = 0
+    content.marginStart = 0
+    content.marginEnd = 0
     content.widthRequest = rect.width
     content.heightRequest = rect.height
-    if (horizontal) {
-      envelope.widthRequest = -1
-      envelope.heightRequest = nextEnvelopeExtent
-    } else {
-      envelope.widthRequest = nextEnvelopeExtent
-      envelope.heightRequest = -1
-    }
+    setEnvelopeExtent(nextEnvelopeExtent)
     if (radius !== appliedRadius) {
       if (!radiusProvider) {
         radiusProvider = new Gtk.CssProvider()
@@ -321,7 +471,12 @@ export function BarSurface({
     currentMonitorRect = Object.freeze({ ...monitorRect })
     currentRadius = radius
     envelopeExtent = nextEnvelopeExtent
-    setInputRegion(rect)
+    envelope.move(
+      content,
+      rect.x + visibilityOffset.x,
+      rect.y + visibilityOffset.y,
+    )
+    applyVisibilityInputRegion()
     content.queue_resize()
   }
 
@@ -360,15 +515,16 @@ export function BarSurface({
   }
 
   const applyGeometry = (value: BarGeometry | null): void => {
-    if (destroyed || !content || !envelope) return
+    if (destroyed || !content || !envelope || !sizing) return
     removeTickCallback()
+    finishVisibility(true)
+    resetVisibilityVisual()
     transitionState = "settled"
     activeMorph = null
     destinationGeometry = value
     if (!value) {
       content.visible = false
-      envelope.widthRequest = horizontal ? -1 : 0
-      envelope.heightRequest = horizontal ? 0 : -1
+      setEnvelopeExtent(0)
       currentMonitorRect = null
       currentRadius = 0
       envelopeExtent = 0
@@ -397,19 +553,18 @@ export function BarSurface({
       application={application}
       namespace={namespace}
       class="hgs-bar-window"
-      visible
       gdkmonitor={monitor}
       anchor={anchor}
       exclusivity={Astal.Exclusivity.EXCLUSIVE}
       keymode={Astal.Keymode.NONE}
-      layer={Astal.Layer.TOP}
+      layer={Astal.Layer.OVERLAY}
     >
-      <box
-        orientation={horizontal
-          ? Gtk.Orientation.VERTICAL
-          : Gtk.Orientation.HORIZONTAL}
+      <fixed
+        hexpand
+        vexpand
         $={(widget) => {
           envelope = widget
+          widget.overflow = Gtk.Overflow.HIDDEN
           applyGeometry(geometry)
         }}
       >
@@ -483,25 +638,32 @@ export function BarSurface({
             valign={horizontal ? Gtk.Align.FILL : Gtk.Align.END}
           />
         </centerbox>
-      </box>
+      </fixed>
     </window>
   ) as Astal.Window
   layerWindow = window
+  const movingPlane = window.get_child() as Gtk.Fixed
+  window.set_child(null)
+  sizing = new Gtk.Box({
+    hexpand: true,
+    vexpand: true,
+  })
+  const clippedEnvelope = new Gtk.Overlay({
+    hexpand: true,
+    vexpand: true,
+    overflow: Gtk.Overflow.HIDDEN,
+  })
+  clippedEnvelope.set_child(sizing)
+  clippedEnvelope.add_overlay(movingPlane)
+  clippedEnvelope.set_measure_overlay(movingPlane, false)
+  clippedEnvelope.set_clip_overlay(movingPlane, true)
+  window.set_child(clippedEnvelope)
+  Gtk4LayerShell.set_layer(window, Gtk4LayerShell.Layer.OVERLAY)
   realizeSignal = window.connect("realize", () => {
-    if (!currentMonitorRect) {
-      setInputRegion(null)
-      return
-    }
-    setInputRegion(
-      monitorRectToSurfaceRect(
-        edge,
-        monitorSize(monitor),
-        envelopeExtent,
-        currentMonitorRect,
-      ),
-    )
+    applyVisibilityInputRegion()
   })
   applyGeometry(geometry)
+  window.visible = true
 
   return {
     window,
@@ -536,7 +698,11 @@ export function BarSurface({
       })
     },
     prepareMorph(value: BarGeometry): Promise<void> {
-      if (destroyed || !content || !envelope) return Promise.resolve()
+      if (destroyed || !content || !envelope || !sizing) {
+        return Promise.resolve()
+      }
+      removeTickCallback()
+      finishVisibility(true)
       const previousDestination = destinationGeometry
       destinationGeometry = value
       transitionState = "preparing"
@@ -545,11 +711,7 @@ export function BarSurface({
         value.envelopeExtent,
         envelopeExtent,
       )
-      if (horizontal) {
-        envelope.heightRequest = transitionEnvelopeExtent
-      } else {
-        envelope.widthRequest = transitionEnvelopeExtent
-      }
+      setEnvelopeExtent(transitionEnvelopeExtent)
       Gtk4LayerShell.set_exclusive_zone(
         window,
         barReservedExtent(value),
@@ -634,7 +796,6 @@ export function BarSurface({
         content.add_css_class("hgs-bar-glass")
       } else {
         content.remove_css_class("hgs-bar-glass")
-        if (destinationGeometry) applyGeometry(destinationGeometry)
       }
     },
     setGeometry(value: BarGeometry | null): void {
@@ -646,10 +807,114 @@ export function BarSurface({
     setClock(value: BarClockView): void {
       applyClock(value)
     },
+    prepareVisibility(
+      direction,
+      value,
+      initialOffset,
+      initialOpacity,
+    ): void {
+      if (destroyed || !content) return
+      removeTickCallback()
+      finishVisibility(true)
+      destinationGeometry = value
+      if (direction === "reveal") {
+        // A surface retained through the hidden grace period still carries the
+        // geometry it had before it hid, which may not be the endpoint this
+        // reveal is heading for. Re-size it here rather than through
+        // applyGeometry, which would reset the outward translation this reveal
+        // is about to start from.
+        if (!currentMonitorRect) {
+          applyGeometry(value)
+        } else if (
+          !barRectEquals(currentMonitorRect, value.monitorRect) ||
+          currentRadius !== value.corners.topLeft ||
+          envelopeExtent !== value.envelopeExtent
+        ) {
+          applyVisualGeometry(
+            value.monitorRect,
+            value.corners.topLeft,
+            value.envelopeExtent,
+          )
+        }
+        Gtk4LayerShell.set_exclusive_zone(
+          window,
+          barReservedExtent(value),
+        )
+        exclusiveZone = barReservedExtent(value)
+      } else {
+        Gtk4LayerShell.set_exclusive_zone(window, 0)
+        exclusiveZone = 0
+      }
+      applyVisibilityVisual(
+        initialOffset,
+        initialOpacity,
+        direction === "hide" && initialOpacity > 0,
+      )
+    },
+    startVisibility(transition, onComplete): boolean {
+      if (
+        destroyed ||
+        !content ||
+        transition.state !== "active" ||
+        transition.anchorMs <= 0
+      ) {
+        return false
+      }
+      removeTickCallback()
+      finishVisibility(true)
+      pendingVisibilityComplete = onComplete
+      const revision = transitionRevision
+      tickCallback = content.add_tick_callback((_widget, frameClock) => {
+        if (
+          destroyed ||
+          !content ||
+          revision !== transitionRevision
+        ) {
+          tickCallback = 0
+          return false
+        }
+        const frame = visibilityFrame(
+          transition,
+          frameClock.get_frame_time() / 1_000,
+        )
+        applyVisibilityVisual(
+          frame.offset,
+          frame.opacity,
+          frame.opacity > 0.001,
+        )
+        if (!frame.complete) return true
+        tickCallback = 0
+        if (transition.direction === "reveal") {
+          resetVisibilityVisual()
+          applyVisibilityInputRegion()
+        } else {
+          visibilityInputEnabled = false
+          setInputRegion(null)
+        }
+        finishVisibility(false)
+        return false
+      })
+      return true
+    },
+    currentVisual() {
+      return currentMonitorRect
+        ? Object.freeze({
+            rect: currentMonitorRect,
+            radius: currentRadius,
+            offset: visibilityOffset,
+            opacity: visibilityOpacity,
+          })
+        : null
+    },
+    setInputEmpty(): void {
+      visibilityInputEnabled = false
+      setInputRegion(null)
+    },
     destroy(): void {
       if (destroyed) return
       destroyed = true
       removeTickCallback()
+      finishVisibility(true)
       for (const finish of prepareWaiters) finish()
       if (realizeSignal !== 0) {
         window.disconnect(realizeSignal)
@@ -659,10 +924,12 @@ export function BarSurface({
       if (content && radiusProvider) {
         content.get_style_context().remove_provider(radiusProvider)
       }
+      resetVisibilityVisual()
       radiusProvider = null
       window.destroy()
       content = null
       envelope = null
+      sizing = null
       layerWindow = null
       workspaceLabel = null
       clockLabel = null

@@ -172,6 +172,92 @@ test("rejects morph capability lists that omit the baseline coordinate space", (
   assert.equal(parsed.ok, false)
 })
 
+test("parses first-draw-anchored visibility transition capability", () => {
+  const parsed = parseCapabilities(success({
+    protocol_versions: [2],
+    rendering_ready: true,
+    target_kinds: ["layer"],
+    shapes: ["rounded-rect"],
+    operations: ["session.replace", "target.inspect"],
+    visibility_transitions: {
+      layer_targets: true,
+      translation: true,
+      opacity: true,
+      activation: "first-successful-draw",
+      anchor: "compositor-monotonic",
+      easings: ["ease-out-cubic"],
+      reversal: true,
+      supersession: true,
+    },
+    limits: { visibility_transition_ms: 1000 },
+  }))
+  assert.equal(parsed.ok, true)
+  assert.deepEqual(parsed.value.visibilityTransitions, {
+    layerTargets: true,
+    translation: true,
+    opacity: true,
+    activation: "first-successful-draw",
+    anchor: "compositor-monotonic",
+    easings: ["ease-out-cubic"],
+    reversal: true,
+    supersession: true,
+    maximumDurationMs: 1000,
+  })
+})
+
+test("parses visibility lifecycle independently from target readiness", () => {
+  const transition = {
+    target_id: "bar-DP-1",
+    transition_id: "hide-1",
+    source_generation: 2,
+    successor_generation: 3,
+    direction: "hide",
+    state: "active",
+    anchor_ms: 1000,
+    duration_ms: 220,
+    easing: "ease-out-cubic",
+    activation: "first-successful-draw",
+    starting_progress: 0,
+    source_offset: { x: 0, y: 0 },
+    destination_offset: { x: 0, y: -52 },
+    source_opacity: 1,
+    destination_opacity: 0,
+    output: "DP-1",
+    output_generation: 7,
+    detail: "anchored",
+  }
+  const replacement = parseReplacement(success({
+    owner: "client:hyprglassshell:session",
+    generation: 3,
+    expires_at_ms: 17000,
+    visibility_transitions: [transition],
+  }))
+  assert.equal(replacement.ok, true)
+  assert.equal(
+    replacement.value.visibilityTransitions[0].state,
+    "active",
+  )
+
+  const inspection = parseInspection(success({
+    owner: "client:hyprglassshell:session",
+    generation: 3,
+    target: {
+      id: "bar-DP-1",
+      selector: { namespace: "hgs:bar:DP-1" },
+    },
+    state: "drawn",
+    presentations: [],
+    handoff: null,
+    visibility_transition: transition,
+  }))
+  assert.equal(inspection.ok, true)
+  assert.equal(inspection.value.state, "drawn")
+  assert.equal(
+    inspection.value.visibilityTransition.transitionId,
+    "hide-1",
+  )
+})
+
 test("preserves structured plugin errors without exposing a result", () => {
   const parsed = parseCapabilities(
     JSON.stringify({
@@ -236,6 +322,7 @@ test("parses session, replacement, heartbeat, inspection, and close results", ()
       generation: 1,
       expiresAtMs: 17000,
       handoffs: [],
+      visibilityTransitions: [],
     },
   )
   assert.deepEqual(
@@ -280,6 +367,7 @@ test("parses session, replacement, heartbeat, inspection, and close results", ()
       namespace: "hgs:bar:DP-1",
       state: "accepted",
       handoff: null,
+      visibilityTransition: null,
       presentations: [{
         output: "DP-1",
         outputGeneration: 7,
@@ -554,4 +642,23 @@ test("turns transport timeouts into typed protocol failure", async () => {
   ).capabilities()
   assert.equal(result.ok, false)
   assert.equal(result.error.code, "transport-timeout")
+})
+
+test("treats Hyprland's unknown dispatcher response as plugin unavailable", async () => {
+  const runner = {
+    async run() {
+      return {
+        ok: true,
+        stdout: "unknown request\n",
+        stderr: "",
+        exitCode: 0,
+      }
+    },
+  }
+  const result = await new FluidGlassClient(
+    new HyprctlFluidGlassTransport(runner, "nested-signature"),
+  ).capabilities()
+  assert.equal(result.ok, false)
+  assert.equal(result.error.code, "transport-unavailable")
+  assert.match(result.error.message, /not loaded/)
 })

@@ -19,6 +19,7 @@ import {
 import {
   affectsAttachment,
   resolveMonitorAttachment,
+  resolveMonitorAttachmentStatus,
 } from "../src/services/hyprland/monitorAttachment.ts"
 
 const MONITOR_WIDTH = 3440
@@ -84,6 +85,31 @@ test("fullscreen does not use maximized attachment behavior", () => {
     [client({ workspaceId: 1, fullscreen: 2 })],
   )
   assert.equal(state.get("DP-2"), "floating")
+})
+
+test("fullscreen takes precedence over maximized on the active workspace", () => {
+  const [status] = resolveMonitorAttachmentStatus(
+    [monitor("DP-2", 1)],
+    [
+      client({ workspaceId: 1, fullscreen: 1 }),
+      client({ workspaceId: 1, fullscreen: 2 }),
+    ],
+  )
+  assert.deepEqual(status, {
+    monitor: "DP-2",
+    activeWorkspaceId: 1,
+    attachment: "floating",
+    workspaceState: "fullscreen",
+    reason: "active-workspace-fullscreen",
+  })
+})
+
+test("fullscreen on an inactive workspace does not hide the active workspace", () => {
+  const [status] = resolveMonitorAttachmentStatus(
+    [monitor("DP-2", 1)],
+    [client({ workspaceId: 9, fullscreen: 2 })],
+  )
+  assert.equal(status.workspaceState, "normal")
 })
 
 test("a requested fullscreen mode does not override the compositor-granted mode", () => {

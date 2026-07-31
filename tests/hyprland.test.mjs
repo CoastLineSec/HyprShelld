@@ -305,13 +305,15 @@ test("service exposes authoritative focused and per-monitor state", async () => 
       monitor: "DP-1",
       activeWorkspaceId: 2,
       attachment: "attached",
+      workspaceState: "maximized",
       reason: "active-workspace-maximized",
     },
     {
       monitor: "DP-2",
       activeWorkspaceId: 8,
       attachment: "floating",
-      reason: "active-workspace-not-maximized",
+      workspaceState: "fullscreen",
+      reason: "active-workspace-fullscreen",
     },
   ])
   assert.equal(records.at(-1).code, "hyprland-available")

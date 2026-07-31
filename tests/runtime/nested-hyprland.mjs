@@ -241,6 +241,47 @@ function collectStrings(value, output = []) {
   return output
 }
 
+function collectLayerRecords(value, output = []) {
+  if (Array.isArray(value)) {
+    for (const item of value) collectLayerRecords(item, output)
+  } else if (value && typeof value === "object") {
+    if (
+      typeof value.namespace === "string" &&
+      Number.isFinite(value.w) &&
+      Number.isFinite(value.h)
+    ) {
+      output.push(value)
+    }
+    for (const item of Object.values(value)) {
+      collectLayerRecords(item, output)
+    }
+  }
+  return output
+}
+
+function assertLayerEnvelope(
+  environment,
+  instance,
+  namespace,
+  orientation,
+  extent,
+  description,
+) {
+  const matching = collectLayerRecords(
+    nestedJson(environment, instance, "layers"),
+  ).filter((layer) => layer.namespace === namespace)
+  assert.equal(
+    matching.length,
+    1,
+    `${description} expected exactly one layer record`,
+  )
+  assert.equal(
+    orientation === "horizontal" ? matching[0].h : matching[0].w,
+    extent,
+    `${description} layer surface exceeded its fixed envelope`,
+  )
+}
+
 async function stopProcessGroup(child) {
   if (!child || !processGroupAlive(child.pid)) return true
   try {
@@ -956,16 +997,29 @@ async function executeHarness() {
       ["dispatch", "fullscreenstate", "2", "2"],
     )
     assert.equal(fullscreen.status, 0, fullscreen.stderr || fullscreen.stdout)
-    await poll("fullscreen mode 2 to remain floating", () => {
+    await poll("fullscreen mode 2 to destroy the visible panel", () => {
       const current = shellStatus(nestedEnvironment)
       const client = nestedJson(environment, instance, "clients").find(
         ({ title }) => title === "HGS runtime one",
       )
       return client?.fullscreen === 2 &&
-        current?.bars?.outputs?.[0]?.attachment === "floating"
+        current?.bars?.hidden === 1 &&
+        current?.bars?.outputs?.[0]?.workspaceState === "fullscreen" &&
+        current?.bars?.outputs?.[0]?.visibility?.state ===
+          "hidden-fullscreen" &&
+        current?.bars?.outputs?.[0]?.visibility?.mapped === false &&
+        current?.bars?.outputs?.[0]?.visibility?.input === "absent" &&
+        current?.bars?.outputs?.[0]?.visibility?.exclusiveZone === 0 &&
+        current?.bars?.outputs?.[0]?.presentation === "hidden"
         ? current
         : null
     })
+    const hiddenLayers = nestedJson(environment, instance, "layers")
+    assert.equal(
+      collectStrings(hiddenLayers).includes(originalNamespace),
+      false,
+      "hidden fullscreen panel retained a mapped layer namespace",
+    )
     const unfullscreen = nestedCommand(
       environment,
       instance,
@@ -976,6 +1030,17 @@ async function executeHarness() {
       0,
       unfullscreen.stderr || unfullscreen.stdout,
     )
+    await poll("fullscreen exit to recreate the floating panel", () => {
+      const current = shellStatus(nestedEnvironment)
+      const output = current?.bars?.outputs?.[0]
+      return output?.workspaceState === "normal" &&
+        output?.visibility?.state === "visible-floating" &&
+        output?.visibility?.mapped === true &&
+        output?.visibility?.input === "active" &&
+        output?.visibility?.exclusiveZone === 60
+        ? current
+        : null
+    })
 
     const monitorState = nestedJson(
       environment,
@@ -1106,6 +1171,122 @@ async function executeHarness() {
       assert.equal(
         output.transition.envelopeExtent,
         expected.reservedExtent,
+      )
+      assertLayerEnvelope(
+        environment,
+        instance,
+        output.namespace,
+        expected.orientation,
+        expected.reservedExtent,
+        `${edge} floating`,
+      )
+
+      const attachAtEdge = nestedCommand(
+        environment,
+        instance,
+        ["dispatch", "fullscreenstate", "1", "1"],
+      )
+      assert.equal(
+        attachAtEdge.status,
+        0,
+        attachAtEdge.stderr || attachAtEdge.stdout,
+      )
+      const attachedAtEdge = await poll(`${edge} maximized attachment`, () => {
+        const current = shellStatus(nestedEnvironment)
+        const attached = current?.bars?.outputs?.[0]
+        return attached?.edge === edge &&
+          attached?.attachment === "attached" &&
+          attached?.transition?.state === "settled" &&
+          attached?.transition?.exclusiveZone === 44 &&
+          attached?.transition?.envelopeExtent === 44
+          ? current
+          : null
+      })
+      assertLayerEnvelope(
+        environment,
+        instance,
+        attachedAtEdge.bars.outputs[0].namespace,
+        expected.orientation,
+        44,
+        `${edge} attached`,
+      )
+      const restoreAtEdge = nestedCommand(
+        environment,
+        instance,
+        ["dispatch", "fullscreenstate", "0", "0"],
+      )
+      assert.equal(
+        restoreAtEdge.status,
+        0,
+        restoreAtEdge.stderr || restoreAtEdge.stdout,
+      )
+      await poll(`${edge} maximize restore`, () => {
+        const current = shellStatus(nestedEnvironment)
+        const restored = current?.bars?.outputs?.[0]
+        return restored?.edge === edge &&
+          restored?.attachment === "floating" &&
+          restored?.transition?.state === "settled" &&
+          restored?.transition?.envelopeExtent === expected.reservedExtent
+          ? current
+          : null
+      })
+
+      const hideAtEdge = nestedCommand(
+        environment,
+        instance,
+        ["dispatch", "fullscreenstate", "2", "2"],
+      )
+      assert.equal(
+        hideAtEdge.status,
+        0,
+        hideAtEdge.stderr || hideAtEdge.stdout,
+      )
+      await poll(`${edge} fullscreen hide cleanup`, () => {
+        const current = shellStatus(nestedEnvironment)
+        const hidden = current?.bars?.outputs?.[0]
+        return hidden?.edge === edge &&
+          hidden?.visibility?.state === "hidden-fullscreen" &&
+          hidden?.visibility?.mapped === false &&
+          hidden?.visibility?.input === "absent" &&
+          hidden?.visibility?.exclusiveZone === 0
+          ? current
+          : null
+      })
+      assert.equal(
+        collectStrings(
+          nestedJson(environment, instance, "layers"),
+        ).includes(originalNamespace),
+        false,
+        `${edge} fullscreen hide retained a layer namespace`,
+      )
+      const revealAtEdge = nestedCommand(
+        environment,
+        instance,
+        ["dispatch", "fullscreenstate", "0", "0"],
+      )
+      assert.equal(
+        revealAtEdge.status,
+        0,
+        revealAtEdge.stderr || revealAtEdge.stdout,
+      )
+      const revealedAtEdge = await poll(`${edge} fullscreen reveal`, () => {
+        const current = shellStatus(nestedEnvironment)
+        const revealed = current?.bars?.outputs?.[0]
+        return revealed?.edge === edge &&
+          revealed?.visibility?.state === "visible-floating" &&
+          revealed?.visibility?.mapped === true &&
+          revealed?.visibility?.input === "active" &&
+          revealed?.visibility?.exclusiveZone === expected.reservedExtent
+          ? current
+          : null
+      })
+      assertLayerEnvelope(
+        environment,
+        instance,
+        revealedAtEdge.bars.outputs[0].namespace,
+        expected.orientation,
+        expected.reservedExtent,
+        `${edge} revealed`,
       )
     }
 

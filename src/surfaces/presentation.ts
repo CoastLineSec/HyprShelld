@@ -27,12 +27,9 @@ export function attachmentHandoffTargets(
 }
 
 export function generationHandoffTargets(
-  transitionTargetIds: readonly string[],
   presentedTargetIds: readonly string[],
   desiredTargetIds: readonly string[],
 ): readonly string[] {
-  if (transitionTargetIds.length === 0) return Object.freeze([])
-
   const desired = new Set(desiredTargetIds)
   return Object.freeze(
     [...new Set(presentedTargetIds)]

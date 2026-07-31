@@ -7,6 +7,7 @@ import type {
   FluidGlassRuntimeStatus,
   FluidGlassResult,
   FluidGlassSession,
+  FluidGlassVisibilityTransition,
 } from "./types.ts"
 
 interface ResponseEnvelope {
@@ -178,6 +179,77 @@ function parseHandoff(value: unknown): FluidGlassPresentationHandoff | null {
   })
 }
 
+function parseVisibilityTransition(
+  value: unknown,
+): FluidGlassVisibilityTransition | null {
+  const sourceOffset = isObject(value) ? value.source_offset : null
+  const destinationOffset = isObject(value)
+    ? value.destination_offset
+    : null
+  if (
+    !isObject(value) ||
+    typeof value.target_id !== "string" ||
+    value.target_id.length === 0 ||
+    typeof value.transition_id !== "string" ||
+    value.transition_id.length === 0 ||
+    !finiteInteger(value.source_generation) ||
+    !finiteInteger(value.successor_generation) ||
+    !["hide", "reveal"].includes(String(value.direction)) ||
+    !["armed", "active", "completed", "failed", "superseded"].includes(
+      String(value.state),
+    ) ||
+    !finiteInteger(value.anchor_ms) ||
+    !finiteInteger(value.duration_ms) ||
+    value.duration_ms === 0 ||
+    value.easing !== "ease-out-cubic" ||
+    value.activation !== "first-successful-draw" ||
+    !finiteNumber(value.starting_progress) ||
+    !isObject(sourceOffset) ||
+    !finiteNumber(sourceOffset.x) ||
+    !finiteNumber(sourceOffset.y) ||
+    !isObject(destinationOffset) ||
+    !finiteNumber(destinationOffset.x) ||
+    !finiteNumber(destinationOffset.y) ||
+    !finiteNumber(value.source_opacity) ||
+    !finiteNumber(value.destination_opacity) ||
+    typeof value.output !== "string" ||
+    value.output.length === 0 ||
+    !(
+      value.output_generation === null ||
+      finiteInteger(value.output_generation)
+    ) ||
+    typeof value.detail !== "string"
+  ) {
+    return null
+  }
+  return Object.freeze({
+    targetId: value.target_id,
+    transitionId: value.transition_id,
+    sourceGeneration: value.source_generation,
+    successorGeneration: value.successor_generation,
+    direction: value.direction as "hide" | "reveal",
+    state: value.state as FluidGlassVisibilityTransition["state"],
+    anchorMs: value.anchor_ms,
+    durationMs: value.duration_ms,
+    easing: "ease-out-cubic",
+    activation: "first-successful-draw",
+    startingProgress: value.starting_progress,
+    sourceOffset: Object.freeze({
+      x: sourceOffset.x,
+      y: sourceOffset.y,
+    }),
+    destinationOffset: Object.freeze({
+      x: destinationOffset.x,
+      y: destinationOffset.y,
+    }),
+    sourceOpacity: value.source_opacity,
+    destinationOpacity: value.destination_opacity,
+    output: value.output,
+    outputGeneration: value.output_generation,
+    detail: value.detail,
+  })
+}
+
 export function parseCapabilities(payload: string): FluidGlassResult<FluidGlassCapabilities> {
   const envelope = parseEnvelope(payload)
   if (!envelope.ok) return envelope
@@ -189,6 +261,8 @@ export function parseCapabilities(payload: string): FluidGlassResult<FluidGlassC
   const shapes = isObject(value) ? stringArray(value.shapes) : null
   const operations = isObject(value) ? stringArray(value.operations) : null
   let presentationHandoffs: FluidGlassCapabilities["presentationHandoffs"] = null
+  let visibilityTransitions:
+    FluidGlassCapabilities["visibilityTransitions"] = null
   if (isObject(value) && value.presentation_handoffs !== undefined) {
     const handoffs = value.presentation_handoffs
     const limits = value.limits
@@ -257,6 +331,43 @@ export function parseCapabilities(payload: string): FluidGlassResult<FluidGlassC
           : null,
     })
   }
+  if (isObject(value) && value.visibility_transitions !== undefined) {
+    const capability = value.visibility_transitions
+    const limits = value.limits
+    const easings = isObject(capability)
+      ? stringArray(capability.easings)
+      : null
+    if (
+      !isObject(capability) ||
+      capability.layer_targets !== true ||
+      capability.translation !== true ||
+      capability.opacity !== true ||
+      capability.activation !== "first-successful-draw" ||
+      capability.anchor !== "compositor-monotonic" ||
+      !easings ||
+      typeof capability.reversal !== "boolean" ||
+      typeof capability.supersession !== "boolean" ||
+      !isObject(limits) ||
+      !finiteInteger(limits.visibility_transition_ms) ||
+      limits.visibility_transition_ms === 0
+    ) {
+      return protocolError(
+        "invalid-response",
+        "HyprFluidGlass visibility transition capabilities are invalid",
+      )
+    }
+    visibilityTransitions = Object.freeze({
+      layerTargets: true,
+      translation: true,
+      opacity: true,
+      activation: "first-successful-draw" as const,
+      anchor: "compositor-monotonic" as const,
+      easings,
+      reversal: capability.reversal,
+      supersession: capability.supersession,
+      maximumDurationMs: limits.visibility_transition_ms,
+    })
+  }
   if (
     !isObject(value) ||
     !versions ||
@@ -277,6 +388,7 @@ export function parseCapabilities(payload: string): FluidGlassResult<FluidGlassC
       shapes,
       operations,
       presentationHandoffs,
+      visibilityTransitions,
     }),
   }
 }
@@ -365,6 +477,7 @@ export function parseReplacement(payload: string): FluidGlassResult<Readonly<{
   generation: number
   expiresAtMs: number
   handoffs: readonly FluidGlassPresentationHandoff[]
+  visibilityTransitions: readonly FluidGlassVisibilityTransition[]
 }>> {
   const envelope = parseEnvelope(payload)
   if (!envelope.ok) return envelope
@@ -396,11 +509,30 @@ export function parseReplacement(payload: string): FluidGlassResult<Readonly<{
     }
     handoffs.push(handoff)
   }
+  const rawVisibility = value.visibility_transitions ?? []
+  if (!Array.isArray(rawVisibility)) {
+    return protocolError(
+      "invalid-response",
+      "HyprFluidGlass replacement visibility transitions have an unexpected shape",
+    )
+  }
+  const visibilityTransitions: FluidGlassVisibilityTransition[] = []
+  for (const raw of rawVisibility) {
+    const transition = parseVisibilityTransition(raw)
+    if (!transition) {
+      return protocolError(
+        "invalid-response",
+        "HyprFluidGlass replacement visibility transition is invalid",
+      )
+    }
+    visibilityTransitions.push(transition)
+  }
   return { ok: true, value: Object.freeze({
     owner: value.owner,
     generation: value.generation,
     expiresAtMs: value.expires_at_ms,
     handoffs: Object.freeze(handoffs),
+    visibilityTransitions: Object.freeze(visibilityTransitions),
   }) }
 }
 
@@ -487,6 +619,21 @@ export function parseInspection(payload: string): FluidGlassResult<FluidGlassRea
       )
     }
   }
+  let visibilityTransition: FluidGlassVisibilityTransition | null = null
+  if (
+    value.visibility_transition !== undefined &&
+    value.visibility_transition !== null
+  ) {
+    visibilityTransition = parseVisibilityTransition(
+      value.visibility_transition,
+    )
+    if (!visibilityTransition) {
+      return protocolError(
+        "invalid-response",
+        "HyprFluidGlass visibility transition state is invalid",
+      )
+    }
+  }
   return { ok: true, value: Object.freeze({
     owner: value.owner,
     generation: value.generation,
@@ -494,6 +641,7 @@ export function parseInspection(payload: string): FluidGlassResult<FluidGlassRea
     namespace: value.target.selector.namespace,
     state: value.state,
     handoff,
+    visibilityTransition,
     presentations: Object.freeze(presentations),
   }) }
 }

@@ -36,6 +36,12 @@ export class HyprctlFluidGlassTransport implements FluidGlassTransport {
       { timeoutMs: this.timeoutMs, signal },
     )
     if (result.ok) {
+      if (result.stdout.trim().toLowerCase() === "unknown request") {
+        return transportFailure(
+          "transport-unavailable",
+          "HyprFluidGlass is not loaded in the selected Hyprland instance",
+        )
+      }
       return { ok: true, value: result.stdout }
     }
     const code =

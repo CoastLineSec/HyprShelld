@@ -13,6 +13,7 @@ export interface RequestContext {
     presentationHandoffSupported: boolean
     presentationMorphSupported: boolean
     presentationOutputLocalMorphSupported: boolean
+    visibilityTransitionSupported: boolean
     rendererReady: boolean
     eventConnection: string
     phase: string
@@ -45,8 +46,10 @@ export interface RequestContext {
       monitor: string
       activeWorkspaceId: number
       attachment: "floating" | "attached"
+      workspaceState: "normal" | "maximized" | "fullscreen"
       reason:
         | "active-workspace-maximized"
+        | "active-workspace-fullscreen"
         | "active-workspace-not-maximized"
     }>[]
   }>
@@ -95,6 +98,8 @@ export function routeRequest(
           presentationOutputLocalMorphSupported:
             context.fluidGlass
               ?.presentationOutputLocalMorphSupported ?? false,
+          visibilityTransitionSupported:
+            context.fluidGlass?.visibilityTransitionSupported ?? false,
           rendererReady: context.fluidGlass?.rendererReady ?? false,
           eventConnection: context.fluidGlass?.eventConnection ?? "stopped",
           phase: context.fluidGlass?.phase ?? "closed",
@@ -135,11 +140,13 @@ export function routeRequest(
               monitor,
               activeWorkspaceId,
               attachment,
+              workspaceState,
               reason,
             }) => ({
               monitor,
               activeWorkspaceId,
               attachment,
+              workspaceState,
               reason,
             }),
           ),
@@ -149,6 +156,7 @@ export function routeRequest(
           count: context.bars?.count ?? 0,
           glass: context.bars?.glass ?? 0,
           neutral: context.bars?.neutral ?? context.bars?.count ?? 0,
+          hidden: context.bars?.hidden ?? 0,
           panels: (context.bars?.panels ?? []).map(
             ({
               id,
@@ -217,6 +225,8 @@ export function routeRequest(
             orientation: output.orientation,
             recreation: output.recreation,
             transition: output.transition,
+            workspaceState: output.workspaceState,
+            visibility: output.visibility,
             resolvedFloatingGeometry: output.resolvedFloatingGeometry,
             attachedGeometry: output.attachedGeometry,
             geometry: output.geometry,

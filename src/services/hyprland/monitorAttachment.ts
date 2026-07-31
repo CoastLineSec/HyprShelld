@@ -4,10 +4,8 @@ import type { BarAttachment } from "../../bar/geometry.ts"
  * Derives per-monitor bar attachment from authoritative Hyprland state.
  *
  * Hyprland reports a window's effective mode as an integer matching
- * `eFullscreenMode`: 0 none, 1 maximized, 2 fullscreen. Only maximized
- * attaches the bar. Fullscreen deliberately does not — a fullscreen window
- * owns the whole monitor, and the existing fullscreen handling already covers
- * it.
+ * `eFullscreenMode`: 0 none, 1 maximized, 2 fullscreen. Maximized attaches
+ * the panel while fullscreen takes precedence and hides it.
  *
  * `fullscreenClient` is the mode a client asked for and is never used here,
  * because the compositor may not have honoured it.
@@ -31,12 +29,16 @@ export interface HyprlandClientState {
 
 export type MonitorAttachmentReason =
   | "active-workspace-maximized"
+  | "active-workspace-fullscreen"
   | "active-workspace-not-maximized"
+
+export type MonitorWorkspaceState = "normal" | "maximized" | "fullscreen"
 
 export interface MonitorAttachmentStatus {
   readonly monitor: string
   readonly activeWorkspaceId: number
   readonly attachment: BarAttachment
+  readonly workspaceState: MonitorWorkspaceState
   readonly reason: MonitorAttachmentReason
 }
 
@@ -53,23 +55,11 @@ export function resolveMonitorAttachment(
   monitors: readonly HyprlandMonitorState[],
   clients: readonly HyprlandClientState[],
 ): ReadonlyMap<string, BarAttachment> {
-  const maximizedWorkspaces = new Set<number>()
-  for (const client of clients) {
-    if (!client.mapped || client.hidden) continue
-    if (client.fullscreen !== FULLSCREEN_MODE_MAXIMIZED) continue
-    maximizedWorkspaces.add(client.workspaceId)
-  }
-
-  const attachment = new Map<string, BarAttachment>()
-  for (const monitor of monitors) {
-    attachment.set(
-      monitor.name,
-      maximizedWorkspaces.has(monitor.activeWorkspaceId)
-        ? "attached"
-        : "floating",
-    )
-  }
-  return attachment
+  return new Map(
+    resolveMonitorAttachmentStatus(monitors, clients).map(
+      ({ monitor, attachment }) => [monitor, attachment],
+    ),
+  )
 }
 
 /** Diagnostic view of the same authoritative attachment result. */
@@ -77,14 +67,34 @@ export function resolveMonitorAttachmentStatus(
   monitors: readonly HyprlandMonitorState[],
   clients: readonly HyprlandClientState[],
 ): readonly MonitorAttachmentStatus[] {
-  const attachment = resolveMonitorAttachment(monitors, clients)
+  const maximizedWorkspaces = new Set<number>()
+  const fullscreenWorkspaces = new Set<number>()
+  for (const client of clients) {
+    if (!client.mapped || client.hidden) continue
+    if (client.fullscreen === FULLSCREEN_MODE_FULLSCREEN) {
+      fullscreenWorkspaces.add(client.workspaceId)
+    } else if (client.fullscreen === FULLSCREEN_MODE_MAXIMIZED) {
+      maximizedWorkspaces.add(client.workspaceId)
+    }
+  }
   return Object.freeze(monitors.map((monitor) => {
-    const state = attachment.get(monitor.name) ?? "floating"
+    const workspaceState: MonitorWorkspaceState =
+      fullscreenWorkspaces.has(monitor.activeWorkspaceId)
+        ? "fullscreen"
+        : maximizedWorkspaces.has(monitor.activeWorkspaceId)
+          ? "maximized"
+          : "normal"
+    const state: BarAttachment = workspaceState === "maximized"
+      ? "attached"
+      : "floating"
     return Object.freeze({
       monitor: monitor.name,
       activeWorkspaceId: monitor.activeWorkspaceId,
       attachment: state,
-      reason: state === "attached"
+      workspaceState,
+      reason: workspaceState === "fullscreen"
+        ? "active-workspace-fullscreen"
+        : state === "attached"
         ? "active-workspace-maximized"
         : "active-workspace-not-maximized",
     })

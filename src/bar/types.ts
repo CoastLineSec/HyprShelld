@@ -15,6 +15,14 @@ import type {
 import type {
   PanelFluidGlassPolicy,
 } from "../surfaces/fluidGlassPolicy.ts"
+import type {
+  DashPanelInputState,
+  DashPanelRetentionState,
+  DashPanelVisibilityState,
+} from "./visibility.ts"
+import type {
+  FluidGlassVisibilityTransition,
+} from "../services/fluidglass/types.ts"
 
 export interface BarWorkspaceView {
   readonly available: boolean
@@ -73,7 +81,7 @@ export interface BarOutputStatus {
   readonly connector: string
   readonly namespace: string
   readonly targetId: string
-  readonly presentation: "neutral" | "glass"
+  readonly presentation: "neutral" | "glass" | "hidden"
   readonly fluidGlass: PanelFluidGlassPolicy
   readonly workspace: BarWorkspaceView
   readonly attachment: BarAttachment
@@ -82,6 +90,22 @@ export interface BarOutputStatus {
   readonly orientation: PanelOrientation
   readonly recreation: "settled" | "retiring" | "creating"
   readonly transition: BarTransitionStatus
+  readonly workspaceState: "normal" | "maximized" | "fullscreen"
+  readonly visibility: Readonly<{
+    state: DashPanelVisibilityState
+    mapped: boolean
+    input: DashPanelInputState
+    exclusiveZone: number
+    transitionId: string | null
+    direction: "hide" | "reveal" | null
+    durationMs: number | null
+    destination: "floating" | "attached" | "hidden" | null
+    fallbackReason: string | null
+    transitionState:
+      | FluidGlassVisibilityTransition["state"]
+      | "none"
+    retention: DashPanelRetentionState
+  }>
   readonly resolvedFloatingGeometry: Readonly<{
     state: "resolved" | "unavailable"
     reason: BarGeometryFailure | null
@@ -117,6 +141,7 @@ export interface BarStatus {
   readonly count: number
   readonly glass: number
   readonly neutral: number
+  readonly hidden: number
   readonly panels: readonly DashPanelStatus[]
   readonly clock: BarClockView
   readonly outputs: readonly BarOutputStatus[]

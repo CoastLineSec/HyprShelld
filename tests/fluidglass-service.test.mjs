@@ -19,8 +19,8 @@ function ok(value) {
   return { ok: true, value }
 }
 
-function failed(code, message = code) {
-  return { ok: false, error: { code, path: "", message } }
+function failed(code, message = code, path = "") {
+  return { ok: false, error: { code, path, message } }
 }
 
 function deferred() {
@@ -164,6 +164,40 @@ class FakeClient {
           state: "retained",
         }],
       })),
+      visibilityTransitions:
+        (replacement.visibility_transitions ?? []).map((transition) => {
+          const hidden = transition.edge === "top"
+            ? { x: 0, y: -transition.travel }
+            : transition.edge === "bottom"
+              ? { x: 0, y: transition.travel }
+              : transition.edge === "left"
+                ? { x: -transition.travel, y: 0 }
+                : { x: transition.travel, y: 0 }
+          return {
+            targetId: transition.target_id,
+            transitionId: transition.transition_id,
+            sourceGeneration: transition.source_generation,
+            successorGeneration: replacement.generation,
+            direction: transition.direction,
+            state: "active",
+            anchorMs: 1_000,
+            durationMs: transition.duration_ms,
+            easing: "ease-out-cubic",
+            activation: "first-successful-draw",
+            startingProgress: 0,
+            sourceOffset: transition.direction === "hide"
+              ? { x: 0, y: 0 }
+              : hidden,
+            destinationOffset: transition.direction === "hide"
+              ? hidden
+              : { x: 0, y: 0 },
+            sourceOpacity: transition.direction === "hide" ? 1 : 0,
+            destinationOpacity: transition.direction === "hide" ? 0 : 1,
+            output: transition.output,
+            outputGeneration: 1,
+            detail: "active",
+          }
+        }),
     })
   }
 
@@ -302,6 +336,23 @@ function enableOutputLocalPresentationMorphs(client) {
     .coordinateSpaces = ["surface-local", "output-local"]
 }
 
+function enableVisibilityTransitions(client) {
+  client.capabilityResult = ok({
+    ...client.capabilityResult.value,
+    visibilityTransitions: {
+      layerTargets: true,
+      translation: true,
+      opacity: true,
+      activation: "first-successful-draw",
+      anchor: "compositor-monotonic",
+      easings: ["ease-out-cubic"],
+      reversal: true,
+      supersession: true,
+      maximumDurationMs: 1000,
+    },
+  })
+}
+
 function inspection({
   owner = "client:hyprglassshell:session-1",
   generation = 2,
@@ -310,6 +361,7 @@ function inspection({
   state = "accepted",
   presentationStates = ["attached"],
   handoff = null,
+  visibilityTransition = null,
 } = {}) {
   return ok({
     owner,
@@ -318,6 +370,7 @@ function inspection({
     namespace,
     state,
     handoff,
+    visibilityTransition,
     presentations: presentationStates.map((presentationState, index) => ({
       output: "DP-1",
       outputGeneration: 1,
@@ -689,6 +742,44 @@ test("accepted attachment handoff remains presented until successor draw", async
   assert.equal(service.status.retainedTargets, 0)
 })
 
+test("adding a target retains an exact unchanged drawn target", async () => {
+  const { service, client, options } = harness()
+  enablePresentationHandoffs(client)
+  await service.start(options)
+  client.inspectResults.push(inspection({
+    generation: 2,
+    presentationStates: ["drawn"],
+  }))
+  await service.setDesiredTargets([target()])
+
+  const secondTarget = target("bar-DP-2", "hgs:bar:DP-2")
+  client.inspectResults.push(
+    inspection({
+      generation: 3,
+      presentationStates: ["attached"],
+      handoff: retainedHandoff("bar-DP-1", "DP-1"),
+    }),
+    inspection({
+      generation: 3,
+      targetId: "bar-DP-2",
+      namespace: "hgs:bar:DP-2",
+      presentationStates: ["attached"],
+    }),
+  )
+  const publication = await service.setDesiredTargets([target(), secondTarget])
+
+  const replacement = client.calls
+    .filter(({ operation }) => operation === "session.replace")
+    .at(-1).replacement
+  assert.deepEqual(
+    replacement.handoffs.map(({ target_id }) => target_id),
+    ["bar-DP-1"],
+  )
+  assert.deepEqual(publication.acceptedHandoffTargetIds, ["bar-DP-1"])
+  assert.equal(service.isTargetPresented("bar-DP-1"), true)
+  assert.equal(service.status.retainedTargets, 1)
+})
+
 test("one monitor attachment generation retains unchanged drawn monitors", async () => {
   const { service, client, options } = harness()
   enablePresentationHandoffs(client)
@@ -742,6 +833,51 @@ test("one monitor attachment generation retains unchanged drawn monitors", async
   assert.equal(service.isTargetPresented("bar-DP-2"), true)
   assert.equal(service.status.retainedTargets, 2)
   assert.equal(service.status.neutralTargets, 0)
+})
+
+test("a changed target cannot revoke an unchanged drawn monitor", async () => {
+  const { service, client, options } = harness()
+  enablePresentationHandoffs(client)
+  await service.start(options)
+  const secondTarget = target("bar-DP-2", "hgs:bar:DP-2")
+  client.inspectResults.push(
+    inspection({
+      generation: 2,
+      presentationStates: ["drawn"],
+    }),
+    inspection({
+      generation: 2,
+      targetId: "bar-DP-2",
+      namespace: "hgs:bar:DP-2",
+      presentationStates: ["drawn"],
+    }),
+  )
+  await service.setDesiredTargets([target(), secondTarget])
+
+  client.inspectResults.push(
+    inspection({
+      generation: 3,
+      presentationStates: ["attached"],
+    }),
+    inspection({
+      generation: 3,
+      targetId: "bar-DP-2",
+      namespace: "hgs:bar:DP-2",
+      presentationStates: ["attached"],
+      handoff: retainedHandoff("bar-DP-2", "DP-2"),
+    }),
+  )
+  await service.setDesiredTargets([attachedTarget(), secondTarget])
+
+  const replacement = client.calls
+    .filter(({ operation }) => operation === "session.replace")
+    .at(-1).replacement
+  assert.deepEqual(
+    replacement.handoffs.map(({ target_id }) => target_id),
+    ["bar-DP-2"],
+  )
+  assert.equal(service.isTargetPresented("bar-DP-2"), true)
+  assert.equal(service.status.retainedTargets, 1)
 })
 
 test("capability-gated morph returns authoritative compositor timing", async () => {
@@ -921,6 +1057,385 @@ test("output-local morph is serialized only when the plugin advertises it", asyn
   assert.equal(publication.acceptedMorphs[0].coordinateSpace, "output-local")
 })
 
+test("capability-gated visibility transition returns compositor timing", async () => {
+  const { service, client, options } = harness()
+  enablePresentationHandoffs(client)
+  enableVisibilityTransitions(client)
+  await service.start(options)
+  client.inspectResults.push(inspection({
+    state: "drawn",
+    presentationStates: ["drawn"],
+  }))
+  await service.setDesiredTargets([target()])
+
+  const publication = await service.setDesiredTargets(
+    [target()],
+    {
+      handoffTargetIds: ["bar-DP-1"],
+      visibilityTransitions: [{
+        targetId: "bar-DP-1",
+        transitionId: "hide-1",
+        direction: "hide",
+        edge: "top",
+        sourceRect: { x: 12, y: 8, width: 1256, height: 44 },
+        sourceRadius: 18,
+        travel: 52,
+        durationMs: 220,
+        easing: "ease-out-cubic",
+        output: "DP-1",
+        namespace: "hgs:bar:DP-1",
+      }],
+    },
+  )
+  const replacement = client.calls
+    .filter(({ operation }) => operation === "session.replace")
+    .at(-1).replacement
+  assert.equal(service.status.visibilityTransitionSupported, true)
+  assert.equal(replacement.visibility_transitions.length, 1)
+  assert.equal(
+    replacement.visibility_transitions[0].activation,
+    "first-successful-draw",
+  )
+  assert.equal(
+    publication.acceptedVisibilityTransitions[0].transitionId,
+    "hide-1",
+  )
+  assert.equal(
+    publication.acceptedVisibilityTransitions[0].anchorMs,
+    1_000,
+  )
+})
+
+test("a visibility transition outlives the presentation handoff budget", async () => {
+  // A reveal has to create a layer surface, have the compositor map it, and
+  // reach a first successful draw before the transition can anchor. Reusing the
+  // 750ms handoff budget expired most reveals before that could happen, so the
+  // panel snapped in without glass.
+  const { service, client, options } = harness()
+  enablePresentationHandoffs(client)
+  enableVisibilityTransitions(client)
+  await service.start(options)
+  client.inspectResults.push(inspection({
+    state: "drawn",
+    presentationStates: ["drawn"],
+  }))
+  await service.setDesiredTargets([target()])
+
+  await service.setDesiredTargets(
+    [target()],
+    {
+      handoffTargetIds: ["bar-DP-1"],
+      visibilityTransitions: [{
+        targetId: "bar-DP-1",
+        transitionId: "reveal-1",
+        direction: "reveal",
+        edge: "top",
+        sourceRect: { x: 12, y: 8, width: 1256, height: 44 },
+        sourceRadius: 18,
+        travel: 52,
+        durationMs: 220,
+        easing: "ease-out-cubic",
+        output: "DP-1",
+        namespace: "hgs:bar:DP-1",
+      }],
+    },
+  )
+  const replacement = client.calls
+    .filter(({ operation }) => operation === "session.replace")
+    .at(-1).replacement
+  const visibilityTimeout =
+    replacement.visibility_transitions[0].timeout_ms
+  const handoffTimeout = replacement.handoffs[0].timeout_ms
+  assert.equal(handoffTimeout, 750)
+  assert.ok(
+    visibilityTimeout > handoffTimeout,
+    `visibility timeout ${visibilityTimeout} must exceed the handoff budget`,
+  )
+  // The plugin validates this field against the limit it advertises for
+  // presentation handoffs, so it may never exceed that.
+  assert.ok(visibilityTimeout <= 2_000)
+})
+
+test("visibility timeout is clamped to the advertised plugin limit", async () => {
+  const { service, client, options } = harness()
+  enablePresentationHandoffs(client)
+  enableVisibilityTransitions(client)
+  client.capabilityResult.value.presentationHandoffs.maximumTimeoutMs = 900
+  await service.start(options)
+  await service.setDesiredTargets([target()])
+
+  await service.setDesiredTargets(
+    [target()],
+    {
+      visibilityTransitions: [{
+        targetId: "bar-DP-1",
+        transitionId: "reveal-2",
+        direction: "reveal",
+        edge: "top",
+        sourceRect: { x: 12, y: 8, width: 1256, height: 44 },
+        sourceRadius: 18,
+        travel: 52,
+        durationMs: 220,
+        easing: "ease-out-cubic",
+        output: "DP-1",
+        namespace: "hgs:bar:DP-1",
+      }],
+    },
+  )
+  const replacement = client.calls
+    .filter(({ operation }) => operation === "session.replace")
+    .at(-1).replacement
+  assert.equal(replacement.visibility_transitions[0].timeout_ms, 900)
+})
+
+test("completed first-draw visibility remains an authoritative acceptance", async () => {
+  const { service, client, options } = harness()
+  enablePresentationHandoffs(client)
+  enableVisibilityTransitions(client)
+  await service.start(options)
+  client.inspectResults.push(inspection({
+    state: "drawn",
+    presentationStates: ["drawn"],
+  }))
+  await service.setDesiredTargets([target()])
+
+  const completed = {
+    targetId: "bar-DP-1",
+    transitionId: "reveal-completed",
+    sourceGeneration: 2,
+    successorGeneration: 3,
+    direction: "reveal",
+    state: "completed",
+    anchorMs: 1_000,
+    durationMs: 220,
+    easing: "ease-out-cubic",
+    activation: "first-successful-draw",
+    startingProgress: 0,
+    sourceOffset: { x: 0, y: -52 },
+    destinationOffset: { x: 0, y: 0 },
+    sourceOpacity: 0,
+    destinationOpacity: 1,
+    output: "DP-1",
+    outputGeneration: 1,
+    detail: "visibility transition completed",
+  }
+  client.replaceResults.push(ok({
+    owner: "client:hyprglassshell:session-1",
+    generation: 3,
+    expiresAtMs: 3_000,
+    handoffs: [{
+      ...retainedHandoff("bar-DP-1", "DP-1"),
+      successorGeneration: 3,
+    }],
+    visibilityTransitions: [{
+      ...completed,
+      state: "armed",
+      anchorMs: 0,
+      detail: "waiting for first successful successor draw",
+    }],
+  }))
+  client.inspectResults.push(
+    inspection({
+      generation: 3,
+      state: "drawn",
+      presentationStates: ["drawn"],
+      visibilityTransition: completed,
+    }),
+    inspection({
+      generation: 3,
+      state: "drawn",
+      presentationStates: ["drawn"],
+      visibilityTransition: completed,
+    }),
+  )
+
+  const publication = await service.setDesiredTargets(
+    [target()],
+    {
+      handoffTargetIds: ["bar-DP-1"],
+      visibilityTransitions: [{
+        targetId: "bar-DP-1",
+        transitionId: "reveal-completed",
+        direction: "reveal",
+        edge: "top",
+        sourceRect: { x: 12, y: 8, width: 1256, height: 44 },
+        sourceRadius: 18,
+        travel: 52,
+        durationMs: 220,
+        easing: "ease-out-cubic",
+        output: "DP-1",
+        namespace: "hgs:bar:DP-1",
+      }],
+    },
+  )
+
+  assert.equal(
+    publication.acceptedVisibilityTransitions.length,
+    1,
+    JSON.stringify(client.calls.slice(-4)),
+  )
+  assert.equal(
+    publication.acceptedVisibilityTransitions[0].state,
+    "completed",
+  )
+  assert.equal(
+    publication.acceptedVisibilityTransitions[0].transitionId,
+    "reveal-completed",
+  )
+})
+
+test("older plugins never receive visibility transition fields", async () => {
+  const { service, client, options } = harness()
+  await service.start(options)
+  await service.setDesiredTargets([target()])
+  const before = client.calls.filter(
+    ({ operation }) => operation === "session.replace",
+  ).length
+  const publication = await service.setDesiredTargets(
+    [target()],
+    {
+      visibilityTransitions: [{
+        targetId: "bar-DP-1",
+        transitionId: "hide-unsupported",
+        direction: "hide",
+        edge: "top",
+        sourceRect: { x: 12, y: 8, width: 1256, height: 44 },
+        sourceRadius: 18,
+        travel: 52,
+        durationMs: 220,
+        easing: "ease-out-cubic",
+        output: "DP-1",
+        namespace: "hgs:bar:DP-1",
+      }],
+    },
+  )
+  const replacements = client.calls.filter(
+    ({ operation }) => operation === "session.replace",
+  )
+  assert.equal(replacements.length, before)
+  assert.deepEqual(publication.acceptedVisibilityTransitions, [])
+})
+
+test("rejected visibility transition retries without the extension", async () => {
+  const { service, client, options } = harness()
+  enableVisibilityTransitions(client)
+  await service.start(options)
+  await service.setDesiredTargets([target()])
+  client.replaceResults.push(
+    failed("unsupported-operation", "visibility rejected"),
+  )
+  const publication = await service.setDesiredTargets(
+    [target()],
+    {
+      visibilityTransitions: [{
+        targetId: "bar-DP-1",
+        transitionId: "hide-rejected",
+        direction: "hide",
+        edge: "top",
+        sourceRect: { x: 12, y: 8, width: 1256, height: 44 },
+        sourceRadius: 18,
+        travel: 52,
+        durationMs: 220,
+        easing: "ease-out-cubic",
+        output: "DP-1",
+        namespace: "hgs:bar:DP-1",
+      }],
+    },
+  )
+  const replacements = client.calls
+    .filter(({ operation }) => operation === "session.replace")
+    .slice(-2)
+  assert.equal(replacements[0].replacement.visibility_transitions.length, 1)
+  assert.equal(
+    "visibility_transitions" in replacements[1].replacement,
+    false,
+  )
+  assert.deepEqual(publication.acceptedVisibilityTransitions, [])
+})
+
+test("visibility rejection preserves valid monitor presentation handoffs", async () => {
+  const { service, client, options } = harness()
+  enablePresentationHandoffs(client)
+  enableVisibilityTransitions(client)
+  await service.start(options)
+  client.inspectResults.push(
+    inspection({
+      generation: 2,
+      presentationStates: ["drawn"],
+    }),
+    inspection({
+      generation: 2,
+      targetId: "bar-DP-2",
+      namespace: "hgs:bar:DP-2",
+      presentationStates: ["drawn"],
+    }),
+  )
+  const secondTarget = target("bar-DP-2", "hgs:bar:DP-2")
+  await service.setDesiredTargets([target(), secondTarget])
+
+  client.replaceResults.push(
+    failed("unsupported-operation", "visibility rejected"),
+  )
+  client.inspectResults.push(
+    inspection({
+      generation: 3,
+      presentationStates: ["attached"],
+      handoff: retainedHandoff("bar-DP-1", "DP-1"),
+    }),
+    inspection({
+      generation: 3,
+      targetId: "bar-DP-2",
+      namespace: "hgs:bar:DP-2",
+      presentationStates: ["attached"],
+      handoff: retainedHandoff("bar-DP-2", "DP-2"),
+    }),
+  )
+  const publication = await service.setDesiredTargets(
+    [target(), secondTarget],
+    {
+      handoffTargetIds: ["bar-DP-1", "bar-DP-2"],
+      visibilityTransitions: [{
+        targetId: "bar-DP-1",
+        transitionId: "hide-rejected-with-handoffs",
+        direction: "hide",
+        edge: "top",
+        sourceRect: { x: 12, y: 8, width: 1256, height: 44 },
+        sourceRadius: 18,
+        travel: 52,
+        durationMs: 220,
+        easing: "ease-out-cubic",
+        output: "DP-1",
+        namespace: "hgs:bar:DP-1",
+      }],
+    },
+  )
+
+  const replacements = client.calls
+    .filter(({ operation }) => operation === "session.replace")
+    .slice(-2)
+  assert.equal(replacements[0].replacement.visibility_transitions.length, 1)
+  assert.deepEqual(
+    replacements[0].replacement.handoffs.map(({ target_id }) => target_id),
+    ["bar-DP-1", "bar-DP-2"],
+  )
+  assert.equal(
+    "visibility_transitions" in replacements[1].replacement,
+    false,
+  )
+  assert.deepEqual(
+    replacements[1].replacement.handoffs.map(({ target_id }) => target_id),
+    ["bar-DP-1", "bar-DP-2"],
+  )
+  assert.deepEqual(
+    publication.acceptedHandoffTargetIds,
+    ["bar-DP-1", "bar-DP-2"],
+  )
+  assert.deepEqual(publication.acceptedVisibilityTransitions, [])
+  assert.equal(service.isTargetPresented("bar-DP-1"), true)
+  assert.equal(service.isTargetPresented("bar-DP-2"), true)
+  assert.equal(service.status.neutralTargets, 0)
+})
+
 test("old morph capability omits unsupported output-local fields", async () => {
   const { service, client, options } = harness()
   enablePresentationMorphs(client)
@@ -987,6 +1502,65 @@ test("rejected attachment handoff retries without the extension and restores neu
   assert.equal(service.status.retainedTargets, 0)
   assert.equal(service.status.neutralTargets, 1)
   assert.deepEqual(publication.acceptedHandoffTargetIds, [])
+})
+
+test("one stale handoff cannot revoke another monitor's presentation", async () => {
+  const { service, client, options } = harness()
+  enablePresentationHandoffs(client)
+  await service.start(options)
+  const secondTarget = target("bar-DP-2", "hgs:bar:DP-2")
+  client.inspectResults.push(
+    inspection({
+      generation: 2,
+      presentationStates: ["drawn"],
+    }),
+    inspection({
+      generation: 2,
+      targetId: "bar-DP-2",
+      namespace: "hgs:bar:DP-2",
+      presentationStates: ["drawn"],
+    }),
+  )
+  await service.setDesiredTargets([target(), secondTarget])
+
+  client.replaceResults.push(failed(
+    "unresolved-target",
+    "handoff predecessor is not fully drawn",
+    "handoffs[0].target_id",
+  ))
+  client.inspectResults.push(
+    inspection({
+      generation: 3,
+      presentationStates: ["attached"],
+    }),
+    inspection({
+      generation: 3,
+      targetId: "bar-DP-2",
+      namespace: "hgs:bar:DP-2",
+      presentationStates: ["attached"],
+      handoff: retainedHandoff("bar-DP-2", "DP-2"),
+    }),
+  )
+  const publication = await service.setDesiredTargets(
+    [attachedTarget(), secondTarget],
+    { handoffTargetIds: ["bar-DP-1", "bar-DP-2"] },
+  )
+
+  const replacements = client.calls
+    .filter(({ operation }) => operation === "session.replace")
+    .slice(-2)
+  assert.deepEqual(
+    replacements[0].replacement.handoffs.map(({ target_id }) => target_id),
+    ["bar-DP-1", "bar-DP-2"],
+  )
+  assert.deepEqual(
+    replacements[1].replacement.handoffs.map(({ target_id }) => target_id),
+    ["bar-DP-2"],
+  )
+  assert.deepEqual(publication.acceptedHandoffTargetIds, ["bar-DP-2"])
+  assert.equal(service.isTargetPresented("bar-DP-2"), true)
+  assert.equal(service.status.retainedTargets, 1)
+  assert.equal(service.status.neutralTargets, 1)
 })
 
 test("older plugins never receive presentation handoff fields", async () => {
@@ -1097,7 +1671,7 @@ test("handoff failure, plugin loss, and teardown revoke retained presentation", 
   assert.equal(service.isTargetPresented("bar-DP-1"), false)
 })
 
-test("monitor target removal cannot request retention for a removed surface", async () => {
+test("monitor target removal retains only the surviving exact surface", async () => {
   const { service, client, options } = harness()
   enablePresentationHandoffs(client)
   await service.start(options)
@@ -1121,7 +1695,16 @@ test("monitor target removal cannot request retention for a removed surface", as
   const replacement = client.calls
     .filter(({ operation }) => operation === "session.replace")
     .at(-1).replacement
-  assert.equal("handoffs" in replacement, false)
+  assert.deepEqual(
+    replacement.handoffs.map(({ target_id }) => target_id),
+    ["bar-DP-1"],
+  )
+  assert.equal(
+    replacement.handoffs.some(
+      ({ target_id }) => target_id === "bar-HDMI-A-1",
+    ),
+    false,
+  )
   assert.equal(service.isTargetPresented("bar-HDMI-A-1"), false)
 })
 

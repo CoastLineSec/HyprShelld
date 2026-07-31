@@ -39,6 +39,17 @@ export interface FluidGlassCapabilities {
       maximumDurationMs: number
     }> | null
   }> | null
+  readonly visibilityTransitions: Readonly<{
+    readonly layerTargets: boolean
+    readonly translation: boolean
+    readonly opacity: boolean
+    readonly activation: "first-successful-draw"
+    readonly anchor: "compositor-monotonic"
+    readonly easings: readonly string[]
+    readonly reversal: boolean
+    readonly supersession: boolean
+    readonly maximumDurationMs: number
+  }> | null
 }
 
 export interface FluidGlassRuntimeStatus {
@@ -133,6 +144,57 @@ export interface FluidGlassReplacement {
   readonly materials: Readonly<Record<string, FluidGlassMaterial>>
   readonly targets: readonly FluidGlassLayerTarget[]
   readonly handoffs?: readonly FluidGlassPresentationHandoffRequest[]
+  readonly visibility_transitions?:
+    readonly FluidGlassVisibilityTransitionRequest[]
+}
+
+export interface FluidGlassVisibilityTransitionRequest {
+  readonly target_id: string
+  readonly transition_id: string
+  readonly source_generation: number
+  readonly direction: "hide" | "reveal"
+  readonly edge: "top" | "bottom" | "left" | "right"
+  readonly source_rect: Readonly<{
+    x: number
+    y: number
+    width: number
+    height: number
+  }>
+  readonly source_radius: number
+  readonly travel: number
+  readonly duration_ms: number
+  readonly easing: "ease-out-cubic"
+  readonly anchor: "compositor-monotonic"
+  readonly activation: "first-successful-draw"
+  readonly timeout_ms: number
+  readonly output: string
+  readonly namespace: string
+}
+
+export interface FluidGlassVisibilityTransition {
+  readonly targetId: string
+  readonly transitionId: string
+  readonly sourceGeneration: number
+  readonly successorGeneration: number
+  readonly direction: "hide" | "reveal"
+  readonly state:
+    | "armed"
+    | "active"
+    | "completed"
+    | "failed"
+    | "superseded"
+  readonly anchorMs: number
+  readonly durationMs: number
+  readonly easing: "ease-out-cubic"
+  readonly activation: "first-successful-draw"
+  readonly startingProgress: number
+  readonly sourceOffset: Readonly<{ x: number; y: number }>
+  readonly destinationOffset: Readonly<{ x: number; y: number }>
+  readonly sourceOpacity: number
+  readonly destinationOpacity: number
+  readonly output: string
+  readonly outputGeneration: number | null
+  readonly detail: string
 }
 
 export interface FluidGlassPresentationHandoffRequest {
@@ -194,6 +256,7 @@ export interface FluidGlassReadiness {
   readonly namespace: string
   readonly state: string
   readonly handoff: FluidGlassPresentationHandoff | null
+  readonly visibilityTransition: FluidGlassVisibilityTransition | null
   readonly presentations: readonly Readonly<{
     output: string
     outputGeneration: number
@@ -226,6 +289,7 @@ export interface FluidGlassProtocolClient {
     generation: number
     expiresAtMs: number
     handoffs: readonly FluidGlassPresentationHandoff[]
+    visibilityTransitions: readonly FluidGlassVisibilityTransition[]
   }>>>
   heartbeat(
     session: FluidGlassSession,
@@ -255,6 +319,7 @@ export interface FluidGlassStatus {
   readonly presentationHandoffSupported: boolean
   readonly presentationMorphSupported: boolean
   readonly presentationOutputLocalMorphSupported: boolean
+  readonly visibilityTransitionSupported: boolean
   readonly rendererReady: boolean
   readonly eventConnection: "stopped" | "connecting" | "connected" | "disconnected"
   readonly phase: FluidGlassPhase

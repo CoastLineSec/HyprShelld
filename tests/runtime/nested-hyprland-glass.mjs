@@ -370,6 +370,51 @@ function collectStrings(value, output = []) {
   return output
 }
 
+function collectLayerRecords(value, output = []) {
+  if (Array.isArray(value)) {
+    for (const item of value) collectLayerRecords(item, output)
+  } else if (value && typeof value === "object") {
+    if (
+      typeof value.namespace === "string" &&
+      Number.isFinite(value.w) &&
+      Number.isFinite(value.h)
+    ) {
+      output.push(value)
+    }
+    for (const item of Object.values(value)) {
+      collectLayerRecords(item, output)
+    }
+  }
+  return output
+}
+
+function assertLayerEnvelope(
+  environment,
+  instance,
+  namespace,
+  orientation,
+  extent,
+  description,
+) {
+  const matching = collectLayerRecords(JSON.parse(
+    checkedHyprctl(
+      environment,
+      instance,
+      ["-j", "layers"],
+    ).stdout,
+  )).filter((layer) => layer.namespace === namespace)
+  assert.equal(
+    matching.length,
+    1,
+    `${description} expected exactly one layer record`,
+  )
+  assert.equal(
+    orientation === "horizontal" ? matching[0].h : matching[0].w,
+    extent,
+    `${description} layer surface exceeded its fixed envelope`,
+  )
+}
+
 function dashLayersByOutput(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {}
   return Object.fromEntries(
@@ -561,17 +606,22 @@ async function executeHarness() {
       clientPath,
       [
         'import Gtk from "gi://Gtk?version=4.0"',
+        'import GLib from "gi://GLib"',
+        "const applicationId = GLib.getenv(\"HGS_RUNTIME_CLIENT_ID\") ??",
+        "  \"io.github.coastlinesec.hgs.runtime.glass\"",
+        "const windowTitle = GLib.getenv(\"HGS_RUNTIME_CLIENT_TITLE\") ??",
+        "  \"HGS glass runtime\"",
         "const application = new Gtk.Application({",
-        "  application_id: \"io.github.coastlinesec.hgs.runtime.glass\",",
+        "  application_id: applicationId,",
         "})",
         "application.connect(\"activate\", () => {",
         "  const window = new Gtk.ApplicationWindow({",
         "    application,",
-        "    title: \"HGS glass runtime\",",
+        "    title: windowTitle,",
         "    default_width: 480,",
         "    default_height: 320,",
         "  })",
-        "  window.set_child(new Gtk.Label({ label: \"HGS glass runtime\" }))",
+        "  window.set_child(new Gtk.Label({ label: windowTitle }))",
         "  window.present()",
         "})",
         "application.run([])",
@@ -653,6 +703,7 @@ async function executeHarness() {
   let compositor = null
   let shell = null
   let clientWindow = null
+  let secondaryClientWindow = null
   let nestedInstance = null
   let nestedEnvironment = null
   let pluginLoaded = false
@@ -858,6 +909,20 @@ async function executeHarness() {
       nestedInstance,
       "status",
     )
+    const pluginCapabilities = hfgRequest(
+      nestedEnvironment,
+      nestedInstance,
+      "capabilities",
+    )
+    assert.equal(
+      pluginCapabilities.visibility_transitions
+        .activation,
+      "first-successful-draw",
+    )
+    assert.equal(
+      pluginCapabilities.visibility_transitions.reversal,
+      true,
+    )
     assert.equal(firstPluginStatus.totals.sessions, 1)
     assert.equal(firstPluginStatus.totals.dynamic_targets, 1)
     assert.equal(firstPluginStatus.readiness.drawn, 1)
@@ -976,6 +1041,38 @@ async function executeHarness() {
     )
     assertFloatingBar(neutralFloating.bars.outputs[0])
 
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "fullscreenstate", "2", "2"],
+    )
+    await poll("the panel-disabled fullscreen state to unmap immediately", () => {
+      const status = shellStatus(nestedEnvironment)
+      const output = status?.bars?.outputs?.[0]
+      return output?.visibility?.state === "hidden-fullscreen" &&
+        output?.visibility?.mapped === false &&
+        output?.visibility?.input === "absent" &&
+        output?.visibility?.exclusiveZone === 0 &&
+        status?.fluidGlass?.desiredTargets === 0
+        ? status
+        : null
+    }, GLASS_TIMEOUT_MS)
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "fullscreenstate", "0", "0"],
+    )
+    await poll("the panel-disabled fullscreen exit to restore neutral", () => {
+      const status = shellStatus(nestedEnvironment)
+      const output = status?.bars?.outputs?.[0]
+      return output?.visibility?.state === "visible-floating" &&
+        output?.visibility?.mapped === true &&
+        output?.presentation === "neutral" &&
+        output?.fluidGlass?.reason === "panel-disabled"
+        ? status
+        : null
+    }, GLASS_TIMEOUT_MS)
+
     writeMonitorTarget({ mode: "all" }, undefined, true)
     const enablePanelGlass = run([shellExecutable, "reload"], {
       env: nestedEnvironment,
@@ -1071,15 +1168,23 @@ async function executeHarness() {
         nestedInstance,
         "status",
       )
-      return status?.bars?.outputs?.[0]?.attachment === "floating" &&
+      const settled = status?.bars?.outputs?.[0]?.attachment === "floating" &&
         status?.bars?.outputs?.[0]?.presentation === "glass" &&
         status?.bars?.outputs?.[0]?.transition?.state === "settled" &&
         status?.bars?.outputs?.[0]?.transition?.envelopeExtent === 60 &&
         status?.bars?.outputs?.[0]?.transition?.exclusiveZone === 60 &&
         status?.fluidGlass?.drawnTargets === 1 &&
         pluginStatus.presentation_morphs?.completed === 1
-        ? { status, pluginStatus }
-        : null
+      if (settled) return { status, pluginStatus }
+      throw new Error(
+        JSON.stringify({
+          bar: status?.bars?.outputs?.[0] ?? null,
+          desiredTargets: status?.fluidGlass?.desiredTargets ?? null,
+          drawnTargets: status?.fluidGlass?.drawnTargets ?? null,
+          morphs: pluginStatus.presentation_morphs ?? null,
+          visibilityTransitions: pluginStatus.visibility_transitions ?? null,
+        }),
+      )
     }, GLASS_TIMEOUT_MS)
     assertFloatingBar(reversed.status.bars.outputs[0])
 
@@ -1289,6 +1394,14 @@ async function executeHarness() {
         floatingOutput.geometry.reservedExtent,
         edgeGeometry[edge].reserved,
       )
+      assertLayerEnvelope(
+        nestedEnvironment,
+        nestedInstance,
+        floatingOutput.namespace,
+        edgeGeometry[edge].orientation,
+        edgeGeometry[edge].reserved,
+        `${edge} floating`,
+      )
 
       checkedHyprctl(
         nestedEnvironment,
@@ -1337,6 +1450,14 @@ async function executeHarness() {
         attachedEdge.status.bars.outputs[0].geometry.reservedExtent,
         44,
       )
+      assertLayerEnvelope(
+        nestedEnvironment,
+        nestedInstance,
+        attachedEdge.status.bars.outputs[0].namespace,
+        edgeGeometry[edge].orientation,
+        44,
+        `${edge} attached`,
+      )
       assert.deepEqual(
         new Set(Object.values(
           attachedEdge.status.bars.outputs[0].geometry.cornerRadii,
@@ -1370,7 +1491,210 @@ async function executeHarness() {
         restoredEdge.bars.outputs[0].geometry.monitorRect,
         edgeGeometry[edge].floating,
       )
+
+      checkedHyprctl(
+        nestedEnvironment,
+        nestedInstance,
+        ["dispatch", "fullscreenstate", "2", "2"],
+      )
+      const hiddenEdge = await poll(
+        `${edge} fullscreen hide to release all mapped resources`,
+        () => {
+          const status = shellStatus(nestedEnvironment)
+          const pluginStatus = hfgRequest(
+            nestedEnvironment,
+            nestedInstance,
+            "status",
+          )
+          const output = status?.bars?.outputs?.[0]
+          return output?.edge === edge &&
+            output?.visibility?.state === "hidden-fullscreen" &&
+            output?.visibility?.mapped === false &&
+            output?.visibility?.input === "absent" &&
+            output?.visibility?.exclusiveZone === 0 &&
+            output?.presentation === "hidden" &&
+            status?.bars?.hidden === 1 &&
+            status?.fluidGlass?.desiredTargets === 0 &&
+            pluginStatus.totals.dynamic_targets === 0 &&
+            pluginStatus.renderer.presentations === 0 &&
+            pluginStatus.renderer.capture_resources === 0 &&
+            Object.values(
+              pluginStatus.visibility_transitions ?? {},
+            ).reduce((sum, count) => sum + count, 0) === 0
+            ? { status, pluginStatus }
+            : null
+        },
+        GLASS_TIMEOUT_MS,
+      )
+      assert.equal(hiddenEdge.status.bars.neutral, 0)
+      const hiddenLayerState = JSON.parse(
+        checkedHyprctl(
+          nestedEnvironment,
+          nestedInstance,
+          ["-j", "layers"],
+        ).stdout,
+      )
+      assert.equal(
+        collectStrings(hiddenLayerState).includes(originalNamespace),
+        false,
+        `${edge} hidden panel retained a layer namespace`,
+      )
+
+      checkedHyprctl(
+        nestedEnvironment,
+        nestedInstance,
+        ["dispatch", "fullscreenstate", "0", "0"],
+      )
+      const revealedEdge = await poll(
+        `${edge} reveal to settle on drawn glass`,
+        () => {
+          const status = shellStatus(nestedEnvironment)
+          const pluginStatus = hfgRequest(
+            nestedEnvironment,
+            nestedInstance,
+            "status",
+          )
+          const output = status?.bars?.outputs?.[0]
+          return output?.edge === edge &&
+            output?.visibility?.state === "visible-floating" &&
+            output?.visibility?.mapped === true &&
+            output?.visibility?.input === "active" &&
+            output?.presentation === "glass" &&
+            status?.fluidGlass?.drawnTargets === 1 &&
+            pluginStatus.totals.dynamic_targets === 1
+            ? { status, pluginStatus }
+            : null
+        },
+        GLASS_TIMEOUT_MS,
+      )
+      assert.deepEqual(
+        revealedEdge.status.bars.outputs[0].geometry.monitorRect,
+        edgeGeometry[edge].floating,
+      )
+      assertLayerEnvelope(
+        nestedEnvironment,
+        nestedInstance,
+        revealedEdge.status.bars.outputs[0].namespace,
+        edgeGeometry[edge].orientation,
+        edgeGeometry[edge].reserved,
+        `${edge} revealed`,
+      )
     }
+
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "fullscreenstate", "2", "2"],
+    )
+    await sleep(80)
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "fullscreenstate", "0", "0"],
+    )
+    await poll("rapid fullscreen reversal to settle without stale state", () => {
+      const status = shellStatus(nestedEnvironment)
+      const pluginStatus = hfgRequest(
+        nestedEnvironment,
+        nestedInstance,
+        "status",
+      )
+      const output = status?.bars?.outputs?.[0]
+      return output?.visibility?.state === "visible-floating" &&
+        output?.visibility?.mapped === true &&
+        output?.visibility?.input === "active" &&
+        output?.presentation === "glass" &&
+        pluginStatus.totals.dynamic_targets === 1 &&
+        (pluginStatus.visibility_transitions?.active ?? 0) === 0 &&
+        (pluginStatus.visibility_transitions?.armed ?? 0) === 0
+        ? status
+        : null
+    }, GLASS_TIMEOUT_MS)
+
+    // A reveal that has to build a new layer surface must win a race against
+    // the compositor mapping it before the glass transition can anchor to a
+    // first successful draw. Holding the hidden surface for a grace period is
+    // what removes that race, so prove the surface is really retained and that
+    // a reveal inside the window animates instead of snapping in neutral.
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "fullscreenstate", "2", "2"],
+    )
+    const retained = await poll(
+      "the hidden panel to retain its surface for the grace period",
+      () => {
+        const status = shellStatus(nestedEnvironment)
+        const output = status?.bars?.outputs?.[0]
+        return output?.visibility?.state === "hidden-fullscreen" &&
+          output?.visibility?.retention === "grace" &&
+          output?.visibility?.mapped === true &&
+          output?.presentation === "hidden" &&
+          status?.fluidGlass?.desiredTargets === 0
+          ? status
+          : null
+      },
+      GLASS_TIMEOUT_MS,
+    )
+    assert.equal(
+      retained.bars.outputs[0].visibility.exclusiveZone,
+      0,
+      "a hidden panel must reserve no space even while its surface is retained",
+    )
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "fullscreenstate", "0", "0"],
+    )
+    const gracedReveal = await poll(
+      "a reveal inside the grace window to run its glass transition",
+      () => {
+        const status = shellStatus(nestedEnvironment)
+        const output = status?.bars?.outputs?.[0]
+        return output?.visibility?.state === "visible-floating" &&
+          output?.visibility?.retention === "live" &&
+          output?.visibility?.input === "active" &&
+          output?.presentation === "glass" &&
+          status?.fluidGlass?.drawnTargets === 1
+          ? status
+          : null
+      },
+      GLASS_TIMEOUT_MS,
+    )
+    assert.equal(
+      gracedReveal.bars.outputs[0].visibility.fallbackReason,
+      null,
+      "a reveal from a retained surface must not fall back to a snap",
+    )
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "fullscreenstate", "2", "2"],
+    )
+    await poll("the retained surface to be released once it stays hidden", () => {
+      const status = shellStatus(nestedEnvironment)
+      const output = status?.bars?.outputs?.[0]
+      return output?.visibility?.retention === "released" &&
+        output?.visibility?.mapped === false &&
+        output?.visibility?.input === "absent"
+        ? status
+        : null
+    }, GLASS_TIMEOUT_MS)
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "fullscreenstate", "0", "0"],
+    )
+    await poll("the released surface to reveal with glass again", () => {
+      const status = shellStatus(nestedEnvironment)
+      const output = status?.bars?.outputs?.[0]
+      return output?.visibility?.state === "visible-floating" &&
+        output?.visibility?.mapped === true &&
+        output?.presentation === "glass" &&
+        status?.fluidGlass?.drawnTargets === 1
+        ? status
+        : null
+    }, GLASS_TIMEOUT_MS)
 
     const createSecondOutput = checkedHyprctl(
       nestedEnvironment,
@@ -1395,9 +1719,22 @@ async function executeHarness() {
       [
         "keyword",
         "monitor",
-        `${secondConnector},1024x768@60,1280x0,1`,
+        `${secondConnector},preferred,auto,1,transform,3`,
       ],
     )
+    await poll("the second glass output to use transform 3", () => {
+      const monitors = JSON.parse(
+        checkedHyprctl(
+          nestedEnvironment,
+          nestedInstance,
+          ["-j", "monitors"],
+        ).stdout,
+      )
+      const transformed = monitors.find(
+        ({ name }) => name === secondConnector,
+      )
+      return transformed?.transform === 3 ? transformed : null
+    })
     await poll("both Dash layer surfaces to map to their outputs", () => {
       const layerStatus = JSON.parse(
         checkedHyprctl(
@@ -1424,7 +1761,92 @@ async function executeHarness() {
     checkedHyprctl(
       nestedEnvironment,
       nestedInstance,
-      ["dispatch", "focusmonitor", "WAYLAND-1"],
+      ["dispatch", "workspace", "2"],
+    )
+    secondaryClientWindow = spawn("gjs", ["-m", clientPath], {
+      cwd: root,
+      detached: true,
+      env: {
+        ...nestedEnvironment,
+        HGS_RUNTIME_CLIENT_ID:
+          "io.github.coastlinesec.hgs.runtime.glass.secondary",
+        HGS_RUNTIME_CLIENT_TITLE: "HGS glass runtime secondary",
+      },
+      stdio: "ignore",
+    })
+    await poll("the secondary glass test client", () => {
+      if (
+        secondaryClientWindow.exitCode !== null ||
+        secondaryClientWindow.signalCode !== null
+      ) {
+        throw new Error("secondary glass test client exited")
+      }
+      const clients = JSON.parse(
+        checkedHyprctl(
+          nestedEnvironment,
+          nestedInstance,
+          ["-j", "clients"],
+        ).stdout,
+      )
+      return clients.some(
+        ({ title }) => title === "HGS glass runtime secondary",
+      )
+        ? true
+        : null
+    })
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "focuswindow", "title:HGS glass runtime secondary"],
+    )
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "movewindow", `mon:${secondConnector}`],
+    )
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "focusmonitor", secondConnector],
+    )
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "focuswindow", "title:HGS glass runtime secondary"],
+    )
+    await poll("both all-targeted generations to be accepted", () => {
+      const status = shellStatus(nestedEnvironment)
+      const pluginStatus = hfgRequest(
+        nestedEnvironment,
+        nestedInstance,
+        "status",
+      )
+      return status?.bars?.count === 2 &&
+        status?.fluidGlass?.desiredTargets === 2 &&
+        pluginStatus.totals.dynamic_targets === 2 &&
+        pluginStatus.readiness.accepted === 2
+        ? true
+        : null
+    }, GLASS_TIMEOUT_MS)
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "focuswindow", "title:HGS glass runtime"],
+    )
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "moveactive", "1", "0"],
+    )
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "moveactive", "-1", "0"],
+    )
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
+      ["dispatch", "focuswindow", "title:HGS glass runtime secondary"],
     )
     const allPublished = await poll(
       "both all-targeted bars and plugin targets",
@@ -1435,12 +1857,42 @@ async function executeHarness() {
           nestedInstance,
           "status",
         )
-        return status?.bars?.count === 2 &&
+        if (
+          status?.bars?.count === 2 &&
           status?.fluidGlass?.desiredTargets === 2 &&
+          status?.fluidGlass?.drawnTargets === 2 &&
+          status?.bars?.outputs?.every(
+            ({ presentation }) => presentation === "glass",
+          ) &&
           pluginStatus.totals.dynamic_targets === 2 &&
-          pluginStatus.readiness.accepted === 2
-          ? { status, pluginStatus }
-          : null
+          pluginStatus.readiness.drawn === 2
+        ) {
+          return { status, pluginStatus }
+        }
+        throw new Error(JSON.stringify({
+          outputs: status?.bars?.outputs?.map((output) => ({
+            connector: output.connector,
+            targetId: output.targetId,
+            presentation: output.presentation,
+            fluidGlass: output.fluidGlass,
+            visibility: output.visibility,
+          })),
+          fluidGlass: status?.fluidGlass,
+          plugin: {
+            generation: pluginStatus?.session?.generation,
+            readiness: pluginStatus?.readiness,
+            targets: pluginStatus?.targets,
+            presentations: pluginStatus?.presentations,
+            totals: pluginStatus?.totals,
+          },
+          layers: dashLayersByOutput(JSON.parse(
+            checkedHyprctl(
+              nestedEnvironment,
+              nestedInstance,
+              ["-j", "layers"],
+            ).stdout,
+          )),
+        }))
       },
       GLASS_TIMEOUT_MS,
     )
@@ -1458,18 +1910,180 @@ async function executeHarness() {
     checkedHyprctl(
       nestedEnvironment,
       nestedInstance,
+      ["dispatch", "fullscreenstate", "2", "2"],
+    )
+    await poll(
+      "authoritative fullscreen state on only the secondary workspace",
+      () => {
+        const monitors = JSON.parse(
+          checkedHyprctl(
+            nestedEnvironment,
+            nestedInstance,
+            ["-j", "monitors"],
+          ).stdout,
+        )
+        const clients = JSON.parse(
+          checkedHyprctl(
+            nestedEnvironment,
+            nestedInstance,
+            ["-j", "clients"],
+          ).stdout,
+        )
+        const primary = monitors.find(({ name }) => name === "WAYLAND-1")
+        const secondary = monitors.find(
+          ({ name }) => name === secondConnector,
+        )
+        const client = clients.find(
+          ({ title }) => title === "HGS glass runtime secondary",
+        )
+        if (
+          primary?.activeWorkspace?.id !== secondary?.activeWorkspace?.id &&
+          client?.workspace?.id === secondary?.activeWorkspace?.id &&
+          client?.fullscreen === 2
+        ) {
+          return { primary, secondary, client }
+        }
+        throw new Error(JSON.stringify({
+          monitors: monitors.map(({ name, activeWorkspace }) => ({
+            name,
+            activeWorkspace,
+          })),
+          client: client
+            ? {
+                monitor: client.monitor,
+                workspace: client.workspace,
+                fullscreen: client.fullscreen,
+              }
+            : null,
+        }))
+      },
+      GLASS_TIMEOUT_MS,
+    )
+    const independentHide = await poll(
+      "fullscreen to hide the secondary monitor panel",
+      () => {
+        const status = shellStatus(nestedEnvironment)
+        const hidden = status?.bars?.outputs?.find(
+          ({ connector }) => connector === secondConnector,
+        )
+        return status?.bars?.count === 2 &&
+          hidden?.visibility?.state === "hidden-fullscreen" &&
+          hidden?.visibility?.mapped === false
+          ? status
+          : null
+      },
+      GLASS_TIMEOUT_MS,
+    )
+    checkedHyprctl(
+      nestedEnvironment,
+      nestedInstance,
       ["dispatch", "focuswindow", "title:HGS glass runtime"],
     )
+    const independentStable = await poll(
+      "the primary monitor panel to remain stable",
+      () => {
+        const status = shellStatus(nestedEnvironment)
+        const pluginStatus = hfgRequest(
+          nestedEnvironment,
+          nestedInstance,
+          "status",
+        )
+        const stable = status?.bars?.outputs?.find(
+          ({ connector }) => connector === "WAYLAND-1",
+        )
+        if (
+          stable?.workspaceState === "normal" &&
+          stable?.visibility?.state === "visible-floating" &&
+          stable?.visibility?.mapped === true &&
+          stable?.presentation === "glass"
+        ) {
+          return status
+        }
+        throw new Error(JSON.stringify({
+          stable: stable
+            ? {
+                workspaceState: stable.workspaceState,
+                visibility: stable.visibility,
+                presentation: stable.presentation,
+                glass: stable.glass,
+              }
+            : null,
+          fluidGlass: status?.fluidGlass,
+          plugin: {
+            generation: pluginStatus?.session?.generation,
+            readiness: pluginStatus?.readiness,
+            targets: pluginStatus?.targets,
+            totals: pluginStatus?.totals,
+          },
+        }))
+      },
+      GLASS_TIMEOUT_MS,
+    )
+    assert.equal(independentHide.bars.hidden, 1)
+    assert.equal(independentStable.bars.glass, 1)
     checkedHyprctl(
       nestedEnvironment,
       nestedInstance,
-      ["dispatch", "movewindow", `mon:${secondConnector}`],
+      ["dispatch", "focuswindow", "title:HGS glass runtime secondary"],
     )
     checkedHyprctl(
       nestedEnvironment,
       nestedInstance,
-      ["dispatch", "focusmonitor", secondConnector],
+      ["dispatch", "fullscreenstate", "0", "0"],
     )
+    await poll("the secondary panel to reveal independently", () => {
+      const status = shellStatus(nestedEnvironment)
+      return status?.bars?.outputs?.every(
+        (output) =>
+          output.visibility?.state === "visible-floating" &&
+          output.visibility?.mapped === true &&
+          output.presentation === "glass",
+      )
+        ? status
+        : null
+    }, GLASS_TIMEOUT_MS)
+
+    for (let index = 0; index < 20; index += 1) {
+      checkedHyprctl(
+        nestedEnvironment,
+        nestedInstance,
+        ["dispatch", "fullscreenstate", "2", "2"],
+      )
+      await sleep(15)
+      checkedHyprctl(
+        nestedEnvironment,
+        nestedInstance,
+        ["dispatch", "fullscreenstate", "0", "0"],
+      )
+      await sleep(15)
+      const status = shellStatus(nestedEnvironment)
+      const stable = status?.bars?.outputs?.find(
+        ({ connector }) => connector === "WAYLAND-1",
+      )
+      assert.equal(
+        stable?.presentation,
+        "glass",
+        `rapid secondary fullscreen toggle ${index + 1} revoked primary glass`,
+      )
+    }
+    await poll("rapid multi-output fullscreen toggles to settle", () => {
+      const status = shellStatus(nestedEnvironment)
+      const pluginStatus = hfgRequest(
+        nestedEnvironment,
+        nestedInstance,
+        "status",
+      )
+      return status?.bars?.outputs?.every(
+        (output) =>
+          output.visibility?.state === "visible-floating" &&
+          output.visibility?.mapped === true &&
+          output.presentation === "glass",
+      ) &&
+          status?.fluidGlass?.neutralTargets === 0 &&
+          pluginStatus.readiness?.drawn === 2
+        ? status
+        : null
+    }, GLASS_TIMEOUT_MS)
 
     assert.equal(typeof writeMonitorTarget, "function")
     writeMonitorTarget({
@@ -1840,10 +2454,20 @@ async function executeHarness() {
     await poll("the HGS process group to exit", () =>
       !processGroupAlive(shell.pid),
     )
-    await poll("the v2 session to close", () => {
+    await poll("the v2 session and all renderer resources to close", () => {
       const status = hfgRequest(nestedEnvironment, nestedInstance, "status")
       return status.totals.sessions === 0 &&
-        status.totals.dynamic_targets === 0
+        status.totals.dynamic_targets === 0 &&
+        status.renderer.presentations === 0 &&
+        status.renderer.capture_resources === 0 &&
+        status.renderer.draws === 0 &&
+        status.renderer.direct_scanout_leases === 0 &&
+        Object.values(status.presentation_handoffs ?? {})
+          .reduce((sum, count) => sum + count, 0) === 0 &&
+        Object.values(status.presentation_morphs ?? {})
+          .reduce((sum, count) => sum + count, 0) === 0 &&
+        Object.values(status.visibility_transitions ?? {})
+          .reduce((sum, count) => sum + count, 0) === 0
         ? status
         : null
     })
@@ -1877,6 +2501,7 @@ async function executeHarness() {
       } catch {}
     }
     await stopProcessGroup(clientWindow)
+    await stopProcessGroup(secondaryClientWindow)
     shellStopped = await stopProcessGroup(shell)
     compositorStopped = await stopProcessGroup(compositor)
     for (const fd of Object.values(fds)) closeSync(fd)

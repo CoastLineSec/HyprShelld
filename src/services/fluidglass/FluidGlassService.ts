@@ -12,10 +12,12 @@ import type {
   FluidGlassLayerTarget,
   FluidGlassMaterial,
   FluidGlassPhase,
+  FluidGlassPresentationHandoffRequest,
   FluidGlassPresentationMorph,
   FluidGlassProtocolClient,
   FluidGlassSession,
   FluidGlassStatus,
+  FluidGlassVisibilityTransition,
 } from "./types.ts"
 
 const REQUIRED_OPERATIONS = [
@@ -43,6 +45,27 @@ export interface FluidGlassRetryPolicy {
 export interface FluidGlassTargetUpdateOptions {
   readonly handoffTargetIds?: readonly string[]
   readonly morphs?: readonly FluidGlassTargetMorphRequest[]
+  readonly visibilityTransitions?:
+    readonly FluidGlassTargetVisibilityRequest[]
+}
+
+export interface FluidGlassTargetVisibilityRequest {
+  readonly targetId: string
+  readonly transitionId: string
+  readonly direction: "hide" | "reveal"
+  readonly edge: "top" | "bottom" | "left" | "right"
+  readonly sourceRect: Readonly<{
+    x: number
+    y: number
+    width: number
+    height: number
+  }>
+  readonly sourceRadius: number
+  readonly travel: number
+  readonly durationMs: number
+  readonly easing: "ease-out-cubic"
+  readonly output: string
+  readonly namespace: string
 }
 
 export interface FluidGlassTargetMorphRequest {
@@ -58,20 +81,36 @@ export interface FluidGlassTargetMorphRequest {
 export interface FluidGlassTargetUpdateResult {
   readonly acceptedHandoffTargetIds: readonly string[]
   readonly acceptedMorphs: readonly FluidGlassPresentationMorph[]
+  readonly acceptedVisibilityTransitions:
+    readonly FluidGlassVisibilityTransition[]
 }
 
 const NO_ACCEPTED_HANDOFFS: FluidGlassTargetUpdateResult = Object.freeze({
   acceptedHandoffTargetIds: Object.freeze([]),
   acceptedMorphs: Object.freeze([]),
+  acceptedVisibilityTransitions: Object.freeze([]),
 })
 
 const PRESENTATION_HANDOFF_TIMEOUT_MS = 750
+
+// A reveal has to create a layer surface, let the compositor map it, and reach a
+// first successful draw before the transition can activate. The handoff budget is
+// far too short for that, so visibility transitions get their own. The plugin caps
+// this at its advertised presentation-handoff limit.
+const VISIBILITY_TRANSITION_TIMEOUT_MS = 1_500
 
 const DEFAULT_RETRY: FluidGlassRetryPolicy = Object.freeze({
   maximumAttempts: 3,
   baseDelayMs: 250,
   unavailableDelayMs: 5_000,
 })
+
+function rejectedHandoffIndex(path: string): number | null {
+  const match = /^handoffs\[(\d+)\](?:\.|$)/.exec(path)
+  if (!match) return null
+  const index = Number.parseInt(match[1], 10)
+  return Number.isSafeInteger(index) ? index : null
+}
 
 export class FluidGlassService {
   private readonly client: FluidGlassProtocolClient
@@ -87,6 +126,9 @@ export class FluidGlassService {
   private presentationHandoffSupported = false
   private presentationMorphSupported = false
   private presentationOutputLocalMorphSupported = false
+  private visibilityTransitionSupported = false
+  private visibilityTransitionMaximumDurationMs = 0
+  private visibilityTransitionTimeoutMs = 0
   private presentationHandoffTimeoutMs = 0
   private rendererReady = false
   private running = false
@@ -110,6 +152,11 @@ export class FluidGlassService {
     new Map<string, FluidGlassTargetMorphRequest>()
   private acceptedMorphs: readonly FluidGlassPresentationMorph[] =
     Object.freeze([])
+  private requestedVisibilityTransitions =
+    new Map<string, FluidGlassTargetVisibilityRequest>()
+  private requestedVisibilityRevision = -1
+  private acceptedVisibilityTransitions:
+    readonly FluidGlassVisibilityTransition[] = Object.freeze([])
   private session: FluidGlassSession | null = null
   private owner: string | null = null
   private operationEpoch = 0
@@ -157,6 +204,8 @@ export class FluidGlassService {
       presentationMorphSupported: this.presentationMorphSupported,
       presentationOutputLocalMorphSupported:
         this.presentationOutputLocalMorphSupported,
+      visibilityTransitionSupported:
+        this.visibilityTransitionSupported,
       rendererReady: this.rendererReady,
       eventConnection: this.eventConnection,
       phase: this.phase,
@@ -207,6 +256,9 @@ export class FluidGlassService {
     this.presentationHandoffSupported = false
     this.presentationMorphSupported = false
     this.presentationOutputLocalMorphSupported = false
+    this.visibilityTransitionSupported = false
+    this.visibilityTransitionMaximumDurationMs = 0
+    this.visibilityTransitionTimeoutMs = 0
     this.presentationHandoffTimeoutMs = 0
     this.rendererReady = false
     this.eventConnection = "stopped"
@@ -258,7 +310,13 @@ export class FluidGlassService {
         }),
       )
     }
-    if (this.targetsEqual(next)) {
+    if (
+      this.targetsEqual(next) &&
+      (
+        (options.visibilityTransitions?.length ?? 0) === 0 ||
+        !this.visibilityTransitionSupported
+      )
+    ) {
       if (this.publishPromise) {
         await this.publishPromise
       }
@@ -267,6 +325,8 @@ export class FluidGlassService {
     const handoffCandidates = new Set<string>()
     const morphCandidates =
       new Map<string, FluidGlassTargetMorphRequest>()
+    const visibilityCandidates =
+      new Map<string, FluidGlassTargetVisibilityRequest>()
     if (
       this.presentationHandoffSupported &&
       this.session &&
@@ -279,6 +339,16 @@ export class FluidGlassService {
           previous &&
           successor &&
           previous.selector.namespace === successor.selector.namespace &&
+          this.isTargetPresented(targetId)
+        ) {
+          handoffCandidates.add(targetId)
+        }
+      }
+      for (const [targetId, successor] of next) {
+        const previous = this.desired.get(targetId)
+        if (
+          previous &&
+          JSON.stringify(previous) === JSON.stringify(successor) &&
           this.isTargetPresented(targetId)
         ) {
           handoffCandidates.add(targetId)
@@ -322,6 +392,29 @@ export class FluidGlassService {
         }
       }
     }
+    if (
+      this.visibilityTransitionSupported &&
+      this.session &&
+      this.visibilityTransitionMaximumDurationMs > 0 &&
+      this.visibilityTransitionTimeoutMs > 0
+    ) {
+      for (const transition of options.visibilityTransitions ?? []) {
+        const successor = next.get(transition.targetId)
+        if (
+          successor &&
+          successor.selector.namespace === transition.namespace &&
+          transition.durationMs > 0
+        ) {
+          visibilityCandidates.set(
+            transition.targetId,
+            Object.freeze({
+              ...transition,
+              sourceRect: Object.freeze({ ...transition.sourceRect }),
+            }),
+          )
+        }
+      }
+    }
     this.desired = next
     this.desiredRevision += 1
     const requestedRevision = this.desiredRevision
@@ -336,6 +429,11 @@ export class FluidGlassService {
     this.acceptedHandoffRevision = -1
     this.acceptedHandoffs.clear()
     this.acceptedMorphs = Object.freeze([])
+    this.requestedVisibilityTransitions = visibilityCandidates
+    this.requestedVisibilityRevision = visibilityCandidates.size > 0
+      ? this.desiredRevision
+      : -1
+    this.acceptedVisibilityTransitions = Object.freeze([])
     this.maximumReadinessSequence = 0
     this.resolved.clear()
     this.drawn.clear()
@@ -351,6 +449,20 @@ export class FluidGlassService {
     ) {
       return NO_ACCEPTED_HANDOFFS
     }
+    let acceptedVisibility = this.acceptedVisibilityTransitions
+    if (acceptedVisibility.some(({ state }) => state === "armed")) {
+      acceptedVisibility = Object.freeze(
+        (await Promise.all(
+          acceptedVisibility.map((transition) =>
+            this.waitForVisibilityActivation(transition)
+          ),
+        )).filter(
+          (transition): transition is FluidGlassVisibilityTransition =>
+            transition !== null,
+        ),
+      )
+      this.acceptedVisibilityTransitions = acceptedVisibility
+    }
     return Object.freeze({
       acceptedHandoffTargetIds: Object.freeze(
         [...this.acceptedHandoffs].sort((left, right) =>
@@ -358,6 +470,7 @@ export class FluidGlassService {
         ),
       ),
       acceptedMorphs: this.acceptedMorphs,
+      acceptedVisibilityTransitions: acceptedVisibility,
     })
   }
 
@@ -417,6 +530,9 @@ export class FluidGlassService {
       this.presentationHandoffSupported = false
       this.presentationMorphSupported = false
       this.presentationOutputLocalMorphSupported = false
+      this.visibilityTransitionSupported = false
+      this.visibilityTransitionMaximumDurationMs = 0
+    this.visibilityTransitionTimeoutMs = 0
       this.presentationHandoffTimeoutMs = 0
       this.rendererReady = false
       this.retryAttempts = 0
@@ -442,6 +558,9 @@ export class FluidGlassService {
     this.presentationHandoffSupported = false
     this.presentationMorphSupported = false
     this.presentationOutputLocalMorphSupported = false
+    this.visibilityTransitionSupported = false
+    this.visibilityTransitionMaximumDurationMs = 0
+    this.visibilityTransitionTimeoutMs = 0
     this.presentationHandoffTimeoutMs = 0
     this.rendererReady = false
     this.retryAttempts = 0
@@ -513,6 +632,34 @@ export class FluidGlassService {
     this.presentationOutputLocalMorphSupported =
       this.presentationMorphSupported &&
       morphCoordinateSpaces.includes("output-local")
+    const visibilityCapability =
+      capabilities.value.visibilityTransitions
+    this.visibilityTransitionSupported =
+      visibilityCapability?.layerTargets === true &&
+      visibilityCapability.translation &&
+      visibilityCapability.opacity &&
+      visibilityCapability.activation ===
+        "first-successful-draw" &&
+      visibilityCapability.anchor === "compositor-monotonic" &&
+      visibilityCapability.easings.includes("ease-out-cubic") &&
+      visibilityCapability.reversal &&
+      visibilityCapability.supersession &&
+      visibilityCapability.maximumDurationMs > 0
+    this.visibilityTransitionMaximumDurationMs =
+      this.visibilityTransitionSupported
+        ? visibilityCapability?.maximumDurationMs ?? 0
+        : 0
+    // The plugin validates a visibility transition's timeout against the same
+    // limit it advertises for presentation handoffs, not against the transition
+    // duration limit.
+    this.visibilityTransitionTimeoutMs =
+      this.visibilityTransitionSupported
+        ? Math.min(
+            VISIBILITY_TRANSITION_TIMEOUT_MS,
+            handoffCapability?.maximumTimeoutMs ??
+              VISIBILITY_TRANSITION_TIMEOUT_MS,
+          )
+        : 0
     if (!capabilities.value.renderingReady) {
       this.rendererReady = false
       const status = await this.client.runtimeStatus(cancellation.signal)
@@ -731,6 +878,9 @@ export class FluidGlassService {
     this.presentationHandoffSupported = false
     this.presentationMorphSupported = false
     this.presentationOutputLocalMorphSupported = false
+    this.visibilityTransitionSupported = false
+    this.visibilityTransitionMaximumDurationMs = 0
+    this.visibilityTransitionTimeoutMs = 0
     this.presentationHandoffTimeoutMs = 0
     this.rendererReady = false
     this.resolved.clear()
@@ -809,8 +959,15 @@ export class FluidGlassService {
             )
           : []
       const requestedMorphs = new Map(this.requestedMorphs)
-      const handoffs = requestedHandoffIds.length > 0
-        ? requestedHandoffIds.map((targetId) => Object.freeze({
+      const requestedVisibility =
+        this.requestedVisibilityRevision === revision
+          ? new Map(this.requestedVisibilityTransitions)
+          : new Map<string, FluidGlassTargetVisibilityRequest>()
+      let activeHandoffIds = [...requestedHandoffIds]
+      const wireHandoffs = (
+        targetIds: readonly string[],
+      ): FluidGlassPresentationHandoffRequest[] =>
+        targetIds.map((targetId) => Object.freeze({
             target_id: targetId,
             source_generation: session.generation,
             mode: "retain-until-drawn" as const,
@@ -847,32 +1004,83 @@ export class FluidGlassService {
                 }
               : {}),
           }))
+      let handoffs = activeHandoffIds.length > 0
+        ? wireHandoffs(activeHandoffIds)
+        : undefined
+      let visibilityTransitions = requestedVisibility.size > 0
+        ? [...requestedVisibility.values()].map((transition) =>
+            Object.freeze({
+              target_id: transition.targetId,
+              transition_id: transition.transitionId,
+              source_generation: session.generation,
+              direction: transition.direction,
+              edge: transition.edge,
+              source_rect: transition.sourceRect,
+              source_radius: transition.sourceRadius,
+              travel: transition.travel,
+              duration_ms: Math.min(
+                transition.durationMs,
+                this.visibilityTransitionMaximumDurationMs,
+              ),
+              easing: "ease-out-cubic" as const,
+              anchor: "compositor-monotonic" as const,
+              activation: "first-successful-draw" as const,
+              timeout_ms: this.visibilityTransitionTimeoutMs,
+              output: transition.output,
+              namespace: transition.namespace,
+            })
+          )
         : undefined
       this.drawn.clear()
       this.setPhase("publishing-generation")
-      let result = await this.client.replaceSession(
-        session,
-        {
+      const replace = () => this.client.replaceSession(
+        session, {
           generation,
           materials: { bar: this.material },
           targets,
           ...(handoffs ? { handoffs } : {}),
+          ...(visibilityTransitions
+            ? { visibility_transitions: visibilityTransitions }
+            : {}),
         },
         cancellation.signal,
       )
+      let result = await replace()
       if (!this.isCurrent(epoch, cancellation) || !this.sessionMatches(session)) return
+      while (!result.ok && handoffs) {
+        const rejectedIndex = rejectedHandoffIndex(result.error.path)
+        if (
+          rejectedIndex === null ||
+          rejectedIndex < 0 ||
+          rejectedIndex >= activeHandoffIds.length
+        ) {
+          break
+        }
+        const [rejectedTargetId] =
+          activeHandoffIds.splice(rejectedIndex, 1)
+        this.continuing.delete(rejectedTargetId)
+        this.requestedHandoffs.delete(rejectedTargetId)
+        this.requestedMorphs.delete(rejectedTargetId)
+        handoffs = activeHandoffIds.length > 0
+          ? wireHandoffs(activeHandoffIds)
+          : undefined
+        result = await replace()
+        if (!this.isCurrent(epoch, cancellation) || !this.sessionMatches(session)) return
+      }
+      if (!result.ok && visibilityTransitions) {
+        this.requestedVisibilityTransitions.clear()
+        this.requestedVisibilityRevision = -1
+        this.acceptedVisibilityTransitions = Object.freeze([])
+        this.emitStatus()
+        visibilityTransitions = undefined
+        result = await replace()
+        if (!this.isCurrent(epoch, cancellation) || !this.sessionMatches(session)) return
+      }
       if (!result.ok && handoffs) {
         this.clearHandoffState()
-        this.emitStatus()
-        result = await this.client.replaceSession(
-          session,
-          {
-            generation,
-            materials: { bar: this.material },
-            targets,
-          },
-          cancellation.signal,
-        )
+        activeHandoffIds = []
+        handoffs = undefined
+        result = await replace()
         if (!this.isCurrent(epoch, cancellation) || !this.sessionMatches(session)) return
       }
       if (!result.ok) {
@@ -897,7 +1105,7 @@ export class FluidGlassService {
       const acceptedHandoffs = new Set(
         (result.value.handoffs ?? [])
           .filter((handoff) =>
-            requestedHandoffIds.includes(handoff.targetId) &&
+            activeHandoffIds.includes(handoff.targetId) &&
             handoff.sourceGeneration === session.generation &&
             handoff.successorGeneration === generation &&
             handoff.state === "retained"
@@ -918,12 +1126,33 @@ export class FluidGlassService {
             ? [handoff.morph]
             : []
         })
+      const acceptedVisibility =
+        (result.value.visibilityTransitions ?? [])
+          .filter((transition) => {
+            const requested =
+              requestedVisibility.get(transition.targetId)
+            return (
+              requested !== undefined &&
+              transition.transitionId === requested.transitionId &&
+              transition.sourceGeneration === session.generation &&
+              transition.successorGeneration === generation &&
+              transition.direction === requested.direction &&
+              (transition.state === "armed" ||
+                transition.state === "active")
+            )
+          })
       if (revision === this.desiredRevision) {
         this.continuing = acceptedHandoffs
         this.retained = new Set(acceptedHandoffs)
         this.acceptedHandoffRevision = revision
         this.acceptedHandoffs = new Set(acceptedHandoffs)
         this.acceptedMorphs = Object.freeze(acceptedMorphs)
+        this.acceptedVisibilityTransitions =
+          Object.freeze(acceptedVisibility)
+      }
+      if (this.requestedVisibilityRevision === revision) {
+        this.requestedVisibilityTransitions.clear()
+        this.requestedVisibilityRevision = -1
       }
       if (this.requestedHandoffRevision === revision) {
         this.requestedHandoffs.clear()
@@ -939,7 +1168,10 @@ export class FluidGlassService {
       )
       this.scheduleSessionTimers()
       if (targets.length > 0 && revision === this.desiredRevision) {
-        if (acceptedMorphs.length > 0) {
+        if (
+          acceptedMorphs.length > 0 ||
+          acceptedVisibility.length > 0
+        ) {
           this.requestInspection()
         } else {
           await this.refreshReadiness()
@@ -967,6 +1199,46 @@ export class FluidGlassService {
     )
   }
 
+  private async waitForVisibilityActivation(
+    accepted: FluidGlassVisibilityTransition,
+  ): Promise<FluidGlassVisibilityTransition | null> {
+    const session = this.session
+    if (!session) return null
+    const deadline = this.clock.nowMs() + this.visibilityTransitionTimeoutMs
+    while (
+      this.running &&
+      this.session === session &&
+      this.clock.nowMs() <= deadline
+    ) {
+      const cancellation = new CancellationController()
+      const inspection = await this.client.inspectTarget(
+        session,
+        accepted.targetId,
+        cancellation.signal,
+      )
+      if (!inspection.ok) return null
+      const transition = inspection.value.visibilityTransition
+      if (
+        transition?.transitionId !== accepted.transitionId ||
+        transition.successorGeneration !== session.generation
+      ) {
+        return null
+      }
+      if (transition.state === "active") return transition
+      if (transition.state === "completed") return transition
+      if (
+        transition.state === "failed" ||
+        transition.state === "superseded"
+      ) {
+        return null
+      }
+      await new Promise<void>((resolve) => {
+        this.scheduler.schedule(16, resolve)
+      })
+    }
+    return null
+  }
+
   private sessionFailed(code: string, message: string): void {
     this.invalidateSession()
     this.fail("degraded", code, message)
@@ -979,6 +1251,9 @@ export class FluidGlassService {
     this.presentationHandoffSupported = false
     this.presentationMorphSupported = false
     this.presentationOutputLocalMorphSupported = false
+    this.visibilityTransitionSupported = false
+    this.visibilityTransitionMaximumDurationMs = 0
+    this.visibilityTransitionTimeoutMs = 0
     this.presentationHandoffTimeoutMs = 0
     this.rendererReady = false
     this.invalidateSession()
@@ -1217,5 +1492,8 @@ export class FluidGlassService {
     this.acceptedHandoffs.clear()
     this.requestedMorphs.clear()
     this.acceptedMorphs = Object.freeze([])
+    this.requestedVisibilityTransitions.clear()
+    this.requestedVisibilityRevision = -1
+    this.acceptedVisibilityTransitions = Object.freeze([])
   }
 }
