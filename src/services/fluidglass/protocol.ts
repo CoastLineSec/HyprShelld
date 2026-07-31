@@ -640,6 +640,9 @@ export function parseInspection(payload: string): FluidGlassResult<FluidGlassRea
     targetId: value.target.id,
     namespace: value.target.selector.namespace,
     state: value.state,
+    detail: typeof value.detail === "string" && value.detail.length > 0
+      ? value.detail
+      : null,
     handoff,
     visibilityTransition,
     presentations: Object.freeze(presentations),

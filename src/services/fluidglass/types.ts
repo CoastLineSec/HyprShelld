@@ -255,6 +255,10 @@ export interface FluidGlassReadiness {
   readonly targetId: string
   readonly namespace: string
   readonly state: string
+  // Why the plugin put the target in this state. Only "inactive" carries one
+  // today, and it is the only thing that separates "not drawable yet" from
+  // "not drawable at all".
+  readonly detail: string | null
   readonly handoff: FluidGlassPresentationHandoff | null
   readonly visibilityTransition: FluidGlassVisibilityTransition | null
   readonly presentations: readonly Readonly<{
@@ -327,6 +331,7 @@ export interface FluidGlassStatus {
   readonly resolvedTargets: number
   readonly drawnTargets: number
   readonly retainedTargets: number
+  readonly inactiveTargets: number
   readonly neutralTargets: number
   readonly activeGeneration: number | null
   readonly fallbackRequired: boolean

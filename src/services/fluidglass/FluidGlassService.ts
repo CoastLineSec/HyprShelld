@@ -141,6 +141,8 @@ export class FluidGlassService {
   private publishedRevision = -1
   private resolved = new Set<string>()
   private drawn = new Set<string>()
+  // Target id -> the plugin's reason it will not be drawn as published.
+  private inactive = new Map<string, string>()
   private continuing = new Set<string>()
   private retained = new Set<string>()
   private requestedHandoffs = new Set<string>()
@@ -213,6 +215,7 @@ export class FluidGlassService {
       resolvedTargets: this.resolved.size,
       drawnTargets: this.drawn.size,
       retainedTargets: this.retained.size,
+      inactiveTargets: this.inactive.size,
       neutralTargets: Math.max(
         0,
         this.desired.size -
@@ -437,6 +440,7 @@ export class FluidGlassService {
     this.maximumReadinessSequence = 0
     this.resolved.clear()
     this.drawn.clear()
+    this.inactive.clear()
     this.continuing = new Set(handoffCandidates)
     this.retained.clear()
     this.emitStatus()
@@ -499,6 +503,7 @@ export class FluidGlassService {
     this.maximumReadinessSequence = 0
     this.resolved.clear()
     this.drawn.clear()
+    this.inactive.clear()
     this.clearHandoffState()
     this.emitStatus()
     if (this.session && this.transportActive) {
@@ -722,6 +727,7 @@ export class FluidGlassService {
     if (this.desired.size === 0) {
       this.resolved.clear()
       this.drawn.clear()
+      this.inactive.clear()
       this.clearHandoffState()
       this.lastError = null
       this.lastSynchronization = "no-targets"
@@ -732,6 +738,7 @@ export class FluidGlassService {
     const resolved = new Set<string>()
     const drawn = new Set<string>()
     const retained = new Set<string>()
+    const inactive = new Map<string, string>()
     let awaitingResolution = false
     let terminalFailure = false
     let inspectionError: { code: string; message: string } | null = null
@@ -777,6 +784,14 @@ export class FluidGlassService {
         readiness.presentations.every((presentation) => presentation.state === "drawn")
       ) {
         drawn.add(targetId)
+      } else if (readiness.state === "inactive") {
+        // The plugin resolved the target and will never draw it as published —
+        // it is disabled, clipped to nothing, off every output, or outranked.
+        // Waiting is pointless; only a new publish can change it.
+        inactive.set(
+          targetId,
+          readiness.detail ?? "target is inactive",
+        )
       } else if (
         readiness.presentations.length === 0 &&
         (readiness.state === "accepted" || readiness.state === "unresolved")
@@ -810,20 +825,26 @@ export class FluidGlassService {
     this.drawn = drawn
     this.retained = retained
     this.continuing = new Set(retained)
+    this.inactive = inactive
     this.lastError = terminalFailure
       ? {
           code: "terminal-target-failure",
           message: "HyprFluidGlass reported a terminal target presentation failure",
         }
       : inspectionError
+    // Inactivity outranks awaiting-resolution: a target the plugin will not
+    // draw is the fact worth reporting, and reading it as "still resolving"
+    // is exactly the mistake that made this state invisible.
     this.lastSynchronization =
       drawn.size === this.desired.size
         ? "drawn"
         : terminalFailure
           ? "terminal-target-failure"
-          : awaitingResolution
-            ? "awaiting-resolution"
-            : "awaiting-draw"
+          : inactive.size > 0
+            ? "targets-inactive"
+            : awaitingResolution
+              ? "awaiting-resolution"
+              : "awaiting-draw"
     this.setPhase(
       drawn.size === this.desired.size
         ? "target-drawn"
@@ -832,6 +853,8 @@ export class FluidGlassService {
           : "awaiting-draw-acknowledgement",
     )
     this.emitStatus()
+    // An inactive target still gets polled: only the plugin knows when the
+    // panel lands back on an output, and nothing else would ever revisit it.
     if (drawn.size !== this.desired.size && !terminalFailure) {
       this.scheduleInspection()
     } else {
@@ -885,6 +908,7 @@ export class FluidGlassService {
     this.rendererReady = false
     this.resolved.clear()
     this.drawn.clear()
+    this.inactive.clear()
     this.clearHandoffState()
     this.lastSynchronization = "plugin-reload"
     this.lastError = {
@@ -907,6 +931,7 @@ export class FluidGlassService {
     this.eventConnection = "stopped"
     this.resolved.clear()
     this.drawn.clear()
+    this.inactive.clear()
     this.clearHandoffState()
     this.session = null
     this.owner = null
@@ -1032,6 +1057,9 @@ export class FluidGlassService {
           )
         : undefined
       this.drawn.clear()
+      // A new generation reassesses every target, so last generation's
+      // inactivity says nothing about this one.
+      this.inactive.clear()
       this.setPhase("publishing-generation")
       const replace = () => this.client.replaceSession(
         session, {
@@ -1102,6 +1130,7 @@ export class FluidGlassService {
       this.publishedRevision = revision
       this.resolved.clear()
       this.drawn.clear()
+      this.inactive.clear()
       const acceptedHandoffs = new Set(
         (result.value.handoffs ?? [])
           .filter((handoff) =>
@@ -1291,6 +1320,7 @@ export class FluidGlassService {
   ): void {
     this.resolved.clear()
     this.drawn.clear()
+    this.inactive.clear()
     this.clearHandoffState()
     this.lastError = { code, message }
     this.setPhase(phase)
@@ -1303,6 +1333,7 @@ export class FluidGlassService {
     this.publishedRevision = -1
     this.resolved.clear()
     this.drawn.clear()
+    this.inactive.clear()
     this.clearHandoffState()
     this.maximumReadinessSequence = 0
     this.cancelSessionTimers()
@@ -1400,6 +1431,7 @@ export class FluidGlassService {
       if (event.state === "disconnected") {
         this.resolved.clear()
         this.drawn.clear()
+        this.inactive.clear()
         this.clearHandoffState()
         this.lastSynchronization = "event-disconnected"
         this.lastError = {
@@ -1460,11 +1492,21 @@ export class FluidGlassService {
   private scheduleInspection(): void {
     if (!this.running || !this.session || this.desired.size === 0) return
     if (this.inspectionAttempts >= 40) {
-      this.lastSynchronization = "inspection-timeout"
-      this.lastError = {
-        code: "inspection-timeout",
-        message: "Fluid Glass target did not reach drawn readiness in time",
-      }
+      // The plugin knows why it never drew. Reporting a generic timeout when
+      // it has already said "offscreen" or "suppressed" is what sent the last
+      // investigation looking for a slow draw that was never going to happen.
+      const [targetId, reason] = [...this.inactive][0] ?? []
+      const inactive = targetId !== undefined && reason !== undefined
+      this.lastSynchronization = inactive ? "targets-inactive" : "inspection-timeout"
+      this.lastError = inactive
+        ? {
+            code: "target-inactive",
+            message: `HyprFluidGlass will not draw ${targetId}: ${reason}`,
+          }
+        : {
+            code: "inspection-timeout",
+            message: "Fluid Glass target did not reach drawn readiness in time",
+          }
       this.emitStatus()
       return
     }

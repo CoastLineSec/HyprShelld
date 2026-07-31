@@ -21,6 +21,7 @@ export interface RequestContext {
     resolvedTargets: number
     drawnTargets: number
     retainedTargets: number
+    inactiveTargets: number
     neutralTargets: number
     activeGeneration: number | null
     fallbackRequired: boolean
@@ -107,6 +108,7 @@ export function routeRequest(
           resolvedTargets: context.fluidGlass?.resolvedTargets ?? 0,
           drawnTargets: context.fluidGlass?.drawnTargets ?? 0,
           retainedTargets: context.fluidGlass?.retainedTargets ?? 0,
+          inactiveTargets: context.fluidGlass?.inactiveTargets ?? 0,
           neutralTargets: context.fluidGlass?.neutralTargets ?? 0,
           activeGeneration: context.fluidGlass?.activeGeneration ?? null,
           fallbackRequired: context.fluidGlass?.fallbackRequired ?? false,

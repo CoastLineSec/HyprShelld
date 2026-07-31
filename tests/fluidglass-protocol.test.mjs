@@ -366,6 +366,7 @@ test("parses session, replacement, heartbeat, inspection, and close results", ()
       targetId: "bar-DP-1",
       namespace: "hgs:bar:DP-1",
       state: "accepted",
+      detail: null,
       handoff: null,
       visibilityTransition: null,
       presentations: [{

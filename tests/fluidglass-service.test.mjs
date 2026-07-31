@@ -359,6 +359,7 @@ function inspection({
   targetId = "bar-DP-1",
   namespace = "hgs:bar:DP-1",
   state = "accepted",
+  detail = null,
   presentationStates = ["attached"],
   handoff = null,
   visibilityTransition = null,
@@ -369,6 +370,7 @@ function inspection({
     targetId,
     namespace,
     state,
+    detail,
     handoff,
     visibilityTransition,
     presentations: presentationStates.map((presentationState, index) => ({
@@ -2046,6 +2048,43 @@ test("unresolved targets remain in the resolution phase", async () => {
   await service.setDesiredTargets([target()])
   assert.equal(service.status.phase, "awaiting-target-resolution")
   assert.equal(service.status.fallbackRequired, true)
+})
+
+test("an inactive target is reported instead of read as still resolving", async () => {
+  const { service, client, options } = harness()
+  await service.start(options)
+  client.inspectResults.push(inspection({
+    state: "inactive",
+    detail: "target intersects no current output",
+    presentationStates: [],
+  }))
+  await service.setDesiredTargets([target()])
+  assert.equal(service.status.inactiveTargets, 1)
+  assert.equal(service.status.lastSynchronization, "targets-inactive")
+  // The old reading of this response — accepted with no presentations — is
+  // what made the shell wait for a draw that could never arrive.
+  assert.notEqual(service.status.lastSynchronization, "awaiting-resolution")
+  assert.equal(service.status.fallbackRequired, true)
+})
+
+test("a target that becomes drawable clears its inactivity", async () => {
+  const { service, client, events, options } = harness()
+  await service.start(options)
+  client.inspectResults.push(inspection({
+    state: "inactive",
+    detail: "target intersects no current output",
+    presentationStates: [],
+  }))
+  await service.setDesiredTargets([target()])
+  assert.equal(service.status.inactiveTargets, 1)
+  client.inspectResults.push(inspection({
+    state: "drawn",
+    presentationStates: ["drawn"],
+  }))
+  events.emit({ kind: "fluid-glass", source: "hgsglass", signal: "readiness" })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(service.status.inactiveTargets, 0)
+  assert.equal(service.status.lastSynchronization, "drawn")
 })
 
 test("heartbeat renewal cannot invalidate an in-flight generation", async () => {
