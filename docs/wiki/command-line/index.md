@@ -109,7 +109,15 @@ running, and opening it does not start the shell — so a configuration value
 that stops the shell booting can still be corrected. Running the command again
 focuses the open window instead of opening a second one.
 
-The window is currently empty. It has no settings in it yet.
+The window has two pages. Overview reports what the shell is doing now — its
+configuration path and validity, the surfaces process and its restart count,
+each panel's material and attachment, and Fluid Glass renderer state. About
+reports locations.
+
+Both pages are read-only. Nothing in Settings changes configuration yet.
+
+Overview reads the running shell. It does not start one, so it reports that the
+shell is not running rather than launching it.
 
 ## `quit`
 
