@@ -31,6 +31,7 @@ function validFacts() {
     girNamespaces: {
       "Astal-4.0": { available: true, detail: "Astal-4.0" },
       "GLibUnix-2.0": { available: true, detail: "GLibUnix-2.0" },
+      "GioUnix-2.0": { available: true, detail: "GioUnix-2.0" },
     },
     npmPackages: { missing: [], mismatched: [] },
     generated: { missing: [], stale: [] },

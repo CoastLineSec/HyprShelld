@@ -167,6 +167,7 @@ function collectFacts() {
     girNamespaces: {
       "Astal-4.0": girNamespace("Astal", "4.0"),
       "GLibUnix-2.0": girNamespace("GLibUnix", "2.0"),
+      "GioUnix-2.0": girNamespace("GioUnix", "2.0"),
     },
     npmPackages: projectNpmPackages(),
     generated: generatedState(agsMetadata, gnimMetadata),

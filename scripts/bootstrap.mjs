@@ -213,6 +213,11 @@ try {
   )
   run(
     "ags",
+    ["types", "GioUnix-2.0", "--directory", girRoot],
+    "GioUnix GIR declaration generation",
+  )
+  run(
+    "ags",
     ["types", "Gtk4LayerShell-1.0", "--directory", girRoot],
     "Gtk4LayerShell GIR declaration generation",
   )

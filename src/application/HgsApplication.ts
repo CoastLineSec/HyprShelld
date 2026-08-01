@@ -15,10 +15,10 @@ import type { HgsConfig } from "../config/types.ts"
 import { DiagnosticService } from "../diagnostics/DiagnosticService.ts"
 import { AgsCommandRunner } from "../services/process/AgsCommandRunner.ts"
 import {
-  InProcessSurfaceHost,
-  type SurfaceHost,
-  type SurfaceHostConfiguration,
-} from "../surfaces/SurfaceHost.ts"
+  SupervisedSurfaceHost,
+  resolveSurfacesExecutable,
+} from "../surfaces/SupervisedSurfaceHost.ts"
+import type { SurfaceHostConfiguration } from "../surfaces/SurfaceHost.ts"
 
 const APPLICATION_ID = "io.github.coastlinesec.hgs"
 const SIGINT = 2
@@ -39,14 +39,13 @@ export const HgsApplication = GObject.registerClass(
     private readonly commandRunner = new AgsCommandRunner()
     private readonly configService: ConfigService
     private readonly configurationReloader: ConfigurationReloadController
-    private cssProvider: Gtk.CssProvider | null = null
     private lifecycle: ShellLifecycle | null = null
     private readonly signalSources = new Set<number>()
-    private surfaceHost: SurfaceHost | null = null
+    private surfaceHost: SupervisedSurfaceHost | null = null
     private started = false
     private stopping: Promise<void> | null = null
 
-    constructor(private readonly stylesheet: string) {
+    constructor() {
       super({
         applicationId: APPLICATION_ID,
         flags: Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
@@ -123,20 +122,35 @@ export const HgsApplication = GObject.registerClass(
         return 0
       }
 
+      // Answering needs a round trip to the surfaces process, so the
+      // invocation is held open and completed once that returns. hold()
+      // keeps the application alive across the wait; the surfaces request
+      // has its own timeout, so a wedged child cannot hang the caller.
+      this.hold()
+      void this.answer(commandLine).finally(() => this.release())
+      return 0
+    }
+
+    private async answer(
+      commandLine: Gio.ApplicationCommandLine,
+    ): Promise<void> {
       const args = commandLine.get_arguments()
-      const surfaces = this.surfaceHost?.status
+      const surfaces = (await this.surfaceHost?.getStatus()) ?? null
       const result = routeRequest(args, {
         configuration: {
           path: this.configService.current?.path ?? null,
           validity: this.configService.current?.validity ?? "loading",
         },
         fluidGlass: surfaces?.fluidGlass,
-        hyprland: surfaces && {
-          available: surfaces.hyprland.available,
-          activeWorkspace: surfaces.hyprland.activeWorkspace,
-          workspaces: surfaces.hyprland.workspaces,
-          attachments: surfaces.hyprland.attachments,
-        },
+        hyprland: surfaces
+          ? {
+              available: surfaces.hyprland.available,
+              activeWorkspace: surfaces.hyprland.activeWorkspace,
+              workspaces: surfaces.hyprland.workspaces,
+              attachments: surfaces.hyprland.attachments,
+            }
+          : undefined,
+        surfaceProcess: this.surfaceHost?.health,
         bars: surfaces?.bars,
       })
 
@@ -157,19 +171,6 @@ export const HgsApplication = GObject.registerClass(
           return GLib.SOURCE_REMOVE
         })
       }
-
-      return result.exitCode
-    }
-
-    private loadStyles(display: Gdk.Display): Gtk.CssProvider {
-      const provider = new Gtk.CssProvider()
-      provider.load_from_string(this.stylesheet)
-      Gtk.StyleContext.add_provider_for_display(
-        display,
-        provider,
-        Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
-      )
-      return provider
     }
 
     private watchSignal(signal: number): void {
@@ -188,15 +189,9 @@ export const HgsApplication = GObject.registerClass(
         throw new Error("No GDK display is available")
       }
 
-      this.cssProvider = this.loadStyles(display)
-      const host = new InProcessSurfaceHost({
-        application: this,
-        display,
+      const host = new SupervisedSurfaceHost({
+        executable: resolveSurfacesExecutable(),
         diagnostics: this.diagnostics,
-        commandRunner: this.commandRunner,
-        compositorInstance:
-          GLib.getenv("HYPRLAND_INSTANCE_SIGNATURE") ?? "",
-        eventSocketPath: this.eventSocketPath(),
       })
       this.surfaceHost = host
       this.lifecycle = new ShellLifecycle({
@@ -209,15 +204,6 @@ export const HgsApplication = GObject.registerClass(
         stopSurfaces: () => host.stop(),
       })
       await this.lifecycle.start()
-    }
-
-    private eventSocketPath(): string {
-      return GLib.build_filenamev([
-        GLib.getenv("XDG_RUNTIME_DIR") ?? "",
-        "hypr",
-        GLib.getenv("HYPRLAND_INSTANCE_SIGNATURE") ?? "",
-        ".socket2.sock",
-      ])
     }
 
     private stopShell(): Promise<void> {
@@ -252,12 +238,6 @@ export const HgsApplication = GObject.registerClass(
       this.lifecycle = null
       this.surfaceHost = null
 
-      const display = Gdk.Display.get_default()
-      if (display && this.cssProvider) {
-        Gtk.StyleContext.remove_provider_for_display(display, this.cssProvider)
-      }
-
-      this.cssProvider = null
       this.started = false
       this.release()
       if (stopError !== null) throw stopError

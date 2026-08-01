@@ -1,4 +1,5 @@
 import type { BarStatus } from "../bar/types.ts"
+import type { SurfaceProcessHealth } from "../surfaces/protocol.ts"
 
 export interface RequestContext {
   configuration?: Readonly<{
@@ -54,6 +55,7 @@ export interface RequestContext {
         | "active-workspace-not-maximized"
     }>[]
   }>
+  surfaceProcess?: SurfaceProcessHealth
   bars?: BarStatus
 }
 
@@ -154,6 +156,11 @@ export function routeRequest(
           ),
         },
         running: true,
+        surfaceProcess: {
+          state: context.surfaceProcess?.state ?? "stopped",
+          restarts: context.surfaceProcess?.restarts ?? 0,
+          lastExitStatus: context.surfaceProcess?.lastExitStatus ?? null,
+        },
         bars: {
           count: context.bars?.count ?? 0,
           glass: context.bars?.glass ?? 0,

@@ -52,6 +52,7 @@ if [ -f "$here/${moduleName}" ]; then
 else
   module="${installedModule}"
 fi
+export HGS_RUNTIME_DIR="$here"
 exec env LD_PRELOAD="${preload}" ${interpreter} -m "$module" "$@"
 `
 }

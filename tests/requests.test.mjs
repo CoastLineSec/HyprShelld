@@ -43,6 +43,11 @@ test("defaults to a status response", () => {
         attachments: [],
       },
       running: true,
+      surfaceProcess: {
+        state: "stopped",
+        restarts: 0,
+        lastExitStatus: null,
+      },
       bars: {
         count: 0,
         glass: 0,

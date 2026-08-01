@@ -22,6 +22,7 @@ export const GENERATED_DECLARATIONS = Object.freeze([
   "@girs/gdk-4.0.d.ts",
   "@girs/gio-2.0.d.ts",
   "@girs/glib-2.0.d.ts",
+  "@girs/giounix-2.0.d.ts",
   "@girs/glibunix-2.0.d.ts",
   "@girs/gobject-2.0.d.ts",
   "@girs/gtk-4.0.d.ts",
@@ -225,7 +226,7 @@ export function evaluateEnvironment(facts) {
     }
   }
 
-  for (const namespace of ["Astal-4.0", "GLibUnix-2.0"]) {
+  for (const namespace of ["Astal-4.0", "GLibUnix-2.0", "GioUnix-2.0"]) {
     const fact = facts.girNamespaces?.[namespace]
     if (!fact?.available) {
       add(

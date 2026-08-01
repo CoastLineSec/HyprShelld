@@ -1,7 +1,6 @@
 import { exit, programArgs } from "system"
 
 import { HgsApplication } from "./application/HgsApplication"
-import stylesheet from "./styles/bar.css"
 
-const application = new HgsApplication(stylesheet)
+const application = new HgsApplication()
 exit(await application.runAsync(programArgs))

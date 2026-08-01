@@ -45,7 +45,9 @@ export interface SurfaceHost {
   start(configuration: SurfaceHostConfiguration): Promise<void>
   apply(configuration: SurfaceHostConfiguration): Promise<void>
   stop(): Promise<void>
-  readonly status: SurfaceHostStatus
+  // Asked for rather than observed. A supervised host answers null when its
+  // process is absent or does not reply in time.
+  getStatus(): Promise<SurfaceHostStatus | null>
 }
 
 export interface InProcessSurfaceHostOptions {
@@ -119,6 +121,10 @@ export class InProcessSurfaceHost implements SurfaceHost {
     )
   }
 
+  async getStatus(): Promise<SurfaceHostStatus | null> {
+    return this.status
+  }
+
   get status(): SurfaceHostStatus {
     return {
       fluidGlass: this.fluidGlass.status,
@@ -160,12 +166,12 @@ export class InProcessSurfaceHost implements SurfaceHost {
 
     this.surfacesStarted = true
     this.clock.start()
-    this.stopWorkspaceSubscription = this.hyprland.subscribeStatus((status) =>
-      this.surfaces.setWorkspaceStatus(status),
-    )
-    this.stopClockSubscription = this.clock.subscribe((status) =>
-      this.surfaces.setClockStatus(status),
-    )
+    this.stopWorkspaceSubscription = this.hyprland.subscribeStatus((status) => {
+      this.surfaces.setWorkspaceStatus(status)
+    })
+    this.stopClockSubscription = this.clock.subscribe((status) => {
+      this.surfaces.setClockStatus(status)
+    })
     this.stopTargetSubscription = this.surfaces.subscribeTargets(
       ({ targets, handoffTargetIds, morphs, visibilityTransitions }) =>
         this.fluidGlass

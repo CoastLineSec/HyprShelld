@@ -1,0 +1,167 @@
+import type { SurfaceHostConfiguration, SurfaceHostStatus } from "./SurfaceHost.ts"
+
+// Supervisor/surfaces messages, one JSON object per line.
+//
+// Status is a query result, not an event. It crosses this channel only when
+// something asks for it, so traffic is proportional to commands rather than to
+// render churn — an earlier push-on-change design put thousands of multi-
+// kilobyte snapshots through the pipe and deadlocked on its own back-pressure.
+//
+// The child's stdout carries this stream and nothing else. GJS routes both
+// console.log and console.error through the GLib log system to stderr, so
+// diagnostics reach the journal without touching the channel — but a bare
+// print() in the surfaces process would corrupt it.
+
+export type SupervisorMessage =
+  | {
+      readonly type: "configure"
+      readonly id: number
+      readonly configuration: SurfaceHostConfiguration
+    }
+  | { readonly type: "status"; readonly id: number }
+  | { readonly type: "stop" }
+
+export type SurfaceMessage =
+  | { readonly type: "ready" }
+  | {
+      readonly type: "result"
+      readonly id: number
+      readonly status?: SurfaceHostStatus
+      readonly error?: string
+    }
+
+export function encodeMessage(
+  message: SupervisorMessage | SurfaceMessage,
+): string {
+  // JSON.stringify cannot emit a raw newline, so one message is always one
+  // line and a partial write can never be mistaken for a complete message.
+  return `${JSON.stringify(message)}\n`
+}
+
+function parsed(line: string): Record<string, unknown> | null {
+  const trimmed = line.trim()
+  if (trimmed.length === 0) return null
+  let value: unknown
+  try {
+    value = JSON.parse(trimmed)
+  } catch {
+    return null
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null
+  }
+  return value as Record<string, unknown>
+}
+
+export function parseSupervisorMessage(line: string): SupervisorMessage | null {
+  const value = parsed(line)
+  if (!value) return null
+  if (value.type === "stop") return { type: "stop" }
+  if (typeof value.id !== "number" || !Number.isSafeInteger(value.id)) {
+    return null
+  }
+  if (value.type === "status") {
+    return { type: "status", id: value.id }
+  }
+  if (value.type === "configure") {
+    const configuration = value.configuration
+    if (
+      typeof configuration !== "object" ||
+      configuration === null ||
+      Array.isArray(configuration)
+    ) {
+      return null
+    }
+    const candidate = configuration as Record<string, unknown>
+    if (
+      typeof candidate.panel !== "object" ||
+      candidate.panel === null ||
+      typeof candidate.fluidGlass !== "object" ||
+      candidate.fluidGlass === null
+    ) {
+      return null
+    }
+    return {
+      type: "configure",
+      id: value.id,
+      configuration: configuration as unknown as SurfaceHostConfiguration,
+    }
+  }
+  return null
+}
+
+export function parseSurfaceMessage(line: string): SurfaceMessage | null {
+  const value = parsed(line)
+  if (!value) return null
+  if (value.type === "ready") return { type: "ready" }
+  if (value.type !== "result") return null
+  if (typeof value.id !== "number" || !Number.isSafeInteger(value.id)) {
+    return null
+  }
+  const status = value.status
+  const error = value.error
+  return {
+    type: "result",
+    id: value.id,
+    ...(typeof status === "object" && status !== null && !Array.isArray(status)
+      ? { status: status as unknown as SurfaceHostStatus }
+      : {}),
+    ...(typeof error === "string" ? { error } : {}),
+  }
+}
+
+// Splits a byte stream into complete lines, holding any trailing partial line
+// until the rest of it arrives.
+export class LineAssembler {
+  private pending = ""
+
+  push(chunk: string): string[] {
+    this.pending += chunk
+    const lines = this.pending.split("\n")
+    this.pending = lines.pop() ?? ""
+    return lines.filter((line) => line.trim().length > 0)
+  }
+
+  get buffered(): number {
+    return this.pending.length
+  }
+
+  reset(): void {
+    this.pending = ""
+  }
+}
+
+export type SurfaceProcessState =
+  | "starting"
+  | "running"
+  | "restarting"
+  | "failed"
+  | "stopped"
+
+export interface SurfaceProcessHealth {
+  readonly state: SurfaceProcessState
+  readonly restarts: number
+  readonly lastExitStatus: number | null
+}
+
+// Restart pacing for a crashed surfaces process.
+//
+// A surfaces fault that is deterministic — a bad configuration value, a
+// missing output — would otherwise respawn forever, flickering the desktop and
+// filling the journal. After the burst limit the process is left down and
+// reported instead, which mirrors the systemd unit's own policy for the shell.
+export const SURFACE_RESTART_BASE_DELAY_MS = 1_000
+export const SURFACE_RESTART_MAX_DELAY_MS = 8_000
+export const SURFACE_RESTART_BURST_LIMIT = 5
+export const SURFACE_RESTART_BURST_WINDOW_MS = 30_000
+
+// A surfaces process that stops answering is as broken as one that exited,
+// and must not be able to hang the command that asked.
+export const SURFACE_REQUEST_TIMEOUT_MS = 2_000
+
+export function surfaceRestartDelayMs(consecutiveFailures: number): number {
+  if (consecutiveFailures <= 0) return 0
+  const scaled =
+    SURFACE_RESTART_BASE_DELAY_MS * 2 ** (consecutiveFailures - 1)
+  return Math.min(scaled, SURFACE_RESTART_MAX_DELAY_MS)
+}
