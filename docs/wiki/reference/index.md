@@ -8,7 +8,8 @@
 | --- | --- |
 | Application ID | `io.github.coastlinesec.hgs` |
 | Configuration | `${XDG_CONFIG_HOME:-$HOME/.config}/hyprglassshell/config.json` |
-| Repository build | `build/hgs` |
+| Repository launcher | `build/hgs` |
+| Repository shell module | `build/hgs.js` |
 | User service name | `hgs.service` |
 | Primary Dash Panel ID | `dash1` |
 | Dash Panel runtime instance | `<panel-id>@<output-id>` |
@@ -69,7 +70,7 @@ local system time and does not display seconds.
 | `npm run verify:environment` | Verify the required development environment. |
 | `npm run typecheck` | Type-check first-party TypeScript and TSX. |
 | `npm test` | Run automated unit and contract tests. |
-| `npm run bundle` | Create `build/hgs`. |
+| `npm run bundle` | Create `build/hgs` and `build/hgs.js`. |
 | `npm run verify:systemd` | Validate the user unit against the local bundle. |
 | `npm run verify:install` | Exercise a temporary staged installation. |
 | `npm run verify:runtime` | Exercise the bundle in nested Hyprland. |

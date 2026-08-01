@@ -42,8 +42,11 @@ npm run check
 ```
 
 This verifies the environment, type-checks first-party source, runs automated
-tests, creates `build/hgs`, validates the systemd user unit, and tests a staged
-installation layout.
+tests, creates `build/hgs` and `build/hgs.js`, validates the systemd user unit,
+and tests a staged installation layout.
+
+`build/hgs` is a small launcher; `build/hgs.js` beside it holds the shell itself.
+Both are required, and the launcher uses the copy next to it when present.
 
 The nested runtime check is separate:
 

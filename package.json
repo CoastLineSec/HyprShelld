@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "bootstrap": "node scripts/bootstrap.mjs",
-    "bundle": "mkdir -p build && ags bundle src/main.tsx build/hgs --root . --gtk 4",
+    "bundle": "node scripts/build-bundle.mjs src/main.tsx hgs /usr/share/hgs/hgs.js",
     "check": "npm run verify:environment && npm run typecheck && npm run test && npm run bundle && npm run verify:systemd && npm run verify:install",
     "check:fast": "npm run verify:environment && npm run typecheck && npm run test",
     "preflight:legacy": "node scripts/check-legacy-installation.mjs",

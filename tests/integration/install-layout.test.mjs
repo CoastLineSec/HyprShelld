@@ -23,6 +23,7 @@ function runMake(target, installRoot) {
 
 test("stages and removes the runtime layout", () => {
   const installRoot = mkdtempSync(join(tmpdir(), "hgs-install-"))
+  const module = join(installRoot, "usr/share/hgs/hgs.js")
   const executable = join(installRoot, "usr/bin/hgs")
   const service = join(installRoot, "usr/lib/systemd/user/hgs.service")
   const readme = join(installRoot, "usr/share/doc/hgs/README.md")
@@ -31,6 +32,7 @@ test("stages and removes the runtime layout", () => {
     const install = runMake("install", installRoot)
     assert.equal(install.status, 0, install.stderr || install.stdout)
 
+    assert.equal(statSync(module).mode & 0o777, 0o644)
     assert.equal(statSync(executable).mode & 0o777, 0o755)
     assert.equal(statSync(service).mode & 0o777, 0o644)
     assert.equal(statSync(readme).mode & 0o777, 0o644)
@@ -44,9 +46,42 @@ test("stages and removes the runtime layout", () => {
 
     const uninstall = runMake("uninstall", installRoot)
     assert.equal(uninstall.status, 0, uninstall.stderr || uninstall.stdout)
+    assert.equal(existsSync(module), false)
     assert.equal(existsSync(executable), false)
     assert.equal(existsSync(service), false)
     assert.equal(existsSync(readme), false)
+  } finally {
+    rmSync(installRoot, { recursive: true, force: true })
+  }
+})
+
+test("the installed launcher runs the installed module", () => {
+  const installRoot = mkdtempSync(join(tmpdir(), "hgs-install-"))
+  const executable = join(installRoot, "usr/bin/hgs")
+
+  try {
+    const install = runMake("install", installRoot)
+    assert.equal(install.status, 0, install.stderr || install.stdout)
+
+    const launcher = readFileSync(executable, "utf8")
+
+    // The launcher must not carry its own payload. A bundle that decodes
+    // itself at runtime costs a megabyte on every invocation and names its
+    // scratch file from the first bytes of that payload, so two unrelated
+    // executables silently share one file.
+    assert.ok(
+      launcher.length < 1024,
+      `launcher should be a small script, got ${launcher.length} bytes`,
+    )
+    assert.doesNotMatch(launcher, /base64/)
+    assert.doesNotMatch(launcher, /-ags\.js/)
+
+    assert.match(launcher, /^#!\/usr\/bin\/bash$/m)
+    assert.match(launcher, /module="\/usr\/share\/hgs\/hgs\.js"/)
+    assert.match(launcher, /^exec env LD_PRELOAD=.* -m "\$module" "\$@"$/m)
+
+    const syntax = spawnSync("bash", ["-n", executable], { encoding: "utf8" })
+    assert.equal(syntax.status, 0, syntax.stderr)
   } finally {
     rmSync(installRoot, { recursive: true, force: true })
   }
