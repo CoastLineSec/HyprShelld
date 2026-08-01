@@ -10,11 +10,9 @@ import type {
 import {
   LineAssembler,
   SURFACE_REQUEST_TIMEOUT_MS,
-  SURFACE_RESTART_BURST_LIMIT,
-  SURFACE_RESTART_BURST_WINDOW_MS,
+  decideSurfaceRestart,
   encodeMessage,
   parseSurfaceMessage,
-  surfaceRestartDelayMs,
   type SupervisorMessage,
   type SurfaceProcessHealth,
   type SurfaceProcessState,
@@ -288,13 +286,13 @@ export class SupervisedSurfaceHost implements SurfaceHost {
       return
     }
 
-    const now = GLib.get_monotonic_time() / 1000
-    this.recentFailures = this.recentFailures.filter(
-      (at) => now - at < SURFACE_RESTART_BURST_WINDOW_MS,
+    const decision = decideSurfaceRestart(
+      this.recentFailures,
+      GLib.get_monotonic_time() / 1000,
     )
-    this.recentFailures.push(now)
+    this.recentFailures = [...decision.recentFailures]
 
-    if (this.recentFailures.length > SURFACE_RESTART_BURST_LIMIT) {
+    if (decision.action === "give-up") {
       this.state = "failed"
       this.diagnostics.error(
         "surfaces-restart-limit-reached",
@@ -307,7 +305,7 @@ export class SupervisedSurfaceHost implements SurfaceHost {
       return
     }
 
-    const delay = surfaceRestartDelayMs(this.recentFailures.length - 1)
+    const delay = decision.delayMs
     this.state = "restarting"
     this.restarts += 1
     this.diagnostics.warning(

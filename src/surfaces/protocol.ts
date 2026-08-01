@@ -165,3 +165,38 @@ export function surfaceRestartDelayMs(consecutiveFailures: number): number {
     SURFACE_RESTART_BASE_DELAY_MS * 2 ** (consecutiveFailures - 1)
   return Math.min(scaled, SURFACE_RESTART_MAX_DELAY_MS)
 }
+
+export interface SurfaceRestartDecision {
+  readonly action: "restart" | "give-up"
+  readonly delayMs: number
+  /** Failure times still inside the burst window, for the next decision. */
+  readonly recentFailures: readonly number[]
+}
+
+/**
+ * Whether a surfaces process that just exited should be restarted.
+ *
+ * Only failures inside the burst window count, so the limit measures a crash
+ * loop rather than a lifetime total: a process that runs for a while between
+ * failures is restarted indefinitely, while one that dies immediately gives up
+ * after the burst limit. Times are monotonic milliseconds.
+ */
+export function decideSurfaceRestart(
+  previousFailures: readonly number[],
+  failedAt: number,
+): SurfaceRestartDecision {
+  const recentFailures = [
+    ...previousFailures.filter(
+      (at) => failedAt - at < SURFACE_RESTART_BURST_WINDOW_MS,
+    ),
+    failedAt,
+  ]
+  if (recentFailures.length > SURFACE_RESTART_BURST_LIMIT) {
+    return { action: "give-up", delayMs: 0, recentFailures }
+  }
+  return {
+    action: "restart",
+    delayMs: surfaceRestartDelayMs(recentFailures.length - 1),
+    recentFailures,
+  }
+}
