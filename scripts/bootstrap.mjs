@@ -218,6 +218,11 @@ try {
   )
   run(
     "ags",
+    ["types", "Adw-1", "--directory", girRoot],
+    "Adw GIR declaration generation",
+  )
+  run(
+    "ags",
     ["types", "Gtk4LayerShell-1.0", "--directory", girRoot],
     "Gtk4LayerShell GIR declaration generation",
   )

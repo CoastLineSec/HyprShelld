@@ -60,7 +60,7 @@ export interface RequestContext {
 }
 
 export interface RequestResult {
-  action: "none" | "quit" | "reload"
+  action: "none" | "quit" | "reload" | "launch-settings"
   exitCode: number
   response: string
 }
@@ -255,6 +255,14 @@ export function routeRequest(
       return {
         ...success({ quitting: true }),
         action: "quit",
+      }
+    case "settings":
+      // Opens HGS Settings, which runs as its own independent application. A
+      // second invocation focuses the existing window rather than starting a
+      // second one.
+      return {
+        ...success({ opening: "settings" }),
+        action: "launch-settings",
       }
     default:
       return {

@@ -92,6 +92,25 @@ new generation — the same rule every other republish follows.
 An unreadable or invalid file reports a diagnostic and leaves the running
 material in place rather than falling back to defaults.
 
+## `settings`
+
+```sh
+./build/hgs settings
+```
+
+Opens HyprGlassShell Settings. A successful request returns exit status 0 and:
+
+```json
+{"ok":true,"result":{"opening":"settings"}}
+```
+
+Settings is a separate application. It does not require the shell to be
+running, and opening it does not start the shell — so a configuration value
+that stops the shell booting can still be corrected. Running the command again
+focuses the open window instead of opening a second one.
+
+The window is currently empty. It has no settings in it yet.
+
 ## `quit`
 
 ```sh

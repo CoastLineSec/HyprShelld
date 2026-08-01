@@ -27,10 +27,27 @@ test("stages and removes the runtime layout", () => {
   const executable = join(installRoot, "usr/bin/hgs")
   const service = join(installRoot, "usr/lib/systemd/user/hgs.service")
   const readme = join(installRoot, "usr/share/doc/hgs/README.md")
+  const settingsModule = join(installRoot, "usr/share/hgs/hgs-settings.js")
+  const settings = join(installRoot, "usr/libexec/hgs/hgs-settings")
+  const desktopEntry = join(
+    installRoot,
+    "usr/share/applications/io.github.coastlinesec.hgs.Settings.desktop",
+  )
 
   try {
     const install = runMake("install", installRoot)
     assert.equal(install.status, 0, install.stderr || install.stdout)
+
+    assert.equal(statSync(settingsModule).mode & 0o777, 0o644)
+    assert.equal(statSync(settings).mode & 0o777, 0o755)
+    assert.equal(statSync(desktopEntry).mode & 0o777, 0o644)
+
+    // One user-facing command. The Settings executable stays off PATH so
+    // there is a single contract to document and a single name that can
+    // collide with a legacy installation.
+    const entry = readFileSync(desktopEntry, "utf8")
+    assert.match(entry, /^Exec=hgs settings$/m)
+    assert.match(entry, /^StartupWMClass=io\.github\.coastlinesec\.hgs\.Settings$/m)
 
     assert.equal(statSync(module).mode & 0o777, 0o644)
     assert.equal(statSync(executable).mode & 0o777, 0o755)
@@ -46,6 +63,9 @@ test("stages and removes the runtime layout", () => {
 
     const uninstall = runMake("uninstall", installRoot)
     assert.equal(uninstall.status, 0, uninstall.stderr || uninstall.stdout)
+    assert.equal(existsSync(settingsModule), false)
+    assert.equal(existsSync(settings), false)
+    assert.equal(existsSync(desktopEntry), false)
     assert.equal(existsSync(module), false)
     assert.equal(existsSync(executable), false)
     assert.equal(existsSync(service), false)

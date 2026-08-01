@@ -148,6 +148,24 @@ function surfacesProcessIds(environment) {
     })
 }
 
+function settingsProcessIds(environment) {
+  return processIdsForModule("hgs-settings.js", environment)
+}
+
+function processIdsForModule(moduleName, environment) {
+  const result = run(["pgrep", "-f", moduleName])
+  if (result.status !== 0) return []
+  return result.stdout
+    .split("\n")
+    .map((line) => Number.parseInt(line.trim(), 10))
+    .filter((pid) => Number.isSafeInteger(pid) && pid > 0)
+    .filter((pid) => {
+      const runtimeDir = readProcessEnvironment(pid).get("XDG_RUNTIME_DIR")
+      return runtimeDir === environment.XDG_RUNTIME_DIR
+    })
+    .sort((left, right) => left - right)
+}
+
 function readProcessEnvironment(pid) {
   const values = new Map()
   let raw = ""
@@ -236,7 +254,10 @@ function resolvedMonitorWidth(output) {
     output.geometry.margins.right
 }
 
-function applicationNameOwned(environment) {
+function applicationNameOwned(
+  environment,
+  name = "io.github.coastlinesec.hgs",
+) {
   const result = run(
     [
       "gdbus",
@@ -248,7 +269,7 @@ function applicationNameOwned(environment) {
       "/org/freedesktop/DBus",
       "--method",
       "org.freedesktop.DBus.NameHasOwner",
-      "io.github.coastlinesec.hgs",
+      name,
     ],
     { env: environment },
   )
@@ -1780,6 +1801,66 @@ async function executeHarness() {
       )
       return namespaces.includes("hgs:dash:dash1:WAYLAND-1") ? true : null
     })
+
+    // Settings is a separate application, not a shell surface. It must open
+    // without the shell's involvement, and a second invocation must reach the
+    // running instance rather than starting another.
+    const settingsName = "io.github.coastlinesec.hgs.Settings"
+    assert.equal(
+      applicationNameOwned(nestedEnvironment, settingsName),
+      false,
+      "Settings was already running before it was opened",
+    )
+
+    const openSettings = run([shellExecutable, "settings"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(openSettings.status, 0, openSettings.stderr || openSettings.stdout)
+    assert.equal(
+      JSON.parse(openSettings.stdout)?.result?.opening,
+      "settings",
+    )
+
+    await poll("Settings to take its application name", () =>
+      applicationNameOwned(nestedEnvironment, settingsName) ? true : null,
+    )
+    const settingsPids = settingsProcessIds(nestedEnvironment)
+    assert.equal(
+      settingsPids.length,
+      1,
+      `expected one Settings process, saw ${settingsPids.length}`,
+    )
+
+    const reopenSettings = run([shellExecutable, "settings"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      reopenSettings.status,
+      0,
+      reopenSettings.stderr || reopenSettings.stdout,
+    )
+    await sleep(1_000)
+    assert.deepEqual(
+      settingsProcessIds(nestedEnvironment),
+      settingsPids,
+      "reopening Settings started a second process instead of focusing",
+    )
+
+    // Opening Settings must not disturb the shell it does not belong to.
+    const withSettings = shellStatus(nestedEnvironment)
+    assert.equal(withSettings?.bars?.count, 1)
+    assert.equal(withSettings?.surfaceProcess?.state, "running")
+
+    for (const pid of settingsPids) {
+      try {
+        process.kill(pid, "SIGTERM")
+      } catch {
+        // Already gone; the ownership poll below is the real check.
+      }
+    }
+    await poll("Settings to release its application name", () =>
+      applicationNameOwned(nestedEnvironment, settingsName) ? null : true,
+    )
 
     const quit = run([shellExecutable, "quit"], { env: nestedEnvironment })
     assert.equal(quit.status, 0, quit.stderr || quit.stdout)

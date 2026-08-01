@@ -130,15 +130,18 @@ test("rejects declarations generated for a stale system package", () => {
   assert.match(check.detail, /npm run bootstrap/)
 })
 
-test("reports an optional dependency without failing the environment", () => {
+test("missing libadwaita fails the environment", () => {
+  // Required rather than optional since the Settings application is built on
+  // it. A warning here would let a checkout reach the build step and fail
+  // there instead, with a worse message.
   const facts = validFacts()
   facts.native.libadwaita = { available: false, detail: "not installed" }
 
   const report = evaluateEnvironment(facts)
   const check = report.checks.find(({ id }) => id === "libadwaita")
-  assert.equal(report.ok, true)
-  assert.equal(check.status, "warning")
-  assert.equal(check.classification, "optional-dependency")
+  assert.equal(report.ok, false)
+  assert.equal(check.status, "error")
+  assert.equal(check.classification, "missing-dependency")
 })
 
 test("formats classified diagnostics without stack output", () => {

@@ -1,0 +1,74 @@
+import Adw from "gi://Adw?version=1"
+import Gio from "gi://Gio?version=2.0"
+import GLib from "gi://GLib?version=2.0"
+import GLibUnix from "gi://GLibUnix?version=2.0"
+import GObject from "gi://GObject?version=2.0"
+
+import { createSettingsWindow } from "./SettingsWindow"
+
+export const SETTINGS_APPLICATION_ID = "io.github.coastlinesec.hgs.Settings"
+
+const SIGINT = 2
+const SIGTERM = 15
+
+// HGS Settings.
+//
+// Independent of the shell on purpose. Settings writes the configuration that
+// decides whether the shell starts, so it has to survive a shell that will not
+// boot — otherwise recovering a bad value means editing JSON in a TTY. It also
+// configures things that exist without HGS at all: the Hyprland configuration,
+// the greeter, system backends.
+//
+// It is not an enhancement, has no type id, and cannot be disabled.
+export const SettingsApplication = GObject.registerClass(
+  class SettingsApplication extends Adw.Application {
+    private window: Adw.ApplicationWindow | null = null
+    private readonly signalSources = new Set<number>()
+
+    constructor() {
+      super({
+        applicationId: SETTINGS_APPLICATION_ID,
+        flags: Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
+      })
+      this.connect("shutdown", () => this.teardown())
+      this.watchSignal(SIGINT)
+      this.watchSignal(SIGTERM)
+    }
+
+    vfunc_activate(): void {
+      // A second invocation is forwarded here by GIO rather than starting a
+      // second process, so presenting the existing window is what makes
+      // `hgs settings` focus rather than duplicate.
+      if (!this.window) {
+        this.window = createSettingsWindow({ application: this })
+        this.window.connect("close-request", () => {
+          this.window = null
+          return false
+        })
+      }
+      this.window.present()
+    }
+
+    vfunc_command_line(commandLine: Gio.ApplicationCommandLine): number {
+      this.activate()
+      commandLine.done()
+      return 0
+    }
+
+    private watchSignal(signal: number): void {
+      let sourceId = 0
+      sourceId = GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal, () => {
+        this.signalSources.delete(sourceId)
+        this.quit()
+        return GLib.SOURCE_REMOVE
+      })
+      this.signalSources.add(sourceId)
+    }
+
+    private teardown(): void {
+      for (const source of this.signalSources) GLib.source_remove(source)
+      this.signalSources.clear()
+      this.window = null
+    }
+  },
+)

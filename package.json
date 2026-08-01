@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "bootstrap": "node scripts/bootstrap.mjs",
-    "bundle": "npm run bundle:shell && npm run bundle:surfaces",
+    "bundle": "npm run bundle:shell && npm run bundle:surfaces && npm run bundle:settings",
+    "bundle:settings": "node scripts/build-bundle.mjs src/settings/main.tsx hgs-settings /usr/share/hgs/hgs-settings.js",
     "bundle:shell": "node scripts/build-bundle.mjs src/main.tsx hgs /usr/share/hgs/hgs.js",
     "bundle:surfaces": "node scripts/build-bundle.mjs src/surfaces/main.tsx hgs-surfaces /usr/share/hgs/hgs-surfaces.js",
     "check": "npm run verify:environment && npm run typecheck && npm run test && npm run bundle && npm run verify:systemd && npm run verify:install",

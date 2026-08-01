@@ -22,6 +22,7 @@ export const GENERATED_DECLARATIONS = Object.freeze([
   "@girs/gdk-4.0.d.ts",
   "@girs/gio-2.0.d.ts",
   "@girs/glib-2.0.d.ts",
+  "@girs/adw-1.d.ts",
   "@girs/giounix-2.0.d.ts",
   "@girs/glibunix-2.0.d.ts",
   "@girs/gobject-2.0.d.ts",
@@ -163,13 +164,16 @@ export function evaluateEnvironment(facts) {
     }
   }
 
+  // Required rather than optional: the Settings application is built on
+  // libadwaita, and hand-rolling its rows is what produced the accessibility
+  // defects in the abandoned implementation.
   const adwaita = facts.native?.libadwaita
   add(
     "libadwaita",
     "libadwaita",
-    adwaita?.available ? "ok" : "warning",
-    adwaita?.available ? "available" : "optional-dependency",
-    adwaita?.available ? adwaita.version : adwaita?.detail ?? "not installed (optional)",
+    adwaita?.available ? "ok" : "error",
+    adwaita?.available ? "available" : "missing-dependency",
+    adwaita?.available ? adwaita.version : adwaita?.detail ?? "not found",
   )
 
   for (const [id, label] of [
