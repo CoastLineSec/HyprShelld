@@ -23,6 +23,7 @@ const requiredWikiFiles = [
   "shell/bar.md",
   "concepts/index.md",
   "configuration/index.md",
+  "settings/index.md",
   "appearance/fluid-glass.md",
   "command-line/index.md",
   "troubleshooting/index.md",

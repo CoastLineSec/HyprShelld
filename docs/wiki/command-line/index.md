@@ -109,18 +109,8 @@ running, and opening it does not start the shell — so a configuration value
 that stops the shell booting can still be corrected. Running the command again
 focuses the open window instead of opening a second one.
 
-The window has three pages. Overview reports what the shell is doing now — its
-configuration path and validity, the surfaces process and its restart count,
-each panel's material and attachment, and Fluid Glass renderer state. General
-changes Fluid Glass and the diagnostic level. About reports locations.
-
-Overview and About are read-only. General writes `config.json` and then asks the
-running shell to reload; see
-[Changing configuration from Settings](../configuration/index.md#changing-configuration-from-settings).
-
-Both reading status and requesting a reload go to the running shell. Neither
-starts one, so Settings reports that the shell is not running rather than
-launching it.
+See [Settings](../settings/index.md) for how the window is organised and what
+each page currently contains.
 
 ## `quit`
 

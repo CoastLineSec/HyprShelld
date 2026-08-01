@@ -1,18 +1,38 @@
 import type Gtk from "gi://Gtk?version=4.0"
 
 import { buildAboutPage } from "./about"
-import { buildGeneralPage } from "./general"
-import { buildOverviewPage } from "./overview"
+import { buildDiagnosticsPage } from "./diagnostics"
+import { buildFluidGlassPage } from "./fluidGlass"
+import { buildHomePage, type HomeNavigate } from "./home"
 
 export { SETTINGS_GROUPS, SETTINGS_PAGES } from "./descriptors.ts"
 
-const FACTORIES: Readonly<Record<string, () => Gtk.Widget>> = Object.freeze({
-  overview: buildOverviewPage,
-  general: buildGeneralPage,
-  about: buildAboutPage,
+/**
+ * What a page factory is given.
+ *
+ * `navigate` exists because a page may point at another page — Home is a set of
+ * shortcuts, and a landing page lists its drill-ins. A page never renders
+ * another page itself; it asks the window to.
+ */
+export interface PageContext {
+  readonly navigate: (pageId: string) => void
+}
+
+const FACTORIES: Readonly<
+  Record<string, (context: PageContext) => Gtk.Widget>
+> = Object.freeze({
+  home: ({ navigate }) => buildHomePage(navigate as HomeNavigate),
+  "fluid-glass": () => buildFluidGlassPage(),
+  "advanced/diagnostics": () => buildDiagnosticsPage(),
+  about: () => buildAboutPage(),
 })
 
-export function buildPage(id: string): Gtk.Widget | null {
+/** Whether a page has a view. Used to validate that every ready page renders. */
+export function hasPage(id: string): boolean {
+  return Object.hasOwn(FACTORIES, id)
+}
+
+export function buildPage(id: string, context: PageContext): Gtk.Widget | null {
   const factory = FACTORIES[id]
-  return factory ? factory() : null
+  return factory ? factory(context) : null
 }

@@ -16,6 +16,7 @@ normal system installation is not currently supported.
 - [Shell](shell/index.md)
 - [Concepts](concepts/index.md)
 - [Configuration](configuration/index.md)
+- [Settings](settings/index.md)
 - [Fluid Glass](appearance/fluid-glass.md)
 - [Command line](command-line/index.md)
 - [Troubleshooting](troubleshooting/index.md)

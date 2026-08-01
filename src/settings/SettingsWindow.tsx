@@ -1,22 +1,29 @@
 import Adw from "gi://Adw?version=1"
+import GLib from "gi://GLib?version=2.0"
 import Gtk from "gi://Gtk?version=4.0"
 
 import {
   SETTINGS_GROUPS,
   SETTINGS_PAGES,
   buildPage,
+  hasPage,
 } from "./pages/index.ts"
 import {
+  childrenOf,
+  pageById,
   sidebarRows,
   validateSettingsRegistry,
+  type RegistryView,
   type SettingsPageDescriptor,
 } from "./registry.ts"
+import { searchSettings } from "./search.ts"
 
-const DEFAULT_WIDTH = 960
-const DEFAULT_HEIGHT = 640
+const DEFAULT_WIDTH = 1000
+const DEFAULT_HEIGHT = 680
 const MINIMUM_WIDTH = 600
 const MINIMUM_HEIGHT = 400
-const SIDEBAR_WIDTH = 240
+const SIDEBAR_WIDTH = 260
+const MOUSE_BACK_BUTTON = 8
 
 function headingRow(title: string): Gtk.ListBoxRow {
   const label = new Gtk.Label({
@@ -38,17 +45,57 @@ function pageRow(page: SettingsPageDescriptor): Gtk.ListBoxRow {
   const row = new Adw.ActionRow({ title: page.title })
   if (page.description) row.set_subtitle(page.description)
   row.add_prefix(new Gtk.Image({ iconName: page.iconName }))
+  if (page.status === "planned") row.set_sensitive(false)
   return row as unknown as Gtk.ListBoxRow
 }
 
-// A registry that does not resolve is reported, not rendered blank. The
-// abandoned implementation shipped without this check and a broken page
-// produced an empty content area with nothing to act on.
-function registryFailurePage(problems: readonly { message: string }[]): Gtk.Widget {
+// A registry that does not resolve is reported, not rendered blank. A broken
+// declaration producing an empty pane leaves a reader with nothing to act on.
+function registryFailurePage(
+  problems: readonly { message: string }[],
+): Gtk.Widget {
   return new Adw.StatusPage({
     title: "Settings could not be shown",
     description: problems.map(({ message }) => message).join("\n"),
     iconName: "dialog-error-symbolic",
+  })
+}
+
+/**
+ * A category that has drill-ins but no settings of its own.
+ *
+ * Showing what is inside before a reader commits to opening it is the one thing
+ * a deep settings application cannot do without: the sidebar says a category
+ * exists, and this says what it contains.
+ */
+function landingPage(
+  page: SettingsPageDescriptor,
+  children: readonly SettingsPageDescriptor[],
+  navigate: (id: string) => void,
+): Gtk.Widget {
+  const preferences = new Adw.PreferencesPage()
+  const group = new Adw.PreferencesGroup()
+  if (page.description) group.set_description(page.description)
+
+  for (const child of children) {
+    const row = new Adw.ActionRow({ title: child.title, activatable: true })
+    if (child.description) row.set_subtitle(child.description)
+    row.add_prefix(new Gtk.Image({ iconName: child.iconName }))
+    row.add_suffix(new Gtk.Image({ iconName: "go-next-symbolic" }))
+    if (child.status === "planned") row.set_sensitive(false)
+    row.connect("activated", () => navigate(child.id))
+    group.add(row)
+  }
+
+  preferences.add(group)
+  return preferences
+}
+
+function placeholderPage(page: SettingsPageDescriptor): Gtk.Widget {
+  return new Adw.StatusPage({
+    title: page.title,
+    description: "This page has no settings yet.",
+    iconName: page.iconName,
   })
 }
 
@@ -59,11 +106,12 @@ export interface SettingsWindowOptions {
 // The Settings window.
 //
 // Flat sidebar: groups are headings, never collapsible sections. Depth belongs
-// in drill-in pages so a reader can always see where they are.
+// in drill-in pages, which the navigation view pushes so a reader always has a
+// back button and can see where they are.
 //
-// Stock libadwaita appearance — the window follows the user's GTK theme,
-// colour scheme, icon theme, font and scaling with no HGS overrides. The HGS
-// theme layer its other presentation modes need does not exist yet.
+// Stock libadwaita appearance — the window follows the user's GTK theme, colour
+// scheme, icon theme, font and scaling with no HGS overrides. The HGS theme
+// layer its other presentation modes need does not exist yet.
 export function createSettingsWindow(
   options: SettingsWindowOptions,
 ): Adw.ApplicationWindow {
@@ -84,79 +132,168 @@ export function createSettingsWindow(
     return window
   }
 
-  const rows = sidebarRows(SETTINGS_GROUPS, SETTINGS_PAGES)
+  // Planned pages reserve their place in the taxonomy without being shown. The
+  // variable reveals them greyed so the skeleton can be navigated while it is
+  // being filled in.
+  const view: RegistryView = {
+    includePlanned: GLib.getenv("HGS_SETTINGS_SHOW_PLANNED") === "1",
+  }
+
+  const navigationView = new Adw.NavigationView()
+
+  const contentFor = (page: SettingsPageDescriptor): Gtk.Widget => {
+    const built = buildPage(page.id, { navigate: (id) => navigate(id) })
+    if (built) return built
+    const children = childrenOf(SETTINGS_PAGES, page.id, view)
+    if (children.length > 0) return landingPage(page, children, navigate)
+    return placeholderPage(page)
+  }
+
+  const navigationPageFor = (
+    page: SettingsPageDescriptor,
+  ): Adw.NavigationPage => {
+    const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL })
+    box.append(new Adw.HeaderBar())
+    const content = contentFor(page)
+    content.set_vexpand(true)
+    box.append(content)
+    return new Adw.NavigationPage({ title: page.title, child: box })
+  }
+
+  // A drill-in pushes onto the stack; a top-level page replaces it, so
+  // selecting a category in the sidebar always starts from the top.
+  function navigate(id: string): void {
+    const page = pageById(SETTINGS_PAGES, id)
+    if (!page) return
+    if (page.parent === undefined) {
+      navigationView.replace([navigationPageFor(page)])
+      return
+    }
+    navigationView.push(navigationPageFor(page))
+  }
+
   const list = new Gtk.ListBox({ selectionMode: Gtk.SelectionMode.SINGLE })
   list.add_css_class("navigation-sidebar")
 
-  const selectable: SettingsPageDescriptor[] = []
+  const rowPages = new Map<Gtk.ListBoxRow, SettingsPageDescriptor>()
+  const rowById = new Map<string, Gtk.ListBoxRow>()
+  const rows = sidebarRows(SETTINGS_GROUPS, SETTINGS_PAGES, view)
   for (const row of rows) {
     if (row.kind === "heading") {
       list.append(headingRow(row.title))
       continue
     }
-    list.append(pageRow(row.page))
-    selectable.push(row.page)
-  }
-
-  const content = new Adw.Bin()
-  const contentPage = new Adw.NavigationPage({
-    title: "Settings",
-    child: (() => {
-      const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL })
-      box.append(new Adw.HeaderBar())
-      box.append(content)
-      content.set_vexpand(true)
-      return box
-    })(),
-  })
-
-  const show = (page: SettingsPageDescriptor): void => {
-    contentPage.set_title(page.title)
-    const built = buildPage(page.id)
-    content.set_child(
-      built ??
-        new Adw.StatusPage({
-          title: page.title,
-          description: `No view is registered for "${page.id}".`,
-          iconName: "dialog-error-symbolic",
-        }),
-    )
+    const widget = pageRow(row.page)
+    list.append(widget)
+    rowPages.set(widget, row.page)
+    rowById.set(row.page.id, widget)
   }
 
   list.connect("row-selected", (_source, row) => {
     if (!row) return
-    const index = [...list].indexOf(row)
-    let seen = 0
-    for (let at = 0; at <= index; at += 1) {
-      if (rows[at]?.kind === "page") seen += 1
-    }
-    const page = selectable[seen - 1]
-    if (page) show(page)
+    const page = rowPages.get(row)
+    if (page) navigate(page.id)
   })
 
-  const scroller = new Gtk.ScrolledWindow({
+  // Search results replace the list while a query is typed, and the list comes
+  // back on Escape. Results carry their full path, because a hit is only useful
+  // if a reader can see where it lives.
+  const results = new Gtk.ListBox({ selectionMode: Gtk.SelectionMode.NONE })
+  results.add_css_class("navigation-sidebar")
+
+  const search = new Gtk.SearchEntry({
+    placeholderText: "Search settings",
+    marginTop: 6,
+    marginBottom: 6,
+    marginStart: 6,
+    marginEnd: 6,
+  })
+
+  const stack = new Gtk.Stack()
+  const listScroller = new Gtk.ScrolledWindow({
     child: list,
     hscrollbarPolicy: Gtk.PolicyType.NEVER,
     vexpand: true,
   })
+  const resultScroller = new Gtk.ScrolledWindow({
+    child: results,
+    hscrollbarPolicy: Gtk.PolicyType.NEVER,
+    vexpand: true,
+  })
+  stack.add_named(listScroller, "list")
+  stack.add_named(resultScroller, "results")
+
+  search.connect("search-changed", () => {
+    const query = search.get_text()
+    if (query.trim().length === 0) {
+      stack.set_visible_child_name("list")
+      return
+    }
+    let child = results.get_first_child()
+    while (child) {
+      const next = child.get_next_sibling()
+      results.remove(child)
+      child = next
+    }
+    const hits = searchSettings(SETTINGS_PAGES, query, view)
+    if (hits.length === 0) {
+      const empty = new Adw.ActionRow({ title: "No results", selectable: false })
+      results.append(empty)
+    }
+    for (const hit of hits) {
+      const row = new Adw.ActionRow({
+        title: hit.page.title,
+        subtitle: hit.path,
+        activatable: true,
+      })
+      row.add_prefix(new Gtk.Image({ iconName: hit.page.iconName }))
+      row.connect("activated", () => {
+        // A drill-in hit opens its parent first, so back leads somewhere sane.
+        if (hit.page.parent !== undefined) navigate(hit.page.parent)
+        navigate(hit.page.id)
+        search.set_text("")
+      })
+      results.append(row)
+    }
+    stack.set_visible_child_name("results")
+  })
+  search.connect("stop-search", () => {
+    search.set_text("")
+    stack.set_visible_child_name("list")
+  })
+
   const sidebarBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL })
   sidebarBox.append(new Adw.HeaderBar())
-  sidebarBox.append(scroller)
+  sidebarBox.append(search)
+  sidebarBox.append(stack)
 
   const split = new Adw.NavigationSplitView({
     sidebar: new Adw.NavigationPage({
       title: "HyprGlassShell",
       child: sidebarBox,
     }),
-    content: contentPage,
+    content: new Adw.NavigationPage({
+      title: "Settings",
+      child: navigationView,
+    }),
     minSidebarWidth: SIDEBAR_WIDTH,
     maxSidebarWidth: SIDEBAR_WIDTH,
   })
 
   window.set_content(split)
 
-  const first = list.get_row_at_index(rows[0]?.kind === "heading" ? 1 : 0)
-  if (first) list.select_row(first)
+  // The mouse back button navigates back, as it does everywhere else.
+  const backGesture = new Gtk.GestureClick({ button: MOUSE_BACK_BUTTON })
+  backGesture.connect("pressed", () => {
+    navigationView.pop()
+  })
+  window.add_controller(backGesture)
+
+  const first = rows.find((row) => row.kind === "page")
+  if (first && first.kind === "page") {
+    const widget = rowById.get(first.page.id)
+    if (widget) list.select_row(widget)
+  }
 
   return window
 }
