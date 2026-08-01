@@ -27,6 +27,13 @@ export const SETTINGS_PAGES: readonly SettingsPageDescriptor[] = Object.freeze([
     description: "What the shell is doing right now",
   },
   {
+    id: "general",
+    title: "General",
+    group: "shell",
+    iconName: "preferences-system-symbolic",
+    description: "Appearance and diagnostics",
+  },
+  {
     id: "about",
     title: "About",
     group: "system",

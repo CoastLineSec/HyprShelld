@@ -237,7 +237,48 @@ Pixel values are design pixels; the compositor applies the output scale once.
 - A version less than 1 cannot be migrated and uses defaults.
 
 Configuration loading is read-only. In-memory migration does not create,
-rewrite, or back up `config.json`.
+rewrite, or back up `config.json`. The shell never writes the file; only
+Settings does.
+
+## Changing configuration from Settings
+
+The General page in HyprGlassShell Settings changes `fluidGlass.enabled` and
+`diagnostics.level`, writes `config.json`, and asks the running shell to reload.
+Every other value is edited by hand.
+
+A write changes only the field in question:
+
+- Fields the file does not state stay unstated. Saving a setting does not
+  expand a short file into the complete document above.
+- Fields HyprGlassShell does not recognise are preserved exactly, including the
+  unknown fields it reports as warnings.
+- Key order is preserved. Indentation is normalised to two spaces.
+- The file is replaced by writing a sibling temporary file and renaming it over
+  the destination, so a reader sees either the previous content or the new
+  content, never a partial file. The file keeps its permissions. This is not a
+  durability guarantee: a power loss can still lose a completed write.
+
+A write is refused, leaving the file untouched, when:
+
+- the resulting document would be invalid or of an unsupported version, which
+  is the same judgement the shell applies when it loads the file;
+- the file changed on disk after Settings read it, such as an edit in a text
+  editor while the window was open;
+- the file is not valid JSON, or its root is not an object. A file in that
+  state is left for a person to repair rather than overwritten.
+
+Settings reports a refused write and shows the value currently in the file.
+
+A version 1 document keeps its version when a field version 1 understands is
+written, and is raised to version 2 when a field only version 2 has is written.
+Writing a Dash Panel field into a version 1 document without raising the version
+would leave the value inert, because migration replaces `dashPanels` wholesale.
+
+After a successful write, Settings asks the running shell to reload. The shell
+answers the request before it re-reads the file, so a successful request means
+the command was accepted rather than that the new values are already live. The
+Overview page reports the validity the shell ended up with. When no shell is
+running the file is still written, and Settings says nothing changed on screen.
 
 Enabling Fluid Glass requires a compatible, renderer-ready HyprFluidGlass
 plugin in the same Hyprland instance. Missing or incompatible plugin support

@@ -84,3 +84,19 @@ export type ConfigReadResult =
 export interface ConfigFileSystem {
   readText(path: string): Promise<ConfigReadResult>
 }
+
+export type ConfigWriteResult =
+  | Readonly<{ status: "written" }>
+  | Readonly<{ status: "error"; message: string }>
+
+/**
+ * A file system that can also replace the configuration file.
+ *
+ * `writeTextAtomically` must leave either the previous content or the new
+ * content in place; a reader must never observe a partially written file.
+ * `ConfigService` needs only `ConfigFileSystem`, so the shell's read path is
+ * unaffected by write support.
+ */
+export interface WritableConfigFileSystem extends ConfigFileSystem {
+  writeTextAtomically(path: string, content: string): Promise<ConfigWriteResult>
+}
