@@ -132,6 +132,37 @@ function nestedJson(environment, instance, command) {
   return JSON.parse(result.stdout)
 }
 
+// Surfaces processes belonging to this nested run only. Matching on the module
+// path alone would also find the developer's own desktop, and this test kills
+// what it finds.
+function surfacesProcessIds(environment) {
+  const result = run(["pgrep", "-f", "hgs-surfaces.js"])
+  if (result.status !== 0) return []
+  return result.stdout
+    .split("\n")
+    .map((line) => Number.parseInt(line.trim(), 10))
+    .filter((pid) => Number.isSafeInteger(pid) && pid > 0)
+    .filter((pid) => {
+      const runtimeDir = readProcessEnvironment(pid).get("XDG_RUNTIME_DIR")
+      return runtimeDir === environment.XDG_RUNTIME_DIR
+    })
+}
+
+function readProcessEnvironment(pid) {
+  const values = new Map()
+  let raw = ""
+  try {
+    raw = readFileSync(`/proc/${pid}/environ`, "utf8")
+  } catch {
+    return values
+  }
+  for (const entry of raw.split("\0")) {
+    const at = entry.indexOf("=")
+    if (at > 0) values.set(entry.slice(0, at), entry.slice(at + 1))
+  }
+  return values
+}
+
 function shellStatus(environment) {
   const result = run([shellExecutable, "status"], { env: environment })
   if (result.status !== 0) return null
@@ -1691,6 +1722,64 @@ async function executeHarness() {
       return { parsed, namespace }
     })
     assert.equal(layers.namespace, "hgs:dash:dash1:WAYLAND-1")
+
+    // The reason the surfaces run in their own process: a fault there must
+    // cost the panels and nothing else. Kill the child outright and require
+    // that the supervisor keeps answering throughout and brings it back.
+    const surfacesBefore = surfacesProcessIds(nestedEnvironment)
+    assert.equal(
+      surfacesBefore.length,
+      1,
+      `expected one surfaces process, saw ${surfacesBefore.length}`,
+    )
+
+    const beforeKill = shellStatus(nestedEnvironment)
+    assert.equal(beforeKill?.surfaceProcess?.state, "running")
+    assert.equal(beforeKill?.surfaceProcess?.restarts, 0)
+
+    process.kill(surfacesBefore[0], "SIGKILL")
+
+    // The isolation claim is that the supervisor keeps answering, not that the
+    // outage is observable — the first restart is deliberately immediate, so
+    // the child is usually back before a status call can catch it missing.
+    // Every request from here on must therefore succeed; a null answer means
+    // the supervisor went down with its child, which is the failure this whole
+    // split exists to prevent.
+    const recovered = await poll(
+      "the supervisor to restart the surfaces process",
+      () => {
+        const current = shellStatus(nestedEnvironment)
+        if (!current) {
+          throw new Error(
+            "the supervisor stopped answering after the surfaces process was killed",
+          )
+        }
+        assert.equal(current.running, true)
+        return current.surfaceProcess?.state === "running" &&
+          current.surfaceProcess?.restarts === 1 &&
+          current.bars?.count === 1 &&
+          current.bars?.outputs?.[0]?.monitor === "WAYLAND-1"
+          ? current
+          : null
+      },
+    )
+    assert.equal(recovered.surfaceProcess.restarts, 1)
+    assert.equal(recovered.surfaceProcess.lastExitStatus !== null, true)
+
+    const surfacesAfter = surfacesProcessIds(nestedEnvironment)
+    assert.equal(surfacesAfter.length, 1)
+    assert.notEqual(
+      surfacesAfter[0],
+      surfacesBefore[0],
+      "the surfaces process was not actually replaced",
+    )
+
+    await poll("the restarted surfaces to expose their layer again", () => {
+      const namespaces = collectStrings(
+        nestedJson(environment, instance, "layers"),
+      )
+      return namespaces.includes("hgs:dash:dash1:WAYLAND-1") ? true : null
+    })
 
     const quit = run([shellExecutable, "quit"], { env: nestedEnvironment })
     assert.equal(quit.status, 0, quit.stderr || quit.stdout)
