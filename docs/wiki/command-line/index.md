@@ -9,8 +9,9 @@ npm run bundle
 ./build/hgs
 ```
 
-Use the repository-local executable while the verified legacy installation
-collision remains.
+An installed shell answers the same commands as `hgs`, without the `./build/`
+prefix. Use `./build/hgs` when a legacy installation still owns the plain
+command; see [Getting started](../getting-started/index.md).
 
 ## `ping`
 

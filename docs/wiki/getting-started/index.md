@@ -2,8 +2,8 @@
 
 [Back to the HyprGlassShell Wiki](../index.md)
 
-The current repository supports development and isolated runtime verification.
-It does not provide a supported normal system-installation workflow.
+The current repository supports development, isolated runtime verification, and
+a system installation that runs the shell from a systemd user service.
 
 ## Requirements
 
@@ -86,15 +86,35 @@ shell process running and stop it cleanly from another terminal:
 ./build/hgs quit
 ```
 
+## Install
+
+```sh
+sudo make install
+systemctl --user enable --now hgs.service
+```
+
+This installs the shell module to `/usr/share/hgs/hgs.js`, its launcher to
+`/usr/bin/hgs`, and the user unit to `/usr/lib/systemd/user/hgs.service`. The
+service starts the shell with the graphical session and restarts it on failure.
+`make uninstall` removes every installed path.
+
+An installed shell answers the same commands as the repository build, without
+the `./build/` prefix:
+
+```sh
+hgs status
+```
+
 ## Legacy command collision
 
 An older Go or Quickshell installation can own the same `hgs` executable or
-`hgs.service` name. Do not use an ambiguous `hgs` command while that collision
-exists. Use `./build/hgs` for this repository and diagnose the machine with:
+`hgs.service` name. A user unit in `~/.config/systemd/user/` also shadows the
+installed one. Diagnose a machine with:
 
 ```sh
 npm run preflight:legacy
 ```
 
-The preflight is read-only. Exit status 2 means it confirmed a legacy
-collision; it does not remove, stop, enable, disable, or replace anything.
+The preflight is read-only. Exit status 2 means it confirmed a collision; it
+does not remove, stop, enable, disable, or replace anything. While a collision
+exists, use `./build/hgs` so the command is unambiguous.
