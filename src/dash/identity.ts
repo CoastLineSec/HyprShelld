@@ -1,13 +1,18 @@
+import {
+  createShellSurfaceInstanceIdentity,
+  isShellSurfaceId,
+} from "../surfaces/surfaceIdentity.ts"
 import type {
   DashPanelId,
   DashPanelInstanceIdentity,
 } from "./types.ts"
 
-const PANEL_ID = /^dash[1-9][0-9]*$/
-const OUTPUT_ID = /^[A-Za-z0-9._-]+$/
+// The Dash Panel's view of shell surface identity. The naming rules live in
+// surfaceIdentity.ts because every shell surface shares them; this fixes the
+// kind and keeps the panel's own vocabulary.
 
 export function isDashPanelId(value: unknown): value is DashPanelId {
-  return typeof value === "string" && PANEL_ID.test(value)
+  return isShellSurfaceId("dash", value)
 }
 
 export function createDashPanelInstanceIdentity(
@@ -17,16 +22,8 @@ export function createDashPanelInstanceIdentity(
   if (!isDashPanelId(panelId)) {
     throw new Error(`Invalid Dash Panel id: ${panelId}`)
   }
-  if (!outputId || !OUTPUT_ID.test(outputId)) {
-    throw new Error(`Invalid Dash Panel output id: ${outputId}`)
-  }
-
   return Object.freeze({
+    ...createShellSurfaceInstanceIdentity("dash", panelId, outputId),
     panelId,
-    outputId,
-    instanceId: `${panelId}@${outputId}`,
-    surfaceId: `${panelId}-${outputId}`,
-    namespace: `hgs:dash:${panelId}:${outputId}`,
-    targetId: `dash-${panelId}-${outputId}`,
   })
 }

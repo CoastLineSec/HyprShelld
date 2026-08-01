@@ -13,6 +13,8 @@ import {
 test("uses one deterministic namespace source for surface and plugin identity", () => {
   const identity = createDashPanelTargetIdentity("dash1", "DP-1")
   assert.deepEqual(identity, {
+    kind: "dash",
+    definitionId: "dash1",
     panelId: "dash1",
     outputId: "DP-1",
     instanceId: "dash1@DP-1",

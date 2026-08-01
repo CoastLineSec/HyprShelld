@@ -1,3 +1,5 @@
+import type { ShellSurfaceInstanceIdentity } from "../surfaces/surfaceIdentity.ts"
+
 export const PRIMARY_DASH_PANEL_ID = "dash1" as const
 export const DEFAULT_DASH_PANEL_NAME = "Dash Panel"
 
@@ -48,13 +50,8 @@ export interface DashPanelCollection {
   readonly panels: readonly DashPanelDefinition[]
 }
 
-export interface DashPanelInstanceIdentity {
+export interface DashPanelInstanceIdentity extends ShellSurfaceInstanceIdentity {
   readonly panelId: DashPanelId
-  readonly outputId: string
-  readonly instanceId: string
-  readonly surfaceId: string
-  readonly namespace: string
-  readonly targetId: string
 }
 
 export const DEFAULT_DASH_PANEL_MONITOR_TARGET: DashPanelMonitorTarget =

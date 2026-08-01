@@ -50,6 +50,8 @@ test("stable panel ids use the permanent dash ordinal format", () => {
 
 test("runtime identity is the panel and output tuple", () => {
   assert.deepEqual(createDashPanelInstanceIdentity("dash3", "HDMI-A-2"), {
+    kind: "dash",
+    definitionId: "dash3",
     panelId: "dash3",
     outputId: "HDMI-A-2",
     instanceId: "dash3@HDMI-A-2",
