@@ -243,9 +243,10 @@ Settings does.
 ## Changing configuration from Settings
 
 [HyprGlassShell Settings](../settings/index.md) writes `config.json` and asks
-the running shell to reload. Two values can be changed there today:
-`fluidGlass.enabled` on the Fluid Glass page and `diagnostics.level` under
-Advanced › Diagnostics. Every other value is edited by hand.
+the running shell to reload. It currently covers `fluidGlass.enabled` on the
+Fluid Glass page, `diagnostics.level` under Advanced › Diagnostics, and every
+`dashPanels.panels[0]` field on the Dash Panel page. Everything else is edited
+by hand.
 
 A write changes only the field in question:
 

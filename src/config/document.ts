@@ -117,7 +117,9 @@ function assign(
 
   if (Array.isArray(container)) {
     const index = arrayIndex(segment)
-    if (index === null || index >= container.length) {
+    // Appending at exactly the length is allowed so a first element can be
+    // created; anything past that would leave holes.
+    if (index === null || index > container.length) {
       return {
         ok: false,
         code: "index-out-of-range",
@@ -133,7 +135,13 @@ function assign(
       else copy[index] = value
       return { ok: true, document: copy as unknown as Record<string, unknown> }
     }
-    const nested = assign(copy[index], path, depth + 1, value, remove)
+    const nested = assign(
+      copy[index] === undefined ? {} : copy[index],
+      path,
+      depth + 1,
+      value,
+      remove,
+    )
     if (!nested.ok) return nested
     copy[index] = nested.document
     return { ok: true, document: copy as unknown as Record<string, unknown> }
@@ -160,9 +168,17 @@ function assign(
     return { ok: true, document: copy }
   }
 
+  // A missing intermediate becomes an array when the next segment addresses an
+  // index. Creating an object instead would produce {"0": …} where the schema
+  // expects a list — which validates as the wrong shape and, for a collection
+  // the validator recovers rather than rejects, silently discards the write.
   const existing = copy[segment]
   const nested = assign(
-    existing === undefined ? {} : existing,
+    existing === undefined
+      ? arrayIndex(path[depth + 1] ?? "") === null
+        ? {}
+        : []
+      : existing,
     path,
     depth + 1,
     value,

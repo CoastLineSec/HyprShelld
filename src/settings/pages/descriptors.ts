@@ -54,7 +54,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDescriptor[] = Object.freeze([
     title: "Dash Panel",
     group: "shell",
     iconName: "focus-top-bar-symbolic",
-    status: "planned",
+    status: "ready",
     description: "The bar and what it shows",
     keywords: ["bar", "topbar", "status", "tray", "panel"],
   },

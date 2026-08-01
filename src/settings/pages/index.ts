@@ -1,6 +1,7 @@
 import type Gtk from "gi://Gtk?version=4.0"
 
 import { buildAboutPage } from "./about"
+import { buildDashPanelPage } from "./dashPanel"
 import { buildDiagnosticsPage } from "./diagnostics"
 import { buildFluidGlassPage } from "./fluidGlass"
 import { buildHomePage, type HomeNavigate } from "./home"
@@ -22,6 +23,7 @@ const FACTORIES: Readonly<
   Record<string, (context: PageContext) => Gtk.Widget>
 > = Object.freeze({
   home: ({ navigate }) => buildHomePage(navigate as HomeNavigate),
+  "dash-panel": () => buildDashPanelPage(),
   "fluid-glass": () => buildFluidGlassPage(),
   "advanced/diagnostics": () => buildDiagnosticsPage(),
   about: () => buildAboutPage(),

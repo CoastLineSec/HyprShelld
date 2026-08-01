@@ -1,6 +1,7 @@
 import Adw from "gi://Adw?version=1"
 import Gtk from "gi://Gtk?version=4.0"
 
+import type { ConfigEdit } from "../../config/ConfigWriter.ts"
 import type { ConfigPath } from "../../config/document.ts"
 import type { SettingChangeOutcome } from "../ConfigurationStore.ts"
 import { configurationStore } from "../store.ts"
@@ -18,6 +19,14 @@ export interface WritingPage {
    * so a correction is never mistaken for a new edit and written back.
    */
   change(path: ConfigPath, value: unknown): void
+  /**
+   * Writes several values as one change.
+   *
+   * Needed where a value is only valid alongside another — selecting specific
+   * monitors requires the list of them in the same write, or the document is
+   * momentarily invalid and the whole reload is refused.
+   */
+  changeMany(edits: readonly ConfigEdit[]): void
   /** Runs `apply` with edits suppressed, for setting controls from the file. */
   settle(apply: () => void): void
   /** Loads the configuration, then shows it. Call once, after building rows. */
@@ -64,10 +73,10 @@ export function writingPage(): WritingPage {
 
   let showAll: () => void = () => undefined
 
-  const change = (path: ConfigPath, value: unknown): void => {
+  const changeMany = (edits: readonly ConfigEdit[]): void => {
     if (settling) return
     void store
-      .change([{ path, value }])
+      .change(edits)
       .then((outcome) => {
         report(outcome)
         // Reverts a refused change, and picks up a file that moved underneath.
@@ -80,6 +89,10 @@ export function writingPage(): WritingPage {
         })
         settle(showAll)
       })
+  }
+
+  const change = (path: ConfigPath, value: unknown): void => {
+    changeMany([{ path, value }])
   }
 
   const start = (show: () => void): void => {
@@ -95,5 +108,5 @@ export function writingPage(): WritingPage {
       })
   }
 
-  return { widget, page, change, settle, start }
+  return { widget, page, change, changeMany, settle, start }
 }

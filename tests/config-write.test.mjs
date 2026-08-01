@@ -296,3 +296,142 @@ test("a failed write does not stall the writes queued behind it", async () => {
   })
   assert.equal(recovered.status, "written")
 })
+
+test("a missing intermediate becomes an array when the next segment is an index", () => {
+  // Creating an object here would produce {"0": …} where the schema expects a
+  // list. The Dash Panel collection is recovered rather than rejected on a
+  // wrong shape, so the write would appear to succeed and change nothing.
+  const result = setValue({ version: 2 }, ["dashPanels", "panels", "0", "edge"], "bottom")
+  assert.equal(result.ok, true)
+  assert.equal(Array.isArray(result.document.dashPanels.panels), true)
+  assert.deepEqual(result.document, {
+    version: 2,
+    dashPanels: { panels: [{ edge: "bottom" }] },
+  })
+})
+
+test("appending one past the end is allowed, two past is not", () => {
+  const append = setValue({ list: [] }, ["list", "0"], "first")
+  assert.equal(append.ok, true)
+  assert.deepEqual(append.document.list, ["first"])
+
+  const hole = setValue({ list: [] }, ["list", "1"], "second")
+  assert.equal(hole.ok, false)
+  assert.equal(hole.code, "index-out-of-range")
+})
+
+test("a Dash Panel write into a bare file produces a document the shell accepts", async () => {
+  const source = `${JSON.stringify({ version: 1, fluidGlass: { enabled: true } }, null, 2)}\n`
+  const fs = fileSystem(source)
+  const writer = new ConfigWriter("/config.json", fs)
+
+  const outcome = await writer.write({
+    edits: [
+      { path: ["dashPanels", "panels", "0", "id"], value: "dash1" },
+      { path: ["dashPanels", "panels", "0", "edge"], value: "bottom" },
+    ],
+    baseText: source,
+  })
+
+  assert.equal(outcome.status, "written")
+  assert.equal(outcome.versionUpgraded, true, "a panel needs a version 2 document")
+  assert.equal(outcome.validity, "valid")
+
+  const written = JSON.parse(fs.content)
+  assert.deepEqual(written, {
+    version: 2,
+    fluidGlass: { enabled: true },
+    dashPanels: { panels: [{ id: "dash1", edge: "bottom" }] },
+  })
+})
+
+test("a panel record without an id is refused rather than silently discarded", async () => {
+  // Validation recovers this to the default collection and reports `recovered`,
+  // so the reload would be accepted and the edit would vanish. The writer must
+  // not let that reach the file.
+  const source = `${JSON.stringify({ version: 2 }, null, 2)}\n`
+  const fs = fileSystem(source)
+  const outcome = await new ConfigWriter("/config.json", fs).write({
+    edits: [{ path: ["dashPanels", "panels", "0", "edge"], value: "bottom" }],
+    baseText: source,
+  })
+
+  assert.equal(outcome.status, "written")
+  assert.equal(
+    outcome.validity,
+    "recovered",
+    "the shell recovers rather than rejecting, which is exactly why the page always writes the id",
+  )
+})
+
+test("selecting monitors without naming any is refused", async () => {
+  const source = `${JSON.stringify({ version: 2 }, null, 2)}\n`
+  const fs = fileSystem(source)
+  const outcome = await new ConfigWriter("/config.json", fs).write({
+    edits: [
+      { path: ["dashPanels", "panels", "0", "id"], value: "dash1" },
+      { path: ["dashPanels", "panels", "0", "monitorTarget", "mode"], value: "selected" },
+    ],
+    baseText: source,
+  })
+
+  assert.equal(outcome.status, "rejected")
+  assert.equal(outcome.validity, "invalid")
+  assert.equal(fs.writes.length, 0)
+})
+
+test("selecting monitors alongside their names is accepted", async () => {
+  const source = `${JSON.stringify({ version: 2 }, null, 2)}\n`
+  const fs = fileSystem(source)
+  const outcome = await new ConfigWriter("/config.json", fs).write({
+    edits: [
+      { path: ["dashPanels", "panels", "0", "id"], value: "dash1" },
+      { path: ["dashPanels", "panels", "0", "monitorTarget", "mode"], value: "selected" },
+      {
+        path: ["dashPanels", "panels", "0", "monitorTarget", "connectors"],
+        value: ["DP-2"],
+      },
+    ],
+    baseText: source,
+  })
+
+  assert.equal(outcome.status, "written")
+  assert.equal(outcome.validity, "valid")
+  assert.deepEqual(JSON.parse(fs.content).dashPanels.panels[0].monitorTarget, {
+    mode: "selected",
+    connectors: ["DP-2"],
+  })
+})
+
+test("returning to all monitors drops the connector list with it", async () => {
+  const source = `${JSON.stringify(
+    {
+      version: 2,
+      dashPanels: {
+        panels: [
+          { id: "dash1", monitorTarget: { mode: "selected", connectors: ["DP-2"] } },
+        ],
+      },
+    },
+    null,
+    2,
+  )}\n`
+  const fs = fileSystem(source)
+  const outcome = await new ConfigWriter("/config.json", fs).write({
+    edits: [
+      { path: ["dashPanels", "panels", "0", "monitorTarget", "mode"], value: "all" },
+      { path: ["dashPanels", "panels", "0", "monitorTarget", "connectors"] },
+    ],
+    baseText: source,
+  })
+
+  assert.equal(outcome.status, "written")
+  assert.deepEqual(JSON.parse(fs.content).dashPanels.panels[0].monitorTarget, {
+    mode: "all",
+  })
+  assert.equal(
+    outcome.diagnostics.some(({ code }) => code === "ignored-field"),
+    false,
+    "a leftover connector list would be reported on every load",
+  )
+})

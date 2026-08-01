@@ -45,18 +45,36 @@ nothing in them appear greyed.
 
 ## Current pages
 
-Four pages have settings today.
+Five pages have settings today.
 
 | Page | Contents |
 | --- | --- |
 | Home | Shell state, connected monitors, and shortcuts into other pages |
+| Dash Panel | Name, visibility, edge, monitor targeting, material and floating geometry |
 | Fluid Glass | Whether shell panels use the glass material |
 | Advanced › Diagnostics | What the shell is doing now, and how much it logs |
 | About | Version and locations |
 
-Home and About are read-only. Fluid Glass and Diagnostics write `config.json`
-and then ask the running shell to reload; see
+Home and About are read-only. The rest write `config.json` and then ask the
+running shell to reload; see
 [Changing configuration from Settings](../configuration/index.md#changing-configuration-from-settings).
+
+### Dash Panel
+
+The panel's Fluid Glass switch is an override, not a master. It only has an
+effect while Fluid Glass is on for the whole shell, which is set on the Fluid
+Glass page.
+
+Choosing **Selected Monitors** starts from the monitors currently connected,
+because selecting specific monitors without naming any is not a configuration
+the shell will load. For the same reason the last selected monitor cannot be
+turned off; switch back to **All Monitors** instead. A monitor that is
+configured but disconnected stays listed and is marked, rather than being
+dropped.
+
+Changing any panel setting writes the panel's identity alongside it, and raises
+a version 1 file to version 2. Version 1 has no panel section, so a panel
+written into one would never reach the shell.
 
 Reading shell state and requesting a reload both go to the running shell.
 Neither starts one, so Settings reports that the shell is not running rather
