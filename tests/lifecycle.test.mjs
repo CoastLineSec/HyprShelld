@@ -1,8 +1,17 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 import test from "node:test"
+import { fileURLToPath } from "node:url"
 
 import { DEFAULT_CONFIG } from "../src/config/defaults.ts"
 import { ShellLifecycle } from "../src/application/ShellLifecycle.ts"
+
+const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)))
+const surfaceHostSource = readFileSync(
+  join(projectRoot, "src", "surfaces", "SurfaceHost.ts"),
+  "utf8",
+)
 
 function configResult() {
   return {
@@ -21,59 +30,34 @@ function deferred() {
   return { promise, resolve }
 }
 
-test("starts services in configuration, Hyprland, Fluid Glass, surface order", async () => {
+test("starts configuration before the surfaces that depend on it", async () => {
   const calls = []
   const result = configResult()
   const lifecycle = new ShellLifecycle({
     async loadConfiguration() { calls.push("config.load"); return result },
     configurationLoaded(value) { calls.push("config.apply"); assert.equal(value, result) },
-    async startHyprland() { calls.push("hyprland.start") },
-    async startFluidGlass(value) { calls.push("fluid.start"); assert.equal(value, result) },
-    startSurfaces() { calls.push("surfaces.start") },
-    stopSurfaceTargetChanges() {},
-    async clearDesiredTargets() {},
-    async stopFluidGlass() {},
-    stopHyprland() {},
-    stopSurfaces() {},
+    async startSurfaces(value) { calls.push("surfaces.start"); assert.equal(value, result) },
+    async stopSurfaces() {},
   })
   assert.equal(await lifecycle.start(), result)
-  assert.deepEqual(calls, [
-    "config.load",
-    "config.apply",
-    "hyprland.start",
-    "fluid.start",
-    "surfaces.start",
-  ])
+  assert.deepEqual(calls, ["config.load", "config.apply", "surfaces.start"])
 })
 
-test("stops target changes before clearing and closing services", async () => {
+test("stopping is idempotent", async () => {
   const calls = []
   const lifecycle = new ShellLifecycle({
     async loadConfiguration() { return configResult() },
     configurationLoaded() {},
-    async startHyprland() {},
-    async startFluidGlass() {},
-    startSurfaces() {},
-    stopSurfaceTargetChanges() { calls.push("targets.stop") },
-    async clearDesiredTargets() { calls.push("targets.clear") },
-    async stopFluidGlass() { calls.push("fluid.stop") },
-    stopHyprland() { calls.push("hyprland.stop") },
-    stopSurfaces() { calls.push("surfaces.stop") },
+    async startSurfaces() {},
+    async stopSurfaces() { calls.push("surfaces.stop") },
   })
   await lifecycle.start()
   await lifecycle.stop()
-  assert.deepEqual(calls, [
-    "targets.stop",
-    "targets.clear",
-    "fluid.stop",
-    "hyprland.stop",
-    "surfaces.stop",
-  ])
   await lifecycle.stop()
-  assert.equal(calls.length, 5)
+  assert.deepEqual(calls, ["surfaces.stop"])
 })
 
-test("shutdown waits for an in-progress startup before ordered cleanup", async () => {
+test("shutdown waits for an in-progress startup before cleanup", async () => {
   const calls = []
   const configuration = deferred()
   const lifecycle = new ShellLifecycle({
@@ -82,14 +66,8 @@ test("shutdown waits for an in-progress startup before ordered cleanup", async (
       return configuration.promise
     },
     configurationLoaded() { calls.push("config.apply") },
-    async startHyprland() { calls.push("hyprland.start") },
-    async startFluidGlass() { calls.push("fluid.start") },
-    startSurfaces() { calls.push("surfaces.start") },
-    stopSurfaceTargetChanges() { calls.push("targets.stop") },
-    async clearDesiredTargets() { calls.push("targets.clear") },
-    async stopFluidGlass() { calls.push("fluid.stop") },
-    stopHyprland() { calls.push("hyprland.stop") },
-    stopSurfaces() { calls.push("surfaces.stop") },
+    async startSurfaces() { calls.push("surfaces.start") },
+    async stopSurfaces() { calls.push("surfaces.stop") },
   })
 
   const starting = lifecycle.start()
@@ -100,72 +78,107 @@ test("shutdown waits for an in-progress startup before ordered cleanup", async (
   assert.deepEqual(calls, [
     "config.load",
     "config.apply",
-    "hyprland.start",
-    "fluid.start",
     "surfaces.start",
-    "targets.stop",
-    "targets.clear",
-    "fluid.stop",
-    "hyprland.stop",
     "surfaces.stop",
   ])
   assert.equal(lifecycle.started, false)
 })
 
-test("partial startup failure is unwound without skipping later cleanup", async () => {
+test("a failed startup is still unwound", async () => {
   const calls = []
   const lifecycle = new ShellLifecycle({
     async loadConfiguration() { return configResult() },
     configurationLoaded() {},
-    async startHyprland() { calls.push("hyprland.start") },
-    async startFluidGlass() {
-      calls.push("fluid.start")
-      throw new Error("fluid failed")
+    async startSurfaces() {
+      calls.push("surfaces.start")
+      throw new Error("surfaces failed")
     },
-    startSurfaces() { calls.push("surfaces.start") },
-    stopSurfaceTargetChanges() { calls.push("targets.stop") },
-    async clearDesiredTargets() { calls.push("targets.clear") },
-    async stopFluidGlass() { calls.push("fluid.stop") },
-    stopHyprland() { calls.push("hyprland.stop") },
-    stopSurfaces() { calls.push("surfaces.stop") },
+    async stopSurfaces() { calls.push("surfaces.stop") },
   })
 
-  await assert.rejects(lifecycle.start(), /fluid failed/)
+  await assert.rejects(lifecycle.start(), /surfaces failed/)
   await lifecycle.stop()
-  assert.deepEqual(calls, [
-    "hyprland.start",
-    "fluid.start",
-    "targets.clear",
-    "fluid.stop",
-    "hyprland.stop",
-  ])
+  assert.deepEqual(calls, ["surfaces.start", "surfaces.stop"])
 })
 
-test("cleanup continues after an earlier stop hook fails", async () => {
-  const calls = []
+test("a stop failure is reported rather than swallowed", async () => {
   const lifecycle = new ShellLifecycle({
     async loadConfiguration() { return configResult() },
     configurationLoaded() {},
-    async startHyprland() {},
-    async startFluidGlass() {},
-    startSurfaces() {},
-    stopSurfaceTargetChanges() {
-      calls.push("targets.stop")
-      throw new Error("target stop failed")
-    },
-    async clearDesiredTargets() { calls.push("targets.clear") },
-    async stopFluidGlass() { calls.push("fluid.stop") },
-    stopHyprland() { calls.push("hyprland.stop") },
-    stopSurfaces() { calls.push("surfaces.stop") },
+    async startSurfaces() {},
+    async stopSurfaces() { throw new Error("surface stop failed") },
   })
 
   await lifecycle.start()
-  await assert.rejects(lifecycle.stop(), /target stop failed/)
-  assert.deepEqual(calls, [
-    "targets.stop",
-    "targets.clear",
-    "fluid.stop",
-    "hyprland.stop",
-    "surfaces.stop",
-  ])
+  await assert.rejects(lifecycle.stop(), /surface stop failed/)
+})
+
+// The subsystem ordering that ShellLifecycle used to own now lives inside the
+// surface host, where it stays on one side of the eventual process boundary.
+// The host is GTK-coupled and cannot be constructed under node, so the order
+// and the partial-start unwind are asserted against its source.
+test("the surface host starts compositor, glass, then surfaces", () => {
+  const start = surfaceHostSource.slice(
+    surfaceHostSource.indexOf("private async startOnce("),
+    surfaceHostSource.indexOf("async apply("),
+  )
+  const order = [
+    "this.eventMonitor.start",
+    "this.hyprland.start",
+    "this.fluidGlass.start",
+    "this.surfaces.start()",
+  ].map((marker) => {
+    const at = start.indexOf(marker)
+    assert.notEqual(at, -1, `${marker} is missing from the host start path`)
+    return at
+  })
+  assert.deepEqual(
+    [...order].sort((left, right) => left - right),
+    order,
+    "host startup order changed",
+  )
+})
+
+test("the surface host unwinds a partial start", () => {
+  // Scoped to start() itself. A whole-file match would be satisfied by the
+  // teardown call in stop(), which is not the same guarantee.
+  const start = surfaceHostSource.slice(
+    surfaceHostSource.indexOf("async start(configuration"),
+    surfaceHostSource.indexOf("private async startOnce("),
+  )
+  assert.match(start, /catch[\s\S]*await this\.teardown\(\)/)
+  assert.match(start, /throw error/)
+  for (const flag of [
+    "hyprlandStarted",
+    "fluidGlassStarted",
+    "surfacesStarted",
+  ]) {
+    assert.match(
+      surfaceHostSource,
+      new RegExp(`if \\(this\\.${flag}\\)`),
+      `${flag} does not gate its own teardown`,
+    )
+  }
+})
+
+test("the surface host tears down in reverse dependency order", () => {
+  const teardown = surfaceHostSource.slice(
+    surfaceHostSource.indexOf("private async teardown("),
+  )
+  const order = [
+    "this.clock.stop()",
+    "this.fluidGlass.setDesiredTargets([])",
+    "this.fluidGlass.stop()",
+    "this.hyprland.stop()",
+    "this.surfaces.stop()",
+  ].map((marker) => {
+    const at = teardown.indexOf(marker)
+    assert.notEqual(at, -1, `${marker} is missing from the host teardown`)
+    return at
+  })
+  assert.deepEqual(
+    [...order].sort((left, right) => left - right),
+    order,
+    "host teardown order changed",
+  )
 })

@@ -17,6 +17,10 @@ const surfaceManagerSource = readFileSync(
   join(projectRoot, "src", "surfaces", "SurfaceManager.ts"),
   "utf8",
 )
+const surfaceHostSource = readFileSync(
+  join(projectRoot, "src", "surfaces", "SurfaceHost.ts"),
+  "utf8",
+)
 const barStyles = readFileSync(
   join(projectRoot, "src", "styles", "bar.css"),
   "utf8",
@@ -63,17 +67,24 @@ test("destroyed bars reject late presentation, workspace, and clock updates", ()
   assert.match(barSource, /destroyed = true/)
 })
 
-test("application owns one shared clock and one shared event monitor", () => {
+test("the surface host owns one shared clock and one shared event monitor", () => {
   assert.equal(
-    [...applicationSource.matchAll(/new ClockService\(/g)].length,
+    [...surfaceHostSource.matchAll(/new ClockService\(/g)].length,
     1,
   )
   assert.equal(
-    [...applicationSource.matchAll(/new HyprlandEventMonitor\(/g)].length,
+    [...surfaceHostSource.matchAll(/new HyprlandEventMonitor\(/g)].length,
     1,
   )
-  assert.match(applicationSource, /this\.eventMonitor\.start/)
-  assert.match(applicationSource, /this\.eventMonitor\.stop/)
+  assert.match(surfaceHostSource, /this\.eventMonitor\.start/)
+  assert.match(surfaceHostSource, /this\.eventMonitor\.stop/)
+
+  // The supervisor must not reach past the host contract to build or drive a
+  // surface service itself; that coupling is what the process split removes.
+  assert.doesNotMatch(applicationSource, /new ClockService\(/)
+  assert.doesNotMatch(applicationSource, /new HyprlandEventMonitor\(/)
+  assert.doesNotMatch(applicationSource, /new FluidGlassService\(/)
+  assert.doesNotMatch(applicationSource, /new SurfaceManager\(/)
 })
 
 test("configuration owns the live primary Dash Panel definition", () => {
@@ -82,8 +93,8 @@ test("configuration owns the live primary Dash Panel definition", () => {
     /effective\.dashPanels\.panels\[0\]/,
   )
   assert.match(
-    applicationSource,
-    /this\.surfaces\?\.setPanelDefinition/,
+    surfaceHostSource,
+    /this\.surfaces\.setPanelDefinition/,
   )
   assert.match(
     surfaceManagerSource,
@@ -160,11 +171,11 @@ test("authoritative monitor attachment updates the live bar geometry", () => {
     /beginReveal\([\s\S]*pendingVisibilityTransitions\.set/,
   )
   assert.match(
-    applicationSource,
+    surfaceHostSource,
     /setDesiredTargets\([\s\S]*targets,[\s\S]*handoffTargetIds,[\s\S]*morphs,[\s\S]*visibilityTransitions/,
   )
   assert.match(
-    applicationSource,
+    surfaceHostSource,
     /this\.fluidGlass\.isTargetPresented\(target\.id\)/,
   )
   assert.match(
@@ -403,11 +414,15 @@ test("per-panel Fluid Glass policy owns target and morph eligibility", () => {
   )
   assert.match(
     applicationSource,
-    /setPanelDefinition\(\s*effective\.dashPanels\.panels\[0\],\s*effective\.fluidGlass\.enabled/,
+    /effective\.dashPanels\.panels\[0\]/,
   )
   assert.match(
-    applicationSource,
-    /this\.fluidGlass\.setEnabled\(effective\.fluidGlass\.enabled\)/,
+    surfaceHostSource,
+    /setPanelDefinition\(\s*configuration\.panel,\s*configuration\.fluidGlass\.enabled/,
+  )
+  assert.match(
+    surfaceHostSource,
+    /this\.fluidGlass\.setEnabled\(configuration\.fluidGlass\.enabled\)/,
   )
 })
 
