@@ -578,3 +578,177 @@ test("orientation and anchor helpers expose the accepted four-edge contract", ()
   assert.deepEqual(panelAnchors("left"), ["left", "top", "bottom"])
   assert.deepEqual(panelAnchors("right"), ["right", "top", "bottom"])
 })
+
+// ── Span policy ───────────────────────────────────────────────────────────
+// The Dash Panel fills its edge. A Dock is only as wide as its contents. Both
+// resolve through the same function, because an attached Dock must square off
+// and span the monitor exactly as the panel does.
+
+const MARGINS = DEFAULT_DASH_PANEL_FLOATING_GEOMETRY
+
+function contentMetrics(extent, alignment = "center", thickness = 56) {
+  return { thickness, span: { kind: "content", extent, alignment } }
+}
+
+test("a content span is only as wide as it asks for", () => {
+  const resolved = barGeometryFor(
+    "floating",
+    "bottom",
+    { width: MONITOR_WIDTH, height: MONITOR_HEIGHT },
+    MARGINS,
+    contentMetrics(400),
+  )
+  assert.equal(resolved.edgeRect.span, 400)
+  assert.equal(resolved.monitorRect.width, 400)
+  assert.equal(
+    resolved.primarySpan,
+    MONITOR_WIDTH,
+    "the monitor's own span is still reported",
+  )
+})
+
+test("a centred content span sits in the middle of the available edge", () => {
+  const resolved = barGeometryFor(
+    "floating",
+    "bottom",
+    { width: 1000, height: 800 },
+    MARGINS,
+    contentMetrics(400),
+  )
+  // Available = 1000 - left(12) - right(12) = 976; slack = 576; half = 288.
+  assert.equal(resolved.edgeRect.primary, 12 + 288)
+  assert.equal(resolved.monitorRect.x, 300)
+})
+
+test("alignment places a content span at the start or the end", () => {
+  const atStart = barGeometryFor(
+    "floating",
+    "bottom",
+    { width: 1000, height: 800 },
+    MARGINS,
+    contentMetrics(400, "start"),
+  )
+  assert.equal(atStart.edgeRect.primary, 12)
+
+  const atEnd = barGeometryFor(
+    "floating",
+    "bottom",
+    { width: 1000, height: 800 },
+    MARGINS,
+    contentMetrics(400, "end"),
+  )
+  assert.equal(atEnd.edgeRect.primary, 12 + 576)
+})
+
+test("a content span wider than the edge is clamped, not overflowed", () => {
+  const resolved = barGeometryFor(
+    "floating",
+    "bottom",
+    { width: 1000, height: 800 },
+    MARGINS,
+    contentMetrics(9000),
+  )
+  assert.equal(resolved.edgeRect.span, 976)
+  assert.equal(resolved.edgeRect.primary, 12, "a clamped span has no slack")
+})
+
+test("a surface with nothing to show has no geometry", () => {
+  for (const extent of [0, -10, Number.NaN]) {
+    const resolution = resolveBarGeometry(
+      "floating",
+      "bottom",
+      { width: 1000, height: 800 },
+      MARGINS,
+      contentMetrics(extent),
+    )
+    assert.equal(resolution.state, "unavailable", `extent ${extent}`)
+    assert.equal(resolution.reason, "empty-content-span")
+  }
+})
+
+test("attaching overrides a content span and fills the edge", () => {
+  // This is the behaviour that lets a Dock dock: content-sized while floating,
+  // full-width and square once the workspace is maximized.
+  const floating = barGeometryFor(
+    "floating",
+    "bottom",
+    { width: 1000, height: 800 },
+    MARGINS,
+    contentMetrics(400),
+  )
+  const attached = barGeometryFor(
+    "attached",
+    "bottom",
+    { width: 1000, height: 800 },
+    MARGINS,
+    contentMetrics(400),
+  )
+
+  assert.equal(floating.edgeRect.span, 400)
+  assert.equal(attached.edgeRect.span, 1000, "attached spans the whole monitor")
+  assert.equal(attached.edgeRect.primary, 0, "attached starts at the edge")
+  assert.equal(cornersAreUniform(attached.corners), true)
+  assert.equal(attached.corners.topLeft, 0, "attached is square")
+})
+
+test("thickness comes from the metrics rather than the panel constant", () => {
+  const resolved = barGeometryFor(
+    "floating",
+    "bottom",
+    { width: 1000, height: 800 },
+    MARGINS,
+    contentMetrics(400, "center", 72),
+  )
+  assert.equal(resolved.thickness, 72)
+  assert.equal(resolved.edgeRect.thickness, 72)
+  assert.equal(resolved.monitorRect.height, 72)
+  assert.equal(
+    barReservedExtent(resolved),
+    MARGINS.margins.bottom + 72 + MARGINS.margins.top,
+  )
+})
+
+test("omitting metrics keeps the Dash Panel's own geometry", () => {
+  const implicit = barGeometryFor(
+    "floating",
+    "top",
+    { width: MONITOR_WIDTH, height: MONITOR_HEIGHT },
+    MARGINS,
+  )
+  const explicit = barGeometryFor(
+    "floating",
+    "top",
+    { width: MONITOR_WIDTH, height: MONITOR_HEIGHT },
+    MARGINS,
+    { thickness: DASH_PANEL_THICKNESS, span: { kind: "fill" } },
+  )
+  assert.equal(barGeometryEquals(implicit, explicit), true)
+})
+
+test("roundness is measured against the content span, not the whole edge", () => {
+  // A narrow surface cannot carry a radius wider than half of itself, even
+  // though the edge it sits on is far wider.
+  const resolution = resolveBarGeometry(
+    "floating",
+    "bottom",
+    { width: 3440, height: 1440 },
+    { margins: MARGINS.margins, roundness: 20 },
+    contentMetrics(30),
+  )
+  assert.equal(resolution.state, "unavailable")
+  assert.equal(resolution.reason, "roundness-exceeds-panel")
+})
+
+test("a vertical content span is measured down the edge", () => {
+  const resolved = barGeometryFor(
+    "floating",
+    "left",
+    { width: 1000, height: 800 },
+    MARGINS,
+    contentMetrics(300),
+  )
+  // Available = 800 - top(8) - bottom(8) = 784; slack = 484; half = 242.
+  assert.equal(resolved.edgeRect.span, 300)
+  assert.equal(resolved.monitorRect.height, 300)
+  assert.equal(resolved.monitorRect.y, 8 + 242)
+})

@@ -73,11 +73,38 @@ export interface BarGeometry {
   readonly corners: BarCorners
 }
 
+/** Where a surface narrower than its edge sits along it. */
+export type SurfaceSpanAlignment = "start" | "center" | "end"
+
+/**
+ * How far a surface reaches along its edge.
+ *
+ * The Dash Panel fills the edge. A Dock is only as wide as its contents and
+ * sits centred, so its span comes from what it is showing rather than from the
+ * monitor. An attached surface always fills regardless of policy — squaring off
+ * and spanning the edge is what attachment means.
+ */
+export type SurfaceSpanPolicy =
+  | Readonly<{ kind: "fill" }>
+  | Readonly<{
+      kind: "content"
+      extent: number
+      alignment: SurfaceSpanAlignment
+    }>
+
+export interface SurfaceMetrics {
+  readonly thickness: number
+  readonly span: SurfaceSpanPolicy
+}
+
+export const FILL_SPAN: SurfaceSpanPolicy = Object.freeze({ kind: "fill" })
+
 export type BarGeometryFailure =
   | "invalid-monitor-size"
   | "primary-margins-exceed-monitor"
   | "cross-margins-exceed-monitor"
   | "roundness-exceeds-panel"
+  | "empty-content-span"
 
 export type BarGeometryResolution =
   | Readonly<{
@@ -93,6 +120,12 @@ export type BarGeometryResolution =
 
 /** Visible thickness on the cross axis for every supported edge. */
 export const DASH_PANEL_THICKNESS = 44
+
+/** The Dash Panel's own metrics, and the default for callers that omit them. */
+export const DASH_PANEL_METRICS: SurfaceMetrics = Object.freeze({
+  thickness: DASH_PANEL_THICKNESS,
+  span: FILL_SPAN,
+})
 
 const ZERO_MARGINS: BarMargins = Object.freeze({
   top: 0,
@@ -298,6 +331,7 @@ export function resolveBarGeometry(
   edge: DashPanelEdge,
   monitor: BarMonitorGeometry,
   floating: DashPanelFloatingGeometry,
+  metrics: SurfaceMetrics = DASH_PANEL_METRICS,
 ): BarGeometryResolution {
   if (
     !Number.isFinite(monitor.width) ||
@@ -318,17 +352,46 @@ export function resolveBarGeometry(
   const axisMargins = edgeAxisMargins(edge, margins)
   const monitorPrimarySpan = primarySpanFor(edge, monitor)
   const monitorCrossSpan = crossSpanFor(edge, monitor)
-  const visibleSpan =
+  const availableSpan =
     monitorPrimarySpan - axisMargins.start - axisMargins.end
-  if (visibleSpan <= 0) {
+  if (availableSpan <= 0) {
     return Object.freeze({
       state: "unavailable",
       reason: "primary-margins-exceed-monitor",
       geometry: null,
     })
   }
+
+  // An attached surface always fills its edge. That is what attachment is, and
+  // it is why a content-sized Dock still squares off and spans the monitor on a
+  // maximized workspace exactly as the Dash Panel does.
+  const spanPolicy = attachment === "attached" ? FILL_SPAN : metrics.span
+  let visibleSpan = availableSpan
+  let primaryOffset = axisMargins.start
+  if (spanPolicy.kind === "content") {
+    const requested = Math.floor(spanPolicy.extent)
+    if (!Number.isFinite(requested) || requested <= 0) {
+      // A surface with nothing to show has no geometry. The caller treats this
+      // the same as any other unavailable instance and draws nothing.
+      return Object.freeze({
+        state: "unavailable",
+        reason: "empty-content-span",
+        geometry: null,
+      })
+    }
+    visibleSpan = Math.min(requested, availableSpan)
+    const slack = availableSpan - visibleSpan
+    primaryOffset =
+      axisMargins.start +
+      (spanPolicy.alignment === "center"
+        ? Math.round(slack / 2)
+        : spanPolicy.alignment === "end"
+          ? slack
+          : 0)
+  }
+
   const reservedExtent =
-    axisMargins.outer + DASH_PANEL_THICKNESS + axisMargins.inward
+    axisMargins.outer + metrics.thickness + axisMargins.inward
   if (reservedExtent > monitorCrossSpan) {
     return Object.freeze({
       state: "unavailable",
@@ -340,7 +403,7 @@ export function resolveBarGeometry(
   const roundness = attachment === "attached" ? 0 : floating.roundness
   if (
     roundness >
-      Math.min(visibleSpan, DASH_PANEL_THICKNESS) / 2
+      Math.min(visibleSpan, metrics.thickness) / 2
   ) {
     return Object.freeze({
       state: "unavailable",
@@ -357,10 +420,10 @@ export function resolveBarGeometry(
         bottomLeft: roundness,
       })
   const edgeRect: EdgeLocalRect = Object.freeze({
-    primary: axisMargins.start,
+    primary: primaryOffset,
     cross: axisMargins.outer,
     span: visibleSpan,
-    thickness: DASH_PANEL_THICKNESS,
+    thickness: metrics.thickness,
   })
   const monitorRect = edgeRectToMonitorRect(edge, monitor, edgeRect)
   const surfaceRect = edgeRectToSurfaceRect(
@@ -379,7 +442,7 @@ export function resolveBarGeometry(
       anchors: panelAnchors(edge),
       margins: Object.freeze({ ...margins }),
       axisMargins,
-      thickness: DASH_PANEL_THICKNESS,
+      thickness: metrics.thickness,
       primarySpan: monitorPrimarySpan,
       reservedExtent,
       envelopeExtent: reservedExtent,
@@ -396,8 +459,10 @@ export function barGeometryFor(
   edge: DashPanelEdge,
   monitor: BarMonitorGeometry,
   floating: DashPanelFloatingGeometry,
+  metrics: SurfaceMetrics = DASH_PANEL_METRICS,
 ): BarGeometry | null {
-  return resolveBarGeometry(attachment, edge, monitor, floating).geometry
+  return resolveBarGeometry(attachment, edge, monitor, floating, metrics)
+    .geometry
 }
 
 export function barReservedExtent(geometry: BarGeometry): number {
