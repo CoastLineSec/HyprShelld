@@ -9,8 +9,9 @@ versioned local configuration, exposes local lifecycle commands, and can
 activate verified HyprFluidGlass v2 presentation with a fail-safe neutral
 fallback.
 
-The project is in early development. The current bar has a fixed layout and
-normal system installation is not currently supported.
+The project is in early development. The Dash Panel's edge, monitor
+targeting, floating geometry, and Fluid Glass policy are configurable, and
+system installation is supported through the repository Makefile.
 
 - [Getting started](getting-started/index.md)
 - [Shell](shell/index.md)

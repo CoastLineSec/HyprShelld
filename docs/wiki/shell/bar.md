@@ -65,10 +65,10 @@ window returns that monitor's panel to floating geometry. A maximized window on
 an inactive workspace does not attach the visible panel. Hyprland's ordinary
 fullscreen mode does not use attached panel geometry.
 
-When desktop animations are enabled, the panel smoothly expands or contracts and
-changes its corner radius between the floating and attached forms. Reversing
-the state during the transition continues from the current visible position.
-When GTK animations are disabled, the panel changes state immediately.
+Hyprland animates the panel's movement between the floating and attached
+forms using its layer animation settings, and the glass follows the panel's
+live position. Disabling layer animations in Hyprland changes state
+immediately.
 
 This behavior does not alter Hyprland's `gaps_out` setting. Any compositor
 outer gap around application windows remains controlled by Hyprland.

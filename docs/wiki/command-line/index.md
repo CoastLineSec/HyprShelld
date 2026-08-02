@@ -126,7 +126,7 @@ Requests orderly shutdown. A successful request returns exit status 0 and:
 
 ## Exit behavior
 
-The four implemented commands return status 0 when accepted. An unknown
+The five implemented commands return status 0 when accepted. An unknown
 command returns status 2 with an `unknown-command` error envelope.
 
 If no primary HyprGlassShell process is running, invoking the executable starts

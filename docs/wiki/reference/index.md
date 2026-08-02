@@ -13,10 +13,10 @@
 | User service name | `hgs.service` |
 | Primary Dash Panel ID | `dash1` |
 | Dash Panel runtime instance | `<panel-id>@<output-id>` |
-| Bar window name | `bar-<panel-id>-<output-id>` |
+| Bar window name | `<panel-id>-<output-id>` |
 | Layer namespace | `hgs:dash:<panel-id>:<output-id>` |
 | Fluid Glass target ID | `dash-<panel-id>-<output-id>` |
-| Bar edge and layer | Top edge, top layer |
+| Bar edge and layer | Configured edge (`top`, `bottom`, `left`, or `right`), overlay layer |
 | Bar content height | 44 logical pixels |
 | Clock format | Locale-formatted abbreviated weekday, month and day, ` · `, then hour and minute |
 
@@ -59,6 +59,8 @@ local system time and does not display seconds.
 | --- | --- | --- |
 | `./build/hgs ping` | `0` | Check local request handling. |
 | `./build/hgs status` | `0` | Return non-secret runtime state as JSON. |
+| `./build/hgs reload` | `0` | Re-read and apply the configuration file. |
+| `./build/hgs settings` | `0` | Open the HGS Settings application. |
 | `./build/hgs quit` | `0` | Request orderly shutdown. |
 | Unknown command | `2` | Return an `unknown-command` error. |
 

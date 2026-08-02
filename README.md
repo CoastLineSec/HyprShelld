@@ -7,9 +7,8 @@ a local lifecycle command interface. When explicitly enabled, it integrates
 with a compatible HyprFluidGlass v2 plugin and keeps a neutral GTK material
 unless the compositor confirms that the current bar target was drawn.
 
-HyprGlassShell is in early development. The bar layout is not yet
-user-configurable, and the repository is not ready for normal system
-installation.
+HyprGlassShell is in early development. See the wiki for the supported
+configuration surface and the system installation instructions.
 
 Prepare the development environment and run the complete repository check:
 
