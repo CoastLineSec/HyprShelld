@@ -76,9 +76,10 @@ outer gap around application windows remains controlled by Hyprland.
 ## Material presentation
 
 Each panel starts with the readable neutral GTK material. When Fluid Glass is
-enabled, the panel changes to glass only after the compositor confirms that the
-exact current target was drawn. Plugin loss or an unconfirmed replacement
-restores the neutral material.
+enabled, the panel changes to glass only while the compositor's per-monitor
+liveness report confirms glass is drawing on that panel's monitor. Plugin
+loss, session loss, or an observed not-drawing report restores the neutral
+material; republishing targets never does.
 
 Floating glass uses a rounded rectangle. Attached glass uses the same
 all-square, full-span rectangle as the GTK panel.

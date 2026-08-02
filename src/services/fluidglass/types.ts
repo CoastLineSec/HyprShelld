@@ -8,9 +8,6 @@ export type FluidGlassPhase =
   | "opening-session"
   | "session-active"
   | "publishing-generation"
-  | "awaiting-target-resolution"
-  | "awaiting-draw-acknowledgement"
-  | "target-drawn"
   | "degraded"
   | "reconnecting"
   | "closing"
@@ -147,7 +144,6 @@ export interface FluidGlassReplacement {
   readonly generation: number
   readonly materials: Readonly<Record<string, FluidGlassMaterial>>
   readonly targets: readonly FluidGlassLayerTarget[]
-  readonly handoffs?: readonly FluidGlassPresentationHandoffRequest[]
   readonly visibility_transitions?:
     readonly FluidGlassVisibilityTransitionRequest[]
 }
@@ -201,27 +197,6 @@ export interface FluidGlassVisibilityTransition {
   readonly detail: string
 }
 
-export interface FluidGlassPresentationHandoffRequest {
-  readonly target_id: string
-  readonly source_generation: number
-  readonly mode: "retain-until-drawn"
-  readonly timeout_ms: number
-}
-
-export interface FluidGlassPresentationHandoff {
-  readonly targetId: string
-  readonly sourceGeneration: number
-  readonly successorGeneration: number
-  readonly expiresAtMs: number
-  readonly state: "retained" | "completed" | "failed"
-  readonly presentations: readonly Readonly<{
-    output: string
-    outputGeneration: number
-    stage: string
-    state: "retained" | "completed" | "failed"
-  }>[]
-}
-
 export interface FluidGlassReadiness {
   readonly owner: string
   readonly generation: number
@@ -232,7 +207,6 @@ export interface FluidGlassReadiness {
   // today, and it is the only thing that separates "not drawable yet" from
   // "not drawable at all".
   readonly detail: string | null
-  readonly handoff: FluidGlassPresentationHandoff | null
   readonly visibilityTransition: FluidGlassVisibilityTransition | null
   readonly presentations: readonly Readonly<{
     output: string
@@ -265,7 +239,6 @@ export interface FluidGlassProtocolClient {
     owner: string
     generation: number
     expiresAtMs: number
-    handoffs: readonly FluidGlassPresentationHandoff[]
     visibilityTransitions: readonly FluidGlassVisibilityTransition[]
   }>>>
   heartbeat(
@@ -293,24 +266,15 @@ export interface FluidGlassStatus {
   readonly transportActive: boolean
   readonly pluginAvailable: boolean
   readonly protocolCompatible: boolean
-  readonly presentationHandoffSupported: boolean
   readonly visibilityTransitionSupported: boolean
-  readonly outputLivenessSupported: boolean
-  /** Outputs whose liveness row currently reports drawing. */
+  /** Outputs whose liveness row currently reports drawing — the gate. */
   readonly drawingOutputs: readonly string[]
   readonly rendererReady: boolean
   readonly eventConnection: "stopped" | "connecting" | "connected" | "disconnected"
   readonly phase: FluidGlassPhase
   readonly desiredTargets: number
-  readonly resolvedTargets: number
-  readonly drawnTargets: number
-  readonly retainedTargets: number
-  readonly inactiveTargets: number
-  readonly neutralTargets: number
   readonly activeGeneration: number | null
-  readonly fallbackRequired: boolean
   readonly lastSynchronization: string
-  readonly maximumReadinessSequence: number
   readonly compositorInstance: string | null
   readonly lastError: Readonly<{
     code: string
@@ -318,14 +282,3 @@ export interface FluidGlassStatus {
   }> | null
 }
 
-export interface FluidGlassReadinessEvent {
-  readonly owner: string
-  readonly generation: number
-  readonly targetId: string
-  readonly state: string
-  readonly presentation: Readonly<{
-    output: string
-    outputGeneration: number
-    stage: string
-  }>
-}

@@ -80,10 +80,14 @@ class FakeClient {
       targetKinds: ["window", "layer", "region"],
       shapes: ["rounded-rect", "ring", "compound"],
       operations: REQUIRED_OPERATIONS,
+      outputLiveness: true,
       presentationHandoffs: null,
     })
+    // No output draws until a test says so: the neutral-first default.
+    this.livenessOutputs = []
     this.openResults = []
     this.replaceResults = []
+    this.statusResults = []
     this.inspectResults = []
     this.heartbeatResults = []
     this.closeResults = []
@@ -96,8 +100,9 @@ class FakeClient {
 
   async runtimeStatus(signal) {
     this.calls.push({ operation: "status", signal })
+    if (this.statusResults.length) return this.statusResults.shift()
     return ok({
-      outputs: this.livenessOutputs ?? [],
+      outputs: this.livenessOutputs,
       renderer: {
         state: "active",
         renderingReady: true,
@@ -126,19 +131,6 @@ class FakeClient {
       owner: `client:hyprglassshell:${session.sessionId}`,
       generation: replacement.generation,
       expiresAtMs: session.expiresAtMs + 1000,
-      handoffs: (replacement.handoffs ?? []).map((handoff) => ({
-        targetId: handoff.target_id,
-        sourceGeneration: handoff.source_generation,
-        successorGeneration: replacement.generation,
-        expiresAtMs: 750,
-        state: "retained",
-        presentations: [{
-          output: "DP-1",
-          outputGeneration: 1,
-          stage: "post-layer",
-          state: "retained",
-        }],
-      })),
       visibilityTransitions:
         (replacement.visibility_transitions ?? []).map((transition) => {
           const hidden = transition.edge === "top"
@@ -185,7 +177,6 @@ class FakeClient {
       targetId,
       namespace: targetId.replace("bar-", "hgs:bar:"),
       state: "accepted",
-      handoff: null,
       presentations: [{
         output: "DP-1",
         outputGeneration: 1,
@@ -279,14 +270,6 @@ function attachedTarget() {
   }
 }
 
-function enableOutputLiveness(client, outputs) {
-  client.capabilityResult = ok({
-    ...client.capabilityResult.value,
-    outputLiveness: true,
-  })
-  client.livenessOutputs = outputs
-}
-
 function enablePresentationHandoffs(client) {
   client.capabilityResult = ok({
     ...client.capabilityResult.value,
@@ -323,7 +306,6 @@ function inspection({
   state = "accepted",
   detail = null,
   presentationStates = ["attached"],
-  handoff = null,
   visibilityTransition = null,
 } = {}) {
   return ok({
@@ -333,7 +315,6 @@ function inspection({
     namespace,
     state,
     detail,
-    handoff,
     visibilityTransition,
     presentations: presentationStates.map((presentationState, index) => ({
       output: "DP-1",
@@ -343,27 +324,6 @@ function inspection({
       sequence: index + 1,
     })),
   })
-}
-
-function retainedHandoff(
-  targetId,
-  output,
-  sourceGeneration = 2,
-  successorGeneration = 3,
-) {
-  return {
-    targetId,
-    sourceGeneration,
-    successorGeneration,
-    expiresAtMs: 750,
-    state: "retained",
-    presentations: [{
-      output,
-      outputGeneration: 1,
-      stage: "post-layer",
-      state: "retained",
-    }],
-  }
 }
 
 function harness() {
@@ -421,7 +381,7 @@ test("global enablement can open and close the transport without restarting", as
   assert.equal(service.status.transportActive, false)
   assert.equal(service.status.phase, "disabled")
   assert.equal(service.status.desiredTargets, 0)
-  assert.equal(service.status.drawnTargets, 0)
+  assert.deepEqual(service.status.drawingOutputs, [])
   assert.equal(
     client.calls.some(({ operation }) => operation === "session.close"),
     true,
@@ -479,7 +439,7 @@ test("global disable rejects stale publication completion", async () => {
 
   assert.equal(service.status.phase, "disabled")
   assert.equal(service.status.desiredTargets, 0)
-  assert.equal(service.status.drawnTargets, 0)
+  assert.deepEqual(service.status.drawingOutputs, [])
   assert.equal(service.status.activeGeneration, null)
 })
 
@@ -536,6 +496,7 @@ for (const [name, change] of [
   }],
   ["layer targets", { targetKinds: ["window", "region"] }],
   ["rounded rectangles", { shapes: ["ring", "compound"] }],
+  ["output liveness", { outputLiveness: false }],
 ]) {
   test(`rejects capabilities missing ${name}`, async () => {
     const { service, client, options } = harness()
@@ -545,6 +506,7 @@ for (const [name, change] of [
       targetKinds: ["window", "layer", "region"],
       shapes: ["rounded-rect", "ring", "compound"],
       operations: REQUIRED_OPERATIONS,
+      outputLiveness: true,
       ...change,
     })
     await service.start(options)
@@ -564,10 +526,11 @@ test("renderer readiness is separate from plugin compatibility", async () => {
     targetKinds: ["layer"],
     shapes: ["rounded-rect", "compound"],
     operations: REQUIRED_OPERATIONS,
+    outputLiveness: true,
   })
   await service.start(options)
   assert.equal(service.status.phase, "renderer-not-ready")
-  assert.equal(service.status.fallbackRequired, false)
+  assert.deepEqual(service.status.drawingOutputs, [])
   assert.deepEqual(scheduler.activeDelays(), [100])
 })
 
@@ -631,217 +594,7 @@ test("shape replacement republishes the same target in a fresh generation", asyn
       height: 44,
     },
   })
-  assert.equal(service.status.drawnTargets, 0)
-  assert.equal(service.status.fallbackRequired, true)
-})
-
-test("accepted attachment handoff remains presented until successor draw", async () => {
-  const { service, client, options } = harness()
-  enablePresentationHandoffs(client)
-  await service.start(options)
-  client.inspectResults.push(inspection({
-    generation: 2,
-    presentationStates: ["drawn"],
-  }))
-  await service.setDesiredTargets([target()])
-  assert.equal(service.isTargetDrawn("bar-DP-1"), true)
-
-  client.inspectResults.push(inspection({
-    generation: 3,
-    presentationStates: ["attached"],
-    handoff: {
-      targetId: "bar-DP-1",
-      sourceGeneration: 2,
-      successorGeneration: 3,
-      expiresAtMs: 750,
-      state: "retained",
-      presentations: [{
-        output: "DP-1",
-        outputGeneration: 1,
-        stage: "post-layer",
-        state: "retained",
-      }],
-    },
-  }))
-  const publication = await service.setDesiredTargets(
-    [attachedTarget()],
-    { handoffTargetIds: ["bar-DP-1"] },
-  )
-
-  const replacement = client.calls
-    .filter(({ operation }) => operation === "session.replace")
-    .at(-1).replacement
-  assert.deepEqual(replacement.handoffs, [{
-    target_id: "bar-DP-1",
-    source_generation: 2,
-    mode: "retain-until-drawn",
-    timeout_ms: 750,
-  }])
-  assert.equal(service.isTargetDrawn("bar-DP-1"), false)
-  assert.equal(service.isTargetPresented("bar-DP-1"), true)
-  assert.equal(service.status.retainedTargets, 1)
-  assert.equal(service.status.neutralTargets, 0)
-  assert.deepEqual(publication.acceptedHandoffTargetIds, ["bar-DP-1"])
-
-  client.inspectResults.push(inspection({
-    generation: 3,
-    presentationStates: ["drawn"],
-    handoff: {
-      targetId: "bar-DP-1",
-      sourceGeneration: 2,
-      successorGeneration: 3,
-      expiresAtMs: 750,
-      state: "completed",
-      presentations: [{
-        output: "DP-1",
-        outputGeneration: 1,
-        stage: "post-layer",
-        state: "completed",
-      }],
-    },
-  }))
-  await service.refreshReadiness()
-  assert.equal(service.isTargetDrawn("bar-DP-1"), true)
-  assert.equal(service.isTargetPresented("bar-DP-1"), true)
-  assert.equal(service.status.retainedTargets, 0)
-})
-
-test("adding a target retains an exact unchanged drawn target", async () => {
-  const { service, client, options } = harness()
-  enablePresentationHandoffs(client)
-  await service.start(options)
-  client.inspectResults.push(inspection({
-    generation: 2,
-    presentationStates: ["drawn"],
-  }))
-  await service.setDesiredTargets([target()])
-
-  const secondTarget = target("bar-DP-2", "hgs:bar:DP-2")
-  client.inspectResults.push(
-    inspection({
-      generation: 3,
-      presentationStates: ["attached"],
-      handoff: retainedHandoff("bar-DP-1", "DP-1"),
-    }),
-    inspection({
-      generation: 3,
-      targetId: "bar-DP-2",
-      namespace: "hgs:bar:DP-2",
-      presentationStates: ["attached"],
-    }),
-  )
-  const publication = await service.setDesiredTargets([target(), secondTarget])
-
-  const replacement = client.calls
-    .filter(({ operation }) => operation === "session.replace")
-    .at(-1).replacement
-  assert.deepEqual(
-    replacement.handoffs.map(({ target_id }) => target_id),
-    ["bar-DP-1"],
-  )
-  assert.deepEqual(publication.acceptedHandoffTargetIds, ["bar-DP-1"])
-  assert.equal(service.isTargetPresented("bar-DP-1"), true)
-  assert.equal(service.status.retainedTargets, 1)
-})
-
-test("one monitor attachment generation retains unchanged drawn monitors", async () => {
-  const { service, client, options } = harness()
-  enablePresentationHandoffs(client)
-  await service.start(options)
-  client.inspectResults.push(
-    inspection({
-      generation: 2,
-      presentationStates: ["drawn"],
-    }),
-    inspection({
-      generation: 2,
-      targetId: "bar-DP-2",
-      namespace: "hgs:bar:DP-2",
-      presentationStates: ["drawn"],
-    }),
-  )
-  const secondTarget = target("bar-DP-2", "hgs:bar:DP-2")
-  await service.setDesiredTargets([target(), secondTarget])
-
-  client.inspectResults.push(
-    inspection({
-      generation: 3,
-      presentationStates: ["attached"],
-      handoff: retainedHandoff("bar-DP-1", "DP-1"),
-    }),
-    inspection({
-      generation: 3,
-      targetId: "bar-DP-2",
-      namespace: "hgs:bar:DP-2",
-      presentationStates: ["attached"],
-      handoff: retainedHandoff("bar-DP-2", "DP-2"),
-    }),
-  )
-  const publication = await service.setDesiredTargets(
-    [attachedTarget(), secondTarget],
-    { handoffTargetIds: ["bar-DP-1", "bar-DP-2"] },
-  )
-
-  const replacement = client.calls
-    .filter(({ operation }) => operation === "session.replace")
-    .at(-1).replacement
-  assert.deepEqual(
-    replacement.handoffs.map(({ target_id }) => target_id),
-    ["bar-DP-1", "bar-DP-2"],
-  )
-  assert.deepEqual(
-    publication.acceptedHandoffTargetIds,
-    ["bar-DP-1", "bar-DP-2"],
-  )
-  assert.equal(service.isTargetPresented("bar-DP-1"), true)
-  assert.equal(service.isTargetPresented("bar-DP-2"), true)
-  assert.equal(service.status.retainedTargets, 2)
-  assert.equal(service.status.neutralTargets, 0)
-})
-
-test("a changed target cannot revoke an unchanged drawn monitor", async () => {
-  const { service, client, options } = harness()
-  enablePresentationHandoffs(client)
-  await service.start(options)
-  const secondTarget = target("bar-DP-2", "hgs:bar:DP-2")
-  client.inspectResults.push(
-    inspection({
-      generation: 2,
-      presentationStates: ["drawn"],
-    }),
-    inspection({
-      generation: 2,
-      targetId: "bar-DP-2",
-      namespace: "hgs:bar:DP-2",
-      presentationStates: ["drawn"],
-    }),
-  )
-  await service.setDesiredTargets([target(), secondTarget])
-
-  client.inspectResults.push(
-    inspection({
-      generation: 3,
-      presentationStates: ["attached"],
-    }),
-    inspection({
-      generation: 3,
-      targetId: "bar-DP-2",
-      namespace: "hgs:bar:DP-2",
-      presentationStates: ["attached"],
-      handoff: retainedHandoff("bar-DP-2", "DP-2"),
-    }),
-  )
-  await service.setDesiredTargets([attachedTarget(), secondTarget])
-
-  const replacement = client.calls
-    .filter(({ operation }) => operation === "session.replace")
-    .at(-1).replacement
-  assert.deepEqual(
-    replacement.handoffs.map(({ target_id }) => target_id),
-    ["bar-DP-2"],
-  )
-  assert.equal(service.isTargetPresented("bar-DP-2"), true)
-  assert.equal(service.status.retainedTargets, 1)
+  assert.deepEqual(service.status.drawingOutputs, [])
 })
 
 test("capability-gated visibility transition returns compositor timing", async () => {
@@ -849,16 +602,11 @@ test("capability-gated visibility transition returns compositor timing", async (
   enablePresentationHandoffs(client)
   enableVisibilityTransitions(client)
   await service.start(options)
-  client.inspectResults.push(inspection({
-    state: "drawn",
-    presentationStates: ["drawn"],
-  }))
   await service.setDesiredTargets([target()])
 
   const publication = await service.setDesiredTargets(
     [target()],
     {
-      handoffTargetIds: ["bar-DP-1"],
       visibilityTransitions: [{
         targetId: "bar-DP-1",
         transitionId: "hide-1",
@@ -893,25 +641,19 @@ test("capability-gated visibility transition returns compositor timing", async (
   )
 })
 
-test("a visibility transition outlives the presentation handoff budget", async () => {
+test("a visibility transition gets its own generous timeout budget", async () => {
   // A reveal has to create a layer surface, have the compositor map it, and
-  // reach a first successful draw before the transition can anchor. Reusing the
-  // 750ms handoff budget expired most reveals before that could happen, so the
-  // panel snapped in without glass.
+  // reach a first successful draw before the transition can anchor, so the
+  // timeout must be far longer than a plain publish acknowledgement.
   const { service, client, options } = harness()
   enablePresentationHandoffs(client)
   enableVisibilityTransitions(client)
   await service.start(options)
-  client.inspectResults.push(inspection({
-    state: "drawn",
-    presentationStates: ["drawn"],
-  }))
   await service.setDesiredTargets([target()])
 
   await service.setDesiredTargets(
     [target()],
     {
-      handoffTargetIds: ["bar-DP-1"],
       visibilityTransitions: [{
         targetId: "bar-DP-1",
         transitionId: "reveal-1",
@@ -930,17 +672,7 @@ test("a visibility transition outlives the presentation handoff budget", async (
   const replacement = client.calls
     .filter(({ operation }) => operation === "session.replace")
     .at(-1).replacement
-  const visibilityTimeout =
-    replacement.visibility_transitions[0].timeout_ms
-  const handoffTimeout = replacement.handoffs[0].timeout_ms
-  assert.equal(handoffTimeout, 750)
-  assert.ok(
-    visibilityTimeout > handoffTimeout,
-    `visibility timeout ${visibilityTimeout} must exceed the handoff budget`,
-  )
-  // The plugin validates this field against the limit it advertises for
-  // presentation handoffs, so it may never exceed that.
-  assert.ok(visibilityTimeout <= 2_000)
+  assert.equal(replacement.visibility_transitions[0].timeout_ms, 1_500)
 })
 
 test("visibility timeout is clamped to the advertised plugin limit", async () => {
@@ -980,10 +712,6 @@ test("completed first-draw visibility remains an authoritative acceptance", asyn
   enablePresentationHandoffs(client)
   enableVisibilityTransitions(client)
   await service.start(options)
-  client.inspectResults.push(inspection({
-    state: "drawn",
-    presentationStates: ["drawn"],
-  }))
   await service.setDesiredTargets([target()])
 
   const completed = {
@@ -1010,10 +738,6 @@ test("completed first-draw visibility remains an authoritative acceptance", asyn
     owner: "client:hyprglassshell:session-1",
     generation: 3,
     expiresAtMs: 3_000,
-    handoffs: [{
-      ...retainedHandoff("bar-DP-1", "DP-1"),
-      successorGeneration: 3,
-    }],
     visibilityTransitions: [{
       ...completed,
       state: "armed",
@@ -1039,7 +763,6 @@ test("completed first-draw visibility remains an authoritative acceptance", asyn
   const publication = await service.setDesiredTargets(
     [target()],
     {
-      handoffTargetIds: ["bar-DP-1"],
       visibilityTransitions: [{
         targetId: "bar-DP-1",
         transitionId: "reveal-completed",
@@ -1140,50 +863,27 @@ test("rejected visibility transition retries without the extension", async () =>
   assert.deepEqual(publication.acceptedVisibilityTransitions, [])
 })
 
-test("visibility rejection preserves valid monitor presentation handoffs", async () => {
+test("visibility rejection does not disturb the output liveness gate", async () => {
   const { service, client, options } = harness()
-  enablePresentationHandoffs(client)
   enableVisibilityTransitions(client)
+  client.livenessOutputs = [
+    { name: "DP-1", generation: 1, drawing: true },
+    { name: "DP-2", generation: 1, drawing: true },
+  ]
   await service.start(options)
-  client.inspectResults.push(
-    inspection({
-      generation: 2,
-      presentationStates: ["drawn"],
-    }),
-    inspection({
-      generation: 2,
-      targetId: "bar-DP-2",
-      namespace: "hgs:bar:DP-2",
-      presentationStates: ["drawn"],
-    }),
-  )
   const secondTarget = target("bar-DP-2", "hgs:bar:DP-2")
   await service.setDesiredTargets([target(), secondTarget])
+  assert.deepEqual(service.status.drawingOutputs, ["DP-1", "DP-2"])
 
   client.replaceResults.push(
     failed("unsupported-operation", "visibility rejected"),
   )
-  client.inspectResults.push(
-    inspection({
-      generation: 3,
-      presentationStates: ["attached"],
-      handoff: retainedHandoff("bar-DP-1", "DP-1"),
-    }),
-    inspection({
-      generation: 3,
-      targetId: "bar-DP-2",
-      namespace: "hgs:bar:DP-2",
-      presentationStates: ["attached"],
-      handoff: retainedHandoff("bar-DP-2", "DP-2"),
-    }),
-  )
   const publication = await service.setDesiredTargets(
-    [target(), secondTarget],
+    [attachedTarget(), secondTarget],
     {
-      handoffTargetIds: ["bar-DP-1", "bar-DP-2"],
       visibilityTransitions: [{
         targetId: "bar-DP-1",
-        transitionId: "hide-rejected-with-handoffs",
+        transitionId: "hide-rejected-with-glass",
         direction: "hide",
         edge: "top",
         sourceRect: { x: 12, y: 8, width: 1256, height: 44 },
@@ -1201,248 +901,30 @@ test("visibility rejection preserves valid monitor presentation handoffs", async
     .filter(({ operation }) => operation === "session.replace")
     .slice(-2)
   assert.equal(replacements[0].replacement.visibility_transitions.length, 1)
-  assert.deepEqual(
-    replacements[0].replacement.handoffs.map(({ target_id }) => target_id),
-    ["bar-DP-1", "bar-DP-2"],
-  )
   assert.equal(
     "visibility_transitions" in replacements[1].replacement,
     false,
   )
-  assert.deepEqual(
-    replacements[1].replacement.handoffs.map(({ target_id }) => target_id),
-    ["bar-DP-1", "bar-DP-2"],
-  )
-  assert.deepEqual(
-    publication.acceptedHandoffTargetIds,
-    ["bar-DP-1", "bar-DP-2"],
-  )
   assert.deepEqual(publication.acceptedVisibilityTransitions, [])
-  assert.equal(service.isTargetPresented("bar-DP-1"), true)
-  assert.equal(service.isTargetPresented("bar-DP-2"), true)
-  assert.equal(service.status.neutralTargets, 0)
+  // The rejection retried the publish, and neither attempt may touch the
+  // gate: both outputs still hold their observed drawing verdict.
+  assert.deepEqual(service.status.drawingOutputs, ["DP-1", "DP-2"])
 })
 
-test("rejected attachment handoff retries without the extension and restores neutral", async () => {
+test("published targets stay neutral until an output reports drawing", async () => {
   const { service, client, options } = harness()
-  enablePresentationHandoffs(client)
-  await service.start(options)
-  client.inspectResults.push(inspection({
-    generation: 2,
-    presentationStates: ["drawn"],
-  }))
-  await service.setDesiredTargets([target()])
-  client.replaceResults.push(failed("unsupported-operation", "handoff rejected"))
-  const publication = await service.setDesiredTargets(
-    [attachedTarget()],
-    { handoffTargetIds: ["bar-DP-1"] },
-  )
-
-  const replacements = client.calls
-    .filter(({ operation }) => operation === "session.replace")
-    .slice(-2)
-  assert.equal(replacements[0].replacement.handoffs.length, 1)
-  assert.equal("handoffs" in replacements[1].replacement, false)
-  assert.equal(service.isTargetPresented("bar-DP-1"), false)
-  assert.equal(service.status.retainedTargets, 0)
-  assert.equal(service.status.neutralTargets, 1)
-  assert.deepEqual(publication.acceptedHandoffTargetIds, [])
-})
-
-test("one stale handoff cannot revoke another monitor's presentation", async () => {
-  const { service, client, options } = harness()
-  enablePresentationHandoffs(client)
-  await service.start(options)
-  const secondTarget = target("bar-DP-2", "hgs:bar:DP-2")
-  client.inspectResults.push(
-    inspection({
-      generation: 2,
-      presentationStates: ["drawn"],
-    }),
-    inspection({
-      generation: 2,
-      targetId: "bar-DP-2",
-      namespace: "hgs:bar:DP-2",
-      presentationStates: ["drawn"],
-    }),
-  )
-  await service.setDesiredTargets([target(), secondTarget])
-
-  client.replaceResults.push(failed(
-    "unresolved-target",
-    "handoff predecessor is not fully drawn",
-    "handoffs[0].target_id",
-  ))
-  client.inspectResults.push(
-    inspection({
-      generation: 3,
-      presentationStates: ["attached"],
-    }),
-    inspection({
-      generation: 3,
-      targetId: "bar-DP-2",
-      namespace: "hgs:bar:DP-2",
-      presentationStates: ["attached"],
-      handoff: retainedHandoff("bar-DP-2", "DP-2"),
-    }),
-  )
-  const publication = await service.setDesiredTargets(
-    [attachedTarget(), secondTarget],
-    { handoffTargetIds: ["bar-DP-1", "bar-DP-2"] },
-  )
-
-  const replacements = client.calls
-    .filter(({ operation }) => operation === "session.replace")
-    .slice(-2)
-  assert.deepEqual(
-    replacements[0].replacement.handoffs.map(({ target_id }) => target_id),
-    ["bar-DP-1", "bar-DP-2"],
-  )
-  assert.deepEqual(
-    replacements[1].replacement.handoffs.map(({ target_id }) => target_id),
-    ["bar-DP-2"],
-  )
-  assert.deepEqual(publication.acceptedHandoffTargetIds, ["bar-DP-2"])
-  assert.equal(service.isTargetPresented("bar-DP-2"), true)
-  assert.equal(service.status.retainedTargets, 1)
-  assert.equal(service.status.neutralTargets, 1)
-})
-
-test("older plugins never receive presentation handoff fields", async () => {
-  const { service, client, options } = harness()
-  await service.start(options)
-  client.inspectResults.push(inspection({
-    generation: 2,
-    presentationStates: ["drawn"],
-  }))
-  await service.setDesiredTargets([target()])
-  const publication = await service.setDesiredTargets(
-    [attachedTarget()],
-    { handoffTargetIds: ["bar-DP-1"] },
-  )
-  const replacement = client.calls
-    .filter(({ operation }) => operation === "session.replace")
-    .at(-1).replacement
-  assert.equal("handoffs" in replacement, false)
-  assert.equal(service.status.presentationHandoffSupported, false)
-  assert.equal(service.isTargetPresented("bar-DP-1"), false)
-  assert.deepEqual(publication.acceptedHandoffTargetIds, [])
-})
-
-test("handoff failure, plugin loss, and teardown revoke retained presentation", async () => {
-  const { service, client, options } = harness()
-  enablePresentationHandoffs(client)
-  await service.start(options)
-  client.inspectResults.push(inspection({
-    generation: 2,
-    presentationStates: ["drawn"],
-  }))
-  await service.setDesiredTargets([target()])
-  client.inspectResults.push(inspection({
-    generation: 3,
-    presentationStates: ["attached"],
-    handoff: {
-      targetId: "bar-DP-1",
-      sourceGeneration: 2,
-      successorGeneration: 3,
-      expiresAtMs: 750,
-      state: "retained",
-      presentations: [{
-        output: "DP-1",
-        outputGeneration: 1,
-        stage: "post-layer",
-        state: "retained",
-      }],
-    },
-  }))
-  await service.setDesiredTargets(
-    [attachedTarget()],
-    { handoffTargetIds: ["bar-DP-1"] },
-  )
-  assert.equal(service.isTargetPresented("bar-DP-1"), true)
-
-  client.inspectResults.push(inspection({
-    generation: 3,
-    presentationStates: ["attached"],
-    handoff: {
-      targetId: "bar-DP-1",
-      sourceGeneration: 2,
-      successorGeneration: 3,
-      expiresAtMs: 750,
-      state: "failed",
-      presentations: [{
-        output: "DP-1",
-        outputGeneration: 1,
-        stage: "post-layer",
-        state: "failed",
-      }],
-    },
-  }))
-  await service.refreshReadiness()
-  assert.equal(service.isTargetPresented("bar-DP-1"), false)
-  service.notifyPluginReload()
-  assert.equal(service.status.retainedTargets, 0)
-  await service.stop()
-  assert.equal(service.isTargetPresented("bar-DP-1"), false)
-})
-
-test("monitor target removal retains only the surviving exact surface", async () => {
-  const { service, client, options } = harness()
-  enablePresentationHandoffs(client)
-  await service.start(options)
-  client.inspectResults.push(
-    inspection({ generation: 2, presentationStates: ["drawn"] }),
-    inspection({
-      generation: 2,
-      targetId: "bar-HDMI-A-1",
-      namespace: "hgs:bar:HDMI-A-1",
-      presentationStates: ["drawn"],
-    }),
-  )
-  await service.setDesiredTargets([
-    target(),
-    target("bar-HDMI-A-1", "hgs:bar:HDMI-A-1"),
-  ])
-  await service.setDesiredTargets(
-    [target()],
-    { handoffTargetIds: ["bar-HDMI-A-1"] },
-  )
-  const replacement = client.calls
-    .filter(({ operation }) => operation === "session.replace")
-    .at(-1).replacement
-  assert.deepEqual(
-    replacement.handoffs.map(({ target_id }) => target_id),
-    ["bar-DP-1"],
-  )
-  assert.equal(
-    replacement.handoffs.some(
-      ({ target_id }) => target_id === "bar-HDMI-A-1",
-    ),
-    false,
-  )
-  assert.equal(service.isTargetPresented("bar-HDMI-A-1"), false)
-})
-
-test("attached targets remain on fallback until positively drawn", async () => {
-  const { service, options } = harness()
   await service.start(options)
   await service.setDesiredTargets([target()])
-  assert.equal(service.status.phase, "awaiting-draw-acknowledgement")
-  assert.equal(service.status.drawnTargets, 0)
-  assert.equal(service.status.fallbackRequired, true)
+  assert.equal(service.status.phase, "session-active")
+  assert.equal(service.status.lastSynchronization, "liveness-confirmed")
+  assert.deepEqual(service.status.drawingOutputs, [])
+
+  client.livenessOutputs = [{ name: "DP-1", generation: 1, drawing: true }]
+  await service.refreshLiveness()
+  assert.deepEqual(service.status.drawingOutputs, ["DP-1"])
 })
 
-test("a current inspect acknowledgement authorizes only its target", async () => {
-  const { service, client, options } = harness()
-  await service.start(options)
-  client.inspectResults.push(inspection({ presentationStates: ["drawn"] }))
-  await service.setDesiredTargets([target()])
-  assert.equal(service.status.phase, "target-drawn")
-  assert.equal(service.isTargetDrawn("bar-DP-1"), true)
-  assert.equal(service.status.fallbackRequired, false)
-})
-
-test("event notifications never authorize glass without reinspection", async () => {
+test("event notifications never open the gate without an observed row", async () => {
   const { service, client, events, options } = harness()
   await service.start(options)
   await service.setDesiredTargets([target()])
@@ -1452,79 +934,34 @@ test("event notifications never authorize glass without reinspection", async () 
     signal: "readiness",
   })
   await new Promise((resolve) => setImmediate(resolve))
-  assert.equal(service.status.drawnTargets, 0)
-  client.inspectResults.push(inspection({ presentationStates: ["drawn"] }))
+  assert.deepEqual(service.status.drawingOutputs, [])
+
+  client.livenessOutputs = [{ name: "DP-1", generation: 1, drawing: true }]
   events.emit({
     kind: "fluid-glass",
     source: "hyprfluidglass",
     signal: "readiness",
   })
   await new Promise((resolve) => setImmediate(resolve))
-  assert.equal(service.status.drawnTargets, 1)
+  assert.deepEqual(service.status.drawingOutputs, ["DP-1"])
 })
 
-for (const [name, change] of [
-  ["wrong owner", { owner: "client:someone-else:session-1" }],
-  ["stale generation", { generation: 1 }],
-  ["wrong target", { targetId: "bar-HDMI-A-1" }],
-  ["wrong namespace", { namespace: "hgs:bar:stale" }],
-]) {
-  test(`draw acknowledgement with ${name} remains neutral`, async () => {
-    const { service, client, options } = harness()
-    await service.start(options)
-    client.inspectResults.push(inspection({
-      ...change,
-      state: "drawn",
-      presentationStates: ["drawn"],
-    }))
-    await service.setDesiredTargets([target()])
-    assert.equal(service.status.drawnTargets, 0)
-    assert.equal(service.status.fallbackRequired, true)
-  })
-}
-
-test("event disconnect revokes glass until authoritative reinspection", async () => {
+test("event disconnect fails the gate closed until liveness is re-observed", async () => {
   const { service, client, events, options } = harness()
+  client.livenessOutputs = [{ name: "DP-1", generation: 1, drawing: true }]
   await service.start(options)
-  client.inspectResults.push(inspection({
-    state: "drawn",
-    presentationStates: ["drawn"],
-  }))
   await service.setDesiredTargets([target()])
-  assert.equal(service.status.drawnTargets, 1)
+  assert.deepEqual(service.status.drawingOutputs, ["DP-1"])
+
   events.emit({ kind: "connection", state: "disconnected" })
-  assert.equal(service.status.drawnTargets, 0)
+  assert.deepEqual(service.status.drawingOutputs, [])
   assert.equal(service.status.phase, "degraded")
-  client.inspectResults.push(inspection({
-    state: "drawn",
-    presentationStates: ["drawn"],
-  }))
+
   events.emit({ kind: "connection", state: "connected" })
   await new Promise((resolve) => setImmediate(resolve))
-  assert.equal(service.status.drawnTargets, 1)
-  assert.equal(service.status.phase, "target-drawn")
+  assert.deepEqual(service.status.drawingOutputs, ["DP-1"])
+  assert.equal(service.status.phase, "session-active")
   assert.equal(service.status.lastError, null)
-})
-
-test("per-target inspection keeps non-drawn monitors neutral", async () => {
-  const { service, client, options } = harness()
-  await service.start(options)
-  client.inspectResults.push(
-    inspection({ state: "drawn", presentationStates: ["drawn"] }),
-    inspection({
-      targetId: "bar-HDMI-A-1",
-      namespace: "hgs:bar:HDMI-A-1",
-      presentationStates: ["capture-ready"],
-    }),
-  )
-  await service.setDesiredTargets([
-    target(),
-    target("bar-HDMI-A-1", "hgs:bar:HDMI-A-1"),
-  ])
-  assert.equal(service.isTargetDrawn("bar-DP-1"), true)
-  assert.equal(service.isTargetDrawn("bar-HDMI-A-1"), false)
-  assert.equal(service.status.drawnTargets, 1)
-  assert.equal(service.status.neutralTargets, 1)
 })
 
 test("rapid desired-state changes coalesce behind an in-flight generation", async () => {
@@ -1583,20 +1020,16 @@ test("heartbeat response for another session is rejected", async () => {
   assert.equal(service.status.lastError.code, "stale-generation")
 })
 
-test("heartbeat failure immediately revokes drawn readiness and reconnects", async () => {
+test("heartbeat failure immediately fails the gate closed and reconnects", async () => {
   const { service, client, scheduler, options } = harness()
+  client.livenessOutputs = [{ name: "DP-1", generation: 1, drawing: true }]
   await service.start(options)
-  client.inspectResults.push(inspection({
-    state: "drawn",
-    presentationStates: ["drawn"],
-  }))
   await service.setDesiredTargets([target()])
-  assert.equal(service.status.drawnTargets, 1)
+  assert.deepEqual(service.status.drawingOutputs, ["DP-1"])
   client.heartbeatResults.push(failed("transport-failed", "heartbeat timed out"))
   await service.heartbeatNow()
   assert.equal(service.status.phase, "degraded")
-  assert.equal(service.status.drawnTargets, 0)
-  assert.equal(service.status.fallbackRequired, true)
+  assert.deepEqual(service.status.drawingOutputs, [])
   assert.ok(scheduler.activeDelays().includes(100))
 })
 
@@ -1622,7 +1055,7 @@ test("plugin reload creates a fresh session and republishes desired state", asyn
   await service.setDesiredTargets([target()])
   service.notifyPluginReload()
   assert.equal(service.status.phase, "reconnecting")
-  assert.equal(service.status.drawnTargets, 0)
+  assert.deepEqual(service.status.drawingOutputs, [])
   await scheduler.runNext()
   await Promise.resolve()
   await Promise.resolve()
@@ -1641,27 +1074,35 @@ test("plugin reload creates a fresh session and republishes desired state", asyn
   )
 })
 
-test("plugin reload during inspection ignores the stale result", async () => {
+test("plugin reload during a liveness poll ignores the stale result", async () => {
   const { service, client, scheduler, options } = harness()
+  client.livenessOutputs = [{ name: "DP-1", generation: 1, drawing: true }]
   await service.start(options)
-  const staleInspection = deferred()
-  client.inspectResults.push(staleInspection.promise)
-  const publishing = service.setDesiredTargets([target()])
+  await service.setDesiredTargets([target()])
+  assert.deepEqual(service.status.drawingOutputs, ["DP-1"])
+
+  const stale = deferred()
+  client.statusResults.push(stale.promise)
+  const refreshing = service.refreshLiveness()
   await Promise.resolve()
 
   service.notifyPluginReload()
-  await scheduler.runNext()
-  assert.equal(service.status.activeGeneration, 0)
+  assert.deepEqual(service.status.drawingOutputs, [])
 
-  staleInspection.resolve(inspection({
-    state: "drawn",
-    presentationStates: ["drawn"],
+  stale.resolve(ok({
+    outputs: [{ name: "DP-1", generation: 1, drawing: true }],
+    renderer: { state: "active", renderingReady: true, lastError: null },
   }))
-  await publishing
-  await new Promise((resolve) => setImmediate(resolve))
+  await refreshing
+  assert.deepEqual(
+    service.status.drawingOutputs,
+    [],
+    "a liveness answer from before the reload must not reopen the gate",
+  )
+  await scheduler.runNext()
+  await Promise.resolve()
+  await Promise.resolve()
   assert.equal(service.status.activeGeneration, 1)
-  assert.equal(service.status.drawnTargets, 0)
-  assert.equal(service.status.phase, "awaiting-draw-acknowledgement")
 })
 
 test("bounded fast retries enter plugin-unavailable with a low-frequency probe", async () => {
@@ -1694,6 +1135,7 @@ test("a plugin restored after the unavailable state opens a fresh session", asyn
     targetKinds: ["window", "layer", "region"],
     shapes: ["rounded-rect", "ring", "compound"],
     operations: REQUIRED_OPERATIONS,
+    outputLiveness: true,
   })
   await scheduler.runNext()
   await Promise.resolve()
@@ -1714,90 +1156,21 @@ test("a plugin restored after the unavailable state opens a fresh session", asyn
   )
 })
 
-test("current non-drawn inspection immediately restores fallback", async () => {
+test("an observed not-drawing row immediately restores fallback", async () => {
   const { service, client, events, options } = harness()
+  client.livenessOutputs = [{ name: "DP-1", generation: 1, drawing: true }]
   await service.start(options)
-  client.inspectResults.push(inspection({
-    state: "drawn",
-    presentationStates: ["drawn"],
-  }))
   await service.setDesiredTargets([target()])
-  assert.equal(service.status.fallbackRequired, false)
-  client.inspectResults.push(inspection({
-    state: "detached",
-    presentationStates: ["detached"],
-  }))
+  assert.deepEqual(service.status.drawingOutputs, ["DP-1"])
+
+  client.livenessOutputs = [{ name: "DP-1", generation: 1, drawing: false }]
   events.emit({
     kind: "fluid-glass",
     source: "hgsglass",
     signal: "readiness",
   })
   await new Promise((resolve) => setImmediate(resolve))
-  assert.equal(service.status.drawnTargets, 0)
-  assert.equal(service.status.fallbackRequired, true)
-  assert.equal(service.status.phase, "awaiting-draw-acknowledgement")
-})
-
-test("terminal target state reports a safe error and stops polling", async () => {
-  const { service, client, options } = harness()
-  await service.start(options)
-  client.inspectResults.push(inspection({
-    state: "shader-failed",
-    presentationStates: ["shader-failed"],
-  }))
-  await service.setDesiredTargets([target()])
-  assert.equal(service.status.drawnTargets, 0)
-  assert.equal(service.status.lastSynchronization, "terminal-target-failure")
-  assert.equal(service.status.lastError.code, "terminal-target-failure")
-})
-
-test("unresolved targets remain in the resolution phase", async () => {
-  const { service, client, options } = harness()
-  await service.start(options)
-  client.inspectResults.push(inspection({
-    state: "unresolved",
-    presentationStates: [],
-  }))
-  await service.setDesiredTargets([target()])
-  assert.equal(service.status.phase, "awaiting-target-resolution")
-  assert.equal(service.status.fallbackRequired, true)
-})
-
-test("an inactive target is reported instead of read as still resolving", async () => {
-  const { service, client, options } = harness()
-  await service.start(options)
-  client.inspectResults.push(inspection({
-    state: "inactive",
-    detail: "target intersects no current output",
-    presentationStates: [],
-  }))
-  await service.setDesiredTargets([target()])
-  assert.equal(service.status.inactiveTargets, 1)
-  assert.equal(service.status.lastSynchronization, "targets-inactive")
-  // The old reading of this response — accepted with no presentations — is
-  // what made the shell wait for a draw that could never arrive.
-  assert.notEqual(service.status.lastSynchronization, "awaiting-resolution")
-  assert.equal(service.status.fallbackRequired, true)
-})
-
-test("a target that becomes drawable clears its inactivity", async () => {
-  const { service, client, events, options } = harness()
-  await service.start(options)
-  client.inspectResults.push(inspection({
-    state: "inactive",
-    detail: "target intersects no current output",
-    presentationStates: [],
-  }))
-  await service.setDesiredTargets([target()])
-  assert.equal(service.status.inactiveTargets, 1)
-  client.inspectResults.push(inspection({
-    state: "drawn",
-    presentationStates: ["drawn"],
-  }))
-  events.emit({ kind: "fluid-glass", source: "hgsglass", signal: "readiness" })
-  await new Promise((resolve) => setImmediate(resolve))
-  assert.equal(service.status.inactiveTargets, 0)
-  assert.equal(service.status.lastSynchronization, "drawn")
+  assert.deepEqual(service.status.drawingOutputs, [])
 })
 
 test("heartbeat renewal cannot invalidate an in-flight generation", async () => {
@@ -1851,8 +1224,6 @@ test("a material change republishes the complete current generation", async () =
   assert.equal(replacement.materials.bar.blur_level, 0.6)
   assert.equal(replacement.materials.bar.tint_enabled, true)
   assert.equal(replacement.materials.bar.tint_color, "#323232")
-  assert.equal(service.status.drawnTargets, 0)
-  assert.equal(service.status.fallbackRequired, true)
 })
 
 test("an unchanged material does not publish another generation", async () => {
@@ -1901,21 +1272,14 @@ test("a material change during publication queues a fresh generation", async () 
   assert.equal(replacements[1].replacement.materials.bar.glass_level, 0.8)
 })
 
-test("removing and recreating the same target revokes stale draw readiness", async () => {
+test("removing and recreating the same target publishes fresh generations", async () => {
   const { service, client, options } = harness()
   await service.start(options)
-  client.inspectResults.push(inspection({
-    state: "drawn",
-    presentationStates: ["drawn"],
-  }))
   await service.setDesiredTargets([target()])
-  assert.equal(service.isTargetDrawn("bar-DP-1"), true)
 
   await service.setDesiredTargets([])
   await service.setDesiredTargets([target()])
 
-  assert.equal(service.isTargetDrawn("bar-DP-1"), false)
-  assert.equal(service.status.fallbackRequired, true)
   assert.equal(service.status.activeGeneration, 4)
   assert.deepEqual(
     client.calls
@@ -1938,13 +1302,15 @@ test("duplicate layer namespaces are rejected before publication", async () => {
   )
 })
 
-test("orderly shutdown closes an active session and clears readiness", async () => {
+test("orderly shutdown closes an active session and fails the gate closed", async () => {
   const { service, client, options } = harness()
+  client.livenessOutputs = [{ name: "DP-1", generation: 1, drawing: true }]
   await service.start(options)
   await service.setDesiredTargets([target()])
+  assert.deepEqual(service.status.drawingOutputs, ["DP-1"])
   await service.stop()
   assert.equal(service.status.phase, "closed")
-  assert.equal(service.status.drawnTargets, 0)
+  assert.deepEqual(service.status.drawingOutputs, [])
   assert.equal(
     client.calls.filter(({ operation }) => operation === "session.close").length,
     1,
@@ -1970,21 +1336,23 @@ test("shutdown during session open prevents stale completion", async () => {
   assert.equal(service.status.activeGeneration, null)
 })
 
-test("shutdown during inspection prevents stale draw authorization", async () => {
+test("shutdown during a liveness poll prevents stale gate authorization", async () => {
   const { service, client, options } = harness()
   await service.start(options)
-  const inspecting = deferred()
-  client.inspectResults.push(inspecting.promise)
-  const publishing = service.setDesiredTargets([target()])
+  await service.setDesiredTargets([target()])
+
+  const stale = deferred()
+  client.statusResults.push(stale.promise)
+  const refreshing = service.refreshLiveness()
   await Promise.resolve()
   await service.stop()
-  inspecting.resolve(inspection({
-    state: "drawn",
-    presentationStates: ["drawn"],
+  stale.resolve(ok({
+    outputs: [{ name: "DP-1", generation: 1, drawing: true }],
+    renderer: { state: "active", renderingReady: true, lastError: null },
   }))
-  await publishing
+  await refreshing
   assert.equal(service.status.phase, "closed")
-  assert.equal(service.status.drawnTargets, 0)
+  assert.deepEqual(service.status.drawingOutputs, [])
 })
 
 test("ownership tokens never enter diagnostic records", async () => {
@@ -1997,9 +1365,9 @@ test("ownership tokens never enter diagnostic records", async () => {
 
 test("a republish never clears the output liveness gate", async () => {
   const { service, client, options } = harness()
-  enableOutputLiveness(client, [
+  client.livenessOutputs = [
     { name: "DP-1", generation: 3, drawing: true },
-  ])
+  ]
   await service.start(options)
   await service.setDesiredTargets([target()])
   assert.deepEqual(service.status.drawingOutputs, ["DP-1"])
@@ -2012,17 +1380,77 @@ test("a republish never clears the output liveness gate", async () => {
   client.livenessOutputs = [
     { name: "DP-1", generation: 3, drawing: false },
   ]
-  await service.refreshReadiness()
+  await service.refreshLiveness()
   assert.deepEqual(service.status.drawingOutputs, [])
 
   client.livenessOutputs = [
     { name: "DP-1", generation: 3, drawing: true },
   ]
-  await service.refreshReadiness()
+  await service.refreshLiveness()
   service.notifyPluginReload()
   assert.deepEqual(
     service.status.drawingOutputs,
     [],
     "plugin loss must fail the gate closed",
   )
+})
+
+test("one output's lost row cannot revoke another output's glass", async () => {
+  const { service, client, options } = harness()
+  client.livenessOutputs = [
+    { name: "DP-1", generation: 1, drawing: true },
+    { name: "DP-2", generation: 1, drawing: true },
+  ]
+  await service.start(options)
+  await service.setDesiredTargets([
+    target(),
+    target("bar-DP-2", "hgs:bar:DP-2"),
+  ])
+  assert.deepEqual(service.status.drawingOutputs, ["DP-1", "DP-2"])
+
+  client.livenessOutputs = [
+    { name: "DP-1", generation: 1, drawing: false },
+    { name: "DP-2", generation: 1, drawing: true },
+  ]
+  await service.refreshLiveness()
+  assert.deepEqual(service.status.drawingOutputs, ["DP-2"])
+})
+
+test("a vanished liveness row fails that output closed", async () => {
+  const { service, client, options } = harness()
+  client.livenessOutputs = [{ name: "DP-1", generation: 1, drawing: true }]
+  await service.start(options)
+  await service.setDesiredTargets([target()])
+  assert.deepEqual(service.status.drawingOutputs, ["DP-1"])
+
+  // A row the plugin stops reporting is a loss of certainty, and the gate
+  // fails closed on loss of certainty.
+  client.livenessOutputs = []
+  await service.refreshLiveness()
+  assert.deepEqual(service.status.drawingOutputs, [])
+})
+
+test("a renderer failure during a liveness poll fails the session closed", async () => {
+  const { service, client, options } = harness()
+  client.livenessOutputs = [{ name: "DP-1", generation: 1, drawing: true }]
+  await service.start(options)
+  await service.setDesiredTargets([target()])
+  assert.deepEqual(service.status.drawingOutputs, ["DP-1"])
+
+  client.statusResults.push(ok({
+    outputs: [{ name: "DP-1", generation: 1, drawing: true }],
+    renderer: {
+      state: "failed",
+      renderingReady: false,
+      lastError: {
+        code: "shader-failed",
+        path: "renderer",
+        message: "shader setup failed",
+      },
+    },
+  }))
+  await service.refreshLiveness()
+  assert.equal(service.status.phase, "degraded")
+  assert.deepEqual(service.status.drawingOutputs, [])
+  assert.equal(service.status.lastError.code, "shader-failed")
 })

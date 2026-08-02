@@ -43,9 +43,8 @@ Returns exit status 0 and JSON containing:
 - whether Fluid Glass transport, plugin compatibility, and renderer readiness
   are active
 - event connection and synchronization state
-- Fluid Glass phase, generation, and desired/resolved/drawn/neutral target
-  counts
-- whether any desired surface still requires its neutral fallback
+- Fluid Glass phase, generation, desired target count, and the outputs
+  currently confirmed drawing
 - the last safe Fluid Glass error code, when present
 - the selected compositor-instance identity
 - current bar count
@@ -85,9 +84,9 @@ retains unaffected instances, retires excluded instances, and creates newly
 eligible instances. Reload does not reopen the compositor session, so changing
 `fluidGlass.enabled` still requires a restart.
 
-A material change republishes the current target generation, which means the
-bar returns to its neutral material until the compositor confirms it drew the
-new generation — the same rule every other republish follows.
+A material change republishes the current target generation. The bar's
+presentation follows the per-monitor drawing report throughout, so a
+republish that keeps glass drawing never drops the bar to neutral.
 
 An unreadable or invalid file reports a diagnostic and leaves the running
 material in place rather than falling back to defaults.

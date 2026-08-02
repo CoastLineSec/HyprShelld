@@ -13,7 +13,6 @@ import type {
   FluidGlassRuntimeStatus,
   FluidGlassMaterial,
   FluidGlassPhase,
-  FluidGlassPresentationHandoffRequest,
   FluidGlassProtocolClient,
   FluidGlassSession,
   FluidGlassStatus,
@@ -43,7 +42,6 @@ export interface FluidGlassRetryPolicy {
 }
 
 export interface FluidGlassTargetUpdateOptions {
-  readonly handoffTargetIds?: readonly string[]
   readonly visibilityTransitions?:
     readonly FluidGlassTargetVisibilityRequest[]
 }
@@ -68,17 +66,17 @@ export interface FluidGlassTargetVisibilityRequest {
 }
 
 export interface FluidGlassTargetUpdateResult {
-  readonly acceptedHandoffTargetIds: readonly string[]
   readonly acceptedVisibilityTransitions:
     readonly FluidGlassVisibilityTransition[]
 }
 
-const NO_ACCEPTED_HANDOFFS: FluidGlassTargetUpdateResult = Object.freeze({
-  acceptedHandoffTargetIds: Object.freeze([]),
+const NO_ACCEPTED_TRANSITIONS: FluidGlassTargetUpdateResult = Object.freeze({
   acceptedVisibilityTransitions: Object.freeze([]),
 })
 
-const PRESENTATION_HANDOFF_TIMEOUT_MS = 750
+// The plugin has no event channel; a steady poll keeps the per-output gate
+// honest. One `status` round trip per interval, only while a session lives.
+const LIVENESS_POLL_MS = 1_000
 
 // A reveal has to create a layer surface, let the compositor map it, and reach a
 // first successful draw before the transition can activate. The handoff budget is
@@ -92,13 +90,6 @@ const DEFAULT_RETRY: FluidGlassRetryPolicy = Object.freeze({
   unavailableDelayMs: 5_000,
 })
 
-function rejectedHandoffIndex(path: string): number | null {
-  const match = /^handoffs\[(\d+)\](?:\.|$)/.exec(path)
-  if (!match) return null
-  const index = Number.parseInt(match[1], 10)
-  return Number.isSafeInteger(index) ? index : null
-}
-
 export class FluidGlassService {
   private readonly client: FluidGlassProtocolClient
   private readonly diagnostics: DiagnosticService
@@ -110,16 +101,13 @@ export class FluidGlassService {
   private transportActive = false
   private pluginAvailable = false
   private protocolCompatible = false
-  private presentationHandoffSupported = false
   private visibilityTransitionSupported = false
-  private outputLivenessSupported = false
   // The level-triggered gate feed: which outputs' liveness rows report
   // drawing. Publishes never clear this — only observed rows, loss of the
   // session or plugin, or an explicit stop may change it.
   private drawingOutputs: ReadonlySet<string> = new Set()
   private visibilityTransitionMaximumDurationMs = 0
   private visibilityTransitionTimeoutMs = 0
-  private presentationHandoffTimeoutMs = 0
   private rendererReady = false
   private running = false
   private phase: FluidGlassPhase = "closed"
@@ -129,17 +117,6 @@ export class FluidGlassService {
   private desired = new Map<string, FluidGlassLayerTarget>()
   private desiredRevision = 0
   private publishedRevision = -1
-  private resolved = new Set<string>()
-  private drawn = new Set<string>()
-  // Target id -> the plugin's reason it will not be drawn as published.
-  private inactive = new Map<string, string>()
-  private continuing = new Set<string>()
-  private retained = new Set<string>()
-  private requestedHandoffs = new Set<string>()
-  private requestedHandoffRevision = -1
-  private requestedHandoffSourceGeneration: number | null = null
-  private acceptedHandoffRevision = -1
-  private acceptedHandoffs = new Set<string>()
   private requestedVisibilityTransitions =
     new Map<string, FluidGlassTargetVisibilityRequest>()
   private requestedVisibilityRevision = -1
@@ -153,15 +130,13 @@ export class FluidGlassService {
   private heartbeatTask: ScheduledTask | null = null
   private leaseTask: ScheduledTask | null = null
   private retryTask: ScheduledTask | null = null
-  private inspectionTask: ScheduledTask | null = null
-  private inspectionPromise: Promise<void> | null = null
-  private inspectionRequested = false
-  private inspectionAttempts = 0
+  private livenessTask: ScheduledTask | null = null
+  private livenessPromise: Promise<void> | null = null
+  private livenessRequested = false
   private retryAttempts = 0
   private eventConnection: FluidGlassStatus["eventConnection"] = "stopped"
   private compositorInstance: string | null = null
   private lastSynchronization = "not-started"
-  private maximumReadinessSequence = 0
   private stopEventSubscription: (() => void) | null = null
   private readonly statusListeners = new Set<(status: FluidGlassStatus) => void>()
   private lastError: { code: string; message: string } | null = null
@@ -188,10 +163,8 @@ export class FluidGlassService {
       transportActive: this.transportActive,
       pluginAvailable: this.pluginAvailable,
       protocolCompatible: this.protocolCompatible,
-      presentationHandoffSupported: this.presentationHandoffSupported,
       visibilityTransitionSupported:
         this.visibilityTransitionSupported,
-      outputLivenessSupported: this.outputLivenessSupported,
       drawingOutputs: Object.freeze(
         [...this.drawingOutputs].sort((left, right) =>
           left.localeCompare(right)
@@ -201,21 +174,8 @@ export class FluidGlassService {
       eventConnection: this.eventConnection,
       phase: this.phase,
       desiredTargets: this.desired.size,
-      resolvedTargets: this.resolved.size,
-      drawnTargets: this.drawn.size,
-      retainedTargets: this.retained.size,
-      inactiveTargets: this.inactive.size,
-      neutralTargets: Math.max(
-        0,
-        this.desired.size -
-          new Set([...this.drawn, ...this.continuing]).size,
-      ),
       activeGeneration: this.session?.generation ?? null,
-      fallbackRequired:
-        this.desired.size > 0 &&
-        new Set([...this.drawn, ...this.continuing]).size !== this.desired.size,
       lastSynchronization: this.lastSynchronization,
-      maximumReadinessSequence: this.maximumReadinessSequence,
       compositorInstance: this.compositorInstance,
       lastError: this.lastError ? Object.freeze({ ...this.lastError }) : null,
     })
@@ -225,14 +185,6 @@ export class FluidGlassService {
     this.statusListeners.add(listener)
     listener(this.status)
     return () => this.statusListeners.delete(listener)
-  }
-
-  isTargetDrawn(targetId: string): boolean {
-    return this.drawn.has(targetId)
-  }
-
-  isTargetPresented(targetId: string): boolean {
-    return this.drawn.has(targetId) || this.continuing.has(targetId)
   }
 
   async start(options: FluidGlassStartOptions): Promise<void> {
@@ -245,17 +197,13 @@ export class FluidGlassService {
     this.lastError = null
     this.pluginAvailable = false
     this.protocolCompatible = false
-    this.presentationHandoffSupported = false
     this.visibilityTransitionSupported = false
-    this.outputLivenessSupported = false
     this.clearOutputLiveness()
     this.visibilityTransitionMaximumDurationMs = 0
     this.visibilityTransitionTimeoutMs = 0
-    this.presentationHandoffTimeoutMs = 0
     this.rendererReady = false
     this.eventConnection = "stopped"
     this.lastSynchronization = options.enabled ? "starting" : "disabled"
-    this.maximumReadinessSequence = 0
     this.retryAttempts = 0
     this.invalidateSession()
 
@@ -274,7 +222,7 @@ export class FluidGlassService {
     options: FluidGlassTargetUpdateOptions = {},
   ): Promise<FluidGlassTargetUpdateResult> {
     if (!this.running || this.phase === "closing" || this.phase === "closed") {
-      return NO_ACCEPTED_HANDOFFS
+      return NO_ACCEPTED_TRANSITIONS
     }
     const next = new Map<string, FluidGlassLayerTarget>()
     const namespaces = new Set<string>()
@@ -317,39 +265,10 @@ export class FluidGlassService {
       if (this.publishPromise) {
         await this.publishPromise
       }
-      return NO_ACCEPTED_HANDOFFS
+      return NO_ACCEPTED_TRANSITIONS
     }
-    const handoffCandidates = new Set<string>()
     const visibilityCandidates =
       new Map<string, FluidGlassTargetVisibilityRequest>()
-    if (
-      this.presentationHandoffSupported &&
-      this.session &&
-      this.presentationHandoffTimeoutMs > 0
-    ) {
-      for (const targetId of options.handoffTargetIds ?? []) {
-        const previous = this.desired.get(targetId)
-        const successor = next.get(targetId)
-        if (
-          previous &&
-          successor &&
-          previous.selector.namespace === successor.selector.namespace &&
-          this.isTargetPresented(targetId)
-        ) {
-          handoffCandidates.add(targetId)
-        }
-      }
-      for (const [targetId, successor] of next) {
-        const previous = this.desired.get(targetId)
-        if (
-          previous &&
-          JSON.stringify(previous) === JSON.stringify(successor) &&
-          this.isTargetPresented(targetId)
-        ) {
-          handoffCandidates.add(targetId)
-        }
-      }
-    }
     if (
       this.visibilityTransitionSupported &&
       this.session &&
@@ -376,35 +295,19 @@ export class FluidGlassService {
     this.desired = next
     this.desiredRevision += 1
     const requestedRevision = this.desiredRevision
-    this.requestedHandoffs = handoffCandidates
-    this.requestedHandoffRevision = handoffCandidates.size > 0
-      ? this.desiredRevision
-      : -1
-    this.requestedHandoffSourceGeneration = handoffCandidates.size > 0
-      ? this.session?.generation ?? null
-      : null
-    this.acceptedHandoffRevision = -1
-    this.acceptedHandoffs.clear()
     this.requestedVisibilityTransitions = visibilityCandidates
     this.requestedVisibilityRevision = visibilityCandidates.size > 0
       ? this.desiredRevision
       : -1
     this.acceptedVisibilityTransitions = Object.freeze([])
-    this.maximumReadinessSequence = 0
-    this.resolved.clear()
-    this.drawn.clear()
-    this.inactive.clear()
-    this.continuing = new Set(handoffCandidates)
-    this.retained.clear()
+    // Deliberately no gate reset here: a publish is not evidence that glass
+    // stopped drawing, and the per-output liveness rows are the only writers.
     this.emitStatus()
     if (this.session && this.transportActive) {
       await this.reconcile()
     }
-    if (
-      this.publishedRevision !== requestedRevision ||
-      this.acceptedHandoffRevision !== requestedRevision
-    ) {
-      return NO_ACCEPTED_HANDOFFS
+    if (this.publishedRevision !== requestedRevision) {
+      return NO_ACCEPTED_TRANSITIONS
     }
     let acceptedVisibility = this.acceptedVisibilityTransitions
     if (acceptedVisibility.some(({ state }) => state === "armed")) {
@@ -421,11 +324,6 @@ export class FluidGlassService {
       this.acceptedVisibilityTransitions = acceptedVisibility
     }
     return Object.freeze({
-      acceptedHandoffTargetIds: Object.freeze(
-        [...this.acceptedHandoffs].sort((left, right) =>
-          left.localeCompare(right)
-        ),
-      ),
       acceptedVisibilityTransitions: acceptedVisibility,
     })
   }
@@ -452,11 +350,7 @@ export class FluidGlassService {
     }
     this.material = next
     this.desiredRevision += 1
-    this.maximumReadinessSequence = 0
-    this.resolved.clear()
-    this.drawn.clear()
-    this.inactive.clear()
-    this.clearHandoffState()
+    this.clearVisibilityState()
     this.emitStatus()
     if (this.session && this.transportActive) {
       await this.reconcile()
@@ -484,11 +378,9 @@ export class FluidGlassService {
       this.desiredRevision += 1
       this.pluginAvailable = false
       this.protocolCompatible = false
-      this.presentationHandoffSupported = false
       this.visibilityTransitionSupported = false
       this.visibilityTransitionMaximumDurationMs = 0
       this.visibilityTransitionTimeoutMs = 0
-      this.presentationHandoffTimeoutMs = 0
       this.rendererReady = false
       this.retryAttempts = 0
       this.invalidateSession()
@@ -510,13 +402,10 @@ export class FluidGlassService {
     this.transportActive = true
     this.pluginAvailable = false
     this.protocolCompatible = false
-    this.presentationHandoffSupported = false
     this.visibilityTransitionSupported = false
-    this.outputLivenessSupported = false
     this.clearOutputLiveness()
     this.visibilityTransitionMaximumDurationMs = 0
     this.visibilityTransitionTimeoutMs = 0
-    this.presentationHandoffTimeoutMs = 0
     this.rendererReady = false
     this.retryAttempts = 0
     this.lastError = null
@@ -547,6 +436,10 @@ export class FluidGlassService {
       capabilities.value.protocolVersions.includes(2) &&
       capabilities.value.targetKinds.includes("layer") &&
       capabilities.value.shapes.includes("rounded-rect") &&
+      // The per-output liveness rows are the presentation gate; a plugin
+      // that cannot serve them cannot confirm glass, so the shell treats it
+      // exactly like one that speaks the wrong protocol.
+      capabilities.value.outputLiveness &&
       REQUIRED_OPERATIONS.every((operation) =>
         capabilities.value.operations.includes(operation),
       )
@@ -560,18 +453,6 @@ export class FluidGlassService {
       return
     }
     this.protocolCompatible = true
-    const handoffCapability = capabilities.value.presentationHandoffs
-    this.presentationHandoffSupported =
-      handoffCapability?.retainUntilDrawn === true &&
-      handoffCapability.targetKinds.includes("layer") &&
-      handoffCapability.maximumTimeoutMs > 0
-    this.presentationHandoffTimeoutMs = this.presentationHandoffSupported
-      ? Math.min(
-          PRESENTATION_HANDOFF_TIMEOUT_MS,
-          handoffCapability?.maximumTimeoutMs ?? 0,
-        )
-      : 0
-    this.outputLivenessSupported = capabilities.value.outputLiveness
     const visibilityCapability =
       capabilities.value.visibilityTransitions
     this.visibilityTransitionSupported =
@@ -596,7 +477,7 @@ export class FluidGlassService {
       this.visibilityTransitionSupported
         ? Math.min(
             VISIBILITY_TRANSITION_TIMEOUT_MS,
-            handoffCapability?.maximumTimeoutMs ??
+            capabilities.value.presentationHandoffs?.maximumTimeoutMs ??
               VISIBILITY_TRANSITION_TIMEOUT_MS,
           )
         : 0
@@ -633,16 +514,13 @@ export class FluidGlassService {
     await this.reconcile()
   }
 
-  async refreshReadiness(): Promise<void> {
+  async refreshLiveness(): Promise<void> {
     const session = this.session
     if (!session || !this.running) return
     const epoch = this.operationEpoch
-    const generation = session.generation
     const cancellation = this.newOperation(false)
     const runtimeStatus = await this.client.runtimeStatus(cancellation.signal)
-    if (!this.isCurrent(epoch, cancellation) || this.session?.generation !== generation) {
-      return
-    }
+    if (!this.isCurrent(epoch, cancellation)) return
     if (!runtimeStatus.ok) {
       this.lastSynchronization = "runtime-status-failed"
       this.sessionFailed(runtimeStatus.error.code, runtimeStatus.error.message)
@@ -650,7 +528,6 @@ export class FluidGlassService {
     }
     this.pluginAvailable = true
     this.rendererReady = runtimeStatus.value.renderer.renderingReady
-    this.applyOutputLiveness(runtimeStatus.value.outputs)
     if (!this.rendererReady) {
       this.lastSynchronization = "renderer-not-ready"
       this.sessionFailed(
@@ -660,144 +537,13 @@ export class FluidGlassService {
       )
       return
     }
-    if (this.desired.size === 0) {
-      this.resolved.clear()
-      this.drawn.clear()
-      this.inactive.clear()
-      this.clearHandoffState()
-      this.lastError = null
-      this.lastSynchronization = "no-targets"
-      this.setPhase("session-active")
-      this.emitStatus()
-      return
-    }
-    const resolved = new Set<string>()
-    const drawn = new Set<string>()
-    const retained = new Set<string>()
-    const inactive = new Map<string, string>()
-    let awaitingResolution = false
-    let terminalFailure = false
-    let inspectionError: { code: string; message: string } | null = null
-
-    for (const [targetId, target] of this.desired) {
-      const inspected = await this.client.inspectTarget(session, targetId, cancellation.signal)
-      if (!this.isCurrent(epoch, cancellation) || this.session?.generation !== generation) {
-        return
-      }
-      if (!inspected.ok) {
-        if (this.isLostSessionError(inspected.error.code)) {
-          this.sessionFailed(inspected.error.code, inspected.error.message)
-          return
-        }
-        inspectionError = {
-          code: inspected.error.code,
-          message: inspected.error.message,
-        }
-        continue
-      }
-      const readiness = inspected.value
-      const identityMatches =
-        readiness.generation === generation &&
-        readiness.owner === this.owner &&
-        readiness.targetId === targetId &&
-        readiness.namespace === target.selector.namespace
-      if (!identityMatches) {
-        inspectionError = {
-          code: "stale-inspection",
-          message: "HyprFluidGlass inspection did not match the current target identity",
-        }
-        continue
-      }
-      if (readiness.presentations.length > 0) {
-        resolved.add(targetId)
-        this.maximumReadinessSequence = Math.max(
-          this.maximumReadinessSequence,
-          ...readiness.presentations.map(({ sequence }) => sequence),
-        )
-      }
-      if (
-        readiness.presentations.length > 0 &&
-        readiness.presentations.every((presentation) => presentation.state === "drawn")
-      ) {
-        drawn.add(targetId)
-      } else if (readiness.state === "inactive") {
-        // The plugin resolved the target and will never draw it as published —
-        // it is disabled, clipped to nothing, off every output, or outranked.
-        // Waiting is pointless; only a new publish can change it.
-        inactive.set(
-          targetId,
-          readiness.detail ?? "target is inactive",
-        )
-      } else if (
-        readiness.presentations.length === 0 &&
-        (readiness.state === "accepted" || readiness.state === "unresolved")
-      ) {
-        awaitingResolution = true
-      } else if (
-        ["invalid", "unsupported", "capture-failed", "shader-failed", "resource-limited", "expired", "detached"]
-          .includes(readiness.state) ||
-        readiness.presentations.some((presentation) =>
-          ["invalid", "unsupported", "capture-failed", "shader-failed", "resource-limited", "expired", "detached"]
-            .includes(presentation.state),
-        )
-      ) {
-        terminalFailure = true
-      }
-      const handoff = readiness.handoff
-      if (
-        handoff?.state === "retained" &&
-        handoff.targetId === targetId &&
-        handoff.successorGeneration === generation &&
-        handoff.sourceGeneration < generation &&
-        handoff.presentations.length > 0 &&
-        handoff.presentations.every(
-          (presentation) => presentation.state === "retained",
-        )
-      ) {
-        retained.add(targetId)
-      }
-    }
-    this.resolved = resolved
-    this.drawn = drawn
-    this.retained = retained
-    this.continuing = new Set(retained)
-    this.inactive = inactive
-    this.lastError = terminalFailure
-      ? {
-          code: "terminal-target-failure",
-          message: "HyprFluidGlass reported a terminal target presentation failure",
-        }
-      : inspectionError
-    // Inactivity outranks awaiting-resolution: a target the plugin will not
-    // draw is the fact worth reporting, and reading it as "still resolving"
-    // is exactly the mistake that made this state invisible.
-    this.lastSynchronization =
-      drawn.size === this.desired.size
-        ? "drawn"
-        : terminalFailure
-          ? "terminal-target-failure"
-          : inactive.size > 0
-            ? "targets-inactive"
-            : awaitingResolution
-              ? "awaiting-resolution"
-              : "awaiting-draw"
-    this.setPhase(
-      drawn.size === this.desired.size
-        ? "target-drawn"
-        : awaitingResolution
-          ? "awaiting-target-resolution"
-          : "awaiting-draw-acknowledgement",
-    )
+    this.applyOutputLiveness(runtimeStatus.value.outputs)
+    this.lastError = null
+    this.lastSynchronization = "liveness-confirmed"
+    this.setPhase("session-active")
     this.emitStatus()
-    // An inactive target still gets polled: only the plugin knows when the
-    // panel lands back on an output, and nothing else would ever revisit it.
-    if (drawn.size !== this.desired.size && !terminalFailure) {
-      this.scheduleInspection()
-    } else {
-      this.inspectionAttempts = 0
-    }
+    this.scheduleLivenessPoll()
   }
-
   async heartbeatNow(): Promise<void> {
     const session = this.session
     if (!session || !this.running) return
@@ -834,18 +580,12 @@ export class FluidGlassService {
     this.invalidateSession()
     this.pluginAvailable = false
     this.protocolCompatible = false
-    this.presentationHandoffSupported = false
     this.visibilityTransitionSupported = false
-    this.outputLivenessSupported = false
     this.clearOutputLiveness()
     this.visibilityTransitionMaximumDurationMs = 0
     this.visibilityTransitionTimeoutMs = 0
-    this.presentationHandoffTimeoutMs = 0
     this.rendererReady = false
-    this.resolved.clear()
-    this.drawn.clear()
-    this.inactive.clear()
-    this.clearHandoffState()
+    this.clearVisibilityState()
     this.lastSynchronization = "plugin-reload"
     this.lastError = {
       code: "plugin-reload",
@@ -865,10 +605,8 @@ export class FluidGlassService {
     this.stopEventSubscription?.()
     this.stopEventSubscription = null
     this.eventConnection = "stopped"
-    this.resolved.clear()
-    this.drawn.clear()
-    this.inactive.clear()
-    this.clearHandoffState()
+    this.clearVisibilityState()
+    this.clearOutputLiveness()
     this.session = null
     this.owner = null
     if (session) {
@@ -913,29 +651,10 @@ export class FluidGlassService {
       const generation = session.generation + 1
       const cancellation = this.newOperation(false)
       const targets = [...this.desired.values()]
-      const requestedHandoffIds =
-        this.requestedHandoffRevision === revision
-          ? [...this.requestedHandoffs].filter((targetId) =>
-              this.desired.has(targetId),
-            )
-          : []
       const requestedVisibility =
         this.requestedVisibilityRevision === revision
           ? new Map(this.requestedVisibilityTransitions)
           : new Map<string, FluidGlassTargetVisibilityRequest>()
-      let activeHandoffIds = [...requestedHandoffIds]
-      const wireHandoffs = (
-        targetIds: readonly string[],
-      ): FluidGlassPresentationHandoffRequest[] =>
-        targetIds.map((targetId) => Object.freeze({
-            target_id: targetId,
-            source_generation: session.generation,
-            mode: "retain-until-drawn" as const,
-            timeout_ms: this.presentationHandoffTimeoutMs,
-          }))
-      let handoffs = activeHandoffIds.length > 0
-        ? wireHandoffs(activeHandoffIds)
-        : undefined
       let visibilityTransitions = requestedVisibility.size > 0
         ? [...requestedVisibility.values()].map((transition) =>
             Object.freeze({
@@ -960,17 +679,12 @@ export class FluidGlassService {
             })
           )
         : undefined
-      this.drawn.clear()
-      // A new generation reassesses every target, so last generation's
-      // inactivity says nothing about this one.
-      this.inactive.clear()
       this.setPhase("publishing-generation")
       const replace = () => this.client.replaceSession(
         session, {
           generation,
           materials: { bar: this.material },
           targets,
-          ...(handoffs ? { handoffs } : {}),
           ...(visibilityTransitions
             ? { visibility_transitions: visibilityTransitions }
             : {}),
@@ -979,38 +693,12 @@ export class FluidGlassService {
       )
       let result = await replace()
       if (!this.isCurrent(epoch, cancellation) || !this.sessionMatches(session)) return
-      while (!result.ok && handoffs) {
-        const rejectedIndex = rejectedHandoffIndex(result.error.path)
-        if (
-          rejectedIndex === null ||
-          rejectedIndex < 0 ||
-          rejectedIndex >= activeHandoffIds.length
-        ) {
-          break
-        }
-        const [rejectedTargetId] =
-          activeHandoffIds.splice(rejectedIndex, 1)
-        this.continuing.delete(rejectedTargetId)
-        this.requestedHandoffs.delete(rejectedTargetId)
-        handoffs = activeHandoffIds.length > 0
-          ? wireHandoffs(activeHandoffIds)
-          : undefined
-        result = await replace()
-        if (!this.isCurrent(epoch, cancellation) || !this.sessionMatches(session)) return
-      }
       if (!result.ok && visibilityTransitions) {
         this.requestedVisibilityTransitions.clear()
         this.requestedVisibilityRevision = -1
         this.acceptedVisibilityTransitions = Object.freeze([])
         this.emitStatus()
         visibilityTransitions = undefined
-        result = await replace()
-        if (!this.isCurrent(epoch, cancellation) || !this.sessionMatches(session)) return
-      }
-      if (!result.ok && handoffs) {
-        this.clearHandoffState()
-        activeHandoffIds = []
-        handoffs = undefined
         result = await replace()
         if (!this.isCurrent(epoch, cancellation) || !this.sessionMatches(session)) return
       }
@@ -1031,19 +719,6 @@ export class FluidGlassService {
       })
       this.owner = result.value.owner
       this.publishedRevision = revision
-      this.resolved.clear()
-      this.drawn.clear()
-      this.inactive.clear()
-      const acceptedHandoffs = new Set(
-        (result.value.handoffs ?? [])
-          .filter((handoff) =>
-            activeHandoffIds.includes(handoff.targetId) &&
-            handoff.sourceGeneration === session.generation &&
-            handoff.successorGeneration === generation &&
-            handoff.state === "retained"
-          )
-          .map(({ targetId }) => targetId),
-      )
       const acceptedVisibility =
         (result.value.visibilityTransitions ?? [])
           .filter((transition) => {
@@ -1060,10 +735,6 @@ export class FluidGlassService {
             )
           })
       if (revision === this.desiredRevision) {
-        this.continuing = acceptedHandoffs
-        this.retained = new Set(acceptedHandoffs)
-        this.acceptedHandoffRevision = revision
-        this.acceptedHandoffs = new Set(acceptedHandoffs)
         this.acceptedVisibilityTransitions =
           Object.freeze(acceptedVisibility)
       }
@@ -1071,24 +742,12 @@ export class FluidGlassService {
         this.requestedVisibilityTransitions.clear()
         this.requestedVisibilityRevision = -1
       }
-      if (this.requestedHandoffRevision === revision) {
-        this.requestedHandoffs.clear()
-        this.requestedHandoffRevision = -1
-        this.requestedHandoffSourceGeneration = null
-      }
-      this.inspectionAttempts = 0
       this.lastSynchronization =
         targets.length === 0 ? "published-empty-generation" : "generation-published"
-      this.setPhase(
-        targets.length === 0 ? "session-active" : "awaiting-target-resolution",
-      )
+      this.setPhase("session-active")
       this.scheduleSessionTimers()
       if (targets.length > 0 && revision === this.desiredRevision) {
-        if (acceptedVisibility.length > 0) {
-          this.requestInspection()
-        } else {
-          await this.refreshReadiness()
-        }
+        await this.refreshLiveness()
       }
     }
   }
@@ -1161,13 +820,10 @@ export class FluidGlassService {
   private connectionFailed(code: string, message: string): void {
     this.pluginAvailable = false
     this.protocolCompatible = false
-    this.presentationHandoffSupported = false
     this.visibilityTransitionSupported = false
-    this.outputLivenessSupported = false
     this.clearOutputLiveness()
     this.visibilityTransitionMaximumDurationMs = 0
     this.visibilityTransitionTimeoutMs = 0
-    this.presentationHandoffTimeoutMs = 0
     this.rendererReady = false
     this.invalidateSession()
     this.fail("degraded", code, message)
@@ -1203,10 +859,7 @@ export class FluidGlassService {
     message: string,
   ): void {
     this.clearOutputLiveness()
-    this.resolved.clear()
-    this.drawn.clear()
-    this.inactive.clear()
-    this.clearHandoffState()
+    this.clearVisibilityState()
     this.lastError = { code, message }
     this.setPhase(phase)
     this.diagnostics.warning("fluidglass-state", message, { code, phase })
@@ -1219,7 +872,6 @@ export class FluidGlassService {
   private applyOutputLiveness(
     outputs: FluidGlassRuntimeStatus["outputs"],
   ): void {
-    if (!this.outputLivenessSupported) return
     const next = new Set(
       outputs.filter(({ drawing }) => drawing).map(({ name }) => name),
     )
@@ -1242,17 +894,12 @@ export class FluidGlassService {
     this.session = null
     this.owner = null
     this.publishedRevision = -1
-    this.resolved.clear()
-    this.drawn.clear()
-    this.inactive.clear()
-    this.clearHandoffState()
-    this.maximumReadinessSequence = 0
+    this.clearVisibilityState()
     this.cancelSessionTimers()
-    this.inspectionTask?.cancel()
-    this.inspectionTask = null
-    this.inspectionPromise = null
-    this.inspectionRequested = false
-    this.inspectionAttempts = 0
+    this.livenessTask?.cancel()
+    this.livenessTask = null
+    this.livenessPromise = null
+    this.livenessRequested = false
     this.operationEpoch += 1
     this.operationCancellation?.cancel()
     this.operationCancellation = null
@@ -1272,10 +919,10 @@ export class FluidGlassService {
     this.cancelSessionTimers()
     this.retryTask?.cancel()
     this.retryTask = null
-    this.inspectionTask?.cancel()
-    this.inspectionTask = null
-    this.inspectionPromise = null
-    this.inspectionRequested = false
+    this.livenessTask?.cancel()
+    this.livenessTask = null
+    this.livenessPromise = null
+    this.livenessRequested = false
   }
 
   private newOperation(replace = true): CancellationController {
@@ -1321,10 +968,6 @@ export class FluidGlassService {
     )
   }
 
-  private isLostSessionError(code: string): boolean {
-    return code === "session-not-found" || code === "invalid-token"
-  }
-
   private setPhase(phase: FluidGlassPhase): void {
     if (this.phase !== phase) {
       this.phase = phase
@@ -1341,10 +984,7 @@ export class FluidGlassService {
       this.eventConnection = event.state
       if (event.state === "disconnected") {
         this.clearOutputLiveness()
-        this.resolved.clear()
-        this.drawn.clear()
-        this.inactive.clear()
-        this.clearHandoffState()
+        this.clearVisibilityState()
         this.lastSynchronization = "event-disconnected"
         this.lastError = {
           code: "event-disconnected",
@@ -1353,7 +993,7 @@ export class FluidGlassService {
         this.setPhase("degraded")
       } else if (event.state === "connected") {
         this.lastSynchronization = "event-connected"
-        this.requestInspection()
+        this.requestLiveness()
       }
       this.emitStatus()
       return
@@ -1363,7 +1003,7 @@ export class FluidGlassService {
         this.notifyPluginReload()
       } else {
         this.lastSynchronization = "event-reinspection"
-        this.requestInspection()
+        this.requestLiveness()
       }
       return
     }
@@ -1376,76 +1016,48 @@ export class FluidGlassService {
       return
     }
     this.lastSynchronization = event.reason
-    this.requestInspection()
+    this.requestLiveness()
   }
 
-  private requestInspection(): void {
+  private requestLiveness(): void {
     if (!this.session || !this.running) return
-    this.inspectionTask?.cancel()
-    this.inspectionTask = null
-    if (this.inspectionPromise) {
-      this.inspectionRequested = true
+    this.livenessTask?.cancel()
+    this.livenessTask = null
+    if (this.livenessPromise) {
+      this.livenessRequested = true
       return
     }
-    this.inspectionRequested = false
-    const inspection = this.refreshReadiness()
-    this.inspectionPromise = inspection
+    this.livenessRequested = false
+    const refresh = this.refreshLiveness()
+    this.livenessPromise = refresh
     const finished = (): void => {
-      if (this.inspectionPromise !== inspection) return
-      this.inspectionPromise = null
-      if (this.inspectionRequested) {
-        this.inspectionRequested = false
-        this.requestInspection()
+      if (this.livenessPromise !== refresh) return
+      this.livenessPromise = null
+      if (this.livenessRequested) {
+        this.livenessRequested = false
+        this.requestLiveness()
       }
     }
-    void inspection.then(finished, finished)
+    void refresh.then(finished, finished)
   }
 
-  private scheduleInspection(): void {
-    if (!this.running || !this.session || this.desired.size === 0) return
-    if (this.inspectionAttempts >= 40) {
-      // The plugin knows why it never drew. Reporting a generic timeout when
-      // it has already said "offscreen" or "suppressed" is what sent the last
-      // investigation looking for a slow draw that was never going to happen.
-      const [targetId, reason] = [...this.inactive][0] ?? []
-      const inactive = targetId !== undefined && reason !== undefined
-      this.lastSynchronization = inactive ? "targets-inactive" : "inspection-timeout"
-      this.lastError = inactive
-        ? {
-            code: "target-inactive",
-            message: `HyprFluidGlass will not draw ${targetId}: ${reason}`,
-          }
-        : {
-            code: "inspection-timeout",
-            message: "Fluid Glass target did not reach drawn readiness in time",
-          }
-      this.emitStatus()
-      return
-    }
-    const delay = Math.min(1_000, 100 + this.inspectionAttempts * 50)
-    this.inspectionAttempts += 1
-    this.inspectionTask?.cancel()
-    this.inspectionTask = this.scheduler.schedule(delay, () => {
-      this.inspectionTask = null
-      this.requestInspection()
+  private scheduleLivenessPoll(): void {
+    if (!this.running || !this.session) return
+    this.livenessTask?.cancel()
+    this.livenessTask = this.scheduler.schedule(LIVENESS_POLL_MS, () => {
+      this.livenessTask = null
+      this.requestLiveness()
     })
   }
-
   private emitStatus(): void {
     const current = this.status
     for (const listener of this.statusListeners) listener(current)
   }
 
-  private clearHandoffState(): void {
-    this.continuing.clear()
-    this.retained.clear()
-    this.requestedHandoffs.clear()
-    this.requestedHandoffRevision = -1
-    this.requestedHandoffSourceGeneration = null
-    this.acceptedHandoffRevision = -1
-    this.acceptedHandoffs.clear()
+  private clearVisibilityState(): void {
     this.requestedVisibilityTransitions.clear()
     this.requestedVisibilityRevision = -1
     this.acceptedVisibilityTransitions = Object.freeze([])
   }
+
 }

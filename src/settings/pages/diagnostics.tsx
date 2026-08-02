@@ -83,7 +83,9 @@ function glassGroup(status: ShellStatus): Adw.PreferencesGroup | null {
     row(
       glass.configured ? "Enabled" : "Disabled",
       glass.configured
-        ? `${glass.drawnTargets} of ${glass.desiredTargets} drawn`
+        ? glass.drawingOutputs.length > 0
+          ? `drawing on ${glass.drawingOutputs.join(", ")}`
+          : "no output drawing — panels stay neutral"
         : "Panels use the neutral material.",
     ),
   )

@@ -173,12 +173,9 @@ export class InProcessSurfaceHost implements SurfaceHost {
       this.surfaces.setClockStatus(status)
     })
     this.stopTargetSubscription = this.surfaces.subscribeTargets(
-      ({ targets, handoffTargetIds, visibilityTransitions }) =>
+      ({ targets, visibilityTransitions }) =>
         this.fluidGlass
-          .setDesiredTargets(targets, {
-            handoffTargetIds,
-            visibilityTransitions,
-          })
+          .setDesiredTargets(targets, { visibilityTransitions })
           .catch((error) => {
             this.diagnostics.error(
               "surface-target-reconcile-failed",
@@ -189,28 +186,19 @@ export class InProcessSurfaceHost implements SurfaceHost {
               },
             )
             return Object.freeze({
-              acceptedHandoffTargetIds: Object.freeze([]),
               acceptedVisibilityTransitions: Object.freeze([]),
             })
           }),
     )
     this.stopPresentationSubscription = this.fluidGlass.subscribeStatus(
       (status) => {
-        const revision = ++this.presentationRevision
-        if (status.outputLivenessSupported) {
-          // The per-output verdict is the gate: a panel is glass while its
-          // output's liveness row confirms drawing, and a publish that does
-          // not change the verdict cannot blink it.
-          this.surfaces.setOutputsDrawing(status.drawingOutputs, revision)
-          return
-        }
-        for (const target of this.surfaces.glassTargets) {
-          this.surfaces.setTargetGlassReady(
-            target.id,
-            this.fluidGlass.isTargetPresented(target.id),
-            revision,
-          )
-        }
+        // The per-output verdict is the gate: a panel is glass while its
+        // output's liveness row confirms drawing, and a publish that does
+        // not change the verdict cannot blink it.
+        this.surfaces.setOutputsDrawing(
+          status.drawingOutputs,
+          ++this.presentationRevision,
+        )
       },
     )
     this.surfaces.start()

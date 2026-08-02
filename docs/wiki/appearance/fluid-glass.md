@@ -113,8 +113,9 @@ Run:
 ```
 
 The `fluidGlass` object reports configuration, transport, plugin compatibility,
-renderer readiness, event connection, session phase, generation, target
-counts, synchronization result, and a safe error code. The `bars` object
+renderer readiness, event connection, session phase, generation, the desired
+target count, the outputs currently confirmed drawing, the synchronization
+result, and a safe error code. The `bars` object
 reports each output's target identity and current neutral or glass mode.
 Session credentials and private protocol responses are not included.
 

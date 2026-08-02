@@ -38,10 +38,10 @@ surfaces. Fluid Glass is disabled by default. When enabled, HyprGlassShell
 requires a compatible v2 plugin, opens a process-owned session, publishes the
 current bars, and monitors their compositor presentation.
 
-A bar starts with an opaque neutral GTK material. It becomes
-transparent only after HyprGlassShell confirms that the compositor drew the
-exact current target. Plugin loss, session loss, event disconnection without
-authoritative confirmation, or a stale target restores the neutral material.
+A bar starts with an opaque neutral GTK material. It becomes transparent
+only while the compositor reports that glass is drawing on that bar's
+monitor. Plugin loss, session loss, event disconnection, or an observed
+not-drawing report restores the neutral material.
 
 See [Fluid Glass](../appearance/fluid-glass.md) for the current configuration
 and runtime behavior.

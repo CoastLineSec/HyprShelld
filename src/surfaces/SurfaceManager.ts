@@ -52,11 +52,6 @@ import type {
 import { reconcileMonitorOwnership } from "./monitorOwnership.ts"
 import { normalizeOutputId } from "./outputId.ts"
 import {
-  attachmentHandoffTargets,
-  generationHandoffTargets,
-  presentationAppliesToCurrentSurface,
-} from "./presentation.ts"
-import {
   barGlassTarget,
   createDashPanelTargetIdentity,
   type DashPanelTargetIdentity,
@@ -105,7 +100,6 @@ export type SurfaceTargetListener = (
 
 export interface SurfaceTargetUpdate {
   readonly targets: readonly FluidGlassLayerTarget[]
-  readonly handoffTargetIds: readonly string[]
   readonly visibilityTransitions:
     readonly SurfaceVisibilityRequest[]
 }
@@ -130,15 +124,8 @@ export interface SurfaceVisibilityRequest {
 }
 
 export interface SurfaceTargetUpdateResult {
-  readonly acceptedHandoffTargetIds: readonly string[]
   readonly acceptedVisibilityTransitions?:
     readonly FluidGlassVisibilityTransition[]
-}
-
-interface PendingHandoffTransition {
-  readonly entry: SurfaceEntry
-  readonly lifetime: number
-  readonly geometry: BarGeometry
 }
 
 interface PendingVisibilityTransition {
@@ -154,8 +141,6 @@ export class SurfaceManager {
   private readonly monitors: Gio.ListModel<Gdk.Monitor>
   private readonly monitorConnectorSignals = new Map<Gdk.Monitor, number>()
   private readonly targetListeners = new Set<SurfaceTargetListener>()
-  private readonly pendingHandoffTransitions =
-    new Map<string, PendingHandoffTransition>()
   private readonly pendingVisibilityTransitions =
     new Map<string, PendingVisibilityTransition>()
   private monitorSignal = 0
@@ -343,7 +328,6 @@ export class SurfaceManager {
     this.targetListeners.add(listener)
     void Promise.resolve(listener(Object.freeze({
       targets: this.glassTargets,
-      handoffTargetIds: Object.freeze([]),
       visibilityTransitions: Object.freeze([]),
     }))).catch(() => {})
     return () => this.targetListeners.delete(listener)
@@ -378,7 +362,6 @@ export class SurfaceManager {
       }
     }
     this.entries.clear()
-    this.pendingHandoffTransitions.clear()
     this.pendingVisibilityTransitions.clear()
     this.attachments.clear()
     this.workspaces.clear()
@@ -546,14 +529,9 @@ export class SurfaceManager {
       )
       if (
         current === entry &&
-        this.entryFluidGlassEligible(current) &&
-        presentationAppliesToCurrentSurface(expected, current
-          ? {
-              targetId: current.identity.targetId,
-              lifetime: current.lifetime,
-              revision: this.latestPresentationRevision,
-            }
-          : null)
+        current.lifetime === expected.lifetime &&
+        this.latestPresentationRevision === expected.revision &&
+        this.entryFluidGlassEligible(current)
       ) {
         current.glassReady = ready
         current.surface?.setGlassReady(ready)
@@ -563,7 +541,6 @@ export class SurfaceManager {
     if (sourceId === 0) {
       entry.glassReady = false
       entry.surface?.setGlassReady(false)
-      this.pendingHandoffTransitions.delete(entry.identity.targetId)
     }
   }
 
@@ -746,7 +723,6 @@ export class SurfaceManager {
   }
 
   private async recreateSurfacesForEdge(): Promise<void> {
-    this.pendingHandoffTransitions.clear()
     this.pendingVisibilityTransitions.clear()
     const entries = [...this.entries.values()]
     for (const entry of entries) {
@@ -805,9 +781,6 @@ export class SurfaceManager {
           ? resolutions.attached.geometry
           : resolutions.floating.geometry
         if (barGeometryEquals(current.geometry, nextGeometry)) return
-        current.glassReady = false
-        current.surface?.setGlassReady(false)
-        this.pendingHandoffTransitions.delete(current.identity.targetId)
         current.geometry = nextGeometry
         current.surface?.setGeometry(nextGeometry)
         void this.emitTargets()
@@ -870,20 +843,6 @@ export class SurfaceManager {
   private async emitTargetsOnce(): Promise<void> {
     const targets = this.glassTargets
     const targetIds = new Set(targets.map(({ id }) => id))
-    const handoffTargetIds = generationHandoffTargets(
-      [...this.entries.values()]
-        .filter((entry) =>
-          entry.glassReady && this.entryFluidGlassEligible(entry)
-        )
-        .map(({ identity }) => identity.targetId),
-      [...targetIds],
-    )
-    const transitions = new Map(
-      handoffTargetIds.flatMap((targetId) => {
-        const transition = this.pendingHandoffTransitions.get(targetId)
-        return transition ? [[targetId, transition] as const] : []
-      }),
-    )
     const pendingVisibility = new Map(
       [...this.pendingVisibilityTransitions]
         .filter(([targetId, pending]) =>
@@ -903,19 +862,11 @@ export class SurfaceManager {
     )
     const update = Object.freeze({
       targets,
-      handoffTargetIds,
       visibilityTransitions,
     })
     const results = await Promise.allSettled(
       [...this.targetListeners].map((listener) =>
         Promise.resolve(listener(update)),
-      ),
-    )
-    const accepted = new Set(
-      results.flatMap((result) =>
-        result.status === "fulfilled"
-          ? result.value.acceptedHandoffTargetIds
-          : []
       ),
     )
     const acceptedVisibility = new Map(
@@ -928,25 +879,6 @@ export class SurfaceManager {
           : []
       ),
     )
-    for (const [targetId, transition] of transitions) {
-      if (this.pendingHandoffTransitions.get(targetId) !== transition) continue
-      this.pendingHandoffTransitions.delete(targetId)
-      const current = this.entries.get(transition.entry.identity.instanceId)
-      if (
-        current !== transition.entry ||
-        current.lifetime !== transition.lifetime
-      ) {
-        continue
-      }
-      if (!accepted.has(targetId)) {
-        current.glassReady = false
-        current.surface?.setGlassReady(false)
-      }
-      // The geometry is simply applied. Moving the surface is the animation:
-      // Hyprland interpolates the layer surface itself and the plugin reads the
-      // live box, so there is nothing for the shell to drive.
-      current.surface?.setGeometry(transition.geometry)
-    }
     for (const [targetId, pending] of pendingVisibility) {
       if (
         this.pendingVisibilityTransitions.get(targetId) !== pending
@@ -1120,10 +1052,8 @@ export class SurfaceManager {
       current.offset,
       current.opacity,
     )
-    // Draw readiness is deliberately not part of this gate. Every republish
-    // briefly clears it for targets without a handoff, and requiring it here
-    // made an unrelated monitor's publish turn this hide into a hard pop after
-    // prepareVisibility had already released the exclusive zone.
+    // Draw readiness is deliberately not part of this gate: a hide must run
+    // to its endpoint whether or not the output currently reports drawing.
     const canAnimate =
       surface.animationsEnabled() &&
       this.entryFluidGlassEligible(entry) &&
@@ -1307,7 +1237,6 @@ export class SurfaceManager {
     entry.visibilityDestination = "hidden"
     entry.visibilityTransition = null
     entry.glassReady = false
-    this.pendingHandoffTransitions.delete(entry.identity.targetId)
     this.pendingVisibilityTransitions.delete(entry.identity.targetId)
     const retirement = this.emitTargets()
     void retirement.then(() => {
@@ -1404,36 +1333,13 @@ export class SurfaceManager {
   private transitionEntryToGeometry(
     entry: SurfaceEntry,
     geometry: BarGeometry | null,
-  ): "unchanged" | "immediate" | "deferred" {
+  ): "unchanged" | "immediate" {
     if (barGeometryEquals(entry.geometry, geometry)) return "unchanged"
-    const sourceGeometry = entry.geometry
-    const handoffTargetIds = attachmentHandoffTargets(
-      entry.identity.targetId,
-      entry.glassReady && this.entryFluidGlassEligible(entry),
-      geometry !== null,
-    )
+    // Changing the panel's geometry moves its layer surface, and Hyprland
+    // animates that move itself; the plugin reads the live animated box each
+    // frame, so the glass follows without being told. The output's liveness
+    // verdict holds through the move, so readiness is never touched here.
     entry.geometry = geometry
-    if (handoffTargetIds.length > 0 && geometry) {
-      // The shell no longer describes the motion. Changing the panel's geometry
-      // moves its layer surface, and Hyprland animates that move itself; the
-      // plugin reads the live animated box each frame, so the glass follows
-      // without being told. What still crosses is the handoff — "keep drawing
-      // the predecessor until the successor draws" — which is what stops the
-      // panel flashing neutral mid-move.
-      const transition: PendingHandoffTransition = {
-        entry,
-        lifetime: entry.lifetime,
-        geometry,
-      }
-      for (const targetId of handoffTargetIds) {
-        this.pendingHandoffTransitions.set(targetId, transition)
-      }
-      return "immediate"
-    }
-
-    entry.glassReady = false
-    entry.surface?.setGlassReady(false)
-    this.pendingHandoffTransitions.delete(entry.identity.targetId)
     entry.surface?.setGeometry(geometry)
     return "immediate"
   }
@@ -1449,7 +1355,6 @@ export class SurfaceManager {
   }
 
   private cancelGlassPresentation(): void {
-    this.pendingHandoffTransitions.clear()
     // Requests that were still waiting on the plugin have no tick callback to
     // cancel, so drive each one to its endpoint by hand. Dropping them would
     // leave the panel in `hiding`/`revealing-*` with an empty input region and

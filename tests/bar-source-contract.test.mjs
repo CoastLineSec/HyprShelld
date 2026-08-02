@@ -160,27 +160,24 @@ test("authoritative monitor attachment updates the live bar geometry", () => {
   assert.match(barSource, /layerWindow\?\.queue_resize\(\)/)
   assert.match(
     surfaceManagerSource,
-    /attachmentHandoffTargets\([\s\S]*entry\.glassReady && this\.entryFluidGlassEligible\(entry\),[\s\S]*geometry !== null/,
-  )
-  assert.match(
-    surfaceManagerSource,
-    /generationHandoffTargets\([\s\S]*glassReady/,
-  )
-  assert.match(
-    surfaceManagerSource,
     /beginReveal\([\s\S]*pendingVisibilityTransitions\.set/,
   )
   assert.match(
     surfaceHostSource,
-    /setDesiredTargets\([\s\S]*targets,[\s\S]*handoffTargetIds,[\s\S]*visibilityTransitions/,
+    /setDesiredTargets\(targets, \{ visibilityTransitions \}\)/,
   )
+  // The glass gate is the per-output liveness verdict, applied to every
+  // entry at once; there is no per-target acknowledgement to wait for.
   assert.match(
     surfaceHostSource,
-    /this\.fluidGlass\.isTargetPresented\(target\.id\)/,
+    /setOutputsDrawing\([\s\S]*status\.drawingOutputs/,
   )
+  // A geometry change applies immediately: the compositor animates the
+  // surface move and the plugin follows the live box, so the shell never
+  // defers the geometry behind a plugin round trip.
   assert.match(
     surfaceManagerSource,
-    /accepted\.has\(targetId\)[\s\S]*current\.surface\?\.setGeometry\(transition\.geometry\)/,
+    /entry\.geometry = geometry\n\s*entry\.surface\?\.setGeometry\(geometry\)/,
   )
 })
 
@@ -410,7 +407,7 @@ test("per-panel Fluid Glass policy owns target and morph eligibility", () => {
   )
   assert.match(
     surfaceManagerSource,
-    /entry\.glassReady && this\.entryFluidGlassEligible\(entry\)/,
+    /this\.entryFluidGlassEligible\(current\)[\s\S]*current\.glassReady = ready/,
   )
   assert.match(
     applicationSource,
@@ -481,7 +478,11 @@ test("the compositor owns attachment motion, not the shell", () => {
     /presentationOutputLocalMorphSupported/,
   )
   assert.doesNotMatch(surfaceManagerSource, /startMorph|prepareMorph/)
-  // The handoff survives: it is what stops the panel flashing neutral while
-  // the successor generation is still reaching its first draw.
-  assert.match(surfaceManagerSource, /attachmentHandoffTargets\(/)
+  // The handoff protocol is gone with it: the level-triggered per-output
+  // liveness gate holds glass steady across a move, so nothing retains a
+  // predecessor generation and nothing arms a handoff.
+  assert.doesNotMatch(
+    surfaceManagerSource,
+    /[Hh]andoff/,
+  )
 })

@@ -815,10 +815,10 @@ async function executeHarness() {
       if (!status) return null
       observed.push({
         desired: status.fluidGlass.desiredTargets,
-        drawn: status.fluidGlass.drawnTargets,
+        drawing: status.fluidGlass.drawingOutputs,
         glass: status.bars?.glass,
       })
-      return status.fluidGlass.drawnTargets === 1 &&
+      return status.fluidGlass.drawingOutputs?.length === 1 &&
         status.bars?.glass === 1
         ? status
         : null
@@ -827,19 +827,13 @@ async function executeHarness() {
     assert.equal(final.fluidGlass.transportActive, true)
     assert.equal(final.fluidGlass.pluginAvailable, true)
     assert.equal(final.fluidGlass.protocolCompatible, true)
-    assert.equal(final.fluidGlass.presentationHandoffSupported, true)
     assert.equal(final.fluidGlass.rendererReady, true)
     assert.equal(final.fluidGlass.eventConnection, "connected")
     assert.equal(final.fluidGlass.desiredTargets, 1)
-    assert.equal(final.fluidGlass.resolvedTargets, 1)
-    assert.equal(final.fluidGlass.drawnTargets, 1)
-    assert.equal(final.fluidGlass.retainedTargets, 0)
-    assert.equal(final.fluidGlass.neutralTargets, 0)
-    assert.equal(final.fluidGlass.fallbackRequired, false)
-    assert.equal(final.fluidGlass.lastSynchronization, "drawn")
+    assert.deepEqual(final.fluidGlass.drawingOutputs, ["WAYLAND-1"])
+    assert.equal(final.fluidGlass.lastSynchronization, "liveness-confirmed")
     assert.equal(final.fluidGlass.lastErrorCode, null)
     assert.equal(final.fluidGlass.compositorInstance, nestedInstance)
-    assert.ok(final.fluidGlass.maximumReadinessSequence >= 4)
     assert.equal(final.bars.count, 1)
     assert.equal(final.bars.neutral, 0)
     assert.equal(final.configuration.validity, "migrated")
@@ -1089,7 +1083,7 @@ async function executeHarness() {
         return status?.bars?.outputs?.[0]?.fluidGlass?.mode === "glass" &&
           status?.bars?.glass === 1 &&
           status?.fluidGlass?.desiredTargets === 1 &&
-          status?.fluidGlass?.drawnTargets === 1 &&
+          status?.fluidGlass?.drawingOutputs?.length === 1 &&
           pluginStatus.totals.dynamic_targets === 1 &&
           pluginStatus.readiness.drawn === 1
           ? { status, pluginStatus }
@@ -1120,7 +1114,7 @@ async function executeHarness() {
       return status?.bars?.panels?.[0]?.fluidGlassEnabled === true &&
         status?.bars?.outputs?.[0]?.fluidGlass?.mode === "glass" &&
         status?.fluidGlass?.desiredTargets === 1 &&
-        status?.fluidGlass?.drawnTargets === 1 &&
+        status?.fluidGlass?.drawingOutputs?.length === 1 &&
         pluginStatus.totals.dynamic_targets === 1
         ? status
         : null
@@ -1145,7 +1139,7 @@ async function executeHarness() {
         transitionState: output?.transition?.state,
         envelopeExtent: output?.transition?.envelopeExtent,
         exclusiveZone: output?.transition?.exclusiveZone,
-        handoffSupported: status?.fluidGlass?.presentationHandoffSupported,
+        drawingOutputs: status?.fluidGlass?.drawingOutputs,
         phase: status?.fluidGlass?.phase,
         lastSynchronization: status?.fluidGlass?.lastSynchronization,
         lastErrorCode: status?.fluidGlass?.lastErrorCode,
@@ -1200,13 +1194,13 @@ async function executeHarness() {
         status?.bars?.outputs?.[0]?.presentation === "glass" &&
         status?.bars?.outputs?.[0]?.transition?.envelopeExtent === 60 &&
         status?.bars?.outputs?.[0]?.transition?.exclusiveZone === 60 &&
-        status?.fluidGlass?.drawnTargets === 1
+        status?.fluidGlass?.drawingOutputs?.length === 1
       if (settled) return { status, pluginStatus }
       throw new Error(
         JSON.stringify({
           bar: status?.bars?.outputs?.[0] ?? null,
           desiredTargets: status?.fluidGlass?.desiredTargets ?? null,
-          drawnTargets: status?.fluidGlass?.drawnTargets ?? null,
+          drawingOutputs: status?.fluidGlass?.drawingOutputs ?? null,
           morphs: pluginStatus.presentation_morphs ?? null,
           visibilityTransitions: pluginStatus.visibility_transitions ?? null,
         }),
@@ -1217,7 +1211,6 @@ async function executeHarness() {
     // The liveness gate: the plugin advertises per-output rows, the shell
     // gates on them, and a storm of republishes must never blink the panel —
     // the row only changes when the renderer's verdict does.
-    assert.equal(final.fluidGlass.outputLivenessSupported, true)
     assert.deepEqual(final.fluidGlass.drawingOutputs, ["WAYLAND-1"])
     for (let round = 0; round < 4; round += 1) {
       writeMonitorTarget(
@@ -1439,7 +1432,7 @@ async function executeHarness() {
           output?.orientation === edgeGeometry[edge].orientation &&
           output?.recreation === "settled" &&
           output?.presentation === "glass" &&
-          status?.fluidGlass?.drawnTargets === 1 &&
+          status?.fluidGlass?.drawingOutputs?.length === 1 &&
           pluginStatus.totals.dynamic_targets === 1 &&
           pluginStatus.readiness.drawn === 1
           ? { status, pluginStatus }
@@ -1619,7 +1612,7 @@ async function executeHarness() {
             output?.visibility?.mapped === true &&
             output?.visibility?.input === "active" &&
             output?.presentation === "glass" &&
-            status?.fluidGlass?.drawnTargets === 1 &&
+            status?.fluidGlass?.drawingOutputs?.length === 1 &&
             pluginStatus.totals.dynamic_targets === 1
             ? { status, pluginStatus }
             : null
@@ -1714,7 +1707,7 @@ async function executeHarness() {
           output?.visibility?.retention === "live" &&
           output?.visibility?.input === "active" &&
           output?.presentation === "glass" &&
-          status?.fluidGlass?.drawnTargets === 1
+          status?.fluidGlass?.drawingOutputs?.length === 1
           ? status
           : null
       },
@@ -1750,7 +1743,7 @@ async function executeHarness() {
       return output?.visibility?.state === "visible-floating" &&
         output?.visibility?.mapped === true &&
         output?.presentation === "glass" &&
-        status?.fluidGlass?.drawnTargets === 1
+        status?.fluidGlass?.drawingOutputs?.length === 1
         ? status
         : null
     }, GLASS_TIMEOUT_MS)
@@ -1919,7 +1912,7 @@ async function executeHarness() {
         if (
           status?.bars?.count === 2 &&
           status?.fluidGlass?.desiredTargets === 2 &&
-          status?.fluidGlass?.drawnTargets === 2 &&
+          status?.fluidGlass?.drawingOutputs?.length === 2 &&
           status?.bars?.outputs?.every(
             ({ presentation }) => presentation === "glass",
           ) &&
@@ -2138,7 +2131,7 @@ async function executeHarness() {
           output.visibility?.mapped === true &&
           output.presentation === "glass",
       ) &&
-          status?.fluidGlass?.neutralTargets === 0 &&
+          status?.fluidGlass?.drawingOutputs?.length === 2 &&
           pluginStatus.readiness?.drawn === 2
         ? status
         : null
@@ -2165,7 +2158,7 @@ async function executeHarness() {
           status?.bars?.outputs?.[0]?.connector === secondConnector &&
           status?.bars?.glass === 1 &&
           status?.fluidGlass?.desiredTargets === 1 &&
-          status?.fluidGlass?.drawnTargets === 1
+          status?.fluidGlass?.drawingOutputs?.length === 1
           ? status
           : null
       },
@@ -2247,7 +2240,7 @@ async function executeHarness() {
           status?.bars?.outputs?.[0]?.instanceId ===
             `dash1@${secondConnector}` &&
           status?.bars?.glass === 1 &&
-          status?.fluidGlass?.drawnTargets === 1
+          status?.fluidGlass?.drawingOutputs?.length === 1
           ? status
           : null
       },
@@ -2317,7 +2310,7 @@ async function executeHarness() {
       return status?.bars?.count === 1 &&
         status?.bars?.outputs?.[0]?.instanceId === "dash1@WAYLAND-1" &&
         status?.bars?.glass === 1 &&
-        status?.fluidGlass?.drawnTargets === 1
+        status?.fluidGlass?.drawingOutputs?.length === 1
         ? status
         : null
     }, GLASS_TIMEOUT_MS)
@@ -2331,7 +2324,7 @@ async function executeHarness() {
       const status = shellStatus(nestedEnvironment)
       return status?.bars?.outputs?.[0]?.attachment === "attached" &&
         status?.bars?.outputs?.[0]?.presentation === "glass" &&
-        status?.fluidGlass?.drawnTargets === 1
+        status?.fluidGlass?.drawingOutputs?.length === 1
         ? status
         : null
     }, GLASS_TIMEOUT_MS)
@@ -2376,8 +2369,8 @@ async function executeHarness() {
         )
         return status?.bars?.outputs?.[0]?.attachment === "floating" &&
           status?.bars?.outputs?.[0]?.presentation === "glass" &&
-          status?.fluidGlass?.drawnTargets === 1 &&
-          pluginStatus.presentation_handoffs?.completed === 1
+          status?.fluidGlass?.drawingOutputs?.length === 1 &&
+          pluginStatus.readiness?.drawn === 1
           ? { status, pluginStatus }
           : null
       },
@@ -2401,8 +2394,8 @@ async function executeHarness() {
         )
         return status?.bars?.outputs?.[0]?.attachment === "attached" &&
           status?.bars?.outputs?.[0]?.presentation === "glass" &&
-          status?.fluidGlass?.drawnTargets === 1 &&
-          pluginStatus.presentation_handoffs?.completed === 1
+          status?.fluidGlass?.drawingOutputs?.length === 1 &&
+          pluginStatus.readiness?.drawn === 1
           ? { status, pluginStatus }
           : null
       },
@@ -2420,13 +2413,13 @@ async function executeHarness() {
     const lost = await poll("neutral fallback after nested plugin loss", () => {
       const status = shellStatus(nestedEnvironment)
       return status &&
-        status.fluidGlass.drawnTargets === 0 &&
+        status.fluidGlass.drawingOutputs.length === 0 &&
         status.bars.glass === 0 &&
         status.bars.neutral === 1
         ? status
         : null
     })
-    assert.equal(lost.fluidGlass.fallbackRequired, true)
+    assert.deepEqual(lost.fluidGlass.drawingOutputs, [])
     assert.notEqual(lost.fluidGlass.lastErrorCode, null)
     assertAttachedBar(lost.bars.outputs[0])
 
@@ -2451,7 +2444,7 @@ async function executeHarness() {
     const recovered = await poll("fresh session and redrawn target after reload", () => {
       const status = shellStatus(nestedEnvironment)
       if (!status ||
-          status.fluidGlass.drawnTargets !== 1 ||
+          status.fluidGlass.drawingOutputs?.length !== 1 ||
           status.bars.glass !== 1) {
         return null
       }
@@ -2485,7 +2478,7 @@ async function executeHarness() {
         const status = shellStatus(nestedEnvironment)
         return status?.bars?.outputs?.[0]?.attachment === "floating" &&
           status?.bars?.outputs?.[0]?.presentation === "glass" &&
-          status?.fluidGlass?.drawnTargets === 1
+          status?.fluidGlass?.drawingOutputs?.length === 1
           ? status
           : null
       },
