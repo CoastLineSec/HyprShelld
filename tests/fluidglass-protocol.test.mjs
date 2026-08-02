@@ -100,7 +100,7 @@ test("parses first-draw-anchored visibility transition capability", () => {
 
 test("parses visibility lifecycle independently from target readiness", () => {
   const transition = {
-    target_id: "bar-DP-1",
+    target_id: "dash-dash1-DP-1",
     transition_id: "hide-1",
     source_generation: 2,
     successor_generation: 3,
@@ -135,8 +135,8 @@ test("parses visibility lifecycle independently from target readiness", () => {
     owner: "client:hyprglassshell:session",
     generation: 3,
     target: {
-      id: "bar-DP-1",
-      selector: { namespace: "hgs:bar:DP-1" },
+      id: "dash-dash1-DP-1",
+      selector: { namespace: "hgs:dash:dash1:DP-1" },
     },
     state: "drawn",
     presentations: [],
@@ -238,8 +238,8 @@ test("parses session, replacement, heartbeat, inspection, and close results", ()
         owner: "client:hyprglassshell:session",
         generation: 1,
         target: {
-          id: "bar-DP-1",
-          selector: { namespace: "hgs:bar:DP-1" },
+          id: "dash-dash1-DP-1",
+          selector: { namespace: "hgs:dash:dash1:DP-1" },
         },
         state: "accepted",
         presentations: [{
@@ -254,8 +254,8 @@ test("parses session, replacement, heartbeat, inspection, and close results", ()
     {
       owner: "client:hyprglassshell:session",
       generation: 1,
-      targetId: "bar-DP-1",
-      namespace: "hgs:bar:DP-1",
+      targetId: "dash-dash1-DP-1",
+      namespace: "hgs:dash:dash1:DP-1",
       state: "accepted",
       detail: null,
       visibilityTransition: null,

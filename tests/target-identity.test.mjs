@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { readdir, readFile } from "node:fs/promises"
 import test from "node:test"
 
 import { barGeometryFor } from "../src/bar/geometry.ts"
@@ -115,5 +116,34 @@ test("rejects malformed stable panel ids", () => {
       () => createDashPanelTargetIdentity(id, "DP-1"),
       /Invalid/,
     )
+  }
+})
+
+test("tests never use a retired fake target identity", async () => {
+  // Readiness bugs hid for months because unit fixtures used identities the
+  // shell cannot produce (a bar-flavored namespace and target-id prefix from
+  // before the dash rename), which made namespace-derivation checks vacuously
+  // pass. Production identity is "hgs:dash:<panel>:<out>" /
+  // "dash-<panel>-<out>" — every fixture uses it. The forbidden patterns are
+  // assembled from pieces so this guard does not match itself.
+  const forbidden = [
+    "hgs:" + "bar",
+    '"' + "bar" + "-",
+    "'" + "bar" + "-",
+    "dash1" + ".target.",
+  ]
+  const testsDir = new URL("./", import.meta.url)
+  const files = (await readdir(testsDir, { recursive: true }))
+    .filter((name) => name.endsWith(".mjs"))
+  assert.ok(files.length > 30, "the tests directory should be enumerable")
+  for (const name of files) {
+    const content = await readFile(new URL(name, testsDir), "utf8")
+    for (const pattern of forbidden) {
+      assert.equal(
+        content.includes(pattern),
+        false,
+        `${name} uses the retired fake identity scheme "${pattern}"`,
+      )
+    }
   }
 })

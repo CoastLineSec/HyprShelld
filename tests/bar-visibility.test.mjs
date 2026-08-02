@@ -40,7 +40,7 @@ test("hide travel exits outward through every configured edge", () => {
 test("accepted compositor timing controls visibility endpoints", () => {
   /** @type {import("../src/services/fluidglass/types.ts").FluidGlassVisibilityTransition} */
   const transition = {
-    targetId: "dash1.target.DP-2",
+    targetId: "dash-dash1-DP-2",
     transitionId: "hide-1",
     sourceGeneration: 4,
     successorGeneration: 5,
@@ -74,7 +74,7 @@ test("accepted compositor timing controls visibility endpoints", () => {
 test("reversal begins from the accepted current presentation", () => {
   /** @type {import("../src/services/fluidglass/types.ts").FluidGlassVisibilityTransition} */
   const reverse = {
-    targetId: "dash1.target.DP-2",
+    targetId: "dash-dash1-DP-2",
     transitionId: "reveal-2",
     sourceGeneration: 5,
     successorGeneration: 6,

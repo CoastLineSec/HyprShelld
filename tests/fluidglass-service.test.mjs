@@ -175,7 +175,7 @@ class FakeClient {
       owner: `client:hyprglassshell:${session.sessionId}`,
       generation: session.generation,
       targetId,
-      namespace: targetId.replace("bar-", "hgs:bar:"),
+      namespace: targetId.replace(/^dash-([^-]+)-/, "hgs:dash:$1:"),
       state: "accepted",
       presentations: [{
         output: "DP-1",
@@ -239,20 +239,16 @@ class FakeEventMonitor {
   }
 }
 
-function target(id = "bar-DP-1", namespace = "hgs:bar:DP-1") {
+function target(
+  id = "dash-dash1-DP-1",
+  namespace = "hgs:dash:dash1:DP-1",
+) {
   return {
     id,
     kind: "layer",
     selector: { namespace },
     material: { source: "session", name: "bar" },
     shape: { kind: "rounded-rect", radius: 18 },
-    geometry: {
-      space: "surface-local",
-      x: 12,
-      y: 8,
-      width: 1256,
-      height: 44,
-    },
   }
 }
 
@@ -260,13 +256,6 @@ function attachedTarget() {
   return {
     ...target(),
     shape: { kind: "rounded-rect", radius: 0 },
-    geometry: {
-      space: "surface-local",
-      x: 0,
-      y: 0,
-      width: 1280,
-      height: 44,
-    },
   }
 }
 
@@ -301,8 +290,8 @@ function enableVisibilityTransitions(client) {
 function inspection({
   owner = "client:hyprglassshell:session-1",
   generation = 2,
-  targetId = "bar-DP-1",
-  namespace = "hgs:bar:DP-1",
+  targetId = "dash-dash1-DP-1",
+  namespace = "hgs:dash:dash1:DP-1",
   state = "accepted",
   detail = null,
   presentationStates = ["attached"],
@@ -398,7 +387,7 @@ test("global re-enable publishes only targets desired while disabled", async () 
     ({ operation }) => operation === "session.replace",
   ).length
   await service.setDesiredTargets([
-    target("bar-DP-2", "hgs:bar:DP-2"),
+    target("dash-dash1-DP-2", "hgs:dash:dash1:DP-2"),
   ])
   await service.setEnabled(true)
 
@@ -408,7 +397,7 @@ test("global re-enable publishes only targets desired while disabled", async () 
   assert.equal(replacements.length, 1)
   assert.deepEqual(
     replacements[0].replacement.targets.map(({ id }) => id),
-    ["bar-DP-2"],
+    ["dash-dash1-DP-2"],
   )
   assert.equal(client.sessionNumber, 2)
 })
@@ -540,10 +529,10 @@ test("opens one session and publishes complete monotonic generations", async () 
   await service.setDesiredTargets([target()])
   await service.setDesiredTargets([
     target(),
-    target("bar-HDMI-A-1", "hgs:bar:HDMI-A-1"),
+    target("dash-dash1-HDMI-A-1", "hgs:dash:dash1:HDMI-A-1"),
   ])
   await service.setDesiredTargets([
-    target("bar-HDMI-A-1", "hgs:bar:HDMI-A-1"),
+    target("dash-dash1-HDMI-A-1", "hgs:dash:dash1:HDMI-A-1"),
   ])
 
   const replacements = client.calls.filter(
@@ -567,13 +556,6 @@ test("shape replacement republishes the same target in a fresh generation", asyn
   await service.setDesiredTargets([{
     ...target(),
     shape: { kind: "rounded-rect", radius: 0 },
-    geometry: {
-      space: "surface-local",
-      x: 0,
-      y: 0,
-      width: 1280,
-      height: 44,
-    },
   }])
 
   const replacements = client.calls.filter(
@@ -586,13 +568,6 @@ test("shape replacement republishes the same target in a fresh generation", asyn
   assert.deepEqual(replacements.at(-1).replacement.targets[0], {
     ...target(),
     shape: { kind: "rounded-rect", radius: 0 },
-    geometry: {
-      space: "surface-local",
-      x: 0,
-      y: 0,
-      width: 1280,
-      height: 44,
-    },
   })
   assert.deepEqual(service.status.drawingOutputs, [])
 })
@@ -608,7 +583,7 @@ test("capability-gated visibility transition returns compositor timing", async (
     [target()],
     {
       visibilityTransitions: [{
-        targetId: "bar-DP-1",
+        targetId: "dash-dash1-DP-1",
         transitionId: "hide-1",
         direction: "hide",
         edge: "top",
@@ -618,7 +593,7 @@ test("capability-gated visibility transition returns compositor timing", async (
         durationMs: 220,
         easing: "ease-out-cubic",
         output: "DP-1",
-        namespace: "hgs:bar:DP-1",
+        namespace: "hgs:dash:dash1:DP-1",
       }],
     },
   )
@@ -655,7 +630,7 @@ test("a visibility transition gets its own generous timeout budget", async () =>
     [target()],
     {
       visibilityTransitions: [{
-        targetId: "bar-DP-1",
+        targetId: "dash-dash1-DP-1",
         transitionId: "reveal-1",
         direction: "reveal",
         edge: "top",
@@ -665,7 +640,7 @@ test("a visibility transition gets its own generous timeout budget", async () =>
         durationMs: 220,
         easing: "ease-out-cubic",
         output: "DP-1",
-        namespace: "hgs:bar:DP-1",
+        namespace: "hgs:dash:dash1:DP-1",
       }],
     },
   )
@@ -687,7 +662,7 @@ test("visibility timeout is clamped to the advertised plugin limit", async () =>
     [target()],
     {
       visibilityTransitions: [{
-        targetId: "bar-DP-1",
+        targetId: "dash-dash1-DP-1",
         transitionId: "reveal-2",
         direction: "reveal",
         edge: "top",
@@ -697,7 +672,7 @@ test("visibility timeout is clamped to the advertised plugin limit", async () =>
         durationMs: 220,
         easing: "ease-out-cubic",
         output: "DP-1",
-        namespace: "hgs:bar:DP-1",
+        namespace: "hgs:dash:dash1:DP-1",
       }],
     },
   )
@@ -715,7 +690,7 @@ test("completed first-draw visibility remains an authoritative acceptance", asyn
   await service.setDesiredTargets([target()])
 
   const completed = {
-    targetId: "bar-DP-1",
+    targetId: "dash-dash1-DP-1",
     transitionId: "reveal-completed",
     sourceGeneration: 2,
     successorGeneration: 3,
@@ -764,7 +739,7 @@ test("completed first-draw visibility remains an authoritative acceptance", asyn
     [target()],
     {
       visibilityTransitions: [{
-        targetId: "bar-DP-1",
+        targetId: "dash-dash1-DP-1",
         transitionId: "reveal-completed",
         direction: "reveal",
         edge: "top",
@@ -774,7 +749,7 @@ test("completed first-draw visibility remains an authoritative acceptance", asyn
         durationMs: 220,
         easing: "ease-out-cubic",
         output: "DP-1",
-        namespace: "hgs:bar:DP-1",
+        namespace: "hgs:dash:dash1:DP-1",
       }],
     },
   )
@@ -805,7 +780,7 @@ test("older plugins never receive visibility transition fields", async () => {
     [target()],
     {
       visibilityTransitions: [{
-        targetId: "bar-DP-1",
+        targetId: "dash-dash1-DP-1",
         transitionId: "hide-unsupported",
         direction: "hide",
         edge: "top",
@@ -815,7 +790,7 @@ test("older plugins never receive visibility transition fields", async () => {
         durationMs: 220,
         easing: "ease-out-cubic",
         output: "DP-1",
-        namespace: "hgs:bar:DP-1",
+        namespace: "hgs:dash:dash1:DP-1",
       }],
     },
   )
@@ -838,7 +813,7 @@ test("rejected visibility transition retries without the extension", async () =>
     [target()],
     {
       visibilityTransitions: [{
-        targetId: "bar-DP-1",
+        targetId: "dash-dash1-DP-1",
         transitionId: "hide-rejected",
         direction: "hide",
         edge: "top",
@@ -848,7 +823,7 @@ test("rejected visibility transition retries without the extension", async () =>
         durationMs: 220,
         easing: "ease-out-cubic",
         output: "DP-1",
-        namespace: "hgs:bar:DP-1",
+        namespace: "hgs:dash:dash1:DP-1",
       }],
     },
   )
@@ -871,7 +846,7 @@ test("visibility rejection does not disturb the output liveness gate", async () 
     { name: "DP-2", generation: 1, drawing: true },
   ]
   await service.start(options)
-  const secondTarget = target("bar-DP-2", "hgs:bar:DP-2")
+  const secondTarget = target("dash-dash1-DP-2", "hgs:dash:dash1:DP-2")
   await service.setDesiredTargets([target(), secondTarget])
   assert.deepEqual(service.status.drawingOutputs, ["DP-1", "DP-2"])
 
@@ -882,7 +857,7 @@ test("visibility rejection does not disturb the output liveness gate", async () 
     [attachedTarget(), secondTarget],
     {
       visibilityTransitions: [{
-        targetId: "bar-DP-1",
+        targetId: "dash-dash1-DP-1",
         transitionId: "hide-rejected-with-glass",
         direction: "hide",
         edge: "top",
@@ -892,7 +867,7 @@ test("visibility rejection does not disturb the output liveness gate", async () 
         durationMs: 220,
         easing: "ease-out-cubic",
         output: "DP-1",
-        namespace: "hgs:bar:DP-1",
+        namespace: "hgs:dash:dash1:DP-1",
       }],
     },
   )
@@ -969,8 +944,12 @@ test("rapid desired-state changes coalesce behind an in-flight generation", asyn
   await service.start(options)
   const first = deferred()
   client.replaceResults.push(first.promise)
-  const updateA = service.setDesiredTargets([target("a", "hgs:bar:a")])
-  const updateB = service.setDesiredTargets([target("b", "hgs:bar:b")])
+  const updateA = service.setDesiredTargets([
+    target("dash-dash1-a", "hgs:dash:dash1:a"),
+  ])
+  const updateB = service.setDesiredTargets([
+    target("dash-dash1-b", "hgs:dash:dash1:b"),
+  ])
   first.resolve(ok({
     owner: "client:hyprglassshell:session-1",
     generation: 2,
@@ -987,8 +966,8 @@ test("rapid desired-state changes coalesce behind an in-flight generation", asyn
     ]),
     [
       [1, []],
-      [2, ["a"]],
-      [3, ["b"]],
+      [2, ["dash-dash1-a"]],
+      [3, ["dash-dash1-b"]],
     ],
   )
 })
@@ -1070,7 +1049,7 @@ test("plugin reload creates a fresh session and republishes desired state", asyn
   assert.equal(replacements.at(-1).replacement.generation, 1)
   assert.deepEqual(
     replacements.at(-1).replacement.targets.map(({ id }) => id),
-    ["bar-DP-1"],
+    ["dash-dash1-DP-1"],
   )
 })
 
@@ -1152,7 +1131,7 @@ test("a plugin restored after the unavailable state opens a fresh session", asyn
     .at(-1)
   assert.deepEqual(
     replacement.replacement.targets.map(({ id }) => id),
-    ["bar-DP-1"],
+    ["dash-dash1-DP-1"],
   )
 })
 
@@ -1295,8 +1274,8 @@ test("duplicate layer namespaces are rejected before publication", async () => {
   await service.start(options)
   await assert.rejects(
     service.setDesiredTargets([
-      target("one", "hgs:bar:DP-1"),
-      target("two", "hgs:bar:DP-1"),
+      target("one", "hgs:dash:dash1:DP-1"),
+      target("two", "hgs:dash:dash1:DP-1"),
     ]),
     /Duplicate Fluid Glass layer namespace/,
   )
@@ -1404,7 +1383,7 @@ test("one output's lost row cannot revoke another output's glass", async () => {
   await service.start(options)
   await service.setDesiredTargets([
     target(),
-    target("bar-DP-2", "hgs:bar:DP-2"),
+    target("dash-dash1-DP-2", "hgs:dash:dash1:DP-2"),
   ])
   assert.deepEqual(service.status.drawingOutputs, ["DP-1", "DP-2"])
 
