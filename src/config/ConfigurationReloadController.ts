@@ -22,6 +22,10 @@ export class ConfigurationReloadController {
     if (!this.running) {
       this.running = this.drain().finally(() => {
         this.running = null
+        // A request can land after drain() has left its loop but before this
+        // cleanup runs. It saw a live `running`, so nothing else will service
+        // it — re-enter here or the reload is silently dropped.
+        if (this.pending) void this.request()
       })
     }
     return this.running

@@ -201,3 +201,32 @@ test("reports a failed application and remains usable", async () => {
   assert.deepEqual(failures, ["publish failed"])
   assert.deepEqual(applied, [0.8])
 })
+
+test("services a request racing the drain loop's own completion", async () => {
+  let loads = 0
+  let raced = null
+  const controller = new ConfigurationReloadController({
+    load: async () => {
+      loads += 1
+      return result("valid")
+    },
+    apply: async () => {},
+    applied: () => {
+      if (raced === null) {
+        // Queued during the final loop iteration, this lands after drain()
+        // exits its loop but before the cleanup callback clears `running` —
+        // the exact window where a request used to be silently dropped.
+        queueMicrotask(() => {
+          raced = controller.request()
+        })
+      }
+    },
+    rejected: () => {},
+    failed: () => {},
+  })
+
+  await controller.request()
+  assert.notEqual(raced, null)
+  await raced
+  assert.equal(loads, 2)
+})
