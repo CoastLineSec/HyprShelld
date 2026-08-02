@@ -1,7 +1,7 @@
 import { exit, programArgs } from "system"
 
-import { HgsApplication } from "./application/HgsApplication"
-import { routeRequest } from "./application/requests"
+import { HgsApplication } from "./application/HgsApplication.ts"
+import { routeRequest } from "./application/requests.ts"
 import { launchSettings } from "./settings/launch.ts"
 
 // Settings is answered before the application registers its bus name, so

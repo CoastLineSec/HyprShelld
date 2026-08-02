@@ -1,10 +1,10 @@
 import type Gtk from "gi://Gtk?version=4.0"
 
-import { buildAboutPage } from "./about"
-import { buildDashPanelPage } from "./dashPanel"
-import { buildDiagnosticsPage } from "./diagnostics"
-import { buildFluidGlassPage } from "./fluidGlass"
-import { buildHomePage, type HomeNavigate } from "./home"
+import { buildAboutPage } from "./about.tsx"
+import { buildDashPanelPage } from "./dashPanel.tsx"
+import { buildDiagnosticsPage } from "./diagnostics.tsx"
+import { buildFluidGlassPage } from "./fluidGlass.tsx"
+import { buildHomePage, type HomeNavigate } from "./home.tsx"
 
 export { SETTINGS_GROUPS, SETTINGS_PAGES } from "./descriptors.ts"
 

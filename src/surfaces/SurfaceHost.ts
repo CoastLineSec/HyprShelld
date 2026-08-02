@@ -20,7 +20,7 @@ import { HyprlandService } from "../services/hyprland/HyprlandService.ts"
 import type { HyprlandStatus } from "../services/hyprland/types.ts"
 import type { CommandRunner } from "../services/process/CommandRunner.ts"
 import { ClockService } from "../services/time/ClockService.ts"
-import { SurfaceManager } from "./SurfaceManager"
+import { SurfaceManager } from "./SurfaceManager.ts"
 
 // The shell surfaces and their compositor material, behind one contract.
 //

@@ -5,7 +5,7 @@ import GLibUnix from "gi://GLibUnix?version=2.0"
 import GObject from "gi://GObject?version=2.0"
 import Gtk from "gi://Gtk?version=4.0"
 
-import { routeRequest } from "./requests"
+import { routeRequest } from "./requests.ts"
 import { ShellLifecycle } from "./ShellLifecycle.ts"
 import { ConfigService } from "../config/ConfigService.ts"
 import { ConfigurationReloadController } from "../config/ConfigurationReloadController.ts"

@@ -4,7 +4,7 @@ import GLib from "gi://GLib?version=2.0"
 import GLibUnix from "gi://GLibUnix?version=2.0"
 import GObject from "gi://GObject?version=2.0"
 
-import { createSettingsWindow } from "./SettingsWindow"
+import { createSettingsWindow } from "./SettingsWindow.tsx"
 
 export const SETTINGS_APPLICATION_ID = "io.github.coastlinesec.hgs.Settings"
 
