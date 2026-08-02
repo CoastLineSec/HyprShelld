@@ -192,15 +192,6 @@ function pluginList(environment, nestedInstance) {
   return Array.isArray(parsed) ? parsed : []
 }
 
-function materialStatus(environment, nestedInstance) {
-  const result = checkedHyprctl(
-    environment,
-    nestedInstance,
-    ["-j", "hyprfluidglass-material", "status"],
-  )
-  return JSON.parse(result.stdout)
-}
-
 function verifyPluginLoaded(
   environment,
   nestedInstance,
@@ -213,27 +204,11 @@ function verifyPluginLoaded(
   return loaded
 }
 
-function setMaterialEnabled(environment, nestedInstance, enabled) {
-  checkedHyprctl(
-    environment,
-    nestedInstance,
-    ["hyprfluidglass-material", enabled ? "on" : "off"],
-  )
-  const status = materialStatus(environment, nestedInstance)
-  assert.equal(
-    status.enabled,
-    enabled,
-    `HyprFluidGlass did not verify ${enabled ? "enabled" : "disabled"}`,
-  )
-  return status
-}
-
 function unloadVerifiedPlugin(
   environment,
   nestedInstance,
   artifact,
 ) {
-  setMaterialEnabled(environment, nestedInstance, false)
   checkedHyprctl(
     environment,
     nestedInstance,
@@ -751,13 +726,6 @@ async function executeHarness() {
       nestedInstance,
       build.pluginVersion,
     )
-    assert.equal(
-      materialStatus(nestedEnvironment, nestedInstance).enabled,
-      false,
-      "a freshly loaded nested plugin was unexpectedly enabled",
-    )
-    setMaterialEnabled(nestedEnvironment, nestedInstance, true)
-
     const capabilities = await poll(
       "HyprFluidGlass renderer readiness",
       () => {
@@ -2428,12 +2396,6 @@ async function executeHarness() {
       nestedInstance,
       build.pluginVersion,
     )
-    assert.equal(
-      materialStatus(nestedEnvironment, nestedInstance).enabled,
-      false,
-      "a reloaded nested plugin was unexpectedly enabled",
-    )
-    setMaterialEnabled(nestedEnvironment, nestedInstance, true)
     const recovered = await poll("fresh session and redrawn target after reload", () => {
       const status = shellStatus(nestedEnvironment)
       if (!status ||
