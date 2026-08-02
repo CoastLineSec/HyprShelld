@@ -15,10 +15,6 @@ import {
   type BarGeometryResolution,
 } from "../bar/geometry.ts"
 import {
-  BAR_ATTACHMENT_MORPH_DURATION_MS,
-  BAR_ATTACHMENT_MORPH_EASING,
-} from "../bar/transition.ts"
-import {
   DASH_PANEL_HIDDEN_RETENTION_MS,
   DASH_PANEL_VISIBILITY_DURATION_MS,
   DASH_PANEL_VISIBILITY_EASING,
@@ -111,19 +107,8 @@ export type SurfaceTargetListener = (
 export interface SurfaceTargetUpdate {
   readonly targets: readonly FluidGlassLayerTarget[]
   readonly handoffTargetIds: readonly string[]
-  readonly morphs: readonly SurfaceMorphRequest[]
   readonly visibilityTransitions:
     readonly SurfaceVisibilityRequest[]
-}
-
-export interface SurfaceMorphRequest {
-  readonly targetId: string
-  readonly transitionId: string
-  readonly durationMs: number
-  readonly easing: typeof BAR_ATTACHMENT_MORPH_EASING
-  readonly coordinateSpace?: "surface-local" | "output-local"
-  readonly source?: FluidGlassPresentationMorph["source"]
-  readonly destination?: FluidGlassPresentationMorph["destination"]
 }
 
 export interface SurfaceVisibilityRequest {
@@ -156,8 +141,6 @@ interface PendingHandoffTransition {
   readonly entry: SurfaceEntry
   readonly lifetime: number
   readonly geometry: BarGeometry
-  readonly morph: SurfaceMorphRequest | null
-  readonly prepareAfterAcceptance: boolean
 }
 
 interface PendingVisibilityTransition {
@@ -886,15 +869,6 @@ export class SurfaceManager {
         return transition ? [[targetId, transition] as const] : []
       }),
     )
-    const morphs = Object.freeze(
-      [...transitions.values()]
-        .flatMap((transition) => transition.morph
-          ? [transition.morph]
-          : [])
-        .sort((left, right) =>
-          left.targetId.localeCompare(right.targetId)
-        ),
-    )
     const pendingVisibility = new Map(
       [...this.pendingVisibilityTransitions]
         .filter(([targetId, pending]) =>
@@ -915,7 +889,6 @@ export class SurfaceManager {
     const update = Object.freeze({
       targets,
       handoffTargetIds,
-      morphs,
       visibilityTransitions,
     })
     const results = await Promise.allSettled(
@@ -963,24 +936,10 @@ export class SurfaceManager {
         current.glassReady = false
         current.surface?.setGlassReady(false)
       }
-      const morph = transition.morph
-        ? acceptedMorphs.get(transition.morph.transitionId)
-        : null
-      if (morph && transition.prepareAfterAcceptance) {
-        await current.surface?.prepareMorph(transition.geometry)
-        if (
-          this.entries.get(current.identity.instanceId) !== current ||
-          current.lifetime !== transition.lifetime
-        ) {
-          continue
-        }
-      }
-      if (
-        !morph ||
-        !current.surface?.startMorph(morph, transition.geometry)
-      ) {
-        current.surface?.setGeometry(transition.geometry)
-      }
+      // The geometry is simply applied. Moving the surface is the animation:
+      // Hyprland interpolates the layer surface itself and the plugin reads the
+      // live box, so there is nothing for the shell to drive.
+      current.surface?.setGeometry(transition.geometry)
     }
     for (const [targetId, pending] of pendingVisibility) {
       if (
@@ -1449,59 +1408,19 @@ export class SurfaceManager {
     )
     entry.geometry = geometry
     if (handoffTargetIds.length > 0 && geometry) {
-      const outputLocal =
-        geometry.edge === "bottom" || geometry.edge === "right"
-      const outputLocalSupported =
-        this.fluidGlassStatus()
-          .presentationOutputLocalMorphSupported
-      const morph = (
-          entry.surface?.animationsEnabled() &&
-          sourceGeometry &&
-          (!outputLocal || outputLocalSupported)
-        )
-        ? Object.freeze({
-            targetId: entry.identity.targetId,
-            transitionId: `dash-morph-${++this.nextTransition}`,
-            durationMs: BAR_ATTACHMENT_MORPH_DURATION_MS,
-            easing: BAR_ATTACHMENT_MORPH_EASING,
-            ...(outputLocal
-              ? {
-                  coordinateSpace: "output-local" as const,
-                  source: Object.freeze({
-                    rect: sourceGeometry.monitorRect,
-                    radius: sourceGeometry.corners.topLeft,
-                  }),
-                  destination: Object.freeze({
-                    rect: geometry.monitorRect,
-                    radius: geometry.corners.topLeft,
-                  }),
-                }
-              : {}),
-          })
-        : null
+      // The shell no longer describes the motion. Changing the panel's geometry
+      // moves its layer surface, and Hyprland animates that move itself; the
+      // plugin reads the live animated box each frame, so the glass follows
+      // without being told. What still crosses is the handoff — "keep drawing
+      // the predecessor until the successor draws" — which is what stops the
+      // panel flashing neutral mid-move.
       const transition: PendingHandoffTransition = {
         entry,
         lifetime: entry.lifetime,
         geometry,
-        morph,
-        prepareAfterAcceptance: outputLocal && morph !== null,
       }
       for (const targetId of handoffTargetIds) {
         this.pendingHandoffTransitions.set(targetId, transition)
-      }
-      if (morph && !transition.prepareAfterAcceptance) {
-        void entry.surface?.prepareMorph(geometry).then(() => {
-          if (
-            this.pendingHandoffTransitions.get(entry.identity.targetId) ===
-              transition
-          ) {
-            void this.emitTargets()
-          }
-        })
-        return "deferred"
-      }
-      if (morph) {
-        return "immediate"
       }
       return "immediate"
     }

@@ -173,11 +173,10 @@ export class InProcessSurfaceHost implements SurfaceHost {
       this.surfaces.setClockStatus(status)
     })
     this.stopTargetSubscription = this.surfaces.subscribeTargets(
-      ({ targets, handoffTargetIds, morphs, visibilityTransitions }) =>
+      ({ targets, handoffTargetIds, visibilityTransitions }) =>
         this.fluidGlass
           .setDesiredTargets(targets, {
             handoffTargetIds,
-            morphs,
             visibilityTransitions,
           })
           .catch((error) => {
@@ -191,7 +190,6 @@ export class InProcessSurfaceHost implements SurfaceHost {
             )
             return Object.freeze({
               acceptedHandoffTargetIds: Object.freeze([]),
-              acceptedMorphs: Object.freeze([]),
               acceptedVisibilityTransitions: Object.freeze([]),
             })
           }),

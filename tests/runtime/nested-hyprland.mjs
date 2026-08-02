@@ -1190,18 +1190,23 @@ async function executeHarness() {
         0,
         edgeReload.stderr || edgeReload.stdout,
       )
+      const expected = edgeExpectations[edge]
       const placed = await poll(`${edge} edge recreation`, () => {
         const current = shellStatus(nestedEnvironment)
         const output = current?.bars?.outputs?.[0]
+        // Wait for the geometry itself, not for a transition state. The
+        // compositor owns the motion now, so the shell reports "settled" from
+        // the first frame and that guard would let this return before the
+        // recreated panel has reached its new edge.
         return current?.bars?.count === 1 &&
           output?.edge === edge &&
           output?.recreation === "settled" &&
-          output?.transition?.state === "settled"
+          output?.geometry?.monitorRect?.y === expected.monitorRect.y &&
+          output?.geometry?.monitorRect?.x === expected.monitorRect.x
           ? current
           : null
       })
       const output = placed.bars.outputs[0]
-      const expected = edgeExpectations[edge]
       assert.equal(placed.bars.panels[0].edge, edge)
       assert.equal(
         placed.bars.panels[0].orientation,

@@ -1163,13 +1163,16 @@ async function executeHarness() {
         lastSynchronization: status?.fluidGlass?.lastSynchronization,
         lastErrorCode: status?.fluidGlass?.lastErrorCode,
       }
+      // The compositor owns the motion now: changing the panel's geometry moves
+      // its layer surface and Hyprland animates that move, so there is no
+      // shell-driven morph to observe. What must still hold is the thing the
+      // morph protocol existed to protect — the panel reaches its attached
+      // geometry WITHOUT ever dropping to the neutral material.
       if (
         observed.attachment === "attached" &&
         observed.presentation === "glass" &&
-        observed.transitionState === "active" &&
-        observed.envelopeExtent === 60 &&
-        observed.exclusiveZone === 44 &&
-        observed.activeMorphs === 1
+        observed.envelopeExtent === 44 &&
+        observed.exclusiveZone === 44
       ) {
         return { status, pluginStatus }
       }
@@ -1181,10 +1184,8 @@ async function executeHarness() {
           expected: {
             attachment: "attached",
             presentation: "glass",
-            transitionState: "active",
-            envelopeExtent: 60,
+            envelopeExtent: 44,
             exclusiveZone: 44,
-            activeMorphs: 1,
           },
           observed,
         }),
@@ -1206,13 +1207,14 @@ async function executeHarness() {
         nestedInstance,
         "status",
       )
+      // Returning to floating is the same property in reverse: the panel gets
+      // back to its floating geometry and stays glass throughout.
       const settled = status?.bars?.outputs?.[0]?.attachment === "floating" &&
         status?.bars?.outputs?.[0]?.presentation === "glass" &&
         status?.bars?.outputs?.[0]?.transition?.state === "settled" &&
         status?.bars?.outputs?.[0]?.transition?.envelopeExtent === 60 &&
         status?.bars?.outputs?.[0]?.transition?.exclusiveZone === 60 &&
-        status?.fluidGlass?.drawnTargets === 1 &&
-        pluginStatus.presentation_morphs?.completed === 1
+        status?.fluidGlass?.drawnTargets === 1
       if (settled) return { status, pluginStatus }
       throw new Error(
         JSON.stringify({
@@ -1249,10 +1251,15 @@ async function executeHarness() {
           nestedInstance,
           "status",
         )
-        return status?.bars?.outputs?.[0]?.transition?.state === "active" &&
-          status?.bars?.outputs?.[0]?.presentation === "glass" &&
+        // A geometry reload moves the surface; the compositor animates it.
+        // The property under test is that the panel never drops to neutral
+        // while that happens.
+        // Wait for the reloaded radius to actually be in effect, not just for
+        // the panel to be glass — otherwise this returns on the frame before
+        // the reload lands and asserts against the old geometry.
+        return status?.bars?.outputs?.[0]?.presentation === "glass" &&
           status?.bars?.neutral === 0 &&
-          pluginStatus.presentation_morphs?.active === 1
+          status?.bars?.outputs?.[0]?.transition?.destination?.radius === 7
           ? { status, pluginStatus }
           : null
       },
@@ -1451,11 +1458,10 @@ async function executeHarness() {
         () => {
           const status = shellStatus(nestedEnvironment)
           const output = status?.bars?.outputs?.[0]
+          // Every edge attaches and stays glass. The coordinate space of a
+          // shell-driven morph is no longer a thing that exists.
           return output?.edge === edge &&
             output?.attachment === "attached" &&
-            output?.transition?.state === "active" &&
-            output?.transition?.coordinateSpace ===
-              edgeGeometry[edge].coordinateSpace &&
             output?.presentation === "glass"
             ? status
             : null

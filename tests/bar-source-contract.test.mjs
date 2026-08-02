@@ -172,7 +172,7 @@ test("authoritative monitor attachment updates the live bar geometry", () => {
   )
   assert.match(
     surfaceHostSource,
-    /setDesiredTargets\([\s\S]*targets,[\s\S]*handoffTargetIds,[\s\S]*morphs,[\s\S]*visibilityTransitions/,
+    /setDesiredTargets\([\s\S]*targets,[\s\S]*handoffTargetIds,[\s\S]*visibilityTransitions/,
   )
   assert.match(
     surfaceHostSource,
@@ -180,7 +180,7 @@ test("authoritative monitor attachment updates the live bar geometry", () => {
   )
   assert.match(
     surfaceManagerSource,
-    /accepted\.has\(targetId\)[\s\S]*current\.surface\?\.startMorph\([\s\S]*current\.surface\?\.setGeometry\(transition\.geometry\)/,
+    /accepted\.has\(targetId\)[\s\S]*current\.surface\?\.setGeometry\(transition\.geometry\)/,
   )
 })
 
@@ -470,16 +470,18 @@ test("edge changes recreate one logical runtime instance safely", () => {
   assert.match(surfaceManagerSource, /entry\.recreation = "settled"/)
 })
 
-test("trailing edges request output-local morphs only when advertised", () => {
-  assert.match(
-    surfaceManagerSource,
-    /geometry\.edge === "bottom" \|\| geometry\.edge === "right"/,
-  )
-  assert.match(
+test("the compositor owns attachment motion, not the shell", () => {
+  // Changing the panel's geometry moves its layer surface, and Hyprland
+  // animates that move itself while the plugin reads the live animated box.
+  // A shell-driven morph would be a second description of the same motion,
+  // which is the disagreement this design exists to remove.
+  assert.doesNotMatch(surfaceManagerSource, /coordinateSpace: "output-local"/)
+  assert.doesNotMatch(
     surfaceManagerSource,
     /presentationOutputLocalMorphSupported/,
   )
-  assert.match(surfaceManagerSource, /coordinateSpace: "output-local"/)
-  assert.match(surfaceManagerSource, /sourceGeometry\.monitorRect/)
-  assert.match(surfaceManagerSource, /geometry\.monitorRect/)
+  assert.doesNotMatch(surfaceManagerSource, /startMorph|prepareMorph/)
+  // The handoff survives: it is what stops the panel flashing neutral while
+  // the successor generation is still reaching its first draw.
+  assert.match(surfaceManagerSource, /attachmentHandoffTargets\(/)
 })
