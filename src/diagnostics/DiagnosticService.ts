@@ -18,7 +18,18 @@ const LEVEL_ORDER: Record<DiagnosticLevel, number> = {
 
 const SECRET_KEY = /(?:token|secret|password|credential|authorization)/i
 
-function sanitizeValue(key: string, value: unknown): unknown {
+// Diagnostic context is expected to be small and flat. Anything deeper is a
+// mistake by the caller, and the logger must survive it: a cyclic or very deep
+// object would otherwise overflow the stack inside the one code path that
+// exists to report problems.
+const MAXIMUM_CONTEXT_DEPTH = 8
+
+function sanitizeValue(
+  key: string,
+  value: unknown,
+  seen: WeakSet<object>,
+  depth: number,
+): unknown {
   if (SECRET_KEY.test(key)) {
     return "[redacted]"
   }
@@ -30,26 +41,47 @@ function sanitizeValue(key: string, value: unknown): unknown {
   ) {
     return value
   }
-  if (Array.isArray(value)) {
-    return value.map((entry) => sanitizeValue(key, entry))
-  }
   if (typeof value === "object") {
-    return sanitizeContext(value as Record<string, unknown>)
+    if (seen.has(value)) {
+      return "[cycle]"
+    }
+    if (depth >= MAXIMUM_CONTEXT_DEPTH) {
+      return "[depth-limit]"
+    }
+    seen.add(value)
+    if (Array.isArray(value)) {
+      return value.map((entry) => sanitizeValue(key, entry, seen, depth + 1))
+    }
+    return sanitizeEntries(
+      value as Record<string, unknown>,
+      seen,
+      depth + 1,
+    )
   }
   return String(value)
 }
 
-export function sanitizeContext(
+function sanitizeEntries(
   context: Readonly<Record<string, unknown>>,
+  seen: WeakSet<object>,
+  depth: number,
 ): Readonly<Record<string, unknown>> {
   return Object.freeze(
     Object.fromEntries(
       Object.entries(context).map(([key, value]) => [
         key,
-        sanitizeValue(key, value),
+        sanitizeValue(key, value, seen, depth),
       ]),
     ),
   )
+}
+
+export function sanitizeContext(
+  context: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> {
+  const seen = new WeakSet<object>()
+  seen.add(context)
+  return sanitizeEntries(context, seen, 0)
 }
 
 export function formatDiagnostic(record: DiagnosticRecord): string {

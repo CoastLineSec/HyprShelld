@@ -50,3 +50,20 @@ test("formats stable structured context", () => {
     '[hgs] WARNING config-invalid: Using defaults {"path":"fluidGlass.enabled"}',
   )
 })
+
+test("survives cyclic and over-deep context instead of overflowing", () => {
+  const cyclic = { name: "loop" }
+  cyclic.self = cyclic
+  assert.deepEqual(sanitizeContext({ cyclic }), {
+    cyclic: { name: "loop", self: "[cycle]" },
+  })
+
+  let deep = { value: 0 }
+  const root = deep
+  for (let level = 0; level < 32; level += 1) {
+    deep = deep.child = { value: level + 1 }
+  }
+  const sanitized = JSON.stringify(sanitizeContext({ root }))
+  assert.match(sanitized, /"\[depth-limit\]"/)
+  assert.doesNotMatch(sanitized, /"value":31/)
+})
