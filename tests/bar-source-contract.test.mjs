@@ -370,9 +370,16 @@ test("per-panel Fluid Glass policy owns target and morph eligibility", () => {
     surfaceManagerSource,
     /entry\.geometry &&[\s\S]*this\.entryFluidGlassEligible\(entry\)[\s\S]*barGlassTarget/,
   )
+  // Eligibility gates the desired value and the ON write, never the OFF
+  // write: disabling a panel's glass must always be able to land neutral,
+  // even when its output still reports drawing.
   assert.match(
     surfaceManagerSource,
-    /this\.entryFluidGlassEligible\(current\)[\s\S]*current\.glassReady = ready/,
+    /drawing\.has\(entry\.connector\) &&\s*\n\s*this\.entryFluidGlassEligible\(entry\)/,
+  )
+  assert.match(
+    surfaceManagerSource,
+    /\(!ready \|\| this\.entryFluidGlassEligible\(current\)\)/,
   )
   assert.match(
     applicationSource,

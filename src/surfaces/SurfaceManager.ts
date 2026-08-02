@@ -442,9 +442,13 @@ export class SurfaceManager {
   ): void {
     const drawing = new Set(drawingOutputs)
     for (const entry of this.entries.values()) {
+      // Eligibility shapes the desired value, not the writer: an ineligible
+      // panel's desired state is neutral even while its output still draws
+      // glass for others, and a fail-closed write must never be vetoed.
       this.setTargetGlassReady(
         entry.identity.targetId,
-        drawing.has(entry.connector),
+        drawing.has(entry.connector) &&
+          this.entryFluidGlassEligible(entry),
         revision,
       )
     }
@@ -470,7 +474,10 @@ export class SurfaceManager {
         current === entry &&
         current.lifetime === expected.lifetime &&
         this.latestPresentationRevision === expected.revision &&
-        this.entryFluidGlassEligible(current)
+        // Turning glass ON requires eligibility at land time; turning it
+        // OFF never does — a disabled panel must always be able to drop to
+        // neutral, which is exactly what a veto here once prevented.
+        (!ready || this.entryFluidGlassEligible(current))
       ) {
         current.glassReady = ready
         current.surface?.setGlassReady(ready)

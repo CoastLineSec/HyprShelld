@@ -878,8 +878,8 @@ async function executeHarness() {
     assert.equal(final.bars.outputs[0].workspace.available, true)
     assertFloatingBar(final.bars.outputs[0])
     assert.equal(
-      observed.some(({ desired, drawn, glass }) =>
-        desired === 1 && drawn === 0 && glass === 0),
+      observed.some(({ desired, drawing, glass }) =>
+        desired === 1 && drawing?.length === 0 && glass === 0),
       true,
       "neutral presentation was not observed before drawn acknowledgement",
     )
@@ -962,15 +962,32 @@ async function executeHarness() {
           nestedInstance,
           "status",
         )
-        return status?.bars?.count === 1 &&
+        if (
+          status?.bars?.count === 1 &&
           status?.bars?.neutral === 1 &&
           status?.bars?.outputs?.[0]?.fluidGlass?.reason === "panel-disabled" &&
           status?.fluidGlass?.desiredTargets === 0 &&
           pluginStatus.totals.dynamic_targets === 0 &&
           pluginStatus.renderer?.presentations === 0 &&
           pluginStatus.renderer?.capture_resources === 0
-          ? { status, pluginStatus }
-          : null
+        ) {
+          return { status, pluginStatus }
+        }
+        // Report what was actually seen so a timeout names the conjunct that
+        // never converged instead of saying only that the poll gave up.
+        throw new Error(JSON.stringify({
+          neutral: status?.bars?.neutral ?? null,
+          presentation: status?.bars?.outputs?.[0]?.presentation ?? null,
+          reason: status?.bars?.outputs?.[0]?.fluidGlass?.reason ?? null,
+          desiredTargets: status?.fluidGlass?.desiredTargets ?? null,
+          drawingOutputs: status?.fluidGlass?.drawingOutputs ?? null,
+          phase: status?.fluidGlass?.phase ?? null,
+          lastSynchronization:
+            status?.fluidGlass?.lastSynchronization ?? null,
+          dynamicTargets: pluginStatus.totals.dynamic_targets,
+          presentations: pluginStatus.renderer?.presentations,
+          captureResources: pluginStatus.renderer?.capture_resources,
+        }))
       },
       GLASS_TIMEOUT_MS,
     )
@@ -2351,10 +2368,13 @@ async function executeHarness() {
     )
     assert.equal(attachedPluginStatus.readiness.drawn, 1)
     assert.equal(attachedPluginStatus.totals.dynamic_targets, 1)
+    // No handoff is ever armed now: the attach is a compositor-animated
+    // surface move under a level-triggered gate, so nothing is retained.
     assert.equal(
-      attachedPluginStatus.presentation_handoffs.completed,
-      1,
-      "attached successor draw did not complete a retained presentation",
+      Object.values(attachedPluginStatus.presentation_handoffs ?? {})
+        .reduce((sum, count) => sum + count, 0),
+      0,
+      "an attach must not arm a presentation handoff",
     )
 
     checkedHyprctl(
@@ -2363,7 +2383,7 @@ async function executeHarness() {
       ["dispatch", "fullscreenstate", "0", "0"],
     )
     const floatingAgain = await poll(
-      "the restored floating bar to complete its handoff",
+      "the restored floating bar to stay glass through the move",
       () => {
         const status = shellStatus(nestedEnvironment)
         const pluginStatus = hfgRequest(
@@ -2388,7 +2408,7 @@ async function executeHarness() {
       ["dispatch", "fullscreenstate", "1", "1"],
     )
     const attachedAgain = await poll(
-      "the repeated attached bar to complete its handoff",
+      "the repeated attached bar to stay glass through the move",
       () => {
         const status = shellStatus(nestedEnvironment)
         const pluginStatus = hfgRequest(
