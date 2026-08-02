@@ -73,6 +73,19 @@ immediately.
 This behavior does not alter Hyprland's `gaps_out` setting. Any compositor
 outer gap around application windows remains controlled by Hyprland.
 
+## Fullscreen visibility
+
+When a monitor's active workspace enters fullscreen, that monitor's panel
+slides off its edge: the shell releases the panel's reserved space and moves
+the surface just off the output, and Hyprland animates the move — the glass
+rides along on the same surface. The hidden surface is held briefly, so
+leaving fullscreen quickly slides the same panel straight back.
+
+A panel that stays hidden releases its surface and retires its glass, which
+lets fullscreen content scan out directly. Leaving fullscreen later creates a
+fresh panel at its resting position with Hyprland's layer-open animation; it
+starts on the neutral material until glass is confirmed again.
+
 ## Material presentation
 
 Each panel starts with the readable neutral GTK material. When Fluid Glass is

@@ -160,11 +160,11 @@ test("authoritative monitor attachment updates the live bar geometry", () => {
   assert.match(barSource, /layerWindow\?\.queue_resize\(\)/)
   assert.match(
     surfaceManagerSource,
-    /beginReveal\([\s\S]*pendingVisibilityTransitions\.set/,
+    /beginReveal\([\s\S]*setHidden\(false\)/,
   )
   assert.match(
     surfaceHostSource,
-    /setDesiredTargets\(targets, \{ visibilityTransitions \}\)/,
+    /setDesiredTargets\(targets\)/,
   )
   // The glass gate is the per-output liveness verdict, applied to every
   // entry at once; there is no per-target acknowledgement to wait for.
@@ -181,9 +181,11 @@ test("authoritative monitor attachment updates the live bar geometry", () => {
   )
 })
 
-test("animated geometry uses a GTK frame clock and exact input region", () => {
-  assert.match(barSource, /add_tick_callback/)
-  assert.match(barSource, /frameClock\.get_frame_time\(\) \/ 1_000/)
+test("the compositor owns all motion; the shell keeps an exact input region", () => {
+  // No frame clock, no tick callbacks, no per-frame anything: geometry and
+  // visibility apply once and Hyprland interpolates the rest.
+  assert.doesNotMatch(barSource, /add_tick_callback/)
+  assert.doesNotMatch(barSource, /get_frame_time/)
   assert.match(barSource, /surface\.set_input_region\(region\)/)
   assert.match(barSource, /Gtk\.Settings\.get_default\(\)\?\.gtk_enable_animations/)
   assert.doesNotMatch(surfaceManagerSource, /session\.replace/)
@@ -206,11 +208,11 @@ test("fullscreen visibility uses a clipped overlay and no mapped hidden surface"
   assert.doesNotMatch(barSource, /transform:\s*translate/)
   assert.match(
     barSource,
-    /Gtk4LayerShell\.set_exclusive_zone\(window, 0\)/,
+    /hidden \? 0 : exclusiveZone/,
   )
   assert.match(
     surfaceManagerSource,
-    /entry\.visibilityState = "hidden-fullscreen"[\s\S]*const retirement = this\.emitTargets\(\)[\s\S]*retirement\.then\([\s\S]*this\.releaseHiddenSurface\(entry\)/,
+    /entry\.visibilityState = "hidden"\s*\n\s*this\.releaseHiddenSurface\(entry\)\s*\n\s*void this\.emitTargets\(\)/,
   )
   assert.match(
     surfaceManagerSource,
@@ -218,7 +220,7 @@ test("fullscreen visibility uses a clipped overlay and no mapped hidden surface"
   )
   assert.match(
     surfaceManagerSource,
-    /workspaceState === "fullscreen"\s*\?\s*null\s*:\s*BarSurface/,
+    /const hidden = workspaceState === "fullscreen"/,
   )
 })
 
@@ -239,7 +241,7 @@ test("a settled hidden surface is released after a bounded grace period", () => 
   // it, and every outright lifetime end must cancel the timer.
   assert.match(
     surfaceManagerSource,
-    /this\.cancelHiddenRetention\(entry\)\s*\n\s*entry\.visibilityRetention = "live"\s*\n\s*const previousSurface = entry\.surface/,
+    /this\.cancelHiddenRetention\(entry\)\s*\n\s*entry\.visibilityRetention = "live"\s*\n\s*if \(entry\.surface\) \{/,
   )
   assert.match(
     surfaceManagerSource,
@@ -254,112 +256,75 @@ test("a settled hidden surface is released after a bounded grace period", () => 
   // surface; reporting it as neutral would read as a visible unglassed panel.
   assert.match(
     surfaceManagerSource,
-    /presentation:\s*\n?\s*entry\.surface === null \|\|\s*\n?\s*entry\.visibilityState === "hidden-fullscreen"/,
+    /presentation:\s*\n?\s*entry\.surface === null \|\|\s*\n?\s*entry\.visibilityState !== "visible"/,
   )
 })
 
-test("hiding does not require draw readiness", () => {
-  // Every republish briefly clears readiness for targets that carry no
-  // handoff, so gating the hide animation on it let an unrelated monitor's
-  // publish turn a hide into a hard pop — after prepareVisibility had already
-  // released the exclusive zone.
-  const hideGate = /private async beginHide\([\s\S]*?const canAnimate =([\s\S]*?)\n    if \(!canAnimate\)/
+test("hiding does not consult draw readiness", () => {
+  // A hide is a compositor margin move. Whether glass is currently confirmed
+  // on the output has no vote: the same surface slides out either way, and
+  // gating on readiness is what once turned hides into hard pops.
+  const hideBody = /private async beginHide\([\s\S]*?\n  \}/
     .exec(surfaceManagerSource)
-  assert.ok(hideGate, "beginHide must gate its animation explicitly")
-  assert.doesNotMatch(hideGate[1], /entry\.glassReady/)
-  assert.match(hideGate[1], /animationsEnabled\(\)/)
-  assert.match(hideGate[1], /visibilityTransitionSupported/)
+  assert.ok(hideBody, "beginHide must exist")
+  assert.doesNotMatch(hideBody[0], /glassReady/)
+  assert.match(hideBody[0], /setHidden\(true\)/)
 })
 
-test("an interrupted visibility transition still reaches its endpoint", () => {
-  // applyGeometry cancels the running tick callback. Without a completion
-  // handoff the entry stays in hiding/revealing-* with an input state that no
-  // longer describes the panel on screen, and nothing ever reconciles it.
-  assert.match(
-    barSource,
-    /const finishVisibility = \(cancelled: boolean\): void => \{[\s\S]*pendingVisibilityComplete = null[\s\S]*if \(finish\) finish\(cancelled\)/,
-  )
-  assert.match(
-    barSource,
-    /const applyGeometry = \(value: BarGeometry \| null\): void => \{\s*\n[^\n]*\n\s*removeTickCallback\(\)\s*\n\s*finishVisibility\(true\)/,
-  )
-  assert.match(
-    barSource,
-    /destroy\(\): void \{[\s\S]*removeTickCallback\(\)\s*\n\s*finishVisibility\(true\)/,
-  )
+test("a stale grace timer cannot release a revived surface", () => {
+  // The timer that ends the hidden grace period checks that the entry it
+  // captured is still the live one, in the same revision, and still hidden.
+  // Without that, a reveal followed by a new hide could have the first hide's
+  // timer destroy the surface the reveal just reclaimed.
   assert.match(
     surfaceManagerSource,
-    /startVisibility\(\s*\n?\s*accepted,\s*\n?\s*\(cancelled\) => \{/,
-  )
-  assert.match(
-    surfaceManagerSource,
-    /if \(cancelled\) \{\s*\n\s*entry\.visibilityFallbackReason =\s*\n?\s*"visibility-transition-cancelled"/,
-  )
-  // A request still waiting on the plugin has no tick callback to cancel, so
-  // dropping the pending map alone would strand it.
-  assert.match(
-    surfaceManagerSource,
-    /private cancelGlassPresentation\(\): void \{[\s\S]*const pending = \[\.\.\.this\.pendingVisibilityTransitions\.values\(\)\][\s\S]*this\.completeHide\(entry, request\.revision\)[\s\S]*this\.completeReveal\(entry, request\.destinationGeometry\)/,
+    /entry\.hiddenRetentionSource = 0\s*\n\s*if \(\s*\n\s*this\.entries\.get\(entry\.identity\.instanceId\) === entry &&\s*\n\s*entry\.visibilityRevision === revision &&\s*\n\s*entry\.visibilityState === "hidden-grace"/,
   )
 })
 
 test("draw readiness has one winning writer", () => {
   // setTargetGlassReady defers through an idle guarded by a presentation
-  // revision. The transition-acceptance path writes synchronously, so it has
-  // to claim a newer revision or a stale idle lands on top of it and drops the
-  // panel back to neutral mid-transition.
+  // revision, and nothing else ever turns the glass class on. Every other
+  // write is a fail-closed reset to neutral.
   assert.match(
     surfaceManagerSource,
-    /applyGlassReadyNow\(entry: SurfaceEntry, ready: boolean\): void \{\s*\n\s*this\.latestPresentationRevision \+= 1/,
+    /if \(revision < this\.latestPresentationRevision\) return/,
   )
   assert.match(
     surfaceManagerSource,
-    /entry\.visibilityFallbackReason = null\s*\n(?:\s*\/\/[^\n]*\n)*\s*this\.applyGlassReadyNow\(entry, true\)/,
+    /current\.glassReady = ready\s*\n\s*current\.surface\?\.setGlassReady\(ready\)/,
   )
+  assert.doesNotMatch(surfaceManagerSource, /setGlassReady\(true\)/)
+})
+
+test("the input region is the resting rectangle or nothing", () => {
+  // The surface itself moves during compositor animation and input regions
+  // are surface-local, so the region needs no translation — but a hidden
+  // panel must never accept pointer input, including across a realize that
+  // lands while it is hidden.
+  assert.match(
+    barSource,
+    /const applyInputRegion = \(\): void => \{\s*\n\s*if \(hidden \|\| !currentMonitorRect\) \{/,
+  )
+  assert.match(
+    barSource,
+    /window\.connect\("realize", \(\) => \{\s*\n\s*applyInputRegion\(\)/,
+  )
+})
+
+test("hide and reveal are compositor margin moves", () => {
+  // The shell describes no motion. Hiding pushes the anchored-edge margin
+  // negative by the full envelope and releases the exclusive zone; revealing
+  // restores the margin. Hyprland animates the change like any other layer
+  // re-arrangement, and the glass follows the live box.
+  assert.match(
+    barSource,
+    /Gtk4LayerShell\.set_margin\(\s*\n?\s*layerWindow,\s*\n?\s*anchoredEdge,\s*\n?\s*hidden \? -envelopeExtent : 0,/,
+  )
+  assert.doesNotMatch(barSource, /visibilityFrame|startVisibility|prepareVisibility/)
   assert.doesNotMatch(
     surfaceManagerSource,
-    /entry\.surface\.setGlassReady\(true\)\s*\n\s*entry\.glassReady = true/,
-  )
-})
-
-test("the input region follows the panel, not its resting rectangle", () => {
-  // Realize can land after prepareVisibility has translated the panel off the
-  // output. Installing the untranslated rect there hands pointer input to a
-  // panel nobody can see, while status still reports an empty input region.
-  assert.match(
-    barSource,
-    /const applyVisibilityInputRegion = \(\): void => \{[\s\S]*visibilityOffset\.x/,
-  )
-  assert.match(
-    barSource,
-    /window\.connect\("realize", \(\) => \{\s*\n\s*applyVisibilityInputRegion\(\)/,
-  )
-  assert.match(
-    barSource,
-    /envelope\.move\(\s*\n?\s*content,\s*\n?\s*rect\.x \+ visibilityOffset\.x,[\s\S]*?applyVisibilityInputRegion\(\)/,
-  )
-})
-
-test("fullscreen visibility is capability gated and uses authoritative draw timing", () => {
-  assert.match(
-    surfaceManagerSource,
-    /visibilityTransitionSupported/,
-  )
-  assert.match(
-    surfaceManagerSource,
-    /acceptedVisibilityTransitions/,
-  )
-  assert.match(
-    surfaceManagerSource,
-    /entry\.surface\.startVisibility\(/,
-  )
-  assert.match(
-    surfaceManagerSource,
-    /entry\.visibilityRevision !== pending\.revision/,
-  )
-  assert.match(
-    surfaceManagerSource,
-    /surface\.animationsEnabled\(\)/,
+    /visibility_transitions|outwardTravel|startVisibility/,
   )
   const readinessSetter = barSource.slice(
     barSource.indexOf("setGlassReady(ready: boolean): void {"),
@@ -368,7 +333,7 @@ test("fullscreen visibility is capability gated and uses authoritative draw timi
   assert.doesNotMatch(
     readinessSetter,
     /applyGeometry/,
-    "draw readiness must not reset a prepared visibility position",
+    "draw readiness must not reset the panel's placement",
   )
 })
 
@@ -460,7 +425,7 @@ test("vertical panels preserve start center end with compact upright rows", () =
 test("edge changes recreate one logical runtime instance safely", () => {
   assert.match(surfaceManagerSource, /recreateSurfacesForEdge/)
   assert.match(surfaceManagerSource, /entry\.recreation = "retiring"/)
-  assert.match(surfaceManagerSource, /entry\.surface\.setGlassReady\(false\)/)
+  assert.match(surfaceManagerSource, /entry\.surface\?\.setGlassReady\(false\)/)
   assert.match(surfaceManagerSource, /this\.releaseHiddenSurface\(entry\)/)
   assert.match(surfaceManagerSource, /entry\.recreation = "creating"/)
   assert.match(surfaceManagerSource, /entry\.lifetime = \+\+this\.nextLifetime/)

@@ -160,12 +160,6 @@ function pickOutput(output: BarOutputStatus): BarOutputStatus {
       mapped: output.visibility.mapped,
       input: output.visibility.input,
       exclusiveZone: output.visibility.exclusiveZone,
-      transitionId: output.visibility.transitionId,
-      direction: output.visibility.direction,
-      durationMs: output.visibility.durationMs,
-      destination: output.visibility.destination,
-      fallbackReason: output.visibility.fallbackReason,
-      transitionState: output.visibility.transitionState,
       retention: output.visibility.retention,
     },
     resolvedFloatingGeometry: {

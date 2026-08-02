@@ -163,16 +163,10 @@ test("reports service ownership without exposing plugin secrets", () => {
         recreation: "settled",
         workspaceState: "maximized",
         visibility: {
-          state: "visible-attached",
+          state: "visible",
           mapped: true,
           input: "active",
           exclusiveZone: 44,
-          transitionId: null,
-          direction: null,
-          durationMs: null,
-          destination: "attached",
-          fallbackReason: null,
-          transitionState: "none",
           retention: "live",
         },
         transition: {

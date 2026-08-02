@@ -173,9 +173,9 @@ export class InProcessSurfaceHost implements SurfaceHost {
       this.surfaces.setClockStatus(status)
     })
     this.stopTargetSubscription = this.surfaces.subscribeTargets(
-      ({ targets, visibilityTransitions }) =>
+      ({ targets }) =>
         this.fluidGlass
-          .setDesiredTargets(targets, { visibilityTransitions })
+          .setDesiredTargets(targets)
           .catch((error) => {
             this.diagnostics.error(
               "surface-target-reconcile-failed",
@@ -185,9 +185,6 @@ export class InProcessSurfaceHost implements SurfaceHost {
                   error instanceof Error ? error.message : String(error),
               },
             )
-            return Object.freeze({
-              acceptedVisibilityTransitions: Object.freeze([]),
-            })
           }),
     )
     this.stopPresentationSubscription = this.fluidGlass.subscribeStatus(

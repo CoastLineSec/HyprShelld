@@ -20,9 +20,6 @@ import type {
   DashPanelRetentionState,
   DashPanelVisibilityState,
 } from "./visibility.ts"
-import type {
-  FluidGlassVisibilityTransition,
-} from "../services/fluidglass/types.ts"
 
 export interface BarWorkspaceView {
   readonly available: boolean
@@ -91,14 +88,6 @@ export interface BarOutputStatus {
     mapped: boolean
     input: DashPanelInputState
     exclusiveZone: number
-    transitionId: string | null
-    direction: "hide" | "reveal" | null
-    durationMs: number | null
-    destination: "floating" | "attached" | "hidden" | null
-    fallbackReason: string | null
-    transitionState:
-      | FluidGlassVisibilityTransition["state"]
-      | "none"
     retention: DashPanelRetentionState
   }>
   readonly resolvedFloatingGeometry: Readonly<{

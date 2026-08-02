@@ -1038,7 +1038,7 @@ async function executeHarness() {
     await poll("the panel-disabled fullscreen state to unmap immediately", () => {
       const status = shellStatus(nestedEnvironment)
       const output = status?.bars?.outputs?.[0]
-      return output?.visibility?.state === "hidden-fullscreen" &&
+      return output?.visibility?.state === "hidden" &&
         output?.visibility?.mapped === false &&
         output?.visibility?.input === "absent" &&
         output?.visibility?.exclusiveZone === 0 &&
@@ -1054,7 +1054,7 @@ async function executeHarness() {
     await poll("the panel-disabled fullscreen exit to restore neutral", () => {
       const status = shellStatus(nestedEnvironment)
       const output = status?.bars?.outputs?.[0]
-      return output?.visibility?.state === "visible-floating" &&
+      return output?.visibility?.state === "visible" &&
         output?.visibility?.mapped === true &&
         output?.presentation === "neutral" &&
         output?.fluidGlass?.reason === "panel-disabled"
@@ -1560,7 +1560,7 @@ async function executeHarness() {
           )
           const output = status?.bars?.outputs?.[0]
           return output?.edge === edge &&
-            output?.visibility?.state === "hidden-fullscreen" &&
+            output?.visibility?.state === "hidden" &&
             output?.visibility?.mapped === false &&
             output?.visibility?.input === "absent" &&
             output?.visibility?.exclusiveZone === 0 &&
@@ -1608,7 +1608,7 @@ async function executeHarness() {
           )
           const output = status?.bars?.outputs?.[0]
           return output?.edge === edge &&
-            output?.visibility?.state === "visible-floating" &&
+            output?.visibility?.state === "visible" &&
             output?.visibility?.mapped === true &&
             output?.visibility?.input === "active" &&
             output?.presentation === "glass" &&
@@ -1652,7 +1652,7 @@ async function executeHarness() {
         "status",
       )
       const output = status?.bars?.outputs?.[0]
-      return output?.visibility?.state === "visible-floating" &&
+      return output?.visibility?.state === "visible" &&
         output?.visibility?.mapped === true &&
         output?.visibility?.input === "active" &&
         output?.presentation === "glass" &&
@@ -1678,11 +1678,15 @@ async function executeHarness() {
       () => {
         const status = shellStatus(nestedEnvironment)
         const output = status?.bars?.outputs?.[0]
-        return output?.visibility?.state === "hidden-fullscreen" &&
+        // The slide-out is the same surface leaving: its target stays
+        // published and the output keeps reporting drawing, so the glass
+        // rides the compositor animation instead of popping to neutral.
+        return output?.visibility?.state === "hidden-grace" &&
           output?.visibility?.retention === "grace" &&
           output?.visibility?.mapped === true &&
           output?.presentation === "hidden" &&
-          status?.fluidGlass?.desiredTargets === 0
+          status?.fluidGlass?.desiredTargets === 1 &&
+          status?.fluidGlass?.drawingOutputs?.length === 1
           ? status
           : null
       },
@@ -1703,7 +1707,7 @@ async function executeHarness() {
       () => {
         const status = shellStatus(nestedEnvironment)
         const output = status?.bars?.outputs?.[0]
-        return output?.visibility?.state === "visible-floating" &&
+        return output?.visibility?.state === "visible" &&
           output?.visibility?.retention === "live" &&
           output?.visibility?.input === "active" &&
           output?.presentation === "glass" &&
@@ -1714,9 +1718,9 @@ async function executeHarness() {
       GLASS_TIMEOUT_MS,
     )
     assert.equal(
-      gracedReveal.bars.outputs[0].visibility.fallbackReason,
-      null,
-      "a reveal from a retained surface must not fall back to a snap",
+      gracedReveal.bars.outputs[0].visibility.retention,
+      "live",
+      "a reveal from a retained surface must reclaim it, not rebuild it",
     )
     checkedHyprctl(
       nestedEnvironment,
@@ -1740,7 +1744,7 @@ async function executeHarness() {
     await poll("the released surface to reveal with glass again", () => {
       const status = shellStatus(nestedEnvironment)
       const output = status?.bars?.outputs?.[0]
-      return output?.visibility?.state === "visible-floating" &&
+      return output?.visibility?.state === "visible" &&
         output?.visibility?.mapped === true &&
         output?.presentation === "glass" &&
         status?.fluidGlass?.drawingOutputs?.length === 1
@@ -2019,7 +2023,7 @@ async function executeHarness() {
           ({ connector }) => connector === secondConnector,
         )
         return status?.bars?.count === 2 &&
-          hidden?.visibility?.state === "hidden-fullscreen" &&
+          hidden?.visibility?.state === "hidden" &&
           hidden?.visibility?.mapped === false
           ? status
           : null
@@ -2045,7 +2049,7 @@ async function executeHarness() {
         )
         if (
           stable?.workspaceState === "normal" &&
-          stable?.visibility?.state === "visible-floating" &&
+          stable?.visibility?.state === "visible" &&
           stable?.visibility?.mapped === true &&
           stable?.presentation === "glass"
         ) {
@@ -2087,7 +2091,7 @@ async function executeHarness() {
       const status = shellStatus(nestedEnvironment)
       return status?.bars?.outputs?.every(
         (output) =>
-          output.visibility?.state === "visible-floating" &&
+          output.visibility?.state === "visible" &&
           output.visibility?.mapped === true &&
           output.presentation === "glass",
       )
@@ -2127,7 +2131,7 @@ async function executeHarness() {
       )
       return status?.bars?.outputs?.every(
         (output) =>
-          output.visibility?.state === "visible-floating" &&
+          output.visibility?.state === "visible" &&
           output.visibility?.mapped === true &&
           output.presentation === "glass",
       ) &&

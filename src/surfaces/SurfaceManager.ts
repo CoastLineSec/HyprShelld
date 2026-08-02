@@ -16,11 +16,7 @@ import {
 } from "../bar/geometry.ts"
 import {
   DASH_PANEL_HIDDEN_RETENTION_MS,
-  DASH_PANEL_VISIBILITY_DURATION_MS,
-  DASH_PANEL_VISIBILITY_EASING,
   LatestVisibilityCoordinator,
-  outwardTravel,
-  visibleState,
   type DashPanelInputState,
   type DashPanelRetentionState,
   type DashPanelVisibilityState,
@@ -42,7 +38,6 @@ import {
 import type {
   FluidGlassLayerTarget,
   FluidGlassStatus,
-  FluidGlassVisibilityTransition,
 } from "../services/fluidglass/types.ts"
 import type { HyprlandStatus } from "../services/hyprland/types.ts"
 import type { MonitorAttachmentReason } from "../services/hyprland/monitorAttachment.ts"
@@ -82,10 +77,7 @@ interface SurfaceEntry {
   workspaceState: MonitorWorkspaceState
   visibilityState: DashPanelVisibilityState
   visibilityRevision: number
-  visibilityTransition: FluidGlassVisibilityTransition | null
   visibilityInput: DashPanelInputState
-  visibilityDestination: "floating" | "attached" | "hidden" | null
-  visibilityFallbackReason: string | null
   visibilityRetention: DashPanelRetentionState
   hiddenRetentionSource: number
   visibilityCoordinator:
@@ -94,46 +86,10 @@ interface SurfaceEntry {
 
 export type SurfaceTargetListener = (
   update: SurfaceTargetUpdate,
-) =>
-  | SurfaceTargetUpdateResult
-  | Promise<SurfaceTargetUpdateResult>
+) => unknown
 
 export interface SurfaceTargetUpdate {
   readonly targets: readonly FluidGlassLayerTarget[]
-  readonly visibilityTransitions:
-    readonly SurfaceVisibilityRequest[]
-}
-
-export interface SurfaceVisibilityRequest {
-  readonly targetId: string
-  readonly transitionId: string
-  readonly direction: "hide" | "reveal"
-  readonly edge: DashPanelDefinition["edge"]
-  readonly sourceRect: Readonly<{
-    x: number
-    y: number
-    width: number
-    height: number
-  }>
-  readonly sourceRadius: number
-  readonly travel: number
-  readonly durationMs: number
-  readonly easing: typeof DASH_PANEL_VISIBILITY_EASING
-  readonly output: string
-  readonly namespace: string
-}
-
-export interface SurfaceTargetUpdateResult {
-  readonly acceptedVisibilityTransitions?:
-    readonly FluidGlassVisibilityTransition[]
-}
-
-interface PendingVisibilityTransition {
-  readonly entry: SurfaceEntry
-  readonly lifetime: number
-  readonly revision: number
-  readonly request: SurfaceVisibilityRequest
-  readonly destinationGeometry: BarGeometry
 }
 
 export class SurfaceManager {
@@ -141,11 +97,8 @@ export class SurfaceManager {
   private readonly monitors: Gio.ListModel<Gdk.Monitor>
   private readonly monitorConnectorSignals = new Map<Gdk.Monitor, number>()
   private readonly targetListeners = new Set<SurfaceTargetListener>()
-  private readonly pendingVisibilityTransitions =
-    new Map<string, PendingVisibilityTransition>()
   private monitorSignal = 0
   private nextLifetime = 0
-  private nextTransition = 0
   private latestPresentationRevision = 0
   private running = false
   private removalInProgress = false
@@ -220,11 +173,11 @@ export class SurfaceManager {
           connector: entry.connector,
           namespace: entry.identity.namespace,
           targetId: entry.identity.targetId,
-          // A panel settled hidden is hidden whether or not its surface is
-          // still held by the grace period; nothing of it is on screen.
+          // A hidden panel is hidden whether or not its surface is still
+          // held by the grace period; it is off the output either way.
           presentation:
             entry.surface === null ||
-              entry.visibilityState === "hidden-fullscreen"
+              entry.visibilityState !== "visible"
               ? "hidden" as const
               : entry.glassReady
                 ? "glass" as const
@@ -243,15 +196,6 @@ export class SurfaceManager {
             mapped: entry.surface !== null,
             input: entry.visibilityInput,
             exclusiveZone: transition.exclusiveZone,
-            transitionId:
-              entry.visibilityTransition?.transitionId ?? null,
-            direction:
-              entry.visibilityTransition?.direction ?? null,
-            durationMs:
-              entry.visibilityTransition?.durationMs ?? null,
-            destination: entry.visibilityDestination,
-            fallbackReason: entry.visibilityFallbackReason,
-            transitionState: entry.visibilityTransition?.state ?? "none",
             retention: entry.visibilityRetention,
           }),
           resolvedFloatingGeometry: floating,
@@ -314,7 +258,7 @@ export class SurfaceManager {
         return (
             entry.recreation === "settled" &&
             entry.surface !== null &&
-            entry.visibilityState !== "hidden-fullscreen" &&
+            entry.visibilityState !== "hidden" &&
             entry.geometry &&
             this.entryFluidGlassEligible(entry)
           )
@@ -328,7 +272,6 @@ export class SurfaceManager {
     this.targetListeners.add(listener)
     void Promise.resolve(listener(Object.freeze({
       targets: this.glassTargets,
-      visibilityTransitions: Object.freeze([]),
     }))).catch(() => {})
     return () => this.targetListeners.delete(listener)
   }
@@ -362,7 +305,6 @@ export class SurfaceManager {
       }
     }
     this.entries.clear()
-    this.pendingVisibilityTransitions.clear()
     this.attachments.clear()
     this.workspaces.clear()
     this.workspaceAvailable = false
@@ -456,9 +398,6 @@ export class SurfaceManager {
 
     this.panelDefinition = Object.freeze({ ...definition })
     this.globalFluidGlassEnabled = globalFluidGlassEnabled
-    if (previousFluidGlassEligible && !nextFluidGlassEligible) {
-      this.cancelGlassPresentation()
-    }
     if (edgeChanged && this.running && definition.enabled) {
       await this.recreateSurfacesForEdge()
     }
@@ -542,22 +481,6 @@ export class SurfaceManager {
       entry.glassReady = false
       entry.surface?.setGlassReady(false)
     }
-  }
-
-  /**
-   * Applies draw readiness immediately and takes ownership of the presentation
-   * revision, so a deferred status update queued earlier cannot overwrite it.
-   *
-   * Advancing the revision invalidates every idle already queued by
-   * `setTargetGlassReady`, because those compare their captured revision for
-   * equality. The application's own revision counter is one behind afterwards,
-   * so its next status update is skipped and the one after it resumes — brief,
-   * and only for a panel that was just confirmed drawn anyway.
-   */
-  private applyGlassReadyNow(entry: SurfaceEntry, ready: boolean): void {
-    this.latestPresentationRevision += 1
-    entry.glassReady = ready
-    entry.surface?.setGlassReady(ready)
   }
 
   private reconcile(): void {
@@ -651,7 +574,8 @@ export class SurfaceManager {
         ? resolutions.attached.geometry
         : resolutions.floating.geometry
       const workspace = this.workspaceForConnector(connector)
-      const surface = workspaceState === "fullscreen"
+      const hidden = workspaceState === "fullscreen"
+      const surface = hidden
         ? null
         : BarSurface({
             application: this.application,
@@ -682,21 +606,10 @@ export class SurfaceManager {
         geometrySignal: 0,
         recreation: "settled",
         workspaceState,
-        visibilityState: workspaceState === "fullscreen"
-          ? "hidden-fullscreen"
-          : visibleState(attachment),
+        visibilityState: hidden ? "hidden" : "visible",
         visibilityRevision: 0,
-        visibilityTransition: null,
-        visibilityInput: workspaceState === "fullscreen"
-          ? "absent"
-          : "active",
-        visibilityDestination: workspaceState === "fullscreen"
-          ? "hidden"
-          : attachment,
-        visibilityFallbackReason: null,
-        visibilityRetention: workspaceState === "fullscreen"
-          ? "released"
-          : "live",
+        visibilityInput: hidden ? "absent" : "active",
+        visibilityRetention: hidden ? "released" : "live",
         hiddenRetentionSource: 0,
         visibilityCoordinator: null,
       }
@@ -706,13 +619,6 @@ export class SurfaceManager {
             this.reconcileVisibility(entry, state, revision),
           (revision) => {
             entry.visibilityRevision = revision
-            this.pendingVisibilityTransitions.delete(
-              entry.identity.targetId,
-            )
-          },
-          () => {
-            entry.visibilityFallbackReason =
-              "visibility-reconcile-failed"
           },
         )
       this.entries.set(identity.instanceId, entry)
@@ -723,7 +629,6 @@ export class SurfaceManager {
   }
 
   private async recreateSurfacesForEdge(): Promise<void> {
-    this.pendingVisibilityTransitions.clear()
     const entries = [...this.entries.values()]
     for (const entry of entries) {
       entry.recreation = "retiring"
@@ -748,18 +653,25 @@ export class SurfaceManager {
         ? resolutions.attached.geometry
         : resolutions.floating.geometry
       entry.lifetime = ++this.nextLifetime
-      entry.surface = entry.visibilityState === "hidden-fullscreen"
-        ? null
-        : BarSurface({
-            application: this.application,
-            monitor: entry.monitor,
-            namespace: entry.identity.namespace,
-            surfaceId: entry.identity.surfaceId,
-            edge: this.panelDefinition.edge,
-            geometry: entry.geometry,
-            workspace: entry.workspace,
-            clock: this.clock,
-          })
+      // A panel that was hidden — settled or mid-grace — stays hidden across
+      // an edge change; recreating a surface just to park it off the output
+      // would waste a mapped overlay.
+      if (entry.visibilityState !== "visible") {
+        entry.visibilityState = "hidden"
+        entry.visibilityInput = "absent"
+        entry.surface = null
+      } else {
+        entry.surface = BarSurface({
+          application: this.application,
+          monitor: entry.monitor,
+          namespace: entry.identity.namespace,
+          surfaceId: entry.identity.surfaceId,
+          edge: this.panelDefinition.edge,
+          geometry: entry.geometry,
+          workspace: entry.workspace,
+          clock: this.clock,
+        })
+      }
       entry.visibilityRetention = entry.surface ? "live" : "released"
       this.connectGeometrySignal(entry)
       entry.recreation = "settled"
@@ -841,117 +753,12 @@ export class SurfaceManager {
   }
 
   private async emitTargetsOnce(): Promise<void> {
-    const targets = this.glassTargets
-    const targetIds = new Set(targets.map(({ id }) => id))
-    const pendingVisibility = new Map(
-      [...this.pendingVisibilityTransitions]
-        .filter(([targetId, pending]) =>
-          targetIds.has(targetId) &&
-          this.entries.get(pending.entry.identity.instanceId) ===
-            pending.entry &&
-          pending.entry.lifetime === pending.lifetime &&
-          pending.entry.visibilityRevision === pending.revision
-        ),
-    )
-    const visibilityTransitions = Object.freeze(
-      [...pendingVisibility.values()]
-        .map(({ request }) => request)
-        .sort((left, right) =>
-          left.targetId.localeCompare(right.targetId)
-        ),
-    )
-    const update = Object.freeze({
-      targets,
-      visibilityTransitions,
-    })
-    const results = await Promise.allSettled(
+    const update = Object.freeze({ targets: this.glassTargets })
+    await Promise.allSettled(
       [...this.targetListeners].map((listener) =>
         Promise.resolve(listener(update)),
       ),
     )
-    const acceptedVisibility = new Map(
-      results.flatMap((result) =>
-        result.status === "fulfilled"
-          ? (result.value.acceptedVisibilityTransitions ?? []).map(
-              (transition) =>
-                [transition.transitionId, transition] as const,
-            )
-          : []
-      ),
-    )
-    for (const [targetId, pending] of pendingVisibility) {
-      if (
-        this.pendingVisibilityTransitions.get(targetId) !== pending
-      ) {
-        continue
-      }
-      this.pendingVisibilityTransitions.delete(targetId)
-      const entry = this.entries.get(
-        pending.entry.identity.instanceId,
-      )
-      if (
-        entry !== pending.entry ||
-        entry.lifetime !== pending.lifetime ||
-        entry.visibilityRevision !== pending.revision ||
-        !entry.surface
-      ) {
-        continue
-      }
-      const accepted = acceptedVisibility.get(
-        pending.request.transitionId,
-      )
-      if (!accepted) {
-        entry.visibilityFallbackReason =
-          "visibility-transition-unavailable"
-        if (pending.request.direction === "hide") {
-          this.completeHide(entry, pending.revision)
-        } else {
-          this.completeReveal(entry, pending.destinationGeometry)
-        }
-        continue
-      }
-      entry.visibilityTransition = accepted
-      entry.visibilityFallbackReason = null
-      // Claim the newest presentation revision so a status idle queued before
-      // this acceptance cannot land afterwards and drop the panel back to
-      // neutral in the middle of its transition.
-      this.applyGlassReadyNow(entry, true)
-      if (
-        !entry.surface.startVisibility(
-          accepted,
-          (cancelled) => {
-            if (
-              this.entries.get(entry.identity.instanceId) !== entry ||
-              entry.visibilityRevision !== pending.revision
-            ) {
-              return
-            }
-            // A cancelled transition still has to reach its endpoint. The
-            // surface has already been snapped to its resting geometry, so
-            // leaving the entry in `hiding`/`revealing-*` would strand it with
-            // an input state that no longer describes the panel on screen.
-            if (cancelled) {
-              entry.visibilityFallbackReason =
-                "visibility-transition-cancelled"
-            }
-            if (accepted.direction === "hide") {
-              void this.completeHide(entry, pending.revision)
-            } else {
-              this.completeReveal(
-                entry,
-                pending.destinationGeometry,
-              )
-            }
-          },
-        )
-      ) {
-        if (accepted.direction === "hide") {
-          this.completeHide(entry, pending.revision)
-        } else {
-          this.completeReveal(entry, pending.destinationGeometry)
-        }
-      }
-    }
   }
 
   private geometryResolutionsForMonitor(monitor: Gdk.Monitor): Readonly<{
@@ -984,9 +791,6 @@ export class SurfaceManager {
     workspaceState: MonitorWorkspaceState,
     revision: number,
   ): Promise<void> {
-    this.pendingVisibilityTransitions.delete(
-      entry.identity.targetId,
-    )
     if (workspaceState === "fullscreen") {
       await this.beginHide(entry, revision)
       return
@@ -1001,25 +805,16 @@ export class SurfaceManager {
       ? entry.attachedResolution.geometry
       : entry.floatingResolution.geometry
     if (!geometry) {
-      entry.visibilityFallbackReason =
-        "destination-geometry-unavailable"
-      entry.visibilityState = "hidden-fullscreen"
+      entry.visibilityState = "hidden"
       this.releaseHiddenSurface(entry)
       entry.visibilityInput = "absent"
-      entry.visibilityDestination = null
       await this.emitTargets()
       return
     }
-    if (
-      entry.visibilityState === "hidden-fullscreen" ||
-      entry.visibilityState === "hiding" ||
-      !entry.surface
-    ) {
-      await this.beginReveal(entry, geometry, revision)
+    if (entry.visibilityState !== "visible" || !entry.surface) {
+      await this.beginReveal(entry, geometry)
       return
     }
-    entry.visibilityState = visibleState(attachment)
-    entry.visibilityDestination = attachment
     entry.visibilityInput = "active"
     this.transitionEntryToGeometry(entry, geometry)
     await this.emitTargets()
@@ -1031,163 +826,94 @@ export class SurfaceManager {
   ): Promise<void> {
     const surface = entry.surface
     if (!surface) {
-      entry.visibilityState = "hidden-fullscreen"
+      entry.visibilityState = "hidden"
       entry.visibilityInput = "absent"
-      entry.visibilityDestination = "hidden"
-      entry.visibilityTransition = null
+      entry.visibilityRetention = "released"
       return
     }
-    const current = surface.currentVisual()
-    if (!current || !entry.geometry) {
-      this.completeHide(entry, revision)
-      return
-    }
-    entry.visibilityState = "hiding"
-    entry.visibilityDestination = "hidden"
-    entry.visibilityInput = "active"
-    entry.visibilityTransition = null
-    surface.prepareVisibility(
-      "hide",
-      entry.geometry,
-      current.offset,
-      current.opacity,
-    )
-    // Draw readiness is deliberately not part of this gate: a hide must run
-    // to its endpoint whether or not the output currently reports drawing.
-    const canAnimate =
-      surface.animationsEnabled() &&
-      this.entryFluidGlassEligible(entry) &&
-      this.fluidGlassStatus().visibilityTransitionSupported
-    if (!canAnimate) {
-      entry.visibilityFallbackReason = surface.animationsEnabled()
-        ? "visibility-transition-unavailable"
-        : "reduced-motion"
-      this.completeHide(entry, revision)
-      return
-    }
-    const monitor = entry.monitor.get_geometry()
-    const request: SurfaceVisibilityRequest = Object.freeze({
-      targetId: entry.identity.targetId,
-      transitionId: `dash-visibility-${++this.nextTransition}`,
-      direction: "hide",
-      edge: entry.panel.edge,
-      sourceRect: current.rect,
-      sourceRadius: current.radius,
-      travel: outwardTravel(
-        entry.panel.edge,
-        { width: monitor.width, height: monitor.height },
-        current.rect,
-      ),
-      durationMs: DASH_PANEL_VISIBILITY_DURATION_MS,
-      easing: DASH_PANEL_VISIBILITY_EASING,
-      output: entry.connector,
-      namespace: entry.identity.namespace,
-    })
-    this.pendingVisibilityTransitions.set(
-      entry.identity.targetId,
-      {
-        entry,
-        lifetime: entry.lifetime,
-        revision,
-        request,
-        destinationGeometry: entry.geometry,
+    if (entry.visibilityState === "hidden-grace") return
+    // The compositor animates the exit: dropping the exclusive zone and
+    // pushing the anchored margin negative slides the layer surface off the
+    // output, and the glass follows the live box the whole way — the same
+    // surface leaves, nothing is re-described mid-flight. The target stays
+    // published while the surface exists; it retires with the surface when
+    // the grace period ends, and direct scanout resumes.
+    entry.visibilityState = "hidden-grace"
+    entry.visibilityInput = "empty"
+    entry.visibilityRetention = "grace"
+    surface.setHidden(true)
+    this.cancelHiddenRetention(entry)
+    entry.hiddenRetentionSource = GLib.timeout_add(
+      GLib.PRIORITY_DEFAULT,
+      DASH_PANEL_HIDDEN_RETENTION_MS,
+      () => {
+        entry.hiddenRetentionSource = 0
+        if (
+          this.entries.get(entry.identity.instanceId) === entry &&
+          entry.visibilityRevision === revision &&
+          entry.visibilityState === "hidden-grace"
+        ) {
+          entry.visibilityState = "hidden"
+          this.releaseHiddenSurface(entry)
+          void this.emitTargets()
+        }
+        return GLib.SOURCE_REMOVE
       },
     )
-    await this.emitTargets()
+    if (entry.hiddenRetentionSource === 0) {
+      entry.visibilityState = "hidden"
+      this.releaseHiddenSurface(entry)
+      await this.emitTargets()
+    }
   }
 
   private async beginReveal(
     entry: SurfaceEntry,
     geometry: BarGeometry,
-    revision: number,
   ): Promise<void> {
-    // Claim any surface still held by the hidden grace period before reading
-    // its visual, so the reveal continues from where the hide left off instead
-    // of racing the compositor to map a replacement.
     this.cancelHiddenRetention(entry)
     entry.visibilityRetention = "live"
-    const previousSurface = entry.surface
-    const previousVisual = previousSurface?.currentVisual() ?? null
-    if (!entry.surface) {
-      entry.lifetime = ++this.nextLifetime
-      entry.surface = BarSurface({
-        application: this.application,
-        monitor: entry.monitor,
-        namespace: entry.identity.namespace,
-        surfaceId: entry.identity.surfaceId,
-        edge: entry.panel.edge,
-        geometry,
-        workspace: entry.workspace,
-        clock: this.clock,
-      })
-      entry.geometry = geometry
-    }
-    entry.geometry = geometry
-    if (!previousSurface) {
-      entry.glassReady = false
-      entry.surface.setGlassReady(false)
-    }
-    entry.visibilityState = geometry.attachment === "attached"
-      ? "revealing-attached"
-      : "revealing-floating"
-    entry.visibilityDestination = geometry.attachment
-    entry.visibilityInput = "empty"
-    entry.visibilityTransition = null
-    const monitor = entry.monitor.get_geometry()
-    const travel = outwardTravel(
-      entry.panel.edge,
-      { width: monitor.width, height: monitor.height },
-      geometry.monitorRect,
-    )
-    const hiddenOffset = entry.panel.edge === "top"
-      ? { x: 0, y: -travel }
-      : entry.panel.edge === "bottom"
-        ? { x: 0, y: travel }
-        : entry.panel.edge === "left"
-          ? { x: -travel, y: 0 }
-          : { x: travel, y: 0 }
-    entry.surface.prepareVisibility(
-      "reveal",
-      geometry,
-      previousVisual?.offset ?? hiddenOffset,
-      previousVisual?.opacity ?? 0,
-    )
-    const canAnimate =
-      entry.surface.animationsEnabled() &&
-      this.entryFluidGlassEligible(entry) &&
-      this.fluidGlassStatus().visibilityTransitionSupported
-    if (!canAnimate) {
-      entry.visibilityFallbackReason =
-        entry.surface.animationsEnabled()
-          ? "visibility-transition-unavailable"
-          : "reduced-motion"
-      this.completeReveal(entry, geometry)
-      await this.emitTargets()
+    if (entry.surface) {
+      // Reveal from grace: the surface is still mapped just off the output,
+      // so restoring the margin is the whole reveal. The compositor animates
+      // the slide back and the glass never stopped drawing, so there is
+      // nothing to republish and nothing to re-prove.
+      entry.visibilityState = "visible"
+      entry.visibilityInput = "active"
+      const geometryChanged = !barGeometryEquals(entry.geometry, geometry)
+      if (geometryChanged) {
+        this.transitionEntryToGeometry(entry, geometry)
+      }
+      entry.surface.setHidden(false)
+      if (geometryChanged) await this.emitTargets()
       return
     }
-    const request: SurfaceVisibilityRequest = Object.freeze({
-      targetId: entry.identity.targetId,
-      transitionId: `dash-visibility-${++this.nextTransition}`,
-      direction: "reveal",
-      edge: entry.panel.edge,
-      sourceRect: geometry.monitorRect,
-      sourceRadius: geometry.corners.topLeft,
-      travel,
-      durationMs: DASH_PANEL_VISIBILITY_DURATION_MS,
-      easing: DASH_PANEL_VISIBILITY_EASING,
-      output: entry.connector,
+    // Deep reveal: the grace period has passed, so a fresh surface is created
+    // at its final position and Hyprland plays its layer-open animation. The
+    // new surface starts on the neutral material until its output's liveness
+    // row confirms glass again.
+    if (entry.geometrySignal !== 0) {
+      entry.monitor.disconnect(entry.geometrySignal)
+      entry.geometrySignal = 0
+    }
+    entry.lifetime = ++this.nextLifetime
+    entry.geometry = geometry
+    entry.glassReady = false
+    entry.surface = BarSurface({
+      application: this.application,
+      monitor: entry.monitor,
       namespace: entry.identity.namespace,
+      surfaceId: entry.identity.surfaceId,
+      edge: entry.panel.edge,
+      geometry,
+      workspace: entry.workspace,
+      clock: this.clock,
     })
-    this.pendingVisibilityTransitions.set(
-      entry.identity.targetId,
-      {
-        entry,
-        lifetime: entry.lifetime,
-        revision,
-        request,
-        destinationGeometry: geometry,
-      },
-    )
+    // The geometry signal captures the lifetime, so the new lifetime needs a
+    // fresh connection or monitor geometry changes go unseen from now on.
+    this.connectGeometrySignal(entry)
+    entry.visibilityState = "visible"
+    entry.visibilityInput = "active"
     await this.emitTargets()
   }
 
@@ -1216,85 +942,11 @@ export class SurfaceManager {
     entry.surface?.destroy()
     entry.surface = null
     entry.visibilityRetention = "released"
-    if (entry.visibilityState === "hidden-fullscreen") {
+    if (entry.visibilityState === "hidden") {
       entry.visibilityInput = "absent"
     }
   }
 
-  private completeHide(
-    entry: SurfaceEntry,
-    revision: number,
-  ): void {
-    if (
-      this.entries.get(entry.identity.instanceId) !== entry ||
-      entry.visibilityRevision !== revision
-    ) {
-      return
-    }
-    entry.surface?.setInputEmpty()
-    entry.visibilityInput = "empty"
-    entry.visibilityState = "hidden-fullscreen"
-    entry.visibilityDestination = "hidden"
-    entry.visibilityTransition = null
-    entry.glassReady = false
-    this.pendingVisibilityTransitions.delete(entry.identity.targetId)
-    const retirement = this.emitTargets()
-    void retirement.then(() => {
-      if (
-        this.entries.get(entry.identity.instanceId) !== entry ||
-        entry.visibilityRevision !== revision ||
-        entry.visibilityState !== "hidden-fullscreen"
-      ) {
-        return
-      }
-      if (!entry.surface) {
-        entry.visibilityRetention = "released"
-        entry.visibilityInput = "absent"
-        return
-      }
-      // The Fluid Glass target is already retired; only the layer surface is
-      // held, so the plugin keeps no resources for a hidden panel.
-      this.cancelHiddenRetention(entry)
-      entry.visibilityRetention = "grace"
-      entry.hiddenRetentionSource = GLib.timeout_add(
-        GLib.PRIORITY_DEFAULT,
-        DASH_PANEL_HIDDEN_RETENTION_MS,
-        () => {
-          entry.hiddenRetentionSource = 0
-          if (
-            this.entries.get(entry.identity.instanceId) === entry &&
-            entry.visibilityRevision === revision &&
-            entry.visibilityState === "hidden-fullscreen"
-          ) {
-            this.releaseHiddenSurface(entry)
-          }
-          return GLib.SOURCE_REMOVE
-        },
-      )
-      if (entry.hiddenRetentionSource === 0) {
-        this.releaseHiddenSurface(entry)
-      }
-    })
-  }
-
-  private completeReveal(
-    entry: SurfaceEntry,
-    geometry: BarGeometry,
-  ): void {
-    const geometryChanged = !barGeometryEquals(entry.geometry, geometry)
-    this.cancelHiddenRetention(entry)
-    entry.visibilityRetention = entry.surface ? "live" : "released"
-    entry.visibilityState = visibleState(geometry.attachment)
-    entry.visibilityDestination = geometry.attachment
-    entry.visibilityInput = "active"
-    entry.visibilityTransition = null
-    if (geometryChanged) {
-      const result = this.transitionEntryToGeometry(entry, geometry)
-      if (result !== "unchanged") void this.emitTargets()
-    } else {
-      entry.surface?.setGeometry(geometry)
-    }
-  }
 
   private serializeGeometry(
     identity: DashPanelTargetIdentity,
@@ -1352,36 +1004,6 @@ export class SurfaceManager {
         this.globalFluidGlassEnabled,
       )
     )
-  }
-
-  private cancelGlassPresentation(): void {
-    // Requests that were still waiting on the plugin have no tick callback to
-    // cancel, so drive each one to its endpoint by hand. Dropping them would
-    // leave the panel in `hiding`/`revealing-*` with an empty input region and
-    // no remaining path back to a settled state.
-    const pending = [...this.pendingVisibilityTransitions.values()]
-    this.pendingVisibilityTransitions.clear()
-    for (const request of pending) {
-      const entry = this.entries.get(request.entry.identity.instanceId)
-      if (
-        entry !== request.entry ||
-        entry.lifetime !== request.lifetime ||
-        entry.visibilityRevision !== request.revision
-      ) {
-        continue
-      }
-      entry.visibilityFallbackReason = "glass-presentation-cancelled"
-      if (request.request.direction === "hide") {
-        this.completeHide(entry, request.revision)
-      } else {
-        this.completeReveal(entry, request.destinationGeometry)
-      }
-    }
-    for (const entry of this.entries.values()) {
-      entry.glassReady = false
-      entry.surface?.setGlassReady(false)
-      entry.surface?.setGeometry(entry.geometry)
-    }
   }
 
   /**

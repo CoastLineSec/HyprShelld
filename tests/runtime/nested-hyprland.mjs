@@ -1056,8 +1056,7 @@ async function executeHarness() {
       return client?.fullscreen === 2 &&
         current?.bars?.hidden === 1 &&
         current?.bars?.outputs?.[0]?.workspaceState === "fullscreen" &&
-        current?.bars?.outputs?.[0]?.visibility?.state ===
-          "hidden-fullscreen" &&
+        current?.bars?.outputs?.[0]?.visibility?.state === "hidden" &&
         current?.bars?.outputs?.[0]?.visibility?.mapped === false &&
         current?.bars?.outputs?.[0]?.visibility?.input === "absent" &&
         current?.bars?.outputs?.[0]?.visibility?.exclusiveZone === 0 &&
@@ -1085,7 +1084,7 @@ async function executeHarness() {
       const current = shellStatus(nestedEnvironment)
       const output = current?.bars?.outputs?.[0]
       return output?.workspaceState === "normal" &&
-        output?.visibility?.state === "visible-floating" &&
+        output?.visibility?.state === "visible" &&
         output?.visibility?.mapped === true &&
         output?.visibility?.input === "active" &&
         output?.visibility?.exclusiveZone === 60
@@ -1299,7 +1298,7 @@ async function executeHarness() {
         const current = shellStatus(nestedEnvironment)
         const hidden = current?.bars?.outputs?.[0]
         return hidden?.edge === edge &&
-          hidden?.visibility?.state === "hidden-fullscreen" &&
+          hidden?.visibility?.state === "hidden" &&
           hidden?.visibility?.mapped === false &&
           hidden?.visibility?.input === "absent" &&
           hidden?.visibility?.exclusiveZone === 0
@@ -1327,7 +1326,7 @@ async function executeHarness() {
         const current = shellStatus(nestedEnvironment)
         const revealed = current?.bars?.outputs?.[0]
         return revealed?.edge === edge &&
-          revealed?.visibility?.state === "visible-floating" &&
+          revealed?.visibility?.state === "visible" &&
           revealed?.visibility?.mapped === true &&
           revealed?.visibility?.input === "active" &&
           revealed?.visibility?.exclusiveZone === expected.reservedExtent
