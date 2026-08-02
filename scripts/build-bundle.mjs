@@ -21,14 +21,53 @@ import { fileURLToPath } from "node:url"
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const BUILD_DIR = join(PROJECT_ROOT, "build")
 
-// The wrapper `ags bundle` writes: shebang, runtime path, blank, heredoc open,
-// payload, heredoc close, blank, launch line.
-const PAYLOAD_LINE = 4
-const LAUNCH_LINE = 7
+// A decoded module smaller than this cannot be a real bundle. The smallest
+// artifact this repository produces is the ~350 KB supervisor; anything below
+// the floor means the payload was misread, not that the program shrank.
+const MINIMUM_MODULE_BYTES = 65_536
 
 function fail(message) {
-  process.stderr.write(`build-bundle: ${message}\n`)
-  process.exit(1)
+  // Thrown, not exited: the wrapper cleanup in build()'s finally must run on
+  // every failure path, and process.exit would skip it.
+  throw new Error(message)
+}
+
+// Reads the wrapper by its structure rather than by fixed line numbers: the
+// payload is whatever sits inside the heredoc, the launch line is the
+// LD_PRELOAD line after it. A layout change in `ags bundle` then fails loudly
+// here instead of producing a silently corrupt module.
+function extractWrapper(lines) {
+  const openIndex = lines.findIndex((line) => /<<\s*'?\w+'?/.test(line))
+  if (openIndex === -1) {
+    fail("ags bundle wrapper has no heredoc payload")
+  }
+  const delimiter = /<<\s*'?(\w+)'?/.exec(lines[openIndex])[1]
+  const closeIndex = lines.indexOf(delimiter, openIndex + 1)
+  if (closeIndex === -1) {
+    fail(`ags bundle wrapper heredoc is not terminated by ${delimiter}`)
+  }
+  const payload = lines.slice(openIndex + 1, closeIndex).join("")
+  const launch = lines
+    .slice(closeIndex + 1)
+    .find((line) => line.startsWith("LD_PRELOAD="))
+  if (!launch) {
+    fail("ags bundle wrapper has no LD_PRELOAD launch line after the payload")
+  }
+  return { payload, launch }
+}
+
+function decodePayload(payload) {
+  if (!/^[A-Za-z0-9+/]+=*$/.test(payload)) {
+    fail("ags bundle payload is not base64")
+  }
+  const module = Buffer.from(payload, "base64")
+  if (module.length < MINIMUM_MODULE_BYTES) {
+    fail(
+      `decoded module is ${module.length} bytes; a real bundle is far larger, ` +
+        "so the wrapper payload was misread",
+    )
+  }
+  return module
 }
 
 function parseLaunchLine(line) {
@@ -67,34 +106,35 @@ function build(entry, name, installedModule) {
       ["bundle", entry, wrapperPath, "--root", ".", "--gtk", "4"],
       { cwd: PROJECT_ROOT, stdio: ["ignore", "inherit", "inherit"] },
     )
-  } catch (error) {
-    fail(`ags bundle failed for ${entry}: ${error.message}`)
+
+    const { payload, launch } = extractWrapper(
+      readFileSync(wrapperPath, "utf8").split("\n"),
+    )
+    const moduleName = `${name}.js`
+    const modulePath = join(BUILD_DIR, moduleName)
+    writeFileSync(modulePath, decodePayload(payload))
+
+    const executablePath = join(BUILD_DIR, name)
+    writeFileSync(
+      executablePath,
+      launcher({ ...parseLaunchLine(launch), moduleName, installedModule }),
+    )
+    chmodSync(executablePath, 0o755)
+    process.stdout.write(
+      `build-bundle: ${name} -> build/${name}, build/${moduleName}\n`,
+    )
+  } finally {
+    rmSync(wrapperPath, { force: true })
   }
-
-  const lines = readFileSync(wrapperPath, "utf8").split("\n")
-  const payload = lines[PAYLOAD_LINE]
-  const launch = lines[LAUNCH_LINE]
-  if (!payload || !launch) {
-    fail("ags bundle produced an unexpected wrapper layout")
-  }
-
-  const moduleName = `${name}.js`
-  const modulePath = join(BUILD_DIR, moduleName)
-  writeFileSync(modulePath, Buffer.from(payload, "base64"))
-
-  const executablePath = join(BUILD_DIR, name)
-  writeFileSync(
-    executablePath,
-    launcher({ ...parseLaunchLine(launch), moduleName, installedModule }),
-  )
-  chmodSync(executablePath, 0o755)
-
-  rmSync(wrapperPath)
-  process.stdout.write(`build-bundle: ${name} -> build/${name}, build/${moduleName}\n`)
 }
 
 const [entry, name, installedModule] = process.argv.slice(2)
-if (!entry || !name || !installedModule) {
-  fail("usage: build-bundle.mjs <entry> <name> <installed-module-path>")
+try {
+  if (!entry || !name || !installedModule) {
+    fail("usage: build-bundle.mjs <entry> <name> <installed-module-path>")
+  }
+  build(entry, name, installedModule)
+} catch (error) {
+  process.stderr.write(`build-bundle: ${error.message}\n`)
+  process.exit(1)
 }
-build(entry, name, installedModule)

@@ -9,13 +9,18 @@ import { join } from "node:path"
  * passes or fails for reasons that have nothing to do with the working tree —
  * and the result looks authoritative either way. That cost a long debugging
  * session: a stale surfaces bundle turned an unrelated commit into a phantom
- * morph regression that reproduced on every commit, including the baseline.
+ * geometry regression that reproduced on every commit, including the baseline.
  *
  * `npm run verify:runtime*` bundles first. This catches the case where the
  * harness is run directly.
  */
 
 const BUNDLES = ["hgs.js", "hgs-surfaces.js", "hgs-settings.js"]
+
+// The bundler and the script wiring shape the bundle as much as src/ does; a
+// bundle older than either would verify a build the current pipeline cannot
+// produce.
+const EXTRA_INPUTS = ["scripts/build-bundle.mjs", "package.json"]
 
 function newestModification(directory) {
   let newest = 0
@@ -31,7 +36,10 @@ function newestModification(directory) {
 }
 
 export function assertBundleIsFresh(projectRoot) {
-  const sourceTime = newestModification(join(projectRoot, "src"))
+  let sourceTime = newestModification(join(projectRoot, "src"))
+  for (const input of EXTRA_INPUTS) {
+    sourceTime = Math.max(sourceTime, statSync(join(projectRoot, input)).mtimeMs)
+  }
 
   for (const bundle of BUNDLES) {
     const path = join(projectRoot, "build", bundle)
@@ -43,10 +51,12 @@ export function assertBundleIsFresh(projectRoot) {
         `${bundle} has not been built. Run \`npm run bundle\` before a runtime verification.`,
       )
     }
-    if (bundleTime < sourceTime) {
+    // Equal timestamps are ambiguous at millisecond resolution; a bundle that
+    // cannot be proven newer than its inputs is treated as stale.
+    if (bundleTime <= sourceTime) {
       throw new Error(
-        `${bundle} is older than src/. The harness runs build/, not src/, so this would ` +
-          "verify code that is not in the working tree. Run `npm run bundle` first.",
+        `${bundle} is not newer than the sources. The harness runs build/, not src/, so ` +
+          "this would verify code that is not in the working tree. Run `npm run bundle` first.",
       )
     }
   }
