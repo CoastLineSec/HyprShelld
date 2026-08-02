@@ -6,6 +6,7 @@ import GObject from "gi://GObject?version=2.0"
 import Gtk from "gi://Gtk?version=4.0"
 
 import { routeRequest } from "./requests.ts"
+import { launchSettings } from "../settings/launch.ts"
 import { ShellLifecycle } from "./ShellLifecycle.ts"
 import { ConfigService } from "../config/ConfigService.ts"
 import { ConfigurationReloadController } from "../config/ConfigurationReloadController.ts"
@@ -170,6 +171,20 @@ export const HgsApplication = GObject.registerClass(
           void this.configurationReloader.request()
           return GLib.SOURCE_REMOVE
         })
+      }
+
+      // `hgs settings` is normally intercepted before the application exists,
+      // but a caller invoking the running shell directly over D-Bus reaches
+      // this path — the action must open Settings here too, not vanish.
+      if (result.action === "launch-settings") {
+        const launched = launchSettings()
+        if (!launched.ok) {
+          this.diagnostics.error(
+            "settings-launch-failed",
+            "HGS Settings could not be started",
+            { message: launched.error ?? "unknown" },
+          )
+        }
       }
     }
 
