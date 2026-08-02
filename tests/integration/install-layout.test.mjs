@@ -29,6 +29,8 @@ test("stages and removes the runtime layout", () => {
   const readme = join(installRoot, "usr/share/doc/hgs/README.md")
   const settingsModule = join(installRoot, "usr/share/hgs/hgs-settings.js")
   const settings = join(installRoot, "usr/libexec/hgs/hgs-settings")
+  const surfacesModule = join(installRoot, "usr/share/hgs/hgs-surfaces.js")
+  const surfaces = join(installRoot, "usr/libexec/hgs/hgs-surfaces")
   const desktopEntry = join(
     installRoot,
     "usr/share/applications/io.github.coastlinesec.hgs.Settings.desktop",
@@ -40,6 +42,8 @@ test("stages and removes the runtime layout", () => {
 
     assert.equal(statSync(settingsModule).mode & 0o777, 0o644)
     assert.equal(statSync(settings).mode & 0o777, 0o755)
+    assert.equal(statSync(surfacesModule).mode & 0o777, 0o644)
+    assert.equal(statSync(surfaces).mode & 0o777, 0o755)
     assert.equal(statSync(desktopEntry).mode & 0o777, 0o644)
 
     // One user-facing command. The Settings executable stays off PATH so
@@ -65,6 +69,8 @@ test("stages and removes the runtime layout", () => {
     assert.equal(uninstall.status, 0, uninstall.stderr || uninstall.stdout)
     assert.equal(existsSync(settingsModule), false)
     assert.equal(existsSync(settings), false)
+    assert.equal(existsSync(surfacesModule), false)
+    assert.equal(existsSync(surfaces), false)
     assert.equal(existsSync(desktopEntry), false)
     assert.equal(existsSync(module), false)
     assert.equal(existsSync(executable), false)
