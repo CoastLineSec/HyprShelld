@@ -1151,6 +1151,15 @@ async function executeHarness() {
         envelopeExtent: output?.transition?.envelopeExtent,
         exclusiveZone: output?.transition?.exclusiveZone,
         activeMorphs: pluginStatus.presentation_morphs?.active,
+        // Whether the shell believes a morph is even possible. Separates "the
+        // shell never asked" from "the plugin refused".
+        morphSupported: status?.fluidGlass?.presentationMorphSupported,
+        handoffSupported: status?.fluidGlass?.presentationHandoffSupported,
+        outputLocalMorphSupported:
+          status?.fluidGlass?.presentationOutputLocalMorphSupported,
+        phase: status?.fluidGlass?.phase,
+        lastSynchronization: status?.fluidGlass?.lastSynchronization,
+        lastErrorCode: status?.fluidGlass?.lastErrorCode,
       }
       if (
         observed.attachment === "attached" &&
