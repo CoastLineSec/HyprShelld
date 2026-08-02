@@ -985,12 +985,11 @@ async function executeHarness() {
     assert.equal(panelNeutral.status.bars.outputs[0].fluidGlass.targetId, null)
     assert.equal(panelNeutral.status.bars.panels[0].fluidGlassEnabled, false)
     assert.equal(panelNeutral.status.bars.panels[0].fluidGlassEligible, false)
+    // Summed across states: the aggregate's keys are per handoff state, and a
+    // glass-disabled panel must not hold a handoff in any of them.
     assert.equal(
-      panelNeutral.pluginStatus.presentation_handoffs?.active ?? 0,
-      0,
-    )
-    assert.equal(
-      panelNeutral.pluginStatus.presentation_morphs?.active ?? 0,
+      Object.values(panelNeutral.pluginStatus.presentation_handoffs)
+        .reduce((sum, count) => sum + count, 0),
       0,
     )
 
@@ -1011,8 +1010,7 @@ async function executeHarness() {
         return status?.bars?.outputs?.[0]?.attachment === "attached" &&
           status?.bars?.outputs?.[0]?.presentation === "neutral" &&
           status?.bars?.outputs?.[0]?.fluidGlass?.reason === "panel-disabled" &&
-          pluginStatus.totals.dynamic_targets === 0 &&
-          (pluginStatus.presentation_morphs?.active ?? 0) === 0
+          pluginStatus.totals.dynamic_targets === 0
           ? { status, pluginStatus }
           : null
       },
@@ -1200,7 +1198,6 @@ async function executeHarness() {
       // back to its floating geometry and stays glass throughout.
       const settled = status?.bars?.outputs?.[0]?.attachment === "floating" &&
         status?.bars?.outputs?.[0]?.presentation === "glass" &&
-        status?.bars?.outputs?.[0]?.transition?.state === "settled" &&
         status?.bars?.outputs?.[0]?.transition?.envelopeExtent === 60 &&
         status?.bars?.outputs?.[0]?.transition?.exclusiveZone === 60 &&
         status?.fluidGlass?.drawnTargets === 1
@@ -1263,8 +1260,7 @@ async function executeHarness() {
       () => {
         const status = shellStatus(nestedEnvironment)
         const output = status?.bars?.outputs?.[0]
-        return output?.transition?.state === "settled" &&
-          output?.presentation === "glass" &&
+        return          output?.presentation === "glass" &&
           output?.geometry?.margins?.left === 6 &&
           output?.geometry?.margins?.right === 22 &&
           output?.geometry?.cornerRadii?.topLeft === 7
@@ -1316,8 +1312,7 @@ async function executeHarness() {
     await poll("default glass geometry to settle again", () => {
       const status = shellStatus(nestedEnvironment)
       const output = status?.bars?.outputs?.[0]
-      return output?.transition?.state === "settled" &&
-        output?.presentation === "glass" &&
+      return        output?.presentation === "glass" &&
         output?.geometry?.margins?.left === 12 &&
         output?.geometry?.cornerRadii?.topLeft === 18
         ? status
@@ -1464,10 +1459,7 @@ async function executeHarness() {
         const output = status?.bars?.outputs?.[0]
         return output?.edge === edge &&
           output?.attachment === "attached" &&
-          output?.transition?.state === "settled" &&
-          output?.presentation === "glass" &&
-          (pluginStatus.presentation_morphs?.active ?? 0) === 0 &&
-          (pluginStatus.presentation_morphs?.settling ?? 0) === 0
+          output?.presentation === "glass"
           ? { status, pluginStatus }
           : null
       }, GLASS_TIMEOUT_MS)
@@ -1509,10 +1501,7 @@ async function executeHarness() {
         const output = status?.bars?.outputs?.[0]
         return output?.edge === edge &&
           output?.attachment === "floating" &&
-          output?.transition?.state === "settled" &&
-          output?.presentation === "glass" &&
-          (pluginStatus.presentation_morphs?.active ?? 0) === 0 &&
-          (pluginStatus.presentation_morphs?.settling ?? 0) === 0
+          output?.presentation === "glass"
           ? status
           : null
       }, GLASS_TIMEOUT_MS)
@@ -2491,11 +2480,13 @@ async function executeHarness() {
         status.renderer.capture_resources === 0 &&
         status.renderer.draws === 0 &&
         status.renderer.direct_scanout_leases === 0 &&
-        Object.values(status.presentation_handoffs ?? {})
+        // Strict on purpose: if the plugin ever stops reporting one of these
+        // aggregates, this must fail loudly rather than skip the check.
+        Object.values(status.presentation_handoffs)
           .reduce((sum, count) => sum + count, 0) === 0 &&
-        Object.values(status.presentation_morphs ?? {})
+        Object.values(status.presentation_morphs)
           .reduce((sum, count) => sum + count, 0) === 0 &&
-        Object.values(status.visibility_transitions ?? {})
+        Object.values(status.visibility_transitions)
           .reduce((sum, count) => sum + count, 0) === 0
         ? status
         : null

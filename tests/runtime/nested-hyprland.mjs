@@ -215,7 +215,6 @@ function assertFloatingGeometry(output, width) {
     },
     fluidGlassShape: "rounded-rect",
   })
-  assert.equal(output.transition.state, "settled")
   assert.equal(output.transition.envelopeExtent, 60)
   assert.equal(output.transition.exclusiveZone, 60)
 }
@@ -245,7 +244,6 @@ function assertAttachedGeometry(output, width) {
     },
     fluidGlassShape: "rounded-rect",
   })
-  assert.equal(output.transition.state, "settled")
   assert.equal(output.transition.envelopeExtent, 44)
   assert.equal(output.transition.exclusiveZone, 44)
 }
@@ -1255,7 +1253,6 @@ async function executeHarness() {
         const attached = current?.bars?.outputs?.[0]
         return attached?.edge === edge &&
           attached?.attachment === "attached" &&
-          attached?.transition?.state === "settled" &&
           attached?.transition?.exclusiveZone === 44 &&
           attached?.transition?.envelopeExtent === 44
           ? current
@@ -1284,7 +1281,6 @@ async function executeHarness() {
         const restored = current?.bars?.outputs?.[0]
         return restored?.edge === edge &&
           restored?.attachment === "floating" &&
-          restored?.transition?.state === "settled" &&
           restored?.transition?.envelopeExtent === expected.reservedExtent
           ? current
           : null

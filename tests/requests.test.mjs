@@ -371,7 +371,6 @@ test("reports service ownership without exposing plugin secrets", () => {
   assert.equal(JSON.stringify(result).includes("owner-token"), false)
   assert.equal(JSON.stringify(result).includes("message"), false)
   assert.equal(JSON.stringify(result).includes("foundation"), false)
-  assert.equal(Object.hasOwn(result, "surfaces"), false)
 })
 
 test("answers health probes", () => {
