@@ -32,20 +32,20 @@ test("uses one deterministic namespace source for surface and plugin identity", 
     ),
   )
   assert.equal(target.selector.namespace, identity.namespace)
-  assert.deepEqual(target.geometry, {
-    space: "surface-local",
-    x: 12,
-    y: 8,
-    width: 1000,
-    height: 44,
-  })
+  // Geometry is deliberately absent: the compositor reads the surface's own
+  // live position and the panel's input region, so there is one source of
+  // truth. Publishing it as well is what let the two disagree.
+  assert.equal(target.geometry, undefined)
   assert.deepEqual(target.shape, {
     kind: "rounded-rect",
     radius: 18,
   })
 })
 
-test("attached bars publish one full-width square-cornered rectangle", () => {
+test("an attached bar publishes square corners and no geometry", () => {
+  // Attachment changes the shape the compositor must draw, which it cannot read
+  // from a layer surface, so the shape still crosses. Where the panel is does
+  // not: the surface itself already moved, and Hyprland animated the move.
   const identity = createDashPanelTargetIdentity("dash1", "DP-1")
   const target = barGlassTarget(
     identity,
@@ -56,53 +56,31 @@ test("attached bars publish one full-width square-cornered rectangle", () => {
       DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
     ),
   )
-  assert.deepEqual(target.geometry, {
-    space: "surface-local",
-    x: 0,
-    y: 0,
-    width: 3440,
-    height: 44,
-  })
-  assert.deepEqual(target.shape, {
-    kind: "rounded-rect",
-    radius: 0,
-  })
+  assert.equal(target.geometry, undefined)
+  assert.deepEqual(target.shape, { kind: "rounded-rect", radius: 0 })
 })
 
-test("bottom and right targets use settled surface-local geometry", () => {
+test("every edge publishes shape without geometry", () => {
+  // The visible rectangle differs per edge, and none of it crosses any more.
   const identity = createDashPanelTargetIdentity("dash1", "DP-1")
-  const bottom = barGlassTarget(
-    identity,
-    barGeometryFor(
-      "floating",
-      "bottom",
-      { width: 1024, height: 768 },
-      DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
-    ),
-  )
-  assert.deepEqual(bottom.geometry, {
-    space: "surface-local",
-    x: 12,
-    y: 8,
-    width: 1000,
-    height: 44,
-  })
-  const right = barGlassTarget(
-    identity,
-    barGeometryFor(
-      "floating",
-      "right",
-      { width: 1024, height: 768 },
-      DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
-    ),
-  )
-  assert.deepEqual(right.geometry, {
-    space: "surface-local",
-    x: 12,
-    y: 8,
-    width: 44,
-    height: 752,
-  })
+  for (const edge of ["top", "bottom", "left", "right"]) {
+    const target = barGlassTarget(
+      identity,
+      barGeometryFor(
+        "floating",
+        edge,
+        { width: 1024, height: 768 },
+        DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
+      ),
+    )
+    assert.equal(target.geometry, undefined, `${edge} still publishes geometry`)
+    assert.deepEqual(
+      target.shape,
+      { kind: "rounded-rect", radius: 18 },
+      `${edge} lost its shape`,
+    )
+    assert.equal(target.selector.namespace, identity.namespace)
+  }
 })
 
 test("different allocated surface ids cannot produce duplicate identities", () => {

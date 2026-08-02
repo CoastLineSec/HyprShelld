@@ -1,6 +1,5 @@
 import {
   cornersAreUniform,
-  surfaceRectFor,
   type BarCorners,
   type BarGeometry,
 } from "../bar/geometry.ts"
@@ -53,23 +52,28 @@ function barGlassShape(corners: BarCorners): FluidGlassShape {
   })
 }
 
+/**
+ * The glass target for a panel instance.
+ *
+ * Geometry is deliberately absent. The compositor already knows where the
+ * surface is, every frame and mid-animation, and the panel's own input region
+ * already describes which part of that surface is visible — it has to, or
+ * clicks would land on the empty space beside the panel. Publishing geometry as
+ * well would give two processes their own idea of one rectangle, and every
+ * expensive bug in this shell has come from those two ideas disagreeing.
+ *
+ * Shape still crosses, because a layer surface carries no corner radius the
+ * compositor could read.
+ */
 export function barGlassTarget(
   identity: DashPanelTargetIdentity,
   geometry: BarGeometry,
 ): FluidGlassLayerTarget {
-  const rect = surfaceRectFor(geometry)
   return Object.freeze({
     id: identity.targetId,
     kind: "layer",
     selector: Object.freeze({ namespace: identity.namespace }),
     material: Object.freeze({ source: "session", name: "bar" }),
     shape: barGlassShape(geometry.corners),
-    geometry: Object.freeze({
-      space: "surface-local",
-      x: rect.x,
-      y: rect.y,
-      width: rect.width,
-      height: rect.height,
-    }),
   })
 }

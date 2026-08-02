@@ -129,7 +129,14 @@ export interface FluidGlassLayerTarget {
     name: string
   }>
   readonly shape: FluidGlassShape
-  readonly geometry: Readonly<{
+  /**
+   * An explicit sub-rectangle of the surface, surface-local.
+   *
+   * Absent means the compositor decides, which is now the normal case: it reads
+   * the surface's live position and the client's own input region, so there is
+   * one source of truth instead of two that can disagree.
+   */
+  readonly geometry?: Readonly<{
     space: "surface-local"
     x: number
     y: number

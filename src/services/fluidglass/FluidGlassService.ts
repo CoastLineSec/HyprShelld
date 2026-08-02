@@ -309,7 +309,12 @@ export class FluidGlassService {
           selector: Object.freeze({ ...target.selector }),
           material: Object.freeze({ ...target.material }),
           shape: Object.freeze({ ...target.shape }),
-          geometry: Object.freeze({ ...target.geometry }),
+          // An absent geometry must stay absent rather than becoming an empty
+          // object: the compositor reads "no rect" as "use the surface", and an
+          // empty rect would be a zero-sized one.
+          ...(target.geometry
+            ? { geometry: Object.freeze({ ...target.geometry }) }
+            : {}),
         }),
       )
     }
