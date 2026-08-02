@@ -4,6 +4,7 @@ import {
   accessSync,
   chmodSync,
   closeSync,
+  copyFileSync,
   existsSync,
   mkdtempSync,
   mkdirSync,
@@ -522,6 +523,7 @@ async function executeHarness() {
   const hgsStderrFd = openSync(hgsStderrPath, "w", 0o600)
   let compositor = null
   let shell = null
+  let stubShell = null
   const clients = []
   let verifiedNamespace = null
   let shellStopped = false
@@ -1887,6 +1889,89 @@ async function executeHarness() {
       return true
     })
 
+    // The give-up branch, live: a surfaces child that fails deterministically
+    // is restarted through the whole burst — immediately, then 1, 2, 4 and
+    // 8 seconds — and then left down for good, with the supervisor answering
+    // status and ping the entire time. A copied launcher whose runtime
+    // directory carries a broken hgs-surfaces stands in for the fault.
+    const stubRoot = join(root, "give-up")
+    mkdirSync(stubRoot, { recursive: true })
+    copyFileSync(shellExecutable, join(stubRoot, "hgs"))
+    copyFileSync(
+      join(projectRoot, "build", "hgs.js"),
+      join(stubRoot, "hgs.js"),
+    )
+    writeFileSync(
+      join(stubRoot, "hgs-surfaces"),
+      "#!/usr/bin/bash\nexit 3\n",
+      { mode: 0o755 },
+    )
+    chmodSync(join(stubRoot, "hgs"), 0o755)
+    stubShell = spawn(join(stubRoot, "hgs"), [], {
+      cwd: projectRoot,
+      detached: true,
+      env: nestedEnvironment,
+      stdio: ["ignore", hgsStdoutFd, hgsStderrFd],
+    })
+    await poll("the stubbed HGS application bus name", () => {
+      if (stubShell.exitCode !== null || stubShell.signalCode !== null) {
+        throw new Error(
+          "stubbed HGS exited before registering its application bus name",
+        )
+      }
+      return applicationNameOwned(nestedEnvironment)
+    })
+    const gaveUp = await poll(
+      "the supervisor to give up after the restart burst",
+      () => {
+        const current = shellStatus(nestedEnvironment)
+        if (!current) {
+          throw new Error(
+            "the supervisor stopped answering during the restart burst",
+          )
+        }
+        assert.equal(current.running, true)
+        const state = current.surfaceProcess?.state
+        assert.ok(
+          ["starting", "running", "restarting", "failed"].includes(state),
+          `unexpected surface process state ${state}`,
+        )
+        return state === "failed" ? current : null
+      },
+      30_000,
+    )
+    assert.equal(gaveUp.surfaceProcess.restarts, 5)
+    assert.equal(gaveUp.surfaceProcess.lastExitStatus, 3)
+    assert.equal(gaveUp.bars.count, 0)
+
+    // Given up means down for good: nothing may revive the child later.
+    await sleep(1_500)
+    const stillDown = shellStatus(nestedEnvironment)
+    assert.equal(stillDown?.surfaceProcess?.state, "failed")
+    assert.equal(stillDown?.surfaceProcess?.restarts, 5)
+    const pingAfterGiveUp = run([shellExecutable, "ping"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      pingAfterGiveUp.status,
+      0,
+      pingAfterGiveUp.stderr || pingAfterGiveUp.stdout,
+    )
+    assert.equal(
+      JSON.parse(pingAfterGiveUp.stdout)?.result?.reply,
+      "pong",
+    )
+
+    const stubQuit = run([shellExecutable, "quit"], { env: nestedEnvironment })
+    assert.equal(stubQuit.status, 0, stubQuit.stderr || stubQuit.stdout)
+    await poll(
+      "the stubbed HGS to release its application bus name",
+      () => !applicationNameOwned(nestedEnvironment),
+    )
+    await poll("the stubbed HGS process group to exit", () =>
+      !processGroupAlive(stubShell.pid),
+    )
+
     verifiedNamespace = layers.namespace
   } catch (error) {
     printLogs(root)
@@ -1895,6 +1980,7 @@ async function executeHarness() {
     for (const client of clients) {
       await stopProcessGroup(client)
     }
+    await stopProcessGroup(stubShell)
     shellStopped = await stopProcessGroup(shell)
     compositorStopped = await stopProcessGroup(compositor)
     closeSync(stdoutFd)
@@ -1924,7 +2010,7 @@ function runInPrivateBus() {
       cwd: projectRoot,
       encoding: "utf8",
       env: { ...process.env, HGS_NESTED_DBUS: "1" },
-      timeout: 45_000,
+      timeout: 90_000,
     },
   )
   if (result.stdout) process.stdout.write(result.stdout)
