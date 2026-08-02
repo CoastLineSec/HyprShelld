@@ -12,15 +12,39 @@ const encoder = new TextEncoder()
 
 const UNIX_MODE = "unix::mode"
 
+/** Permission bits only; `unix::mode` also carries the file-type bits. */
+const MODE_PERMISSION_MASK = 0o7777
+
+function isNotFound(error: unknown): boolean {
+  return (
+    error instanceof GLib.Error &&
+    error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND)
+  )
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
 /** The mode of an existing file, so replacing it does not widen its access. */
-function existingMode(file: Gio.File): number | null {
+async function existingMode(file: Gio.File): Promise<number | null> {
   try {
-    const info = file.query_info(
-      UNIX_MODE,
-      Gio.FileQueryInfoFlags.NONE,
-      null,
-    )
-    return info.get_attribute_uint32(UNIX_MODE)
+    const info = await new Promise<Gio.FileInfo>((resolve, reject) => {
+      file.query_info_async(
+        UNIX_MODE,
+        Gio.FileQueryInfoFlags.NONE,
+        GLib.PRIORITY_DEFAULT,
+        null,
+        (source, result) => {
+          try {
+            resolve(source!.query_info_finish(result))
+          } catch (error) {
+            reject(error)
+          }
+        },
+      )
+    })
+    return info.get_attribute_uint32(UNIX_MODE) & MODE_PERMISSION_MASK
   } catch {
     return null
   }
@@ -28,11 +52,11 @@ function existingMode(file: Gio.File): number | null {
 
 export class GioConfigFileSystem implements WritableConfigFileSystem {
   async readText(path: string): Promise<ConfigReadResult> {
+    // No existence pre-check: a file deleted between a check and the read
+    // would surface as an error, and an errored read makes the caller reject
+    // the reload instead of falling back to defaults. The read itself is the
+    // authority — NOT_FOUND from it is the one true "missing".
     const file = Gio.File.new_for_path(path)
-    if (!file.query_exists(null)) {
-      return { status: "missing" }
-    }
-
     try {
       const bytes = await new Promise<Uint8Array>((resolve, reject) => {
         file.load_contents_async(null, (source, result) => {
@@ -50,10 +74,10 @@ export class GioConfigFileSystem implements WritableConfigFileSystem {
       })
       return { status: "found", content: decoder.decode(bytes) }
     } catch (error) {
-      return {
-        status: "error",
-        message: error instanceof Error ? error.message : String(error),
+      if (isNotFound(error)) {
+        return { status: "missing" }
       }
+      return { status: "error", message: errorMessage(error) }
     }
   }
 
@@ -74,22 +98,33 @@ export class GioConfigFileSystem implements WritableConfigFileSystem {
   ): Promise<ConfigWriteResult> {
     const destination = Gio.File.new_for_path(path)
     const parent = destination.get_parent()
-    if (parent && !parent.query_exists(null)) {
+    if (parent) {
+      // GIO has no async recursive mkdir; this only ever runs before the
+      // first write on a machine without the configuration directory, so the
+      // one-time synchronous call is accepted. EXISTS is the common case and
+      // not an error — checking beforehand would just reopen the race.
       try {
         parent.make_directory_with_parents(null)
       } catch (error) {
-        return {
-          status: "error",
-          message: `Could not create ${parent.get_path() ?? "the configuration directory"}: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
+        if (
+          !(error instanceof GLib.Error &&
+            error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS))
+        ) {
+          return {
+            status: "error",
+            message: `Could not create ${
+              parent.get_path() ?? "the configuration directory"
+            }: ${errorMessage(error)}`,
+          }
         }
       }
     }
 
-    const mode = existingMode(destination)
+    const mode = await existingMode(destination)
+    // Monotonic time plus entropy: two writers racing the same destination
+    // must never share a temporary file.
     const temporary = Gio.File.new_for_path(
-      `${path}.hgs-${GLib.random_int_range(0x10000, 0xfffff).toString(16)}.tmp`,
+      `${path}.hgs-${GLib.get_monotonic_time().toString(16)}-${GLib.random_int_range(0x1000, 0xffff).toString(16)}.tmp`,
     )
 
     try {
@@ -129,7 +164,23 @@ export class GioConfigFileSystem implements WritableConfigFileSystem {
         }
       }
 
-      temporary.move(destination, Gio.FileCopyFlags.OVERWRITE, null, null)
+      await new Promise<void>((resolve, reject) => {
+        temporary.move_async(
+          destination,
+          Gio.FileCopyFlags.OVERWRITE,
+          GLib.PRIORITY_DEFAULT,
+          null,
+          null,
+          (source, result) => {
+            try {
+              source!.move_finish(result)
+              resolve()
+            } catch (error) {
+              reject(error)
+            }
+          },
+        )
+      })
       return { status: "written" }
     } catch (error) {
       try {
@@ -137,10 +188,7 @@ export class GioConfigFileSystem implements WritableConfigFileSystem {
       } catch {
         // The temporary file may never have been created.
       }
-      return {
-        status: "error",
-        message: error instanceof Error ? error.message : String(error),
-      }
+      return { status: "error", message: errorMessage(error) }
     }
   }
 }
