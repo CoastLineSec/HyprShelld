@@ -156,19 +156,33 @@ test("parses authoritative active workspaces per monitor", () => {
   })
 })
 
-test("rejects malformed, duplicate, and incomplete monitor responses", () => {
+test("rejects malformed monitor responses and skips odd entries", () => {
   assert.equal(parseMonitorWorkspaces("{").code, "invalid-json")
   assert.equal(parseMonitorWorkspaces("{}").code, "invalid-response")
-  assert.equal(
+  // A duplicate or incomplete entry costs that entry alone; the other
+  // monitors keep their workspace state.
+  assert.deepEqual(
     parseMonitorWorkspaces(monitorPayload([
       { name: "DP-1", focused: true, activeWorkspace: { id: 1, name: "1" } },
       { name: "DP-1", focused: false, activeWorkspace: { id: 2, name: "2" } },
-    ])).code,
-    "invalid-response",
+    ])),
+    {
+      ok: true,
+      value: [{ id: 1, name: "1", monitor: "DP-1", focused: true }],
+      skipped: 1,
+    },
   )
-  assert.equal(
-    parseMonitorWorkspaces('[{"name":"DP-1","focused":true}]').code,
-    "invalid-response",
+  assert.deepEqual(
+    parseMonitorWorkspaces(
+      '[{"name":"DP-1","focused":true},' +
+        '{"name":"DP-2","focused":false,' +
+        '"activeWorkspace":{"id":3,"name":"3"}}]',
+    ),
+    {
+      ok: true,
+      value: [{ id: 3, name: "3", monitor: "DP-2", focused: false }],
+      skipped: 1,
+    },
   )
 })
 
@@ -198,11 +212,24 @@ test("parses only the client fields needed for monitor attachment", () => {
     false,
   )
   assert.equal(parseMonitorAttachmentClients("{}").code, "invalid-response")
-  assert.equal(
+  // A window with a shape this parser does not understand — a future
+  // fullscreen mode, a client mid-teardown — is skipped and counted rather
+  // than disabling attachment for every monitor.
+  assert.deepEqual(
     parseMonitorAttachmentClients(clientPayload([
       { workspaceId: 4, fullscreen: 3 },
-    ])).code,
-    "invalid-response",
+      { workspaceId: 5, fullscreen: 1 },
+    ])),
+    {
+      ok: true,
+      value: [{
+        workspaceId: 5,
+        fullscreen: 1,
+        mapped: true,
+        hidden: false,
+      }],
+      skipped: 1,
+    },
   )
 })
 

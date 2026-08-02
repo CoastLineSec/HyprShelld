@@ -41,6 +41,7 @@ export class HyprlandService {
   private refreshPromise: Promise<void> | null = null
   private refreshRequested = false
   private retryAttempts = 0
+  private lastSkippedEntries = 0
   private epoch = 0
   private refreshRevision = 0
   private running = false
@@ -159,6 +160,23 @@ export class HyprlandService {
         return
       }
       this.retryAttempts = 0
+      // Report shape drift once per change, not once per refresh: a
+      // permanently odd client would otherwise warn at event rate.
+      const skippedEntries =
+        (result.skipped ?? 0) + (clientResult.skipped ?? 0)
+      if (skippedEntries !== this.lastSkippedEntries) {
+        this.lastSkippedEntries = skippedEntries
+        if (skippedEntries > 0) {
+          this.diagnostics.warning(
+            "hyprland-entries-skipped",
+            "Hyprland reported entries with an unexpected shape; they were ignored",
+            {
+              monitors: result.skipped ?? 0,
+              clients: clientResult.skipped ?? 0,
+            },
+          )
+        }
+      }
       const activeWorkspace =
         result.value.find(({ focused }) => focused) ?? null
       const attachments = resolveMonitorAttachmentStatus(

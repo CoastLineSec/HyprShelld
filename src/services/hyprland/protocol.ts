@@ -66,8 +66,12 @@ export function parseMonitorWorkspaces(
     }
   }
 
+  // One monitor entry the parser does not understand must not take down
+  // workspace state for every other monitor: the odd entry is skipped and
+  // counted, and its own panel degrades to the unavailable presentation.
   const seen = new Set<string>()
   const workspaces: MonitorWorkspace[] = []
+  let skipped = 0
   for (const monitor of value) {
     if (
       !isObject(monitor) ||
@@ -80,11 +84,8 @@ export function parseMonitorWorkspaces(
       typeof monitor.activeWorkspace.name !== "string" ||
       seen.has(monitor.name)
     ) {
-      return {
-        ok: false,
-        code: "invalid-response",
-        message: "Hyprland monitor response has an unexpected shape",
-      }
+      skipped += 1
+      continue
     }
     seen.add(monitor.name)
     workspaces.push(Object.freeze({
@@ -97,6 +98,7 @@ export function parseMonitorWorkspaces(
   return {
     ok: true,
     value: Object.freeze(workspaces),
+    ...(skipped > 0 ? { skipped } : {}),
   }
 }
 
@@ -121,7 +123,12 @@ export function parseMonitorAttachmentClients(
     }
   }
 
+  // One window the parser does not understand — a future fullscreen mode, a
+  // client mid-teardown — must not disable attachment for every monitor. The
+  // odd entry is skipped and counted; skipping errs toward a floating panel,
+  // never toward hiding one.
   const clients: HyprlandClientState[] = []
+  let skipped = 0
   for (const client of value) {
     if (
       !isObject(client) ||
@@ -135,11 +142,8 @@ export function parseMonitorAttachmentClients(
       typeof client.mapped !== "boolean" ||
       typeof client.hidden !== "boolean"
     ) {
-      return {
-        ok: false,
-        code: "invalid-response",
-        message: "Hyprland client response has an unexpected shape",
-      }
+      skipped += 1
+      continue
     }
     clients.push(Object.freeze({
       workspaceId: client.workspace.id,
@@ -151,5 +155,6 @@ export function parseMonitorAttachmentClients(
   return {
     ok: true,
     value: Object.freeze(clients),
+    ...(skipped > 0 ? { skipped } : {}),
   }
 }

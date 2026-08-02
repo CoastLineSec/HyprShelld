@@ -22,7 +22,8 @@ export type HyprlandFailureCode =
   | "invalid-response"
 
 export type HyprlandResult<T> =
-  | Readonly<{ ok: true; value: T }>
+  /** `skipped` counts entries dropped for having an unexpected shape. */
+  | Readonly<{ ok: true; value: T; skipped?: number }>
   | Readonly<{
       ok: false
       code: HyprlandFailureCode
