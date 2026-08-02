@@ -3,7 +3,6 @@ import {
   parseCapabilities,
   parseClose,
   parseHeartbeat,
-  parseInspection,
   parseReplacement,
   parseSession,
   parseStatus,
@@ -12,7 +11,6 @@ import type { FluidGlassTransport } from "./transport.ts"
 import type {
   FluidGlassCapabilities,
   FluidGlassProtocolClient,
-  FluidGlassReadiness,
   FluidGlassRuntimeStatus,
   FluidGlassReplacement,
   FluidGlassResult,
@@ -56,12 +54,6 @@ export class FluidGlassClient implements FluidGlassProtocolClient {
         generation: replacement.generation,
         materials: replacement.materials,
         targets: replacement.targets,
-        ...(replacement.visibility_transitions
-          ? {
-              visibility_transitions:
-                replacement.visibility_transitions,
-            }
-          : {}),
       },
       parseReplacement,
       signal,
@@ -77,23 +69,6 @@ export class FluidGlassClient implements FluidGlassProtocolClient {
         generation: session.generation,
       },
       parseHeartbeat,
-      signal,
-    )
-  }
-
-  inspectTarget(
-    session: FluidGlassSession,
-    targetId: string,
-    signal?: CancellationSignal,
-  ): Promise<FluidGlassResult<FluidGlassReadiness>> {
-    return this.request(
-      {
-        operation: "target.inspect",
-        session_id: session.sessionId,
-        token: session.token,
-        target_id: targetId,
-      },
-      parseInspection,
       signal,
     )
   }

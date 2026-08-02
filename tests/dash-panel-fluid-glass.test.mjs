@@ -13,7 +13,6 @@ function runtime(overrides = {}) {
     transportActive: true,
     pluginAvailable: true,
     protocolCompatible: true,
-    visibilityTransitionSupported: true,
     drawingOutputs: ["DP-1"],
     rendererReady: true,
     eventConnection: "connected",

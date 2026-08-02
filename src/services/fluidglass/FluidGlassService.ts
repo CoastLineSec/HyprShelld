@@ -16,7 +16,6 @@ import type {
   FluidGlassProtocolClient,
   FluidGlassSession,
   FluidGlassStatus,
-  FluidGlassVisibilityTransition,
 } from "./types.ts"
 
 const REQUIRED_OPERATIONS = [
@@ -26,7 +25,6 @@ const REQUIRED_OPERATIONS = [
   "session.replace",
   "session.heartbeat",
   "session.close",
-  "target.inspect",
 ]
 
 export interface FluidGlassStartOptions {
@@ -41,48 +39,9 @@ export interface FluidGlassRetryPolicy {
   readonly unavailableDelayMs?: number
 }
 
-export interface FluidGlassTargetUpdateOptions {
-  readonly visibilityTransitions?:
-    readonly FluidGlassTargetVisibilityRequest[]
-}
-
-export interface FluidGlassTargetVisibilityRequest {
-  readonly targetId: string
-  readonly transitionId: string
-  readonly direction: "hide" | "reveal"
-  readonly edge: "top" | "bottom" | "left" | "right"
-  readonly sourceRect: Readonly<{
-    x: number
-    y: number
-    width: number
-    height: number
-  }>
-  readonly sourceRadius: number
-  readonly travel: number
-  readonly durationMs: number
-  readonly easing: "ease-out-cubic"
-  readonly output: string
-  readonly namespace: string
-}
-
-export interface FluidGlassTargetUpdateResult {
-  readonly acceptedVisibilityTransitions:
-    readonly FluidGlassVisibilityTransition[]
-}
-
-const NO_ACCEPTED_TRANSITIONS: FluidGlassTargetUpdateResult = Object.freeze({
-  acceptedVisibilityTransitions: Object.freeze([]),
-})
-
 // The plugin has no event channel; a steady poll keeps the per-output gate
 // honest. One `status` round trip per interval, only while a session lives.
 const LIVENESS_POLL_MS = 1_000
-
-// A reveal has to create a layer surface, let the compositor map it, and reach a
-// first successful draw before the transition can activate. The handoff budget is
-// far too short for that, so visibility transitions get their own. The plugin caps
-// this at its advertised presentation-handoff limit.
-const VISIBILITY_TRANSITION_TIMEOUT_MS = 1_500
 
 const DEFAULT_RETRY: FluidGlassRetryPolicy = Object.freeze({
   maximumAttempts: 3,
@@ -101,13 +60,10 @@ export class FluidGlassService {
   private transportActive = false
   private pluginAvailable = false
   private protocolCompatible = false
-  private visibilityTransitionSupported = false
   // The level-triggered gate feed: which outputs' liveness rows report
   // drawing. Publishes never clear this — only observed rows, loss of the
   // session or plugin, or an explicit stop may change it.
   private drawingOutputs: ReadonlySet<string> = new Set()
-  private visibilityTransitionMaximumDurationMs = 0
-  private visibilityTransitionTimeoutMs = 0
   private rendererReady = false
   private running = false
   private phase: FluidGlassPhase = "closed"
@@ -117,11 +73,6 @@ export class FluidGlassService {
   private desired = new Map<string, FluidGlassLayerTarget>()
   private desiredRevision = 0
   private publishedRevision = -1
-  private requestedVisibilityTransitions =
-    new Map<string, FluidGlassTargetVisibilityRequest>()
-  private requestedVisibilityRevision = -1
-  private acceptedVisibilityTransitions:
-    readonly FluidGlassVisibilityTransition[] = Object.freeze([])
   private session: FluidGlassSession | null = null
   private owner: string | null = null
   private operationEpoch = 0
@@ -163,8 +114,6 @@ export class FluidGlassService {
       transportActive: this.transportActive,
       pluginAvailable: this.pluginAvailable,
       protocolCompatible: this.protocolCompatible,
-      visibilityTransitionSupported:
-        this.visibilityTransitionSupported,
       drawingOutputs: Object.freeze(
         [...this.drawingOutputs].sort((left, right) =>
           left.localeCompare(right)
@@ -197,10 +146,7 @@ export class FluidGlassService {
     this.lastError = null
     this.pluginAvailable = false
     this.protocolCompatible = false
-    this.visibilityTransitionSupported = false
     this.clearOutputLiveness()
-    this.visibilityTransitionMaximumDurationMs = 0
-    this.visibilityTransitionTimeoutMs = 0
     this.rendererReady = false
     this.eventConnection = "stopped"
     this.lastSynchronization = options.enabled ? "starting" : "disabled"
@@ -219,10 +165,9 @@ export class FluidGlassService {
 
   async setDesiredTargets(
     targets: readonly FluidGlassLayerTarget[],
-    options: FluidGlassTargetUpdateOptions = {},
-  ): Promise<FluidGlassTargetUpdateResult> {
+  ): Promise<void> {
     if (!this.running || this.phase === "closing" || this.phase === "closed") {
-      return NO_ACCEPTED_TRANSITIONS
+      return
     }
     const next = new Map<string, FluidGlassLayerTarget>()
     const namespaces = new Set<string>()
@@ -255,77 +200,20 @@ export class FluidGlassService {
         }),
       )
     }
-    if (
-      this.targetsEqual(next) &&
-      (
-        (options.visibilityTransitions?.length ?? 0) === 0 ||
-        !this.visibilityTransitionSupported
-      )
-    ) {
+    if (this.targetsEqual(next)) {
       if (this.publishPromise) {
         await this.publishPromise
       }
-      return NO_ACCEPTED_TRANSITIONS
-    }
-    const visibilityCandidates =
-      new Map<string, FluidGlassTargetVisibilityRequest>()
-    if (
-      this.visibilityTransitionSupported &&
-      this.session &&
-      this.visibilityTransitionMaximumDurationMs > 0 &&
-      this.visibilityTransitionTimeoutMs > 0
-    ) {
-      for (const transition of options.visibilityTransitions ?? []) {
-        const successor = next.get(transition.targetId)
-        if (
-          successor &&
-          successor.selector.namespace === transition.namespace &&
-          transition.durationMs > 0
-        ) {
-          visibilityCandidates.set(
-            transition.targetId,
-            Object.freeze({
-              ...transition,
-              sourceRect: Object.freeze({ ...transition.sourceRect }),
-            }),
-          )
-        }
-      }
+      return
     }
     this.desired = next
     this.desiredRevision += 1
-    const requestedRevision = this.desiredRevision
-    this.requestedVisibilityTransitions = visibilityCandidates
-    this.requestedVisibilityRevision = visibilityCandidates.size > 0
-      ? this.desiredRevision
-      : -1
-    this.acceptedVisibilityTransitions = Object.freeze([])
     // Deliberately no gate reset here: a publish is not evidence that glass
     // stopped drawing, and the per-output liveness rows are the only writers.
     this.emitStatus()
     if (this.session && this.transportActive) {
       await this.reconcile()
     }
-    if (this.publishedRevision !== requestedRevision) {
-      return NO_ACCEPTED_TRANSITIONS
-    }
-    let acceptedVisibility = this.acceptedVisibilityTransitions
-    if (acceptedVisibility.some(({ state }) => state === "armed")) {
-      acceptedVisibility = Object.freeze(
-        (await Promise.all(
-          acceptedVisibility.map((transition) =>
-            this.waitForVisibilityActivation(transition)
-          ),
-        )).filter(
-          (transition): transition is FluidGlassVisibilityTransition =>
-            transition !== null,
-        ),
-      )
-      this.acceptedVisibilityTransitions = acceptedVisibility
-    }
-    return Object.freeze({
-      acceptedVisibilityTransitions: acceptedVisibility,
-    })
   }
 
   /**
@@ -350,7 +238,6 @@ export class FluidGlassService {
     }
     this.material = next
     this.desiredRevision += 1
-    this.clearVisibilityState()
     this.emitStatus()
     if (this.session && this.transportActive) {
       await this.reconcile()
@@ -378,9 +265,6 @@ export class FluidGlassService {
       this.desiredRevision += 1
       this.pluginAvailable = false
       this.protocolCompatible = false
-      this.visibilityTransitionSupported = false
-      this.visibilityTransitionMaximumDurationMs = 0
-      this.visibilityTransitionTimeoutMs = 0
       this.rendererReady = false
       this.retryAttempts = 0
       this.invalidateSession()
@@ -402,10 +286,7 @@ export class FluidGlassService {
     this.transportActive = true
     this.pluginAvailable = false
     this.protocolCompatible = false
-    this.visibilityTransitionSupported = false
     this.clearOutputLiveness()
-    this.visibilityTransitionMaximumDurationMs = 0
-    this.visibilityTransitionTimeoutMs = 0
     this.rendererReady = false
     this.retryAttempts = 0
     this.lastError = null
@@ -453,34 +334,6 @@ export class FluidGlassService {
       return
     }
     this.protocolCompatible = true
-    const visibilityCapability =
-      capabilities.value.visibilityTransitions
-    this.visibilityTransitionSupported =
-      visibilityCapability?.layerTargets === true &&
-      visibilityCapability.translation &&
-      visibilityCapability.opacity &&
-      visibilityCapability.activation ===
-        "first-successful-draw" &&
-      visibilityCapability.anchor === "compositor-monotonic" &&
-      visibilityCapability.easings.includes("ease-out-cubic") &&
-      visibilityCapability.reversal &&
-      visibilityCapability.supersession &&
-      visibilityCapability.maximumDurationMs > 0
-    this.visibilityTransitionMaximumDurationMs =
-      this.visibilityTransitionSupported
-        ? visibilityCapability?.maximumDurationMs ?? 0
-        : 0
-    // The plugin validates a visibility transition's timeout against the same
-    // limit it advertises for presentation handoffs, not against the transition
-    // duration limit.
-    this.visibilityTransitionTimeoutMs =
-      this.visibilityTransitionSupported
-        ? Math.min(
-            VISIBILITY_TRANSITION_TIMEOUT_MS,
-            capabilities.value.presentationHandoffs?.maximumTimeoutMs ??
-              VISIBILITY_TRANSITION_TIMEOUT_MS,
-          )
-        : 0
     if (!capabilities.value.renderingReady) {
       this.rendererReady = false
       const status = await this.client.runtimeStatus(cancellation.signal)
@@ -580,12 +433,8 @@ export class FluidGlassService {
     this.invalidateSession()
     this.pluginAvailable = false
     this.protocolCompatible = false
-    this.visibilityTransitionSupported = false
     this.clearOutputLiveness()
-    this.visibilityTransitionMaximumDurationMs = 0
-    this.visibilityTransitionTimeoutMs = 0
     this.rendererReady = false
-    this.clearVisibilityState()
     this.lastSynchronization = "plugin-reload"
     this.lastError = {
       code: "plugin-reload",
@@ -605,7 +454,6 @@ export class FluidGlassService {
     this.stopEventSubscription?.()
     this.stopEventSubscription = null
     this.eventConnection = "stopped"
-    this.clearVisibilityState()
     this.clearOutputLiveness()
     this.session = null
     this.owner = null
@@ -651,57 +499,16 @@ export class FluidGlassService {
       const generation = session.generation + 1
       const cancellation = this.newOperation(false)
       const targets = [...this.desired.values()]
-      const requestedVisibility =
-        this.requestedVisibilityRevision === revision
-          ? new Map(this.requestedVisibilityTransitions)
-          : new Map<string, FluidGlassTargetVisibilityRequest>()
-      let visibilityTransitions = requestedVisibility.size > 0
-        ? [...requestedVisibility.values()].map((transition) =>
-            Object.freeze({
-              target_id: transition.targetId,
-              transition_id: transition.transitionId,
-              source_generation: session.generation,
-              direction: transition.direction,
-              edge: transition.edge,
-              source_rect: transition.sourceRect,
-              source_radius: transition.sourceRadius,
-              travel: transition.travel,
-              duration_ms: Math.min(
-                transition.durationMs,
-                this.visibilityTransitionMaximumDurationMs,
-              ),
-              easing: "ease-out-cubic" as const,
-              anchor: "compositor-monotonic" as const,
-              activation: "first-successful-draw" as const,
-              timeout_ms: this.visibilityTransitionTimeoutMs,
-              output: transition.output,
-              namespace: transition.namespace,
-            })
-          )
-        : undefined
       this.setPhase("publishing-generation")
-      const replace = () => this.client.replaceSession(
+      const result = await this.client.replaceSession(
         session, {
           generation,
           materials: { bar: this.material },
           targets,
-          ...(visibilityTransitions
-            ? { visibility_transitions: visibilityTransitions }
-            : {}),
         },
         cancellation.signal,
       )
-      let result = await replace()
       if (!this.isCurrent(epoch, cancellation) || !this.sessionMatches(session)) return
-      if (!result.ok && visibilityTransitions) {
-        this.requestedVisibilityTransitions.clear()
-        this.requestedVisibilityRevision = -1
-        this.acceptedVisibilityTransitions = Object.freeze([])
-        this.emitStatus()
-        visibilityTransitions = undefined
-        result = await replace()
-        if (!this.isCurrent(epoch, cancellation) || !this.sessionMatches(session)) return
-      }
       if (!result.ok) {
         this.sessionFailed(result.error.code, result.error.message)
         return
@@ -719,29 +526,6 @@ export class FluidGlassService {
       })
       this.owner = result.value.owner
       this.publishedRevision = revision
-      const acceptedVisibility =
-        (result.value.visibilityTransitions ?? [])
-          .filter((transition) => {
-            const requested =
-              requestedVisibility.get(transition.targetId)
-            return (
-              requested !== undefined &&
-              transition.transitionId === requested.transitionId &&
-              transition.sourceGeneration === session.generation &&
-              transition.successorGeneration === generation &&
-              transition.direction === requested.direction &&
-              (transition.state === "armed" ||
-                transition.state === "active")
-            )
-          })
-      if (revision === this.desiredRevision) {
-        this.acceptedVisibilityTransitions =
-          Object.freeze(acceptedVisibility)
-      }
-      if (this.requestedVisibilityRevision === revision) {
-        this.requestedVisibilityTransitions.clear()
-        this.requestedVisibilityRevision = -1
-      }
       this.lastSynchronization =
         targets.length === 0 ? "published-empty-generation" : "generation-published"
       this.setPhase("session-active")
@@ -771,46 +555,6 @@ export class FluidGlassService {
     )
   }
 
-  private async waitForVisibilityActivation(
-    accepted: FluidGlassVisibilityTransition,
-  ): Promise<FluidGlassVisibilityTransition | null> {
-    const session = this.session
-    if (!session) return null
-    const deadline = this.clock.nowMs() + this.visibilityTransitionTimeoutMs
-    while (
-      this.running &&
-      this.session === session &&
-      this.clock.nowMs() <= deadline
-    ) {
-      const cancellation = new CancellationController()
-      const inspection = await this.client.inspectTarget(
-        session,
-        accepted.targetId,
-        cancellation.signal,
-      )
-      if (!inspection.ok) return null
-      const transition = inspection.value.visibilityTransition
-      if (
-        transition?.transitionId !== accepted.transitionId ||
-        transition.successorGeneration !== session.generation
-      ) {
-        return null
-      }
-      if (transition.state === "active") return transition
-      if (transition.state === "completed") return transition
-      if (
-        transition.state === "failed" ||
-        transition.state === "superseded"
-      ) {
-        return null
-      }
-      await new Promise<void>((resolve) => {
-        this.scheduler.schedule(16, resolve)
-      })
-    }
-    return null
-  }
-
   private sessionFailed(code: string, message: string): void {
     this.invalidateSession()
     this.fail("degraded", code, message)
@@ -820,10 +564,7 @@ export class FluidGlassService {
   private connectionFailed(code: string, message: string): void {
     this.pluginAvailable = false
     this.protocolCompatible = false
-    this.visibilityTransitionSupported = false
     this.clearOutputLiveness()
-    this.visibilityTransitionMaximumDurationMs = 0
-    this.visibilityTransitionTimeoutMs = 0
     this.rendererReady = false
     this.invalidateSession()
     this.fail("degraded", code, message)
@@ -859,7 +600,6 @@ export class FluidGlassService {
     message: string,
   ): void {
     this.clearOutputLiveness()
-    this.clearVisibilityState()
     this.lastError = { code, message }
     this.setPhase(phase)
     this.diagnostics.warning("fluidglass-state", message, { code, phase })
@@ -894,7 +634,6 @@ export class FluidGlassService {
     this.session = null
     this.owner = null
     this.publishedRevision = -1
-    this.clearVisibilityState()
     this.cancelSessionTimers()
     this.livenessTask?.cancel()
     this.livenessTask = null
@@ -984,7 +723,6 @@ export class FluidGlassService {
       this.eventConnection = event.state
       if (event.state === "disconnected") {
         this.clearOutputLiveness()
-        this.clearVisibilityState()
         this.lastSynchronization = "event-disconnected"
         this.lastError = {
           code: "event-disconnected",
@@ -1054,10 +792,5 @@ export class FluidGlassService {
     for (const listener of this.statusListeners) listener(current)
   }
 
-  private clearVisibilityState(): void {
-    this.requestedVisibilityTransitions.clear()
-    this.requestedVisibilityRevision = -1
-    this.acceptedVisibilityTransitions = Object.freeze([])
-  }
 
 }

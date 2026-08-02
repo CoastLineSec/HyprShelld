@@ -6,7 +6,6 @@ import {
   parseCapabilities,
   parseClose,
   parseHeartbeat,
-  parseInspection,
   parseReplacement,
   parseSession,
   parseStatus,
@@ -39,115 +38,6 @@ test("parses the authoritative v2 capability response", () => {
   assert.equal(parsed.ok, true)
   assert.equal(parsed.value.renderingReady, true)
   assert.deepEqual(parsed.value.protocolVersions, [2])
-  assert.equal(parsed.value.presentationHandoffs, null)
-})
-
-test("parses presentation handoff capabilities", () => {
-  const parsed = parseCapabilities(
-    success({
-      protocol_versions: [2],
-      rendering_ready: true,
-      target_kinds: ["layer"],
-      shapes: ["rounded-rect"],
-      operations: ["session.replace"],
-      presentation_handoffs: {
-        retain_until_drawn: true,
-        target_kinds: ["layer"],
-      },
-      limits: { presentation_handoff_ms: 2000 },
-    }),
-  )
-  assert.equal(parsed.ok, true)
-  assert.deepEqual(parsed.value.presentationHandoffs, {
-    retainUntilDrawn: true,
-    targetKinds: ["layer"],
-    maximumTimeoutMs: 2000,
-  })
-})
-
-test("parses first-draw-anchored visibility transition capability", () => {
-  const parsed = parseCapabilities(success({
-    protocol_versions: [2],
-    rendering_ready: true,
-    target_kinds: ["layer"],
-    shapes: ["rounded-rect"],
-    operations: ["session.replace", "target.inspect"],
-    visibility_transitions: {
-      layer_targets: true,
-      translation: true,
-      opacity: true,
-      activation: "first-successful-draw",
-      anchor: "compositor-monotonic",
-      easings: ["ease-out-cubic"],
-      reversal: true,
-      supersession: true,
-    },
-    limits: { visibility_transition_ms: 1000 },
-  }))
-  assert.equal(parsed.ok, true)
-  assert.deepEqual(parsed.value.visibilityTransitions, {
-    layerTargets: true,
-    translation: true,
-    opacity: true,
-    activation: "first-successful-draw",
-    anchor: "compositor-monotonic",
-    easings: ["ease-out-cubic"],
-    reversal: true,
-    supersession: true,
-    maximumDurationMs: 1000,
-  })
-})
-
-test("parses visibility lifecycle independently from target readiness", () => {
-  const transition = {
-    target_id: "dash-dash1-DP-1",
-    transition_id: "hide-1",
-    source_generation: 2,
-    successor_generation: 3,
-    direction: "hide",
-    state: "active",
-    anchor_ms: 1000,
-    duration_ms: 220,
-    easing: "ease-out-cubic",
-    activation: "first-successful-draw",
-    starting_progress: 0,
-    source_offset: { x: 0, y: 0 },
-    destination_offset: { x: 0, y: -52 },
-    source_opacity: 1,
-    destination_opacity: 0,
-    output: "DP-1",
-    output_generation: 7,
-    detail: "anchored",
-  }
-  const replacement = parseReplacement(success({
-    owner: "client:hyprglassshell:session",
-    generation: 3,
-    expires_at_ms: 17000,
-    visibility_transitions: [transition],
-  }))
-  assert.equal(replacement.ok, true)
-  assert.equal(
-    replacement.value.visibilityTransitions[0].state,
-    "active",
-  )
-
-  const inspection = parseInspection(success({
-    owner: "client:hyprglassshell:session",
-    generation: 3,
-    target: {
-      id: "dash-dash1-DP-1",
-      selector: { namespace: "hgs:dash:dash1:DP-1" },
-    },
-    state: "drawn",
-    presentations: [],
-    visibility_transition: transition,
-  }))
-  assert.equal(inspection.ok, true)
-  assert.equal(inspection.value.state, "drawn")
-  assert.equal(
-    inspection.value.visibilityTransition.transitionId,
-    "hide-1",
-  )
 })
 
 test("preserves structured plugin errors without exposing a result", () => {
@@ -180,7 +70,7 @@ test("rejects malformed and wrong-version response envelopes", () => {
   )
 })
 
-test("parses session, replacement, heartbeat, inspection, and close results", () => {
+test("parses session, replacement, heartbeat, and close results", () => {
   assert.deepEqual(
     parseSession(
       success({
@@ -213,7 +103,6 @@ test("parses session, replacement, heartbeat, inspection, and close results", ()
       owner: "client:hyprglassshell:session",
       generation: 1,
       expiresAtMs: 17000,
-      visibilityTransitions: [],
     },
   )
   assert.deepEqual(
@@ -230,42 +119,6 @@ test("parses session, replacement, heartbeat, inspection, and close results", ()
       generation: 1,
       leaseMs: 15000,
       expiresAtMs: 18000,
-    },
-  )
-  assert.deepEqual(
-    parseInspection(
-      success({
-        owner: "client:hyprglassshell:session",
-        generation: 1,
-        target: {
-          id: "dash-dash1-DP-1",
-          selector: { namespace: "hgs:dash:dash1:DP-1" },
-        },
-        state: "accepted",
-        presentations: [{
-          state: "drawn",
-          output: "DP-1",
-          output_generation: 7,
-          stage: "post-layer",
-          sequence: 5,
-        }],
-      }),
-    ).value,
-    {
-      owner: "client:hyprglassshell:session",
-      generation: 1,
-      targetId: "dash-dash1-DP-1",
-      namespace: "hgs:dash:dash1:DP-1",
-      state: "accepted",
-      detail: null,
-      visibilityTransition: null,
-      presentations: [{
-        output: "DP-1",
-        outputGeneration: 7,
-        stage: "post-layer",
-        state: "drawn",
-        sequence: 5,
-      }],
     },
   )
   assert.deepEqual(parseClose(success({ closed: true })).value, { closed: true })
@@ -306,7 +159,6 @@ test("rejects incomplete operation results", () => {
   assert.equal(parseSession(success({})).error.code, "invalid-response")
   assert.equal(parseReplacement(success({})).error.code, "invalid-response")
   assert.equal(parseHeartbeat(success({})).error.code, "invalid-response")
-  assert.equal(parseInspection(success({})).error.code, "invalid-response")
   assert.equal(parseClose(success({ closed: false })).error.code, "invalid-response")
 })
 

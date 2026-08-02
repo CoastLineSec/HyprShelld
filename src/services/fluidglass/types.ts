@@ -21,22 +21,6 @@ export interface FluidGlassCapabilities {
   readonly operations: readonly string[]
   /** The plugin serves continuous per-output liveness rows in `status`. */
   readonly outputLiveness: boolean
-  readonly presentationHandoffs: Readonly<{
-    retainUntilDrawn: boolean
-    targetKinds: readonly string[]
-    maximumTimeoutMs: number
-  }> | null
-  readonly visibilityTransitions: Readonly<{
-    readonly layerTargets: boolean
-    readonly translation: boolean
-    readonly opacity: boolean
-    readonly activation: "first-successful-draw"
-    readonly anchor: "compositor-monotonic"
-    readonly easings: readonly string[]
-    readonly reversal: boolean
-    readonly supersession: boolean
-    readonly maximumDurationMs: number
-  }> | null
 }
 
 export interface FluidGlassOutputLiveness {
@@ -144,77 +128,6 @@ export interface FluidGlassReplacement {
   readonly generation: number
   readonly materials: Readonly<Record<string, FluidGlassMaterial>>
   readonly targets: readonly FluidGlassLayerTarget[]
-  readonly visibility_transitions?:
-    readonly FluidGlassVisibilityTransitionRequest[]
-}
-
-export interface FluidGlassVisibilityTransitionRequest {
-  readonly target_id: string
-  readonly transition_id: string
-  readonly source_generation: number
-  readonly direction: "hide" | "reveal"
-  readonly edge: "top" | "bottom" | "left" | "right"
-  readonly source_rect: Readonly<{
-    x: number
-    y: number
-    width: number
-    height: number
-  }>
-  readonly source_radius: number
-  readonly travel: number
-  readonly duration_ms: number
-  readonly easing: "ease-out-cubic"
-  readonly anchor: "compositor-monotonic"
-  readonly activation: "first-successful-draw"
-  readonly timeout_ms: number
-  readonly output: string
-  readonly namespace: string
-}
-
-export interface FluidGlassVisibilityTransition {
-  readonly targetId: string
-  readonly transitionId: string
-  readonly sourceGeneration: number
-  readonly successorGeneration: number
-  readonly direction: "hide" | "reveal"
-  readonly state:
-    | "armed"
-    | "active"
-    | "completed"
-    | "failed"
-    | "superseded"
-  readonly anchorMs: number
-  readonly durationMs: number
-  readonly easing: "ease-out-cubic"
-  readonly activation: "first-successful-draw"
-  readonly startingProgress: number
-  readonly sourceOffset: Readonly<{ x: number; y: number }>
-  readonly destinationOffset: Readonly<{ x: number; y: number }>
-  readonly sourceOpacity: number
-  readonly destinationOpacity: number
-  readonly output: string
-  readonly outputGeneration: number | null
-  readonly detail: string
-}
-
-export interface FluidGlassReadiness {
-  readonly owner: string
-  readonly generation: number
-  readonly targetId: string
-  readonly namespace: string
-  readonly state: string
-  // Why the plugin put the target in this state. Only "inactive" carries one
-  // today, and it is the only thing that separates "not drawable yet" from
-  // "not drawable at all".
-  readonly detail: string | null
-  readonly visibilityTransition: FluidGlassVisibilityTransition | null
-  readonly presentations: readonly Readonly<{
-    output: string
-    outputGeneration: number
-    stage: string
-    state: string
-    sequence: number
-  }>[]
 }
 
 export interface FluidGlassError {
@@ -239,7 +152,6 @@ export interface FluidGlassProtocolClient {
     owner: string
     generation: number
     expiresAtMs: number
-    visibilityTransitions: readonly FluidGlassVisibilityTransition[]
   }>>>
   heartbeat(
     session: FluidGlassSession,
@@ -250,11 +162,6 @@ export interface FluidGlassProtocolClient {
     leaseMs: number
     expiresAtMs: number
   }>>>
-  inspectTarget(
-    session: FluidGlassSession,
-    targetId: string,
-    signal?: CancellationSignal,
-  ): Promise<FluidGlassResult<FluidGlassReadiness>>
   closeSession(
     session: FluidGlassSession,
     signal?: CancellationSignal,
@@ -266,7 +173,6 @@ export interface FluidGlassStatus {
   readonly transportActive: boolean
   readonly pluginAvailable: boolean
   readonly protocolCompatible: boolean
-  readonly visibilityTransitionSupported: boolean
   /** Outputs whose liveness row currently reports drawing — the gate. */
   readonly drawingOutputs: readonly string[]
   readonly rendererReady: boolean
