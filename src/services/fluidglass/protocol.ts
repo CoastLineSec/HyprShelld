@@ -71,33 +71,6 @@ function finiteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value)
 }
 
-function parseMorphEndpoint(value: unknown) {
-  const rect = isObject(value) ? value.rect : null
-  if (
-    !isObject(value) ||
-    !isObject(rect) ||
-    !finiteNumber(rect.x) ||
-    !finiteNumber(rect.y) ||
-    !finiteNumber(rect.width) ||
-    !finiteNumber(rect.height) ||
-    rect.width <= 0 ||
-    rect.height <= 0 ||
-    !finiteNumber(value.radius) ||
-    value.radius < 0
-  ) {
-    return null
-  }
-  return Object.freeze({
-    rect: Object.freeze({
-      x: rect.x,
-      y: rect.y,
-      width: rect.width,
-      height: rect.height,
-    }),
-    radius: value.radius,
-  })
-}
-
 function parseHandoff(value: unknown): FluidGlassPresentationHandoff | null {
   if (
     !isObject(value) ||
@@ -130,51 +103,12 @@ function parseHandoff(value: unknown): FluidGlassPresentationHandoff | null {
       state: presentation.state as "retained" | "completed" | "failed",
     }))
   }
-  let morph: FluidGlassPresentationHandoff["morph"] = null
-  if (value.morph !== undefined && value.morph !== null) {
-    const raw = value.morph
-    const source = isObject(raw) ? parseMorphEndpoint(raw.source) : null
-    const destination = isObject(raw)
-      ? parseMorphEndpoint(raw.destination)
-      : null
-    if (
-      !isObject(raw) ||
-      typeof raw.transition_id !== "string" ||
-      raw.transition_id.length === 0 ||
-      !["active", "settling", "completed", "failed"].includes(
-        String(raw.state),
-      ) ||
-      !["surface-local", "output-local"].includes(
-        String(raw.coordinate_space ?? "surface-local"),
-      ) ||
-      !finiteInteger(raw.anchor_ms) ||
-      !finiteInteger(raw.duration_ms) ||
-      raw.duration_ms === 0 ||
-      raw.easing !== "ease-out-cubic" ||
-      !source ||
-      !destination
-    ) {
-      return null
-    }
-    morph = Object.freeze({
-      transitionId: raw.transition_id,
-      state: raw.state as "active" | "settling" | "completed" | "failed",
-      coordinateSpace: (raw.coordinate_space ?? "surface-local") as
-        "surface-local" | "output-local",
-      anchorMs: raw.anchor_ms,
-      durationMs: raw.duration_ms,
-      easing: "ease-out-cubic" as const,
-      source,
-      destination,
-    })
-  }
   return Object.freeze({
     targetId: value.target_id,
     sourceGeneration: value.source_generation,
     successorGeneration: value.successor_generation,
     expiresAtMs: value.expires_at_ms,
     state: value.state as "retained" | "completed" | "failed",
-    morph,
     presentations: Object.freeze(presentations),
   })
 }
@@ -269,19 +203,6 @@ export function parseCapabilities(payload: string): FluidGlassResult<FluidGlassC
     const handoffTargetKinds = isObject(handoffs)
       ? stringArray(handoffs.target_kinds)
       : null
-    const morph = isObject(handoffs) && isObject(handoffs.geometry_morph)
-      ? handoffs.geometry_morph
-      : null
-    const morphShapes = morph ? stringArray(morph.shapes) : null
-    const morphEasings = morph ? stringArray(morph.easings) : null
-    const morphCoordinateSpaces = morph
-      ? (
-          stringArray(morph.coordinate_spaces) ??
-            (morph.coordinate_space === "surface-local"
-              ? Object.freeze(["surface-local"])
-              : null)
-        )
-      : null
     if (
       !isObject(handoffs) ||
       handoffs.retain_until_drawn !== true ||
@@ -299,36 +220,6 @@ export function parseCapabilities(payload: string): FluidGlassResult<FluidGlassC
       retainUntilDrawn: true,
       targetKinds: handoffTargetKinds,
       maximumTimeoutMs: limits.presentation_handoff_ms,
-      geometryMorph: morph === null
-        ? null
-        : (
-            morph.layer_targets === true &&
-              morph.coordinate_space === "surface-local" &&
-              morphCoordinateSpaces &&
-              morphCoordinateSpaces.includes("surface-local") &&
-              morphCoordinateSpaces.every((space) =>
-                space === "surface-local" || space === "output-local"
-              ) &&
-              morphShapes &&
-              morphEasings &&
-              morph.anchor === "compositor-monotonic" &&
-              typeof morph.reversal === "boolean" &&
-              finiteInteger(limits.presentation_morph_ms) &&
-              limits.presentation_morph_ms > 0
-          )
-          ? Object.freeze({
-              layerTargets: true,
-              coordinateSpace: "surface-local" as const,
-              coordinateSpaces: morphCoordinateSpaces as readonly (
-                "surface-local" | "output-local"
-              )[],
-              shapes: morphShapes,
-              easings: morphEasings,
-              anchor: "compositor-monotonic" as const,
-              reversal: morph.reversal,
-              maximumDurationMs: limits.presentation_morph_ms,
-            })
-          : null,
     })
   }
   if (isObject(value) && value.visibility_transitions !== undefined) {

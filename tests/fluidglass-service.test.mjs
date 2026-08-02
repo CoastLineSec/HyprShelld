@@ -131,32 +131,6 @@ class FakeClient {
         successorGeneration: replacement.generation,
         expiresAtMs: 750,
         state: "retained",
-        morph: handoff.morph
-          ? {
-              transitionId: handoff.morph.transition_id,
-              state: "active",
-              coordinateSpace:
-                handoff.morph.coordinate_space ?? "surface-local",
-              anchorMs: 1000,
-              durationMs: handoff.morph.duration_ms,
-              easing: "ease-out-cubic",
-              source: {
-                rect: handoff.morph.source?.rect ??
-                  { x: 12, y: 8, width: 1256, height: 44 },
-                radius: handoff.morph.source?.radius ?? 18,
-              },
-              destination: {
-                rect: handoff.morph.destination?.rect ?? {
-                    x: replacement.targets[0].geometry.x,
-                    y: replacement.targets[0].geometry.y,
-                    width: replacement.targets[0].geometry.width,
-                    height: replacement.targets[0].geometry.height,
-                  },
-                radius: handoff.morph.destination?.radius ??
-                  replacement.targets[0].shape.radius,
-              },
-            }
-          : null,
         presentations: [{
           output: "DP-1",
           outputGeneration: 1,
@@ -311,29 +285,8 @@ function enablePresentationHandoffs(client) {
       retainUntilDrawn: true,
       targetKinds: ["layer"],
       maximumTimeoutMs: 2000,
-      geometryMorph: null,
     },
   })
-}
-
-function enablePresentationMorphs(client) {
-  enablePresentationHandoffs(client)
-  client.capabilityResult.value.presentationHandoffs.geometryMorph = {
-    layerTargets: true,
-    coordinateSpace: "surface-local",
-    coordinateSpaces: ["surface-local"],
-    shapes: ["rounded-rect-uniform-radius"],
-    easings: ["ease-out-cubic"],
-    anchor: "compositor-monotonic",
-    reversal: true,
-    maximumDurationMs: 1000,
-  }
-}
-
-function enableOutputLocalPresentationMorphs(client) {
-  enablePresentationMorphs(client)
-  client.capabilityResult.value.presentationHandoffs.geometryMorph
-    .coordinateSpaces = ["surface-local", "output-local"]
 }
 
 function enableVisibilityTransitions(client) {
@@ -882,183 +835,6 @@ test("a changed target cannot revoke an unchanged drawn monitor", async () => {
   assert.equal(service.status.retainedTargets, 1)
 })
 
-test("capability-gated morph returns authoritative compositor timing", async () => {
-  const { service, client, options } = harness()
-  enablePresentationMorphs(client)
-  await service.start(options)
-  client.inspectResults.push(inspection({
-    generation: 2,
-    presentationStates: ["drawn"],
-  }))
-  await service.setDesiredTargets([target()])
-  client.inspectResults.push(inspection({
-    generation: 3,
-    presentationStates: ["attached"],
-    handoff: retainedHandoff("bar-DP-1", "DP-1"),
-  }))
-  const publication = await service.setDesiredTargets(
-    [attachedTarget()],
-    {
-      handoffTargetIds: ["bar-DP-1"],
-      morphs: [{
-        targetId: "bar-DP-1",
-        transitionId: "dash-morph-1",
-        durationMs: 240,
-        easing: "ease-out-cubic",
-      }],
-    },
-  )
-  const replacement = client.calls
-    .filter(({ operation }) => operation === "session.replace")
-    .at(-1).replacement
-  assert.deepEqual(replacement.handoffs[0].morph, {
-    transition_id: "dash-morph-1",
-    duration_ms: 240,
-    easing: "ease-out-cubic",
-    anchor: "compositor-monotonic",
-  })
-  assert.equal(service.status.presentationMorphSupported, true)
-  assert.equal(publication.acceptedMorphs.length, 1)
-  assert.equal(publication.acceptedMorphs[0].transitionId, "dash-morph-1")
-  assert.deepEqual(publication.acceptedMorphs[0].destination, {
-    rect: { x: 0, y: 0, width: 1280, height: 44 },
-    radius: 0,
-  })
-})
-
-test("rapid reversal supersedes an in-flight morph without dropping continuity", async () => {
-  const { service, client, options } = harness()
-  enablePresentationMorphs(client)
-  await service.start(options)
-  client.inspectResults.push(inspection({
-    generation: 2,
-    presentationStates: ["drawn"],
-  }))
-  await service.setDesiredTargets([target()])
-
-  const firstReplacement = deferred()
-  client.replaceResults.push(firstReplacement.promise)
-  const attaching = service.setDesiredTargets(
-    [attachedTarget()],
-    {
-      handoffTargetIds: ["bar-DP-1"],
-      morphs: [{
-        targetId: "bar-DP-1",
-        transitionId: "dash-morph-attach",
-        durationMs: 240,
-        easing: "ease-out-cubic",
-      }],
-    },
-  )
-  await Promise.resolve()
-  const restoring = service.setDesiredTargets(
-    [target()],
-    {
-      handoffTargetIds: ["bar-DP-1"],
-      morphs: [{
-        targetId: "bar-DP-1",
-        transitionId: "dash-morph-restore",
-        durationMs: 240,
-        easing: "ease-out-cubic",
-      }],
-    },
-  )
-  firstReplacement.resolve(ok({
-    owner: "client:hyprglassshell:session-1",
-    generation: 3,
-    expiresAtMs: 3_000,
-    handoffs: [{
-      ...retainedHandoff("bar-DP-1", "DP-1", 2, 3),
-      morph: {
-        transitionId: "dash-morph-attach",
-        state: "active",
-        anchorMs: 1_000,
-        durationMs: 240,
-        easing: "ease-out-cubic",
-        source: {
-          rect: { x: 12, y: 8, width: 1256, height: 44 },
-          radius: 18,
-        },
-        destination: {
-          rect: { x: 0, y: 0, width: 1280, height: 44 },
-          radius: 0,
-        },
-      },
-    }],
-  }))
-  const [, restored] = await Promise.all([attaching, restoring])
-  const replacements = client.calls
-    .filter(({ operation }) => operation === "session.replace")
-    .slice(-2)
-  assert.equal(replacements[0].replacement.generation, 3)
-  assert.equal(
-    replacements[0].replacement.handoffs[0].morph.transition_id,
-    "dash-morph-attach",
-  )
-  assert.equal(replacements[1].replacement.generation, 4)
-  assert.equal(replacements[1].replacement.handoffs[0].source_generation, 3)
-  assert.equal(
-    replacements[1].replacement.handoffs[0].morph.transition_id,
-    "dash-morph-restore",
-  )
-  assert.equal(restored.acceptedMorphs[0].transitionId, "dash-morph-restore")
-})
-
-test("output-local morph is serialized only when the plugin advertises it", async () => {
-  const { service, client, options } = harness()
-  enableOutputLocalPresentationMorphs(client)
-  await service.start(options)
-  client.inspectResults.push(inspection({
-    generation: 2,
-    presentationStates: ["drawn"],
-  }))
-  await service.setDesiredTargets([target()])
-  client.inspectResults.push(inspection({
-    generation: 3,
-    presentationStates: ["attached"],
-    handoff: retainedHandoff("bar-DP-1", "DP-1"),
-  }))
-  const source = {
-    rect: { x: 12, y: 48, width: 1256, height: 44 },
-    radius: 18,
-  }
-  const destination = {
-    rect: { x: 0, y: 56, width: 1280, height: 44 },
-    radius: 0,
-  }
-  const publication = await service.setDesiredTargets(
-    [attachedTarget()],
-    {
-      handoffTargetIds: ["bar-DP-1"],
-      morphs: [{
-        targetId: "bar-DP-1",
-        transitionId: "dash-bottom-attach",
-        durationMs: 240,
-        easing: "ease-out-cubic",
-        coordinateSpace: "output-local",
-        source,
-        destination,
-      }],
-    },
-  )
-  const wire = client.calls
-    .filter(({ operation }) => operation === "session.replace")
-    .at(-1).replacement.handoffs[0].morph
-  assert.deepEqual(wire, {
-    transition_id: "dash-bottom-attach",
-    duration_ms: 240,
-    easing: "ease-out-cubic",
-    anchor: "compositor-monotonic",
-    coordinate_space: "output-local",
-    source,
-    destination,
-  })
-  assert.equal(service.status.presentationOutputLocalMorphSupported, true)
-  assert.deepEqual(publication.acceptedMorphs[0].source, source)
-  assert.deepEqual(publication.acceptedMorphs[0].destination, destination)
-  assert.equal(publication.acceptedMorphs[0].coordinateSpace, "output-local")
-})
-
 test("capability-gated visibility transition returns compositor timing", async () => {
   const { service, client, options } = harness()
   enablePresentationHandoffs(client)
@@ -1438,48 +1214,6 @@ test("visibility rejection preserves valid monitor presentation handoffs", async
   assert.equal(service.status.neutralTargets, 0)
 })
 
-test("old morph capability omits unsupported output-local fields", async () => {
-  const { service, client, options } = harness()
-  enablePresentationMorphs(client)
-  await service.start(options)
-  client.inspectResults.push(inspection({
-    generation: 2,
-    presentationStates: ["drawn"],
-  }))
-  await service.setDesiredTargets([target()])
-  client.inspectResults.push(inspection({
-    generation: 3,
-    presentationStates: ["attached"],
-    handoff: retainedHandoff("bar-DP-1", "DP-1"),
-  }))
-  await service.setDesiredTargets(
-    [attachedTarget()],
-    {
-      handoffTargetIds: ["bar-DP-1"],
-      morphs: [{
-        targetId: "bar-DP-1",
-        transitionId: "unsupported-output-space",
-        durationMs: 240,
-        easing: "ease-out-cubic",
-        coordinateSpace: "output-local",
-        source: {
-          rect: { x: 12, y: 48, width: 1256, height: 44 },
-          radius: 18,
-        },
-        destination: {
-          rect: { x: 0, y: 56, width: 1280, height: 44 },
-          radius: 0,
-        },
-      }],
-    },
-  )
-  const wire = client.calls
-    .filter(({ operation }) => operation === "session.replace")
-    .at(-1).replacement.handoffs[0]
-  assert.equal(wire.morph, undefined)
-  assert.equal(service.status.presentationOutputLocalMorphSupported, false)
-})
-
 test("rejected attachment handoff retries without the extension and restores neutral", async () => {
   const { service, client, options } = harness()
   enablePresentationHandoffs(client)
@@ -1584,36 +1318,6 @@ test("older plugins never receive presentation handoff fields", async () => {
   assert.equal(service.status.presentationHandoffSupported, false)
   assert.equal(service.isTargetPresented("bar-DP-1"), false)
   assert.deepEqual(publication.acceptedHandoffTargetIds, [])
-})
-
-test("handoff-only plugins never receive unsupported morph fields", async () => {
-  const { service, client, options } = harness()
-  enablePresentationHandoffs(client)
-  await service.start(options)
-  client.inspectResults.push(inspection({
-    generation: 2,
-    presentationStates: ["drawn"],
-  }))
-  await service.setDesiredTargets([target()])
-  const publication = await service.setDesiredTargets(
-    [attachedTarget()],
-    {
-      handoffTargetIds: ["bar-DP-1"],
-      morphs: [{
-        targetId: "bar-DP-1",
-        transitionId: "unsupported-morph",
-        durationMs: 240,
-        easing: "ease-out-cubic",
-      }],
-    },
-  )
-  const replacement = client.calls
-    .filter(({ operation }) => operation === "session.replace")
-    .at(-1).replacement
-  assert.equal(replacement.handoffs.length, 1)
-  assert.equal("morph" in replacement.handoffs[0], false)
-  assert.equal(publication.acceptedHandoffTargetIds[0], "bar-DP-1")
-  assert.deepEqual(publication.acceptedMorphs, [])
 })
 
 test("handoff failure, plugin loss, and teardown revoke retained presentation", async () => {

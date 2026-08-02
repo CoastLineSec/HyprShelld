@@ -15,17 +15,12 @@ import {
   type BarRect,
 } from "./geometry.ts"
 import { workspaceCharacterLimit } from "./layout.ts"
-import {
-  barTransitionFrame,
-  morphMatchesDestination,
-} from "./transition.ts"
 import type {
   BarClockView,
   BarTransitionStatus,
   BarWorkspaceView,
 } from "./types.ts"
 import type { DashPanelEdge } from "../dash/types.ts"
-import type { FluidGlassPresentationMorph } from "../services/fluidglass/types.ts"
 import type {
   FluidGlassVisibilityTransition,
 } from "../services/fluidglass/types.ts"
@@ -57,11 +52,6 @@ export interface BarSurfaceHandle {
   readonly window: Astal.Window
   animationsEnabled(): boolean
   transitionStatus(): BarTransitionStatus
-  prepareMorph(geometry: BarGeometry): Promise<void>
-  startMorph(
-    morph: FluidGlassPresentationMorph,
-    geometry: BarGeometry,
-  ): boolean
   setGlassReady(ready: boolean): void
   setGeometry(geometry: BarGeometry | null): void
   setWorkspace(workspace: BarWorkspaceView): void
@@ -267,12 +257,9 @@ export function BarSurface({
   let radiusProvider: Gtk.CssProvider | null = null
   let appliedRadius: number | null = null
   let transitionRevision = 0
-  const prepareWaiters = new Set<() => void>()
   let currentMonitorRect = geometry?.monitorRect ?? null
   let currentRadius = geometry?.corners.topLeft ?? 0
   let destinationGeometry = geometry
-  let transitionState: BarTransitionStatus["state"] = "settled"
-  let activeMorph: FluidGlassPresentationMorph | null = null
   let envelopeExtent = geometry?.envelopeExtent ?? 0
   let exclusiveZone = geometry ? barReservedExtent(geometry) : 0
   let visibilityOffset: Readonly<{ x: number; y: number }> =
@@ -519,8 +506,6 @@ export function BarSurface({
     removeTickCallback()
     finishVisibility(true)
     resetVisibilityVisual()
-    transitionState = "settled"
-    activeMorph = null
     destinationGeometry = value
     if (!value) {
       content.visible = false
@@ -672,123 +657,24 @@ export function BarSurface({
     },
     transitionStatus(): BarTransitionStatus {
       return Object.freeze({
-        state: transitionState,
-        transitionId: activeMorph?.transitionId ?? null,
-        coordinateSpace: activeMorph?.coordinateSpace ?? null,
-        source: activeMorph?.source ?? null,
+        state: "settled" as const,
         current: currentMonitorRect
           ? Object.freeze({
               rect: currentMonitorRect,
               radius: currentRadius,
             })
           : null,
-        destination: activeMorph?.destination ?? (
-          destinationGeometry
-            ? Object.freeze({
-                rect: destinationGeometry.monitorRect,
-                radius: destinationGeometry.corners.topLeft,
-              })
-            : null
-        ),
-        durationMs: activeMorph?.durationMs ?? null,
+        destination: destinationGeometry
+          ? Object.freeze({
+              rect: destinationGeometry.monitorRect,
+              radius: destinationGeometry.corners.topLeft,
+            })
+          : null,
         envelopeExtent,
         exclusiveZone,
         reducedMotion:
           Gtk.Settings.get_default()?.gtk_enable_animations === false,
       })
-    },
-    prepareMorph(value: BarGeometry): Promise<void> {
-      if (destroyed || !content || !envelope || !sizing) {
-        return Promise.resolve()
-      }
-      removeTickCallback()
-      finishVisibility(true)
-      const previousDestination = destinationGeometry
-      destinationGeometry = value
-      transitionState = "preparing"
-      const transitionEnvelopeExtent = Math.max(
-        previousDestination?.envelopeExtent ?? 0,
-        value.envelopeExtent,
-        envelopeExtent,
-      )
-      setEnvelopeExtent(transitionEnvelopeExtent)
-      Gtk4LayerShell.set_exclusive_zone(
-        window,
-        barReservedExtent(value),
-      )
-      exclusiveZone = barReservedExtent(value)
-      if (currentMonitorRect) {
-        applyVisualGeometry(
-          currentMonitorRect,
-          currentRadius,
-          transitionEnvelopeExtent,
-        )
-      }
-      return new Promise((resolve) => {
-        const finish = (): void => {
-          if (!prepareWaiters.delete(finish)) return
-          resolve()
-        }
-        prepareWaiters.add(finish)
-        content!.add_tick_callback(() => {
-          finish()
-          return false
-        })
-      })
-    },
-    startMorph(
-      morph: FluidGlassPresentationMorph,
-      value: BarGeometry,
-    ): boolean {
-      const destination = {
-        rect: morph.coordinateSpace === "output-local"
-          ? value.monitorRect
-          : value.surfaceRect,
-        radius: value.corners.topLeft,
-      }
-      if (
-        destroyed ||
-        !content ||
-        !envelope ||
-        morph.state !== "active" ||
-        !morphMatchesDestination(morph, destination)
-      ) {
-        applyGeometry(value)
-        return false
-      }
-      removeTickCallback()
-      destinationGeometry = value
-      transitionState = "active"
-      activeMorph = morph
-      const transitionEnvelopeExtent = Math.max(
-        envelopeExtent,
-        value.envelopeExtent,
-      )
-      const revision = transitionRevision
-      tickCallback = content.add_tick_callback((_widget, frameClock) => {
-        if (
-          destroyed ||
-          !content ||
-          revision !== transitionRevision
-        ) {
-          tickCallback = 0
-          return false
-        }
-        const frame = barTransitionFrame(
-          morph,
-          frameClock.get_frame_time() / 1_000,
-        )
-        applyVisualGeometry(
-          frame.rect,
-          frame.radius,
-          transitionEnvelopeExtent,
-        )
-        if (!frame.complete) return true
-        tickCallback = 0
-        applyGeometry(value)
-        return false
-      })
-      return true
     },
     setGlassReady(ready: boolean): void {
       if (destroyed || !content) return
@@ -915,7 +801,6 @@ export function BarSurface({
       destroyed = true
       removeTickCallback()
       finishVisibility(true)
-      for (const finish of prepareWaiters) finish()
       if (realizeSignal !== 0) {
         window.disconnect(realizeSignal)
         realizeSignal = 0

@@ -375,7 +375,7 @@ test("fullscreen visibility is capability gated and uses authoritative draw timi
   )
 })
 
-test("configuration reload reuses the authoritative geometry and morph path", () => {
+test("configuration reload reuses the authoritative geometry path", () => {
   assert.match(
     surfaceManagerSource,
     /floatingGeometriesEqual\(/,

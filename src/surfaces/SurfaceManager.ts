@@ -41,7 +41,6 @@ import {
 } from "../dash/monitorTarget.ts"
 import type {
   FluidGlassLayerTarget,
-  FluidGlassPresentationMorph,
   FluidGlassStatus,
   FluidGlassVisibilityTransition,
 } from "../services/fluidglass/types.ts"
@@ -132,7 +131,6 @@ export interface SurfaceVisibilityRequest {
 
 export interface SurfaceTargetUpdateResult {
   readonly acceptedHandoffTargetIds: readonly string[]
-  readonly acceptedMorphs?: readonly FluidGlassPresentationMorph[]
   readonly acceptedVisibilityTransitions?:
     readonly FluidGlassVisibilityTransition[]
 }
@@ -248,12 +246,8 @@ export class SurfaceManager {
           recreation: entry.recreation,
           transition: entry.surface?.transitionStatus() ?? Object.freeze({
             state: "settled" as const,
-            transitionId: null,
-            coordinateSpace: null,
-            source: null,
             current: null,
             destination: null,
-            durationMs: null,
             envelopeExtent: 0,
             exclusiveZone: 0,
             reducedMotion: false,
@@ -351,7 +345,6 @@ export class SurfaceManager {
     void Promise.resolve(listener(Object.freeze({
       targets: this.glassTargets,
       handoffTargetIds: Object.freeze([]),
-      morphs: Object.freeze([]),
       visibilityTransitions: Object.freeze([]),
     }))).catch(() => {})
     return () => this.targetListeners.delete(listener)
@@ -900,15 +893,6 @@ export class SurfaceManager {
       results.flatMap((result) =>
         result.status === "fulfilled"
           ? result.value.acceptedHandoffTargetIds
-          : []
-      ),
-    )
-    const acceptedMorphs = new Map(
-      results.flatMap((result) =>
-        result.status === "fulfilled"
-          ? (result.value.acceptedMorphs ?? []).map(
-              (morph) => [morph.transitionId, morph] as const,
-            )
           : []
       ),
     )

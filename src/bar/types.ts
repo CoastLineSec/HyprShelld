@@ -44,13 +44,9 @@ export interface BarClockView {
 }
 
 export interface BarTransitionStatus {
-  readonly state: "settled" | "preparing" | "active"
-  readonly transitionId: string | null
-  readonly coordinateSpace: "surface-local" | "output-local" | null
-  readonly source: Readonly<{ rect: BarRect; radius: number }> | null
+  readonly state: "settled"
   readonly current: Readonly<{ rect: BarRect; radius: number }> | null
   readonly destination: Readonly<{ rect: BarRect; radius: number }> | null
-  readonly durationMs: number | null
   readonly envelopeExtent: number
   readonly exclusiveZone: number
   readonly reducedMotion: boolean

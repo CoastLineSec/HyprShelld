@@ -828,11 +828,6 @@ async function executeHarness() {
     assert.equal(final.fluidGlass.pluginAvailable, true)
     assert.equal(final.fluidGlass.protocolCompatible, true)
     assert.equal(final.fluidGlass.presentationHandoffSupported, true)
-    assert.equal(final.fluidGlass.presentationMorphSupported, true)
-    assert.equal(
-      final.fluidGlass.presentationOutputLocalMorphSupported,
-      true,
-    )
     assert.equal(final.fluidGlass.rendererReady, true)
     assert.equal(final.fluidGlass.eventConnection, "connected")
     assert.equal(final.fluidGlass.desiredTargets, 1)
@@ -1152,13 +1147,7 @@ async function executeHarness() {
         transitionState: output?.transition?.state,
         envelopeExtent: output?.transition?.envelopeExtent,
         exclusiveZone: output?.transition?.exclusiveZone,
-        activeMorphs: pluginStatus.presentation_morphs?.active,
-        // Whether the shell believes a morph is even possible. Separates "the
-        // shell never asked" from "the plugin refused".
-        morphSupported: status?.fluidGlass?.presentationMorphSupported,
         handoffSupported: status?.fluidGlass?.presentationHandoffSupported,
-        outputLocalMorphSupported:
-          status?.fluidGlass?.presentationOutputLocalMorphSupported,
         phase: status?.fluidGlass?.phase,
         lastSynchronization: status?.fluidGlass?.lastSynchronization,
         lastErrorCode: status?.fluidGlass?.lastErrorCode,
@@ -1344,7 +1333,6 @@ async function executeHarness() {
         floating: { x: 12, y: 8, width: monitorWidth - 24, height: 44 },
         attached: { x: 0, y: 0, width: monitorWidth, height: 44 },
         reserved: 60,
-        coordinateSpace: "surface-local",
       },
       bottom: {
         orientation: "horizontal",
@@ -1362,7 +1350,6 @@ async function executeHarness() {
           height: 44,
         },
         reserved: 60,
-        coordinateSpace: "output-local",
       },
       left: {
         orientation: "vertical",
@@ -1375,7 +1362,6 @@ async function executeHarness() {
         },
         attached: { x: 0, y: 0, width: 44, height: monitorHeight },
         reserved: 68,
-        coordinateSpace: "surface-local",
       },
       right: {
         orientation: "vertical",
@@ -1393,7 +1379,6 @@ async function executeHarness() {
           height: monitorHeight,
         },
         reserved: 68,
-        coordinateSpace: "output-local",
       },
     }
     for (const edge of ["bottom", "left", "right", "top"]) {

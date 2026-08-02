@@ -12,8 +12,6 @@ export interface RequestContext {
     pluginAvailable: boolean
     protocolCompatible: boolean
     presentationHandoffSupported: boolean
-    presentationMorphSupported: boolean
-    presentationOutputLocalMorphSupported: boolean
     visibilityTransitionSupported: boolean
     rendererReady: boolean
     eventConnection: string
@@ -96,11 +94,6 @@ export function routeRequest(
           protocolCompatible: context.fluidGlass?.protocolCompatible ?? false,
           presentationHandoffSupported:
             context.fluidGlass?.presentationHandoffSupported ?? false,
-          presentationMorphSupported:
-            context.fluidGlass?.presentationMorphSupported ?? false,
-          presentationOutputLocalMorphSupported:
-            context.fluidGlass
-              ?.presentationOutputLocalMorphSupported ?? false,
           visibilityTransitionSupported:
             context.fluidGlass?.visibilityTransitionSupported ?? false,
           rendererReady: context.fluidGlass?.rendererReady ?? false,

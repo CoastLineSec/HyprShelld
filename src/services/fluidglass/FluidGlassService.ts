@@ -13,7 +13,6 @@ import type {
   FluidGlassMaterial,
   FluidGlassPhase,
   FluidGlassPresentationHandoffRequest,
-  FluidGlassPresentationMorph,
   FluidGlassProtocolClient,
   FluidGlassSession,
   FluidGlassStatus,
@@ -44,7 +43,6 @@ export interface FluidGlassRetryPolicy {
 
 export interface FluidGlassTargetUpdateOptions {
   readonly handoffTargetIds?: readonly string[]
-  readonly morphs?: readonly FluidGlassTargetMorphRequest[]
   readonly visibilityTransitions?:
     readonly FluidGlassTargetVisibilityRequest[]
 }
@@ -68,26 +66,14 @@ export interface FluidGlassTargetVisibilityRequest {
   readonly namespace: string
 }
 
-export interface FluidGlassTargetMorphRequest {
-  readonly targetId: string
-  readonly transitionId: string
-  readonly durationMs: number
-  readonly easing: "ease-out-cubic"
-  readonly coordinateSpace?: "surface-local" | "output-local"
-  readonly source?: FluidGlassPresentationMorph["source"]
-  readonly destination?: FluidGlassPresentationMorph["destination"]
-}
-
 export interface FluidGlassTargetUpdateResult {
   readonly acceptedHandoffTargetIds: readonly string[]
-  readonly acceptedMorphs: readonly FluidGlassPresentationMorph[]
   readonly acceptedVisibilityTransitions:
     readonly FluidGlassVisibilityTransition[]
 }
 
 const NO_ACCEPTED_HANDOFFS: FluidGlassTargetUpdateResult = Object.freeze({
   acceptedHandoffTargetIds: Object.freeze([]),
-  acceptedMorphs: Object.freeze([]),
   acceptedVisibilityTransitions: Object.freeze([]),
 })
 
@@ -124,8 +110,6 @@ export class FluidGlassService {
   private pluginAvailable = false
   private protocolCompatible = false
   private presentationHandoffSupported = false
-  private presentationMorphSupported = false
-  private presentationOutputLocalMorphSupported = false
   private visibilityTransitionSupported = false
   private visibilityTransitionMaximumDurationMs = 0
   private visibilityTransitionTimeoutMs = 0
@@ -150,10 +134,6 @@ export class FluidGlassService {
   private requestedHandoffSourceGeneration: number | null = null
   private acceptedHandoffRevision = -1
   private acceptedHandoffs = new Set<string>()
-  private requestedMorphs =
-    new Map<string, FluidGlassTargetMorphRequest>()
-  private acceptedMorphs: readonly FluidGlassPresentationMorph[] =
-    Object.freeze([])
   private requestedVisibilityTransitions =
     new Map<string, FluidGlassTargetVisibilityRequest>()
   private requestedVisibilityRevision = -1
@@ -203,9 +183,6 @@ export class FluidGlassService {
       pluginAvailable: this.pluginAvailable,
       protocolCompatible: this.protocolCompatible,
       presentationHandoffSupported: this.presentationHandoffSupported,
-      presentationMorphSupported: this.presentationMorphSupported,
-      presentationOutputLocalMorphSupported:
-        this.presentationOutputLocalMorphSupported,
       visibilityTransitionSupported:
         this.visibilityTransitionSupported,
       rendererReady: this.rendererReady,
@@ -257,8 +234,6 @@ export class FluidGlassService {
     this.pluginAvailable = false
     this.protocolCompatible = false
     this.presentationHandoffSupported = false
-    this.presentationMorphSupported = false
-    this.presentationOutputLocalMorphSupported = false
     this.visibilityTransitionSupported = false
     this.visibilityTransitionMaximumDurationMs = 0
     this.visibilityTransitionTimeoutMs = 0
@@ -331,8 +306,6 @@ export class FluidGlassService {
       return NO_ACCEPTED_HANDOFFS
     }
     const handoffCandidates = new Set<string>()
-    const morphCandidates =
-      new Map<string, FluidGlassTargetMorphRequest>()
     const visibilityCandidates =
       new Map<string, FluidGlassTargetVisibilityRequest>()
     if (
@@ -360,43 +333,6 @@ export class FluidGlassService {
           this.isTargetPresented(targetId)
         ) {
           handoffCandidates.add(targetId)
-        }
-      }
-      if (this.presentationMorphSupported) {
-        for (const morph of options.morphs ?? []) {
-          if (
-            handoffCandidates.has(morph.targetId) &&
-            morph.durationMs > 0 &&
-            (
-              morph.coordinateSpace !== "output-local" ||
-              this.presentationOutputLocalMorphSupported
-            )
-          ) {
-            morphCandidates.set(
-              morph.targetId,
-              Object.freeze({
-                ...morph,
-                ...(morph.source
-                  ? {
-                      source: Object.freeze({
-                        rect: Object.freeze({ ...morph.source.rect }),
-                        radius: morph.source.radius,
-                      }),
-                    }
-                  : {}),
-                ...(morph.destination
-                  ? {
-                      destination: Object.freeze({
-                        rect: Object.freeze({
-                          ...morph.destination.rect,
-                        }),
-                        radius: morph.destination.radius,
-                      }),
-                    }
-                  : {}),
-              }),
-            )
-          }
         }
       }
     }
@@ -427,7 +363,6 @@ export class FluidGlassService {
     this.desiredRevision += 1
     const requestedRevision = this.desiredRevision
     this.requestedHandoffs = handoffCandidates
-    this.requestedMorphs = morphCandidates
     this.requestedHandoffRevision = handoffCandidates.size > 0
       ? this.desiredRevision
       : -1
@@ -436,7 +371,6 @@ export class FluidGlassService {
       : null
     this.acceptedHandoffRevision = -1
     this.acceptedHandoffs.clear()
-    this.acceptedMorphs = Object.freeze([])
     this.requestedVisibilityTransitions = visibilityCandidates
     this.requestedVisibilityRevision = visibilityCandidates.size > 0
       ? this.desiredRevision
@@ -478,7 +412,6 @@ export class FluidGlassService {
           left.localeCompare(right)
         ),
       ),
-      acceptedMorphs: this.acceptedMorphs,
       acceptedVisibilityTransitions: acceptedVisibility,
     })
   }
@@ -538,11 +471,9 @@ export class FluidGlassService {
       this.pluginAvailable = false
       this.protocolCompatible = false
       this.presentationHandoffSupported = false
-      this.presentationMorphSupported = false
-      this.presentationOutputLocalMorphSupported = false
       this.visibilityTransitionSupported = false
       this.visibilityTransitionMaximumDurationMs = 0
-    this.visibilityTransitionTimeoutMs = 0
+      this.visibilityTransitionTimeoutMs = 0
       this.presentationHandoffTimeoutMs = 0
       this.rendererReady = false
       this.retryAttempts = 0
@@ -566,8 +497,6 @@ export class FluidGlassService {
     this.pluginAvailable = false
     this.protocolCompatible = false
     this.presentationHandoffSupported = false
-    this.presentationMorphSupported = false
-    this.presentationOutputLocalMorphSupported = false
     this.visibilityTransitionSupported = false
     this.visibilityTransitionMaximumDurationMs = 0
     this.visibilityTransitionTimeoutMs = 0
@@ -626,22 +555,6 @@ export class FluidGlassService {
           handoffCapability?.maximumTimeoutMs ?? 0,
         )
       : 0
-    const morphCapability = handoffCapability?.geometryMorph
-    this.presentationMorphSupported =
-      this.presentationHandoffSupported &&
-      morphCapability?.layerTargets === true &&
-      morphCapability.coordinateSpace === "surface-local" &&
-      morphCapability.shapes.includes("rounded-rect-uniform-radius") &&
-      morphCapability.easings.includes("ease-out-cubic") &&
-      morphCapability.anchor === "compositor-monotonic" &&
-      morphCapability.reversal &&
-      morphCapability.maximumDurationMs > 0
-    const morphCoordinateSpaces: readonly string[] =
-      morphCapability?.coordinateSpaces ??
-        (morphCapability ? [morphCapability.coordinateSpace] : [])
-    this.presentationOutputLocalMorphSupported =
-      this.presentationMorphSupported &&
-      morphCoordinateSpaces.includes("output-local")
     const visibilityCapability =
       capabilities.value.visibilityTransitions
     this.visibilityTransitionSupported =
@@ -904,8 +817,6 @@ export class FluidGlassService {
     this.pluginAvailable = false
     this.protocolCompatible = false
     this.presentationHandoffSupported = false
-    this.presentationMorphSupported = false
-    this.presentationOutputLocalMorphSupported = false
     this.visibilityTransitionSupported = false
     this.visibilityTransitionMaximumDurationMs = 0
     this.visibilityTransitionTimeoutMs = 0
@@ -988,7 +899,6 @@ export class FluidGlassService {
               this.desired.has(targetId),
             )
           : []
-      const requestedMorphs = new Map(this.requestedMorphs)
       const requestedVisibility =
         this.requestedVisibilityRevision === revision
           ? new Map(this.requestedVisibilityTransitions)
@@ -1002,37 +912,6 @@ export class FluidGlassService {
             source_generation: session.generation,
             mode: "retain-until-drawn" as const,
             timeout_ms: this.presentationHandoffTimeoutMs,
-            ...(requestedMorphs.get(targetId)
-              ? {
-                  morph: {
-                    transition_id:
-                      requestedMorphs.get(targetId)!.transitionId,
-                    duration_ms: Math.min(
-                      requestedMorphs.get(targetId)!.durationMs,
-                      this.presentationHandoffTimeoutMs,
-                    ),
-                    easing: "ease-out-cubic" as const,
-                    anchor: "compositor-monotonic" as const,
-                    ...(requestedMorphs.get(targetId)!.coordinateSpace
-                      ? {
-                          coordinate_space:
-                            requestedMorphs.get(targetId)!.coordinateSpace,
-                        }
-                      : {}),
-                    ...(requestedMorphs.get(targetId)!.source
-                      ? {
-                          source: requestedMorphs.get(targetId)!.source,
-                        }
-                      : {}),
-                    ...(requestedMorphs.get(targetId)!.destination
-                      ? {
-                          destination:
-                            requestedMorphs.get(targetId)!.destination,
-                        }
-                      : {}),
-                  },
-                }
-              : {}),
           }))
       let handoffs = activeHandoffIds.length > 0
         ? wireHandoffs(activeHandoffIds)
@@ -1093,7 +972,6 @@ export class FluidGlassService {
           activeHandoffIds.splice(rejectedIndex, 1)
         this.continuing.delete(rejectedTargetId)
         this.requestedHandoffs.delete(rejectedTargetId)
-        this.requestedMorphs.delete(rejectedTargetId)
         handoffs = activeHandoffIds.length > 0
           ? wireHandoffs(activeHandoffIds)
           : undefined
@@ -1146,20 +1024,6 @@ export class FluidGlassService {
           )
           .map(({ targetId }) => targetId),
       )
-      const acceptedMorphs = (result.value.handoffs ?? [])
-        .flatMap((handoff) => {
-          const requested = requestedMorphs.get(handoff.targetId)
-          return (
-              requested &&
-              handoff.morph &&
-              handoff.morph.transitionId === requested.transitionId &&
-              handoff.morph.coordinateSpace ===
-                (requested.coordinateSpace ?? "surface-local") &&
-              handoff.morph.state === "active"
-            )
-            ? [handoff.morph]
-            : []
-        })
       const acceptedVisibility =
         (result.value.visibilityTransitions ?? [])
           .filter((transition) => {
@@ -1180,7 +1044,6 @@ export class FluidGlassService {
         this.retained = new Set(acceptedHandoffs)
         this.acceptedHandoffRevision = revision
         this.acceptedHandoffs = new Set(acceptedHandoffs)
-        this.acceptedMorphs = Object.freeze(acceptedMorphs)
         this.acceptedVisibilityTransitions =
           Object.freeze(acceptedVisibility)
       }
@@ -1190,7 +1053,6 @@ export class FluidGlassService {
       }
       if (this.requestedHandoffRevision === revision) {
         this.requestedHandoffs.clear()
-        this.requestedMorphs.clear()
         this.requestedHandoffRevision = -1
         this.requestedHandoffSourceGeneration = null
       }
@@ -1202,10 +1064,7 @@ export class FluidGlassService {
       )
       this.scheduleSessionTimers()
       if (targets.length > 0 && revision === this.desiredRevision) {
-        if (
-          acceptedMorphs.length > 0 ||
-          acceptedVisibility.length > 0
-        ) {
+        if (acceptedVisibility.length > 0) {
           this.requestInspection()
         } else {
           await this.refreshReadiness()
@@ -1283,8 +1142,6 @@ export class FluidGlassService {
     this.pluginAvailable = false
     this.protocolCompatible = false
     this.presentationHandoffSupported = false
-    this.presentationMorphSupported = false
-    this.presentationOutputLocalMorphSupported = false
     this.visibilityTransitionSupported = false
     this.visibilityTransitionMaximumDurationMs = 0
     this.visibilityTransitionTimeoutMs = 0
@@ -1537,8 +1394,6 @@ export class FluidGlassService {
     this.requestedHandoffSourceGeneration = null
     this.acceptedHandoffRevision = -1
     this.acceptedHandoffs.clear()
-    this.requestedMorphs.clear()
-    this.acceptedMorphs = Object.freeze([])
     this.requestedVisibilityTransitions.clear()
     this.requestedVisibilityRevision = -1
     this.acceptedVisibilityTransitions = Object.freeze([])
