@@ -19,8 +19,10 @@ import {
 import { delimiter, dirname, isAbsolute, join } from "node:path"
 import { tmpdir } from "node:os"
 import { fileURLToPath } from "node:url"
+import { assertBundleIsFresh } from "./bundleFreshness.mjs"
 
 const projectRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
+assertBundleIsFresh(projectRoot)
 const pluginRoot =
   process.env.HGS_HYPRFLUIDGLASS_ROOT ??
   join(dirname(projectRoot), "HyprFluidGlass")

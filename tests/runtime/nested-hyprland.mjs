@@ -17,8 +17,10 @@ import {
 } from "node:fs"
 import { delimiter, dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { assertBundleIsFresh } from "./bundleFreshness.mjs"
 
 const projectRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
+assertBundleIsFresh(projectRoot)
 const shellExecutable = join(projectRoot, "build", "hgs")
 const REQUIRED_TOOLS = [
   "Hyprland",
