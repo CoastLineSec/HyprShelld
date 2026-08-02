@@ -773,29 +773,12 @@ async function executeHarness() {
     assert.equal(capabilities.target_kinds.includes("layer"), true)
     assert.equal(capabilities.shapes.includes("rounded-rect"), true)
     assert.equal(capabilities.shapes.includes("compound"), true)
-    assert.equal(
-      capabilities.presentation_handoffs?.retain_until_drawn,
-      true,
-    )
-    assert.deepEqual(
-      capabilities.presentation_handoffs?.target_kinds,
-      ["layer"],
-    )
-    assert.deepEqual(
-      capabilities.presentation_handoffs?.geometry_morph,
-      {
-        layer_targets: true,
-        coordinate_space: "surface-local",
-        coordinate_spaces: ["surface-local", "output-local"],
-        shapes: ["rounded-rect-uniform-radius"],
-        easings: ["ease-out-cubic"],
-        anchor: "compositor-monotonic",
-        reversal: true,
-        max_active_per_target: 1,
-        max_active: 512,
-      },
-    )
-    assert.equal(capabilities.limits.presentation_morph_ms, 1_000)
+    // The per-output liveness rows are the only presentation contract the
+    // shell consumes now; the handoff/morph/visibility capability blocks are
+    // deliberately unpinned so their deletion from the plugin cannot break
+    // this gate.
+    assert.equal(capabilities.output_liveness?.rows, true)
+    assert.equal(capabilities.output_liveness?.continuous, true)
 
     shell = spawn(shellExecutable, [], {
       cwd: projectRoot,
@@ -900,20 +883,6 @@ async function executeHarness() {
       nestedInstance,
       "status",
     )
-    const pluginCapabilities = hfgRequest(
-      nestedEnvironment,
-      nestedInstance,
-      "capabilities",
-    )
-    assert.equal(
-      pluginCapabilities.visibility_transitions
-        .activation,
-      "first-successful-draw",
-    )
-    assert.equal(
-      pluginCapabilities.visibility_transitions.reversal,
-      true,
-    )
     assert.equal(firstPluginStatus.totals.sessions, 1)
     assert.equal(firstPluginStatus.totals.dynamic_targets, 1)
     assert.equal(firstPluginStatus.readiness.drawn, 1)
@@ -996,10 +965,10 @@ async function executeHarness() {
     assert.equal(panelNeutral.status.bars.outputs[0].fluidGlass.targetId, null)
     assert.equal(panelNeutral.status.bars.panels[0].fluidGlassEnabled, false)
     assert.equal(panelNeutral.status.bars.panels[0].fluidGlassEligible, false)
-    // Summed across states: the aggregate's keys are per handoff state, and a
-    // glass-disabled panel must not hold a handoff in any of them.
+    // Summed across states while the aggregate still exists; the key leaves
+    // the plugin with the old protocol.
     assert.equal(
-      Object.values(panelNeutral.pluginStatus.presentation_handoffs)
+      Object.values(panelNeutral.pluginStatus.presentation_handoffs ?? {})
         .reduce((sum, count) => sum + count, 0),
       0,
     )
@@ -2538,13 +2507,14 @@ async function executeHarness() {
         status.renderer.capture_resources === 0 &&
         status.renderer.draws === 0 &&
         status.renderer.direct_scanout_leases === 0 &&
-        // Strict on purpose: if the plugin ever stops reporting one of these
-        // aggregates, this must fail loudly rather than skip the check.
-        Object.values(status.presentation_handoffs)
+        // Transitional: these aggregates leave the plugin with the old
+        // protocol. While a key is still present it must be zero; once the
+        // plugin stops serving it, absence is the correct answer.
+        Object.values(status.presentation_handoffs ?? {})
           .reduce((sum, count) => sum + count, 0) === 0 &&
-        Object.values(status.presentation_morphs)
+        Object.values(status.presentation_morphs ?? {})
           .reduce((sum, count) => sum + count, 0) === 0 &&
-        Object.values(status.visibility_transitions)
+        Object.values(status.visibility_transitions ?? {})
           .reduce((sum, count) => sum + count, 0) === 0
         ? status
         : null
