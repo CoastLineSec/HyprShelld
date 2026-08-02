@@ -1143,14 +1143,41 @@ async function executeHarness() {
         nestedInstance,
         "status",
       )
-      return status?.bars?.outputs?.[0]?.attachment === "attached" &&
-        status?.bars?.outputs?.[0]?.presentation === "glass" &&
-        status?.bars?.outputs?.[0]?.transition?.state === "active" &&
-        status?.bars?.outputs?.[0]?.transition?.envelopeExtent === 60 &&
-        status?.bars?.outputs?.[0]?.transition?.exclusiveZone === 44 &&
-        pluginStatus.presentation_morphs?.active === 1
-        ? { status, pluginStatus }
-        : null
+      const output = status?.bars?.outputs?.[0]
+      const observed = {
+        attachment: output?.attachment,
+        presentation: output?.presentation,
+        transitionState: output?.transition?.state,
+        envelopeExtent: output?.transition?.envelopeExtent,
+        exclusiveZone: output?.transition?.exclusiveZone,
+        activeMorphs: pluginStatus.presentation_morphs?.active,
+      }
+      if (
+        observed.attachment === "attached" &&
+        observed.presentation === "glass" &&
+        observed.transitionState === "active" &&
+        observed.envelopeExtent === 60 &&
+        observed.exclusiveZone === 44 &&
+        observed.activeMorphs === 1
+      ) {
+        return { status, pluginStatus }
+      }
+      // Report what was actually seen, the way the reversed-morph poll below
+      // already does. A bare timeout says only that the conjunction never held,
+      // which leaves no way to tell a missing morph from a wrong extent.
+      throw new Error(
+        JSON.stringify({
+          expected: {
+            attachment: "attached",
+            presentation: "glass",
+            transitionState: "active",
+            envelopeExtent: 60,
+            exclusiveZone: 44,
+            activeMorphs: 1,
+          },
+          observed,
+        }),
+      )
     }, GLASS_TIMEOUT_MS)
     assert.equal(
       activeAttach.status.bars.outputs[0].transition.destination.radius,
