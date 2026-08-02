@@ -13,7 +13,7 @@ The environment verifier requires:
 - Gnim 1.9.1 or newer within major version 1
 - GJS 1.79 or newer
 - GTK 4 and gtk4-layer-shell
-- Node.js 20 or newer
+- Node.js 22.6 or newer
 - npm
 
 Hyprland is required to launch the shell or run the nested runtime check.

@@ -13,7 +13,11 @@ export const DEVELOPMENT_BASELINE = Object.freeze({
     minimumPatch: 1,
   }),
   node: Object.freeze({
-    minimumMajor: 20,
+    // The test runner uses --experimental-strip-types, which first shipped in
+    // Node 22.6; an older Node passes environment verification and then cannot
+    // run `npm test`.
+    minimumMajor: 22,
+    minimumMinor: 6,
   }),
 })
 
@@ -83,13 +87,18 @@ export function evaluateEnvironment(facts) {
   const node = requiredCommand("node", "Node.js")
   if (node) {
     const version = parseVersion(node.version)
-    if (!version || version.major < DEVELOPMENT_BASELINE.node.minimumMajor) {
+    const baseline = DEVELOPMENT_BASELINE.node
+    const supported = version &&
+      (version.major > baseline.minimumMajor ||
+        (version.major === baseline.minimumMajor &&
+          version.minor >= baseline.minimumMinor))
+    if (!supported) {
       add(
         "node-version",
         "Node.js version",
         "error",
         "unsupported-version",
-        `${node.version ?? "unknown"}; requires >=${DEVELOPMENT_BASELINE.node.minimumMajor}`,
+        `${node.version ?? "unknown"}; requires >=${baseline.minimumMajor}.${baseline.minimumMinor}`,
       )
     } else {
       add("node-version", "Node.js version", "ok", "supported", node.version)
