@@ -6,6 +6,7 @@ import {
   resolvePanelFluidGlassPolicy,
 } from "../src/surfaces/fluidGlassPolicy.ts"
 
+/** @returns {import("../src/services/fluidglass/types.ts").FluidGlassStatus} */
 function runtime(overrides = {}) {
   return {
     configured: true,
@@ -13,7 +14,7 @@ function runtime(overrides = {}) {
     pluginAvailable: true,
     protocolCompatible: true,
     presentationHandoffSupported: true,
-    presentationMorphSupported: true,
+    visibilityTransitionSupported: true,
     rendererReady: true,
     eventConnection: "connected",
     phase: "target-drawn",
@@ -21,6 +22,7 @@ function runtime(overrides = {}) {
     resolvedTargets: 1,
     drawnTargets: 1,
     retainedTargets: 0,
+    inactiveTargets: 0,
     neutralTargets: 0,
     activeGeneration: 2,
     fallbackRequired: false,

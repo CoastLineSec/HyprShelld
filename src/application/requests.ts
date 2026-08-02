@@ -27,7 +27,7 @@ export interface RequestContext {
     lastSynchronization: string
     maximumReadinessSequence: number
     compositorInstance: string | null
-    lastError: Readonly<{ code: string }> | null
+    lastError: Readonly<{ code: string; message?: string }> | null
   }>
   hyprland?: Readonly<{
     available: boolean

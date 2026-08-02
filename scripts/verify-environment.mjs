@@ -25,7 +25,9 @@ function run(command, args) {
   if (result.error) {
     return {
       available: false,
-      detail: result.error.code === "ENOENT" ? "not found in PATH" : result.error.message,
+      detail: /** @type {NodeJS.ErrnoException} */ (result.error).code === "ENOENT"
+        ? "not found in PATH"
+        : result.error.message,
     }
   }
   if (result.status !== 0) {
@@ -48,7 +50,7 @@ function packageMetadata(path) {
       throw new Error("version is missing")
     }
     return { available: true, path, version: parsed.version }
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     return { available: false, path, detail: error.message }
   }
 }
@@ -68,7 +70,7 @@ function generatedLink(path, expectedTarget) {
       }
     }
     return { status: "ok", detail: `${path} -> ${actualTarget}` }
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     return {
       status: error.code === "ENOENT" ? "missing" : "broken",
       detail: `${path}: ${error.message}`,
@@ -129,7 +131,7 @@ function generatedState(agsMetadata, gnimMetadata) {
       if (manifest.agsRoot !== realpathSync(agsRoot)) {
         stale.push(`declarations target AGS root ${manifest.agsRoot ?? "unknown"}`)
       }
-    } catch (error) {
+    } catch (/** @type {any} */ error) {
       stale.push(`declaration manifest is unreadable: ${error.message}`)
     }
   }
@@ -178,7 +180,7 @@ try {
   const report = evaluateEnvironment(collectFacts())
   console.log(formatEnvironmentReport(report))
   process.exitCode = report.ok ? 0 : 1
-} catch (error) {
+} catch (/** @type {any} */ error) {
   console.error(`Environment verification could not complete: ${error.message}`)
   process.exitCode = 1
 }

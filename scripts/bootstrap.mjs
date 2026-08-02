@@ -32,7 +32,7 @@ function readPackage(path, label) {
       throw new Error("version is missing")
     }
     return metadata
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     throw new Error(`${label} package metadata is unavailable at ${path}: ${error.message}`)
   }
 }
@@ -89,7 +89,7 @@ function ensureGeneratedLink(path, target) {
       // A broken generated link is safe to replace.
     }
     unlinkSync(path)
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     if (error.code !== "ENOENT") {
       throw error
     }
@@ -142,7 +142,7 @@ function replaceGeneratedDirectory(source, destination) {
   try {
     renameSync(source, destination)
     rmSync(backup, { recursive: true, force: true })
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     if (existsSync(backup) && !existsSync(destination)) {
       renameSync(backup, destination)
     }
@@ -255,7 +255,7 @@ try {
   console.log(
     `Generated local declarations for AGS ${agsMetadata.version} and Gnim ${gnimMetadata.version}.`,
   )
-} catch (error) {
+} catch (/** @type {any} */ error) {
   console.error(`Bootstrap failed: ${error.message}`)
   process.exitCode = 1
 } finally {

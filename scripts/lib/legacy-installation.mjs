@@ -24,7 +24,7 @@ export function parseUnitExecStart(content) {
     return { status: "malformed", detail: "unit has no usable ExecStart" }
   }
 
-  const value = values.at(-1)
+  const value = values[values.length - 1]
   const executableMatch = value.match(/^\s*(?:"([^"]+)"|'([^']+)'|(\S+))/)
   if (!executableMatch) {
     return { status: "malformed", detail: `could not parse ExecStart=${value}` }

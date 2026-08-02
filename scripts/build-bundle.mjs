@@ -26,6 +26,7 @@ const BUILD_DIR = join(PROJECT_ROOT, "build")
 // the floor means the payload was misread, not that the program shrank.
 const MINIMUM_MODULE_BYTES = 65_536
 
+/** @returns {never} */
 function fail(message) {
   // Thrown, not exited: the wrapper cleanup in build()'s finally must run on
   // every failure path, and process.exit would skip it.
@@ -41,7 +42,11 @@ function extractWrapper(lines) {
   if (openIndex === -1) {
     fail("ags bundle wrapper has no heredoc payload")
   }
-  const delimiter = /<<\s*'?(\w+)'?/.exec(lines[openIndex])[1]
+  const open = /<<\s*'?(\w+)'?/.exec(lines[openIndex])
+  if (!open) {
+    fail("ags bundle wrapper heredoc marker could not be parsed")
+  }
+  const delimiter = open[1]
   const closeIndex = lines.indexOf(delimiter, openIndex + 1)
   if (closeIndex === -1) {
     fail(`ags bundle wrapper heredoc is not terminated by ${delimiter}`)
@@ -134,7 +139,7 @@ try {
     fail("usage: build-bundle.mjs <entry> <name> <installed-module-path>")
   }
   build(entry, name, installedModule)
-} catch (error) {
+} catch (/** @type {any} */ error) {
   process.stderr.write(`build-bundle: ${error.message}\n`)
   process.exit(1)
 }

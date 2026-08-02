@@ -38,6 +38,7 @@ test("hide travel exits outward through every configured edge", () => {
 })
 
 test("accepted compositor timing controls visibility endpoints", () => {
+  /** @type {import("../src/services/fluidglass/types.ts").FluidGlassVisibilityTransition} */
   const transition = {
     targetId: "dash1.target.DP-2",
     transitionId: "hide-1",
@@ -71,6 +72,7 @@ test("accepted compositor timing controls visibility endpoints", () => {
 })
 
 test("reversal begins from the accepted current presentation", () => {
+  /** @type {import("../src/services/fluidglass/types.ts").FluidGlassVisibilityTransition} */
   const reverse = {
     targetId: "dash1.target.DP-2",
     transitionId: "reveal-2",
@@ -102,7 +104,7 @@ test("settled semantic states remain separate from fullscreen visibility", () =>
 })
 
 test("rapid visibility requests serialize and apply only the latest queued state", async () => {
-  let releaseFirst
+  let releaseFirst = /** @type {(value?: unknown) => void} */ (() => {})
   const first = new Promise((resolve) => {
     releaseFirst = resolve
   })
@@ -128,7 +130,7 @@ test("rapid visibility requests serialize and apply only the latest queued state
 })
 
 test("supersession invalidates active work before the next apply", async () => {
-  let releaseFirst
+  let releaseFirst = /** @type {(value?: unknown) => void} */ (() => {})
   const first = new Promise((resolve) => {
     releaseFirst = resolve
   })

@@ -9,8 +9,8 @@
     "bundle:settings": "node scripts/build-bundle.mjs src/settings/main.tsx hgs-settings /usr/share/hgs/hgs-settings.js",
     "bundle:shell": "node scripts/build-bundle.mjs src/main.tsx hgs /usr/share/hgs/hgs.js",
     "bundle:surfaces": "node scripts/build-bundle.mjs src/surfaces/main.tsx hgs-surfaces /usr/share/hgs/hgs-surfaces.js",
-    "check": "npm run verify:environment && npm run typecheck && npm run test && npm run bundle && npm run verify:systemd && npm run verify:install",
-    "check:fast": "npm run verify:environment && npm run typecheck && npm run test",
+    "check": "npm run verify:environment && npm run typecheck && npm run typecheck:tests && npm run test && npm run bundle && npm run verify:systemd && npm run verify:install",
+    "check:fast": "npm run verify:environment && npm run typecheck && npm run typecheck:tests && npm run test",
     "preflight:legacy": "node scripts/check-legacy-installation.mjs",
     "syntaxcheck": "tsc -p tsconfig.json --noEmit --noCheck",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
@@ -20,10 +20,12 @@
     "verify:install": "node --test tests/integration/install-layout.test.mjs",
     "verify:runtime": "npm run bundle && node tests/runtime/nested-hyprland.mjs",
     "verify:runtime:glass": "npm run bundle && node tests/runtime/nested-hyprland-glass.mjs",
-    "verify:systemd": "node scripts/verify-systemd.mjs"
+    "verify:systemd": "node scripts/verify-systemd.mjs",
+    "typecheck:tests": "tsc -p tsconfig.tests.json"
   },
   "devDependencies": {
     "@ts-for-gir/cli": "4.1.0",
+    "@types/node": "22.20.1",
     "typescript": "5.9.3"
   },
   "engines": {

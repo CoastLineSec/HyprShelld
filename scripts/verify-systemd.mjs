@@ -45,7 +45,7 @@ try {
   if (result.status !== 0) {
     process.exitCode = result.status ?? 1
   }
-} catch (error) {
+} catch (/** @type {any} */ error) {
   console.error(`systemd verification failed: ${error.message}`)
   process.exitCode = 1
 } finally {

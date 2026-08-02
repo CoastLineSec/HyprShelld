@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noImplicitAny": false,
+    "types": [
+      "node"
+    ]
+  },
+  // Burn-down: tests/fluidglass-service.test.mjs and
+  // tests/fluidglass-protocol.test.mjs join this include when the hardening
+  // pass rewrites their fixtures against production identity; typing the
+  // current fixtures would harden test code that phase deletes.
+  "include": [
+    "env.d.ts",
+    "@girs/**/*.d.ts",
+    ".generated/types/**/*.d.ts",
+    "scripts/**/*.mjs",
+    "tests/requests.test.mjs",
+    "tests/dash-panel-fluid-glass.test.mjs",
+    "tests/bar-visibility.test.mjs",
+    "tests/runtime/bundleFreshness.mjs"
+  ]
+}

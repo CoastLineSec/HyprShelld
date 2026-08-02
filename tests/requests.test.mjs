@@ -115,7 +115,17 @@ test("reports service ownership without exposing plugin secrets", () => {
         },
         runtimeInstanceIds: ["dash1@DP-1"],
       }],
-      clock: { available: true, text: "Mon, Jul 27 · 8:42 AM" },
+      clock: {
+        available: true,
+        text: "Mon, Jul 27 · 8:42 AM",
+        vertical: {
+          weekday: "Mon",
+          month: "Jul",
+          day: "27",
+          time: "8:42",
+          dayPeriod: "AM",
+        },
+      },
       outputs: [{
         panelId: "dash1",
         displayName: "Primary",
@@ -160,6 +170,8 @@ test("reports service ownership without exposing plugin secrets", () => {
           durationMs: null,
           destination: "attached",
           fallbackReason: null,
+          transitionState: "none",
+          retention: "live",
         },
         transition: {
           state: "settled",
@@ -241,12 +253,16 @@ test("reports service ownership without exposing plugin secrets", () => {
         },
       }],
     },
-    fluidGlass: {
+    // Cast on purpose: `token` is not a real status field. It is planted so
+    // the assertions below can prove the serializer never forwards fields it
+    // does not explicitly pick.
+    fluidGlass: /** @type {any} */ ({
       configured: true,
       transportActive: true,
       pluginAvailable: true,
       protocolCompatible: true,
       presentationHandoffSupported: true,
+      visibilityTransitionSupported: false,
       rendererReady: true,
       eventConnection: "connected",
       phase: "awaiting-draw-acknowledgement",
@@ -263,7 +279,7 @@ test("reports service ownership without exposing plugin secrets", () => {
       compositorInstance: "nested-signature",
       lastError: { code: "invalid-token", message: "owner-token" },
       token: "owner-token",
-    },
+    }),
   })
   const result = JSON.parse(response.response).result
   assert.equal(result.configuration.validity, "valid")

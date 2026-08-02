@@ -69,7 +69,7 @@ function inspectUserUnit(path) {
       path,
       execStart: parseUnitExecStart(content),
     }
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     return { exists: true, status: "unreadable", path, detail: error.message }
   }
 }
@@ -146,7 +146,7 @@ try {
   console.log(formatLegacyReport(report))
   const exitCodes = { none: 0, possible: 1, confirmed: 2 }
   process.exitCode = exitCodes[report.classification]
-} catch (error) {
+} catch (/** @type {any} */ error) {
   console.error(`Legacy installation preflight could not complete: ${error.message}`)
   process.exitCode = 1
 }
