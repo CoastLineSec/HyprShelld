@@ -72,7 +72,6 @@ export interface BarOutputStatus {
   readonly panelId: DashPanelId
   readonly displayName: string
   readonly instanceId: string
-  readonly monitor: string
   readonly outputId: string
   readonly connector: string
   readonly namespace: string

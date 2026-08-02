@@ -30,10 +30,7 @@ export function buildAboutPage(): Gtk.Widget {
       row(
         "Configuration",
         status.kind === "running"
-          ? String(
-              (status.status as Record<string, any>).configuration?.path ??
-                "unknown",
-            )
+          ? status.status.configuration.path ?? "built-in defaults"
           : "Only known while the shell is running.",
       ),
     )

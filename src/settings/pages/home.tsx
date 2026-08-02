@@ -36,11 +36,11 @@ function shellSummary(status: ShellStatus): { title: string; detail: string } {
     return { title: "Shell not responding", detail: status.reason }
   }
 
-  const result = status.status as Record<string, any>
-  const surfaces = result.surfaceProcess ?? {}
-  const bars = result.bars ?? {}
-  const panels = bars.count ?? 0
-  const restarts = surfaces.restarts ?? 0
+  const result = status.status
+  // `count` is on-screen panel instances (one panel definition fans out to
+  // one instance per monitor), which is what a user sees as "panels".
+  const panels = result.bars.count
+  const restarts = result.surfaceProcess.restarts
 
   const detail =
     restarts > 0
@@ -53,9 +53,8 @@ function shellSummary(status: ShellStatus): { title: string; detail: string } {
 
 function displaysDetail(status: ShellStatus): string {
   if (status.kind !== "running") return "Connected monitors and their layout"
-  const result = status.status as Record<string, any>
-  const outputs: any[] = result.bars?.outputs ?? []
-  const monitors = [...new Set(outputs.map((output) => String(output.monitor)))]
+  const outputs = status.status.bars.outputs
+  const monitors = [...new Set(outputs.map((output) => output.connector))]
   if (monitors.length === 0) return "Connected monitors and their layout"
   return monitors.join(", ")
 }

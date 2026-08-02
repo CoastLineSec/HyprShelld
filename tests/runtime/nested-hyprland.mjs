@@ -632,7 +632,7 @@ async function executeHarness() {
     assert.equal(status.result.bars.outputs[0].panelId, "dash1")
     assert.equal(status.result.bars.outputs[0].displayName, "Dash Panel")
     assert.equal(status.result.bars.outputs[0].instanceId, "dash1@WAYLAND-1")
-    assert.equal(status.result.bars.outputs[0].monitor, "WAYLAND-1")
+    assert.equal(status.result.bars.outputs[0].connector, "WAYLAND-1")
     assert.equal(
       status.result.bars.outputs[0].namespace,
       "hgs:dash:dash1:WAYLAND-1",
@@ -1782,7 +1782,7 @@ async function executeHarness() {
         return current.surfaceProcess?.state === "running" &&
           current.surfaceProcess?.restarts === 1 &&
           current.bars?.count === 1 &&
-          current.bars?.outputs?.[0]?.monitor === "WAYLAND-1"
+          current.bars?.outputs?.[0]?.connector === "WAYLAND-1"
           ? current
           : null
       },

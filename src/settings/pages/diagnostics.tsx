@@ -57,8 +57,7 @@ function shellGroup(status: ShellStatus): Adw.PreferencesGroup {
 
 function panelsGroup(status: ShellStatus): Adw.PreferencesGroup | null {
   if (status.kind !== "running") return null
-  const result = status.status as Record<string, any>
-  const outputs: any[] = result.bars?.outputs ?? []
+  const outputs = status.status.bars.outputs
 
   // GJS rejects an explicit undefined in a property initializer, so an absent
   // description has to be an absent key.
@@ -67,8 +66,8 @@ function panelsGroup(status: ShellStatus): Adw.PreferencesGroup | null {
   for (const output of outputs) {
     group.add(
       row(
-        String(output.monitor ?? "unknown"),
-        `${output.presentation ?? "unknown"} — ${output.attachment ?? "unknown"}`,
+        output.connector,
+        `${output.presentation} — ${output.attachment}`,
       ),
     )
   }
@@ -77,15 +76,14 @@ function panelsGroup(status: ShellStatus): Adw.PreferencesGroup | null {
 
 function glassGroup(status: ShellStatus): Adw.PreferencesGroup | null {
   if (status.kind !== "running") return null
-  const result = status.status as Record<string, any>
-  const glass = result.fluidGlass ?? {}
+  const glass = status.status.fluidGlass
 
   const group = new Adw.PreferencesGroup({ title: "Fluid Glass" })
   group.add(
     row(
       glass.configured ? "Enabled" : "Disabled",
       glass.configured
-        ? `${glass.drawnTargets ?? 0} of ${glass.desiredTargets ?? 0} drawn`
+        ? `${glass.drawnTargets} of ${glass.desiredTargets} drawn`
         : "Panels use the neutral material.",
     ),
   )
@@ -94,8 +92,8 @@ function glassGroup(status: ShellStatus): Adw.PreferencesGroup | null {
       row(
         "Renderer",
         glass.rendererReady
-          ? `ready — ${glass.phase ?? "unknown"}`
-          : `not ready — ${glass.lastErrorCode ?? glass.phase ?? "unknown"}`,
+          ? `ready — ${glass.phase}`
+          : `not ready — ${glass.lastErrorCode ?? glass.phase}`,
       ),
     )
   }

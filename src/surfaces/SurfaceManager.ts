@@ -211,6 +211,14 @@ export class SurfaceManager {
           entry.identity,
           entry.attachedResolution.geometry,
         )
+        const transition = entry.surface?.transitionStatus() ?? Object.freeze({
+          state: "settled" as const,
+          current: null,
+          destination: null,
+          envelopeExtent: 0,
+          exclusiveZone: 0,
+          reducedMotion: false,
+        })
         const fluidGlass = resolvePanelFluidGlassPolicy({
           panel: entry.panel,
           globalEnabled: this.globalFluidGlassEnabled,
@@ -223,7 +231,6 @@ export class SurfaceManager {
           panelId: entry.panel.id,
           displayName: entry.panel.displayName,
           instanceId: entry.identity.instanceId,
-          monitor: entry.connector,
           outputId: entry.outputId,
           connector: entry.connector,
           namespace: entry.identity.namespace,
@@ -244,21 +251,13 @@ export class SurfaceManager {
           edge: entry.panel.edge,
           orientation: panelOrientation(entry.panel.edge),
           recreation: entry.recreation,
-          transition: entry.surface?.transitionStatus() ?? Object.freeze({
-            state: "settled" as const,
-            current: null,
-            destination: null,
-            envelopeExtent: 0,
-            exclusiveZone: 0,
-            reducedMotion: false,
-          }),
+          transition,
           workspaceState: entry.workspaceState,
           visibility: Object.freeze({
             state: entry.visibilityState,
             mapped: entry.surface !== null,
             input: entry.visibilityInput,
-            exclusiveZone:
-              entry.surface?.transitionStatus().exclusiveZone ?? 0,
+            exclusiveZone: transition.exclusiveZone,
             transitionId:
               entry.visibilityTransition?.transitionId ?? null,
             direction:

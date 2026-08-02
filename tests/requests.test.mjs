@@ -52,7 +52,17 @@ test("defaults to a status response", () => {
         neutral: 0,
         hidden: 0,
         panels: [],
-        clock: { available: false, text: "Time unavailable" },
+        clock: {
+          available: false,
+          text: "Time unavailable",
+          vertical: {
+            weekday: "",
+            month: "",
+            day: "",
+            time: "",
+            dayPeriod: "",
+          },
+        },
         outputs: [],
       },
     },
@@ -130,7 +140,6 @@ test("reports service ownership without exposing plugin secrets", () => {
         panelId: "dash1",
         displayName: "Primary",
         instanceId: "dash1@DP-1",
-        monitor: "DP-1",
         outputId: "DP-1",
         connector: "DP-1",
         namespace: "hgs:dash:dash1:DP-1",
@@ -311,7 +320,7 @@ test("reports service ownership without exposing plugin secrets", () => {
   assert.equal(result.bars.outputs[0].panelId, "dash1")
   assert.equal(result.bars.outputs[0].displayName, "Primary")
   assert.equal(result.bars.outputs[0].instanceId, "dash1@DP-1")
-  assert.equal(result.bars.outputs[0].monitor, "DP-1")
+  assert.equal(result.bars.outputs[0].connector, "DP-1")
   assert.deepEqual(result.bars.outputs[0].fluidGlass, {
     panelEnabled: true,
     globalEnabled: true,

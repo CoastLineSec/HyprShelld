@@ -288,12 +288,10 @@ export function buildDashPanelPage(): Gtk.Widget {
   void readShellStatus()
     .then((status) => {
       if (status.kind !== "running") return
-      const result = status.status as Record<string, any>
-      const outputs: any[] = result.bars?.outputs ?? []
       connected = [
         ...new Set(
-          outputs
-            .map((output) => String(output.connector ?? output.monitor ?? ""))
+          status.status.bars.outputs
+            .map((output) => output.connector)
             .filter((connector) => connector.length > 0),
         ),
       ]
