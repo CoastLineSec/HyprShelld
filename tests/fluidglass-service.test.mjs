@@ -97,6 +97,7 @@ class FakeClient {
   async runtimeStatus(signal) {
     this.calls.push({ operation: "status", signal })
     return ok({
+      outputs: this.livenessOutputs ?? [],
       renderer: {
         state: "active",
         renderingReady: true,
@@ -276,6 +277,14 @@ function attachedTarget() {
       height: 44,
     },
   }
+}
+
+function enableOutputLiveness(client, outputs) {
+  client.capabilityResult = ok({
+    ...client.capabilityResult.value,
+    outputLiveness: true,
+  })
+  client.livenessOutputs = outputs
 }
 
 function enablePresentationHandoffs(client) {
@@ -1984,4 +1993,36 @@ test("ownership tokens never enter diagnostic records", async () => {
   await service.stop()
   const serialized = JSON.stringify(records)
   assert.equal(serialized.includes("token-1"), false)
+})
+
+test("a republish never clears the output liveness gate", async () => {
+  const { service, client, options } = harness()
+  enableOutputLiveness(client, [
+    { name: "DP-1", generation: 3, drawing: true },
+  ])
+  await service.start(options)
+  await service.setDesiredTargets([target()])
+  assert.deepEqual(service.status.drawingOutputs, ["DP-1"])
+
+  // The gate is level-triggered: publishing a new generation must not touch
+  // it. Only an observed row, or loss of the session, may.
+  await service.setDesiredTargets([attachedTarget()])
+  assert.deepEqual(service.status.drawingOutputs, ["DP-1"])
+
+  client.livenessOutputs = [
+    { name: "DP-1", generation: 3, drawing: false },
+  ]
+  await service.refreshReadiness()
+  assert.deepEqual(service.status.drawingOutputs, [])
+
+  client.livenessOutputs = [
+    { name: "DP-1", generation: 3, drawing: true },
+  ]
+  await service.refreshReadiness()
+  service.notifyPluginReload()
+  assert.deepEqual(
+    service.status.drawingOutputs,
+    [],
+    "plugin loss must fail the gate closed",
+  )
 })

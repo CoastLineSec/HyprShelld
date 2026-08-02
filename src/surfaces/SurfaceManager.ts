@@ -505,6 +505,29 @@ export class SurfaceManager {
     }
   }
 
+  /**
+   * Applies the per-output liveness verdicts to every entry at once.
+   *
+   * Level-triggered: an entry's glass class follows whether its output's
+   * liveness row reports drawing, so a republish that never changes the
+   * plugin's verdict never touches the panel. Uses the same deferred-idle
+   * revision discipline as setTargetGlassReady so a stale update cannot land
+   * on top of a newer one.
+   */
+  setOutputsDrawing(
+    drawingOutputs: readonly string[],
+    revision: number,
+  ): void {
+    const drawing = new Set(drawingOutputs)
+    for (const entry of this.entries.values()) {
+      this.setTargetGlassReady(
+        entry.identity.targetId,
+        drawing.has(entry.connector),
+        revision,
+      )
+    }
+  }
+
   setTargetGlassReady(
     targetId: string,
     ready: boolean,

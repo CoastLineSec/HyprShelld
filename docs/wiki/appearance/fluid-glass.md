@@ -69,37 +69,40 @@ material keeps the brightness it was calibrated for:
 }
 ```
 
-HyprGlassShell publishes one target for each current bar under:
+HyprGlassShell declares one glass target for each current bar, selected by
+its layer namespace:
 
 ```text
 hgs:dash:<panel-id>:<output-id>
 ```
 
-The target follows the panel's current geometry. A floating panel uses a rounded
-rectangle. A panel attached to a maximized workspace uses a full-span
-zero-radius rectangle.
+The declaration carries the material and corner shape only. The compositor
+reads the panel's position and visible area directly from the surface, every
+frame, including while Hyprland animates it — the shell never describes where
+the glass should be drawn.
 
 ## Safe presentation behavior
 
 Every bar begins with the neutral GTK material. Configuring Fluid Glass or
-finding the plugin is not enough to make that bar
-transparent. HyprGlassShell waits until the compositor reports that the exact
-current target was drawn.
+finding the plugin is not enough to make that bar transparent. HyprGlassShell
+waits until the compositor confirms that glass is drawing on that bar's
+output.
 
-The surface returns to the neutral material when current drawing can no longer
-be confirmed, including plugin or session loss, heartbeat failure, event
-disconnection, target replacement, monitor removal, and shutdown.
+The confirmation is continuous: the plugin reports, per output, whether glass
+is currently accounted for there. A configuration reload or panel change that
+does not alter what the compositor draws leaves the bar's presentation
+untouched. The surface returns to the neutral material when the plugin
+reports the output is no longer drawing, or when confirmation itself is lost
+— plugin or session loss, heartbeat failure, event disconnection, monitor
+removal, and shutdown.
 
-When a compatible plugin supports presentation handoff, changing a Dash Panel
-between floating and maximized attachment animates the glass with the panel.
-Glass remains continuous during the movement, including when the transition is
-reversed. Other drawn panels remain glass during the same update. When geometry
-morphing is unavailable, the panel safely changes directly between its endpoint
-shapes.
+Changing a Dash Panel between floating and maximized attachment moves the
+panel's surface, Hyprland animates that movement, and the glass follows the
+live position. Other bars are unaffected by the change.
 
-After a plugin reload, HyprGlassShell opens a fresh session, republishes the
-current target generation, and waits for a new draw confirmation before
-restoring glass presentation.
+After a plugin reload, HyprGlassShell opens a fresh session, republishes its
+declarations, and waits for a new per-output confirmation before restoring
+glass presentation.
 
 ## Inspect current state
 

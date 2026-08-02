@@ -194,6 +194,11 @@ export function parseCapabilities(payload: string): FluidGlassResult<FluidGlassC
   const targetKinds = isObject(value) ? stringArray(value.target_kinds) : null
   const shapes = isObject(value) ? stringArray(value.shapes) : null
   const operations = isObject(value) ? stringArray(value.operations) : null
+  const liveness = isObject(value) ? value.output_liveness : null
+  const outputLiveness =
+    isObject(liveness) &&
+    liveness.rows === true &&
+    liveness.continuous === true
   let presentationHandoffs: FluidGlassCapabilities["presentationHandoffs"] = null
   let visibilityTransitions:
     FluidGlassCapabilities["visibilityTransitions"] = null
@@ -278,6 +283,7 @@ export function parseCapabilities(payload: string): FluidGlassResult<FluidGlassC
       targetKinds,
       shapes,
       operations,
+      outputLiveness,
       presentationHandoffs,
       visibilityTransitions,
     }),
@@ -318,9 +324,39 @@ export function parseStatus(payload: string): FluidGlassResult<FluidGlassRuntime
       message: renderer.last_error.message,
     })
   }
+  // The per-output liveness rows: the client contract for the glass gate.
+  // Absent rows (an older plugin) parse as an empty list; a malformed row
+  // rejects the response rather than feeding the gate a guess.
+  const outputs: Array<{
+    readonly name: string
+    readonly generation: number
+    readonly drawing: boolean
+  }> = []
+  if (isObject(value) && Array.isArray(value.outputs)) {
+    for (const row of value.outputs) {
+      if (
+        !isObject(row) ||
+        typeof row.name !== "string" ||
+        row.name.length === 0 ||
+        !finiteInteger(row.generation) ||
+        typeof row.drawing !== "boolean"
+      ) {
+        return protocolError(
+          "invalid-response",
+          "HyprFluidGlass output liveness row has an unexpected shape",
+        )
+      }
+      outputs.push(Object.freeze({
+        name: row.name,
+        generation: row.generation,
+        drawing: row.drawing,
+      }))
+    }
+  }
   return {
     ok: true,
     value: Object.freeze({
+      outputs: Object.freeze(outputs),
       renderer: Object.freeze({
         state: renderer.state,
         renderingReady: renderer.rendering_ready,

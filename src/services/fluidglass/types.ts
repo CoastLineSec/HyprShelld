@@ -22,6 +22,8 @@ export interface FluidGlassCapabilities {
   readonly targetKinds: readonly string[]
   readonly shapes: readonly string[]
   readonly operations: readonly string[]
+  /** The plugin serves continuous per-output liveness rows in `status`. */
+  readonly outputLiveness: boolean
   readonly presentationHandoffs: Readonly<{
     retainUntilDrawn: boolean
     targetKinds: readonly string[]
@@ -40,7 +42,14 @@ export interface FluidGlassCapabilities {
   }> | null
 }
 
+export interface FluidGlassOutputLiveness {
+  readonly name: string
+  readonly generation: number
+  readonly drawing: boolean
+}
+
 export interface FluidGlassRuntimeStatus {
+  readonly outputs: readonly FluidGlassOutputLiveness[]
   readonly renderer: Readonly<{
     state: string
     renderingReady: boolean
@@ -286,6 +295,9 @@ export interface FluidGlassStatus {
   readonly protocolCompatible: boolean
   readonly presentationHandoffSupported: boolean
   readonly visibilityTransitionSupported: boolean
+  readonly outputLivenessSupported: boolean
+  /** Outputs whose liveness row currently reports drawing. */
+  readonly drawingOutputs: readonly string[]
   readonly rendererReady: boolean
   readonly eventConnection: "stopped" | "connecting" | "connected" | "disconnected"
   readonly phase: FluidGlassPhase

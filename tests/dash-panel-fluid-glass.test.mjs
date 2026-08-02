@@ -15,6 +15,8 @@ function runtime(overrides = {}) {
     protocolCompatible: true,
     presentationHandoffSupported: true,
     visibilityTransitionSupported: true,
+    outputLivenessSupported: true,
+    drawingOutputs: [],
     rendererReady: true,
     eventConnection: "connected",
     phase: "target-drawn",

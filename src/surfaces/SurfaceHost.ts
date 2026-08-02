@@ -194,16 +194,25 @@ export class InProcessSurfaceHost implements SurfaceHost {
             })
           }),
     )
-    this.stopPresentationSubscription = this.fluidGlass.subscribeStatus(() => {
-      const revision = ++this.presentationRevision
-      for (const target of this.surfaces.glassTargets) {
-        this.surfaces.setTargetGlassReady(
-          target.id,
-          this.fluidGlass.isTargetPresented(target.id),
-          revision,
-        )
-      }
-    })
+    this.stopPresentationSubscription = this.fluidGlass.subscribeStatus(
+      (status) => {
+        const revision = ++this.presentationRevision
+        if (status.outputLivenessSupported) {
+          // The per-output verdict is the gate: a panel is glass while its
+          // output's liveness row confirms drawing, and a publish that does
+          // not change the verdict cannot blink it.
+          this.surfaces.setOutputsDrawing(status.drawingOutputs, revision)
+          return
+        }
+        for (const target of this.surfaces.glassTargets) {
+          this.surfaces.setTargetGlassReady(
+            target.id,
+            this.fluidGlass.isTargetPresented(target.id),
+            revision,
+          )
+        }
+      },
+    )
     this.surfaces.start()
   }
 

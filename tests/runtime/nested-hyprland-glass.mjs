@@ -1214,6 +1214,47 @@ async function executeHarness() {
     }, GLASS_TIMEOUT_MS)
     assertFloatingBar(reversed.status.bars.outputs[0])
 
+    // The liveness gate: the plugin advertises per-output rows, the shell
+    // gates on them, and a storm of republishes must never blink the panel —
+    // the row only changes when the renderer's verdict does.
+    assert.equal(final.fluidGlass.outputLivenessSupported, true)
+    assert.deepEqual(final.fluidGlass.drawingOutputs, ["WAYLAND-1"])
+    for (let round = 0; round < 4; round += 1) {
+      writeMonitorTarget(
+        { mode: "all" },
+        {
+          margins: { top: 8, right: 12, bottom: 8, left: 12 },
+          roundness: round % 2 === 0 ? 17 : 18,
+        },
+      )
+      const stormReload = run([shellExecutable, "reload"], {
+        env: nestedEnvironment,
+      })
+      assert.equal(
+        stormReload.status,
+        0,
+        stormReload.stderr || stormReload.stdout,
+      )
+      const sample = shellStatus(nestedEnvironment)
+      assert.equal(
+        sample?.bars?.outputs?.[0]?.presentation,
+        "glass",
+        `republish storm round ${round} dropped the panel to neutral`,
+      )
+      assert.deepEqual(
+        sample?.fluidGlass?.drawingOutputs,
+        ["WAYLAND-1"],
+        `republish storm round ${round} blinked the liveness row`,
+      )
+    }
+    await poll("the storm to settle back on glass", () => {
+      const status = shellStatus(nestedEnvironment)
+      return status?.bars?.outputs?.[0]?.presentation === "glass" &&
+        status?.bars?.outputs?.[0]?.geometry?.cornerRadii?.topLeft === 18
+        ? status
+        : null
+    }, GLASS_TIMEOUT_MS)
+
     const customFloatingGeometry = {
       margins: { top: 4, right: 22, bottom: 10, left: 6 },
       roundness: 7,

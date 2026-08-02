@@ -10,6 +10,7 @@ import type {
 import type { FluidGlassClock, FluidGlassScheduler, ScheduledTask } from "./scheduler.ts"
 import type {
   FluidGlassLayerTarget,
+  FluidGlassRuntimeStatus,
   FluidGlassMaterial,
   FluidGlassPhase,
   FluidGlassPresentationHandoffRequest,
@@ -111,6 +112,11 @@ export class FluidGlassService {
   private protocolCompatible = false
   private presentationHandoffSupported = false
   private visibilityTransitionSupported = false
+  private outputLivenessSupported = false
+  // The level-triggered gate feed: which outputs' liveness rows report
+  // drawing. Publishes never clear this — only observed rows, loss of the
+  // session or plugin, or an explicit stop may change it.
+  private drawingOutputs: ReadonlySet<string> = new Set()
   private visibilityTransitionMaximumDurationMs = 0
   private visibilityTransitionTimeoutMs = 0
   private presentationHandoffTimeoutMs = 0
@@ -185,6 +191,12 @@ export class FluidGlassService {
       presentationHandoffSupported: this.presentationHandoffSupported,
       visibilityTransitionSupported:
         this.visibilityTransitionSupported,
+      outputLivenessSupported: this.outputLivenessSupported,
+      drawingOutputs: Object.freeze(
+        [...this.drawingOutputs].sort((left, right) =>
+          left.localeCompare(right)
+        ),
+      ),
       rendererReady: this.rendererReady,
       eventConnection: this.eventConnection,
       phase: this.phase,
@@ -235,6 +247,8 @@ export class FluidGlassService {
     this.protocolCompatible = false
     this.presentationHandoffSupported = false
     this.visibilityTransitionSupported = false
+    this.outputLivenessSupported = false
+    this.clearOutputLiveness()
     this.visibilityTransitionMaximumDurationMs = 0
     this.visibilityTransitionTimeoutMs = 0
     this.presentationHandoffTimeoutMs = 0
@@ -498,6 +512,8 @@ export class FluidGlassService {
     this.protocolCompatible = false
     this.presentationHandoffSupported = false
     this.visibilityTransitionSupported = false
+    this.outputLivenessSupported = false
+    this.clearOutputLiveness()
     this.visibilityTransitionMaximumDurationMs = 0
     this.visibilityTransitionTimeoutMs = 0
     this.presentationHandoffTimeoutMs = 0
@@ -555,6 +571,7 @@ export class FluidGlassService {
           handoffCapability?.maximumTimeoutMs ?? 0,
         )
       : 0
+    this.outputLivenessSupported = capabilities.value.outputLiveness
     const visibilityCapability =
       capabilities.value.visibilityTransitions
     this.visibilityTransitionSupported =
@@ -633,6 +650,7 @@ export class FluidGlassService {
     }
     this.pluginAvailable = true
     this.rendererReady = runtimeStatus.value.renderer.renderingReady
+    this.applyOutputLiveness(runtimeStatus.value.outputs)
     if (!this.rendererReady) {
       this.lastSynchronization = "renderer-not-ready"
       this.sessionFailed(
@@ -818,6 +836,8 @@ export class FluidGlassService {
     this.protocolCompatible = false
     this.presentationHandoffSupported = false
     this.visibilityTransitionSupported = false
+    this.outputLivenessSupported = false
+    this.clearOutputLiveness()
     this.visibilityTransitionMaximumDurationMs = 0
     this.visibilityTransitionTimeoutMs = 0
     this.presentationHandoffTimeoutMs = 0
@@ -1143,6 +1163,8 @@ export class FluidGlassService {
     this.protocolCompatible = false
     this.presentationHandoffSupported = false
     this.visibilityTransitionSupported = false
+    this.outputLivenessSupported = false
+    this.clearOutputLiveness()
     this.visibilityTransitionMaximumDurationMs = 0
     this.visibilityTransitionTimeoutMs = 0
     this.presentationHandoffTimeoutMs = 0
@@ -1180,6 +1202,7 @@ export class FluidGlassService {
     code: string,
     message: string,
   ): void {
+    this.clearOutputLiveness()
     this.resolved.clear()
     this.drawn.clear()
     this.inactive.clear()
@@ -1189,7 +1212,33 @@ export class FluidGlassService {
     this.diagnostics.warning("fluidglass-state", message, { code, phase })
   }
 
+  /**
+   * Applies observed liveness rows. Level-triggered by design: the gate
+   * changes only when the plugin says so, never because the shell published.
+   */
+  private applyOutputLiveness(
+    outputs: FluidGlassRuntimeStatus["outputs"],
+  ): void {
+    if (!this.outputLivenessSupported) return
+    const next = new Set(
+      outputs.filter(({ drawing }) => drawing).map(({ name }) => name),
+    )
+    const changed = next.size !== this.drawingOutputs.size ||
+      [...next].some((name) => !this.drawingOutputs.has(name))
+    if (changed) {
+      this.drawingOutputs = next
+      this.emitStatus()
+    }
+  }
+
+  private clearOutputLiveness(): void {
+    if (this.drawingOutputs.size > 0) {
+      this.drawingOutputs = new Set()
+    }
+  }
+
   private invalidateSession(): void {
+    this.clearOutputLiveness()
     this.session = null
     this.owner = null
     this.publishedRevision = -1
@@ -1291,6 +1340,7 @@ export class FluidGlassService {
     if (event.kind === "connection") {
       this.eventConnection = event.state
       if (event.state === "disconnected") {
+        this.clearOutputLiveness()
         this.resolved.clear()
         this.drawn.clear()
         this.inactive.clear()

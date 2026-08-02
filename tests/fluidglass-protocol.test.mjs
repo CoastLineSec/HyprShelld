@@ -333,6 +333,7 @@ test("parses runtime status and readiness events without secrets", () => {
       }),
     ).value,
     {
+      outputs: [],
       renderer: {
         state: "failed",
         renderingReady: false,
