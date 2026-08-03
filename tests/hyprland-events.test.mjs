@@ -1,5 +1,10 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 import test from "node:test"
+import { fileURLToPath } from "node:url"
+
+const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 
 import { HyprlandEventStream } from "../src/services/hyprland/EventStream.ts"
 import { HyprlandEventMonitor } from "../src/services/hyprland/HyprlandEventMonitor.ts"
@@ -238,4 +243,27 @@ test("late socket callbacks have no effect after shutdown", async () => {
   assert.equal(monitor.connectionState, "stopped")
   assert.equal(events.some(({ kind }) => kind === "fluid-glass"), false)
   assert.equal(connector.cancelled >= 1, true)
+})
+
+test("the Gio connector treats its own cancellation as an orderly close", () => {
+  // Source contract: the connector is GJS-bound, so its two load-bearing
+  // rules are pinned here. A read ended by our own cancellable must report
+  // onClose, and the cancellable must stay registered until close() so
+  // cancelPending() reaches established reads, not just in-flight connects.
+  const source = readFileSync(
+    join(projectRoot, "src", "services", "hyprland", "GioEventConnector.ts"),
+    "utf8",
+  )
+  assert.match(
+    source,
+    /const cancelled = cancellable\.is_cancelled\(\)[\s\S]*?if \(cancelled\) \{\s*\n\s*handlers\.onClose\(\)/,
+  )
+  assert.match(
+    source,
+    /const close = \(\): void => \{[\s\S]*?this\.pending\.delete\(cancellable\)/,
+  )
+  assert.doesNotMatch(
+    source,
+    /connect_async\(address, cancellable, \(source, result\) => \{\s*\n\s*this\.pending\.delete/,
+  )
 })

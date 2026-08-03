@@ -8,6 +8,11 @@ import type {
 } from "./HyprlandEventMonitor.ts"
 import { HyprlandEventByteDecoder } from "./EventByteDecoder.ts"
 
+// No keepalive or read-inactivity watchdog on purpose: this is an AF_UNIX
+// stream, so a dead peer delivers EOF to the pending read — the half-open
+// state that plagues TCP cannot persist here. A compositor that is alive but
+// wedged sends no EOF and no events, and no socket-level probe could tell;
+// that failure is detected by the hyprctl liveness poll a layer above.
 export class GioEventConnector implements HyprlandEventConnector {
   private readonly pending = new Set<Gio.Cancellable>()
 
@@ -29,7 +34,6 @@ export class GioEventConnector implements HyprlandEventConnector {
       const address = Gio.UnixSocketAddress.new(socketPath)
 
       client.connect_async(address, cancellable, (source, result) => {
-        this.pending.delete(cancellable)
         try {
           const connection = source?.connect_finish(result)
           if (!connection) {
@@ -43,6 +47,10 @@ export class GioEventConnector implements HyprlandEventConnector {
           const close = (): void => {
             if (closed) return
             closed = true
+            // The cancellable stays registered for the connection's whole
+            // life, so cancelPending() can end established reads too — not
+            // just connects still in flight.
+            this.pending.delete(cancellable)
             cancellable.cancel()
             try {
               connection.close(null)
@@ -74,8 +82,16 @@ export class GioEventConnector implements HyprlandEventConnector {
                   handlers.onData(decoder.push(data))
                   readNext()
                 } catch {
+                  // A read we cancelled ourselves is an orderly end, not a
+                  // socket failure; reporting it as an error once made every
+                  // local shutdown degrade the monitor and burn a reconnect.
+                  const cancelled = cancellable.is_cancelled()
                   close()
-                  handlers.onError()
+                  if (cancelled) {
+                    handlers.onClose()
+                  } else {
+                    handlers.onError()
+                  }
                 }
               },
             )
@@ -83,6 +99,7 @@ export class GioEventConnector implements HyprlandEventConnector {
           readNext()
           resolve({ close })
         } catch (error) {
+          this.pending.delete(cancellable)
           reject(error)
         }
       })
