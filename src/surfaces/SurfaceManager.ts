@@ -614,6 +614,25 @@ export class SurfaceManager {
       }
     }
 
+    // A definition that left the collection is in no ownership diff above —
+    // its entries are orphans and retire here, through the same two-phase
+    // removal as a lost monitor.
+    const liveDefinitionIds = new Set(
+      this.panelDefinitions.map(({ id }) => id),
+    )
+    for (const entry of [...this.entries.values()]) {
+      if (liveDefinitionIds.has(entry.panel.id)) continue
+      entry.visibilityCoordinator?.cancel()
+      entry.glassReady = false
+      entry.surface?.setGlassReady(false)
+      if (entry.geometrySignal !== 0) {
+        entry.monitor.disconnect(entry.geometrySignal)
+      }
+      this.entries.delete(entry.identity.instanceId)
+      this.retiredSurfaces.add(entry)
+      removed.push(entry)
+    }
+
     if (removed.length > 0) {
       this.removalInProgress = true
       void this.emitTargets().finally(() => {

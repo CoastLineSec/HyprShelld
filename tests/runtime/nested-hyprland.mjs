@@ -1907,6 +1907,116 @@ async function executeHarness() {
       return true
     })
 
+    // A second panel definition joins the collection live: dash2 on the
+    // bottom edge must coexist with dash1 on top — two surfaces, two
+    // namespaces, independent identities — and removing it must retire only
+    // its own surface.
+    mkdirSync(hgsConfigRoot, { recursive: true })
+    const collectionConfig = (panels) => {
+      writeFileSync(
+        hgsConfigPath,
+        JSON.stringify({
+          version: 2,
+          fluidGlass: { enabled: false },
+          dashPanels: { nextOrdinal: 3, panels },
+        }),
+        { mode: 0o600 },
+      )
+    }
+    const dashOne = {
+      id: "dash1",
+      displayName: "Dash Panel",
+      enabled: true,
+      edge: "top",
+      fluidGlassEnabled: true,
+      monitorTarget: { mode: "all" },
+    }
+    const dashTwo = {
+      id: "dash2",
+      displayName: "Second Panel",
+      enabled: true,
+      edge: "bottom",
+      fluidGlassEnabled: true,
+      monitorTarget: { mode: "all" },
+    }
+    collectionConfig([dashOne, dashTwo])
+    const collectionShell = spawn(shellExecutable, [], {
+      cwd: projectRoot,
+      detached: true,
+      env: nestedEnvironment,
+      stdio: ["ignore", hgsStdoutFd, hgsStderrFd],
+    })
+    clients.push(collectionShell)
+    await poll("the collection shell bus name", () => {
+      if (
+        collectionShell.exitCode !== null ||
+        collectionShell.signalCode !== null
+      ) {
+        throw new Error("collection shell exited before registering")
+      }
+      return applicationNameOwned(nestedEnvironment)
+    })
+    const twoPanels = await poll("two panels on one monitor", () => {
+      const current = shellStatus(nestedEnvironment)
+      if (!current) return null
+      const namespaces = collectStrings(
+        nestedJson(environment, instance, "layers"),
+      )
+      return current.bars.count === 2 &&
+        current.bars.panels.length === 2 &&
+        namespaces.includes("hgs:dash:dash1:WAYLAND-1") &&
+        namespaces.includes("hgs:dash:dash2:WAYLAND-1")
+        ? current
+        : null
+    })
+    assert.deepEqual(
+      twoPanels.bars.panels.map(({ id }) => id),
+      ["dash1", "dash2"],
+    )
+    assert.deepEqual(
+      twoPanels.bars.outputs.map(({ instanceId }) => instanceId).sort(),
+      ["dash1@WAYLAND-1", "dash2@WAYLAND-1"],
+    )
+    assert.deepEqual(
+      twoPanels.bars.outputs.map(({ edge }) => edge).sort(),
+      ["bottom", "top"],
+    )
+
+    // Dropping dash2 from the file retires exactly its surface.
+    collectionConfig([dashOne])
+    const collectionReload = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      collectionReload.status,
+      0,
+      collectionReload.stderr || collectionReload.stdout,
+    )
+    await poll("the second panel to retire alone", () => {
+      const current = shellStatus(nestedEnvironment)
+      if (!current) return null
+      const namespaces = collectStrings(
+        nestedJson(environment, instance, "layers"),
+      )
+      return current.bars.count === 1 &&
+        current.bars.outputs[0].instanceId === "dash1@WAYLAND-1" &&
+        namespaces.includes("hgs:dash:dash1:WAYLAND-1") &&
+        !namespaces.includes("hgs:dash:dash2:WAYLAND-1")
+        ? current
+        : null
+    })
+    const collectionQuit = run([shellExecutable, "quit"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(collectionQuit.status, 0)
+    await poll(
+      "the collection shell to release its bus name",
+      () => !applicationNameOwned(nestedEnvironment),
+    )
+    await poll("the collection shell group to exit", () =>
+      !processGroupAlive(collectionShell.pid),
+    )
+
     // The give-up branch, live: a surfaces child that fails deterministically
     // is restarted through the whole burst — immediately, then 1, 2, 4 and
     // 8 seconds — and then left down for good, with the supervisor answering
