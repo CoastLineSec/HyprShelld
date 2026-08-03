@@ -30,6 +30,10 @@ export type HyprlandEventNotification =
       kind: "attachment-uncertain"
       reason: "malformed-relevant-event" | "buffer-limit"
     }>
+  | Readonly<{
+      kind: "config"
+      signal: "reloaded"
+    }>
 
 const EVENT_SEPARATOR = ">>"
 const FLUID_GLASS_EVENTS = new Set(["hyprfluidglass", "hgsglass"])
@@ -118,6 +122,11 @@ export class HyprlandEventStream {
     }
     const name = line.slice(0, separator)
     const payload = line.slice(separator + EVENT_SEPARATOR.length)
+    // A config reload re-asserts file state inside Hyprland, wiping any
+    // runtime rules the shell pushed; consumers re-apply on this signal.
+    if (name === "configreloaded") {
+      return [{ kind: "config", signal: "reloaded" }]
+    }
     const notifications: HyprlandEventNotification[] = []
     const workspaceSignal = WORKSPACE_EVENTS.get(name)
     if (workspaceSignal) {

@@ -482,6 +482,7 @@ async function executeHarness() {
       hgsConfigPath,
       JSON.stringify({
         version: 2,
+      animations: { enabled: false },
         fluidGlass: {
           enabled: globalFluidGlassEnabled,
         },

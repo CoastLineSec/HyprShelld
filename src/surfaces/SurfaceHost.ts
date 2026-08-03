@@ -13,6 +13,7 @@ import { FluidGlassClient } from "../services/fluidglass/FluidGlassClient.ts"
 import { FluidGlassService } from "../services/fluidglass/FluidGlassService.ts"
 import { HyprctlFluidGlassTransport } from "../services/fluidglass/transport.ts"
 import type { FluidGlassStatus } from "../services/fluidglass/types.ts"
+import { DashLayerAnimations } from "../services/hyprland/DashLayerAnimations.ts"
 import { GioEventConnector } from "../services/hyprland/GioEventConnector.ts"
 import { HyprlandClient } from "../services/hyprland/HyprlandClient.ts"
 import { HyprlandEventMonitor } from "../services/hyprland/HyprlandEventMonitor.ts"
@@ -70,6 +71,9 @@ export class InProcessSurfaceHost implements SurfaceHost {
   private readonly fluidGlass: FluidGlassService
   private readonly clock: ClockService
   private readonly surfaces: SurfaceManager
+  private readonly dashAnimations: DashLayerAnimations
+  private lastAnimations: AnimationsConfig | null = null
+  private stopConfigSubscription: (() => void) | null = null
   private readonly eventSocketPath: string
   private readonly compositorInstance: string
 
@@ -99,6 +103,11 @@ export class InProcessSurfaceHost implements SurfaceHost {
       scheduler,
     )
     this.clock = new ClockService(scheduler)
+    this.dashAnimations = new DashLayerAnimations(
+      options.commandRunner,
+      options.compositorInstance,
+      options.diagnostics,
+    )
     this.fluidGlass = new FluidGlassService(
       new FluidGlassClient(
         new HyprctlFluidGlassTransport(
@@ -149,6 +158,7 @@ export class InProcessSurfaceHost implements SurfaceHost {
   private async startOnce(
     configuration: SurfaceHostConfiguration,
   ): Promise<void> {
+    this.surfaces.setAnimations(configuration.animations)
     await this.surfaces.setPanelDefinitions(
       configuration.panels,
       configuration.fluidGlass.enabled,
@@ -156,6 +166,13 @@ export class InProcessSurfaceHost implements SurfaceHost {
 
     this.hyprlandStarted = true
     this.eventMonitor.start(this.eventSocketPath)
+    this.lastAnimations = configuration.animations
+    void this.dashAnimations.apply(configuration.animations)
+    this.stopConfigSubscription = this.eventMonitor.subscribe((event) => {
+      if (event.kind === "config" && this.lastAnimations) {
+        void this.dashAnimations.apply(this.lastAnimations)
+      }
+    })
     await this.hyprland.start()
 
     this.fluidGlassStarted = true
@@ -203,6 +220,9 @@ export class InProcessSurfaceHost implements SurfaceHost {
   }
 
   async apply(configuration: SurfaceHostConfiguration): Promise<void> {
+    this.lastAnimations = configuration.animations
+    void this.dashAnimations.apply(configuration.animations)
+    this.surfaces.setAnimations(configuration.animations)
     await this.surfaces.setPanelDefinitions(
       configuration.panels,
       configuration.fluidGlass.enabled,
@@ -228,6 +248,10 @@ export class InProcessSurfaceHost implements SurfaceHost {
       }
     }
 
+    if (this.hyprlandStarted) {
+      this.stopConfigSubscription?.()
+      this.stopConfigSubscription = null
+    }
     if (this.surfacesStarted) {
       this.stopTargetSubscription?.()
       this.stopTargetSubscription = null

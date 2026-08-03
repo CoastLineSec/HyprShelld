@@ -1,3 +1,4 @@
+import GLib from "gi://GLib?version=2.0"
 import Pango from "gi://Pango?version=1.0"
 import Gtk4LayerShell from "gi://Gtk4LayerShell?version=1.0"
 import Cairo from "cairo"
@@ -6,6 +7,7 @@ import type { CCProps } from "gnim"
 import { intrinsicElements } from "gnim/gtk4/jsx-runtime"
 
 import {
+  barRectEquals,
   barReservedExtent,
   monitorRectToSurfaceRect,
   panelOrientation,
@@ -32,6 +34,11 @@ declare global {
   }
 }
 
+export interface BarMotionSettings {
+  readonly enabled: boolean
+  readonly durationMs: number
+}
+
 interface BarSurfaceProps {
   application: Gtk.Application
   monitor: Gdk.Monitor
@@ -41,6 +48,7 @@ interface BarSurfaceProps {
   geometry: BarGeometry | null
   workspace: BarWorkspaceView
   clock: BarClockView
+  motion: BarMotionSettings
 }
 
 export interface BarSurfaceHandle {
@@ -59,6 +67,8 @@ export interface BarSurfaceHandle {
    * of being re-described mid-flight. Revealing restores the margin.
    */
   setHidden(hidden: boolean): void
+  /** Applies new animation settings; disabling ends a morph in place. */
+  setMotion(motion: BarMotionSettings): void
   destroy(): void
 }
 
@@ -213,6 +223,7 @@ export function BarSurface({
   geometry,
   workspace,
   clock,
+  motion,
 }: BarSurfaceProps): BarSurfaceHandle {
   const { LEFT, RIGHT, TOP, BOTTOM } = Astal.WindowAnchor
   const orientation = panelOrientation(edge)
@@ -247,6 +258,12 @@ export function BarSurface({
   let envelopeExtent = geometry?.envelopeExtent ?? 0
   let exclusiveZone = geometry ? barReservedExtent(geometry) : 0
   let hidden = false
+  let motionEnabled = motion.enabled
+  let motionDurationMs = motion.durationMs
+  let morphTick = 0
+  let morphStartUs: number | null = null
+  let morphFrom: BarRect | null = null
+  let morphTo: BarGeometry | null = null
 
   const anchoredEdge = edge === "top"
     ? Gtk4LayerShell.Edge.TOP
@@ -256,8 +273,13 @@ export function BarSurface({
         ? Gtk4LayerShell.Edge.LEFT
         : Gtk4LayerShell.Edge.RIGHT
 
+  let appliedEnvelopeExtent: number | null = null
   const setEnvelopeExtent = (nextEnvelopeExtent: number): void => {
     if (!sizing) return
+    // The morph calls through here every frame with an unchanged envelope;
+    // re-requesting the same size would force a full relayout per frame.
+    if (appliedEnvelopeExtent === nextEnvelopeExtent) return
+    appliedEnvelopeExtent = nextEnvelopeExtent
     if (horizontal) {
       sizing.widthRequest = -1
       sizing.heightRequest = nextEnvelopeExtent
@@ -411,10 +433,96 @@ export function BarSurface({
     }
   }
 
+  const cancelMorph = (): void => {
+    if (morphTick !== 0 && layerWindow) {
+      layerWindow.remove_tick_callback(morphTick)
+    }
+    morphTick = 0
+    morphStartUs = null
+    morphFrom = null
+    morphTo = null
+  }
+
+  const finishMorph = (): void => {
+    const value = morphTo
+    cancelMorph()
+    if (!value) return
+    applyVisualGeometry(
+      value.monitorRect,
+      value.corners.topLeft,
+      value.envelopeExtent,
+    )
+  }
+
+  const morphEligible = (value: BarGeometry): boolean =>
+    motionEnabled &&
+    motionDurationMs > 0 &&
+    !hidden &&
+    currentMonitorRect !== null &&
+    layerWindow !== null &&
+    layerWindow.get_mapped() &&
+    Gtk.Settings.get_default()?.gtk_enable_animations !== false &&
+    !barRectEquals(currentMonitorRect, value.monitorRect)
+
+  /**
+   * Glides the content from its current rectangle to the new geometry.
+   *
+   * The layer surface itself never moves — the content travels inside the
+   * constant envelope, and the input region travels with it each frame, so
+   * the compositor derives the glass rectangle from the same committed
+   * state the frame was drawn with. The destination radius and envelope
+   * apply from the first frame: the glass target is published once at the
+   * destination shape, and holding the larger envelope keeps every
+   * intermediate rectangle inside the surface.
+   */
+  const beginMorph = (value: BarGeometry): void => {
+    const from = currentMonitorRect
+    if (!from || !layerWindow) return
+    morphFrom = Object.freeze({ ...from })
+    morphTo = value
+    morphStartUs = null
+    const heldEnvelope = Math.max(envelopeExtent, value.envelopeExtent)
+    if (morphTick !== 0) return
+    morphTick = layerWindow.add_tick_callback((widget, frameClock) => {
+      const to = morphTo
+      const origin = morphFrom
+      if (destroyed || !to || !origin) {
+        morphTick = 0
+        return GLib.SOURCE_REMOVE
+      }
+      const nowUs = frameClock.get_frame_time()
+      morphStartUs ??= nowUs
+      const progress = Math.min(
+        1,
+        (nowUs - morphStartUs) / (motionDurationMs * 1000),
+      )
+      if (progress >= 1) {
+        morphTick = 0
+        finishMorph()
+        return GLib.SOURCE_REMOVE
+      }
+      const eased = 1 - (1 - progress) ** 3
+      applyVisualGeometry(
+        Object.freeze({
+          x: origin.x + (to.monitorRect.x - origin.x) * eased,
+          y: origin.y + (to.monitorRect.y - origin.y) * eased,
+          width: origin.width +
+            (to.monitorRect.width - origin.width) * eased,
+          height: origin.height +
+            (to.monitorRect.height - origin.height) * eased,
+        }),
+        to.corners.topLeft,
+        Math.max(heldEnvelope, to.envelopeExtent),
+      )
+      return GLib.SOURCE_CONTINUE
+    })
+  }
+
   const applyGeometry = (value: BarGeometry | null): void => {
     if (destroyed || !content || !envelope || !sizing) return
     destinationGeometry = value
     if (!value) {
+      cancelMorph()
       content.visible = false
       setEnvelopeExtent(0)
       currentMonitorRect = null
@@ -424,11 +532,18 @@ export function BarSurface({
       applyHiddenPlacement()
       return
     }
-    applyVisualGeometry(
-      value.monitorRect,
-      value.corners.topLeft,
-      value.envelopeExtent,
-    )
+    // The reserved band snaps to its destination immediately either way:
+    // windows settle once while the panel glides into the space.
+    if (morphEligible(value)) {
+      beginMorph(value)
+    } else {
+      cancelMorph()
+      applyVisualGeometry(
+        value.monitorRect,
+        value.corners.topLeft,
+        value.envelopeExtent,
+      )
+    }
     exclusiveZone = barReservedExtent(value)
     // A geometry change while hidden keeps the panel hidden: the new envelope
     // needs a matching negative margin, not a reveal.
@@ -557,7 +672,7 @@ export function BarSurface({
     window,
     transitionStatus(): BarTransitionStatus {
       return Object.freeze({
-        state: "settled" as const,
+        state: morphTick !== 0 ? ("morphing" as const) : ("settled" as const),
         current: currentMonitorRect
           ? Object.freeze({
               rect: currentMonitorRect,
@@ -595,12 +710,24 @@ export function BarSurface({
     },
     setHidden(next: boolean): void {
       if (destroyed || hidden === next) return
+      // A hide mid-glide lands the content first: the margin slide must
+      // carry the finished panel off, not a half-travelled one.
+      if (next) finishMorph()
       hidden = next
       applyHiddenPlacement()
+    },
+    setMotion(next: BarMotionSettings): void {
+      motionEnabled = next.enabled
+      motionDurationMs = next.durationMs
+      if (!motionEnabled) finishMorph()
     },
     destroy(): void {
       if (destroyed) return
       destroyed = true
+      if (morphTick !== 0) {
+        window.remove_tick_callback(morphTick)
+        morphTick = 0
+      }
       if (realizeSignal !== 0) {
         window.disconnect(realizeSignal)
         realizeSignal = 0

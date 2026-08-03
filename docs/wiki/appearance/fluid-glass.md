@@ -96,9 +96,10 @@ reports the output is no longer drawing, or when confirmation itself is lost
 — plugin or session loss, heartbeat failure, event disconnection, monitor
 removal, and shutdown.
 
-Changing a Dash Panel between floating and maximized attachment moves the
-panel's surface, Hyprland animates that movement, and the glass follows the
-live position. Other bars are unaffected by the change.
+Changing a Dash Panel between floating and maximized attachment glides the
+panel's content inside its unmoving layer surface, and the glass follows the
+committed clickable region frame by frame. Other bars are unaffected by the
+change.
 
 After a plugin reload, HyprGlassShell opens a fresh session, republishes its
 declarations, and waits for a new per-output confirmation before restoring

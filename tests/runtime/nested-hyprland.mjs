@@ -245,7 +245,11 @@ function assertAttachedGeometry(output, width) {
     },
     fluidGlassShape: "rounded-rect",
   })
-  assert.equal(output.transition.envelopeExtent, 44)
+  assert.equal(
+    output.transition.envelopeExtent,
+    44,
+    `attached transition drifted: ${JSON.stringify(output.transition)}`,
+  )
   assert.equal(output.transition.exclusiveZone, 44)
 }
 
@@ -474,12 +478,16 @@ async function executeHarness() {
     globalFluidGlassEnabled = false,
     edge = "top",
     anchoring = true,
+    // The baseline harness runs the shell without motion so every settled
+    // assert reads settled values; the morph leg opts in explicitly.
+    animations = { enabled: false },
   ) => {
     mkdirSync(hgsConfigRoot, { recursive: true })
     writeFileSync(
       hgsConfigPath,
       JSON.stringify({
         version: 2,
+        ...(animations ? { animations } : {}),
         fluidGlass: {
           enabled: globalFluidGlassEnabled,
         },
@@ -1169,6 +1177,117 @@ async function executeHarness() {
         ? current
         : null
     })
+
+    // Attachment motion: with a full-length morph configured, `hgs status`
+    // must catch the panel in flight — transition.current diverging from
+    // transition.destination — before both settle equal at the attached
+    // rectangle. The morph is retried because a slow status spawn can
+    // legitimately miss a window.
+    writeDashPanelConfig(
+      "Development Panel",
+      true,
+      { mode: "all" },
+      restoredFloatingGeometry,
+      true,
+      false,
+      "top",
+      true,
+      { enabled: true, durationMs: 1000 },
+    )
+    const morphReload = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(morphReload.status, 0, morphReload.stderr || morphReload.stdout)
+    let sawMorphing = null
+    for (let attempt = 0; attempt < 3 && !sawMorphing; attempt += 1) {
+      const enter = nestedCommand(
+        environment,
+        instance,
+        ["dispatch", "fullscreenstate", "1", "1"],
+      )
+      assert.equal(enter.status, 0, enter.stderr || enter.stdout)
+      const deadline = Date.now() + 4000
+      while (Date.now() < deadline) {
+        const current = shellStatus(nestedEnvironment)
+        const transition = current?.bars?.outputs?.[0]?.transition
+        if (
+          transition?.state === "morphing" &&
+          transition?.current &&
+          transition?.destination &&
+          JSON.stringify(transition.current.rect) !==
+            JSON.stringify(transition.destination.rect)
+        ) {
+          sawMorphing = current
+          break
+        }
+        if (current?.bars?.outputs?.[0]?.attachment === "attached" &&
+            transition?.state === "settled") {
+          break
+        }
+      }
+      if (!sawMorphing) {
+        const leave = nestedCommand(
+          environment,
+          instance,
+          ["dispatch", "fullscreenstate", "0", "0"],
+        )
+        assert.equal(leave.status, 0, leave.stderr || leave.stdout)
+        await poll("the morph probe to reset floating", () => {
+          const current = shellStatus(nestedEnvironment)
+          return current?.bars?.outputs?.[0]?.attachment === "floating"
+            ? current
+            : null
+        })
+      }
+    }
+    assert.ok(
+      sawMorphing,
+      "the panel was never observed morphing between rectangles",
+    )
+    const settledAfterMorph = await poll(
+      "the morph to settle at the attached rectangle",
+      () => {
+        const current = shellStatus(nestedEnvironment)
+        const transition = current?.bars?.outputs?.[0]?.transition
+        return current?.bars?.outputs?.[0]?.attachment === "attached" &&
+          transition?.state === "settled" &&
+          transition?.current &&
+          transition?.destination &&
+          JSON.stringify(transition.current.rect) ===
+            JSON.stringify(transition.destination.rect)
+          ? current
+          : null
+      },
+    )
+    assertAttachedGeometry(settledAfterMorph.bars.outputs[0], primaryBarWidth)
+    const morphExit = nestedCommand(
+      environment,
+      instance,
+      ["dispatch", "fullscreenstate", "0", "0"],
+    )
+    assert.equal(morphExit.status, 0, morphExit.stderr || morphExit.stdout)
+    await poll("the morph leg to settle floating", () => {
+      const current = shellStatus(nestedEnvironment)
+      return current?.bars?.outputs?.[0]?.attachment === "floating" &&
+        current?.bars?.outputs?.[0]?.transition?.state === "settled"
+        ? current
+        : null
+    })
+    // Back to the default cadence for the legs that follow.
+    writeDashPanelConfig(
+      "Development Panel",
+      true,
+      { mode: "all" },
+      restoredFloatingGeometry,
+    )
+    const morphRestore = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      morphRestore.status,
+      0,
+      morphRestore.stderr || morphRestore.stdout,
+    )
     assert.equal(restored.bars.outputs[0].geometry.margins.left, 6)
     assert.equal(restored.bars.outputs[0].geometry.margins.right, 18)
     assert.equal(restored.bars.outputs[0].geometry.cornerRadii.topLeft, 9)
@@ -2028,6 +2147,7 @@ async function executeHarness() {
         hgsConfigPath,
         JSON.stringify({
           version: 2,
+          animations: { enabled: false },
           fluidGlass: { enabled: false },
           dashPanels: { nextOrdinal: 3, panels },
         }),

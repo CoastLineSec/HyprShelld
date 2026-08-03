@@ -181,11 +181,25 @@ test("authoritative monitor attachment updates the live bar geometry", () => {
   )
 })
 
-test("the compositor owns all motion; the shell keeps an exact input region", () => {
-  // No frame clock, no tick callbacks, no per-frame anything: geometry and
-  // visibility apply once and Hyprland interpolates the rest.
-  assert.doesNotMatch(barSource, /add_tick_callback/)
-  assert.doesNotMatch(barSource, /get_frame_time/)
+test("the compositor owns surface motion; the shell morphs only content", () => {
+  // The layer surface is moved exclusively by compositor-animated margin
+  // changes. The shell's own tick animation exists, but it may only travel
+  // content inside the constant envelope — a per-frame touch of any layer
+  // surface property would re-open the republish race class that killed
+  // the old visibility animation.
+  const morph = barSource.slice(
+    barSource.indexOf("const beginMorph"),
+    barSource.indexOf("const applyGeometry"),
+  )
+  assert.ok(morph.length > 0, "the content morph must exist")
+  assert.match(morph, /add_tick_callback/)
+  assert.doesNotMatch(morph, /Gtk4LayerShell\./)
+  assert.doesNotMatch(morph, /set_default_size/)
+  assert.match(morph, /applyVisualGeometry\(/)
+  // Hidden panels and reduced motion drop straight into place.
+  assert.match(barSource, /!hidden &&/)
+  assert.match(barSource, /gtk_enable_animations !== false/)
+  assert.match(barSource, /if \(next\) finishMorph\(\)/)
   assert.match(barSource, /surface\.set_input_region\(region\)/)
   assert.match(barSource, /Gtk\.Settings\.get_default\(\)\?\.gtk_enable_animations/)
   assert.doesNotMatch(surfaceManagerSource, /session\.replace/)
@@ -482,5 +496,21 @@ test("anchoring gates the reported attachment at every entry point", () => {
   assert.match(
     surfaceManagerSource,
     /anchoringChangedIds/,
+  )
+})
+
+test("animation settings reach the surfaces on start and on apply", () => {
+  // This wiring went missing once: the schema parsed, the wire carried it,
+  // and nothing consumed it — every panel morphed forever regardless of
+  // configuration. Both host entry points must hand it to the manager.
+  const calls = surfaceHostSource.match(
+    /this\.surfaces\.setAnimations\(configuration\.animations\)/g,
+  )
+  assert.equal(calls?.length, 2)
+  assert.match(surfaceManagerSource, /setAnimations\(motion: BarMotionSettings\)/)
+  assert.equal(
+    surfaceManagerSource.match(/motion: this\.motion,/g)?.length,
+    3,
+    "every BarSurface construction site passes the live motion settings",
   )
 })

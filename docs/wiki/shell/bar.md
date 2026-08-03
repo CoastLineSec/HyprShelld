@@ -72,10 +72,14 @@ placement no matter what the windows do; `hgs status` then shows the panel
 `active-workspace-maximized` — the compositor's reality the panel declined.
 Fullscreen still hides an unanchored panel.
 
-Hyprland animates the panel's movement between the floating and attached
-forms using its layer animation settings, and the glass follows the panel's
-live position. Disabling layer animations in Hyprland changes state
-immediately.
+The shell itself glides the panel between its floating and attached forms:
+the content travels inside a constant layer surface, the clickable region
+travels with it, and the compositor derives the glass rectangle from that
+same committed state every frame. The `animations` section in
+[Configuration](../configuration/index.md) is the one control for this
+motion — disabling it drops the panel straight into place, and
+`animations.durationMs` sets how long the glide takes. The GTK reduced
+motion preference is honored the same as disabling.
 
 This behavior does not alter Hyprland's `gaps_out` setting. Any compositor
 outer gap around application windows remains controlled by Hyprland.
@@ -87,6 +91,14 @@ slides off its edge: the shell releases the panel's reserved space and moves
 the surface just off the output, and Hyprland animates the move — the glass
 rides along on the same surface. The hidden surface is held briefly, so
 leaving fullscreen quickly slides the same panel straight back.
+
+This slide obeys the same `animations` configuration as attachment motion:
+the shell pushes a Hyprland layer rule scoped to its own `hgs:dash`
+namespaces at runtime — enabling a slide, or `no_anim` when animations are
+off — and drives the layer animation speed from `animations.durationMs`.
+The push repeats whenever Hyprland reloads its configuration, so a reload
+cannot silently strip the profile. No Hyprland configuration file is
+modified.
 
 A panel that stays hidden releases its surface and retires its glass, which
 lets fullscreen content scan out directly. Leaving fullscreen later creates a

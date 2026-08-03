@@ -3,7 +3,11 @@ import Gio from "gi://Gio?version=2.0"
 import GLib from "gi://GLib?version=2.0"
 import Gtk from "gi://Gtk?version=4.0"
 
-import { BarSurface, type BarSurfaceHandle } from "../bar/BarSurface.tsx"
+import {
+  BarSurface,
+  type BarMotionSettings,
+  type BarSurfaceHandle,
+} from "../bar/BarSurface.tsx"
 import {
   barGeometryEquals,
   barReservedExtent,
@@ -116,6 +120,10 @@ export class SurfaceManager {
     HyprlandStatus["attachments"][number]
   >()
   private globalFluidGlassEnabled = false
+  private motion: BarMotionSettings = Object.freeze({
+    enabled: true,
+    durationMs: 400,
+  })
   private readonly targetEmission: LatestEmissionCoordinator
 
   constructor(
@@ -353,6 +361,19 @@ export class SurfaceManager {
       }
     }
     if (geometryChanged) void this.emitTargets()
+  }
+
+  setAnimations(motion: BarMotionSettings): void {
+    if (
+      this.motion.enabled === motion.enabled &&
+      this.motion.durationMs === motion.durationMs
+    ) {
+      return
+    }
+    this.motion = Object.freeze({ ...motion })
+    for (const entry of this.entries.values()) {
+      entry.surface?.setMotion(this.motion)
+    }
   }
 
   setClockStatus(status: BarClockView): void {
@@ -709,6 +730,7 @@ export class SurfaceManager {
             geometry,
             workspace,
             clock: this.clock,
+            motion: this.motion,
           })
       const entry: SurfaceEntry = {
         identity,
@@ -799,6 +821,7 @@ export class SurfaceManager {
           geometry: entry.geometry,
           workspace: entry.workspace,
           clock: this.clock,
+          motion: this.motion,
         })
       }
       entry.visibilityRetention = entry.surface ? "live" : "released"
@@ -1049,6 +1072,7 @@ export class SurfaceManager {
       geometry,
       workspace: entry.workspace,
       clock: this.clock,
+      motion: this.motion,
     })
     // The geometry signal captures the lifetime, so the new lifetime needs a
     // fresh connection or monitor geometry changes go unseen from now on.

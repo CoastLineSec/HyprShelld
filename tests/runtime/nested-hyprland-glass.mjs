@@ -630,6 +630,7 @@ async function executeHarness() {
         hgsConfigPath,
         JSON.stringify({
           version: 2,
+          animations: { enabled: false },
           diagnostics: { level: "debug" },
           fluidGlass: { enabled: true },
           dashPanels: {

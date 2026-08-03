@@ -41,7 +41,7 @@ export interface BarClockView {
 }
 
 export interface BarTransitionStatus {
-  readonly state: "settled"
+  readonly state: "settled" | "morphing"
   readonly current: Readonly<{ rect: BarRect; radius: number }> | null
   readonly destination: Readonly<{ rect: BarRect; radius: number }> | null
   readonly envelopeExtent: number

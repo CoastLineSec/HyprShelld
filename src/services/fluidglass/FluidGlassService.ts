@@ -749,7 +749,8 @@ export class FluidGlassService {
       event.kind === "workspace" ||
       event.kind === "workspace-uncertain" ||
       event.kind === "attachment" ||
-      event.kind === "attachment-uncertain"
+      event.kind === "attachment-uncertain" ||
+      event.kind === "config"
     ) {
       return
     }
