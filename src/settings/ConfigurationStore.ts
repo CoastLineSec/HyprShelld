@@ -21,6 +21,8 @@ import type { DiagnosticService } from "../diagnostics/DiagnosticService.ts"
  */
 export type ReloadOutcome =
   | Readonly<{ kind: "requested" }>
+  /** Nothing changed on disk, so no reload was asked for. */
+  | Readonly<{ kind: "unnecessary" }>
   | Readonly<{ kind: "shell-not-running" }>
   | Readonly<{ kind: "failed"; reason: string }>
 
@@ -90,12 +92,21 @@ export class ConfigurationStore {
   }
 
   async change(edits: readonly ConfigEdit[]): Promise<SettingChangeOutcome> {
+    // A store that never loaded has no base expectation at all. Passing null
+    // would claim "I expect no file", and the first write against an existing
+    // file would be refused as stale forever.
+    if (!this.result) await this.load()
     const outcome = await this.writer.write({
       edits,
       baseText: this.result?.rawText ?? null,
     })
 
-    if (outcome.status === "stale") return { kind: "stale" }
+    if (outcome.status === "stale") {
+      // The file changed underneath Settings. Reload before reporting, so
+      // the retry banner quotes what the file actually says now.
+      await this.load()
+      return { kind: "stale" }
+    }
     if (outcome.status === "failed") {
       return { kind: "failed", message: outcome.message }
     }
@@ -117,7 +128,7 @@ export class ConfigurationStore {
         kind: "saved",
         changed: false,
         versionUpgraded: false,
-        reload: { kind: "requested" },
+        reload: { kind: "unnecessary" },
       }
     }
 

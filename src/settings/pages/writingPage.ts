@@ -73,22 +73,31 @@ export function writingPage(): WritingPage {
 
   let showAll: () => void = () => undefined
 
+  // Writes run strictly one after another. A second edit fired before the
+  // first finished used to capture the pre-write file text as its base and
+  // be refused as stale; queued here, each change reads the store the
+  // previous one refreshed.
+  let writes: Promise<void> = Promise.resolve()
+
   const changeMany = (edits: readonly ConfigEdit[]): void => {
     if (settling) return
-    void store
-      .change(edits)
-      .then((outcome) => {
-        report(outcome)
-        // Reverts a refused change, and picks up a file that moved underneath.
-        if (outcome.kind !== "saved") settle(showAll)
-      })
-      .catch((error: unknown) => {
-        report({
-          kind: "failed",
-          message: error instanceof Error ? error.message : String(error),
+    writes = writes.then(() =>
+      store
+        .change(edits)
+        .then((outcome) => {
+          report(outcome)
+          // Reverts a refused change, and picks up a file that moved
+          // underneath.
+          if (outcome.kind !== "saved") settle(showAll)
         })
-        settle(showAll)
-      })
+        .catch((error: unknown) => {
+          report({
+            kind: "failed",
+            message: error instanceof Error ? error.message : String(error),
+          })
+          settle(showAll)
+        }),
+    )
   }
 
   const change = (path: ConfigPath, value: unknown): void => {

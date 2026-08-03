@@ -23,7 +23,7 @@ import {
 const LOG_LEVELS = new Set(["debug", "info", "warning", "error"])
 const COLOR = /^#[0-9A-Fa-f]{6}$/
 const LEGACY_CONFIG_VERSION = 1
-const MAX_DISPLAY_NAME_LENGTH = 128
+export const MAX_DISPLAY_NAME_LENGTH = 128
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return (

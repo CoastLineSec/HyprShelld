@@ -1,7 +1,10 @@
 import Adw from "gi://Adw?version=1"
+import GLib from "gi://GLib?version=2.0"
 import Gtk from "gi://Gtk?version=4.0"
 
 import type { ConfigEdit } from "../../config/ConfigWriter.ts"
+import type { ConfigPath } from "../../config/document.ts"
+import { MAX_DISPLAY_NAME_LENGTH } from "../../config/validation.ts"
 import {
   MAX_DASH_PANEL_FLOATING_MARGIN,
   MAX_DASH_PANEL_ROUNDNESS,
@@ -200,7 +203,30 @@ export function buildDashPanelPage(): Gtk.Widget {
     }
   }
 
+  // Spin arrows fire a value change per click and held arrows fire
+  // continuously; writing each one would run a write+reload per tick. One
+  // trailing write per gesture is enough, and the file schema wants
+  // integers, so values are rounded at the edge.
+  const spinDebounces = new Map<string, number>()
+  const writeSpinDebounced = (
+    key: string,
+    path: ConfigPath,
+    value: () => number,
+  ): void => {
+    const pending = spinDebounces.get(key)
+    if (pending !== undefined) GLib.source_remove(pending)
+    spinDebounces.set(
+      key,
+      GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
+        spinDebounces.delete(key)
+        write(path, Math.round(value()))
+        return GLib.SOURCE_REMOVE
+      }),
+    )
+  }
+
   // ── Wiring ──────────────────────────────────────────────────────────────
+  name.set_max_length(MAX_DISPLAY_NAME_LENGTH)
   name.connect("apply", () => {
     const value = name.get_text().trim()
     if (value.length === 0) return
@@ -218,15 +244,25 @@ export function buildDashPanelPage(): Gtk.Widget {
     write(panelPath("fluidGlassEnabled"), glass.get_active())
   })
   roundness.connect("notify::value", () => {
-    write(panelPath("floatingGeometry", "roundness"), roundness.get_value())
+    writeSpinDebounced(
+      "roundness",
+      panelPath("floatingGeometry", "roundness"),
+      () => roundness.get_value(),
+    )
   })
   for (const side of MARGIN_SIDES) {
     const row = marginRows.get(side)
     row?.connect("notify::value", () => {
-      write(panelPath("floatingGeometry", "margins", side), row.get_value())
+      writeSpinDebounced(
+        `margin-${side}`,
+        panelPath("floatingGeometry", "margins", side),
+        () => row.get_value(),
+      )
     })
   }
+  let revertingMonitors = false
   monitors.connect("notify::selected", () => {
+    if (revertingMonitors) return
     if (monitors.get_selected() === 0) {
       // Leaving the connector list behind would be reported as an ignored
       // field on every load, so it goes with the mode that used it.
@@ -244,7 +280,11 @@ export function buildDashPanelPage(): Gtk.Widget {
     const chosen = selectedConnectors()
     const seed = chosen.length > 0 ? chosen : connected
     if (seed.length === 0) {
+      // Rolling the combo back must not re-enter this handler: the nested
+      // run took the selected===0 branch and deleted the connector list.
+      revertingMonitors = true
       monitors.set_selected(0)
+      revertingMonitors = false
       return
     }
     writeConnectors(seed)
