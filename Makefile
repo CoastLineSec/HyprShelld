@@ -29,3 +29,4 @@ uninstall:
 	rm -f "$(DESTDIR)/usr/share/applications/io.github.coastlinesec.hgs.Settings.desktop"
 	rm -f "$(DESTDIR)/usr/lib/systemd/user/hgs.service"
 	rm -f "$(DESTDIR)/usr/share/doc/hgs/README.md"
+	-rmdir --ignore-fail-on-non-empty "$(DESTDIR)/usr/share/hgs" "$(DESTDIR)/usr/libexec/hgs" "$(DESTDIR)/usr/share/doc/hgs"

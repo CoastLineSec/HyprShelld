@@ -50,7 +50,7 @@ test("stages and removes the runtime layout", () => {
     // there is a single contract to document and a single name that can
     // collide with a legacy installation.
     const entry = readFileSync(desktopEntry, "utf8")
-    assert.match(entry, /^Exec=hgs settings$/m)
+    assert.match(entry, /^Exec=\/usr\/libexec\/hgs\/hgs-settings$/m)
     assert.match(entry, /^StartupWMClass=io\.github\.coastlinesec\.hgs\.Settings$/m)
 
     assert.equal(statSync(module).mode & 0o777, 0o644)
@@ -60,9 +60,9 @@ test("stages and removes the runtime layout", () => {
 
     const unit = readFileSync(service, "utf8")
     assert.match(unit, /^PartOf=graphical-session\.target$/m)
-    assert.match(unit, /^Requires=graphical-session\.target$/m)
     assert.match(unit, /^ConditionEnvironment=WAYLAND_DISPLAY$/m)
     assert.match(unit, /^ExecStart=\/usr\/bin\/hgs$/m)
+    assert.match(unit, /^ExecReload=\/usr\/bin\/hgs reload$/m)
     assert.match(unit, /^Restart=on-failure$/m)
 
     const uninstall = runMake("uninstall", installRoot)

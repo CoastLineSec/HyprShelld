@@ -122,7 +122,30 @@ export const HgsApplication = GObject.registerClass(
         // starting; `hgs <command>` with no shell running is a query that
         // must answer and exit — activating here is what once let a status
         // probe (or the Settings app losing a race) boot a whole shell.
-        if (commandLine.get_arguments().length > 0) {
+        const args = commandLine.get_arguments()
+        if (args.length > 0) {
+          // Settings must open on a machine where the shell will not boot —
+          // a broken configuration is exactly what it exists to repair — so
+          // it launches directly rather than answering not-running.
+          if (args[0] === "settings") {
+            const launched = launchSettings()
+            commandLine.print_literal(
+              `${JSON.stringify(
+                launched.ok
+                  ? { ok: true, result: { opening: "settings" } }
+                  : {
+                      ok: false,
+                      error: {
+                        code: "settings-launch-failed",
+                        message: launched.error ?? "unknown",
+                      },
+                    },
+              )}\n`,
+            )
+            commandLine.set_exit_status(launched.ok ? 0 : 1)
+            commandLine.done()
+            return launched.ok ? 0 : 1
+          }
           commandLine.print_literal(
             `${JSON.stringify({
               ok: false,
