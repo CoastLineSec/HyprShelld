@@ -933,12 +933,11 @@ async function executeHarness() {
     assert.equal(panelNeutral.status.bars.outputs[0].fluidGlass.targetId, null)
     assert.equal(panelNeutral.status.bars.panels[0].fluidGlassEnabled, false)
     assert.equal(panelNeutral.status.bars.panels[0].fluidGlassEligible, false)
-    // Summed across states while the aggregate still exists; the key leaves
-    // the plugin with the old protocol.
+    // The handoff aggregate left the plugin with the old protocol; its
+    // return would mean the retired protocol grew back.
     assert.equal(
-      Object.values(panelNeutral.pluginStatus.presentation_handoffs ?? {})
-        .reduce((sum, count) => sum + count, 0),
-      0,
+      "presentation_handoffs" in panelNeutral.pluginStatus,
+      false,
     )
 
     checkedHyprctl(
@@ -1155,8 +1154,7 @@ async function executeHarness() {
           bar: status?.bars?.outputs?.[0] ?? null,
           desiredTargets: status?.fluidGlass?.desiredTargets ?? null,
           drawingOutputs: status?.fluidGlass?.drawingOutputs ?? null,
-          morphs: pluginStatus.presentation_morphs ?? null,
-          visibilityTransitions: pluginStatus.visibility_transitions ?? null,
+          readiness: pluginStatus.readiness ?? null,
         }),
       )
     }, GLASS_TIMEOUT_MS)
@@ -1524,9 +1522,7 @@ async function executeHarness() {
             pluginStatus.totals.dynamic_targets === 0 &&
             pluginStatus.renderer.presentations === 0 &&
             pluginStatus.renderer.capture_resources === 0 &&
-            Object.values(
-              pluginStatus.visibility_transitions ?? {},
-            ).reduce((sum, count) => sum + count, 0) === 0
+            pluginStatus.visibility_transitions === undefined
             ? { status, pluginStatus }
             : null
         },
@@ -1611,8 +1607,7 @@ async function executeHarness() {
         output?.visibility?.input === "active" &&
         output?.presentation === "glass" &&
         pluginStatus.totals.dynamic_targets === 1 &&
-        (pluginStatus.visibility_transitions?.active ?? 0) === 0 &&
-        (pluginStatus.visibility_transitions?.armed ?? 0) === 0
+        pluginStatus.visibility_transitions === undefined
         ? status
         : null
     }, GLASS_TIMEOUT_MS)
@@ -2305,13 +2300,13 @@ async function executeHarness() {
     )
     assert.equal(attachedPluginStatus.readiness.drawn, 1)
     assert.equal(attachedPluginStatus.totals.dynamic_targets, 1)
-    // No handoff is ever armed now: the attach is a compositor-animated
-    // surface move under a level-triggered gate, so nothing is retained.
+    // No handoff exists any more: the attach is a compositor-animated
+    // surface move under a level-triggered gate, and the aggregate itself
+    // left the wire with the retired protocol.
     assert.equal(
-      Object.values(attachedPluginStatus.presentation_handoffs ?? {})
-        .reduce((sum, count) => sum + count, 0),
-      0,
-      "an attach must not arm a presentation handoff",
+      "presentation_handoffs" in attachedPluginStatus,
+      false,
+      "an attach must not surface a presentation handoff aggregate",
     )
 
     checkedHyprctl(
@@ -2469,15 +2464,11 @@ async function executeHarness() {
         status.renderer.capture_resources === 0 &&
         status.renderer.draws === 0 &&
         status.renderer.direct_scanout_leases === 0 &&
-        // Transitional: these aggregates leave the plugin with the old
-        // protocol. While a key is still present it must be zero; once the
-        // plugin stops serving it, absence is the correct answer.
-        Object.values(status.presentation_handoffs ?? {})
-          .reduce((sum, count) => sum + count, 0) === 0 &&
-        Object.values(status.presentation_morphs ?? {})
-          .reduce((sum, count) => sum + count, 0) === 0 &&
-        Object.values(status.visibility_transitions ?? {})
-          .reduce((sum, count) => sum + count, 0) === 0
+        // Strict on purpose: the retired protocol's aggregates must stay
+        // gone. A returning key would mean two protocols coexist again.
+        !("presentation_handoffs" in status) &&
+        !("presentation_morphs" in status) &&
+        !("visibility_transitions" in status)
         ? status
         : null
     })
