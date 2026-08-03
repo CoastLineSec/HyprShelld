@@ -357,12 +357,81 @@ test("every ready page has a view registered for it", () => {
   )
   for (const page of SETTINGS_PAGES) {
     if (page.status !== "ready") continue
+    // A ready parent with a ready child renders as a landing page; only a
+    // ready leaf needs a factory of its own.
+    const hasReadyChild = SETTINGS_PAGES.some(
+      (child) => child.parent === page.id && child.status === "ready",
+    )
+    if (hasReadyChild) continue
     assert.match(
       factories,
       new RegExp(`["\\s]${page.id}["]?:`),
       `no view is registered for the ready "${page.id}" page`,
     )
   }
+})
+
+test("a ready page cannot hide behind a planned parent", () => {
+  // This is how the Diagnostics page silently vanished: ready itself, but
+  // its parent was planned, so no sidebar row and no landing page led to it.
+  const result = validateSettingsRegistry(
+    [{ id: "system", title: "System" }],
+    [
+      {
+        id: "advanced",
+        title: "Advanced",
+        group: "system",
+        iconName: "icon",
+        status: "planned",
+        keywords: [],
+      },
+      {
+        id: "advanced/diagnostics",
+        title: "Diagnostics",
+        parent: "advanced",
+        iconName: "icon",
+        status: "ready",
+        keywords: [],
+      },
+    ],
+    () => true,
+  )
+  assert.equal(result.ok, false)
+  assert.ok(
+    result.problems.some(({ code }) => code === "ready-under-planned"),
+    JSON.stringify(result.problems),
+  )
+})
+
+test("a ready page needs a factory or a ready child", () => {
+  const pages = [
+    {
+      id: "hollow",
+      title: "Hollow",
+      group: "system",
+      iconName: "icon",
+      status: "ready",
+      keywords: [],
+    },
+  ]
+  const withoutFactory = validateSettingsRegistry(
+    [{ id: "system", title: "System" }],
+    pages,
+    () => false,
+  )
+  assert.equal(withoutFactory.ok, false)
+  assert.ok(
+    withoutFactory.problems.some(
+      ({ code }) => code === "ready-without-content",
+    ),
+    JSON.stringify(withoutFactory.problems),
+  )
+  const withFactory = validateSettingsRegistry(
+    [{ id: "system", title: "System" }],
+    pages,
+    () => true,
+  )
+  assert.equal(withFactory.ok, true)
 })
 
 test("a planned page needs no view, so the taxonomy can be declared early", () => {

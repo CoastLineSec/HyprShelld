@@ -595,7 +595,9 @@ export const SETTINGS_PAGES: readonly SettingsPageDescriptor[] = Object.freeze([
     title: "Advanced",
     group: "system",
     iconName: "applications-engineering-symbolic",
-    status: "planned",
+    // Ready as a landing page: its own settings are still planned, but its
+    // Diagnostics child is built and must be reachable from the sidebar.
+    status: "ready",
     description: "Expert settings and troubleshooting",
     keywords: ["expert", "debug", "internals", "troubleshoot"],
   },

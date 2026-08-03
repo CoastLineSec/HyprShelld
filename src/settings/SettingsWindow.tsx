@@ -6,6 +6,7 @@ import {
   SETTINGS_GROUPS,
   SETTINGS_PAGES,
   buildPage,
+  hasPage,
 } from "./pages/index.ts"
 import {
   childrenOf,
@@ -122,7 +123,7 @@ export function createSettingsWindow(
   })
   window.set_size_request(MINIMUM_WIDTH, MINIMUM_HEIGHT)
 
-  const validation = validateSettingsRegistry(SETTINGS_GROUPS, SETTINGS_PAGES)
+  const validation = validateSettingsRegistry(SETTINGS_GROUPS, SETTINGS_PAGES, hasPage)
   if (!validation.ok) {
     const failure = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL })
     failure.append(new Adw.HeaderBar())
@@ -148,15 +149,24 @@ export function createSettingsWindow(
     return placeholderPage(page)
   }
 
+  // Pages are built once and kept. Rebuilding per navigation threw away
+  // control state, re-ran every page's shell probe, and made async work
+  // resolve against widgets that no longer existed.
+  const pageCache = new Map<string, Adw.NavigationPage>()
+
   const navigationPageFor = (
     page: SettingsPageDescriptor,
   ): Adw.NavigationPage => {
+    const cached = pageCache.get(page.id)
+    if (cached) return cached
     const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL })
     box.append(new Adw.HeaderBar())
     const content = contentFor(page)
     content.set_vexpand(true)
     box.append(content)
-    return new Adw.NavigationPage({ title: page.title, child: box })
+    const built = new Adw.NavigationPage({ title: page.title, child: box })
+    pageCache.set(page.id, built)
+    return built
   }
 
   // A drill-in pushes onto the stack; a top-level page replaces it, so
@@ -164,11 +174,18 @@ export function createSettingsWindow(
   function navigate(id: string): void {
     const page = pageById(SETTINGS_PAGES, id)
     if (!page) return
+    const target = navigationPageFor(page)
     if (page.parent === undefined) {
-      navigationView.replace([navigationPageFor(page)])
+      navigationView.replace([target])
       return
     }
-    navigationView.push(navigationPageFor(page))
+    // A cached page that is already in the stack must be returned to, not
+    // pushed a second time.
+    if (target.get_parent() !== null) {
+      navigationView.pop_to_page(target)
+      return
+    }
+    navigationView.push(target)
   }
 
   const list = new Gtk.ListBox({ selectionMode: Gtk.SelectionMode.SINGLE })
@@ -281,12 +298,13 @@ export function createSettingsWindow(
 
   window.set_content(split)
 
-  // The mouse back button navigates back, as it does everywhere else.
+  // The mouse back button navigates back, as it does everywhere else — but
+  // only over the content pane; a click in the sidebar is not a navigation.
   const backGesture = new Gtk.GestureClick({ button: MOUSE_BACK_BUTTON })
   backGesture.connect("pressed", () => {
     navigationView.pop()
   })
-  window.add_controller(backGesture)
+  navigationView.add_controller(backGesture)
 
   const first = rows.find((row) => row.kind === "page")
   if (first && first.kind === "page") {

@@ -68,6 +68,8 @@ export interface RegistryProblem {
     | "unexpected-group"
     | "unknown-parent"
     | "self-parent"
+  | "ready-under-planned"
+  | "ready-without-content"
     | "nested-parent"
     | "empty-registry"
   readonly subject: string
@@ -84,6 +86,7 @@ const ID_PATTERN = /^[a-z0-9]+(?:[-/][a-z0-9]+)*$/
 export function validateSettingsRegistry(
   groups: readonly SettingsGroupDescriptor[],
   pages: readonly SettingsPageDescriptor[],
+  hasFactory: (id: string) => boolean = () => true,
 ): RegistryValidation {
   const problems: RegistryProblem[] = []
   const groupIds = new Set<string>()
@@ -183,6 +186,23 @@ export function validateSettingsRegistry(
 
   // Parents are resolved in a second pass so declaration order does not matter.
   for (const page of pages) {
+    // A ready page must render something real: a factory-built pane or a
+    // landing page over ready children. A "ready" placeholder is a lie the
+    // old validator let through.
+    if (
+      page.status === "ready" &&
+      !hasFactory(page.id) &&
+      !pages.some(
+        (child) => child.parent === page.id && child.status === "ready",
+      )
+    ) {
+      problems.push({
+        code: "ready-without-content",
+        subject: page.id,
+        message:
+          "a ready page needs a page factory or at least one ready child",
+      })
+    }
     if (page.parent === undefined) continue
     if (page.parent === page.id) {
       problems.push({
@@ -193,6 +213,16 @@ export function validateSettingsRegistry(
       continue
     }
     const parent = pages.find(({ id }) => id === page.parent)
+    if (parent && page.status === "ready" && parent.status === "planned") {
+      // A hidden parent has no sidebar row and no landing page, so its ready
+      // child is unreachable — exactly how Diagnostics went missing.
+      problems.push({
+        code: "ready-under-planned",
+        subject: page.id,
+        message:
+          `ready page is unreachable behind planned parent "${page.parent}"`,
+      })
+    }
     if (!parent) {
       problems.push({
         code: "unknown-parent",
