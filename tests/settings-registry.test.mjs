@@ -482,7 +482,7 @@ test("an empty query returns nothing rather than everything", () => {
 
 // ── The organising law ────────────────────────────────────────────────────
 
-test("no category is named after the program that reads its configuration", () => {
+test("leaf pages are named for their effect rather than their backend", () => {
   // A setting lives where its effect lives. A page named for a program is the
   // failure this taxonomy exists to avoid, and it is the shape every other
   // Hyprland configuration GUI takes.
@@ -505,15 +505,53 @@ test("no category is named after the program that reads its configuration", () =
       )
     }
   }
-  for (const group of SETTINGS_GROUPS) {
-    for (const word of forbidden) {
-      assert.equal(
-        group.title.toLowerCase().includes(word),
-        false,
-        `group "${group.id}" is titled after ${word}`,
-      )
-    }
-  }
+})
+
+test("the navigation domains match the HGS Settings information architecture", () => {
+  assert.deepEqual(
+    SETTINGS_GROUPS.map(({ id, title }) => [id, title]),
+    [
+      ["start", ""],
+      ["shell", "Shell"],
+      ["appearance", "Appearance"],
+      ["hyprland", "Hyprland"],
+      ["devices", "Devices"],
+      ["network", "Network"],
+      ["applications", "Applications"],
+      ["accounts", "Accounts"],
+      ["accessibility", "Accessibility"],
+      ["system", "System"],
+    ],
+  )
+})
+
+test("the Quiet Depth window is the sole Settings presentation", () => {
+  const application = readFileSync(
+    join(projectRoot, "src", "settings", "SettingsApplication.ts"),
+    "utf8",
+  )
+  const window = readFileSync(
+    join(projectRoot, "src", "settings", "SettingsWindow.tsx"),
+    "utf8",
+  )
+  assert.match(application, /createSettingsWindow\(\{ application: this \}\)/)
+  assert.doesNotMatch(application, /HGS_SETTINGS_CLASSIC/)
+  assert.match(window, /hgs-settings-sidebar/)
+  assert.match(window, /serviceFooter\(\)/)
+})
+
+test("the Dash Panel page includes the live geometry preview", () => {
+  const factories = readFileSync(
+    join(projectRoot, "src", "settings", "pages", "index.ts"),
+    "utf8",
+  )
+  const page = readFileSync(
+    join(projectRoot, "src", "settings", "pages", "dashPanel.tsx"),
+    "utf8",
+  )
+  assert.match(factories, /"dash-panel": \(\) => buildDashPanelPage\(\)/)
+  assert.match(page, /createDashPanelPreview\(\)/)
+  assert.match(page, /preview\.update\(\{/)
 })
 
 test("no sidebar group is larger than can be scanned at a glance", () => {

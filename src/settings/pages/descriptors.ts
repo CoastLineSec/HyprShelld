@@ -9,13 +9,11 @@ import type {
 // pulling in GTK — and so it reads the same way a third-party enhancement
 // manifest will, which is also data and also never code.
 //
-// THE ORGANISING LAW: a setting lives where its EFFECT lives, never where its
-// configuration file lives. No group, category or page is named after a program
-// — not Hyprland, not hyprlock, not hypridle, not hyprpaper, not hyprpm. Every
-// compositor option is reached through the task it performs: pointer speed is
-// under Mouse & Touchpad, window rounding under Appearance, keybinds under
-// Shortcuts. The mechanism names stay searchable through `keywords` so a reader
-// who arrives knowing "dwindle" still finds the page that sets it.
+// Stable domains form the sidebar; leaf pages are named for the effect a user
+// wants to change. The Hyprland domain distinguishes compositor-owned desktop
+// behaviour, while its pages remain task names such as Windows, Workspaces and
+// Shortcuts. Mechanism names stay searchable through `keywords` so a reader who
+// arrives knowing "dwindle" still finds the page that sets it.
 //
 // The test each entry must survive is a task sentence, not a config key:
 // "if I want to do X, it must be under Y".
@@ -29,10 +27,12 @@ export const SETTINGS_GROUPS: readonly SettingsGroupDescriptor[] =
     { id: "start", title: "" },
     { id: "shell", title: "Shell" },
     { id: "appearance", title: "Appearance" },
-    { id: "desktop", title: "Desktop" },
+    { id: "hyprland", title: "Hyprland" },
     { id: "devices", title: "Devices" },
     { id: "network", title: "Network" },
-    { id: "apps", title: "Apps & Session" },
+    { id: "applications", title: "Applications" },
+    { id: "accounts", title: "Accounts" },
+    { id: "accessibility", title: "Accessibility" },
     { id: "system", title: "System" },
   ])
 
@@ -216,7 +216,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDescriptor[] = Object.freeze([
   {
     id: "windows",
     title: "Windows",
-    group: "desktop",
+    group: "hyprland",
     iconName: "focus-windows-symbolic",
     status: "planned",
     description: "Tiling, focus and per-application rules",
@@ -252,7 +252,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDescriptor[] = Object.freeze([
   {
     id: "workspaces",
     title: "Workspaces",
-    group: "desktop",
+    group: "hyprland",
     iconName: "preferences-desktop-multitasking-symbolic",
     status: "planned",
     description: "How workspaces are created and moved between",
@@ -269,7 +269,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDescriptor[] = Object.freeze([
   {
     id: "shortcuts",
     title: "Shortcuts",
-    group: "desktop",
+    group: "hyprland",
     iconName: "preferences-desktop-keyboard-shortcuts-symbolic",
     status: "planned",
     description: "Keyboard shortcuts and modes",
@@ -463,7 +463,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDescriptor[] = Object.freeze([
   {
     id: "enhancements",
     title: "Enhancements",
-    group: "apps",
+    group: "applications",
     iconName: "application-x-addon-symbolic",
     status: "planned",
     description: "Widgets, applications and services that extend the shell",
@@ -472,7 +472,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDescriptor[] = Object.freeze([
   {
     id: "default-apps",
     title: "Default Apps",
-    group: "apps",
+    group: "applications",
     iconName: "preferences-desktop-apps-symbolic",
     status: "planned",
     description: "Which application opens what",
@@ -481,7 +481,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDescriptor[] = Object.freeze([
   {
     id: "startup",
     title: "Startup",
-    group: "apps",
+    group: "applications",
     iconName: "system-run-symbolic",
     status: "planned",
     description: "What runs when the session begins",
@@ -498,7 +498,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDescriptor[] = Object.freeze([
   {
     id: "lock-login",
     title: "Lock & Login",
-    group: "apps",
+    group: "accounts",
     iconName: "system-lock-screen-symbolic",
     status: "planned",
     description: "The lock screen and the greeter",
@@ -509,7 +509,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDescriptor[] = Object.freeze([
   {
     id: "users",
     title: "Users",
-    group: "system",
+    group: "accounts",
     iconName: "system-users-symbolic",
     status: "planned",
     keywords: ["account", "password", "avatar"],
@@ -552,7 +552,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDescriptor[] = Object.freeze([
   {
     id: "accessibility",
     title: "Accessibility",
-    group: "system",
+    group: "accessibility",
     iconName: "preferences-desktop-accessibility-symbolic",
     status: "planned",
     description: "Make the desktop easier to see, hear and use",

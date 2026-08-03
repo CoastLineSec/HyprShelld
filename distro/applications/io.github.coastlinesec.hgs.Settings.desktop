@@ -2,7 +2,7 @@
 Type=Application
 Name=HyprGlassShell Settings
 Comment=Configure HyprGlassShell
-Exec=/usr/libexec/hgs/hgs-settings
+Exec=/usr/bin/hgs-settings
 Icon=preferences-system
 Terminal=false
 Categories=Settings;DesktopSettings;

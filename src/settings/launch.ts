@@ -1,7 +1,7 @@
 import Gio from "gi://Gio?version=2.0"
 import GLib from "gi://GLib?version=2.0"
 
-const INSTALLED_SETTINGS_EXECUTABLE = "/usr/libexec/hgs/hgs-settings"
+const INSTALLED_SETTINGS_EXECUTABLE = "/usr/bin/hgs-settings"
 
 // Resolves the Settings executable beside the running launcher first, so a
 // repository build opens its own Settings rather than an installed one.

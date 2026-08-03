@@ -28,7 +28,7 @@ test("stages and removes the runtime layout", () => {
   const service = join(installRoot, "usr/lib/systemd/user/hgs.service")
   const readme = join(installRoot, "usr/share/doc/hgs/README.md")
   const settingsModule = join(installRoot, "usr/share/hgs/hgs-settings.js")
-  const settings = join(installRoot, "usr/libexec/hgs/hgs-settings")
+  const settings = join(installRoot, "usr/bin/hgs-settings")
   const surfacesModule = join(installRoot, "usr/share/hgs/hgs-surfaces.js")
   const surfaces = join(installRoot, "usr/libexec/hgs/hgs-surfaces")
   const desktopEntry = join(
@@ -46,11 +46,10 @@ test("stages and removes the runtime layout", () => {
     assert.equal(statSync(surfaces).mode & 0o777, 0o755)
     assert.equal(statSync(desktopEntry).mode & 0o777, 0o644)
 
-    // One user-facing command. The Settings executable stays off PATH so
-    // there is a single contract to document and a single name that can
-    // collide with a legacy installation.
+    // Settings is a standalone application and has its own command. It must
+    // remain launchable even when the HGS service is unavailable.
     const entry = readFileSync(desktopEntry, "utf8")
-    assert.match(entry, /^Exec=\/usr\/libexec\/hgs\/hgs-settings$/m)
+    assert.match(entry, /^Exec=\/usr\/bin\/hgs-settings$/m)
     assert.match(entry, /^StartupWMClass=io\.github\.coastlinesec\.hgs\.Settings$/m)
 
     assert.equal(statSync(module).mode & 0o777, 0o644)

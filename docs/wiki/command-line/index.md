@@ -13,6 +13,13 @@ An installed shell answers the same commands as `hgs`, without the `./build/`
 prefix. Use `./build/hgs` when a legacy installation still owns the plain
 command; see [Getting started](../getting-started/index.md).
 
+HyprGlassShell Settings has its own standalone command and does not require the
+HGS service:
+
+```sh
+hgs-settings
+```
+
 ## `ping`
 
 ```sh
@@ -120,6 +127,8 @@ Settings is a separate application. It does not require the shell to be
 running, and opening it does not start the shell — so a configuration value
 that stops the shell booting can still be corrected. Running the command again
 focuses the open window instead of opening a second one.
+
+The installed `hgs-settings` command opens the same application directly.
 
 See [Settings](../settings/index.md) for how the window is organised and what
 each page currently contains.

@@ -16,6 +16,10 @@ import {
 } from "../../dash/types.ts"
 import { readShellStatus } from "../shellStatus.ts"
 import { configurationStore } from "../store.ts"
+import {
+  createDashPanelPreview,
+  type DashPanelPreview,
+} from "../DashPanelPreview.ts"
 import { writingPage } from "./writingPage.ts"
 
 const PANEL = ["dashPanels", "panels", "0"] as const
@@ -77,6 +81,8 @@ function spinRow(
 export function buildDashPanelPage(): Gtk.Widget {
   const store = configurationStore()
   const { widget, page, change, changeMany, start } = writingPage()
+  const preview: DashPanelPreview = createDashPanelPreview()
+  page.add(preview.widget)
 
   /** Every write carries the panel's identity when the file lacks it. */
   const withIdentity = (edits: readonly ConfigEdit[]): readonly ConfigEdit[] =>
@@ -402,6 +408,27 @@ export function buildDashPanelPage(): Gtk.Widget {
     monitors.set_selected(mode === "selected" ? 1 : 0)
     selection.set_visible(mode === "selected")
     rebuildSelection()
+    updatePreview()
+  }
+
+  const updatePreview = (): void => {
+    const currentEdge = EDGES[edge.get_selected()] ?? "top"
+    preview.update({
+      edge: currentEdge,
+      enabled: shown.get_active(),
+      glassEnabled: glass.get_active(),
+      roundness: Math.round(roundness.get_value()),
+      margins: {
+        top: Math.round(marginRows.get("top")?.get_value() ?? 0),
+        right: Math.round(marginRows.get("right")?.get_value() ?? 0),
+        bottom: Math.round(marginRows.get("bottom")?.get_value() ?? 0),
+        left: Math.round(marginRows.get("left")?.get_value() ?? 0),
+      },
+    })
+  }
+
+  for (const control of [shown, glass, edge, roundness, ...marginRows.values()]) {
+    control.connect("notify", updatePreview)
   }
 
   start(show)

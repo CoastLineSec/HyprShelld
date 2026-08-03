@@ -22,7 +22,10 @@ test("the desktop entry matches the Settings application identity", () => {
   assert.match(desktop, new RegExp(`StartupWMClass=${declared}`))
   // The launcher starts Settings directly: routing through `hgs` printed
   // JSON to the launcher's stdout and would need no shell only by accident.
-  assert.match(desktop, /Exec=\/usr\/libexec\/hgs\/hgs-settings/)
+  assert.match(desktop, /Exec=\/usr\/bin\/hgs-settings/)
+
+  const launcher = read("src", "settings", "launch.ts")
+  assert.match(launcher, /INSTALLED_SETTINGS_EXECUTABLE = "\/usr\/bin\/hgs-settings"/)
 })
 
 test("the systemd unit can reload without restarting", () => {

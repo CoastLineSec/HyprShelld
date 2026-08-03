@@ -1,7 +1,9 @@
 import Adw from "gi://Adw?version=1"
+import Gdk from "gi://Gdk?version=4.0"
 import GLib from "gi://GLib?version=2.0"
 import Gtk from "gi://Gtk?version=4.0"
 
+import stylesheet from "../styles/settings.css"
 import {
   SETTINGS_GROUPS,
   SETTINGS_PAGES,
@@ -11,46 +13,49 @@ import {
 import {
   childrenOf,
   pageById,
-  sidebarRows,
+  trailOf,
   validateSettingsRegistry,
   type RegistryView,
+  type SettingsGroupDescriptor,
   type SettingsPageDescriptor,
 } from "./registry.ts"
 import { searchSettings } from "./search.ts"
+import { readShellStatus } from "./shellStatus.ts"
 
-const DEFAULT_WIDTH = 1000
-const DEFAULT_HEIGHT = 680
-const MINIMUM_WIDTH = 600
-const MINIMUM_HEIGHT = 400
-const SIDEBAR_WIDTH = 260
+const DEFAULT_WIDTH = 1120
+const DEFAULT_HEIGHT = 760
+const MINIMUM_WIDTH = 680
+const MINIMUM_HEIGHT = 480
+const SIDEBAR_WIDTH = 286
 const MOUSE_BACK_BUTTON = 8
 
-function headingRow(title: string): Gtk.ListBoxRow {
-  const label = new Gtk.Label({
-    label: title,
-    xalign: 0,
-    marginTop: 12,
-    marginBottom: 4,
-    marginStart: 12,
-    marginEnd: 12,
+const GROUP_ICONS: Readonly<Record<string, string>> = Object.freeze({
+  shell: "focus-top-bar-symbolic",
+  appearance: "preferences-desktop-appearance-symbolic",
+  hyprland: "focus-windows-symbolic",
+  devices: "preferences-desktop-display-symbolic",
+  network: "network-wireless-symbolic",
+  applications: "view-app-grid-symbolic",
+  accounts: "system-users-symbolic",
+  accessibility: "preferences-desktop-accessibility-symbolic",
+  system: "preferences-system-symbolic",
+})
+
+function installStyles(window: Adw.ApplicationWindow): void {
+  const display = Gdk.Display.get_default()
+  if (!display) return
+  const provider = new Gtk.CssProvider()
+  provider.load_from_string(stylesheet)
+  Gtk.StyleContext.add_provider_for_display(
+    display,
+    provider,
+    Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+  )
+  window.connect("destroy", () => {
+    Gtk.StyleContext.remove_provider_for_display(display, provider)
   })
-  label.add_css_class("heading")
-  label.add_css_class("dim-label")
-  const row = new Gtk.ListBoxRow({ child: label, selectable: false })
-  row.set_activatable(false)
-  return row
 }
 
-function pageRow(page: SettingsPageDescriptor): Gtk.ListBoxRow {
-  const row = new Adw.ActionRow({ title: page.title })
-  if (page.description) row.set_subtitle(page.description)
-  row.add_prefix(new Gtk.Image({ iconName: page.iconName }))
-  if (page.status === "planned") row.set_sensitive(false)
-  return row as unknown as Gtk.ListBoxRow
-}
-
-// A registry that does not resolve is reported, not rendered blank. A broken
-// declaration producing an empty pane leaves a reader with nothing to act on.
 function registryFailurePage(
   problems: readonly { message: string }[],
 ): Gtk.Widget {
@@ -61,57 +66,176 @@ function registryFailurePage(
   })
 }
 
-/**
- * A category that has drill-ins but no settings of its own.
- *
- * Showing what is inside before a reader commits to opening it is the one thing
- * a deep settings application cannot do without: the sidebar says a category
- * exists, and this says what it contains.
- */
-function landingPage(
-  page: SettingsPageDescriptor,
-  children: readonly SettingsPageDescriptor[],
-  navigate: (id: string) => void,
-): Gtk.Widget {
-  const preferences = new Adw.PreferencesPage()
-  const group = new Adw.PreferencesGroup()
-  if (page.description) group.set_description(page.description)
+function navRow(
+  title: string,
+  iconName: string,
+  subtitle?: string,
+): Gtk.ListBoxRow {
+  const content = new Gtk.Box({
+    orientation: Gtk.Orientation.HORIZONTAL,
+    spacing: 12,
+  })
+  content.add_css_class("hgs-settings-nav-item")
 
-  for (const child of children) {
-    const row = new Adw.ActionRow({ title: child.title, activatable: true })
-    if (child.description) row.set_subtitle(child.description)
-    row.add_prefix(new Gtk.Image({ iconName: child.iconName }))
-    row.add_suffix(new Gtk.Image({ iconName: "go-next-symbolic" }))
-    if (child.status === "planned") row.set_sensitive(false)
-    row.connect("activated", () => navigate(child.id))
-    group.add(row)
+  const icon = new Gtk.Image({ iconName })
+  icon.add_css_class("hgs-settings-nav-icon")
+  content.append(icon)
+
+  const labels = new Gtk.Box({
+    orientation: Gtk.Orientation.VERTICAL,
+    valign: Gtk.Align.CENTER,
+  })
+  const titleLabel = new Gtk.Label({ label: title, xalign: 0 })
+  labels.append(titleLabel)
+  if (subtitle) {
+    const detail = new Gtk.Label({ label: subtitle, xalign: 0, ellipsize: 3 })
+    detail.add_css_class("dim-label")
+    detail.add_css_class("caption")
+    labels.append(detail)
   }
+  content.append(labels)
 
-  preferences.add(group)
-  return preferences
+  return new Gtk.ListBoxRow({ child: content })
 }
 
-function placeholderPage(page: SettingsPageDescriptor): Gtk.Widget {
-  return new Adw.StatusPage({
-    title: page.title,
-    description: "This page has no settings yet.",
-    iconName: page.iconName,
+function groupPages(
+  group: SettingsGroupDescriptor,
+  view: RegistryView,
+): readonly SettingsPageDescriptor[] {
+  return SETTINGS_PAGES.filter(
+    (page) =>
+      page.parent === undefined &&
+      page.group === group.id &&
+      (page.status === "ready" || view.includePlanned === true),
+  )
+}
+
+function pageGroup(page: SettingsPageDescriptor): SettingsGroupDescriptor | null {
+  const top = page.parent ? pageById(SETTINGS_PAGES, page.parent) : page
+  if (!top?.group) return null
+  return SETTINGS_GROUPS.find(({ id }) => id === top.group) ?? null
+}
+
+function titleBlock(page: SettingsPageDescriptor): Gtk.Widget {
+  const block = new Gtk.Box({
+    orientation: Gtk.Orientation.VERTICAL,
+    spacing: 5,
   })
+  block.add_css_class("hgs-settings-title-block")
+
+  const group = pageGroup(page)
+  const trail = trailOf(SETTINGS_PAGES, page.id)
+  const breadcrumbParts = [
+    group?.title,
+    ...trail.slice(0, -1).map(({ title }) => title),
+  ].filter((part): part is string => Boolean(part))
+  if (breadcrumbParts.length > 0) {
+    const breadcrumb = new Gtk.Label({
+      label: breadcrumbParts.join("  /  "),
+      xalign: 0,
+    })
+    breadcrumb.add_css_class("hgs-settings-breadcrumb")
+    block.append(breadcrumb)
+  }
+
+  const title = new Gtk.Label({ label: page.title, xalign: 0 })
+  title.add_css_class("hgs-settings-page-title")
+  block.append(title)
+
+  if (page.description) {
+    const description = new Gtk.Label({ label: page.description, xalign: 0 })
+    description.set_wrap(true)
+    description.add_css_class("hgs-settings-page-description")
+    block.append(description)
+  }
+  return block
+}
+
+function domainTitleBlock(group: SettingsGroupDescriptor): Gtk.Widget {
+  const block = new Gtk.Box({
+    orientation: Gtk.Orientation.VERTICAL,
+    spacing: 5,
+  })
+  block.add_css_class("hgs-settings-title-block")
+  const breadcrumb = new Gtk.Label({ label: "Settings", xalign: 0 })
+  breadcrumb.add_css_class("hgs-settings-breadcrumb")
+  block.append(breadcrumb)
+  const title = new Gtk.Label({ label: group.title, xalign: 0 })
+  title.add_css_class("hgs-settings-page-title")
+  block.append(title)
+  return block
+}
+
+function pageFrame(
+  title: string,
+  heading: Gtk.Widget,
+  content: Gtk.Widget,
+): Adw.NavigationPage {
+  const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL })
+  box.add_css_class("hgs-settings-content")
+  box.append(new Adw.HeaderBar())
+  box.append(heading)
+  content.set_vexpand(true)
+  box.append(content)
+  return new Adw.NavigationPage({ title, child: box })
+}
+
+function serviceFooter(): Gtk.Widget {
+  const dot = new Gtk.Box({ valign: Gtk.Align.CENTER })
+  dot.add_css_class("hgs-settings-service-dot")
+
+  const title = new Gtk.Label({ label: "Checking HGS service…", xalign: 0 })
+  title.add_css_class("hgs-settings-service-title")
+  const detail = new Gtk.Label({ label: "Settings remains independent", xalign: 0 })
+  detail.add_css_class("hgs-settings-service-detail")
+  detail.set_ellipsize(3)
+
+  const labels = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL })
+  labels.append(title)
+  labels.append(detail)
+
+  const footer = new Gtk.Box({
+    orientation: Gtk.Orientation.HORIZONTAL,
+    spacing: 10,
+  })
+  footer.add_css_class("hgs-settings-service")
+  footer.append(dot)
+  footer.append(labels)
+
+  GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+    void readShellStatus().then((status) => {
+      if (footer.get_root() === null) return
+      dot.remove_css_class("running")
+      dot.remove_css_class("warning")
+      if (status.kind === "running") {
+        dot.add_css_class("running")
+        title.set_label("HGS service is running")
+        detail.set_label(`${status.status.bars.count} panel${status.status.bars.count === 1 ? "" : "s"} active`)
+      } else if (status.kind === "not-running") {
+        title.set_label("HGS service is not running")
+        detail.set_label("Settings remains available")
+      } else {
+        dot.add_css_class("warning")
+        title.set_label("HGS service needs attention")
+        detail.set_label(status.reason)
+      }
+    }).catch(() => {
+      if (footer.get_root() === null) return
+      dot.add_css_class("warning")
+      title.set_label("Service status unavailable")
+      detail.set_label("Settings remains available")
+    })
+    return GLib.SOURCE_REMOVE
+  })
+
+  return footer
 }
 
 export interface SettingsWindowOptions {
   readonly application: Adw.Application
 }
 
-// The Settings window.
-//
-// Flat sidebar: groups are headings, never collapsible sections. Depth belongs
-// in drill-in pages, which the navigation view pushes so a reader always has a
-// back button and can see where they are.
-//
-// Stock libadwaita appearance — the window follows the user's GTK theme, colour
-// scheme, icon theme, font and scaling with no HGS overrides. The HGS theme
-// layer its other presentation modes need does not exist yet.
+/** The HGS visual shell around the existing validated Settings pages. */
 export function createSettingsWindow(
   options: SettingsWindowOptions,
 ): Adw.ApplicationWindow {
@@ -122,6 +246,8 @@ export function createSettingsWindow(
     defaultHeight: DEFAULT_HEIGHT,
   })
   window.set_size_request(MINIMUM_WIDTH, MINIMUM_HEIGHT)
+  window.add_css_class("hgs-settings-experience")
+  installStyles(window)
 
   const validation = validateSettingsRegistry(SETTINGS_GROUPS, SETTINGS_PAGES, hasPage)
   if (!validation.ok) {
@@ -132,55 +258,75 @@ export function createSettingsWindow(
     return window
   }
 
-  // Planned pages reserve their place in the taxonomy without being shown. The
-  // variable reveals them greyed so the skeleton can be navigated while it is
-  // being filled in.
   const view: RegistryView = {
     includePlanned: GLib.getenv("HGS_SETTINGS_SHOW_PLANNED") === "1",
   }
-
   const navigationView = new Adw.NavigationView()
-
-  const contentFor = (page: SettingsPageDescriptor): Gtk.Widget => {
-    const built = buildPage(page.id, { navigate: (id) => navigate(id) })
-    if (built) return built
-    const children = childrenOf(SETTINGS_PAGES, page.id, view)
-    if (children.length > 0) return landingPage(page, children, navigate)
-    return placeholderPage(page)
-  }
-
-  // Pages are built once and kept. Rebuilding per navigation threw away
-  // control state, re-ran every page's shell probe, and made async work
-  // resolve against widgets that no longer existed.
   const pageCache = new Map<string, Adw.NavigationPage>()
+  const domainCache = new Map<string, Adw.NavigationPage>()
 
-  const navigationPageFor = (
-    page: SettingsPageDescriptor,
-  ): Adw.NavigationPage => {
+  const navigationPageFor = (page: SettingsPageDescriptor): Adw.NavigationPage => {
     const cached = pageCache.get(page.id)
     if (cached) return cached
-    const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL })
-    box.append(new Adw.HeaderBar())
-    const content = contentFor(page)
-    content.set_vexpand(true)
-    box.append(content)
-    const built = new Adw.NavigationPage({ title: page.title, child: box })
-    pageCache.set(page.id, built)
-    return built
+    const built = buildPage(page.id, {
+      navigate: (id) => navigate(id),
+    })
+    let content: Gtk.Widget
+    if (built) {
+      content = built
+    } else {
+      const children = childrenOf(SETTINGS_PAGES, page.id, view)
+      const preferences = new Adw.PreferencesPage()
+      const group = new Adw.PreferencesGroup()
+      for (const child of children) {
+        const row = new Adw.ActionRow({
+          title: child.title,
+          subtitle: child.description ?? "",
+          activatable: child.status === "ready",
+        })
+        row.add_prefix(new Gtk.Image({ iconName: child.iconName }))
+        row.add_suffix(new Gtk.Image({ iconName: "go-next-symbolic" }))
+        row.set_sensitive(child.status === "ready")
+        row.connect("activated", () => navigate(child.id))
+        group.add(row)
+      }
+      preferences.add(group)
+      content = preferences
+    }
+    const framed = pageFrame(page.title, titleBlock(page), content)
+    pageCache.set(page.id, framed)
+    return framed
   }
 
-  // A drill-in pushes onto the stack; a top-level page replaces it, so
-  // selecting a category in the sidebar always starts from the top.
-  function navigate(id: string): void {
-    const page = pageById(SETTINGS_PAGES, id)
-    if (!page) return
-    const target = navigationPageFor(page)
-    if (page.parent === undefined) {
+  const domainPageFor = (group: SettingsGroupDescriptor): Adw.NavigationPage => {
+    const cached = domainCache.get(group.id)
+    if (cached) return cached
+    const preferences = new Adw.PreferencesPage()
+    const rows = new Adw.PreferencesGroup()
+    for (const page of groupPages(group, view)) {
+      const row = new Adw.ActionRow({
+        title: page.title,
+        subtitle: page.description ?? "",
+        activatable: page.status === "ready",
+      })
+      row.add_css_class("hgs-settings-domain-row")
+      row.add_prefix(new Gtk.Image({ iconName: page.iconName }))
+      row.add_suffix(new Gtk.Image({ iconName: "go-next-symbolic" }))
+      row.set_sensitive(page.status === "ready")
+      row.connect("activated", () => navigate(page.id))
+      rows.add(row)
+    }
+    preferences.add(rows)
+    const framed = pageFrame(group.title, domainTitleBlock(group), preferences)
+    domainCache.set(group.id, framed)
+    return framed
+  }
+
+  function showPage(target: Adw.NavigationPage, replace: boolean): void {
+    if (replace) {
       navigationView.replace([target])
       return
     }
-    // A cached page that is already in the stack must be returned to, not
-    // pushed a second time.
     if (target.get_parent() !== null) {
       navigationView.pop_to_page(target)
       return
@@ -188,61 +334,83 @@ export function createSettingsWindow(
     navigationView.push(target)
   }
 
-  const list = new Gtk.ListBox({ selectionMode: Gtk.SelectionMode.SINGLE })
-  list.add_css_class("navigation-sidebar")
-
-  const rowPages = new Map<Gtk.ListBoxRow, SettingsPageDescriptor>()
-  const rowById = new Map<string, Gtk.ListBoxRow>()
-  const rows = sidebarRows(SETTINGS_GROUPS, SETTINGS_PAGES, view)
-  for (const row of rows) {
-    if (row.kind === "heading") {
-      list.append(headingRow(row.title))
-      continue
-    }
-    const widget = pageRow(row.page)
-    list.append(widget)
-    rowPages.set(widget, row.page)
-    rowById.set(row.page.id, widget)
+  function navigate(id: string): void {
+    const page = pageById(SETTINGS_PAGES, id)
+    if (!page) return
+    showPage(navigationPageFor(page), page.parent === undefined)
   }
 
-  list.connect("row-selected", (_source, row) => {
+  function navigateGroup(group: SettingsGroupDescriptor): void {
+    const pages = groupPages(group, view)
+    if (pages.length === 1 && pages[0].status === "ready") {
+      showPage(navigationPageFor(pages[0]), true)
+      return
+    }
+    showPage(domainPageFor(group), true)
+  }
+
+  const sidebarList = new Gtk.ListBox({ selectionMode: Gtk.SelectionMode.SINGLE })
+  sidebarList.add_css_class("hgs-settings-nav")
+
+  type Destination =
+    | Readonly<{ kind: "page"; page: SettingsPageDescriptor }>
+    | Readonly<{ kind: "group"; group: SettingsGroupDescriptor }>
+  const destinations = new Map<Gtk.ListBoxRow, Destination>()
+
+  for (const group of SETTINGS_GROUPS) {
+    const pages = groupPages(group, view)
+    if (pages.length === 0) continue
+    if (group.title.length === 0) {
+      for (const page of pages) {
+        const row = navRow(page.title, page.iconName)
+        sidebarList.append(row)
+        destinations.set(row, { kind: "page", page })
+      }
+      continue
+    }
+    const row = navRow(
+      group.title,
+      GROUP_ICONS[group.id] ?? pages[0].iconName,
+    )
+    sidebarList.append(row)
+    destinations.set(row, { kind: "group", group })
+  }
+
+  sidebarList.connect("row-selected", (_source, row) => {
     if (!row) return
-    const page = rowPages.get(row)
-    if (page) navigate(page.id)
+    const destination = destinations.get(row)
+    if (!destination) return
+    if (destination.kind === "page") navigate(destination.page.id)
+    else navigateGroup(destination.group)
   })
 
-  // Search results replace the list while a query is typed, and the list comes
-  // back on Escape. Results carry their full path, because a hit is only useful
-  // if a reader can see where it lives.
   const results = new Gtk.ListBox({ selectionMode: Gtk.SelectionMode.NONE })
-  results.add_css_class("navigation-sidebar")
-
-  const search = new Gtk.SearchEntry({
-    placeholderText: "Search settings",
-    marginTop: 6,
-    marginBottom: 6,
-    marginStart: 6,
-    marginEnd: 6,
-  })
+  results.add_css_class("hgs-settings-nav")
+  const search = new Gtk.SearchEntry({ placeholderText: "Search settings" })
+  search.add_css_class("hgs-settings-search")
 
   const stack = new Gtk.Stack()
-  const listScroller = new Gtk.ScrolledWindow({
-    child: list,
-    hscrollbarPolicy: Gtk.PolicyType.NEVER,
-    vexpand: true,
-  })
-  const resultScroller = new Gtk.ScrolledWindow({
-    child: results,
-    hscrollbarPolicy: Gtk.PolicyType.NEVER,
-    vexpand: true,
-  })
-  stack.add_named(listScroller, "list")
-  stack.add_named(resultScroller, "results")
+  stack.add_named(
+    new Gtk.ScrolledWindow({
+      child: sidebarList,
+      hscrollbarPolicy: Gtk.PolicyType.NEVER,
+      vexpand: true,
+    }),
+    "navigation",
+  )
+  stack.add_named(
+    new Gtk.ScrolledWindow({
+      child: results,
+      hscrollbarPolicy: Gtk.PolicyType.NEVER,
+      vexpand: true,
+    }),
+    "results",
+  )
 
   search.connect("search-changed", () => {
-    const query = search.get_text()
-    if (query.trim().length === 0) {
-      stack.set_visible_child_name("list")
+    const query = search.get_text().trim()
+    if (query.length === 0) {
+      stack.set_visible_child_name("navigation")
       return
     }
     let child = results.get_first_child()
@@ -253,19 +421,17 @@ export function createSettingsWindow(
     }
     const hits = searchSettings(SETTINGS_PAGES, query, view)
     if (hits.length === 0) {
-      const empty = new Adw.ActionRow({ title: "No results", selectable: false })
+      const empty = navRow("No settings found", "edit-find-symbolic")
+      empty.set_selectable(false)
+      empty.set_activatable(false)
       results.append(empty)
     }
     for (const hit of hits) {
-      const row = new Adw.ActionRow({
-        title: hit.page.title,
-        subtitle: hit.path,
-        activatable: true,
-      })
-      row.add_prefix(new Gtk.Image({ iconName: hit.page.iconName }))
-      row.connect("activated", () => {
-        // A drill-in hit opens its parent first, so back leads somewhere sane.
-        if (hit.page.parent !== undefined) navigate(hit.page.parent)
+      const group = pageGroup(hit.page)
+      const path = [group?.title, hit.path].filter(Boolean).join("  /  ")
+      const row = navRow(hit.page.title, hit.page.iconName, path)
+      row.connect("activate", () => {
+        if (hit.page.parent) navigate(hit.page.parent)
         navigate(hit.page.id)
         search.set_text("")
       })
@@ -275,42 +441,49 @@ export function createSettingsWindow(
   })
   search.connect("stop-search", () => {
     search.set_text("")
-    stack.set_visible_child_name("list")
+    stack.set_visible_child_name("navigation")
   })
 
-  const sidebarBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL })
-  sidebarBox.append(new Adw.HeaderBar())
-  sidebarBox.append(search)
-  sidebarBox.append(stack)
+  const brandIcon = new Gtk.Box({
+    halign: Gtk.Align.CENTER,
+    valign: Gtk.Align.CENTER,
+  })
+  brandIcon.add_css_class("hgs-settings-brand-icon")
+  brandIcon.append(new Gtk.Image({ iconName: "preferences-system-symbolic" }))
+  const brandTitle = new Gtk.Label({ label: "Settings", xalign: 0 })
+  brandTitle.add_css_class("hgs-settings-brand-title")
+  const brand = new Gtk.Box({
+    orientation: Gtk.Orientation.HORIZONTAL,
+    spacing: 10,
+  })
+  brand.add_css_class("hgs-settings-brand")
+  brand.append(brandIcon)
+  brand.append(brandTitle)
+
+  const sidebar = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL })
+  sidebar.add_css_class("hgs-settings-sidebar")
+  sidebar.append(new Adw.HeaderBar())
+  sidebar.append(brand)
+  sidebar.append(search)
+  sidebar.append(stack)
+  sidebar.append(serviceFooter())
 
   const split = new Adw.NavigationSplitView({
-    sidebar: new Adw.NavigationPage({
-      title: "HyprGlassShell",
-      child: sidebarBox,
-    }),
+    sidebar: new Adw.NavigationPage({ title: "Settings", child: sidebar }),
     content: new Adw.NavigationPage({
-      title: "Settings",
+      title: "HyprGlassShell Settings",
       child: navigationView,
     }),
     minSidebarWidth: SIDEBAR_WIDTH,
     maxSidebarWidth: SIDEBAR_WIDTH,
   })
-
   window.set_content(split)
 
-  // The mouse back button navigates back, as it does everywhere else — but
-  // only over the content pane; a click in the sidebar is not a navigation.
   const backGesture = new Gtk.GestureClick({ button: MOUSE_BACK_BUTTON })
-  backGesture.connect("pressed", () => {
-    navigationView.pop()
-  })
+  backGesture.connect("pressed", () => navigationView.pop())
   navigationView.add_controller(backGesture)
 
-  const first = rows.find((row) => row.kind === "page")
-  if (first && first.kind === "page") {
-    const widget = rowById.get(first.page.id)
-    if (widget) list.select_row(widget)
-  }
-
+  const first = sidebarList.get_row_at_index(0)
+  if (first) sidebarList.select_row(first)
   return window
 }
