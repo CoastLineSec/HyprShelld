@@ -6,7 +6,6 @@ import {
   SETTINGS_GROUPS,
   SETTINGS_PAGES,
   buildPage,
-  hasPage,
 } from "./pages/index.ts"
 import {
   childrenOf,

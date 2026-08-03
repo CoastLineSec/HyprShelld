@@ -5,7 +5,6 @@ import { DiagnosticService } from "../src/diagnostics/DiagnosticService.ts"
 import { HyprlandClient } from "../src/services/hyprland/HyprlandClient.ts"
 import { HyprlandService } from "../src/services/hyprland/HyprlandService.ts"
 import {
-  parseActiveWorkspace,
   parseMonitorAttachmentClients,
   parseMonitorWorkspaces,
 } from "../src/services/hyprland/protocol.ts"
@@ -116,22 +115,6 @@ function serviceHarness(runner) {
   )
   return { events, records, scheduler, service }
 }
-
-test("parses the typed subset of an active workspace response", () => {
-  const result = parseActiveWorkspace(
-    JSON.stringify({
-      id: 4,
-      name: "4",
-      monitor: "DP-1",
-      windows: 3,
-      lastwindowtitle: "Private title is not retained",
-    }),
-  )
-  assert.deepEqual(result, {
-    ok: true,
-    value: { id: 4, name: "4", monitor: "DP-1" },
-  })
-})
 
 test("parses authoritative active workspaces per monitor", () => {
   const result = parseMonitorWorkspaces(monitorPayload([

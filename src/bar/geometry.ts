@@ -454,17 +454,6 @@ export function resolveBarGeometry(
   })
 }
 
-export function barGeometryFor(
-  attachment: BarAttachment,
-  edge: DashPanelEdge,
-  monitor: BarMonitorGeometry,
-  floating: DashPanelFloatingGeometry,
-  metrics: SurfaceMetrics = DASH_PANEL_METRICS,
-): BarGeometry | null {
-  return resolveBarGeometry(attachment, edge, monitor, floating, metrics)
-    .geometry
-}
-
 export function barReservedExtent(geometry: BarGeometry): number {
   return geometry.reservedExtent
 }

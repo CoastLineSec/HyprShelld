@@ -90,10 +90,6 @@ export class ConfigWriter {
     this.fileSystem = fileSystem
   }
 
-  get filePath(): string {
-    return this.path
-  }
-
   /** Applies `edits` as one write. Writes are serialised in call order. */
   write(request: ConfigWriteRequest): Promise<ConfigWriteOutcome> {
     const run = this.queue.then(

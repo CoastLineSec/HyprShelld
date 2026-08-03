@@ -11,7 +11,6 @@ import type { BarAttachment } from "../../bar/geometry.ts"
  * because the compositor may not have honoured it.
  */
 
-export const FULLSCREEN_MODE_NONE = 0
 export const FULLSCREEN_MODE_MAXIMIZED = 1
 export const FULLSCREEN_MODE_FULLSCREEN = 2
 
@@ -51,17 +50,6 @@ export interface MonitorAttachmentStatus {
  * window parked on an inactive workspace is not on screen and must not attach
  * the bar, even though it still names that monitor.
  */
-export function resolveMonitorAttachment(
-  monitors: readonly HyprlandMonitorState[],
-  clients: readonly HyprlandClientState[],
-): ReadonlyMap<string, BarAttachment> {
-  return new Map(
-    resolveMonitorAttachmentStatus(monitors, clients).map(
-      ({ monitor, attachment }) => [monitor, attachment],
-    ),
-  )
-}
-
 /** Diagnostic view of the same authoritative attachment result. */
 export function resolveMonitorAttachmentStatus(
   monitors: readonly HyprlandMonitorState[],

@@ -3,7 +3,6 @@ import type {
   CommandRunner,
 } from "../process/CommandRunner.ts"
 import {
-  parseActiveWorkspace,
   parseMonitorAttachmentClients,
   parseMonitorWorkspaces,
 } from "./protocol.ts"
@@ -32,23 +31,6 @@ export class HyprlandClient {
   constructor(runner: CommandRunner, timeoutMs = 2_000) {
     this.runner = runner
     this.timeoutMs = timeoutMs
-  }
-
-  async activeWorkspace(
-    signal?: CancellationSignal,
-  ): Promise<HyprlandResult<ActiveWorkspace>> {
-    const command = await this.runner.run(
-      ["hyprctl", "-j", "activeworkspace"],
-      { timeoutMs: this.timeoutMs, signal },
-    )
-    if (!command.ok) {
-      return {
-        ok: false,
-        code: failureCode(command.kind),
-        message: command.message,
-      }
-    }
-    return parseActiveWorkspace(command.stdout)
   }
 
   async monitorWorkspaces(

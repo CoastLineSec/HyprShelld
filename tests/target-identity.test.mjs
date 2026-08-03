@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readdir, readFile } from "node:fs/promises"
 import test from "node:test"
 
-import { barGeometryFor } from "../src/bar/geometry.ts"
+import { resolveBarGeometry } from "../src/bar/geometry.ts"
 import {
   DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
 } from "../src/dash/types.ts"
@@ -10,6 +10,10 @@ import {
   barGlassTarget,
   createDashPanelTargetIdentity,
 } from "../src/surfaces/targetIdentity.ts"
+
+function barGeometryFor(...args) {
+  return resolveBarGeometry(...args).geometry
+}
 
 test("uses one deterministic namespace source for surface and plugin identity", () => {
   const identity = createDashPanelTargetIdentity("dash1", "DP-1")

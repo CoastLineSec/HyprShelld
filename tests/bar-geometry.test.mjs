@@ -4,23 +4,33 @@ import test from "node:test"
 import {
   DASH_PANEL_THICKNESS,
   barGeometryEquals,
-  barGeometryFor,
+  resolveBarGeometry,
   barReservedExtent,
   cornersAreUniform,
   edgeRectToMonitorRect,
   edgeRectToSurfaceRect,
   panelAnchors,
   panelOrientation,
-  resolveBarGeometry,
 } from "../src/bar/geometry.ts"
 import {
   DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
 } from "../src/dash/types.ts"
 import {
   affectsAttachment,
-  resolveMonitorAttachment,
   resolveMonitorAttachmentStatus,
 } from "../src/services/hyprland/monitorAttachment.ts"
+
+function resolveMonitorAttachment(monitors, clients) {
+  return new Map(
+    resolveMonitorAttachmentStatus(monitors, clients).map(
+      ({ monitor, attachment }) => [monitor, attachment],
+    ),
+  )
+}
+
+function barGeometryFor(...args) {
+  return resolveBarGeometry(...args).geometry
+}
 
 const MONITOR_WIDTH = 3440
 const MONITOR_HEIGHT = 1440
