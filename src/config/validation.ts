@@ -1,5 +1,6 @@
 import { DEFAULT_CONFIG } from "./defaults.ts"
 import {
+  type DashPanelId,
   DEFAULT_DASH_PANEL_COLLECTION,
   DEFAULT_DASH_PANEL_FLOATING_GEOMETRY,
   DEFAULT_DASH_PANEL_MONITOR_TARGET,
@@ -146,16 +147,21 @@ function readMaterialNumber(
   return fallback
 }
 
+const DASH_PANEL_ID_PATTERN = /^dash[1-9][0-9]*$/
+const MAX_DASH_PANELS = 8
+
 function readDashPanelDefinition(
   value: unknown,
+  index: number,
   diagnostics: ConfigDiagnostic[],
 ): DashPanelDefinition | null {
+  const path = `dashPanels.panels.${index}`
   if (!isObject(value)) {
     diagnostics.push({
       severity: "error",
       code: "invalid-field",
-      path: "dashPanels.panels.0",
-      message: "Expected a Dash Panel object; the default collection was used",
+      path,
+      message: "Expected a Dash Panel object; this entry was skipped",
     })
     return null
   }
@@ -171,16 +177,20 @@ function readDashPanelDefinition(
       "monitorTarget",
       "floatingGeometry",
     ]),
-    "dashPanels.panels.0",
+    path,
     diagnostics,
   )
 
-  if (value.id !== PRIMARY_DASH_PANEL_ID) {
+  if (
+    typeof value.id !== "string" ||
+    !DASH_PANEL_ID_PATTERN.test(value.id)
+  ) {
     diagnostics.push({
       severity: "error",
-      code: "invalid-primary-panel",
-      path: "dashPanels.panels.0.id",
-      message: "The current collection must contain the primary panel dash1",
+      code: "invalid-field",
+      path: `${path}.id`,
+      message:
+        "Expected a stable panel id like dash1; this entry was skipped",
     })
     return null
   }
@@ -197,7 +207,7 @@ function readDashPanelDefinition(
       diagnostics.push({
         severity: "error",
         code: "invalid-field",
-        path: "dashPanels.panels.0.displayName",
+        path: `${path}.displayName`,
         message:
           `Expected a non-empty string no longer than ${MAX_DISPLAY_NAME_LENGTH} characters; the default was used`,
       })
@@ -212,7 +222,7 @@ function readDashPanelDefinition(
       diagnostics.push({
         severity: "error",
         code: "invalid-field",
-        path: "dashPanels.panels.0.enabled",
+        path: `${path}.enabled`,
         message: "Expected a boolean; the default was used",
       })
     }
@@ -226,7 +236,7 @@ function readDashPanelDefinition(
       diagnostics.push({
         severity: "error",
         code: "invalid-panel-fluid-glass",
-        path: "dashPanels.panels.0.fluidGlassEnabled",
+        path: `${path}.fluidGlassEnabled`,
         message: "Expected a boolean",
       })
     }
@@ -245,7 +255,7 @@ function readDashPanelDefinition(
       diagnostics.push({
         severity: "error",
         code: "invalid-panel-edge",
-        path: "dashPanels.panels.0.edge",
+        path: `${path}.edge`,
         message: "Expected top, bottom, left, or right",
       })
     }
@@ -253,15 +263,17 @@ function readDashPanelDefinition(
 
   const monitorTarget = readDashPanelMonitorTarget(
     value.monitorTarget,
+    `${path}.monitorTarget`,
     diagnostics,
   )
   const floatingGeometry = readDashPanelFloatingGeometry(
     value.floatingGeometry,
+    `${path}.floatingGeometry`,
     diagnostics,
   )
 
   return Object.freeze({
-    id: PRIMARY_DASH_PANEL_ID,
+    id: value.id as DashPanelId,
     displayName,
     enabled,
     edge,
@@ -310,12 +322,13 @@ function readFloatingInteger(
 
 function readDashPanelFloatingGeometry(
   value: unknown,
+  path: string,
   diagnostics: ConfigDiagnostic[],
 ): DashPanelFloatingGeometry {
   if (value === undefined) return DEFAULT_DASH_PANEL_FLOATING_GEOMETRY
   if (!isObject(value)) {
     invalidFloatingGeometry(
-      "dashPanels.panels.0.floatingGeometry",
+      path,
       "Expected a floating geometry object",
       diagnostics,
     )
@@ -324,7 +337,7 @@ function readDashPanelFloatingGeometry(
   unknownFields(
     value,
     new Set(["margins", "roundness"]),
-    "dashPanels.panels.0.floatingGeometry",
+    path,
     diagnostics,
   )
 
@@ -332,7 +345,7 @@ function readDashPanelFloatingGeometry(
   if (value.margins !== undefined) {
     if (!isObject(value.margins)) {
       invalidFloatingGeometry(
-        "dashPanels.panels.0.floatingGeometry.margins",
+        `${path}.margins`,
         "Expected a four-side margin object",
         diagnostics,
       )
@@ -340,34 +353,34 @@ function readDashPanelFloatingGeometry(
       unknownFields(
         value.margins,
         new Set(["top", "right", "bottom", "left"]),
-        "dashPanels.panels.0.floatingGeometry.margins",
+        `${path}.margins`,
         diagnostics,
       )
       margins = Object.freeze({
         top: readFloatingInteger(
           value.margins.top,
-          "dashPanels.panels.0.floatingGeometry.margins.top",
+          `${path}.margins.top`,
           margins.top,
           MAX_DASH_PANEL_FLOATING_MARGIN,
           diagnostics,
         ),
         right: readFloatingInteger(
           value.margins.right,
-          "dashPanels.panels.0.floatingGeometry.margins.right",
+          `${path}.margins.right`,
           margins.right,
           MAX_DASH_PANEL_FLOATING_MARGIN,
           diagnostics,
         ),
         bottom: readFloatingInteger(
           value.margins.bottom,
-          "dashPanels.panels.0.floatingGeometry.margins.bottom",
+          `${path}.margins.bottom`,
           margins.bottom,
           MAX_DASH_PANEL_FLOATING_MARGIN,
           diagnostics,
         ),
         left: readFloatingInteger(
           value.margins.left,
-          "dashPanels.panels.0.floatingGeometry.margins.left",
+          `${path}.margins.left`,
           margins.left,
           MAX_DASH_PANEL_FLOATING_MARGIN,
           diagnostics,
@@ -380,7 +393,7 @@ function readDashPanelFloatingGeometry(
     margins,
     roundness: readFloatingInteger(
       value.roundness,
-      "dashPanels.panels.0.floatingGeometry.roundness",
+      `${path}.roundness`,
       DEFAULT_DASH_PANEL_FLOATING_GEOMETRY.roundness,
       MAX_DASH_PANEL_ROUNDNESS,
       diagnostics,
@@ -404,12 +417,13 @@ function invalidMonitorTarget(
 
 function readDashPanelMonitorTarget(
   value: unknown,
+  path: string,
   diagnostics: ConfigDiagnostic[],
 ): DashPanelMonitorTarget {
   if (value === undefined) return DEFAULT_DASH_PANEL_MONITOR_TARGET
   if (!isObject(value)) {
     return invalidMonitorTarget(
-      "dashPanels.panels.0.monitorTarget",
+      path,
       "Expected an all-monitor or selected-connector target object",
       diagnostics,
     )
@@ -418,7 +432,7 @@ function readDashPanelMonitorTarget(
   unknownFields(
     value,
     new Set(["mode", "connectors"]),
-    "dashPanels.panels.0.monitorTarget",
+    path,
     diagnostics,
   )
 
@@ -427,7 +441,7 @@ function readDashPanelMonitorTarget(
       diagnostics.push({
         severity: "warning",
         code: "ignored-field",
-        path: "dashPanels.panels.0.monitorTarget.connectors",
+        path: `${path}.connectors`,
         message: "Connector names are ignored when monitor targeting uses all",
       })
     }
@@ -436,14 +450,14 @@ function readDashPanelMonitorTarget(
 
   if (value.mode !== "selected") {
     return invalidMonitorTarget(
-      "dashPanels.panels.0.monitorTarget.mode",
+      `${path}.mode`,
       "Expected all or selected",
       diagnostics,
     )
   }
   if (!Array.isArray(value.connectors) || value.connectors.length === 0) {
     return invalidMonitorTarget(
-      "dashPanels.panels.0.monitorTarget.connectors",
+      `${path}.connectors`,
       "Selected monitor targeting requires at least one connector name",
       diagnostics,
     )
@@ -455,7 +469,7 @@ function readDashPanelMonitorTarget(
     const raw = value.connectors[index]
     if (typeof raw !== "string" || raw.trim().length === 0) {
       return invalidMonitorTarget(
-        `dashPanels.panels.0.monitorTarget.connectors.${index}`,
+        `${path}.connectors.${index}`,
         "Expected a non-empty monitor connector name",
         diagnostics,
       )
@@ -465,7 +479,7 @@ function readDashPanelMonitorTarget(
       diagnostics.push({
         severity: "warning",
         code: "duplicate-monitor-connector",
-        path: `dashPanels.panels.0.monitorTarget.connectors.${index}`,
+        path: `${path}.connectors.${index}`,
         message: "Duplicate monitor connector name was ignored",
       })
       continue
@@ -527,22 +541,67 @@ function readDashPanels(
       panels: DEFAULT_DASH_PANEL_COLLECTION.panels,
     })
   }
-  if (!Array.isArray(value.panels) || value.panels.length !== 1) {
+  if (
+    !Array.isArray(value.panels) ||
+    value.panels.length === 0 ||
+    value.panels.length > MAX_DASH_PANELS
+  ) {
     diagnostics.push({
       severity: "error",
       code: "invalid-panel-collection",
       path: "dashPanels.panels",
       message:
-        "The current schema requires exactly one primary Dash Panel; the default collection was used",
+        `Expected 1 to ${MAX_DASH_PANELS} Dash Panels; the default collection was used`,
     })
     return DEFAULT_DASH_PANEL_COLLECTION
   }
 
-  const panel = readDashPanelDefinition(value.panels[0], diagnostics)
-  if (!panel) return DEFAULT_DASH_PANEL_COLLECTION
+  // One bad record costs itself, never the collection: every entry that
+  // validates survives, duplicates keep their first occurrence, and the
+  // primary panel is restored from defaults if the file lost it.
+  const panels: DashPanelDefinition[] = []
+  const seen = new Set<string>()
+  for (let index = 0; index < value.panels.length; index += 1) {
+    const panel = readDashPanelDefinition(
+      value.panels[index],
+      index,
+      diagnostics,
+    )
+    if (!panel) continue
+    if (seen.has(panel.id)) {
+      diagnostics.push({
+        severity: "error",
+        code: "invalid-field",
+        path: `dashPanels.panels.${index}.id`,
+        message: `Duplicate panel id ${panel.id}; this entry was skipped`,
+      })
+      continue
+    }
+    seen.add(panel.id)
+    panels.push(panel)
+  }
+  if (!seen.has(PRIMARY_DASH_PANEL_ID)) {
+    diagnostics.push({
+      severity: "error",
+      code: "invalid-primary-panel",
+      path: "dashPanels.panels",
+      message:
+        "The collection must contain the primary panel dash1; the default primary was restored",
+    })
+    panels.unshift(DEFAULT_DASH_PANEL_COLLECTION.panels[0])
+  } else {
+    // The primary leads the collection, whatever order the file used.
+    panels.sort((left, right) =>
+      left.id === PRIMARY_DASH_PANEL_ID
+        ? -1
+        : right.id === PRIMARY_DASH_PANEL_ID
+          ? 1
+          : 0,
+    )
+  }
   return Object.freeze({
     nextOrdinal,
-    panels: Object.freeze([panel]),
+    panels: Object.freeze(panels),
   })
 }
 

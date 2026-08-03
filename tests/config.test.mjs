@@ -777,42 +777,93 @@ test("reports unknown monitor-target fields without changing eligibility", () =>
   )
 })
 
-for (const [name, dashPanels, diagnosticCode] of [
-  [
-    "missing dash1",
-    { nextOrdinal: 2, panels: [] },
-    "invalid-panel-collection",
-  ],
-  [
-    "multiple panels before creation is implemented",
-    {
+test("recovers safely for an empty panel collection", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    dashPanels: { nextOrdinal: 2, panels: [] },
+  })
+  assert.equal(result.validity, "recovered")
+  assert.deepEqual(result.effective.dashPanels, DEFAULT_CONFIG.dashPanels)
+  assert.equal(
+    result.diagnostics.some(
+      ({ code }) => code === "invalid-panel-collection",
+    ),
+    true,
+  )
+})
+
+test("a collection holds several panels", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    dashPanels: {
       nextOrdinal: 3,
       panels: [
         { id: "dash1", displayName: "Dash Panel", enabled: true },
         { id: "dash2", displayName: "Dash Panel 2", enabled: true },
       ],
     },
-    "invalid-panel-collection",
-  ],
-  [
-    "non-primary identity",
-    {
+  })
+  assert.equal(result.validity, "valid")
+  assert.deepEqual(
+    result.effective.dashPanels.panels.map(({ id }) => id),
+    ["dash1", "dash2"],
+  )
+})
+
+test("a lost primary is restored without discarding the others", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    dashPanels: {
       nextOrdinal: 3,
       panels: [{ id: "dash2", displayName: "Dash Panel 2", enabled: true }],
     },
-    "invalid-primary-panel",
-  ],
-]) {
-  test(`recovers safely for ${name}`, () => {
-    const result = validateConfigDocument({ version: 2, dashPanels })
-    assert.equal(result.validity, "recovered")
-    assert.deepEqual(result.effective.dashPanels, DEFAULT_CONFIG.dashPanels)
-    assert.equal(
-      result.diagnostics.some(({ code }) => code === diagnosticCode),
-      true,
-    )
   })
-}
+  assert.equal(result.validity, "recovered")
+  // The default primary leads; the valid record the file DID have survives.
+  assert.deepEqual(
+    result.effective.dashPanels.panels.map(({ id }) => id),
+    ["dash1", "dash2"],
+  )
+  assert.equal(
+    result.diagnostics.some(({ code }) => code === "invalid-primary-panel"),
+    true,
+  )
+})
+
+test("one bad panel record costs itself, never the collection", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    dashPanels: {
+      nextOrdinal: 4,
+      panels: [
+        { id: "dash1", displayName: "Dash Panel", enabled: true },
+        "garbage",
+        { id: "dash3", displayName: "Third", enabled: true },
+      ],
+    },
+  })
+  assert.equal(result.validity, "recovered")
+  assert.deepEqual(
+    result.effective.dashPanels.panels.map(({ id }) => id),
+    ["dash1", "dash3"],
+  )
+})
+
+test("a duplicate panel id keeps its first occurrence", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    dashPanels: {
+      nextOrdinal: 3,
+      panels: [
+        { id: "dash1", displayName: "First", enabled: true },
+        { id: "dash1", displayName: "Second", enabled: true },
+      ],
+    },
+  })
+  assert.equal(result.validity, "recovered")
+  assert.equal(result.effective.dashPanels.panels.length, 1)
+  assert.equal(result.effective.dashPanels.panels[0].displayName, "First")
+})
 
 test("recovers invalid panel fields independently", () => {
   const result = validateConfigDocument({
