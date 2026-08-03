@@ -4,6 +4,10 @@ import Gtk from "gi://Gtk?version=4.0"
 
 import type { ConfigEdit } from "../../config/ConfigWriter.ts"
 import type { ConfigPath } from "../../config/document.ts"
+import {
+  MAX_ANIMATION_DURATION_MS,
+  MIN_ANIMATION_DURATION_MS,
+} from "../../config/types.ts"
 import { MAX_DISPLAY_NAME_LENGTH } from "../../config/validation.ts"
 import {
   MAX_DASH_PANEL_FLOATING_MARGIN,
@@ -91,8 +95,15 @@ export function buildDashPanelPage(): Gtk.Widget {
     title: "Show Panel",
     subtitle: "Turning this off removes the panel from every monitor",
   })
+  const anchoring = new Adw.SwitchRow({
+    title: "Anchor When Maximized",
+    subtitle:
+      "A maximized window pulls the panel flush to its screen edge; " +
+      "off, the panel keeps floating",
+  })
   panelGroup.add(name)
   panelGroup.add(shown)
+  panelGroup.add(anchoring)
   page.add(panelGroup)
 
   // ── Placement ───────────────────────────────────────────────────────────
@@ -116,6 +127,44 @@ export function buildDashPanelPage(): Gtk.Widget {
   })
   selection.set_visible(false)
   page.add(selection)
+
+  // ── Motion ──────────────────────────────────────────────────────────────
+  // These two edit the shell-wide `animations` section, not this panel's
+  // record: one cadence governs every Dash Panel, as one control should.
+  const motionGroup = new Adw.PreferencesGroup({
+    title: "Motion",
+    description: "One control for every Dash Panel animation",
+  })
+  const animate = new Adw.SwitchRow({
+    title: "Animate Motion",
+    subtitle: "Panels glide into place; off, they drop straight in",
+  })
+  const speedScale = new Gtk.Scale({
+    orientation: Gtk.Orientation.HORIZONTAL,
+    adjustment: new Gtk.Adjustment({
+      lower: MIN_ANIMATION_DURATION_MS,
+      upper: MAX_ANIMATION_DURATION_MS,
+      stepIncrement: 50,
+      pageIncrement: 100,
+    }),
+    // The scale stores a duration, so faster is a smaller number; inverting
+    // the widget keeps the natural reading — right means faster.
+    inverted: true,
+    drawValue: false,
+    hexpand: true,
+    valign: Gtk.Align.CENTER,
+    widthRequest: 220,
+  })
+  speedScale.add_css_class("hgs-speed-scale")
+  const speed = new Adw.ActionRow({
+    title: "Animation Speed",
+    subtitle: "How quickly panels move",
+  })
+  speed.add_suffix(speedScale)
+  speed.set_activatable_widget(speedScale)
+  motionGroup.add(animate)
+  motionGroup.add(speed)
+  page.add(motionGroup)
 
   // ── Appearance ──────────────────────────────────────────────────────────
   const appearance = new Adw.PreferencesGroup({ title: "Appearance" })
@@ -225,6 +274,20 @@ export function buildDashPanelPage(): Gtk.Widget {
     )
   }
 
+  // A slider drag fires continuously; one trailing write per gesture.
+  const writeAnimationSpeedDebounced = (): void => {
+    const pending = spinDebounces.get("animation-speed")
+    if (pending !== undefined) GLib.source_remove(pending)
+    spinDebounces.set(
+      "animation-speed",
+      GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
+        spinDebounces.delete("animation-speed")
+        change(["animations", "durationMs"], Math.round(speedScale.get_value()))
+        return GLib.SOURCE_REMOVE
+      }),
+    )
+  }
+
   // ── Wiring ──────────────────────────────────────────────────────────────
   name.set_max_length(MAX_DISPLAY_NAME_LENGTH)
   name.connect("apply", () => {
@@ -234,6 +297,15 @@ export function buildDashPanelPage(): Gtk.Widget {
   })
   shown.connect("notify::active", () => {
     write(panelPath("enabled"), shown.get_active())
+  })
+  anchoring.connect("notify::active", () => {
+    write(panelPath("anchoring"), anchoring.get_active())
+  })
+  animate.connect("notify::active", () => {
+    change(["animations", "enabled"], animate.get_active())
+  })
+  speedScale.connect("value-changed", () => {
+    writeAnimationSpeedDebounced()
   })
   edge.connect("notify::selected", () => {
     const value = EDGES[edge.get_selected()]
@@ -296,6 +368,15 @@ export function buildDashPanelPage(): Gtk.Widget {
     shown.set_active(store.effectiveValue(panelPath("enabled")) !== false)
     glass.set_active(
       store.effectiveValue(panelPath("fluidGlassEnabled")) !== false,
+    )
+    anchoring.set_active(
+      store.effectiveValue(panelPath("anchoring")) !== false,
+    )
+    animate.set_active(
+      store.effectiveValue(["animations", "enabled"]) !== false,
+    )
+    speedScale.set_value(
+      Number(store.effectiveValue(["animations", "durationMs"]) ?? 400),
     )
 
     const currentEdge = store.effectiveValue(panelPath("edge"))

@@ -253,8 +253,9 @@ Settings does.
 [HyprGlassShell Settings](../settings/index.md) writes `config.json` and asks
 the running shell to reload. It currently covers `fluidGlass.enabled` on the
 Fluid Glass page, `diagnostics.level` under Advanced › Diagnostics, and every
-`dashPanels.panels[0]` field on the Dash Panel page. Everything else is edited
-by hand.
+`dashPanels.panels[0]` field on the Dash Panel page, whose Motion group also
+edits the shell-wide `animations` section — the animate toggle and the speed
+slider. Everything else is edited by hand.
 
 A write changes only the field in question:
 

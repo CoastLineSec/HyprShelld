@@ -557,3 +557,20 @@ test("page titles are Title Case and descriptions are sentence case", () => {
     }
   }
 })
+
+test("the Dash Panel page wires the animation controls to the right paths", () => {
+  const source = readFileSync(
+    join(projectRoot, "src", "settings", "pages", "dashPanel.tsx"),
+    "utf8",
+  )
+  // Anchoring is a panel record field and carries the panel identity.
+  assert.match(source, /write\(panelPath\("anchoring"\), anchoring\.get_active\(\)\)/)
+  // The motion controls edit the shell-wide section — no panel identity —
+  // and the slider bounds come from the same constants validation enforces.
+  assert.match(source, /change\(\["animations", "enabled"\], animate\.get_active\(\)\)/)
+  assert.match(source, /change\(\["animations", "durationMs"\], Math\.round\(speedScale\.get_value\(\)\)\)/)
+  assert.match(source, /lower: MIN_ANIMATION_DURATION_MS/)
+  assert.match(source, /upper: MAX_ANIMATION_DURATION_MS/)
+  // Right means faster: the scale stores a duration and must be inverted.
+  assert.match(source, /inverted: true/)
+})
