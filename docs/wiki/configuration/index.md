@@ -47,6 +47,7 @@ defaults:
         "id": "dash1",
         "displayName": "Dash Panel",
         "enabled": true,
+        "anchoring": true,
         "edge": "top",
         "fluidGlassEnabled": true,
         "monitorTarget": {
@@ -63,6 +64,10 @@ defaults:
         }
       }
     ]
+  },
+  "animations": {
+    "enabled": true,
+    "durationMs": 400
   }
 }
 ```
@@ -75,16 +80,19 @@ defaults:
 | `diagnostics.level` | `debug`, `info`, `warning`, or `error` | `info` | Sets the minimum diagnostic level after configuration loads. |
 | `fluidGlass.enabled` | Boolean | `false` | Enables the HyprFluidGlass v2 session and target lifecycle. The neutral material remains active unless current drawing is confirmed. |
 | `dashPanels.nextOrdinal` | Safe integer of at least `2` | `2` | Reserves the next stable Dash Panel ordinal. Creation is not currently exposed. |
-| `dashPanels.panels` | Exactly one `dash1` record | Built-in primary panel | Defines the mandatory primary Dash Panel. |
+| `dashPanels.panels` | One through eight panel records; `dash1` is mandatory | Built-in primary panel | Defines the Dash Panel collection. A malformed record costs only itself. |
 | `dashPanels.panels[0].id` | `dash1` | `dash1` | Stable identity of the primary panel. |
 | `dashPanels.panels[0].displayName` | Non-empty string, up to 128 characters | `Dash Panel` | Names the panel in status and future shell controls without changing runtime identity. |
 | `dashPanels.panels[0].enabled` | Boolean | `true` | Allows the panel to create instances on its targeted monitors. |
+| `dashPanels.panels[0].anchoring` | Boolean | `true` | Lets a maximized workspace pull the panel to its edge. `false` keeps the panel floating; fullscreen still hides it. |
 | `dashPanels.panels[0].edge` | `top`, `bottom`, `left`, or `right` | `top` | Places every current instance of the panel on that monitor edge. |
 | `dashPanels.panels[0].fluidGlassEnabled` | Boolean | `true` | Allows this panel to use Fluid Glass when the global integration is enabled and available. `false` keeps the panel neutral. |
 | `dashPanels.panels[0].monitorTarget.mode` | `all` or `selected` | `all` | Selects every connected monitor or an explicit connector set. |
 | `dashPanels.panels[0].monitorTarget.connectors` | Non-empty list of connector names in `selected` mode | Not stored in `all` mode | Selects exact monitor connectors such as `DP-2`. |
 | `dashPanels.panels[0].floatingGeometry.margins` | Four non-negative integer side values | `8, 12, 8, 12` | Sets top, right, bottom, and left floating margins in logical pixels. |
 | `dashPanels.panels[0].floatingGeometry.roundness` | Integer from `0` through `22` | `18` | Sets the uniform floating corner radius in logical pixels. |
+| `animations.enabled` | Boolean | `true` | Animates Dash Panel motion: attach and detach, hide and reveal, and future widget motion. `false` drops panels straight into place. |
+| `animations.durationMs` | Number from `100` through `1000` | `400` | How long panel motion takes, in milliseconds. One knob for every panel animation, shell-side and compositor-side. |
 
 ### Monitor targeting
 

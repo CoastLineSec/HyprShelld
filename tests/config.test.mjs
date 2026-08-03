@@ -73,6 +73,7 @@ test("loads and freezes a valid configuration", async () => {
         id: "dash1",
         displayName: "Primary Panel",
         enabled: true,
+        anchoring: false,
         edge: "right",
         fluidGlassEnabled: true,
         monitorTarget: {
@@ -81,6 +82,7 @@ test("loads and freezes a valid configuration", async () => {
         },
       }],
     },
+    animations: { enabled: false, durationMs: 250 },
   }
   const { config } = serviceFor({
     status: "found",
@@ -91,6 +93,7 @@ test("loads and freezes a valid configuration", async () => {
   assert.deepEqual(result.effective, {
     version: 2,
     diagnostics: { level: "debug" },
+    animations: { enabled: false, durationMs: 250 },
     fluidGlass: {
       enabled: true,
       material: {
@@ -120,6 +123,7 @@ test("loads and freezes a valid configuration", async () => {
         id: "dash1",
         displayName: "Primary Panel",
         enabled: true,
+        anchoring: false,
         edge: "right",
         fluidGlassEnabled: true,
         monitorTarget: {
@@ -282,6 +286,7 @@ test("migrates version 1 in memory without losing existing user intent", () => {
       id: "dash1",
       displayName: "Dash Panel",
       enabled: true,
+      anchoring: true,
       edge: "top",
       fluidGlassEnabled: true,
       monitorTarget: { mode: "all" },
@@ -337,6 +342,7 @@ test("validates the current mandatory primary panel contract", () => {
       id: "dash1",
       displayName: "Work Panel",
       enabled: false,
+      anchoring: true,
       edge: "top",
       fluidGlassEnabled: true,
       monitorTarget: { mode: "all" },
@@ -890,5 +896,56 @@ test("recovers invalid panel fields independently", () => {
       "dashPanels.panels.0.displayName",
       "dashPanels.panels.0.enabled",
     ],
+  )
+})
+
+test("animations default on and recover field-by-field", () => {
+  const absent = validateConfigDocument({ version: 2 })
+  assert.deepEqual(absent.effective.animations, {
+    enabled: true,
+    durationMs: 400,
+  })
+  assert.equal(absent.validity, "valid")
+
+  const bad = validateConfigDocument({
+    version: 2,
+    animations: { enabled: "yes", durationMs: 5000 },
+  })
+  assert.deepEqual(bad.effective.animations, {
+    enabled: true,
+    durationMs: 400,
+  })
+  assert.equal(bad.validity, "recovered")
+  assert.equal(
+    bad.diagnostics.filter(
+      ({ path }) =>
+        path === "animations.enabled" || path === "animations.durationMs",
+    ).length,
+    2,
+  )
+
+  const short = validateConfigDocument({
+    version: 2,
+    animations: { durationMs: 99 },
+  })
+  assert.equal(short.effective.animations.durationMs, 400)
+  assert.equal(short.validity, "recovered")
+})
+
+test("panel anchoring recovers to on when malformed", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    dashPanels: {
+      nextOrdinal: 2,
+      panels: [{ id: "dash1", anchoring: "never" }],
+    },
+  })
+  assert.equal(result.effective.dashPanels.panels[0].anchoring, true)
+  assert.equal(result.validity, "recovered")
+  assert.equal(
+    result.diagnostics.some(
+      ({ path }) => path === "dashPanels.panels.0.anchoring",
+    ),
+    true,
   )
 })

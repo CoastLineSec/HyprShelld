@@ -31,6 +31,7 @@ function surfaceConfiguration(
   return {
     panels: effective.dashPanels.panels,
     fluidGlass: effective.fluidGlass,
+    animations: effective.animations,
   }
 }
 

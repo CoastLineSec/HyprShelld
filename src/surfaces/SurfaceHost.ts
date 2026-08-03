@@ -2,7 +2,7 @@ import type Gdk from "gi://Gdk?version=4.0"
 import type Gtk from "gi://Gtk?version=4.0"
 
 import type { BarStatus } from "../bar/types.ts"
-import type { FluidGlassConfig } from "../config/types.ts"
+import type { AnimationsConfig, FluidGlassConfig } from "../config/types.ts"
 import { DEFAULT_DASH_PANEL, type DashPanelDefinition } from "../dash/types.ts"
 import type { DiagnosticService } from "../diagnostics/DiagnosticService.ts"
 import {
@@ -33,6 +33,7 @@ import { SurfaceManager } from "./SurfaceManager.ts"
 export interface SurfaceHostConfiguration {
   readonly panels: readonly DashPanelDefinition[]
   readonly fluidGlass: FluidGlassConfig
+  readonly animations: AnimationsConfig
 }
 
 export interface SurfaceHostStatus {

@@ -41,6 +41,22 @@ export interface FluidGlassConfig {
   readonly material: FluidGlassMaterialConfig
 }
 
+/**
+ * One knob for every motion the Dash Panels make.
+ *
+ * `durationMs` expresses speed as a duration because that is the unit both
+ * consumers speak: the compositor's animation trees take deciseconds, and the
+ * shell's own geometry morph takes milliseconds. Disabling drops every panel
+ * straight into place.
+ */
+export interface AnimationsConfig {
+  readonly enabled: boolean
+  readonly durationMs: number
+}
+
+export const MIN_ANIMATION_DURATION_MS = 100
+export const MAX_ANIMATION_DURATION_MS = 1000
+
 export interface HgsConfig {
   readonly version: typeof CURRENT_CONFIG_VERSION
   readonly diagnostics: Readonly<{
@@ -48,6 +64,7 @@ export interface HgsConfig {
   }>
   readonly fluidGlass: FluidGlassConfig
   readonly dashPanels: DashPanelCollection
+  readonly animations: AnimationsConfig
 }
 
 export type ConfigDiagnosticSeverity = "info" | "warning" | "error"

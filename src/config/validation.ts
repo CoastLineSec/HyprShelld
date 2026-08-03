@@ -16,6 +16,8 @@ import {
 } from "../dash/types.ts"
 import {
   CURRENT_CONFIG_VERSION,
+  MAX_ANIMATION_DURATION_MS,
+  MIN_ANIMATION_DURATION_MS,
   type ConfigDiagnostic,
   type ConfigValidity,
   type HgsConfig,
@@ -42,6 +44,7 @@ function freezeConfig(config: HgsConfig): HgsConfig {
       enabled: config.fluidGlass.enabled,
       material: Object.freeze({ ...config.fluidGlass.material }),
     }),
+    animations: Object.freeze({ ...config.animations }),
     dashPanels: Object.freeze({
       nextOrdinal: config.dashPanels.nextOrdinal,
       panels: Object.freeze(
@@ -172,6 +175,7 @@ function readDashPanelDefinition(
       "id",
       "displayName",
       "enabled",
+      "anchoring",
       "edge",
       "fluidGlassEnabled",
       "monitorTarget",
@@ -228,6 +232,20 @@ function readDashPanelDefinition(
     }
   }
 
+  let anchoring = true
+  if (value.anchoring !== undefined) {
+    if (typeof value.anchoring === "boolean") {
+      anchoring = value.anchoring
+    } else {
+      diagnostics.push({
+        severity: "error",
+        code: "invalid-field",
+        path: `${path}.anchoring`,
+        message: "Expected a boolean; the default was used",
+      })
+    }
+  }
+
   let fluidGlassEnabled = true
   if (value.fluidGlassEnabled !== undefined) {
     if (typeof value.fluidGlassEnabled === "boolean") {
@@ -276,6 +294,7 @@ function readDashPanelDefinition(
     id: value.id as DashPanelId,
     displayName,
     enabled,
+    anchoring,
     edge,
     fluidGlassEnabled,
     monitorTarget,
@@ -691,7 +710,13 @@ export function validateConfigDocument(value: unknown): ValidationResult {
     value,
     migrating
       ? new Set(["version", "diagnostics", "fluidGlass"])
-      : new Set(["version", "diagnostics", "fluidGlass", "dashPanels"]),
+      : new Set([
+          "version",
+          "diagnostics",
+          "fluidGlass",
+          "dashPanels",
+          "animations",
+        ]),
     "",
     diagnostics,
   )
@@ -829,6 +854,54 @@ export function validateConfigDocument(value: unknown): ValidationResult {
     }
   }
 
+  let animationsEnabled = DEFAULT_CONFIG.animations.enabled
+  let animationDurationMs = DEFAULT_CONFIG.animations.durationMs
+  if (value.animations !== undefined && !migrating) {
+    if (!isObject(value.animations)) {
+      diagnostics.push({
+        severity: "error",
+        code: "invalid-field",
+        path: "animations",
+        message: "Expected an object; defaults were used",
+      })
+    } else {
+      unknownFields(
+        value.animations,
+        new Set(["enabled", "durationMs"]),
+        "animations",
+        diagnostics,
+      )
+      if (typeof value.animations.enabled === "boolean") {
+        animationsEnabled = value.animations.enabled
+      } else if (value.animations.enabled !== undefined) {
+        diagnostics.push({
+          severity: "error",
+          code: "invalid-field",
+          path: "animations.enabled",
+          message: "Expected a boolean; default was used",
+        })
+      }
+      const duration = value.animations.durationMs
+      if (
+        typeof duration === "number" &&
+        Number.isFinite(duration) &&
+        duration >= MIN_ANIMATION_DURATION_MS &&
+        duration <= MAX_ANIMATION_DURATION_MS
+      ) {
+        animationDurationMs = duration
+      } else if (duration !== undefined) {
+        diagnostics.push({
+          severity: "error",
+          code: "invalid-field",
+          path: "animations.durationMs",
+          message:
+            `Expected a finite number from ${MIN_ANIMATION_DURATION_MS} to ` +
+            `${MAX_ANIMATION_DURATION_MS}; default was used`,
+        })
+      }
+    }
+  }
+
   const required = (key: string): number =>
     numbers.get(key) ??
     (defaultMaterial[key as keyof typeof defaultMaterial] as number)
@@ -862,6 +935,10 @@ export function validateConfigDocument(value: unknown): ValidationResult {
     dashPanels: migrating
       ? DEFAULT_DASH_PANEL_COLLECTION
       : readDashPanels(value.dashPanels, diagnostics),
+    animations: {
+      enabled: animationsEnabled,
+      durationMs: animationDurationMs,
+    },
   })
   const recovered = diagnostics.some(({ severity }) => severity === "error")
   const invalidTargeting = diagnostics.some(

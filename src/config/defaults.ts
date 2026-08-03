@@ -47,4 +47,10 @@ export const DEFAULT_CONFIG: HgsConfig = Object.freeze({
     }),
   }),
   dashPanels: DEFAULT_DASH_PANEL_COLLECTION,
+  // 400ms tracks the compositor's stock layer speed on a tuned desktop, so
+  // panel motion matches the rest of the session until the slider moves.
+  animations: Object.freeze({
+    enabled: true,
+    durationMs: 400,
+  }),
 })

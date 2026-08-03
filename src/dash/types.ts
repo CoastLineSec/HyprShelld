@@ -39,6 +39,12 @@ export interface DashPanelDefinition {
   readonly id: DashPanelId
   readonly displayName: string
   readonly enabled: boolean
+  /**
+   * Whether a maximized workspace pulls this panel to its edge. Off, the
+   * panel keeps its floating placement no matter what the windows do;
+   * fullscreen still hides it either way.
+   */
+  readonly anchoring: boolean
   readonly edge: DashPanelEdge
   readonly fluidGlassEnabled: boolean
   readonly monitorTarget: DashPanelMonitorTarget
@@ -72,6 +78,7 @@ export const DEFAULT_DASH_PANEL: DashPanelDefinition = Object.freeze({
   id: PRIMARY_DASH_PANEL_ID,
   displayName: DEFAULT_DASH_PANEL_NAME,
   enabled: true,
+  anchoring: true,
   edge: "top",
   fluidGlassEnabled: true,
   monitorTarget: DEFAULT_DASH_PANEL_MONITOR_TARGET,

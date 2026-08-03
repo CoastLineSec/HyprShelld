@@ -77,7 +77,9 @@ export function parseSupervisorMessage(line: string): SupervisorMessage | null {
       !Array.isArray(candidate.panels) ||
       candidate.panels.length === 0 ||
       typeof candidate.fluidGlass !== "object" ||
-      candidate.fluidGlass === null
+      candidate.fluidGlass === null ||
+      typeof candidate.animations !== "object" ||
+      candidate.animations === null
     ) {
       return null
     }
