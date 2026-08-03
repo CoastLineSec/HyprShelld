@@ -382,6 +382,7 @@ export class SurfaceManager {
     // panel's edge change never recreates another panel's surfaces.
     const edgeChangedIds: DashPanelDefinition["id"][] = []
     const geometryChangedIds: DashPanelDefinition["id"][] = []
+    const anchoringChangedIds: DashPanelDefinition["id"][] = []
     let membershipChanged = false
     let eligibilityChanged = globalChanged
     let anythingChanged = globalChanged
@@ -393,6 +394,9 @@ export class SurfaceManager {
         continue
       }
       if (definition.edge !== before.edge) edgeChangedIds.push(id)
+      if (definition.anchoring !== before.anchoring) {
+        anchoringChangedIds.push(id)
+      }
       if (
         !floatingGeometriesEqual(
           definition.floatingGeometry,
@@ -419,6 +423,7 @@ export class SurfaceManager {
       if (
         definition.displayName !== before.displayName ||
         definition.enabled !== before.enabled ||
+        definition.anchoring !== before.anchoring ||
         definition.fluidGlassEnabled !== before.fluidGlassEnabled ||
         definition.edge !== before.edge ||
         !monitorTargetsEqual(
@@ -458,6 +463,19 @@ export class SurfaceManager {
     // retires entries whose definition is gone and creates the new ones.
     if (this.running && membershipChanged) this.reconcile()
     let emitImmediately = false
+    const anchoringConnectors = new Set<string>()
+    for (const entry of this.entries.values()) {
+      if (anchoringChangedIds.includes(entry.panel.id)) {
+        anchoringConnectors.add(entry.connector)
+      }
+    }
+    for (const connector of anchoringConnectors) {
+      const reported = this.attachments.get(connector)
+      emitImmediately = this.setMonitorAttachment(
+        connector,
+        reported?.attachment ?? "floating",
+      ) || emitImmediately
+    }
     for (const entry of this.entries.values()) {
       if (
         !geometryChangedIds.includes(entry.panel.id) ||
@@ -668,8 +686,9 @@ export class SurfaceManager {
       const attachmentStatus = this.attachments.get(connector)
       const workspaceState =
         attachmentStatus?.workspaceState ?? "normal"
-      const attachment: BarAttachment =
-        attachmentStatus?.attachment ?? "floating"
+      const attachment: BarAttachment = definition.anchoring
+        ? attachmentStatus?.attachment ?? "floating"
+        : "floating"
       const resolutions = this.geometryResolutionsForMonitor(
         monitor,
         definition,
@@ -912,10 +931,15 @@ export class SurfaceManager {
       await this.beginHide(entry, revision)
       return
     }
+    // The reason keeps reporting the compositor's reality even when the
+    // panel declines it: floating with `active-workspace-maximized` is
+    // exactly what anchoring-off looks like from `hgs status`.
     const attachment: BarAttachment =
-      workspaceState === "maximized" ? "attached" : "floating"
+      workspaceState === "maximized" && entry.panel.anchoring
+        ? "attached"
+        : "floating"
     entry.attachment = attachment
-    entry.attachmentReason = attachment === "attached"
+    entry.attachmentReason = workspaceState === "maximized"
       ? "active-workspace-maximized"
       : "active-workspace-not-maximized"
     const geometry = attachment === "attached"
@@ -1134,9 +1158,15 @@ export class SurfaceManager {
     let emitImmediately = false
     for (const entry of this.entries.values()) {
       if (entry.connector !== connector) continue
-      if (entry.attachment === attachment) continue
-      entry.attachment = attachment
-      const geometry = attachment === "attached"
+      // Anchoring off pins this panel to its floating placement while the
+      // reported attachment still reaches panels on the same output that
+      // do anchor.
+      const desired: BarAttachment = entry.panel.anchoring
+        ? attachment
+        : "floating"
+      if (entry.attachment === desired) continue
+      entry.attachment = desired
+      const geometry = desired === "attached"
         ? entry.attachedResolution.geometry
         : entry.floatingResolution.geometry
       const result = this.transitionEntryToGeometry(entry, geometry)

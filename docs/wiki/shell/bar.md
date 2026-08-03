@@ -65,6 +65,13 @@ window returns that monitor's panel to floating geometry. A maximized window on
 an inactive workspace does not attach the visible panel. Hyprland's ordinary
 fullscreen mode does not use attached panel geometry.
 
+Attachment itself is a per-panel choice. With `anchoring` disabled in
+[Configuration](../configuration/index.md), the panel keeps its floating
+placement no matter what the windows do; `hgs status` then shows the panel
+`floating` while the attachment reason still reports
+`active-workspace-maximized` — the compositor's reality the panel declined.
+Fullscreen still hides an unanchored panel.
+
 Hyprland animates the panel's movement between the floating and attached
 forms using its layer animation settings, and the glass follows the panel's
 live position. Disabling layer animations in Hyprland changes state

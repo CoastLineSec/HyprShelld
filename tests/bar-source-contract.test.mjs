@@ -458,3 +458,29 @@ test("the compositor owns attachment motion, not the shell", () => {
     /[Hh]andoff/,
   )
 })
+
+test("anchoring gates the reported attachment at every entry point", () => {
+  // The gate lives in the one function every attachment change funnels
+  // through, and entry creation applies the same policy before a surface
+  // exists to funnel anything.
+  assert.match(
+    surfaceManagerSource,
+    /const desired: BarAttachment = entry\.panel\.anchoring\s*\n\s*\? attachment\s*\n\s*: "floating"/,
+  )
+  assert.match(
+    surfaceManagerSource,
+    /const attachment: BarAttachment = definition\.anchoring\s*\n\s*\? attachmentStatus\?\.attachment \?\? "floating"\s*\n\s*: "floating"/,
+  )
+  // The workspace-transition path decides attachment too, and must ask the
+  // same question.
+  assert.match(
+    surfaceManagerSource,
+    /workspaceState === "maximized" && entry\.panel\.anchoring/,
+  )
+  // A live toggle re-applies the current reported attachment instead of
+  // waiting for the next workspace event.
+  assert.match(
+    surfaceManagerSource,
+    /anchoringChangedIds/,
+  )
+})

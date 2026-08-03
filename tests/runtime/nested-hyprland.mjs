@@ -473,6 +473,7 @@ async function executeHarness() {
     fluidGlassEnabled = true,
     globalFluidGlassEnabled = false,
     edge = "top",
+    anchoring = true,
   ) => {
     mkdirSync(hgsConfigRoot, { recursive: true })
     writeFileSync(
@@ -489,6 +490,7 @@ async function executeHarness() {
             displayName,
             enabled,
             edge,
+            anchoring,
             fluidGlassEnabled,
             monitorTarget,
             ...(floatingGeometry ? { floatingGeometry } : {}),
@@ -1053,6 +1055,115 @@ async function executeHarness() {
     )
     assert.equal(restore.status, 0, restore.stderr || restore.stdout)
     const restored = await poll("the restored bar to float", () => {
+      const current = shellStatus(nestedEnvironment)
+      return current?.bars?.outputs?.[0]?.attachment === "floating"
+        ? current
+        : null
+    })
+
+    // Anchoring off: the compositor still reports a maximized attachment,
+    // and the panel must decline it and hold its floating placement.
+    writeDashPanelConfig(
+      "Development Panel",
+      true,
+      { mode: "all" },
+      restoredFloatingGeometry,
+      true,
+      false,
+      "top",
+      false,
+    )
+    const anchoringOffReload = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      anchoringOffReload.status,
+      0,
+      anchoringOffReload.stderr || anchoringOffReload.stdout,
+    )
+    const remaximize = nestedCommand(
+      environment,
+      instance,
+      ["dispatch", "fullscreenstate", "1", "1"],
+    )
+    assert.equal(remaximize.status, 0, remaximize.stderr || remaximize.stdout)
+    const declined = await poll(
+      "the unanchored bar to decline a maximized attachment",
+      () => {
+        const current = shellStatus(nestedEnvironment)
+        const reported = current?.hyprland?.attachments?.find(
+          ({ monitor }) => monitor === "WAYLAND-1",
+        )
+        return reported?.attachment === "attached" &&
+          current?.bars?.outputs?.[0]?.attachment === "floating"
+          ? current
+          : null
+      },
+    )
+    // Floating while the reason still says maximized is the decline
+    // signature: the panel reports the compositor's reality it refused.
+    const declinedOutput = declined.bars.outputs[0]
+    assert.equal(declinedOutput.attachment, "floating")
+    assert.equal(
+      declinedOutput.attachmentReason,
+      "active-workspace-maximized",
+    )
+    assert.equal(declinedOutput.workspaceState, "maximized")
+    assert.deepEqual(declinedOutput.geometry.monitorRect, {
+      x: 6,
+      y: 5,
+      width: primaryBarWidth - 24,
+      height: 44,
+    })
+    assert.equal(declinedOutput.geometry.cornerRadii.topLeft, 9)
+    // The 1-second workspace tick re-applies attachment continuously; hold
+    // through two of them so a gate missing from the tick path cannot
+    // sneak past a lucky early sample.
+    await new Promise((resolve) => setTimeout(resolve, 2200))
+    const held = shellStatus(nestedEnvironment)
+    assert.equal(held.bars.outputs[0].attachment, "floating")
+    assert.equal(
+      held.bars.outputs[0].attachmentReason,
+      "active-workspace-maximized",
+    )
+
+    // Re-enabling anchoring with the window still maximized must attach
+    // immediately from the reload alone: the live-toggle re-apply path.
+    writeDashPanelConfig(
+      "Development Panel",
+      true,
+      { mode: "all" },
+      restoredFloatingGeometry,
+    )
+    const anchoringOnReload = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(
+      anchoringOnReload.status,
+      0,
+      anchoringOnReload.stderr || anchoringOnReload.stdout,
+    )
+    const reanchored = await poll(
+      "the re-anchored bar to attach without a workspace event",
+      () => {
+        const current = shellStatus(nestedEnvironment)
+        return current?.bars?.outputs?.[0]?.attachment === "attached"
+          ? current
+          : null
+      },
+    )
+    assertAttachedGeometry(reanchored.bars.outputs[0], primaryBarWidth)
+    const releaseAnchoring = nestedCommand(
+      environment,
+      instance,
+      ["dispatch", "fullscreenstate", "0", "0"],
+    )
+    assert.equal(
+      releaseAnchoring.status,
+      0,
+      releaseAnchoring.stderr || releaseAnchoring.stdout,
+    )
+    await poll("the anchoring leg to settle floating", () => {
       const current = shellStatus(nestedEnvironment)
       return current?.bars?.outputs?.[0]?.attachment === "floating"
         ? current
