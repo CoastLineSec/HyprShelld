@@ -82,6 +82,13 @@ export function parseCapabilities(payload: string): FluidGlassResult<FluidGlassC
     isObject(liveness) &&
     liveness.rows === true &&
     liveness.continuous === true
+  const targetRows = isObject(value) ? value.target_liveness : null
+  const targetLiveness =
+    isObject(targetRows) &&
+    targetRows.rows === true &&
+    targetRows.continuous === true &&
+    targetRows.session_generation === true &&
+    targetRows.output_generation === true
   if (
     !isObject(value) ||
     !versions ||
@@ -102,6 +109,7 @@ export function parseCapabilities(payload: string): FluidGlassResult<FluidGlassC
       shapes,
       operations,
       outputLiveness,
+      targetLiveness,
     }),
   }
 }
@@ -169,10 +177,62 @@ export function parseStatus(payload: string): FluidGlassResult<FluidGlassRuntime
       }))
     }
   }
+  const targets: Array<FluidGlassRuntimeStatus["targets"][number]> = []
+  if (isObject(value) && Array.isArray(value.target_liveness)) {
+    for (const row of value.target_liveness) {
+      if (
+        !isObject(row) ||
+        typeof row.owner !== "string" ||
+        row.owner.length === 0 ||
+        !finiteInteger(row.session_generation) ||
+        typeof row.target_id !== "string" ||
+        row.target_id.length === 0 ||
+        typeof row.state !== "string" ||
+        !Array.isArray(row.presentations)
+      ) {
+        return protocolError(
+          "invalid-response",
+          "HyprFluidGlass target liveness row has an unexpected shape",
+        )
+      }
+      const presentations: Array<
+        FluidGlassRuntimeStatus["targets"][number]["presentations"][number]
+      > = []
+      for (const presentation of row.presentations) {
+        if (
+          !isObject(presentation) ||
+          typeof presentation.output !== "string" ||
+          presentation.output.length === 0 ||
+          !finiteInteger(presentation.output_generation) ||
+          typeof presentation.state !== "string" ||
+          typeof presentation.drawing !== "boolean"
+        ) {
+          return protocolError(
+            "invalid-response",
+            "HyprFluidGlass target presentation liveness has an unexpected shape",
+          )
+        }
+        presentations.push(Object.freeze({
+          output: presentation.output,
+          outputGeneration: presentation.output_generation,
+          state: presentation.state,
+          drawing: presentation.drawing,
+        }))
+      }
+      targets.push(Object.freeze({
+        owner: row.owner,
+        sessionGeneration: row.session_generation,
+        targetId: row.target_id,
+        state: row.state,
+        presentations: Object.freeze(presentations),
+      }))
+    }
+  }
   return {
     ok: true,
     value: Object.freeze({
       outputs: Object.freeze(outputs),
+      targets: Object.freeze(targets),
       renderer: Object.freeze({
         state: renderer.state,
         renderingReady: renderer.rendering_ready,

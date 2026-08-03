@@ -86,15 +86,14 @@ the glass should be drawn.
 Every bar begins with the neutral GTK material. Configuring Fluid Glass or
 finding the plugin is not enough to make that bar transparent. HyprGlassShell
 waits until the compositor confirms that glass is drawing on that bar's
-output.
+exact target.
 
-The confirmation is continuous: the plugin reports, per output, whether glass
-is currently accounted for there. A configuration reload or panel change that
-does not alter what the compositor draws leaves the bar's presentation
-untouched. The surface returns to the neutral material when the plugin
-reports the output is no longer drawing, or when confirmation itself is lost
-— plugin or session loss, heartbeat failure, event disconnection, monitor
-removal, and shutdown.
+The confirmation is continuous and independent for every panel target. A
+configuration reload or panel change that does not alter what the compositor
+draws leaves the bar's presentation untouched. The surface returns to the
+neutral material when the plugin reports that target is no longer drawing, or
+when confirmation itself is lost — plugin or session loss, heartbeat failure,
+event disconnection, monitor removal, and shutdown.
 
 Changing a Dash Panel between floating and maximized attachment glides the
 panel's content inside its unmoving layer surface, and the glass follows the
@@ -102,8 +101,8 @@ committed clickable region frame by frame. Other bars are unaffected by the
 change.
 
 After a plugin reload, HyprGlassShell opens a fresh session, republishes its
-declarations, and waits for a new per-output confirmation before restoring
-glass presentation.
+declarations, and waits for each exact panel target before restoring its glass
+presentation.
 
 ## Inspect current state
 
@@ -116,7 +115,8 @@ Run:
 The `fluidGlass` object reports configuration, transport, plugin compatibility,
 renderer readiness, event connection, session phase, generation, the desired
 target count, the outputs currently confirmed drawing, the synchronization
-result, and a safe error code. The `bars` object
+result, the exact target IDs currently confirmed drawing, and a safe error
+code. The `bars` object
 reports each output's target identity and current neutral or glass mode.
 Session credentials and private protocol responses are not included.
 

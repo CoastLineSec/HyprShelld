@@ -39,8 +39,8 @@ requires a compatible v2 plugin, opens a process-owned session, publishes the
 current bars, and monitors their compositor presentation.
 
 A bar starts with an opaque neutral GTK material. It becomes transparent
-only while the compositor reports that glass is drawing on that bar's
-monitor. Plugin loss, session loss, event disconnection, or an observed
+only while the compositor reports that glass is drawing for that exact bar.
+Plugin loss, session loss, event disconnection, or an observed
 not-drawing report restores the neutral material.
 
 See [Fluid Glass](../appearance/fluid-glass.md) for the current configuration

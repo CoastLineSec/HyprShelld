@@ -2053,6 +2053,46 @@ async function executeHarness() {
       return namespaces.includes("hgs:dash:dash1:WAYLAND-1") ? true : null
     })
 
+    // A child that is alive but no longer services its channel is just as
+    // unavailable as one that crashed. Freeze it, make a real status request
+    // hit the bounded timeout, and require the supervisor to replace it while
+    // continuing to answer commands itself.
+    const responsiveSurfaces = surfacesProcessIds(nestedEnvironment)
+    assert.equal(responsiveSurfaces.length, 1)
+    process.kill(responsiveSurfaces[0], "SIGSTOP")
+    const timedOutStatus = run([shellExecutable, "status"], {
+      env: nestedEnvironment,
+      timeoutMs: 5_000,
+    })
+    assert.equal(
+      timedOutStatus.status,
+      0,
+      timedOutStatus.stderr || timedOutStatus.stdout,
+    )
+    const timedOutResponse = JSON.parse(timedOutStatus.stdout)
+    assert.equal(timedOutResponse?.ok, true)
+    assert.equal(timedOutResponse?.result?.running, true)
+    const recoveredFromHang = await poll(
+      "the supervisor to replace an unresponsive surfaces process",
+      () => {
+        const current = shellStatus(nestedEnvironment)
+        if (!current) {
+          throw new Error(
+            "the supervisor stopped answering after the surfaces process wedged",
+          )
+        }
+        const ids = surfacesProcessIds(nestedEnvironment)
+        return current.surfaceProcess?.state === "running" &&
+          current.surfaceProcess?.restarts === 2 &&
+          current.bars?.count === 1 &&
+          ids.length === 1 &&
+          ids[0] !== responsiveSurfaces[0]
+          ? current
+          : null
+      },
+    )
+    assert.equal(recoveredFromHang.surfaceProcess.restarts, 2)
+
     // Settings is a separate application, not a shell surface. It must open
     // without the shell's involvement, and a second invocation must reach the
     // running instance rather than starting another.

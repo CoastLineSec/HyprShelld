@@ -166,11 +166,11 @@ test("authoritative monitor attachment updates the live bar geometry", () => {
     surfaceHostSource,
     /setDesiredTargets\(targets\)/,
   )
-  // The glass gate is the per-output liveness verdict, applied to every
-  // entry at once; there is no per-target acknowledgement to wait for.
+  // Exact target liveness is the primary glass gate. Aggregate output
+  // liveness is retained only as the fail-closed older-plugin fallback.
   assert.match(
     surfaceHostSource,
-    /setOutputsDrawing\([\s\S]*status\.drawingOutputs/,
+    /setGlassLiveness\([\s\S]*status\.drawingTargets[\s\S]*status\.drawingOutputs[\s\S]*status\.targetLiveness/,
   )
   // A geometry change applies immediately: the compositor animates the
   // surface move and the plugin follows the live box, so the shell never
@@ -384,12 +384,12 @@ test("per-panel Fluid Glass policy owns target and morph eligibility", () => {
     surfaceManagerSource,
     /entry\.geometry &&[\s\S]*this\.entryFluidGlassEligible\(entry\)[\s\S]*barGlassTarget/,
   )
-  // Eligibility gates the desired value and the ON write, never the OFF
-  // write: disabling a panel's glass must always be able to land neutral,
-  // even when its output still reports drawing.
+  // Exact target liveness resolves through the shared policy before the
+  // guarded writer runs. Disabling a panel's glass must still be able to land
+  // neutral even when another target on its output is drawing.
   assert.match(
     surfaceManagerSource,
-    /drawing\.has\(entry\.connector\) &&\s*\n\s*this\.entryFluidGlassEligible\(entry\)/,
+    /resolveReadyGlassTargets\([\s\S]*ready\.has\(entry\.identity\.targetId\)/,
   )
   assert.match(
     surfaceManagerSource,

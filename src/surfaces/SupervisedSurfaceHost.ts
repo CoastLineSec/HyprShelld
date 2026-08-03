@@ -14,12 +14,16 @@ import {
   encodeMessage,
   parseSurfaceMessage,
   type SupervisorMessage,
+  type SurfaceMessage,
   type SurfaceProcessHealth,
   type SurfaceProcessState,
 } from "./protocol.ts"
 
 const INSTALLED_SURFACES_EXECUTABLE = "/usr/libexec/hgs/hgs-surfaces"
 const CHANNEL_CHUNK_BYTES = 65_536
+const STOP_TIMEOUT_MS = 2_000
+
+type SurfaceResult = Extract<SurfaceMessage, { type: "result" }>
 
 // Resolves the surfaces executable beside the running launcher first so a
 // repository build supervises its own child rather than an installed one.
@@ -51,7 +55,7 @@ export class SupervisedSurfaceHost implements SurfaceHost {
   private readonly pending = new Map<
     number,
     {
-      resolve: (status: SurfaceHostStatus | null) => void
+      resolve: (result: SurfaceResult | null) => void
       timeoutSource: number
     }
   >()
@@ -67,6 +71,7 @@ export class SupervisedSurfaceHost implements SurfaceHost {
   private stopping = false
   private writeQueue: Promise<void> = Promise.resolve()
   private generation = 0
+  private failedGeneration: number | null = null
   private nextRequestId = 1
 
   constructor(options: SupervisedSurfaceHostOptions) {
@@ -79,13 +84,18 @@ export class SupervisedSurfaceHost implements SurfaceHost {
   // timeout instead of stalling the caller.
   async getStatus(): Promise<SurfaceHostStatus | null> {
     if (!this.child) return null
-    return this.request({ type: "status", id: this.nextRequestId })
+    const result = await this.request({
+      type: "status",
+      id: this.nextRequestId,
+    })
+    return result?.status ?? null
   }
 
   private request(
     message: Extract<SupervisorMessage, { id: number }>,
-  ): Promise<SurfaceHostStatus | null> {
+  ): Promise<SurfaceResult | null> {
     const id = this.nextRequestId++
+    const generation = this.generation
     const request = { ...message, id } as SupervisorMessage
     return new Promise((resolve) => {
       const timeoutSource = GLib.timeout_add(
@@ -99,6 +109,12 @@ export class SupervisedSurfaceHost implements SurfaceHost {
             { request: message.type },
           )
           resolve(null)
+          this.failCurrentChild(
+            generation,
+            "surfaces-unresponsive",
+            "The surfaces process was terminated after it stopped answering",
+            { request: message.type },
+          )
           return GLib.SOURCE_REMOVE
         },
       )
@@ -107,12 +123,12 @@ export class SupervisedSurfaceHost implements SurfaceHost {
     })
   }
 
-  private settle(id: number, status: SurfaceHostStatus | null): void {
+  private settle(id: number, result: SurfaceResult): void {
     const entry = this.pending.get(id)
     if (!entry) return
     this.pending.delete(id)
     GLib.source_remove(entry.timeoutSource)
-    entry.resolve(status)
+    entry.resolve(result)
   }
 
   private abandonPending(): void {
@@ -140,7 +156,15 @@ export class SupervisedSurfaceHost implements SurfaceHost {
   async apply(configuration: SurfaceHostConfiguration): Promise<void> {
     this.configuration = configuration
     if (!this.child) return
-    await this.request({ type: "configure", id: 0, configuration })
+    const result = await this.request({
+      type: "configure",
+      id: 0,
+      configuration,
+    })
+    if (!result) {
+      throw new Error("The surfaces process did not acknowledge configuration")
+    }
+    if (result.error) throw new Error(result.error)
   }
 
   async stop(): Promise<void> {
@@ -164,7 +188,29 @@ export class SupervisedSurfaceHost implements SurfaceHost {
       // Already closed; the wait below still settles.
     }
     await new Promise<void>((resolve) => {
-      child.wait_async(null, () => resolve())
+      let settled = false
+      const finish = () => {
+        if (settled) return
+        settled = true
+        resolve()
+      }
+      const timeoutSource = GLib.timeout_add(
+        GLib.PRIORITY_DEFAULT,
+        STOP_TIMEOUT_MS,
+        () => {
+          try {
+            child.force_exit()
+          } catch {
+            // The process exited between the timeout and this callback.
+          }
+          finish()
+          return GLib.SOURCE_REMOVE
+        },
+      )
+      child.wait_async(null, () => {
+        if (!settled) GLib.source_remove(timeoutSource)
+        finish()
+      })
     })
     this.child = null
     this.stdin = null
@@ -181,6 +227,8 @@ export class SupervisedSurfaceHost implements SurfaceHost {
       this.child = child
       this.stdin = child.get_stdin_pipe()
       this.assembler.reset()
+      this.writeQueue = Promise.resolve()
+      this.failedGeneration = null
       this.state = "starting"
 
       const stdout = child.get_stdout_pipe()
@@ -235,13 +283,23 @@ export class SupervisedSurfaceHost implements SurfaceHost {
                 error instanceof Error ? error.message : String(error),
             },
           )
+          this.failCurrentChild(
+            generation,
+            "surfaces-channel-unusable",
+            "The surfaces process was terminated after its channel failed",
+          )
           return
         }
         const data = bytes?.get_data()
-        if (!data || data.length === 0) return
-        for (const line of this.assembler.push(
-          new TextDecoder().decode(data),
-        )) {
+        if (!data || data.length === 0) {
+          this.failCurrentChild(
+            generation,
+            "surfaces-channel-closed",
+            "The surfaces process was terminated after its status channel closed",
+          )
+          return
+        }
+        for (const line of this.assembler.pushBytes(data)) {
           this.handle(line)
         }
         this.readChunk(stream, generation)
@@ -270,14 +328,40 @@ export class SupervisedSurfaceHost implements SurfaceHost {
         { message: message.error },
       )
     }
-    this.settle(message.id, message.status ?? null)
+    this.settle(message.id, message)
+  }
+
+  private failCurrentChild(
+    generation: number,
+    code: string,
+    message: string,
+    context: Readonly<Record<string, unknown>> = {},
+  ): void {
+    if (
+      this.stopping ||
+      generation !== this.generation ||
+      this.failedGeneration === generation ||
+      !this.child
+    ) return
+    this.failedGeneration = generation
+    this.diagnostics.error(code, message, context)
+    try {
+      this.child.force_exit()
+    } catch {
+      // Its wait callback either already ran or will observe the exit.
+    }
   }
 
   private onChildExit(child: Gio.Subprocess): void {
     if (this.child !== child) return
-    this.lastExitStatus = child.get_exit_status()
+    this.lastExitStatus = child.get_if_exited()
+      ? child.get_exit_status()
+      : child.get_if_signaled()
+        ? 128 + child.get_term_sig()
+        : null
     this.child = null
     this.stdin = null
+    this.failedGeneration = null
     // Nothing will answer these now.
     this.abandonPending()
 
@@ -330,21 +414,30 @@ export class SupervisedSurfaceHost implements SurfaceHost {
   private send(message: SupervisorMessage): void {
     const stream = this.stdin
     if (!stream) return
-    const payload = new GLib.Bytes(
-      new TextEncoder().encode(encodeMessage(message)),
-    )
+    const generation = this.generation
+    const payload = new TextEncoder().encode(encodeMessage(message))
     this.writeQueue = this.writeQueue.then(
       () =>
         new Promise<void>((resolve) => {
-          stream.write_bytes_async(
+          stream.write_all_async(
             payload,
             GLib.PRIORITY_DEFAULT,
             null,
             (source, result) => {
               try {
-                ;(source as Gio.OutputStream).write_bytes_finish(result)
-              } catch {
-                // The child is gone; its exit handler applies the policy.
+                ;(source as Gio.OutputStream).write_all_finish(result)
+              } catch (error) {
+                this.failCurrentChild(
+                  generation,
+                  "surfaces-channel-write-failed",
+                  "The surfaces process was terminated after its command channel failed",
+                  {
+                    message:
+                      error instanceof Error
+                        ? error.message
+                        : String(error),
+                  },
+                )
               }
               resolve()
             },

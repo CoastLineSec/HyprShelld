@@ -21,6 +21,8 @@ export interface FluidGlassCapabilities {
   readonly operations: readonly string[]
   /** The plugin serves continuous per-output liveness rows in `status`. */
   readonly outputLiveness: boolean
+  /** The plugin serves exact dynamic-target presentation rows in `status`. */
+  readonly targetLiveness: boolean
 }
 
 export interface FluidGlassOutputLiveness {
@@ -29,8 +31,24 @@ export interface FluidGlassOutputLiveness {
   readonly drawing: boolean
 }
 
+export interface FluidGlassTargetPresentationLiveness {
+  readonly output: string
+  readonly outputGeneration: number
+  readonly state: string
+  readonly drawing: boolean
+}
+
+export interface FluidGlassTargetLiveness {
+  readonly owner: string
+  readonly sessionGeneration: number
+  readonly targetId: string
+  readonly state: string
+  readonly presentations: readonly FluidGlassTargetPresentationLiveness[]
+}
+
 export interface FluidGlassRuntimeStatus {
   readonly outputs: readonly FluidGlassOutputLiveness[]
+  readonly targets: readonly FluidGlassTargetLiveness[]
   readonly renderer: Readonly<{
     state: string
     renderingReady: boolean
@@ -175,6 +193,10 @@ export interface FluidGlassStatus {
   readonly protocolCompatible: boolean
   /** Outputs whose liveness row currently reports drawing — the gate. */
   readonly drawingOutputs: readonly string[]
+  /** Exact target ids whose current presentation is confirmed drawn. */
+  readonly drawingTargets: readonly string[]
+  /** Whether exact target rows, rather than the compatibility fallback, are active. */
+  readonly targetLiveness: boolean
   readonly rendererReady: boolean
   readonly eventConnection: "stopped" | "connecting" | "connected" | "disconnected"
   readonly phase: FluidGlassPhase
@@ -187,4 +209,3 @@ export interface FluidGlassStatus {
     message: string
   }> | null
 }
-

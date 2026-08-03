@@ -23,6 +23,13 @@ test("parses the authoritative v2 capability response", () => {
       rendering_ready: true,
       target_kinds: ["window", "layer", "region"],
       shapes: ["rounded-rect", "ring", "compound"],
+      output_liveness: { rows: true, continuous: true },
+      target_liveness: {
+        rows: true,
+        continuous: true,
+        session_generation: true,
+        output_generation: true,
+      },
       operations: [
         "capabilities",
         "status",
@@ -38,6 +45,8 @@ test("parses the authoritative v2 capability response", () => {
   assert.equal(parsed.ok, true)
   assert.equal(parsed.value.renderingReady, true)
   assert.deepEqual(parsed.value.protocolVersions, [2])
+  assert.equal(parsed.value.outputLiveness, true)
+  assert.equal(parsed.value.targetLiveness, true)
 })
 
 test("preserves structured plugin errors without exposing a result", () => {
@@ -142,6 +151,7 @@ test("parses runtime status without secrets", () => {
     ).value,
     {
       outputs: [],
+      targets: [],
       renderer: {
         state: "failed",
         renderingReady: false,
@@ -153,6 +163,65 @@ test("parses runtime status without secrets", () => {
       },
     },
   )
+})
+
+test("parses exact target liveness without session credentials", () => {
+  const parsed = parseStatus(success({
+    renderer: {
+      state: "active",
+      rendering_ready: true,
+      last_error: null,
+    },
+    target_liveness: [{
+      owner: "client:hyprglassshell:opaque-session",
+      session_generation: 4,
+      target_id: "dash-dash1-DP-1",
+      state: "accepted",
+      presentations: [{
+        output: "DP-1",
+        output_generation: 9,
+        state: "drawn",
+        drawing: true,
+      }],
+    }],
+  }))
+  assert.equal(parsed.ok, true)
+  assert.deepEqual(parsed.value.targets, [{
+    owner: "client:hyprglassshell:opaque-session",
+    sessionGeneration: 4,
+    targetId: "dash-dash1-DP-1",
+    state: "accepted",
+    presentations: [{
+      output: "DP-1",
+      outputGeneration: 9,
+      state: "drawn",
+      drawing: true,
+    }],
+  }])
+})
+
+test("rejects malformed target liveness instead of guessing readiness", () => {
+  const parsed = parseStatus(success({
+    renderer: {
+      state: "active",
+      rendering_ready: true,
+      last_error: null,
+    },
+    target_liveness: [{
+      owner: "client:hyprglassshell:opaque-session",
+      session_generation: 4,
+      target_id: "dash-dash1-DP-1",
+      state: "accepted",
+      presentations: [{
+        output: "DP-1",
+        output_generation: 9,
+        state: "drawn",
+        drawing: "yes",
+      }],
+    }],
+  }))
+  assert.equal(parsed.ok, false)
+  assert.equal(parsed.error.code, "invalid-response")
 })
 
 test("rejects incomplete operation results", () => {

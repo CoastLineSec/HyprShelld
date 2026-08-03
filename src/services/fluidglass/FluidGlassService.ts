@@ -60,10 +60,11 @@ export class FluidGlassService {
   private transportActive = false
   private pluginAvailable = false
   private protocolCompatible = false
-  // The level-triggered gate feed: which outputs' liveness rows report
-  // drawing. Publishes never clear this — only observed rows, loss of the
-  // session or plugin, or an explicit stop may change it.
+  private targetLiveness = false
+  // Level-triggered gate feeds. Publishes never clear these; only observed
+  // rows, loss of the session or plugin, or an explicit stop may change them.
   private drawingOutputs: ReadonlySet<string> = new Set()
+  private drawingTargets: ReadonlySet<string> = new Set()
   private rendererReady = false
   private running = false
   private phase: FluidGlassPhase = "closed"
@@ -119,6 +120,12 @@ export class FluidGlassService {
           left.localeCompare(right)
         ),
       ),
+      drawingTargets: Object.freeze(
+        [...this.drawingTargets].sort((left, right) =>
+          left.localeCompare(right)
+        ),
+      ),
+      targetLiveness: this.targetLiveness,
       rendererReady: this.rendererReady,
       eventConnection: this.eventConnection,
       phase: this.phase,
@@ -146,6 +153,7 @@ export class FluidGlassService {
     this.lastError = null
     this.pluginAvailable = false
     this.protocolCompatible = false
+    this.targetLiveness = false
     this.clearOutputLiveness()
     this.rendererReady = false
     this.eventConnection = "stopped"
@@ -209,7 +217,7 @@ export class FluidGlassService {
     this.desired = next
     this.desiredRevision += 1
     // Deliberately no gate reset here: a publish is not evidence that glass
-    // stopped drawing, and the per-output liveness rows are the only writers.
+    // stopped drawing, and observed liveness rows are the only writers.
     this.emitStatus()
     if (this.session && this.transportActive) {
       await this.reconcile()
@@ -265,6 +273,7 @@ export class FluidGlassService {
       this.desiredRevision += 1
       this.pluginAvailable = false
       this.protocolCompatible = false
+      this.targetLiveness = false
       this.rendererReady = false
       this.retryAttempts = 0
       this.invalidateSession()
@@ -286,6 +295,7 @@ export class FluidGlassService {
     this.transportActive = true
     this.pluginAvailable = false
     this.protocolCompatible = false
+    this.targetLiveness = false
     this.clearOutputLiveness()
     this.rendererReady = false
     this.retryAttempts = 0
@@ -334,6 +344,7 @@ export class FluidGlassService {
       return
     }
     this.protocolCompatible = true
+    this.targetLiveness = capabilities.value.targetLiveness
     if (!capabilities.value.renderingReady) {
       this.rendererReady = false
       const status = await this.client.runtimeStatus(cancellation.signal)
@@ -390,7 +401,8 @@ export class FluidGlassService {
       )
       return
     }
-    this.applyOutputLiveness(runtimeStatus.value.outputs)
+    if (!this.sessionMatches(session)) return
+    this.applyLiveness(runtimeStatus.value)
     this.lastError = null
     this.lastSynchronization = "liveness-confirmed"
     this.setPhase("session-active")
@@ -433,6 +445,7 @@ export class FluidGlassService {
     this.invalidateSession()
     this.pluginAvailable = false
     this.protocolCompatible = false
+    this.targetLiveness = false
     this.clearOutputLiveness()
     this.rendererReady = false
     this.lastSynchronization = "plugin-reload"
@@ -564,6 +577,7 @@ export class FluidGlassService {
   private connectionFailed(code: string, message: string): void {
     this.pluginAvailable = false
     this.protocolCompatible = false
+    this.targetLiveness = false
     this.clearOutputLiveness()
     this.rendererReady = false
     this.invalidateSession()
@@ -609,23 +623,39 @@ export class FluidGlassService {
    * Applies observed liveness rows. Level-triggered by design: the gate
    * changes only when the plugin says so, never because the shell published.
    */
-  private applyOutputLiveness(
-    outputs: FluidGlassRuntimeStatus["outputs"],
-  ): void {
+  private applyLiveness(status: FluidGlassRuntimeStatus): void {
+    const outputs = status.outputs
     const next = new Set(
       outputs.filter(({ drawing }) => drawing).map(({ name }) => name),
     )
-    const changed = next.size !== this.drawingOutputs.size ||
+    const nextTargets = new Set<string>()
+    const session = this.session
+    if (this.targetLiveness && session && this.owner) {
+      for (const target of status.targets) {
+        if (
+          target.owner === this.owner &&
+          target.sessionGeneration === session.generation &&
+          target.presentations.some(({ drawing }) => drawing)
+        ) {
+          nextTargets.add(target.targetId)
+        }
+      }
+    }
+    const outputsChanged = next.size !== this.drawingOutputs.size ||
       [...next].some((name) => !this.drawingOutputs.has(name))
-    if (changed) {
+    const targetsChanged = nextTargets.size !== this.drawingTargets.size ||
+      [...nextTargets].some((id) => !this.drawingTargets.has(id))
+    if (outputsChanged || targetsChanged) {
       this.drawingOutputs = next
+      this.drawingTargets = nextTargets
       this.emitStatus()
     }
   }
 
   private clearOutputLiveness(): void {
-    if (this.drawingOutputs.size > 0) {
+    if (this.drawingOutputs.size > 0 || this.drawingTargets.size > 0) {
       this.drawingOutputs = new Set()
+      this.drawingTargets = new Set()
     }
   }
 

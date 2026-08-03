@@ -31,6 +31,52 @@ export interface PanelFluidGlassPolicy {
   readonly reason: PanelFluidGlassPresentationReason
 }
 
+export interface PanelGlassLivenessCandidate {
+  readonly targetId: string
+  readonly output: string
+  readonly eligible: boolean
+}
+
+export function resolveReadyGlassTargets(
+  candidates: readonly PanelGlassLivenessCandidate[],
+  liveness: Readonly<{
+    drawingTargets: readonly string[]
+    drawingOutputs: readonly string[]
+    exactTargets: boolean
+  }>,
+): ReadonlySet<string> {
+  const ready = new Set<string>()
+  if (liveness.exactTargets) {
+    const drawn = new Set(liveness.drawingTargets)
+    for (const candidate of candidates) {
+      if (candidate.eligible && drawn.has(candidate.targetId)) {
+        ready.add(candidate.targetId)
+      }
+    }
+    return ready
+  }
+
+  const eligiblePerOutput = new Map<string, number>()
+  for (const candidate of candidates) {
+    if (!candidate.eligible) continue
+    eligiblePerOutput.set(
+      candidate.output,
+      (eligiblePerOutput.get(candidate.output) ?? 0) + 1,
+    )
+  }
+  const drawing = new Set(liveness.drawingOutputs)
+  for (const candidate of candidates) {
+    if (
+      candidate.eligible &&
+      drawing.has(candidate.output) &&
+      eligiblePerOutput.get(candidate.output) === 1
+    ) {
+      ready.add(candidate.targetId)
+    }
+  }
+  return ready
+}
+
 export function panelFluidGlassEligible(
   panel: Pick<DashPanelDefinition, "fluidGlassEnabled">,
   globalEnabled: boolean,

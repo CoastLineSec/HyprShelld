@@ -108,8 +108,8 @@ starts on the neutral material until glass is confirmed again.
 ## Material presentation
 
 Each panel starts with the readable neutral GTK material. When Fluid Glass is
-enabled, the panel changes to glass only while the compositor's per-monitor
-liveness report confirms glass is drawing on that panel's monitor. Plugin
+enabled, the panel changes to glass only while the compositor confirms glass
+is drawing for that exact panel target. Plugin
 loss, session loss, or an observed not-drawing report restores the neutral
 material; republishing targets never does.
 

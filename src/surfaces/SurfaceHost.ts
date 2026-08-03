@@ -207,11 +207,10 @@ export class InProcessSurfaceHost implements SurfaceHost {
     )
     this.stopPresentationSubscription = this.fluidGlass.subscribeStatus(
       (status) => {
-        // The per-output verdict is the gate: a panel is glass while its
-        // output's liveness row confirms drawing, and a publish that does
-        // not change the verdict cannot blink it.
-        this.surfaces.setOutputsDrawing(
+        this.surfaces.setGlassLiveness(
+          status.drawingTargets,
           status.drawingOutputs,
+          status.targetLiveness,
           ++this.presentationRevision,
         )
       },

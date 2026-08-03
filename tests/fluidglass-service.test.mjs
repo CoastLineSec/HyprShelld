@@ -80,10 +80,12 @@ class FakeClient {
       shapes: ["rounded-rect", "ring", "compound"],
       operations: REQUIRED_OPERATIONS,
       outputLiveness: true,
+      targetLiveness: true,
       presentationHandoffs: null,
     })
     // No output draws until a test says so: the neutral-first default.
     this.livenessOutputs = []
+    this.livenessTargets = []
     this.openResults = []
     this.replaceResults = []
     this.statusResults = []
@@ -101,6 +103,7 @@ class FakeClient {
     if (this.statusResults.length) return this.statusResults.shift()
     return ok({
       outputs: this.livenessOutputs,
+      targets: this.livenessTargets,
       renderer: {
         state: "active",
         renderingReady: true,
@@ -968,6 +971,64 @@ test("one output's lost row cannot revoke another output's glass", async () => {
   ]
   await service.refreshLiveness()
   assert.deepEqual(service.status.drawingOutputs, ["DP-2"])
+})
+
+test("exact liveness keeps same-output targets independent", async () => {
+  const { service, client, options } = harness()
+  client.livenessOutputs = [{ name: "DP-1", generation: 4, drawing: true }]
+  await service.start(options)
+  await service.setDesiredTargets([
+    target("dash1", "hgs:dash:dash1:DP-1"),
+    target("dash2", "hgs:dash:dash2:DP-1"),
+  ])
+  client.livenessTargets = [{
+    owner: "client:hyprglassshell:session-1",
+    sessionGeneration: service.status.activeGeneration,
+    targetId: "dash1",
+    state: "accepted",
+    presentations: [{
+      output: "DP-1",
+      outputGeneration: 4,
+      state: "drawn",
+      drawing: true,
+    }],
+  }, {
+    owner: "client:hyprglassshell:session-1",
+    sessionGeneration: service.status.activeGeneration,
+    targetId: "dash2",
+    state: "accepted",
+    presentations: [{
+      output: "DP-1",
+      outputGeneration: 4,
+      state: "attached",
+      drawing: false,
+    }],
+  }]
+  await service.refreshLiveness()
+
+  assert.deepEqual(service.status.drawingOutputs, ["DP-1"])
+  assert.deepEqual(service.status.drawingTargets, ["dash1"])
+  assert.equal(service.status.targetLiveness, true)
+})
+
+test("stale target liveness cannot cross a session generation", async () => {
+  const { service, client, options } = harness()
+  await service.start(options)
+  await service.setDesiredTargets([target("dash1", "hgs:dash:dash1:DP-1")])
+  client.livenessTargets = [{
+    owner: "client:hyprglassshell:session-1",
+    sessionGeneration: service.status.activeGeneration - 1,
+    targetId: "dash1",
+    state: "accepted",
+    presentations: [{
+      output: "DP-1",
+      outputGeneration: 3,
+      state: "drawn",
+      drawing: true,
+    }],
+  }]
+  await service.refreshLiveness()
+  assert.deepEqual(service.status.drawingTargets, [])
 })
 
 test("a vanished liveness row fails that output closed", async () => {

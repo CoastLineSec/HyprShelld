@@ -60,6 +60,7 @@ import {
 } from "./targetIdentity.ts"
 import {
   panelFluidGlassEligible,
+  resolveReadyGlassTargets,
   resolvePanelFluidGlassPolicy,
 } from "./fluidGlassPolicy.ts"
 import { LatestEmissionCoordinator } from "./emissionCoordinator.ts"
@@ -522,28 +523,25 @@ export class SurfaceManager {
     }
   }
 
-  /**
-   * Applies the per-output liveness verdicts to every entry at once.
-   *
-   * Level-triggered: an entry's glass class follows whether its output's
-   * liveness row reports drawing, so a republish that never changes the
-   * plugin's verdict never touches the panel. Uses the same deferred-idle
-   * revision discipline as setTargetGlassReady so a stale update cannot land
-   * on top of a newer one.
-   */
-  setOutputsDrawing(
+  /** Applies exact target liveness, with a fail-closed older-plugin fallback. */
+  setGlassLiveness(
+    drawingTargets: readonly string[],
     drawingOutputs: readonly string[],
+    exactTargets: boolean,
     revision: number,
   ): void {
-    const drawing = new Set(drawingOutputs)
+    const ready = resolveReadyGlassTargets(
+      [...this.entries.values()].map((entry) => ({
+        targetId: entry.identity.targetId,
+        output: entry.connector,
+        eligible: this.entryFluidGlassEligible(entry),
+      })),
+      { drawingTargets, drawingOutputs, exactTargets },
+    )
     for (const entry of this.entries.values()) {
-      // Eligibility shapes the desired value, not the writer: an ineligible
-      // panel's desired state is neutral even while its output still draws
-      // glass for others, and a fail-closed write must never be vetoed.
       this.setTargetGlassReady(
         entry.identity.targetId,
-        drawing.has(entry.connector) &&
-          this.entryFluidGlassEligible(entry),
+        ready.has(entry.identity.targetId),
         revision,
       )
     }

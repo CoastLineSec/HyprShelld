@@ -3,6 +3,7 @@ import test from "node:test"
 
 import {
   panelFluidGlassEligible,
+  resolveReadyGlassTargets,
   resolvePanelFluidGlassPolicy,
 } from "../src/surfaces/fluidGlassPolicy.ts"
 
@@ -14,6 +15,8 @@ function runtime(overrides = {}) {
     pluginAvailable: true,
     protocolCompatible: true,
     drawingOutputs: ["DP-1"],
+    drawingTargets: ["dash-dash1-DP-1"],
+    targetLiveness: true,
     rendererReady: true,
     eventConnection: "connected",
     phase: "session-active",
@@ -25,6 +28,39 @@ function runtime(overrides = {}) {
     ...overrides,
   }
 }
+
+test("same-output panel readiness remains independent", () => {
+  const candidates = [
+    { targetId: "dash1", output: "DP-1", eligible: true },
+    { targetId: "dash2", output: "DP-1", eligible: true },
+  ]
+  const ready = resolveReadyGlassTargets(candidates, {
+    drawingTargets: ["dash1"],
+    drawingOutputs: ["DP-1"],
+    exactTargets: true,
+  })
+  assert.deepEqual([...ready], ["dash1"])
+})
+
+test("older output-only liveness fails closed with two panels", () => {
+  const candidates = [
+    { targetId: "dash1", output: "DP-1", eligible: true },
+    { targetId: "dash2", output: "DP-1", eligible: true },
+  ]
+  const ambiguous = resolveReadyGlassTargets(candidates, {
+    drawingTargets: [],
+    drawingOutputs: ["DP-1"],
+    exactTargets: false,
+  })
+  assert.deepEqual([...ambiguous], [])
+
+  const single = resolveReadyGlassTargets([candidates[0]], {
+    drawingTargets: [],
+    drawingOutputs: ["DP-1"],
+    exactTargets: false,
+  })
+  assert.deepEqual([...single], ["dash1"])
+})
 
 function policy({
   panelEnabled = true,

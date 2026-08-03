@@ -5,9 +5,34 @@ import {
   SURFACE_RESTART_BURST_LIMIT,
   SURFACE_RESTART_BURST_WINDOW_MS,
   SURFACE_RESTART_MAX_DELAY_MS,
+  LineAssembler,
   decideSurfaceRestart,
   surfaceRestartDelayMs,
 } from "../src/surfaces/protocol.ts"
+
+test("the process channel preserves UTF-8 split across byte chunks", () => {
+  const assembler = new LineAssembler()
+  const payload = new TextEncoder().encode(
+    '{"displayName":"M\u00fcsic \ud83c\udfb5"}\n',
+  )
+  const split = payload.indexOf(0xc3) + 1
+
+  assert.deepEqual(assembler.pushBytes(payload.subarray(0, split)), [])
+  assert.deepEqual(assembler.pushBytes(payload.subarray(split)), [
+    '{"displayName":"M\u00fcsic \ud83c\udfb5"}',
+  ])
+})
+
+test("reset discards partial UTF-8 from the previous process generation", () => {
+  const assembler = new LineAssembler()
+  assembler.pushBytes(Uint8Array.from([0xe2]))
+  assembler.reset()
+
+  assert.deepEqual(
+    assembler.pushBytes(new TextEncoder().encode('{"type":"ready"}\n')),
+    ['{"type":"ready"}'],
+  )
+})
 
 /** Runs a crash loop and reports what the supervisor decided each time. */
 function crashLoop({ count, gapMs = 0, start = 1_000 }) {

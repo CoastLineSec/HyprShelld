@@ -97,9 +97,7 @@ const SurfacesApplication = GObject.registerClass(
             this.quit()
             return
           }
-          for (const line of this.assembler.push(
-            new TextDecoder().decode(data),
-          )) {
+          for (const line of this.assembler.pushBytes(data)) {
             this.handle(line)
           }
           this.readChunk()
@@ -180,19 +178,17 @@ const SurfacesApplication = GObject.registerClass(
     private send(message: Parameters<typeof encodeMessage>[0]): void {
       const stream = this.stdout
       if (!stream) return
-      const payload = new GLib.Bytes(
-        new TextEncoder().encode(encodeMessage(message)),
-      )
+      const payload = new TextEncoder().encode(encodeMessage(message))
       this.writeQueue = this.writeQueue.then(
         () =>
           new Promise<void>((resolve) => {
-            stream.write_bytes_async(
+            stream.write_all_async(
               payload,
               GLib.PRIORITY_DEFAULT,
               null,
               (source, result) => {
                 try {
-                  ;(source as Gio.OutputStream).write_bytes_finish(result)
+                  ;(source as Gio.OutputStream).write_all_finish(result)
                 } catch {
                   // The supervisor is gone; the read side observes end of
                   // stream and quits.

@@ -52,8 +52,8 @@ Returns exit status 0 and JSON containing:
 - whether Fluid Glass transport, plugin compatibility, and renderer readiness
   are active
 - event connection and synchronization state
-- Fluid Glass phase, generation, desired target count, and the outputs
-  currently confirmed drawing
+- Fluid Glass phase, generation, desired target count, exact target IDs
+  currently confirmed drawing, and output-level compatibility state
 - the last safe Fluid Glass error code, when present
 - the selected compositor-instance identity
 - current bar count

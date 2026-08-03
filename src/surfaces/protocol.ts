@@ -115,13 +115,27 @@ export function parseSurfaceMessage(line: string): SurfaceMessage | null {
 // Splits a byte stream into complete lines, holding any trailing partial line
 // until the rest of it arrives.
 export class LineAssembler {
-  private pending = ""
+  private pending = new Uint8Array()
+
+  pushBytes(chunk: Uint8Array): string[] {
+    const bytes = new Uint8Array(this.pending.length + chunk.length)
+    bytes.set(this.pending)
+    bytes.set(chunk, this.pending.length)
+
+    const lines: string[] = []
+    let start = 0
+    for (let index = 0; index < bytes.length; index += 1) {
+      if (bytes[index] !== 0x0a) continue
+      const line = new TextDecoder().decode(bytes.subarray(start, index))
+      if (line.trim().length > 0) lines.push(line)
+      start = index + 1
+    }
+    this.pending = bytes.slice(start)
+    return lines
+  }
 
   push(chunk: string): string[] {
-    this.pending += chunk
-    const lines = this.pending.split("\n")
-    this.pending = lines.pop() ?? ""
-    return lines.filter((line) => line.trim().length > 0)
+    return this.pushBytes(new TextEncoder().encode(chunk))
   }
 
   get buffered(): number {
@@ -129,7 +143,7 @@ export class LineAssembler {
   }
 
   reset(): void {
-    this.pending = ""
+    this.pending = new Uint8Array()
   }
 }
 

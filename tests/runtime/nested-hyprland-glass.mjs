@@ -525,6 +525,7 @@ async function executeHarness() {
   })
   let build = null
   let writeMonitorTarget = null
+  let writeTwoPanels = null
   let fds = {}
   const hyprlandConfig = join(root, "hyprland.conf")
   const clientPath = join(root, "runtime-client.mjs")
@@ -620,12 +621,7 @@ async function executeHarness() {
       }),
       { mode: 0o600 },
     )
-    writeMonitorTarget = (
-      monitorTarget,
-      floatingGeometry,
-      fluidGlassEnabled = true,
-      edge = "top",
-    ) => {
+    const writePanels = (panels, nextOrdinal = 2) => {
       writeFileSync(
         hgsConfigPath,
         JSON.stringify({
@@ -634,21 +630,44 @@ async function executeHarness() {
           diagnostics: { level: "debug" },
           fluidGlass: { enabled: true },
           dashPanels: {
-            nextOrdinal: 2,
-            panels: [{
-              id: "dash1",
-              displayName: "Dash Panel",
-              enabled: true,
-              edge,
-              fluidGlassEnabled,
-              monitorTarget,
-              ...(floatingGeometry ? { floatingGeometry } : {}),
-            }],
+            nextOrdinal,
+            panels,
           },
         }),
         { mode: 0o600 },
       )
     }
+    writeMonitorTarget = (
+      monitorTarget,
+      floatingGeometry,
+      fluidGlassEnabled = true,
+      edge = "top",
+    ) => {
+      writePanels([{
+        id: "dash1",
+        displayName: "Dash Panel",
+        enabled: true,
+        edge,
+        fluidGlassEnabled,
+        monitorTarget,
+        ...(floatingGeometry ? { floatingGeometry } : {}),
+      }])
+    }
+    writeTwoPanels = () => writePanels([{
+      id: "dash1",
+      displayName: "Dash Panel",
+      enabled: true,
+      edge: "top",
+      fluidGlassEnabled: true,
+      monitorTarget: { mode: "all" },
+    }, {
+      id: "dash2",
+      displayName: "Dash Panel 2",
+      enabled: true,
+      edge: "bottom",
+      fluidGlassEnabled: true,
+      monitorTarget: { mode: "all" },
+    }], 3)
 
     fds = Object.fromEntries(
       Object.entries(logPaths).map(([key, path]) => [
@@ -748,6 +767,10 @@ async function executeHarness() {
     // this gate.
     assert.equal(capabilities.output_liveness?.rows, true)
     assert.equal(capabilities.output_liveness?.continuous, true)
+    assert.equal(capabilities.target_liveness?.rows, true)
+    assert.equal(capabilities.target_liveness?.continuous, true)
+    assert.equal(capabilities.target_liveness?.session_generation, true)
+    assert.equal(capabilities.target_liveness?.output_generation, true)
 
     shell = spawn(shellExecutable, [], {
       cwd: projectRoot,
@@ -2447,6 +2470,58 @@ async function executeHarness() {
       ).reserved[1],
       60,
     )
+
+    writeTwoPanels()
+    const addSecond = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(addSecond.status, 0, addSecond.stderr || addSecond.stdout)
+    const twoPanels = await poll("two exact drawn panel targets on one output", () => {
+      const status = shellStatus(nestedEnvironment)
+      if (
+        status?.bars?.count !== 2 ||
+        status?.bars?.glass !== 2 ||
+        status?.fluidGlass?.desiredTargets !== 2 ||
+        status?.fluidGlass?.targetLiveness !== true ||
+        status?.fluidGlass?.drawingTargets?.length !== 2
+      ) return null
+      const pluginStatus = hfgRequest(
+        nestedEnvironment,
+        nestedInstance,
+        "status",
+      )
+      if (
+        pluginStatus.target_liveness?.length !== 2 ||
+        !pluginStatus.target_liveness.every((target) =>
+          target.presentations.length === 1 &&
+          target.presentations[0].drawing === true
+        )
+      ) return null
+      return { status, pluginStatus }
+    }, GLASS_TIMEOUT_MS)
+    assert.deepEqual(twoPanels.status.fluidGlass.drawingTargets, [
+      "dash-dash1-WAYLAND-1",
+      "dash-dash2-WAYLAND-1",
+    ])
+    assert.deepEqual(
+      twoPanels.status.bars.outputs.map(({ instanceId }) => instanceId).sort(),
+      ["dash1@WAYLAND-1", "dash2@WAYLAND-1"],
+    )
+
+    writeMonitorTarget({ mode: "all" })
+    const removeSecond = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(removeSecond.status, 0, removeSecond.stderr || removeSecond.stdout)
+    await poll("the second exact target to retire", () => {
+      const status = shellStatus(nestedEnvironment)
+      return status?.bars?.count === 1 &&
+          status?.bars?.glass === 1 &&
+          status?.fluidGlass?.desiredTargets === 1 &&
+          status?.fluidGlass?.drawingTargets?.length === 1
+        ? status
+        : null
+    }, GLASS_TIMEOUT_MS)
 
     const quit = run([shellExecutable, "quit"], { env: nestedEnvironment })
     assert.equal(quit.status, 0, quit.stderr || quit.stdout)
