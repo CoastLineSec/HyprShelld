@@ -74,8 +74,8 @@ export function parseSupervisorMessage(line: string): SupervisorMessage | null {
     }
     const candidate = configuration as Record<string, unknown>
     if (
-      typeof candidate.panel !== "object" ||
-      candidate.panel === null ||
+      !Array.isArray(candidate.panels) ||
+      candidate.panels.length === 0 ||
       typeof candidate.fluidGlass !== "object" ||
       candidate.fluidGlass === null
     ) {

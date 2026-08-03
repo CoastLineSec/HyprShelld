@@ -28,7 +28,10 @@ import type {
 } from "../bar/types.ts"
 import { UNAVAILABLE_WORKSPACE, workspaceView } from "../bar/workspaceItem.ts"
 import { UNAVAILABLE_CLOCK } from "../services/time/ClockService.ts"
-import type { DashPanelDefinition } from "../dash/types.ts"
+import {
+  PRIMARY_DASH_PANEL_ID,
+  type DashPanelDefinition,
+} from "../dash/types.ts"
 import { floatingGeometriesEqual } from "../dash/floatingGeometry.ts"
 import {
   monitorTargetsEqual,
@@ -105,7 +108,8 @@ export class SurfaceManager {
   private readonly retiredSurfaces = new Set<SurfaceEntry>()
   private clock: BarClockView = UNAVAILABLE_CLOCK
   private workspaceAvailable = false
-  private targetResolution: MonitorTargetResolution<Gdk.Monitor>
+  private readonly targetResolutions =
+    new Map<string, MonitorTargetResolution<Gdk.Monitor>>()
   private workspaces = new Map<string, HyprlandStatus["workspaces"][number]>()
   private attachments = new Map<
     string,
@@ -117,14 +121,16 @@ export class SurfaceManager {
   constructor(
     private readonly application: Gtk.Application,
     display: Gdk.Display,
-    private panelDefinition: DashPanelDefinition,
+    private panelDefinitions: readonly DashPanelDefinition[],
     private readonly fluidGlassStatus: () => FluidGlassStatus,
   ) {
     this.monitors = display.get_monitors() as Gio.ListModel<Gdk.Monitor>
-    this.targetResolution = resolveMonitorTarget(
-      panelDefinition.monitorTarget,
-      [],
-    )
+    for (const definition of panelDefinitions) {
+      this.targetResolutions.set(
+        definition.id,
+        resolveMonitorTarget(definition.monitorTarget, []),
+      )
+    }
     this.targetEmission = new LatestEmissionCoordinator(
       () => this.emitTargetsOnce(),
     )
@@ -214,39 +220,40 @@ export class SurfaceManager {
     const hidden = outputs.filter(
       ({ presentation }) => presentation === "hidden",
     ).length
-    const runtimeInstanceIds = Object.freeze(
-      outputs.map(({ instanceId }) => instanceId),
-    )
     return Object.freeze({
       count: outputs.length,
       glass,
       neutral,
       hidden,
-      panels: Object.freeze([
-        Object.freeze({
-          id: this.panelDefinition.id,
-          displayName: this.panelDefinition.displayName,
-          enabled: this.panelDefinition.enabled,
-          fluidGlassEnabled: this.panelDefinition.fluidGlassEnabled,
+      panels: Object.freeze(this.panelDefinitions.map((definition) => {
+        const resolution = this.targetResolutions.get(definition.id) ??
+          resolveMonitorTarget(definition.monitorTarget, [])
+        return Object.freeze({
+          id: definition.id,
+          displayName: definition.displayName,
+          enabled: definition.enabled,
+          fluidGlassEnabled: definition.fluidGlassEnabled,
           globalFluidGlassEnabled: this.globalFluidGlassEnabled,
           fluidGlassEligible: panelFluidGlassEligible(
-            this.panelDefinition,
+            definition,
             this.globalFluidGlassEnabled,
           ),
-          edge: this.panelDefinition.edge,
-          orientation: panelOrientation(this.panelDefinition.edge),
+          edge: definition.edge,
+          orientation: panelOrientation(definition.edge),
           monitorTarget: Object.freeze({
-            mode: this.panelDefinition.monitorTarget.mode,
-            configuredConnectors:
-              this.targetResolution.configuredConnectors,
-            resolvedConnectors: this.targetResolution.resolvedConnectors,
-            unresolvedConnectors:
-              this.targetResolution.unresolvedConnectors,
+            mode: definition.monitorTarget.mode,
+            configuredConnectors: resolution.configuredConnectors,
+            resolvedConnectors: resolution.resolvedConnectors,
+            unresolvedConnectors: resolution.unresolvedConnectors,
           }),
-          floatingGeometry: this.panelDefinition.floatingGeometry,
-          runtimeInstanceIds,
-        }),
-      ]),
+          floatingGeometry: definition.floatingGeometry,
+          runtimeInstanceIds: Object.freeze(
+            outputs
+              .filter(({ panelId }) => panelId === definition.id)
+              .map(({ instanceId }) => instanceId),
+          ),
+        })
+      })),
       clock: this.clock,
       outputs: Object.freeze(outputs),
     })
@@ -355,58 +362,113 @@ export class SurfaceManager {
     }
   }
 
-  async setPanelDefinition(
-    definition: DashPanelDefinition,
+  async setPanelDefinitions(
+    definitions: readonly DashPanelDefinition[],
     globalFluidGlassEnabled = this.globalFluidGlassEnabled,
   ): Promise<void> {
-    if (definition.id !== this.panelDefinition.id) {
-      throw new Error("The primary Dash Panel identity cannot change")
+    if (!definitions.some(({ id }) => id === PRIMARY_DASH_PANEL_ID)) {
+      throw new Error("The collection must contain the primary Dash Panel")
     }
-    const targetChanged = !monitorTargetsEqual(
-      definition.monitorTarget,
-      this.panelDefinition.monitorTarget,
+    const previous = new Map(
+      this.panelDefinitions.map((definition) => [definition.id, definition]),
     )
-    const enabledChanged =
-      definition.enabled !== this.panelDefinition.enabled
-    const floatingGeometryChanged = !floatingGeometriesEqual(
-      definition.floatingGeometry,
-      this.panelDefinition.floatingGeometry,
+    const next = new Map(
+      definitions.map((definition) => [definition.id, definition]),
     )
-    const edgeChanged = definition.edge !== this.panelDefinition.edge
-    const previousFluidGlassEligible = panelFluidGlassEligible(
-      this.panelDefinition,
-      this.globalFluidGlassEnabled,
-    )
-    const nextFluidGlassEligible = panelFluidGlassEligible(
-      definition,
-      globalFluidGlassEnabled,
-    )
-    const fluidGlassPolicyChanged =
-      definition.fluidGlassEnabled !==
-        this.panelDefinition.fluidGlassEnabled ||
+    const globalChanged =
       globalFluidGlassEnabled !== this.globalFluidGlassEnabled
-    if (
-      definition.displayName === this.panelDefinition.displayName &&
-      !enabledChanged &&
-      !targetChanged &&
-      !floatingGeometryChanged &&
-      !edgeChanged &&
-      !fluidGlassPolicyChanged
-    ) {
-      return
-    }
 
-    this.panelDefinition = Object.freeze({ ...definition })
-    this.globalFluidGlassEnabled = globalFluidGlassEnabled
-    if (edgeChanged && this.running && definition.enabled) {
-      await this.recreateSurfacesForEdge()
+    // Per-definition change assessment before anything mutates, so one
+    // panel's edge change never recreates another panel's surfaces.
+    const edgeChangedIds: DashPanelDefinition["id"][] = []
+    const geometryChangedIds: DashPanelDefinition["id"][] = []
+    let membershipChanged = false
+    let eligibilityChanged = globalChanged
+    let anythingChanged = globalChanged
+    for (const [id, definition] of next) {
+      const before = previous.get(id)
+      if (!before) {
+        membershipChanged = true
+        anythingChanged = true
+        continue
+      }
+      if (definition.edge !== before.edge) edgeChangedIds.push(id)
+      if (
+        !floatingGeometriesEqual(
+          definition.floatingGeometry,
+          before.floatingGeometry,
+        )
+      ) {
+        geometryChangedIds.push(id)
+      }
+      if (
+        definition.enabled !== before.enabled ||
+        !monitorTargetsEqual(
+          definition.monitorTarget,
+          before.monitorTarget,
+        )
+      ) {
+        membershipChanged = true
+      }
+      if (
+        panelFluidGlassEligible(definition, globalFluidGlassEnabled) !==
+          panelFluidGlassEligible(before, this.globalFluidGlassEnabled)
+      ) {
+        eligibilityChanged = true
+      }
+      if (
+        definition.displayName !== before.displayName ||
+        definition.enabled !== before.enabled ||
+        definition.fluidGlassEnabled !== before.fluidGlassEnabled ||
+        definition.edge !== before.edge ||
+        !monitorTargetsEqual(
+          definition.monitorTarget,
+          before.monitorTarget,
+        ) ||
+        !floatingGeometriesEqual(
+          definition.floatingGeometry,
+          before.floatingGeometry,
+        )
+      ) {
+        anythingChanged = true
+      }
     }
-    if (this.running && (enabledChanged || targetChanged)) this.reconcile()
+    for (const id of previous.keys()) {
+      if (!next.has(id)) {
+        membershipChanged = true
+        anythingChanged = true
+      }
+    }
+    if (!anythingChanged) return
+
+    this.panelDefinitions = Object.freeze(
+      definitions.map((definition) => Object.freeze({ ...definition })),
+    )
+    this.globalFluidGlassEnabled = globalFluidGlassEnabled
+    for (const entry of this.entries.values()) {
+      const definition = next.get(entry.panel.id)
+      if (definition) entry.panel = definition
+    }
+    for (const id of edgeChangedIds) {
+      if (this.running && next.get(id)?.enabled) {
+        await this.recreateSurfacesFor(id)
+      }
+    }
+    // Membership covers added and removed definitions too: reconcile
+    // retires entries whose definition is gone and creates the new ones.
+    if (this.running && membershipChanged) this.reconcile()
     let emitImmediately = false
     for (const entry of this.entries.values()) {
-      entry.panel = this.panelDefinition
-      if (!floatingGeometryChanged || edgeChanged) continue
-      const resolutions = this.geometryResolutionsForMonitor(entry.monitor)
+      if (
+        !geometryChangedIds.includes(entry.panel.id) ||
+        edgeChangedIds.includes(entry.panel.id)
+      ) {
+        continue
+      }
+      const resolutions = this.geometryResolutionsForMonitor(
+        entry.monitor,
+        entry.panel,
+      )
       entry.floatingResolution = resolutions.floating
       entry.attachedResolution = resolutions.attached
       if (entry.attachment !== "floating") continue
@@ -416,13 +478,7 @@ export class SurfaceManager {
       )
       emitImmediately = result === "immediate" || emitImmediately
     }
-    if (
-      this.running &&
-      (
-        emitImmediately ||
-        previousFluidGlassEligible !== nextFluidGlassEligible
-      )
-    ) {
+    if (this.running && (emitImmediately || eligibilityChanged)) {
       await this.emitTargets()
     }
   }
@@ -500,45 +556,62 @@ export class SurfaceManager {
         value: monitor,
       })
     )
-    this.targetResolution = resolveMonitorTarget(
-      this.panelDefinition.monitorTarget,
-      candidates,
-    )
-    const current = this.panelDefinition.enabled
-      ? this.targetResolution.eligible
-      : []
-    const changes = reconcileMonitorOwnership(
-      new Set(
-        [...this.entries.values()].map(({ monitor }) => monitor),
-      ),
-      current,
-    )
-    const identityChanges = [...this.entries.values()]
-      .filter((entry) => {
-        const connector = this.monitorConnector(entry.monitor)
-        return current.includes(entry.monitor) &&
-          connector !== null &&
-          connector !== entry.connector
-      })
-      .map(({ monitor }) => monitor)
-    const removedMonitors = new Set([
-      ...changes.removed,
-      ...identityChanges,
-    ])
-    const removed: SurfaceEntry[] = []
 
-    for (const monitor of removedMonitors) {
-      const entry = this.entryForMonitor(monitor)
-      if (!entry) continue
-      entry.visibilityCoordinator?.cancel()
-      entry.glassReady = false
-      entry.surface?.setGlassReady(false)
-      if (entry.geometrySignal !== 0) {
-        monitor.disconnect(entry.geometrySignal)
+    // Every definition owns its own monitor set. Removals across all
+    // definitions retire together in one emission, and only then do the
+    // additions run — the same two-phase shape the single panel used.
+    const removed: SurfaceEntry[] = []
+    const additions: Array<Readonly<{
+      definition: DashPanelDefinition
+      monitor: Gdk.Monitor
+      orderIndex: number
+    }>> = []
+    this.targetResolutions.clear()
+    for (const definition of this.panelDefinitions) {
+      const resolution = resolveMonitorTarget(
+        definition.monitorTarget,
+        candidates,
+      )
+      this.targetResolutions.set(definition.id, resolution)
+      const current = definition.enabled ? resolution.eligible : []
+      const owned = [...this.entries.values()].filter(
+        ({ panel }) => panel.id === definition.id,
+      )
+      const changes = reconcileMonitorOwnership(
+        new Set(owned.map(({ monitor }) => monitor)),
+        current,
+      )
+      const identityChanges = owned
+        .filter((entry) => {
+          const connector = this.monitorConnector(entry.monitor)
+          return current.includes(entry.monitor) &&
+            connector !== null &&
+            connector !== entry.connector
+        })
+        .map(({ monitor }) => monitor)
+      for (const monitor of new Set([
+        ...changes.removed,
+        ...identityChanges,
+      ])) {
+        const entry = this.entryFor(definition.id, monitor)
+        if (!entry) continue
+        entry.visibilityCoordinator?.cancel()
+        entry.glassReady = false
+        entry.surface?.setGlassReady(false)
+        if (entry.geometrySignal !== 0) {
+          monitor.disconnect(entry.geometrySignal)
+        }
+        this.entries.delete(entry.identity.instanceId)
+        this.retiredSurfaces.add(entry)
+        removed.push(entry)
       }
-      this.entries.delete(entry.identity.instanceId)
-      this.retiredSurfaces.add(entry)
-      removed.push(entry)
+      for (const monitor of changes.added) {
+        additions.push(Object.freeze({
+          definition,
+          monitor,
+          orderIndex: current.indexOf(monitor),
+        }))
+      }
     }
 
     if (removed.length > 0) {
@@ -555,18 +628,20 @@ export class SurfaceManager {
       return
     }
 
-    const allocatedIds = new Set(
-      [...this.entries.values()].map(({ outputId }) => outputId),
-    )
     let addedSurface = false
 
-    for (const monitor of changes.added) {
-      const index = current.indexOf(monitor)
-      const baseId = normalizeOutputId(monitor.get_connector(), index)
+    for (const { definition, monitor, orderIndex } of additions) {
+      // Output ids disambiguate monitors within one definition; the same
+      // monitor carries the same output id for every panel on it.
+      const allocatedIds = new Set(
+        [...this.entries.values()]
+          .filter(({ panel }) => panel.id === definition.id)
+          .map(({ outputId }) => outputId),
+      )
+      const baseId = normalizeOutputId(monitor.get_connector(), orderIndex)
       const outputId = this.allocateOutputId(baseId, allocatedIds)
-      allocatedIds.add(outputId)
       const identity = createDashPanelTargetIdentity(
-        this.panelDefinition.id,
+        definition.id,
         outputId,
       )
       const lifetime = ++this.nextLifetime
@@ -576,7 +651,10 @@ export class SurfaceManager {
         attachmentStatus?.workspaceState ?? "normal"
       const attachment: BarAttachment =
         attachmentStatus?.attachment ?? "floating"
-      const resolutions = this.geometryResolutionsForMonitor(monitor)
+      const resolutions = this.geometryResolutionsForMonitor(
+        monitor,
+        definition,
+      )
       const geometry = attachment === "attached"
         ? resolutions.attached.geometry
         : resolutions.floating.geometry
@@ -589,14 +667,14 @@ export class SurfaceManager {
             monitor,
             namespace: identity.namespace,
             surfaceId: identity.surfaceId,
-            edge: this.panelDefinition.edge,
+            edge: definition.edge,
             geometry,
             workspace,
             clock: this.clock,
           })
       const entry: SurfaceEntry = {
         identity,
-        panel: this.panelDefinition,
+        panel: definition,
         monitor,
         outputId,
         connector,
@@ -635,8 +713,12 @@ export class SurfaceManager {
     if (addedSurface) void this.emitTargets()
   }
 
-  private async recreateSurfacesForEdge(): Promise<void> {
-    const entries = [...this.entries.values()]
+  private async recreateSurfacesFor(
+    definitionId: DashPanelDefinition["id"],
+  ): Promise<void> {
+    const entries = [...this.entries.values()].filter(
+      ({ panel }) => panel.id === definitionId,
+    )
     for (const entry of entries) {
       entry.recreation = "retiring"
       entry.glassReady = false
@@ -652,8 +734,10 @@ export class SurfaceManager {
       }
       this.releaseHiddenSurface(entry)
       entry.recreation = "creating"
-      entry.panel = this.panelDefinition
-      const resolutions = this.geometryResolutionsForMonitor(entry.monitor)
+      const resolutions = this.geometryResolutionsForMonitor(
+        entry.monitor,
+        entry.panel,
+      )
       entry.floatingResolution = resolutions.floating
       entry.attachedResolution = resolutions.attached
       entry.geometry = entry.attachment === "attached"
@@ -673,7 +757,7 @@ export class SurfaceManager {
           monitor: entry.monitor,
           namespace: entry.identity.namespace,
           surfaceId: entry.identity.surfaceId,
-          edge: this.panelDefinition.edge,
+          edge: entry.panel.edge,
           geometry: entry.geometry,
           workspace: entry.workspace,
           clock: this.clock,
@@ -693,7 +777,7 @@ export class SurfaceManager {
       () => {
         const current = this.entries.get(entry.identity.instanceId)
         if (current !== entry || current.lifetime !== lifetime) return
-        const resolutions = this.geometryResolutionsForMonitor(entry.monitor)
+        const resolutions = this.geometryResolutionsForMonitor(entry.monitor, entry.panel)
         current.floatingResolution = resolutions.floating
         current.attachedResolution = resolutions.attached
         const nextGeometry = current.attachment === "attached"
@@ -742,9 +826,13 @@ export class SurfaceManager {
     }
   }
 
-  private entryForMonitor(monitor: Gdk.Monitor): SurfaceEntry | null {
+  private entryFor(
+    definitionId: string,
+    monitor: Gdk.Monitor,
+  ): SurfaceEntry | null {
     return [...this.entries.values()].find(
-      (entry) => entry.monitor === monitor,
+      (entry) =>
+        entry.panel.id === definitionId && entry.monitor === monitor,
     ) ?? null
   }
 
@@ -768,7 +856,10 @@ export class SurfaceManager {
     )
   }
 
-  private geometryResolutionsForMonitor(monitor: Gdk.Monitor): Readonly<{
+  private geometryResolutionsForMonitor(
+    monitor: Gdk.Monitor,
+    definition: DashPanelDefinition,
+  ): Readonly<{
     floating: BarGeometryResolution
     attached: BarGeometryResolution
   }> {
@@ -780,15 +871,15 @@ export class SurfaceManager {
     return Object.freeze({
       floating: resolveBarGeometry(
         "floating",
-        this.panelDefinition.edge,
+        definition.edge,
         size,
-        this.panelDefinition.floatingGeometry,
+        definition.floatingGeometry,
       ),
       attached: resolveBarGeometry(
         "attached",
-        this.panelDefinition.edge,
+        definition.edge,
         size,
-        this.panelDefinition.floatingGeometry,
+        definition.floatingGeometry,
       ),
     })
   }

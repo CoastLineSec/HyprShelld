@@ -29,7 +29,7 @@ function surfaceConfiguration(
   effective: HgsConfig,
 ): SurfaceHostConfiguration {
   return {
-    panel: effective.dashPanels.panels[0],
+    panels: effective.dashPanels.panels,
     fluidGlass: effective.fluidGlass,
   }
 }

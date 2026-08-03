@@ -90,7 +90,7 @@ test("the surface host owns one shared clock and one shared event monitor", () =
 test("configuration owns the live primary Dash Panel definition", () => {
   assert.match(
     applicationSource,
-    /effective\.dashPanels\.panels\[0\]/,
+    /panels: effective\.dashPanels\.panels/,
   )
   assert.match(
     surfaceHostSource,
@@ -106,7 +106,7 @@ test("configuration owns the live primary Dash Panel definition", () => {
   )
   assert.match(
     surfaceManagerSource,
-    /this\.panelDefinition\.floatingGeometry/,
+    /definition\.floatingGeometry/,
   )
   assert.match(
     surfaceManagerSource,
@@ -117,7 +117,7 @@ test("configuration owns the live primary Dash Panel definition", () => {
 test("monitor targeting observes authoritative connector availability", () => {
   assert.match(
     surfaceManagerSource,
-    /resolveMonitorTarget\(\s*this\.panelDefinition\.monitorTarget,/,
+    /resolveMonitorTarget\(\s*definition\.monitorTarget,/,
   )
   assert.match(
     surfaceManagerSource,
@@ -383,11 +383,11 @@ test("per-panel Fluid Glass policy owns target and morph eligibility", () => {
   )
   assert.match(
     applicationSource,
-    /effective\.dashPanels\.panels\[0\]/,
+    /panels: effective\.dashPanels\.panels/,
   )
   assert.match(
     surfaceHostSource,
-    /setPanelDefinition\(\s*configuration\.panel,\s*configuration\.fluidGlass\.enabled/,
+    /setPanelDefinitions\(\s*configuration\.panels,\s*configuration\.fluidGlass\.enabled/,
   )
   assert.match(
     surfaceHostSource,
@@ -430,7 +430,7 @@ test("vertical panels preserve start center end with compact upright rows", () =
 })
 
 test("edge changes recreate one logical runtime instance safely", () => {
-  assert.match(surfaceManagerSource, /recreateSurfacesForEdge/)
+  assert.match(surfaceManagerSource, /recreateSurfacesFor\(/)
   assert.match(surfaceManagerSource, /entry\.recreation = "retiring"/)
   assert.match(surfaceManagerSource, /entry\.surface\?\.setGlassReady\(false\)/)
   assert.match(surfaceManagerSource, /this\.releaseHiddenSurface\(entry\)/)

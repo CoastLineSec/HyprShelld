@@ -31,7 +31,7 @@ import { SurfaceManager } from "./SurfaceManager.ts"
 // lets the surfaces run in their own process without putting a process
 // boundary through the target/readiness handshake, which is timing critical.
 export interface SurfaceHostConfiguration {
-  readonly panel: DashPanelDefinition
+  readonly panels: readonly DashPanelDefinition[]
   readonly fluidGlass: FluidGlassConfig
 }
 
@@ -110,13 +110,13 @@ export class InProcessSurfaceHost implements SurfaceHost {
       AGS_MONOTONIC_CLOCK,
       this.eventMonitor,
     )
-    // SurfaceManager needs a panel definition at construction, but the real
-    // one is only known once configuration has loaded. start() replaces this
+    // SurfaceManager needs a collection at construction, but the real one
+    // is only known once configuration has loaded. start() replaces this
     // before any surface is created.
     this.surfaces = new SurfaceManager(
       options.application,
       options.display,
-      DEFAULT_DASH_PANEL,
+      [DEFAULT_DASH_PANEL],
       () => this.fluidGlass.status,
     )
   }
@@ -148,8 +148,8 @@ export class InProcessSurfaceHost implements SurfaceHost {
   private async startOnce(
     configuration: SurfaceHostConfiguration,
   ): Promise<void> {
-    await this.surfaces.setPanelDefinition(
-      configuration.panel,
+    await this.surfaces.setPanelDefinitions(
+      configuration.panels,
       configuration.fluidGlass.enabled,
     )
 
@@ -202,8 +202,8 @@ export class InProcessSurfaceHost implements SurfaceHost {
   }
 
   async apply(configuration: SurfaceHostConfiguration): Promise<void> {
-    await this.surfaces.setPanelDefinition(
-      configuration.panel,
+    await this.surfaces.setPanelDefinitions(
+      configuration.panels,
       configuration.fluidGlass.enabled,
     )
     await this.fluidGlass.setMaterial(configuration.fluidGlass.material)
