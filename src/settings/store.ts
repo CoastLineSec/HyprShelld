@@ -7,6 +7,7 @@ import { ConfigurationStore, type ReloadOutcome } from "./ConfigurationStore.ts"
 import { runShellCommand } from "./shellClient.ts"
 
 let store: ConfigurationStore | null = null
+const diagnostics = new DiagnosticService()
 
 async function requestReload(): Promise<ReloadOutcome> {
   const outcome = await runShellCommand(["reload"])
@@ -29,8 +30,13 @@ export function configurationStore(): ConfigurationStore {
       HOME: GLib.getenv("HOME") ?? undefined,
     }),
     fileSystem: new GioConfigFileSystem(),
-    diagnostics: new DiagnosticService(),
+    diagnostics,
     requestReload,
+    // Settings logs at the level the user configured, exactly like the
+    // shell, instead of a level fixed at construction.
+    loaded: (result) => {
+      diagnostics.setMinimumLevel(result.effective.diagnostics.level)
+    },
   })
   return store
 }

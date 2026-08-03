@@ -31,11 +31,11 @@ function shellGroup(status: ShellStatus): Adw.PreferencesGroup {
     return group
   }
 
-  const result = status.status as Record<string, any>
-  const configuration = result.configuration ?? {}
-  const surfaces = result.surfaceProcess ?? {}
+  const result = status.status
+  const configuration = result.configuration
+  const surfaces = result.surfaceProcess
 
-  group.add(row("Running", String(result.applicationId ?? "unknown")))
+  group.add(row("Application", result.applicationId))
   group.add(
     row(
       "Configuration",

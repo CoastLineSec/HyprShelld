@@ -5,6 +5,9 @@
 // reload afterwards. There is one configuration authority and Settings is a
 // client of it.
 
+import Gio from "gi://Gio?version=2.0"
+import GLib from "gi://GLib?version=2.0"
+
 import { ConfigService } from "../config/ConfigService.ts"
 import { ConfigWriter, type ConfigEdit } from "../config/ConfigWriter.ts"
 import { readValue, type ConfigPath } from "../config/document.ts"
@@ -44,13 +47,21 @@ export interface ConfigurationStoreOptions {
   readonly fileSystem: WritableConfigFileSystem
   readonly diagnostics: DiagnosticService
   readonly requestReload: () => Promise<ReloadOutcome>
+  /** Called after every successful load with the fresh result. */
+  readonly loaded?: (result: ConfigLoadResult) => void
 }
 
 export class ConfigurationStore {
   private readonly service: ConfigService
   private readonly writer: ConfigWriter
   private readonly requestReload: () => Promise<ReloadOutcome>
+  private readonly loaded?: (result: ConfigLoadResult) => void
   private result: ConfigLoadResult | null = null
+  private readonly path: string
+  private readonly externalListeners = new Set<() => void>()
+  private monitor: Gio.FileMonitor | null = null
+  private monitorDebounce = 0
+  private writing = false
 
   constructor(options: ConfigurationStoreOptions) {
     this.service = new ConfigService(
@@ -60,6 +71,50 @@ export class ConfigurationStore {
     )
     this.writer = new ConfigWriter(options.path, options.fileSystem)
     this.requestReload = options.requestReload
+    this.loaded = options.loaded
+    this.path = options.path
+  }
+
+  /**
+   * Reports edits made outside Settings — an editor, the shell, a sync tool.
+   *
+   * The first subscription arms a file monitor; a change reloads the store
+   * and then tells every listener, so open pages can bring their controls
+   * back in line with the file. Settings' own writes reload synchronously in
+   * change(), so the monitor stays quiet for them.
+   */
+  subscribeExternalChanges(listener: () => void): () => void {
+    this.externalListeners.add(listener)
+    this.armMonitor()
+    return () => this.externalListeners.delete(listener)
+  }
+
+  private armMonitor(): void {
+    if (this.monitor) return
+    try {
+      this.monitor = Gio.File.new_for_path(this.path).monitor_file(
+        Gio.FileMonitorFlags.NONE,
+        null,
+      )
+    } catch {
+      // A path that cannot be watched degrades to write-time refreshes.
+      return
+    }
+    this.monitor.connect("changed", () => {
+      if (this.writing) return
+      if (this.monitorDebounce !== 0) GLib.source_remove(this.monitorDebounce)
+      this.monitorDebounce = GLib.timeout_add(
+        GLib.PRIORITY_DEFAULT,
+        250,
+        () => {
+          this.monitorDebounce = 0
+          void this.load().then(() => {
+            for (const listener of this.externalListeners) listener()
+          }).catch(() => undefined)
+          return GLib.SOURCE_REMOVE
+        },
+      )
+    })
   }
 
   get current(): ConfigLoadResult | null {
@@ -68,6 +123,7 @@ export class ConfigurationStore {
 
   async load(): Promise<ConfigLoadResult> {
     this.result = await this.service.load()
+    this.loaded?.(this.result)
     return this.result
   }
 
@@ -96,10 +152,21 @@ export class ConfigurationStore {
     // would claim "I expect no file", and the first write against an existing
     // file would be refused as stale forever.
     if (!this.result) await this.load()
-    const outcome = await this.writer.write({
-      edits,
-      baseText: this.result?.rawText ?? null,
-    })
+    this.writing = true
+    let outcome
+    try {
+      outcome = await this.writer.write({
+        edits,
+        baseText: this.result?.rawText ?? null,
+      })
+    } finally {
+      // The trailing monitor event for our own write may still be queued;
+      // the debounce window covers it, and change() reloads regardless.
+      GLib.timeout_add(GLib.PRIORITY_DEFAULT, 400, () => {
+        this.writing = false
+        return GLib.SOURCE_REMOVE
+      })
+    }
 
     if (outcome.status === "stale") {
       // The file changed underneath Settings. Reload before reporting, so

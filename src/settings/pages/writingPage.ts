@@ -106,6 +106,11 @@ export function writingPage(): WritingPage {
 
   const start = (show: () => void): void => {
     showAll = show
+    store.subscribeExternalChanges(() => {
+      // The store already reloaded; bring the controls in line unless the
+      // page has been torn down with its window.
+      if (widget.get_root() !== null) settle(showAll)
+    })
     store
       .load()
       .then(() => settle(show))

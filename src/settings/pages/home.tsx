@@ -2,8 +2,10 @@ import Adw from "gi://Adw?version=1"
 import GLib from "gi://GLib?version=2.0"
 import Gtk from "gi://Gtk?version=4.0"
 
+import { pageById } from "../registry.ts"
 import { readShellStatus, type ShellStatus } from "../shellStatus.ts"
 import { configurationStore } from "../store.ts"
+import { SETTINGS_PAGES } from "./descriptors.ts"
 
 export type HomeNavigate = (pageId: string) => void
 
@@ -74,69 +76,77 @@ export function buildHomePage(navigate: HomeNavigate): Gtk.Widget {
   status.add(summary)
   page.add(status)
 
-  const shortcuts = new Adw.PreferencesGroup({ title: "Jump To" })
-  shortcuts.add(
-    navigationRow(
-      "Fluid Glass",
-      "Checking…",
-      "weather-clear-symbolic",
-      () => navigate("fluid-glass"),
-    ),
-  )
-  shortcuts.add(
-    navigationRow(
-      "Displays",
-      "Connected monitors and their layout",
-      "preferences-desktop-display-symbolic",
-      () => navigate("displays"),
-    ),
-  )
-  shortcuts.add(
-    navigationRow(
-      "Appearance",
-      "Theme, accent, fonts and cursor",
-      "preferences-desktop-appearance-symbolic",
-      () => navigate("appearance"),
-    ),
-  )
-  shortcuts.add(
-    navigationRow(
-      "Diagnostics",
-      "What the shell is doing right now",
-      "applications-utilities-symbolic",
-      () => navigate("advanced/diagnostics"),
-    ),
-  )
-  page.add(shortcuts)
-
-  // Rows are found by title rather than held as references, because
-  // Adw.PreferencesGroup does not hand back what it was given.
-  const rowsByTitle = new Map<string, Adw.ActionRow>()
-  const collect = (widget: Gtk.Widget | null): void => {
-    for (let child = widget?.get_first_child() ?? null; child; child = child.get_next_sibling()) {
-      if (child instanceof Adw.ActionRow) rowsByTitle.set(child.get_title(), child)
-      collect(child)
+  // A shortcut to a page that is not built yet must say so rather than
+  // opening an empty placeholder.
+  const shortcutRow = (
+    title: string,
+    subtitle: string,
+    iconName: string,
+    pageId: string,
+  ): Adw.ActionRow => {
+    const row = navigationRow(title, subtitle, iconName, () =>
+      navigate(pageId),
+    )
+    if (pageById(SETTINGS_PAGES, pageId)?.status !== "ready") {
+      row.set_sensitive(false)
+      row.set_subtitle("Coming soon")
     }
+    return row
   }
 
-  const refresh = (): void => {
-    collect(shortcuts)
-    const displays = rowsByTitle.get("Displays")
-    const glass = rowsByTitle.get("Fluid Glass")
+  const shortcuts = new Adw.PreferencesGroup({ title: "Jump To" })
+  // Held as references: walking the widget tree back out of an
+  // Adw.PreferencesGroup by display title broke on the first retitle.
+  const glassRow = shortcutRow(
+    "Fluid Glass",
+    "Checking…",
+    "weather-clear-symbolic",
+    "fluid-glass",
+  )
+  const displaysRow = shortcutRow(
+    "Displays",
+    "Connected monitors and their layout",
+    "preferences-desktop-display-symbolic",
+    "displays",
+  )
+  shortcuts.add(glassRow)
+  shortcuts.add(displaysRow)
+  shortcuts.add(shortcutRow(
+    "Appearance",
+    "Theme, accent, fonts and cursor",
+    "preferences-desktop-appearance-symbolic",
+    "appearance",
+  ))
+  shortcuts.add(shortcutRow(
+    "Diagnostics",
+    "What the shell is doing right now",
+    "applications-utilities-symbolic",
+    "advanced/diagnostics",
+  ))
+  page.add(shortcuts)
 
+  const refresh = (): void => {
     void Promise.all([readShellStatus(), store.load()])
       .then(([shell]) => {
+        // The page may have been torn down with its window while the shell
+        // answered; a dead row must not be written to.
+        if (summary.get_root() === null && page.get_root() === null) return
         const { title, detail } = shellSummary(shell)
         summary.set_title(title)
         summary.set_subtitle(detail)
-        displays?.set_subtitle(displaysDetail(shell))
-        glass?.set_subtitle(
-          store.effectiveValue(["fluidGlass", "enabled"]) === true
-            ? "On"
-            : "Off — panels use the neutral material",
-        )
+        if (displaysRow.get_sensitive()) {
+          displaysRow.set_subtitle(displaysDetail(shell))
+        }
+        if (glassRow.get_sensitive()) {
+          glassRow.set_subtitle(
+            store.effectiveValue(["fluidGlass", "enabled"]) === true
+              ? "On"
+              : "Off — panels use the neutral material",
+          )
+        }
       })
       .catch((error: unknown) => {
+        if (summary.get_root() === null && page.get_root() === null) return
         summary.set_title("Status could not be read")
         summary.set_subtitle(
           error instanceof Error ? error.message : String(error),
@@ -144,7 +154,6 @@ export function buildHomePage(navigate: HomeNavigate): Gtk.Widget {
       })
   }
 
-  // The rows exist only once the group has been added to a realised page.
   GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
     refresh()
     return GLib.SOURCE_REMOVE

@@ -59,6 +59,17 @@ export const SettingsApplication = GObject.registerClass(
     }
 
     vfunc_command_line(commandLine: Gio.ApplicationCommandLine): number {
+      // Settings takes no arguments. Accepting and ignoring them would make
+      // a typo look like it worked.
+      const args = commandLine.get_arguments()
+      if (args.length > 0) {
+        commandLine.printerr_literal(
+          `hgs-settings takes no arguments (got: ${args.join(" ")})\n`,
+        )
+        commandLine.set_exit_status(2)
+        commandLine.done()
+        return 2
+      }
       this.activate()
       commandLine.done()
       return 0
