@@ -29,13 +29,32 @@ export const UNAVAILABLE_CLOCK: BarClockView = Object.freeze({
   }),
 })
 
+// Constructing an Intl.DateTimeFormat is the expensive part of formatting —
+// each carries locale data — while the locale itself never changes within a
+// session. One cache per option shape keeps the per-minute tick allocation
+// free without changing a single formatted character.
+const formatterCache = new Map<string, Intl.DateTimeFormat>()
+
+function cachedFormatter(
+  locale: string | readonly string[] | undefined,
+  options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  const key = JSON.stringify([locale ?? null, options])
+  let formatter = formatterCache.get(key)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, options)
+    formatterCache.set(key, formatter)
+  }
+  return formatter
+}
+
 function formattedPart(
   value: Date,
   locale: string | readonly string[] | undefined,
   options: Intl.DateTimeFormatOptions,
   type: Intl.DateTimeFormatPartTypes,
 ): string {
-  return new Intl.DateTimeFormat(locale, options)
+  return cachedFormatter(locale, options)
     .formatToParts(value)
     .find((part) => part.type === type)?.value ?? ""
 }
@@ -44,7 +63,7 @@ export function formatVerticalBarTime(
   value: Date,
   locale?: string | readonly string[],
 ): BarClockView["vertical"] {
-  const timeParts = new Intl.DateTimeFormat(locale, {
+  const timeParts = cachedFormatter(locale, {
     hour: "numeric",
     minute: "2-digit",
   }).formatToParts(value)
@@ -79,12 +98,12 @@ export function formatBarTime(
   value: Date,
   locale?: string | readonly string[],
 ): string {
-  const date = new Intl.DateTimeFormat(locale, {
+  const date = cachedFormatter(locale, {
     weekday: "short",
     month: "short",
     day: "numeric",
   }).format(value)
-  const time = new Intl.DateTimeFormat(locale, {
+  const time = cachedFormatter(locale, {
     hour: "numeric",
     minute: "2-digit",
   }).format(value)

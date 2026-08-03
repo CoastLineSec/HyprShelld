@@ -8,6 +8,20 @@ import type {
   CommandRunner,
 } from "./CommandRunner.ts"
 
+// A found program stays found: the PATH scan is a synchronous filesystem
+// walk and the shell runs a command every liveness poll, so positive lookups
+// are cached. Negative lookups are never cached — a program installed
+// mid-session must be seen — and a spawn failure invalidates its entry so a
+// program removed mid-session still reports `missing-executable`.
+const resolvedPrograms = new Set<string>()
+
+function programAvailable(name: string): boolean {
+  if (resolvedPrograms.has(name)) return true
+  if (!GLib.find_program_in_path(name)) return false
+  resolvedPrograms.add(name)
+  return true
+}
+
 export class AgsCommandRunner implements CommandRunner {
   run(
     argv: readonly string[],
@@ -23,7 +37,7 @@ export class AgsCommandRunner implements CommandRunner {
         exitCode: null,
       })
     }
-    if (!GLib.find_program_in_path(argv[0])) {
+    if (!programAvailable(argv[0])) {
       return Promise.resolve({
         ok: false,
         kind: "missing-executable",
@@ -70,14 +84,27 @@ export class AgsCommandRunner implements CommandRunner {
             Gio.SubprocessFlags.STDERR_PIPE,
         )
       } catch (error) {
-        finish({
-          ok: false,
-          kind: "spawn-error",
-          message: error instanceof Error ? error.message : String(error),
-          stdout: "",
-          stderr: "",
-          exitCode: null,
-        })
+        resolvedPrograms.delete(argv[0])
+        finish(
+          GLib.find_program_in_path(argv[0])
+            ? {
+                ok: false,
+                kind: "spawn-error",
+                message:
+                  error instanceof Error ? error.message : String(error),
+                stdout: "",
+                stderr: "",
+                exitCode: null,
+              }
+            : {
+                ok: false,
+                kind: "missing-executable",
+                message: `${argv[0]} was not found in PATH`,
+                stdout: "",
+                stderr: "",
+                exitCode: null,
+              },
+        )
         return
       }
 

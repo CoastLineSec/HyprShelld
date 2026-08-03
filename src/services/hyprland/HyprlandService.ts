@@ -20,6 +20,13 @@ import {
   resolveMonitorAttachmentStatus,
 } from "./monitorAttachment.ts"
 
+function statusEquals(
+  left: HyprlandStatus,
+  right: HyprlandStatus,
+): boolean {
+  return left === right || JSON.stringify(left) === JSON.stringify(right)
+}
+
 const INITIAL_STATUS: HyprlandStatus = Object.freeze({
   available: false,
   activeWorkspace: null,
@@ -38,6 +45,7 @@ export class HyprlandService {
   private readonly listeners = new Set<(status: HyprlandStatus) => void>()
   private stopEvents: (() => void) | null = null
   private refreshTask: ScheduledTask | null = null
+  private refreshTaskDelayMs = 0
   private refreshPromise: Promise<void> | null = null
   private refreshRequested = false
   private retryAttempts = 0
@@ -95,8 +103,19 @@ export class HyprlandService {
 
   private requestRefresh(delayMs = 40): void {
     if (!this.running) return
+    // The revision bump discards any in-flight result: a snapshot whose
+    // collection overlaps the event that triggered this request could apply
+    // out of order and flash a stale attachment before the follow-up
+    // corrects it. One wasted round trip per burst is the price of ordered
+    // application.
     this.refreshRevision += 1
-    if (this.refreshTask) return
+    if (this.refreshTask) {
+      // An urgent request must not wait out a longer pending delay.
+      if (delayMs >= this.refreshTaskDelayMs) return
+      this.refreshTask.cancel()
+      this.refreshTask = null
+    }
+    this.refreshTaskDelayMs = delayMs
     this.refreshTask = this.scheduler.schedule(delayMs, () => {
       this.refreshTask = null
       void this.refreshAuthoritative()
@@ -186,23 +205,27 @@ export class HyprlandService {
         })),
         clientResult.value,
       )
-      this.setStatus(Object.freeze({
+      const changed = this.setStatus(Object.freeze({
         available: true,
         activeWorkspace,
         workspaces: result.value,
         attachments,
         failure: null,
       }))
-      this.diagnostics.info(
-        "hyprland-available",
-        "Hyprland monitor workspace state is available",
-        {
-          monitors: result.value.length,
-          attached: attachments.filter(
-            ({ attachment }) => attachment === "attached"
-          ).length,
-        },
-      )
+      // Once per change, not once per refresh: steady state would otherwise
+      // write this line at event rate.
+      if (changed) {
+        this.diagnostics.info(
+          "hyprland-available",
+          "Hyprland monitor workspace state is available",
+          {
+            monitors: result.value.length,
+            attached: attachments.filter(
+              ({ attachment }) => attachment === "attached"
+            ).length,
+          },
+        )
+      }
       return
     }
 
@@ -267,9 +290,13 @@ export class HyprlandService {
     )
   }
 
-  private setStatus(status: HyprlandStatus): void {
-    if (this.serviceStatus === status) return
+  private setStatus(status: HyprlandStatus): boolean {
+    // Value comparison, not identity: every refresh builds a fresh object,
+    // and notifying on identical values walks every subscriber's
+    // reconciliation for nothing.
+    if (statusEquals(this.serviceStatus, status)) return false
     this.serviceStatus = status
     for (const listener of this.listeners) listener(status)
+    return true
   }
 }
