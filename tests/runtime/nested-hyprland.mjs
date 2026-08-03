@@ -553,6 +553,24 @@ async function executeHarness() {
       HYPRLAND_INSTANCE_SIGNATURE: instance,
       WAYLAND_DISPLAY: nestedDisplay,
     }
+    // A command with no shell running must answer and exit — never boot a
+    // shell. This is the mechanism Settings relies on to lose its check-then-
+    // spawn race safely, and what keeps a curious `hgs status` side-effect
+    // free.
+    const noShellStatus = run([shellExecutable, "status"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(noShellStatus.status, 3, noShellStatus.stdout)
+    assert.equal(
+      JSON.parse(noShellStatus.stdout)?.error?.code,
+      "shell-not-running",
+    )
+    assert.equal(
+      applicationNameOwned(nestedEnvironment),
+      false,
+      "a status probe with no shell running booted one",
+    )
+
     shell = spawn(shellExecutable, [], {
       cwd: projectRoot,
       detached: true,

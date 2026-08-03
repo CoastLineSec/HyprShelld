@@ -117,9 +117,26 @@ export const HgsApplication = GObject.registerClass(
     }
 
     vfunc_command_line(commandLine: Gio.ApplicationCommandLine): number {
-      this.activate()
-
       if (!commandLine.isRemote) {
+        // This invocation IS the primary instance. A bare `hgs` is the shell
+        // starting; `hgs <command>` with no shell running is a query that
+        // must answer and exit — activating here is what once let a status
+        // probe (or the Settings app losing a race) boot a whole shell.
+        if (commandLine.get_arguments().length > 0) {
+          commandLine.print_literal(
+            `${JSON.stringify({
+              ok: false,
+              error: {
+                code: "shell-not-running",
+                message: "No HyprGlassShell instance is running",
+              },
+            })}\n`,
+          )
+          commandLine.set_exit_status(3)
+          commandLine.done()
+          return 3
+        }
+        this.activate()
         return 0
       }
 

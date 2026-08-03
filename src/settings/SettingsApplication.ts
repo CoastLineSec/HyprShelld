@@ -4,6 +4,10 @@ import GLib from "gi://GLib?version=2.0"
 import GLibUnix from "gi://GLibUnix?version=2.0"
 import GObject from "gi://GObject?version=2.0"
 
+import {
+  armShellClientCancellable,
+  cancelShellClient,
+} from "./shellClient.ts"
 import { createSettingsWindow } from "./SettingsWindow.tsx"
 
 export const SETTINGS_APPLICATION_ID = "io.github.coastlinesec.hgs.Settings"
@@ -40,10 +44,15 @@ export const SettingsApplication = GObject.registerClass(
       // second process, so presenting the existing window is what makes
       // `hgs settings` focus rather than duplicate.
       if (!this.window) {
+        armShellClientCancellable()
         this.window = createSettingsWindow({ application: this })
         this.window.connect("close-request", () => {
+          // In-flight shell commands must not land on a closed window, and
+          // the window itself must be destroyed rather than merely hidden.
+          cancelShellClient()
+          this.window?.destroy()
           this.window = null
-          return false
+          return true
         })
       }
       this.window.present()

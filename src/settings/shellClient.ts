@@ -14,6 +14,21 @@ const SHELL_APPLICATION_ID = "io.github.coastlinesec.hgs"
 const INSTALLED_SHELL_EXECUTABLE = "/usr/bin/hgs"
 const DEFAULT_TIMEOUT_MS = 2_000
 
+// Commands started before the window closed must not land after it: the
+// window owner arms this and cancels it on close, and every in-flight
+// subprocess and bus call is tied to it.
+let windowCancellable: Gio.Cancellable | null = null
+
+export function armShellClientCancellable(): void {
+  windowCancellable?.cancel()
+  windowCancellable = new Gio.Cancellable()
+}
+
+export function cancelShellClient(): void {
+  windowCancellable?.cancel()
+  windowCancellable = null
+}
+
 export type ShellCommandOutcome =
   | Readonly<{ kind: "ok"; result: Record<string, unknown> }>
   | Readonly<{ kind: "not-running" }>
@@ -35,20 +50,39 @@ export function shellExecutable(): string {
 }
 
 /** Whether a shell is running, asked of the bus rather than by trying. */
-export function shellIsRunning(): boolean {
+export async function shellIsRunning(): Promise<boolean> {
   try {
-    const bus = Gio.bus_get_sync(Gio.BusType.SESSION, null)
-    const reply = bus.call_sync(
-      "org.freedesktop.DBus",
-      "/org/freedesktop/DBus",
-      "org.freedesktop.DBus",
-      "NameHasOwner",
-      new GLib.Variant("(s)", [SHELL_APPLICATION_ID]),
-      new GLib.VariantType("(b)"),
-      Gio.DBusCallFlags.NONE,
-      1_000,
-      null,
-    )
+    const bus = await new Promise<Gio.DBusConnection>((resolve, reject) => {
+      Gio.bus_get(Gio.BusType.SESSION, windowCancellable, (_source, result) => {
+        try {
+          resolve(Gio.bus_get_finish(result))
+        } catch (error) {
+          reject(error instanceof Error ? error : new Error(String(error)))
+        }
+      })
+    })
+    const reply = await new Promise<GLib.Variant>((resolve, reject) => {
+      bus.call(
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "NameHasOwner",
+        new GLib.Variant("(s)", [SHELL_APPLICATION_ID]),
+        new GLib.VariantType("(b)"),
+        Gio.DBusCallFlags.NONE,
+        1_000,
+        windowCancellable,
+        (_source, result) => {
+          try {
+            resolve(bus.call_finish(result))
+          } catch (error) {
+            reject(
+              error instanceof Error ? error : new Error(String(error)),
+            )
+          }
+        },
+      )
+    })
     return reply.deepUnpack<[boolean]>()[0] === true
   } catch {
     return false
@@ -66,13 +100,18 @@ export async function runShellCommand(
   args: readonly string[],
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
 ): Promise<ShellCommandOutcome> {
-  if (!shellIsRunning()) return { kind: "not-running" }
+  if (!(await shellIsRunning())) return { kind: "not-running" }
 
   return new Promise((resolve) => {
     let settled = false
+    let timeout = 0
     const finish = (value: ShellCommandOutcome): void => {
       if (settled) return
       settled = true
+      if (timeout !== 0) {
+        GLib.source_remove(timeout)
+        timeout = 0
+      }
       resolve(value)
     }
 
@@ -80,7 +119,7 @@ export async function runShellCommand(
     try {
       subprocess = Gio.Subprocess.new(
         [shellExecutable(), ...args],
-        Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE,
+        Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE,
       )
     } catch (error) {
       finish({
@@ -90,36 +129,50 @@ export async function runShellCommand(
       return
     }
 
-    const timeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, timeoutMs, () => {
+    timeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, timeoutMs, () => {
+      // The source removes itself by returning SOURCE_REMOVE; zeroing the id
+      // here keeps finish() from removing a dead — possibly recycled — id.
+      timeout = 0
       subprocess.force_exit()
       finish({ kind: "error", reason: "the shell did not answer in time" })
       return GLib.SOURCE_REMOVE
     })
 
-    subprocess.communicate_utf8_async(null, null, (source, result) => {
-      GLib.source_remove(timeout)
-      try {
-        const [, stdout] = (source as Gio.Subprocess).communicate_utf8_finish(
-          result,
-        )
-        const parsed = JSON.parse(stdout ?? "")
-        if (parsed?.ok !== true || typeof parsed.result !== "object") {
+    subprocess.communicate_utf8_async(
+      null,
+      windowCancellable,
+      (source, result) => {
+        try {
+          const [, stdout, stderr] =
+            (source as Gio.Subprocess).communicate_utf8_finish(result)
+          const parsed = JSON.parse(stdout ?? "")
+          if (parsed?.ok !== true || typeof parsed.result !== "object") {
+            const shellError =
+              typeof parsed?.error?.code === "string" &&
+              parsed.error.code === "shell-not-running"
+            if (shellError) {
+              // The shell vanished between the bus check and the spawn; the
+              // command answered for it instead of booting a replacement.
+              finish({ kind: "not-running" })
+              return
+            }
+            finish({
+              kind: "error",
+              reason:
+                typeof parsed?.error?.message === "string"
+                  ? parsed.error.message
+                  : (stderr ?? "").trim() || "the shell returned an error",
+            })
+            return
+          }
+          finish({ kind: "ok", result: parsed.result })
+        } catch (error) {
           finish({
             kind: "error",
-            reason:
-              typeof parsed?.error?.message === "string"
-                ? parsed.error.message
-                : "the shell returned an error",
+            reason: error instanceof Error ? error.message : String(error),
           })
-          return
         }
-        finish({ kind: "ok", result: parsed.result })
-      } catch (error) {
-        finish({
-          kind: "error",
-          reason: error instanceof Error ? error.message : String(error),
-        })
-      }
-    })
+      },
+    )
   })
 }
