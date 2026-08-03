@@ -15,7 +15,6 @@ test("exposes the development command hierarchy", () => {
     "check",
     "check:fast",
     "preflight:legacy",
-    "syntaxcheck",
     "test",
     "typecheck",
     "verify:environment",
@@ -26,7 +25,10 @@ test("exposes the development command hierarchy", () => {
   ]) {
     assert.equal(typeof manifest.scripts[name], "string", `${name} is missing`)
   }
-  assert.equal(manifest.scripts.types, "npm run bootstrap")
+  // Retired: `types` was a pure alias of bootstrap and `syntaxcheck` a
+  // no-check tsc run; a command that exists must mean something.
+  assert.equal(manifest.scripts.types, undefined)
+  assert.equal(manifest.scripts.syntaxcheck, undefined)
 })
 
 test("collects finite command output before reporting process completion", () => {

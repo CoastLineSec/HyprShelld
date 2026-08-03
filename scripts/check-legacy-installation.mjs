@@ -39,7 +39,7 @@ function inspectExecutable(path) {
       exists: true,
       path,
       legacyGo: false,
-      detail: result.error?.message ?? result.stderr.trim() ?? "Go metadata unavailable",
+      detail: result.error?.message ?? (result.stderr.trim() || "Go metadata unavailable"),
     }
   }
 
@@ -93,7 +93,7 @@ function inspectService() {
   if (result.error || result.status !== 0) {
     return {
       queryAvailable: false,
-      detail: result.error?.message ?? result.stderr.trim() ?? "systemctl query failed",
+      detail: result.error?.message ?? (result.stderr.trim() || "systemctl query failed"),
     }
   }
 
@@ -145,7 +145,8 @@ try {
   const report = classifyLegacyInstallation(facts)
   console.log(formatLegacyReport(report))
   const exitCodes = { none: 0, possible: 1, confirmed: 2 }
-  process.exitCode = exitCodes[report.classification]
+  // An unknown classification must fail loud, not exit 0 via undefined.
+  process.exitCode = exitCodes[report.classification] ?? 2
 } catch (/** @type {any} */ error) {
   console.error(`Legacy installation preflight could not complete: ${error.message}`)
   process.exitCode = 1

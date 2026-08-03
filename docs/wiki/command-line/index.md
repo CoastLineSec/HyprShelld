@@ -32,6 +32,15 @@ response has exit status 0:
 ./build/hgs status
 ```
 
+With no shell running, every command except `settings` answers
+
+```json
+{"ok":false,"error":{"code":"shell-not-running","message":"No HyprGlassShell instance is running"}}
+```
+
+with exit status 3 — a command never starts a shell. `settings` instead opens
+HGS Settings directly, which works without a running shell.
+
 Returns exit status 0 and JSON containing:
 
 - application ID
@@ -57,7 +66,11 @@ Returns exit status 0 and JSON containing:
   reason
 - per-output anchors, margins, thickness, reserved and envelope extents,
   monitor and surface rectangles, corner radii, and Fluid Glass shape
-- current glass and neutral bar counts
+- per-output visibility: state (`visible`, `hidden-grace` or `hidden`),
+  whether the surface is mapped, its input state, exclusive zone, and
+  whether a hidden surface is still retained
+- surfaces process state, restart count, and last exit status
+- current glass, neutral and hidden bar counts
 - running state
 
 The response does not expose Fluid Glass session credentials or private
