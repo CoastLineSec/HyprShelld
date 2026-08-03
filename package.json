@@ -18,6 +18,8 @@
     "verify:install": "node --test tests/integration/install-layout.test.mjs",
     "verify:runtime": "npm run bundle && node tests/runtime/nested-hyprland.mjs",
     "verify:runtime:glass": "npm run bundle && node tests/runtime/nested-hyprland-glass.mjs",
+    "verify:runtime:storm": "npm run bundle && node tests/runtime/nested-hyprland-storm.mjs",
+    "verify:runtime:storm:glass": "npm run bundle && node tests/runtime/nested-hyprland-glass-storm.mjs",
     "verify:systemd": "node scripts/verify-systemd.mjs",
     "typecheck:tests": "tsc -p tsconfig.tests.json"
   },

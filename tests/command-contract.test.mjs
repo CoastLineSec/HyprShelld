@@ -21,6 +21,8 @@ test("exposes the development command hierarchy", () => {
     "verify:install",
     "verify:runtime",
     "verify:runtime:glass",
+    "verify:runtime:storm",
+    "verify:runtime:storm:glass",
     "verify:systemd",
   ]) {
     assert.equal(typeof manifest.scripts[name], "string", `${name} is missing`)
