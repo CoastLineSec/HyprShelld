@@ -9,7 +9,7 @@ test("defaults to a status response", () => {
   assert.deepEqual(JSON.parse(response.response), {
     ok: true,
     result: {
-      applicationId: "io.github.coastlinesec.hgs",
+      applicationId: "io.github.coastlinesec.hyprshelld",
       configuration: { path: null, validity: "loading" },
       fluidGlass: {
         configured: false,
@@ -66,7 +66,7 @@ test("defaults to a status response", () => {
 test("reports service ownership without exposing plugin secrets", () => {
   const response = routeRequest(["status"], {
     configuration: {
-      path: "/tmp/config/hyprglassshell/config.json",
+      path: "/tmp/config/hyprshelld/config.json",
       validity: "valid",
     },
     hyprland: {
@@ -136,7 +136,7 @@ test("reports service ownership without exposing plugin secrets", () => {
         instanceId: "dash1@DP-1",
         outputId: "DP-1",
         connector: "DP-1",
-        namespace: "hgs:dash:dash1:DP-1",
+        namespace: "hyprshelld:dash:dash1:DP-1",
         targetId: "dash-dash1-DP-1",
         presentation: "glass",
         fluidGlass: {
@@ -317,7 +317,7 @@ test("reports service ownership without exposing plugin secrets", () => {
   })
   assert.equal(
     result.bars.outputs[0].namespace,
-    "hgs:dash:dash1:DP-1",
+    "hyprshelld:dash:dash1:DP-1",
   )
   assert.equal(result.bars.outputs[0].edge, "right")
   assert.equal(result.bars.outputs[0].orientation, "vertical")

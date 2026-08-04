@@ -101,7 +101,7 @@ test("parses session, replacement, heartbeat, and close results", () => {
   assert.deepEqual(
     parseReplacement(
       success({
-        owner: "client:hyprglassshell:session",
+        owner: "client:hyprshelld:session",
         generation: 1,
         expires_at_ms: 17000,
         materials: 1,
@@ -109,7 +109,7 @@ test("parses session, replacement, heartbeat, and close results", () => {
       }),
     ).value,
     {
-      owner: "client:hyprglassshell:session",
+      owner: "client:hyprshelld:session",
       generation: 1,
       expiresAtMs: 17000,
     },
@@ -173,7 +173,7 @@ test("parses exact target liveness without session credentials", () => {
       last_error: null,
     },
     target_liveness: [{
-      owner: "client:hyprglassshell:opaque-session",
+      owner: "client:hyprshelld:opaque-session",
       session_generation: 4,
       target_id: "dash-dash1-DP-1",
       state: "accepted",
@@ -187,7 +187,7 @@ test("parses exact target liveness without session credentials", () => {
   }))
   assert.equal(parsed.ok, true)
   assert.deepEqual(parsed.value.targets, [{
-    owner: "client:hyprglassshell:opaque-session",
+    owner: "client:hyprshelld:opaque-session",
     sessionGeneration: 4,
     targetId: "dash-dash1-DP-1",
     state: "accepted",
@@ -208,7 +208,7 @@ test("rejects malformed target liveness instead of guessing readiness", () => {
       last_error: null,
     },
     target_liveness: [{
-      owner: "client:hyprglassshell:opaque-session",
+      owner: "client:hyprshelld:opaque-session",
       session_generation: 4,
       target_id: "dash-dash1-DP-1",
       state: "accepted",
@@ -268,7 +268,7 @@ test("uses only the v2 hyprctl command and one JSON argument", async () => {
   const request = JSON.parse(call.argv[5])
   assert.equal(request.version, 2)
   assert.equal(request.operation, "capabilities")
-  assert.match(request.request_id, /^hgs-/)
+  assert.match(request.request_id, /^hyprshelld-/)
   assert.equal(call.argv.some((part) => part.includes("apply-json")), false)
 })
 
@@ -280,7 +280,7 @@ test("serializes complete session generations without shell evaluation", async (
       return {
         ok: true,
         value: success({
-          owner: "client:hyprglassshell:s",
+          owner: "client:hyprshelld:s",
           generation: 1,
           expires_at_ms: 20000,
         }),

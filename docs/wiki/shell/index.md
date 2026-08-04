@@ -1,8 +1,8 @@
 # Shell
 
-[Back to the HyprGlassShell Wiki](../index.md)
+[Back to the HyprShelld Wiki](../index.md)
 
-The current HyprGlassShell interface is one primary Dash Panel instance per
+The current HyprShelld interface is one primary Dash Panel instance per
 detected monitor.
 
 - [Dash Panel](bar.md)

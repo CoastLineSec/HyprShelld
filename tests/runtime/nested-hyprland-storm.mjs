@@ -22,7 +22,7 @@ import { assertBundleIsFresh } from "./bundleFreshness.mjs"
 
 const projectRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 assertBundleIsFresh(projectRoot)
-const shellExecutable = join(projectRoot, "build", "hgs")
+const shellExecutable = join(projectRoot, "build", "hyprshelld")
 const REQUIRED_TOOLS = [
   "Hyprland",
   "hyprctl",
@@ -139,7 +139,7 @@ function nestedJson(environment, instance, command) {
 // path alone would also find the developer's own desktop, and this test kills
 // what it finds.
 function surfacesProcessIds(environment) {
-  const result = run(["pgrep", "-f", "hgs-surfaces.js"])
+  const result = run(["pgrep", "-f", "hyprshelld-surfaces.js"])
   if (result.status !== 0) return []
   return result.stdout
     .split("\n")
@@ -152,7 +152,7 @@ function surfacesProcessIds(environment) {
 }
 
 function settingsProcessIds(environment) {
-  return processIdsForModule("hgs-settings.js", environment)
+  return processIdsForModule("hyprshelld-settings.js", environment)
 }
 
 function processIdsForModule(moduleName, environment) {
@@ -257,7 +257,7 @@ function resolvedMonitorWidth(output) {
 
 function applicationNameOwned(
   environment,
-  name = "io.github.coastlinesec.hgs",
+  name = "io.github.coastlinesec.hyprshelld",
 ) {
   const result = run(
     [
@@ -369,8 +369,8 @@ function printLogs(root) {
   for (const name of [
     "hyprland.stdout.log",
     "hyprland.stderr.log",
-    "hgs.stdout.log",
-    "hgs.stderr.log",
+    "hyprshelld.stdout.log",
+    "hyprshelld.stderr.log",
   ]) {
     const path = join(root, name)
     if (!existsSync(path)) continue
@@ -384,7 +384,7 @@ async function executeHarness() {
     if (!toolPath(tool)) throw new RuntimeSkip(`${tool} is not available`)
   }
   if (!existsSync(shellExecutable)) {
-    throw new Error("build/hgs does not exist; run npm run bundle first")
+    throw new Error("build/hyprshelld does not exist; run npm run bundle first")
   }
 
   const parentRuntime = process.env.XDG_RUNTIME_DIR
@@ -400,7 +400,7 @@ async function executeHarness() {
   }
 
   // Hyprland's IPC sockets have the platform's short Unix-socket path limit.
-  const root = mkdtempSync("/tmp/hgs-")
+  const root = mkdtempSync("/tmp/hyprshelld-")
   const runtimeRoot = root
   const configHome = join(root, "config")
   const stateHome = join(root, "state")
@@ -447,9 +447,9 @@ async function executeHarness() {
     [
       'import Gtk from "gi://Gtk?version=4.0"',
       "const identity = ARGV[0] ?? \"one\"",
-      "const title = `HGS runtime ${identity}`",
+      "const title = `HyprShelld runtime ${identity}`",
       "const application = new Gtk.Application({",
-      "  application_id: `io.github.coastlinesec.hgs.runtime.${identity}`,",
+      "  application_id: `io.github.coastlinesec.hyprshelld.runtime.${identity}`,",
       "})",
       "application.connect(\"activate\", () => {",
       "  const window = new Gtk.ApplicationWindow({",
@@ -466,8 +466,8 @@ async function executeHarness() {
     ].join("\n"),
     { mode: 0o600 },
   )
-  const hgsConfigRoot = join(configHome, "hyprglassshell")
-  const hgsConfigPath = join(hgsConfigRoot, "config.json")
+  const shellConfigRoot = join(configHome, "hyprshelld")
+  const shellConfigPath = join(shellConfigRoot, "config.json")
   const writeDashPanelConfig = (
     displayName,
     enabled,
@@ -477,9 +477,9 @@ async function executeHarness() {
     globalFluidGlassEnabled = false,
     edge = "top",
   ) => {
-    mkdirSync(hgsConfigRoot, { recursive: true })
+    mkdirSync(shellConfigRoot, { recursive: true })
     writeFileSync(
-      hgsConfigPath,
+      shellConfigPath,
       JSON.stringify({
         version: 2,
       animations: { enabled: false },
@@ -519,12 +519,12 @@ async function executeHarness() {
 
   const stdoutPath = join(root, "hyprland.stdout.log")
   const stderrPath = join(root, "hyprland.stderr.log")
-  const hgsStdoutPath = join(root, "hgs.stdout.log")
-  const hgsStderrPath = join(root, "hgs.stderr.log")
+  const shellStdoutPath = join(root, "hyprshelld.stdout.log")
+  const shellStderrPath = join(root, "hyprshelld.stderr.log")
   const stdoutFd = openSync(stdoutPath, "w", 0o600)
   const stderrFd = openSync(stderrPath, "w", 0o600)
-  const hgsStdoutFd = openSync(hgsStdoutPath, "w", 0o600)
-  const hgsStderrFd = openSync(hgsStderrPath, "w", 0o600)
+  const shellStdoutFd = openSync(shellStdoutPath, "w", 0o600)
+  const shellStderrFd = openSync(shellStderrPath, "w", 0o600)
   let compositor = null
   let shell = null
   let stubShell = null
@@ -559,7 +559,7 @@ async function executeHarness() {
     }
     // A command with no shell running must answer and exit — never boot a
     // shell. This is the mechanism Settings relies on to lose its check-then-
-    // spawn race safely, and what keeps a curious `hgs status` side-effect
+    // spawn race safely, and what keeps a curious `hyprshelld status` side-effect
     // free.
     const noShellStatus = run([shellExecutable, "status"], {
       env: nestedEnvironment,
@@ -579,20 +579,20 @@ async function executeHarness() {
       cwd: projectRoot,
       detached: true,
       env: nestedEnvironment,
-      stdio: ["ignore", hgsStdoutFd, hgsStderrFd],
+      stdio: ["ignore", shellStdoutFd, shellStderrFd],
     })
-    await poll("the HGS application bus name", () => {
+    await poll("the HyprShelld application bus name", () => {
       if (shell.exitCode !== null || shell.signalCode !== null) {
-        throw new Error("HGS exited before registering its application bus name")
+        throw new Error("HyprShelld exited before registering its application bus name")
       }
       return applicationNameOwned(nestedEnvironment)
     })
     const ping = run([shellExecutable, "ping"], { env: nestedEnvironment })
     assert.equal(ping.status, 0, ping.stderr || ping.stdout)
     assert.equal(JSON.parse(ping.stdout)?.result?.reply, "pong")
-    const status = await poll("the HGS primary application", () => {
+    const status = await poll("the HyprShelld primary application", () => {
       if (shell.exitCode !== null || shell.signalCode !== null) {
-        throw new Error("HGS exited before becoming reachable")
+        throw new Error("HyprShelld exited before becoming reachable")
       }
       const result = run([shellExecutable, "status"], { env: nestedEnvironment })
       if (result.status !== 0) return null
@@ -627,7 +627,7 @@ async function executeHarness() {
         throw new Error("first nested test client exited")
       }
       const active = nestedJson(environment, instance, "activewindow")
-      return active?.title === "HGS runtime one" ? active : null
+      return active?.title === "HyprShelld runtime one" ? active : null
     })
 
 
@@ -636,8 +636,8 @@ async function executeHarness() {
     // the by-hand sequence that breaks the bar. After every burst the bar
     // must converge: correct state, correct geometry, and the layer surface
     // Hyprland actually shows must sit exactly where the shell claims.
-    const STORM_NAMESPACE = "hgs:dash:dash1:WAYLAND-1"
-    const seed = Number(process.env.HGS_STORM_SEED ?? Date.now() % 1_000_000)
+    const STORM_NAMESPACE = "hyprshelld:dash:dash1:WAYLAND-1"
+    const seed = Number(process.env.HYPRSHELLD_STORM_SEED ?? Date.now() % 1_000_000)
     let rngState = seed >>> 0
     const rand = () => {
       rngState = (rngState * 1664525 + 1013904223) >>> 0
@@ -674,7 +674,7 @@ async function executeHarness() {
     const clientFullscreen = () => {
       const clients = nestedJson(environment, instance, "clients")
       const client = clients.find?.(
-        ({ title }) => title === "HGS runtime one",
+        ({ title }) => title === "HyprShelld runtime one",
       )
       return client?.fullscreen ?? null
     }
@@ -821,10 +821,10 @@ async function executeHarness() {
     assert.equal(quitPayload?.result?.quitting, true)
 
     await poll(
-      "HGS to release its application bus name",
+      "HyprShelld to release its application bus name",
       () => !applicationNameOwned(nestedEnvironment),
     )
-    await poll("the owned HGS process group to exit", () =>
+    await poll("the owned HyprShelld process group to exit", () =>
       !processGroupAlive(shell.pid),
     )
     await poll("bar layer teardown", () => {
@@ -833,7 +833,7 @@ async function executeHarness() {
         throw new Error(result.stderr || result.stdout || "hyprctl layers failed")
       }
       const values = collectStrings(JSON.parse(result.stdout))
-      if (values.some((value) => value.startsWith("hgs:dash:"))) {
+      if (values.some((value) => value.startsWith("hyprshelld:dash:"))) {
         throw new Error(`namespace remained in ${result.stdout.slice(0, 1_000)}`)
       }
       return true
@@ -852,12 +852,12 @@ async function executeHarness() {
     compositorStopped = await stopProcessGroup(compositor)
     closeSync(stdoutFd)
     closeSync(stderrFd)
-    closeSync(hgsStdoutFd)
-    closeSync(hgsStderrFd)
+    closeSync(shellStdoutFd)
+    closeSync(shellStderrFd)
     rmSync(root, { recursive: true, force: true })
   }
 
-  assert.equal(shellStopped, true, "owned HGS process group did not exit")
+  assert.equal(shellStopped, true, "owned HyprShelld process group did not exit")
   assert.equal(compositorStopped, true, "nested Hyprland process group did not exit")
   assert.equal(existsSync(root), false, "temporary runtime tree was not removed")
   process.stdout.write(
@@ -876,7 +876,7 @@ function runInPrivateBus() {
     {
       cwd: projectRoot,
       encoding: "utf8",
-      env: { ...process.env, HGS_NESTED_DBUS: "1" },
+      env: { ...process.env, HYPRSHELLD_NESTED_DBUS: "1" },
       timeout: 300_000,
     },
   )
@@ -889,7 +889,7 @@ function runInPrivateBus() {
   process.exit(result.status ?? 1)
 }
 
-if (process.env.HGS_NESTED_DBUS !== "1") {
+if (process.env.HYPRSHELLD_NESTED_DBUS !== "1") {
   runInPrivateBus()
 } else {
   try {

@@ -74,16 +74,20 @@ export function classifyLegacyInstallation(facts) {
     add(
       "possible",
       "unidentified-local-binary",
-      `${local.path} exists but was not identified as the current AGS bundle`,
+      `${local.path} exists but was not identified as the legacy Go build`,
     )
   }
 
   const pathExecutable = facts.pathExecutable
-  if (pathExecutable && pathExecutable !== "/usr/bin/hgs") {
+  if (pathExecutable) {
+    const confirmed =
+      (local.legacyGo && pathExecutable === local.path) ||
+      (facts.usrExecutable?.legacyGo &&
+        pathExecutable === facts.usrExecutable.path)
     add(
-      local.legacyGo && pathExecutable === local.path ? "confirmed" : "possible",
-      "path-shadowing",
-      `PATH resolves hgs to ${pathExecutable}, ahead of the planned /usr/bin/hgs`,
+      confirmed ? "confirmed" : "possible",
+      "legacy-path-executable",
+      `PATH resolves the former hgs command to ${pathExecutable}`,
     )
   }
 
@@ -102,53 +106,43 @@ export function classifyLegacyInstallation(facts) {
         "malformed-user-unit",
         `${userUnit.path}: ${execStart.detail}`,
       )
-    } else if (execStart.executable !== "/usr/bin/hgs") {
+    } else {
       const confirmed =
-        local.legacyGo && execStart.executable === local.path
+        (local.legacyGo && execStart.executable === local.path) ||
+        (facts.usrExecutable?.legacyGo &&
+          execStart.executable === facts.usrExecutable.path)
       add(
         confirmed ? "confirmed" : "possible",
-        "user-unit-shadowing",
-        `${userUnit.path} overrides the packaged unit with ExecStart=${execStart.value}`,
+        "legacy-user-unit",
+        `${userUnit.path} defines the former hgs.service with ExecStart=${execStart.value}`,
       )
-    } else {
-      findings.push({
-        level: "info",
-        code: "compatible-user-unit",
-        detail: `${userUnit.path} uses the planned /usr/bin/hgs executable`,
-      })
     }
   }
 
   const systemUnit = facts.systemUnit ?? { exists: false, status: "missing" }
   if (systemUnit.exists) {
-    findings.push({
-      level: "info",
-      code: "installed-system-unit",
-      detail: `installed system user unit found at ${systemUnit.path}`,
-    })
-
-    if (userUnit.status === "missing") {
-      if (systemUnit.status !== "readable") {
-        add(
-          "possible",
-          "uninspectable-system-unit",
-          `${systemUnit.path}: ${systemUnit.detail ?? "unit is unreadable"}`,
-        )
-      } else if (systemUnit.execStart.status !== "ok") {
-        add(
-          "possible",
-          "malformed-system-unit",
-          `${systemUnit.path}: ${systemUnit.execStart.detail}`,
-        )
-      } else if (systemUnit.execStart.executable !== "/usr/bin/hgs") {
-        const confirmed =
-          local.legacyGo && systemUnit.execStart.executable === local.path
-        add(
-          confirmed ? "confirmed" : "possible",
-          "system-unit-collision",
-          `${systemUnit.path} uses ExecStart=${systemUnit.execStart.value}`,
-        )
-      }
+    if (systemUnit.status !== "readable") {
+      add(
+        "possible",
+        "uninspectable-system-unit",
+        `${systemUnit.path}: ${systemUnit.detail ?? "unit is unreadable"}`,
+      )
+    } else if (systemUnit.execStart.status !== "ok") {
+      add(
+        "possible",
+        "malformed-system-unit",
+        `${systemUnit.path}: ${systemUnit.execStart.detail}`,
+      )
+    } else {
+      const confirmed =
+        (local.legacyGo && systemUnit.execStart.executable === local.path) ||
+        (facts.usrExecutable?.legacyGo &&
+          systemUnit.execStart.executable === facts.usrExecutable.path)
+      add(
+        confirmed ? "confirmed" : "possible",
+        "legacy-system-unit",
+        `${systemUnit.path} defines the former hgs.service with ExecStart=${systemUnit.execStart.value}`,
+      )
     }
   }
 
@@ -159,20 +153,20 @@ export function classifyLegacyInstallation(facts) {
       `/usr/bin/hgs contains Go module ${facts.usrExecutable.module}`,
     )
   } else if (facts.usrExecutable?.exists) {
-    findings.push({
-      level: "info",
-      code: "installed-usr-executable",
-      detail: "/usr/bin/hgs already exists",
-    })
+    add(
+      "possible",
+      "installed-usr-executable",
+      "/usr/bin/hgs exists but was not identified as the legacy Go build",
+    )
   }
 
   const service = facts.service ?? {}
-  if (service.activeState === "active" && severity !== "none") {
-    findings.push({
-      level: "info",
-      code: "colliding-service-active",
-      detail: "hgs.service is currently active",
-    })
+  if (service.activeState === "active") {
+    add(
+      "possible",
+      "legacy-service-active",
+      "the former hgs.service is currently active",
+    )
   } else if (service.activeState) {
     findings.push({
       level: "info",
@@ -197,9 +191,9 @@ export function classifyLegacyInstallation(facts) {
 
 export function formatLegacyReport(report) {
   const title = {
-    none: "No legacy HGS installation collision was detected.",
-    possible: "A possible legacy HGS installation collision was detected.",
-    confirmed: "A confirmed legacy HGS installation collision was detected.",
+    none: "No legacy HyprGlassShell installation was detected.",
+    possible: "A possible legacy HyprGlassShell installation was detected.",
+    confirmed: "A confirmed legacy HyprGlassShell installation was detected.",
   }[report.classification]
   const lines = [title]
 
@@ -209,7 +203,7 @@ export function formatLegacyReport(report) {
 
   if (report.classification !== "none") {
     lines.push(
-      "Review the reported executable and unit before installing the AGS rewrite.",
+      "Review the former hgs executable and service before starting HyprShelld; both shells can create desktop surfaces.",
       "No files, processes, or services were changed.",
     )
   } else {

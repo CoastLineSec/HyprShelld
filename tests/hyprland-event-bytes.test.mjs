@@ -13,7 +13,7 @@ const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 
 test("preserves split multibyte window titles without losing later events", () => {
   const bytes = new TextEncoder().encode(
-    "windowtitlev2>>abc,⠇ HyprGlassShell\nworkspace>>2\n",
+    "windowtitlev2>>abc,⠇ HyprShelld\nworkspace>>2\n",
   )
   const decoder = new HyprlandEventByteDecoder()
   const stream = new HyprlandEventStream()

@@ -1,20 +1,21 @@
 # Reference
 
-[Back to the HyprGlassShell Wiki](../index.md)
+[Back to the HyprShelld Wiki](../index.md)
 
 ## Locations and identifiers
 
 | Item | Value |
 | --- | --- |
-| Application ID | `io.github.coastlinesec.hgs` |
-| Configuration | `${XDG_CONFIG_HOME:-$HOME/.config}/hyprglassshell/config.json` |
-| Repository launcher | `build/hgs` |
-| Repository shell module | `build/hgs.js` |
-| User service name | `hgs.service` |
+| Application ID | `io.github.coastlinesec.hyprshelld` |
+| Configuration | `${XDG_CONFIG_HOME:-$HOME/.config}/hyprshelld/config.json` |
+| Former configuration fallback | `${XDG_CONFIG_HOME:-$HOME/.config}/hyprglassshell/config.json` when the canonical file is absent |
+| Repository launcher | `build/hyprshelld` |
+| Repository shell module | `build/hyprshelld.js` |
+| User service name | `hyprshelld.service` |
 | Primary Dash Panel ID | `dash1` |
 | Dash Panel runtime instance | `<panel-id>@<output-id>` |
 | Bar window name | `<panel-id>-<output-id>` |
-| Layer namespace | `hgs:dash:<panel-id>:<output-id>` |
+| Layer namespace | `hyprshelld:dash:<panel-id>:<output-id>` |
 | Fluid Glass target ID | `dash-<panel-id>-<output-id>` |
 | Bar edge and layer | Configured edge (`top`, `bottom`, `left`, or `right`), overlay layer |
 | Bar content height | 44 logical pixels |
@@ -57,11 +58,11 @@ local system time and does not display seconds.
 
 | Command | Successful exit status | Purpose |
 | --- | --- | --- |
-| `./build/hgs ping` | `0` | Check local request handling. |
-| `./build/hgs status` | `0` | Return non-secret runtime state as JSON. |
-| `./build/hgs reload` | `0` | Re-read and apply the configuration file. |
-| `./build/hgs settings` | `0` | Open the HGS Settings application. |
-| `./build/hgs quit` | `0` | Request orderly shutdown. |
+| `./build/hyprshelld ping` | `0` | Check local request handling. |
+| `./build/hyprshelld status` | `0` | Return non-secret runtime state as JSON. |
+| `./build/hyprshelld reload` | `0` | Re-read and apply the configuration file. |
+| `./build/hyprshelld settings` | `0` | Open the HyprShelld Settings application. |
+| `./build/hyprshelld quit` | `0` | Request orderly shutdown. |
 | Unknown command | `2` | Return an `unknown-command` error. |
 
 ## Development commands
@@ -72,7 +73,7 @@ local system time and does not display seconds.
 | `npm run verify:environment` | Verify the required development environment. |
 | `npm run typecheck` | Type-check first-party TypeScript and TSX. |
 | `npm test` | Run automated unit and contract tests. |
-| `npm run bundle` | Create `build/hgs` and `build/hgs.js`. |
+| `npm run bundle` | Create `build/hyprshelld` and `build/hyprshelld.js`. |
 | `npm run verify:systemd` | Validate the user unit against the local bundle. |
 | `npm run verify:install` | Exercise a temporary staged installation. |
 | `npm run verify:runtime` | Exercise the bundle in nested Hyprland. |

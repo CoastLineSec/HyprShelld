@@ -2,7 +2,7 @@ import type { AnimationsConfig } from "../../config/types.ts"
 import type { DiagnosticService } from "../../diagnostics/DiagnosticService.ts"
 import type { CommandRunner } from "../process/CommandRunner.ts"
 
-const DASH_NAMESPACES = "^hgs:dash:.*"
+const DASH_NAMESPACES = "^hyprshelld:dash:.*"
 const COMMAND_TIMEOUT_MS = 3_000
 
 /** The layer animation trees the speed control drives. */
@@ -26,7 +26,7 @@ interface AnimationTreeNode {
  * the file state, wiping runtime rules).
  *
  * Two dialects, one authority. On the Lua config engine (`hyprctl eval`)
- * the full profile applies: a layer rule scoped to `hgs:dash` namespaces
+ * the full profile applies: a layer rule scoped to `hyprshelld:dash` namespaces
  * plus the layer animation trees re-emitted at the configured speed with
  * their existing curves preserved. On the legacy parser (`hyprctl keyword`)
  * only the namespace-scoped layer rule is pushed — deliberately: pushing

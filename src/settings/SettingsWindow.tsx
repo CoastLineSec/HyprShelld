@@ -75,10 +75,10 @@ function navRow(
     orientation: Gtk.Orientation.HORIZONTAL,
     spacing: 12,
   })
-  content.add_css_class("hgs-settings-nav-item")
+  content.add_css_class("hyprshelld-settings-nav-item")
 
   const icon = new Gtk.Image({ iconName })
-  icon.add_css_class("hgs-settings-nav-icon")
+  icon.add_css_class("hyprshelld-settings-nav-icon")
   content.append(icon)
 
   const labels = new Gtk.Box({
@@ -121,7 +121,7 @@ function titleBlock(page: SettingsPageDescriptor): Gtk.Widget {
     orientation: Gtk.Orientation.VERTICAL,
     spacing: 5,
   })
-  block.add_css_class("hgs-settings-title-block")
+  block.add_css_class("hyprshelld-settings-title-block")
 
   const group = pageGroup(page)
   const trail = trailOf(SETTINGS_PAGES, page.id)
@@ -134,18 +134,18 @@ function titleBlock(page: SettingsPageDescriptor): Gtk.Widget {
       label: breadcrumbParts.join("  /  "),
       xalign: 0,
     })
-    breadcrumb.add_css_class("hgs-settings-breadcrumb")
+    breadcrumb.add_css_class("hyprshelld-settings-breadcrumb")
     block.append(breadcrumb)
   }
 
   const title = new Gtk.Label({ label: page.title, xalign: 0 })
-  title.add_css_class("hgs-settings-page-title")
+  title.add_css_class("hyprshelld-settings-page-title")
   block.append(title)
 
   if (page.description) {
     const description = new Gtk.Label({ label: page.description, xalign: 0 })
     description.set_wrap(true)
-    description.add_css_class("hgs-settings-page-description")
+    description.add_css_class("hyprshelld-settings-page-description")
     block.append(description)
   }
   return block
@@ -156,12 +156,12 @@ function domainTitleBlock(group: SettingsGroupDescriptor): Gtk.Widget {
     orientation: Gtk.Orientation.VERTICAL,
     spacing: 5,
   })
-  block.add_css_class("hgs-settings-title-block")
+  block.add_css_class("hyprshelld-settings-title-block")
   const breadcrumb = new Gtk.Label({ label: "Settings", xalign: 0 })
-  breadcrumb.add_css_class("hgs-settings-breadcrumb")
+  breadcrumb.add_css_class("hyprshelld-settings-breadcrumb")
   block.append(breadcrumb)
   const title = new Gtk.Label({ label: group.title, xalign: 0 })
-  title.add_css_class("hgs-settings-page-title")
+  title.add_css_class("hyprshelld-settings-page-title")
   block.append(title)
   return block
 }
@@ -172,7 +172,7 @@ function pageFrame(
   content: Gtk.Widget,
 ): Adw.NavigationPage {
   const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL })
-  box.add_css_class("hgs-settings-content")
+  box.add_css_class("hyprshelld-settings-content")
   box.append(new Adw.HeaderBar())
   box.append(heading)
   content.set_vexpand(true)
@@ -182,12 +182,12 @@ function pageFrame(
 
 function serviceFooter(): Gtk.Widget {
   const dot = new Gtk.Box({ valign: Gtk.Align.CENTER })
-  dot.add_css_class("hgs-settings-service-dot")
+  dot.add_css_class("hyprshelld-settings-service-dot")
 
-  const title = new Gtk.Label({ label: "Checking HGS service…", xalign: 0 })
-  title.add_css_class("hgs-settings-service-title")
+  const title = new Gtk.Label({ label: "Checking HyprShelld service…", xalign: 0 })
+  title.add_css_class("hyprshelld-settings-service-title")
   const detail = new Gtk.Label({ label: "Settings remains independent", xalign: 0 })
-  detail.add_css_class("hgs-settings-service-detail")
+  detail.add_css_class("hyprshelld-settings-service-detail")
   detail.set_ellipsize(3)
 
   const labels = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL })
@@ -198,7 +198,7 @@ function serviceFooter(): Gtk.Widget {
     orientation: Gtk.Orientation.HORIZONTAL,
     spacing: 10,
   })
-  footer.add_css_class("hgs-settings-service")
+  footer.add_css_class("hyprshelld-settings-service")
   footer.append(dot)
   footer.append(labels)
 
@@ -209,14 +209,14 @@ function serviceFooter(): Gtk.Widget {
       dot.remove_css_class("warning")
       if (status.kind === "running") {
         dot.add_css_class("running")
-        title.set_label("HGS service is running")
+        title.set_label("HyprShelld service is running")
         detail.set_label(`${status.status.bars.count} panel${status.status.bars.count === 1 ? "" : "s"} active`)
       } else if (status.kind === "not-running") {
-        title.set_label("HGS service is not running")
+        title.set_label("HyprShelld service is not running")
         detail.set_label("Settings remains available")
       } else {
         dot.add_css_class("warning")
-        title.set_label("HGS service needs attention")
+        title.set_label("HyprShelld service needs attention")
         detail.set_label(status.reason)
       }
     }).catch(() => {
@@ -235,18 +235,18 @@ export interface SettingsWindowOptions {
   readonly application: Adw.Application
 }
 
-/** The HGS visual shell around the existing validated Settings pages. */
+/** The HyprShelld visual shell around the existing validated Settings pages. */
 export function createSettingsWindow(
   options: SettingsWindowOptions,
 ): Adw.ApplicationWindow {
   const window = new Adw.ApplicationWindow({
     application: options.application,
-    title: "HyprGlassShell Settings",
+    title: "HyprShelld Settings",
     defaultWidth: DEFAULT_WIDTH,
     defaultHeight: DEFAULT_HEIGHT,
   })
   window.set_size_request(MINIMUM_WIDTH, MINIMUM_HEIGHT)
-  window.add_css_class("hgs-settings-experience")
+  window.add_css_class("hyprshelld-settings-experience")
   installStyles(window)
 
   const validation = validateSettingsRegistry(SETTINGS_GROUPS, SETTINGS_PAGES, hasPage)
@@ -259,7 +259,7 @@ export function createSettingsWindow(
   }
 
   const view: RegistryView = {
-    includePlanned: GLib.getenv("HGS_SETTINGS_SHOW_PLANNED") === "1",
+    includePlanned: GLib.getenv("HYPRSHELLD_SETTINGS_SHOW_PLANNED") === "1",
   }
   const navigationView = new Adw.NavigationView()
   const pageCache = new Map<string, Adw.NavigationPage>()
@@ -309,7 +309,7 @@ export function createSettingsWindow(
         subtitle: page.description ?? "",
         activatable: page.status === "ready",
       })
-      row.add_css_class("hgs-settings-domain-row")
+      row.add_css_class("hyprshelld-settings-domain-row")
       row.add_prefix(new Gtk.Image({ iconName: page.iconName }))
       row.add_suffix(new Gtk.Image({ iconName: "go-next-symbolic" }))
       row.set_sensitive(page.status === "ready")
@@ -350,7 +350,7 @@ export function createSettingsWindow(
   }
 
   const sidebarList = new Gtk.ListBox({ selectionMode: Gtk.SelectionMode.SINGLE })
-  sidebarList.add_css_class("hgs-settings-nav")
+  sidebarList.add_css_class("hyprshelld-settings-nav")
 
   type Destination =
     | Readonly<{ kind: "page"; page: SettingsPageDescriptor }>
@@ -385,9 +385,9 @@ export function createSettingsWindow(
   })
 
   const results = new Gtk.ListBox({ selectionMode: Gtk.SelectionMode.NONE })
-  results.add_css_class("hgs-settings-nav")
+  results.add_css_class("hyprshelld-settings-nav")
   const search = new Gtk.SearchEntry({ placeholderText: "Search settings" })
-  search.add_css_class("hgs-settings-search")
+  search.add_css_class("hyprshelld-settings-search")
 
   const stack = new Gtk.Stack()
   stack.add_named(
@@ -448,20 +448,20 @@ export function createSettingsWindow(
     halign: Gtk.Align.CENTER,
     valign: Gtk.Align.CENTER,
   })
-  brandIcon.add_css_class("hgs-settings-brand-icon")
+  brandIcon.add_css_class("hyprshelld-settings-brand-icon")
   brandIcon.append(new Gtk.Image({ iconName: "preferences-system-symbolic" }))
   const brandTitle = new Gtk.Label({ label: "Settings", xalign: 0 })
-  brandTitle.add_css_class("hgs-settings-brand-title")
+  brandTitle.add_css_class("hyprshelld-settings-brand-title")
   const brand = new Gtk.Box({
     orientation: Gtk.Orientation.HORIZONTAL,
     spacing: 10,
   })
-  brand.add_css_class("hgs-settings-brand")
+  brand.add_css_class("hyprshelld-settings-brand")
   brand.append(brandIcon)
   brand.append(brandTitle)
 
   const sidebar = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL })
-  sidebar.add_css_class("hgs-settings-sidebar")
+  sidebar.add_css_class("hyprshelld-settings-sidebar")
   sidebar.append(new Adw.HeaderBar())
   sidebar.append(brand)
   sidebar.append(search)
@@ -471,7 +471,7 @@ export function createSettingsWindow(
   const split = new Adw.NavigationSplitView({
     sidebar: new Adw.NavigationPage({ title: "Settings", child: sidebar }),
     content: new Adw.NavigationPage({
-      title: "HyprGlassShell Settings",
+      title: "HyprShelld Settings",
       child: navigationView,
     }),
     minSidebarWidth: SIDEBAR_WIDTH,

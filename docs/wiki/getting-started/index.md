@@ -1,6 +1,6 @@
 # Getting started
 
-[Back to the HyprGlassShell Wiki](../index.md)
+[Back to the HyprShelld Wiki](../index.md)
 
 The current repository supports development, isolated runtime verification, and
 a system installation that runs the shell from a systemd user service.
@@ -42,10 +42,10 @@ npm run check
 ```
 
 This verifies the environment, type-checks first-party source, runs automated
-tests, creates `build/hgs` and `build/hgs.js`, validates the systemd user unit,
+tests, creates `build/hyprshelld` and `build/hyprshelld.js`, validates the systemd user unit,
 and tests a staged installation layout.
 
-`build/hgs` is a small launcher; `build/hgs.js` beside it holds the shell itself.
+`build/hyprshelld` is a small launcher; `build/hyprshelld.js` beside it holds the shell itself.
 Both are required, and the launcher uses the copy next to it when present.
 
 The nested runtime check is separate:
@@ -76,25 +76,25 @@ From an active Hyprland session:
 
 ```sh
 npm run bundle
-./build/hgs
+./build/hyprshelld
 ```
 
 The first command creates the ignored repository-local executable. Leave the
 shell process running and stop it cleanly from another terminal:
 
 ```sh
-./build/hgs quit
+./build/hyprshelld quit
 ```
 
 ## Install
 
 ```sh
 sudo make install
-systemctl --user enable --now hgs.service
+systemctl --user enable --now hyprshelld.service
 ```
 
-This installs the shell module to `/usr/share/hgs/hgs.js`, its launcher to
-`/usr/bin/hgs`, and the user unit to `/usr/lib/systemd/user/hgs.service`. The
+This installs the shell module to `/usr/share/hyprshelld/hyprshelld.js`, its launcher to
+`/usr/bin/hyprshelld`, and the user unit to `/usr/lib/systemd/user/hyprshelld.service`. The
 service starts the shell with the graphical session and restarts it on failure.
 `make uninstall` removes every installed path.
 
@@ -102,19 +102,20 @@ An installed shell answers the same commands as the repository build, without
 the `./build/` prefix:
 
 ```sh
-hgs status
+hyprshelld status
 ```
 
-## Legacy command collision
+## Legacy installation
 
-An older Go or Quickshell installation can own the same `hgs` executable or
-`hgs.service` name. A user unit in `~/.config/systemd/user/` also shadows the
-installed one. Diagnose a machine with:
+An older HyprGlassShell installation may still provide `hgs` and
+`hgs.service`. Those names do not replace `hyprshelld` or
+`hyprshelld.service`, but running both shells can create duplicate desktop
+surfaces. Diagnose a machine with:
 
 ```sh
 npm run preflight:legacy
 ```
 
-The preflight is read-only. Exit status 2 means it confirmed a collision; it
-does not remove, stop, enable, disable, or replace anything. While a collision
-exists, use `./build/hgs` so the command is unambiguous.
+The preflight is read-only. Exit status 2 means it confirmed the legacy Go
+build; exit status 1 means it found legacy-looking files or service state. It
+does not remove, stop, enable, disable, or replace anything.

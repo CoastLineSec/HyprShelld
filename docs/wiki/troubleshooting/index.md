@@ -1,6 +1,6 @@
 # Troubleshooting
 
-[Back to the HyprGlassShell Wiki](../index.md)
+[Back to the HyprShelld Wiki](../index.md)
 
 ## Bootstrap or environment verification fails
 
@@ -29,16 +29,18 @@ session. It does not load or unload Hyprland plugins.
 `npm run verify:runtime:glass` additionally requires the adjacent
 HyprFluidGlass checkout and its CMake build dependencies. It builds a temporary
 artifact and loads it only into the nested compositor. Set
-`HGS_PRESERVE_GLASS_ARTIFACTS=1` when a failed run must retain its temporary
+`HYPRSHELLD_PRESERVE_GLASS_ARTIFACTS=1` when a failed run must retain its temporary
 logs and build files for diagnosis.
 
-## The wrong `hgs` runs
+## A legacy shell is still running
 
-An older installation can shadow this repository because both use the `hgs`
-command and `hgs.service` unit names. Use the explicit repository build:
+HyprShelld uses the `hyprshelld` command and `hyprshelld.service`. An older
+HyprGlassShell installation may still run separately as `hgs.service`, which
+can create duplicate panels or compete for shell integrations. Inspect the
+current repository build directly with:
 
 ```sh
-./build/hgs status
+./build/hyprshelld status
 ```
 
 Run the read-only diagnostic:
@@ -47,18 +49,18 @@ Run the read-only diagnostic:
 npm run preflight:legacy
 ```
 
-The report checks PATH resolution, standard executable locations, user and
-system unit locations, and readable user-service state. It does not modify the
-legacy installation.
+The report checks the former `hgs` command, standard executable locations,
+`hgs.service` unit locations, and readable user-service state. It does not
+modify the legacy installation.
 
 ## A bar reports `Workspace unavailable`
 
-The workspace item uses this restrained state when HyprGlassShell cannot
+The workspace item uses this restrained state when HyprShelld cannot
 confirm authoritative monitor workspace data. The status response reports
 `hyprland.available` as `false`, or the matching entry under
 `bars.outputs` has `workspace.available` set to `false`.
 
-The bar continues to render. HyprGlassShell reconnects its Hyprland event
+The bar continues to render. HyprShelld reconnects its Hyprland event
 socket and refreshes structured monitor state after relevant events. A
 temporary query failure is retried with bounded delays.
 
@@ -69,7 +71,7 @@ workspace. Inspect `hyprland.attachments` and the matching entry under
 `bars.outputs`:
 
 ```sh
-./build/hgs status
+./build/hyprshelld status
 ```
 
 An attached output reports `attachment` as `attached`,
@@ -81,7 +83,7 @@ the visible panel. Ordinary fullscreen uses a different Hyprland mode and does
 not use attached panel geometry.
 
 Hyprland's own `gaps_out` can still leave compositor-managed space around
-application windows. HyprGlassShell does not change that setting.
+application windows. HyprShelld does not change that setting.
 
 ## Fluid Glass remains neutral
 
@@ -89,7 +91,7 @@ Fluid Glass is disabled by default. Confirm that the effective configuration
 sets `fluidGlass.enabled` to `true`, then inspect:
 
 ```sh
-./build/hgs status
+./build/hyprshelld status
 ```
 
 The bar remains neutral while the plugin is missing, incompatible, not
@@ -98,7 +100,7 @@ waiting for current draw confirmation. `fluidGlass.phase`,
 `lastSynchronization`, `lastErrorCode`, and the target counts identify the
 current safe failure state.
 
-If a compatible plugin reloads, HyprGlassShell discards the previous session,
+If a compatible plugin reloads, HyprShelld discards the previous session,
 keeps the bar neutral, opens a fresh session, republishes the target, and
 waits for a new draw confirmation.
 
@@ -107,7 +109,7 @@ waits for a new draw confirmation.
 With the repository build running:
 
 ```sh
-./build/hgs status
+./build/hyprshelld status
 ```
 
 The JSON response contains the current configuration validity, Hyprland

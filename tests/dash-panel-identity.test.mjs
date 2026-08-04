@@ -57,7 +57,7 @@ test("runtime identity is the panel and output tuple", () => {
     outputId: "HDMI-A-2",
     instanceId: "dash3@HDMI-A-2",
     surfaceId: "dash3-HDMI-A-2",
-    namespace: "hgs:dash:dash3:HDMI-A-2",
+    namespace: "hyprshelld:dash:dash3:HDMI-A-2",
     targetId: "dash-dash3-HDMI-A-2",
   })
 })

@@ -1,29 +1,29 @@
 # Command line
 
-[Back to the HyprGlassShell Wiki](../index.md)
+[Back to the HyprShelld Wiki](../index.md)
 
-Build and start HyprGlassShell before sending commands:
+Build and start HyprShelld before sending commands:
 
 ```sh
 npm run bundle
-./build/hgs
+./build/hyprshelld
 ```
 
-An installed shell answers the same commands as `hgs`, without the `./build/`
-prefix. Use `./build/hgs` when a legacy installation still owns the plain
-command; see [Getting started](../getting-started/index.md).
+An installed shell answers the same commands as `hyprshelld`, without the
+`./build/` prefix. The old `hgs` command is not an alias for HyprShelld; see
+[Getting started](../getting-started/index.md) before running both products.
 
-HyprGlassShell Settings has its own standalone command and does not require the
-HGS service:
+HyprShelld Settings has its own standalone command and does not require the
+HyprShelld service:
 
 ```sh
-hgs-settings
+hyprshelld-settings
 ```
 
 ## `ping`
 
 ```sh
-./build/hgs ping
+./build/hyprshelld ping
 ```
 
 Checks whether the running application can answer local requests. A successful
@@ -36,17 +36,17 @@ response has exit status 0:
 ## `status`
 
 ```sh
-./build/hgs status
+./build/hyprshelld status
 ```
 
 With no shell running, every command except `settings` answers
 
 ```json
-{"ok":false,"error":{"code":"shell-not-running","message":"No HyprGlassShell instance is running"}}
+{"ok":false,"error":{"code":"shell-not-running","message":"No HyprShelld instance is running"}}
 ```
 
 with exit status 3 — a command never starts a shell. `settings` instead opens
-HGS Settings directly, which works without a running shell.
+HyprShelld Settings directly, which works without a running shell.
 
 Returns exit status 0 and JSON containing:
 
@@ -86,7 +86,7 @@ protocol responses.
 ## `reload`
 
 ```sh
-./build/hgs reload
+./build/hyprshelld reload
 ```
 
 Re-reads `config.json` and applies it to the running shell. A successful
@@ -114,10 +114,10 @@ material in place rather than falling back to defaults.
 ## `settings`
 
 ```sh
-./build/hgs settings
+./build/hyprshelld settings
 ```
 
-Opens HyprGlassShell Settings. A successful request returns exit status 0 and:
+Opens HyprShelld Settings. A successful request returns exit status 0 and:
 
 ```json
 {"ok":true,"result":{"opening":"settings"}}
@@ -128,7 +128,7 @@ running, and opening it does not start the shell — so a configuration value
 that stops the shell booting can still be corrected. Running the command again
 focuses the open window instead of opening a second one.
 
-The installed `hgs-settings` command opens the same application directly.
+The installed `hyprshelld-settings` command opens the same application directly.
 
 See [Settings](../settings/index.md) for how the window is organised and what
 each page currently contains.
@@ -136,7 +136,7 @@ each page currently contains.
 ## `quit`
 
 ```sh
-./build/hgs quit
+./build/hyprshelld quit
 ```
 
 Requests orderly shutdown. A successful request returns exit status 0 and:
@@ -150,5 +150,5 @@ Requests orderly shutdown. A successful request returns exit status 0 and:
 The five implemented commands return status 0 when accepted. An unknown
 command returns status 2 with an `unknown-command` error envelope.
 
-If no primary HyprGlassShell process is running, invoking the executable starts
+If no primary HyprShelld process is running, invoking the executable starts
 the application rather than acting as a remote health query.

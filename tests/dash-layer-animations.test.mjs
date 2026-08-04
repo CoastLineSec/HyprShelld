@@ -58,7 +58,7 @@ test("the lua profile scopes a slide rule and re-emits tree speeds", async () =>
   const program = evals[1].at(-1)
   assert.match(
     program,
-    /hl\.layer_rule\(\{ match = \{ namespace = "\^hgs:dash:\.\*" \}, no_anim = false, animation = "slide" \}\)/,
+    /hl\.layer_rule\(\{ match = \{ namespace = "\^hyprshelld:dash:\.\*" \}, no_anim = false, animation = "slide" \}\)/,
   )
   assert.match(
     program,
@@ -85,7 +85,7 @@ test("disabling animations pushes only a scoped no_anim rule", async () => {
   assert.equal(evals.length, 2)
   assert.equal(
     evals[1].at(-1),
-    'hl.layer_rule({ match = { namespace = "^hgs:dash:.*" }, no_anim = true })',
+    'hl.layer_rule({ match = { namespace = "^hyprshelld:dash:.*" }, no_anim = true })',
   )
   assert.equal(
     runner.calls.some((argv) => argv.includes("animations")),
@@ -143,7 +143,7 @@ test("the legacy parser gets only the scoped layer rule", async () => {
   const keywords = runner.calls.filter((argv) => argv.includes("keyword"))
   assert.deepEqual(
     keywords.map((argv) => argv.at(-1)),
-    ["unset,^hgs:dash:.*$", "animation slide,^hgs:dash:.*$"],
+    ["unset,^hyprshelld:dash:.*$", "animation slide,^hyprshelld:dash:.*$"],
   )
   // Forcing tree speeds through keyword would re-enable layer animation on
   // instances that globally disabled it — the nested gates' determinism.
@@ -155,7 +155,7 @@ test("the legacy parser gets only the scoped layer rule", async () => {
   await applier.apply({ enabled: false, durationMs: 400 })
   assert.equal(
     runner.calls.at(-1).at(-1),
-    "noanim,^hgs:dash:.*$",
+    "noanim,^hyprshelld:dash:.*$",
   )
   // The parser answer is remembered; no second probe.
   assert.equal(

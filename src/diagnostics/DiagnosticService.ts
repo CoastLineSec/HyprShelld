@@ -89,7 +89,7 @@ export function formatDiagnostic(record: DiagnosticRecord): string {
     Object.keys(record.context).length === 0
       ? ""
       : ` ${JSON.stringify(record.context)}`
-  return `[hgs] ${record.level.toUpperCase()} ${record.code}: ${record.message}${context}`
+  return `[hyprshelld] ${record.level.toUpperCase()} ${record.code}: ${record.message}${context}`
 }
 
 export class DiagnosticService {

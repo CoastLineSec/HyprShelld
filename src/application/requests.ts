@@ -218,7 +218,7 @@ function pickBars(bars: BarStatus | undefined): BarStatus {
 
 function statusResponse(context: RequestContext): StatusResponse {
   return {
-    applicationId: "io.github.coastlinesec.hgs",
+    applicationId: "io.github.coastlinesec.hyprshelld",
     configuration: {
       path: context.configuration?.path ?? null,
       validity: context.configuration?.validity ?? "loading",
@@ -282,7 +282,7 @@ export function routeRequest(
         action: "quit",
       }
     case "settings":
-      // Opens HGS Settings, which runs as its own independent application. A
+      // Opens HyprShelld Settings, which runs as its own independent application. A
       // second invocation focuses the existing window rather than starting a
       // second one.
       return {

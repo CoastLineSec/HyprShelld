@@ -1,8 +1,8 @@
 # Dash Panel
 
-[Back to Shell](index.md) · [Back to the HyprGlassShell Wiki](../index.md)
+[Back to Shell](index.md) · [Back to the HyprShelld Wiki](../index.md)
 
-HyprGlassShell creates runtime instances of its primary Dash Panel on the
+HyprShelld creates runtime instances of its primary Dash Panel on the
 monitors selected by its configuration. All monitors are selected by default.
 The panel defaults to the top edge and can instead be placed at the bottom,
 left, or right edge.
@@ -33,7 +33,7 @@ scrolled, or focused.
 
 ## Live state
 
-Workspace and monitor events cause HyprGlassShell to refresh authoritative
+Workspace and monitor events cause HyprShelld to refresh authoritative
 structured monitor state. Each panel uses only the workspace mapped to its own
 monitor. If current state cannot be confirmed, the item displays
 `Workspace unavailable` and the panel remains running.
@@ -67,7 +67,7 @@ fullscreen mode does not use attached panel geometry.
 
 Attachment itself is a per-panel choice. With `anchoring` disabled in
 [Configuration](../configuration/index.md), the panel keeps its floating
-placement no matter what the windows do; `hgs status` then shows the panel
+placement no matter what the windows do; `hyprshelld status` then shows the panel
 `floating` while the attachment reason still reports
 `active-workspace-maximized` — the compositor's reality the panel declined.
 Fullscreen still hides an unanchored panel.
@@ -93,7 +93,7 @@ rides along on the same surface. The hidden surface is held briefly, so
 leaving fullscreen quickly slides the same panel straight back.
 
 This slide obeys the same `animations` configuration as attachment motion:
-the shell pushes a Hyprland layer rule scoped to its own `hgs:dash`
+the shell pushes a Hyprland layer rule scoped to its own `hyprshelld:dash`
 namespaces at runtime — enabling a slide, or `no_anim` when animations are
 off — and drives the layer animation speed from `animations.durationMs`.
 The push repeats whenever Hyprland reloads its configuration, so a reload
@@ -125,7 +125,7 @@ The primary panel has the stable ID `dash1`. Its display name defaults to
 `Dash Panel`, and each monitor instance uses:
 
 ```text
-hgs:dash:dash1:<output-id>
+hyprshelld:dash:dash1:<output-id>
 ```
 
 The panel can target all monitors or an explicit set of connector names.

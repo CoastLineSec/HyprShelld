@@ -24,9 +24,9 @@ import { assertBundleIsFresh } from "./bundleFreshness.mjs"
 const projectRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 assertBundleIsFresh(projectRoot)
 const pluginRoot =
-  process.env.HGS_HYPRFLUIDGLASS_ROOT ??
+  process.env.HYPRSHELLD_HYPRFLUIDGLASS_ROOT ??
   join(dirname(projectRoot), "HyprFluidGlass")
-const shellExecutable = join(projectRoot, "build", "hgs")
+const shellExecutable = join(projectRoot, "build", "hyprshelld")
 const REQUIRED_TOOLS = [
   "Hyprland",
   "hyprctl",
@@ -43,9 +43,9 @@ const POLL_INTERVAL_MS = 100
 const START_TIMEOUT_MS = 20_000
 const GLASS_TIMEOUT_MS = 30_000
 const COMMAND_TIMEOUT_MS = 5_000
-const PRESERVE_ARTIFACTS = process.env.HGS_PRESERVE_GLASS_ARTIFACTS === "1"
+const PRESERVE_ARTIFACTS = process.env.HYPRSHELLD_PRESERVE_GLASS_ARTIFACTS === "1"
 const ALLOW_DIRTY_PLUGIN =
-  process.env.HGS_ALLOW_DIRTY_HYPRFLUIDGLASS === "1"
+  process.env.HYPRSHELLD_ALLOW_DIRTY_HYPRFLUIDGLASS === "1"
 
 class RuntimeSkip extends Error {}
 
@@ -235,7 +235,7 @@ function applicationNameOwned(environment) {
       "/org/freedesktop/DBus",
       "--method",
       "org.freedesktop.DBus.NameHasOwner",
-      "io.github.coastlinesec.hgs",
+      "io.github.coastlinesec.hyprshelld",
     ],
     { env: environment },
   )
@@ -400,7 +400,7 @@ function dashLayersByOutput(value) {
         output,
         [...new Set(
           collectStrings(layers)
-            .filter((item) => item.startsWith("hgs:dash:")),
+            .filter((item) => item.startsWith("hyprshelld:dash:")),
         )].sort(),
       ])
       .filter(([, namespaces]) => namespaces.length > 0)
@@ -412,8 +412,8 @@ function printLogs(root) {
   for (const name of [
     "hyprland.stdout.log",
     "hyprland.stderr.log",
-    "hgs.stdout.log",
-    "hgs.stderr.log",
+    "hyprshelld.stdout.log",
+    "hyprshelld.stderr.log",
   ]) {
     const path = join(root, name)
     if (!existsSync(path)) continue
@@ -493,7 +493,7 @@ async function executeHarness() {
     if (!toolPath(tool)) throw new RuntimeSkip(`${tool} is not available`)
   }
   if (!existsSync(shellExecutable)) {
-    throw new Error("build/hgs does not exist; run npm run bundle first")
+    throw new Error("build/hyprshelld does not exist; run npm run bundle first")
   }
 
   const parentRuntime = process.env.XDG_RUNTIME_DIR
@@ -512,7 +512,7 @@ async function executeHarness() {
     ["hyprctl", "-j", "--instance", primaryInstance, "plugin", "list"],
   ).stdout
 
-  const root = mkdtempSync(join(tmpdir(), "hgs-glass-"))
+  const root = mkdtempSync(join(tmpdir(), "hyprshelld-glass-"))
   const runtimeRoot = mkdtempSync(join(parentRuntime, "h-"))
   const configHome = join(root, "config")
   const stateHome = join(root, "state")
@@ -531,8 +531,8 @@ async function executeHarness() {
   const logPaths = {
     hyprlandOut: join(root, "hyprland.stdout.log"),
     hyprlandErr: join(root, "hyprland.stderr.log"),
-    hgsOut: join(root, "hgs.stdout.log"),
-    hgsErr: join(root, "hgs.stderr.log"),
+    shellOut: join(root, "hyprshelld.stdout.log"),
+    shellErr: join(root, "hyprshelld.stderr.log"),
   }
   try {
     for (const path of [configHome, stateHome, cacheHome, home, buildRoot]) {
@@ -587,10 +587,10 @@ async function executeHarness() {
       [
         'import Gtk from "gi://Gtk?version=4.0"',
         'import GLib from "gi://GLib"',
-        "const applicationId = GLib.getenv(\"HGS_RUNTIME_CLIENT_ID\") ??",
-        "  \"io.github.coastlinesec.hgs.runtime.glass\"",
-        "const windowTitle = GLib.getenv(\"HGS_RUNTIME_CLIENT_TITLE\") ??",
-        "  \"HGS glass runtime\"",
+        "const applicationId = GLib.getenv(\"HYPRSHELLD_RUNTIME_CLIENT_ID\") ??",
+        "  \"io.github.coastlinesec.hyprshelld.runtime.glass\"",
+        "const windowTitle = GLib.getenv(\"HYPRSHELLD_RUNTIME_CLIENT_TITLE\") ??",
+        "  \"HyprShelld glass runtime\"",
         "const application = new Gtk.Application({",
         "  application_id: applicationId,",
         "})",
@@ -609,11 +609,11 @@ async function executeHarness() {
       ].join("\n"),
       { mode: 0o600 },
     )
-    const hgsConfigRoot = join(configHome, "hyprglassshell")
-    const hgsConfigPath = join(hgsConfigRoot, "config.json")
-    mkdirSync(hgsConfigRoot, { recursive: true })
+    const shellConfigRoot = join(configHome, "hyprshelld")
+    const shellConfigPath = join(shellConfigRoot, "config.json")
+    mkdirSync(shellConfigRoot, { recursive: true })
     writeFileSync(
-      hgsConfigPath,
+      shellConfigPath,
       JSON.stringify({
         version: 1,
         diagnostics: { level: "debug" },
@@ -630,7 +630,7 @@ async function executeHarness() {
       edge = "top",
     ) => {
       writeFileSync(
-        hgsConfigPath,
+        shellConfigPath,
         JSON.stringify({
           version: 2,
           animations: { enabled: false },
@@ -756,16 +756,16 @@ async function executeHarness() {
       cwd: projectRoot,
       detached: true,
       env: nestedEnvironment,
-      stdio: ["ignore", fds.hgsOut, fds.hgsErr],
+      stdio: ["ignore", fds.shellOut, fds.shellErr],
     })
-    await poll("the HGS application bus name", () => {
+    await poll("the HyprShelld application bus name", () => {
       if (shell.exitCode !== null || shell.signalCode !== null) {
-        throw new Error("HGS exited before registering its application bus name")
+        throw new Error("HyprShelld exited before registering its application bus name")
       }
       return applicationNameOwned(nestedEnvironment)
     })
 
-    const final = await poll("one drawn HGS bar target", () => {
+    const final = await poll("one drawn HyprShelld bar target", () => {
       const status = shellStatus(nestedEnvironment)
       if (!status) return null
       observed.push({
@@ -819,7 +819,7 @@ async function executeHarness() {
     assert.equal(final.bars.outputs[0].instanceId, "dash1@WAYLAND-1")
     assert.equal(
       final.bars.outputs[0].namespace,
-      "hgs:dash:dash1:WAYLAND-1",
+      "hyprshelld:dash:dash1:WAYLAND-1",
     )
     assert.equal(final.bars.outputs[0].targetId, "dash-dash1-WAYLAND-1")
     assert.equal(final.bars.outputs[0].presentation, "glass")
@@ -846,7 +846,7 @@ async function executeHarness() {
     )
     assert.equal(
       collectStrings(JSON.parse(layers.stdout))
-        .includes("hgs:dash:dash1:WAYLAND-1"),
+        .includes("hyprshelld:dash:dash1:WAYLAND-1"),
       true,
     )
 
@@ -878,7 +878,7 @@ async function executeHarness() {
         nestedInstance,
         ["-j", "activewindow"],
       )
-      return JSON.parse(active.stdout)?.title === "HGS glass runtime"
+      return JSON.parse(active.stdout)?.title === "HyprShelld glass runtime"
         ? true
         : null
     })
@@ -888,8 +888,8 @@ async function executeHarness() {
     // live: hide retires the target after grace, reveal republishes, and
     // liveness gates the material. Whatever state the window really lands
     // in, the bar must track it — and end the storm as glass, not neutral.
-    const STORM_NAMESPACE = "hgs:dash:dash1:WAYLAND-1"
-    const seed = Number(process.env.HGS_STORM_SEED ?? Date.now() % 1_000_000)
+    const STORM_NAMESPACE = "hyprshelld:dash:dash1:WAYLAND-1"
+    const seed = Number(process.env.HYPRSHELLD_STORM_SEED ?? Date.now() % 1_000_000)
     let rngState = seed >>> 0
     const rand = () => {
       rngState = (rngState * 1664525 + 1013904223) >>> 0
@@ -923,7 +923,7 @@ async function executeHarness() {
           .stdout,
       )
       const client = clients.find?.(
-        ({ title }) => title === "HGS glass runtime",
+        ({ title }) => title === "HyprShelld glass runtime",
       )
       return client?.fullscreen ?? null
     }
@@ -1063,10 +1063,10 @@ async function executeHarness() {
     const quit = run([shellExecutable, "quit"], { env: nestedEnvironment })
     assert.equal(quit.status, 0, quit.stderr || quit.stdout)
     await poll(
-      "HGS to release its application bus name",
+      "HyprShelld to release its application bus name",
       () => !applicationNameOwned(nestedEnvironment),
     )
-    await poll("the HGS process group to exit", () =>
+    await poll("the HyprShelld process group to exit", () =>
       !processGroupAlive(shell.pid),
     )
     await poll("the v2 session and all renderer resources to close", () => {
@@ -1092,7 +1092,7 @@ async function executeHarness() {
         ["-j", "layers"],
       )
       return !collectStrings(JSON.parse(result.stdout))
-        .some((value) => value.startsWith("hgs:dash:"))
+        .some((value) => value.startsWith("hyprshelld:dash:"))
     })
 
     unloadVerifiedPlugin(
@@ -1125,7 +1125,7 @@ async function executeHarness() {
     }
   }
 
-  assert.equal(shellStopped, true, "owned HGS process group did not exit")
+  assert.equal(shellStopped, true, "owned HyprShelld process group did not exit")
   assert.equal(compositorStopped, true, "nested Hyprland process group did not exit")
   assert.ok(build, "plugin build metadata is unavailable")
   if (!PRESERVE_ARTIFACTS) {
@@ -1147,7 +1147,7 @@ async function executeHarness() {
 
   process.stdout.write(
     `PASS: glass storm survived on HyprFluidGlass ${build.pluginVersion} ${build.pluginCommit.slice(0, 12)} ` +
-    `drew hgs:dash:dash1:WAYLAND-1, failed neutral, and recovered in nested Hyprland; ` +
+    `drew hyprshelld:dash:dash1:WAYLAND-1, failed neutral, and recovered in nested Hyprland; ` +
     `Hyprland ${build.hyprlandVersion}; ${build.compiler}; ${build.buildType}; ` +
     `${build.pluginTests} plugin tests; artifact ${build.artifact}; ` +
     `SHA256 ${build.artifactHash}\n`,
@@ -1168,7 +1168,7 @@ function runInPrivateBus() {
     {
       cwd: projectRoot,
       encoding: "utf8",
-      env: { ...process.env, HGS_NESTED_GLASS_DBUS: "1" },
+      env: { ...process.env, HYPRSHELLD_NESTED_GLASS_DBUS: "1" },
       timeout: 420_000,
       maxBuffer: 32 * 1024 * 1024,
     },
@@ -1182,7 +1182,7 @@ function runInPrivateBus() {
   process.exit(result.status ?? 1)
 }
 
-if (process.env.HGS_NESTED_GLASS_DBUS !== "1") {
+if (process.env.HYPRSHELLD_NESTED_GLASS_DBUS !== "1") {
   runInPrivateBus()
 } else {
   try {

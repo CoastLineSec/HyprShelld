@@ -35,7 +35,7 @@ export class FluidGlassClient implements FluidGlassProtocolClient {
 
   openSession(signal?: CancellationSignal): Promise<FluidGlassResult<FluidGlassSession>> {
     return this.request(
-      { operation: "session.open", client_id: "hyprglassshell", mode: "client" },
+      { operation: "session.open", client_id: "hyprshelld", mode: "client" },
       parseSession,
       signal,
     )
@@ -93,7 +93,7 @@ export class FluidGlassClient implements FluidGlassProtocolClient {
     const payload = JSON.stringify({
       version: 2,
       ...body,
-      request_id: `hgs-${++this.requestNumber}`,
+      request_id: `hyprshelld-${++this.requestNumber}`,
     })
     const response = await this.transport.send(payload, signal)
     return response.ok ? parser(response.value) : response

@@ -7,7 +7,7 @@ import { validateConfigDocument } from "../src/config/validation.ts"
 
 function result(validity, glassLevel = 0.5) {
   return {
-    path: "/config/hyprglassshell/config.json",
+    path: "/config/hyprshelld/config.json",
     validity,
     effective: {
       ...DEFAULT_CONFIG,
@@ -95,7 +95,7 @@ test("invalid floating geometry cannot replace the running panel definition", as
   const controller = new ConfigurationReloadController({
     load: async () => ({
       ...invalid,
-      path: "/config/hyprglassshell/config.json",
+      path: "/config/hyprshelld/config.json",
       rawText: null,
     }),
     apply: async (loaded) => applied.push(loaded.effective.dashPanels),
@@ -124,7 +124,7 @@ test("invalid per-panel Fluid Glass cannot replace the running definition", asyn
   const controller = new ConfigurationReloadController({
     load: async () => ({
       ...invalid,
-      path: "/config/hyprglassshell/config.json",
+      path: "/config/hyprshelld/config.json",
       rawText: null,
     }),
     apply: async (loaded) => applied.push(loaded.effective.dashPanels),

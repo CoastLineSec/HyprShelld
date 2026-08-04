@@ -308,8 +308,8 @@ export function formatEnvironmentReport(report) {
   }
   const lines = [
     report.ok
-      ? "HyprGlassShell development environment is ready."
-      : "HyprGlassShell development environment is not ready.",
+      ? "HyprShelld development environment is ready."
+      : "HyprShelld development environment is not ready.",
   ]
 
   for (const check of report.checks) {

@@ -11,8 +11,8 @@ import { ShellLifecycle } from "./ShellLifecycle.ts"
 import { ConfigService } from "../config/ConfigService.ts"
 import { ConfigurationReloadController } from "../config/ConfigurationReloadController.ts"
 import { GioConfigFileSystem } from "../config/GioConfigFileSystem.ts"
-import { resolveConfigPath } from "../config/paths.ts"
-import type { HgsConfig } from "../config/types.ts"
+import { selectConfigPath } from "../config/paths.ts"
+import type { HyprShelldConfig } from "../config/types.ts"
 import { DiagnosticService } from "../diagnostics/DiagnosticService.ts"
 import { AgsCommandRunner } from "../services/process/AgsCommandRunner.ts"
 import {
@@ -21,12 +21,12 @@ import {
 } from "../surfaces/SupervisedSurfaceHost.ts"
 import type { SurfaceHostConfiguration } from "../surfaces/SurfaceHost.ts"
 
-const APPLICATION_ID = "io.github.coastlinesec.hgs"
+const APPLICATION_ID = "io.github.coastlinesec.hyprshelld"
 const SIGINT = 2
 const SIGTERM = 15
 
 function surfaceConfiguration(
-  effective: HgsConfig,
+  effective: HyprShelldConfig,
 ): SurfaceHostConfiguration {
   return {
     panels: effective.dashPanels.panels,
@@ -35,8 +35,8 @@ function surfaceConfiguration(
   }
 }
 
-export const HgsApplication = GObject.registerClass(
-  class HgsApplication extends Gtk.Application {
+export const HyprShelldApplication = GObject.registerClass(
+  class HyprShelldApplication extends Gtk.Application {
     private readonly diagnostics = new DiagnosticService()
     private readonly commandRunner = new AgsCommandRunner()
     private readonly configService: ConfigService
@@ -53,10 +53,13 @@ export const HgsApplication = GObject.registerClass(
         flags: Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
       })
 
-      const configPath = resolveConfigPath({
-        XDG_CONFIG_HOME: GLib.getenv("XDG_CONFIG_HOME") ?? undefined,
-        HOME: GLib.getenv("HOME") ?? undefined,
-      })
+      const configPath = selectConfigPath(
+        {
+          XDG_CONFIG_HOME: GLib.getenv("XDG_CONFIG_HOME") ?? undefined,
+          HOME: GLib.getenv("HOME") ?? undefined,
+        },
+        (path) => GLib.file_test(path, GLib.FileTest.EXISTS),
+      )
       this.configService = new ConfigService(
         configPath,
         new GioConfigFileSystem(),
@@ -119,8 +122,8 @@ export const HgsApplication = GObject.registerClass(
 
     vfunc_command_line(commandLine: Gio.ApplicationCommandLine): number {
       if (!commandLine.isRemote) {
-        // This invocation IS the primary instance. A bare `hgs` is the shell
-        // starting; `hgs <command>` with no shell running is a query that
+        // This invocation IS the primary instance. A bare `hyprshelld` is the shell
+        // starting; `hyprshelld <command>` with no shell running is a query that
         // must answer and exit — activating here is what once let a status
         // probe (or the Settings app losing a race) boot a whole shell.
         const args = commandLine.get_arguments()
@@ -152,7 +155,7 @@ export const HgsApplication = GObject.registerClass(
               ok: false,
               error: {
                 code: "shell-not-running",
-                message: "No HyprGlassShell instance is running",
+                message: "No HyprShelld instance is running",
               },
             })}\n`,
           )
@@ -214,7 +217,7 @@ export const HgsApplication = GObject.registerClass(
         })
       }
 
-      // `hgs settings` is normally intercepted before the application exists,
+      // `hyprshelld settings` is normally intercepted before the application exists,
       // but a caller invoking the running shell directly over D-Bus reaches
       // this path — the action must open Settings here too, not vanish.
       if (result.action === "launch-settings") {
@@ -222,7 +225,7 @@ export const HgsApplication = GObject.registerClass(
         if (!launched.ok) {
           this.diagnostics.error(
             "settings-launch-failed",
-            "HGS Settings could not be started",
+            "HyprShelld Settings could not be started",
             { message: launched.error ?? "unknown" },
           )
         }

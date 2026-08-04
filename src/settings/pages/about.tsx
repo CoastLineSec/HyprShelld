@@ -10,7 +10,7 @@ function row(title: string, subtitle: string): Adw.ActionRow {
 export function buildAboutPage(): Gtk.Widget {
   const page = new Adw.PreferencesPage()
 
-  const about = new Adw.PreferencesGroup({ title: "HyprGlassShell" })
+  const about = new Adw.PreferencesGroup({ title: "HyprShelld" })
   about.add(
     row(
       "A Hyprland desktop shell",
@@ -21,7 +21,7 @@ export function buildAboutPage(): Gtk.Widget {
 
   const paths = new Adw.PreferencesGroup({
     title: "Locations",
-    description: "Where HyprGlassShell reads and writes.",
+    description: "Where HyprShelld reads and writes.",
   })
   // Rows exist immediately with honest placeholders; the shell's answer
   // updates them. Appending rows from an unawaited promise left the page

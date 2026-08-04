@@ -954,7 +954,7 @@ export class SurfaceManager {
     }
     // The reason keeps reporting the compositor's reality even when the
     // panel declines it: floating with `active-workspace-maximized` is
-    // exactly what anchoring-off looks like from `hgs status`.
+    // exactly what anchoring-off looks like from `hyprshelld status`.
     const attachment: BarAttachment =
       workspaceState === "maximized" && entry.panel.anchoring
         ? "attached"

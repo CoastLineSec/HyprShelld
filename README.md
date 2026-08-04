@@ -1,13 +1,13 @@
-# HyprGlassShell
+# HyprShelld
 
-HyprGlassShell is a Hyprland-first desktop shell built with AGS, Astal, Gnim,
+HyprShelld is a Hyprland-first desktop shell built with AGS, Astal, Gnim,
 and GTK 4. The current build provides one primary Dash Panel instance per
 detected monitor, live per-monitor workspace state, a shared local clock, and
 a local lifecycle command interface. When explicitly enabled, it integrates
 with a compatible HyprFluidGlass v2 plugin and keeps a neutral GTK material
 unless the compositor confirms that the current bar target was drawn.
 
-HyprGlassShell is in early development. See the wiki for the supported
+HyprShelld is in early development. See the wiki for the supported
 configuration surface and the system installation instructions.
 
 Prepare the development environment and run the complete repository check:
@@ -18,7 +18,7 @@ npm run bootstrap
 npm run check
 ```
 
-See the [HyprGlassShell Wiki](docs/wiki/index.md) for the verified development,
+See the [HyprShelld Wiki](docs/wiki/index.md) for the verified development,
 configuration, command-line, and troubleshooting guidance.
 
 ## License

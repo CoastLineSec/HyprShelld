@@ -1,14 +1,14 @@
 # Fluid Glass
 
-[Back to the HyprGlassShell Wiki](../index.md)
+[Back to the HyprShelld Wiki](../index.md)
 
-HyprGlassShell supports the HyprFluidGlass v2 runtime protocol for its current
+HyprShelld supports the HyprFluidGlass v2 runtime protocol for its current
 bar surfaces. The integration is disabled by default.
 
 ## Enable the integration
 
 Set `fluidGlass.enabled` in
-`${XDG_CONFIG_HOME:-$HOME/.config}/hyprglassshell/config.json`:
+`${XDG_CONFIG_HOME:-$HOME/.config}/hyprshelld/config.json`:
 
 ```json
 {
@@ -69,11 +69,11 @@ material keeps the brightness it was calibrated for:
 }
 ```
 
-HyprGlassShell declares one glass target for each current bar, selected by
+HyprShelld declares one glass target for each current bar, selected by
 its layer namespace:
 
 ```text
-hgs:dash:<panel-id>:<output-id>
+hyprshelld:dash:<panel-id>:<output-id>
 ```
 
 The declaration carries the material and corner shape only. The compositor
@@ -84,7 +84,7 @@ the glass should be drawn.
 ## Safe presentation behavior
 
 Every bar begins with the neutral GTK material. Configuring Fluid Glass or
-finding the plugin is not enough to make that bar transparent. HyprGlassShell
+finding the plugin is not enough to make that bar transparent. HyprShelld
 waits until the compositor confirms that glass is drawing on that bar's
 exact target.
 
@@ -100,7 +100,7 @@ panel's content inside its unmoving layer surface, and the glass follows the
 committed clickable region frame by frame. Other bars are unaffected by the
 change.
 
-After a plugin reload, HyprGlassShell opens a fresh session, republishes its
+After a plugin reload, HyprShelld opens a fresh session, republishes its
 declarations, and waits for each exact panel target before restoring its glass
 presentation.
 
@@ -109,7 +109,7 @@ presentation.
 Run:
 
 ```sh
-./build/hgs status
+./build/hyprshelld status
 ```
 
 The `fluidGlass` object reports configuration, transport, plugin compatibility,

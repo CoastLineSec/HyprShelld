@@ -1,8 +1,8 @@
-# HyprGlassShell Wiki
+# HyprShelld Wiki
 
-This is the official HyprGlassShell Wiki.
+This is the official HyprShelld Wiki.
 
-HyprGlassShell is an AGS, Astal, Gnim, and GTK 4 shell for Hyprland. The
+HyprShelld is an AGS, Astal, Gnim, and GTK 4 shell for Hyprland. The
 current build creates a primary Dash Panel instance on each detected monitor,
 displays the active workspace for that monitor and a shared local clock, reads
 versioned local configuration, exposes local lifecycle commands, and can

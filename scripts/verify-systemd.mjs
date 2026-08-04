@@ -11,24 +11,34 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)))
-const executable = join(projectRoot, "build/hgs")
-const sourceUnit = join(projectRoot, "distro/systemd/hgs.service")
-const verifyRoot = mkdtempSync(join(tmpdir(), "hgs-systemd-verify-"))
-const verifyUnit = join(verifyRoot, "hgs.service")
+const executable = join(projectRoot, "build/hyprshelld")
+const sourceUnit = join(projectRoot, "distro/systemd/hyprshelld.service")
+const verifyRoot = mkdtempSync(join(tmpdir(), "hyprshelld-systemd-verify-"))
+const verifyUnit = join(verifyRoot, "hyprshelld.service")
 
 try {
   if (!existsSync(executable)) {
-    throw new Error("build/hgs is missing; run npm run bundle first")
+    throw new Error("build/hyprshelld is missing; run npm run bundle first")
   }
 
   const unit = readFileSync(sourceUnit, "utf8")
-  const runnableUnit = unit.replace(
-    "ExecStart=/usr/bin/hgs",
-    `ExecStart=${executable}`,
-  )
+  const runnableUnit = unit
+    .replace(
+      "ExecStart=/usr/bin/hyprshelld",
+      `ExecStart=${executable}`,
+    )
+    .replace(
+      "ExecReload=/usr/bin/hyprshelld reload",
+      `ExecReload=${executable} reload`,
+    )
 
-  if (runnableUnit === unit) {
-    throw new Error("hgs.service does not contain its expected ExecStart path")
+  if (
+    runnableUnit === unit ||
+    runnableUnit.includes("/usr/bin/hyprshelld")
+  ) {
+    throw new Error(
+      "hyprshelld.service does not contain its expected start and reload paths",
+    )
   }
 
   writeFileSync(verifyUnit, runnableUnit)

@@ -47,7 +47,7 @@ test("formats stable structured context", () => {
       message: "Using defaults",
       context: { path: "fluidGlass.enabled" },
     }),
-    '[hgs] WARNING config-invalid: Using defaults {"path":"fluidGlass.enabled"}',
+    '[hyprshelld] WARNING config-invalid: Using defaults {"path":"fluidGlass.enabled"}',
   )
 })
 

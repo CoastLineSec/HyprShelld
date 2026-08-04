@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=HyprShelld Settings
+Comment=Configure HyprShelld
+Exec=/usr/bin/hyprshelld-settings
+Icon=preferences-system
+Terminal=false
+Categories=Settings;DesktopSettings;
+Keywords=hyprshelld;shell;desktop;panel;glass;
+StartupNotify=true
+StartupWMClass=io.github.coastlinesec.hyprshelld.Settings

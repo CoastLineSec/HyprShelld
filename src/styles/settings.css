@@ -1,19 +1,19 @@
-.hgs-settings-experience {
+.hyprshelld-settings-experience {
   background-color: @view_bg_color;
   color: @view_fg_color;
 }
 
-.hgs-settings-sidebar {
+.hyprshelld-settings-sidebar {
   background-color: alpha(@headerbar_bg_color, 0.82);
   border-right: 1px solid alpha(@window_fg_color, 0.10);
 }
 
-.hgs-settings-brand {
+.hyprshelld-settings-brand {
   margin: 4px 12px 2px;
   padding: 8px 4px;
 }
 
-.hgs-settings-brand-icon {
+.hyprshelld-settings-brand-icon {
   min-width: 32px;
   min-height: 32px;
   border-radius: 10px;
@@ -21,104 +21,104 @@
   color: @accent_color;
 }
 
-.hgs-settings-brand-title {
+.hyprshelld-settings-brand-title {
   font-size: 16px;
   font-weight: 700;
 }
 
-.hgs-settings-search {
+.hyprshelld-settings-search {
   margin: 4px 12px 10px;
 }
 
-.hgs-settings-nav {
+.hyprshelld-settings-nav {
   background: transparent;
 }
 
-.hgs-settings-nav row {
+.hyprshelld-settings-nav row {
   margin: 2px 10px;
   padding: 0;
   border-radius: 12px;
   background: transparent;
 }
 
-.hgs-settings-nav row:hover {
+.hyprshelld-settings-nav row:hover {
   background-color: alpha(@window_fg_color, 0.06);
 }
 
-.hgs-settings-nav row:selected {
+.hyprshelld-settings-nav row:selected {
   background-color: alpha(@accent_bg_color, 0.16);
   color: @accent_color;
 }
 
-.hgs-settings-nav-item {
+.hyprshelld-settings-nav-item {
   min-height: 44px;
   padding: 0 12px;
 }
 
-.hgs-settings-nav-icon {
+.hyprshelld-settings-nav-icon {
   min-width: 24px;
   min-height: 24px;
 }
 
-.hgs-settings-service {
+.hyprshelld-settings-service {
   margin: 8px 12px 12px;
   padding: 10px 12px;
   border-radius: 12px;
   background-color: alpha(@window_fg_color, 0.045);
 }
 
-.hgs-settings-service-title {
+.hyprshelld-settings-service-title {
   font-weight: 600;
 }
 
-.hgs-settings-service-detail {
+.hyprshelld-settings-service-detail {
   font-size: 12px;
   color: alpha(@window_fg_color, 0.62);
 }
 
-.hgs-settings-service-dot {
+.hyprshelld-settings-service-dot {
   min-width: 9px;
   min-height: 9px;
   border-radius: 999px;
   background-color: alpha(@window_fg_color, 0.32);
 }
 
-.hgs-settings-service-dot.running {
+.hyprshelld-settings-service-dot.running {
   background-color: #57c76f;
 }
 
-.hgs-settings-service-dot.warning {
+.hyprshelld-settings-service-dot.warning {
   background-color: #e7a94b;
 }
 
-.hgs-settings-content {
+.hyprshelld-settings-content {
   background-color: @view_bg_color;
 }
 
-.hgs-settings-title-block {
+.hyprshelld-settings-title-block {
   padding: 26px 36px 12px;
 }
 
-.hgs-settings-breadcrumb {
+.hyprshelld-settings-breadcrumb {
   color: alpha(@window_fg_color, 0.58);
   font-size: 12px;
   font-weight: 600;
 }
 
-.hgs-settings-page-title {
+.hyprshelld-settings-page-title {
   font-size: 28px;
   font-weight: 700;
 }
 
-.hgs-settings-page-description {
+.hyprshelld-settings-page-description {
   color: alpha(@window_fg_color, 0.64);
 }
 
-.hgs-settings-experience preferencespage > scrolledwindow > viewport > clamp {
+.hyprshelld-settings-experience preferencespage > scrolledwindow > viewport > clamp {
   margin-bottom: 28px;
 }
 
-.hgs-settings-preview-frame {
+.hyprshelld-settings-preview-frame {
   min-height: 190px;
   border-radius: 16px;
   border: 1px solid alpha(@window_fg_color, 0.10);
@@ -126,46 +126,46 @@
   padding: 16px;
 }
 
-.hgs-settings-preview-desktop {
+.hyprshelld-settings-preview-desktop {
   min-height: 158px;
   border-radius: 13px;
   border: 1px solid alpha(@window_fg_color, 0.12);
   background-color: alpha(@window_fg_color, 0.055);
 }
 
-.hgs-settings-preview-window {
+.hyprshelld-settings-preview-window {
   margin: 32px 48px 22px;
   border-radius: 11px;
   border: 1px solid alpha(@window_fg_color, 0.10);
   background-color: alpha(@window_fg_color, 0.055);
 }
 
-.hgs-settings-preview-window-header {
+.hyprshelld-settings-preview-window-header {
   min-height: 22px;
   border-bottom: 1px solid alpha(@window_fg_color, 0.08);
   background-color: alpha(@window_fg_color, 0.035);
 }
 
-.hgs-settings-preview-material {
+.hyprshelld-settings-preview-material {
   border: 1px solid alpha(@window_fg_color, 0.20);
   background-color: alpha(@accent_bg_color, 0.22);
   box-shadow: 0 2px 8px alpha(black, 0.18);
 }
 
-.hgs-settings-preview-material.neutral {
+.hyprshelld-settings-preview-material.neutral {
   background-color: alpha(@window_fg_color, 0.14);
 }
 
-.hgs-settings-preview-material.disabled {
+.hyprshelld-settings-preview-material.disabled {
   opacity: 0.36;
 }
 
-.hgs-settings-preview-caption {
+.hyprshelld-settings-preview-caption {
   margin-top: 8px;
   color: alpha(@window_fg_color, 0.62);
   font-size: 12px;
 }
 
-.hgs-settings-domain-row {
+.hyprshelld-settings-domain-row {
   min-height: 58px;
 }

@@ -29,7 +29,7 @@ import stylesheet from "../styles/bar.css"
 // sends console.log and console.error to stderr, which the supervisor
 // inherits, so diagnostics reach the journal without corrupting the channel.
 
-const APPLICATION_ID = "io.github.coastlinesec.hgs.Surfaces"
+const APPLICATION_ID = "io.github.coastlinesec.hyprshelld.Surfaces"
 const CHANNEL_CHUNK_BYTES = 65_536
 const SIGINT = 2
 const SIGTERM = 15

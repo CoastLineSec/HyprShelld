@@ -1,11 +1,11 @@
 # Configuration
 
-[Back to the HyprGlassShell Wiki](../index.md)
+[Back to the HyprShelld Wiki](../index.md)
 
-HyprGlassShell reads configuration from:
+HyprShelld reads configuration from:
 
 ```text
-${XDG_CONFIG_HOME:-$HOME/.config}/hyprglassshell/config.json
+${XDG_CONFIG_HOME:-$HOME/.config}/hyprshelld/config.json
 ```
 
 The current schema version is 2. This complete document matches the built-in
@@ -120,7 +120,7 @@ by GTK. To select exact connectors instead:
 ```
 
 Connector names are matched exactly. A disconnected selected connector remains
-configured and appears as unresolved in `./build/hgs status`. The panel does
+configured and appears as unresolved in `./build/hyprshelld status`. The panel does
 not move to an unselected monitor; when no selected connector is connected,
 the configured panel temporarily has no visible instance. Reconnecting the
 same connector restores its instance.
@@ -158,13 +158,13 @@ Margins always name physical monitor sides and do not rotate with the panel.
 For example, a right-edge panel uses `right` as its outer margin, `left` as its
 inward margin, and `top`/`bottom` to shorten its vertical span.
 
-`./build/hgs reload` applies changed floating geometry without restarting the
+`./build/hyprshelld reload` applies changed floating geometry without restarting the
 shell. A floating panel transitions to the new form. An attached panel remains
 full-span and square, then uses the new floating form when restored.
 
 Margins that leave no drawable area on a particular monitor make that monitor
 instance unavailable; other monitor instances remain unaffected. The
-`resolvedFloatingGeometry` field in `./build/hgs status` reports this state.
+`resolvedFloatingGeometry` field in `./build/hyprshelld status` reports this state.
 
 ### Panel material
 
@@ -188,7 +188,7 @@ material even when the global integration is enabled:
 }
 ```
 
-`./build/hgs reload` applies this setting without recreating the panel. Enabling
+`./build/hyprshelld reload` applies this setting without recreating the panel. Enabling
 it keeps the neutral material visible until current glass drawing is confirmed.
 
 ### Material
@@ -221,6 +221,10 @@ Pixel values are design pixels; the compositor applies the output scale once.
 
 ## Loading behavior
 
+- If the canonical file is absent but the former
+  `${XDG_CONFIG_HOME:-$HOME/.config}/hyprglassshell/config.json` exists,
+  HyprShelld reads that file in place. The canonical path takes precedence and
+  the former file is never rewritten or deleted automatically.
 - A missing file uses all built-in defaults.
 - An empty file, invalid JSON, unreadable file, or non-object root uses all
   built-in defaults and reports an invalid configuration.
@@ -250,7 +254,7 @@ Settings does.
 
 ## Changing configuration from Settings
 
-[HyprGlassShell Settings](../settings/index.md) writes `config.json` and asks
+[HyprShelld Settings](../settings/index.md) writes `config.json` and asks
 the running shell to reload. It currently covers `fluidGlass.enabled` on the
 Fluid Glass page, `diagnostics.level` under Advanced › Diagnostics, and every
 `dashPanels.panels[0]` field on the Dash Panel page, whose Motion group also
@@ -261,7 +265,7 @@ A write changes only the field in question:
 
 - Fields the file does not state stay unstated. Saving a setting does not
   expand a short file into the complete document above.
-- Fields HyprGlassShell does not recognise are preserved exactly, including the
+- Fields HyprShelld does not recognise are preserved exactly, including the
   unknown fields it reports as warnings.
 - Key order is preserved. Indentation is normalised to two spaces.
 - The file is replaced by writing a sibling temporary file and renaming it over
@@ -298,5 +302,5 @@ does not prevent the shell from running; bars remain neutral.
 Use the local status command to see the selected path and current validity:
 
 ```sh
-./build/hgs status
+./build/hyprshelld status
 ```

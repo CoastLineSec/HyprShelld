@@ -57,7 +57,7 @@ export interface AnimationsConfig {
 export const MIN_ANIMATION_DURATION_MS = 100
 export const MAX_ANIMATION_DURATION_MS = 1000
 
-export interface HgsConfig {
+export interface HyprShelldConfig {
   readonly version: typeof CURRENT_CONFIG_VERSION
   readonly diagnostics: Readonly<{
     level: DiagnosticLevel
@@ -87,7 +87,7 @@ export type ConfigValidity =
 export interface ConfigLoadResult {
   readonly path: string
   readonly validity: ConfigValidity
-  readonly effective: HgsConfig
+  readonly effective: HyprShelldConfig
   readonly diagnostics: readonly ConfigDiagnostic[]
   readonly rawText: string | null
   readonly parsed: Readonly<Record<string, unknown>> | null

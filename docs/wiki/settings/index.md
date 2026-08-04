@@ -1,27 +1,27 @@
 # Settings
 
-[Back to the HyprGlassShell Wiki](../index.md)
+[Back to the HyprShelld Wiki](../index.md)
 
-HyprGlassShell Settings is installed with the shell and runs as a separate
+HyprShelld Settings is installed with the shell and runs as a separate
 application:
 
 ```sh
-hgs-settings
+hyprshelld-settings
 ```
 
-It does not require the HGS service to be running, and opening it does not
+It does not require the HyprShelld service to be running, and opening it does not
 start the service. This keeps configuration and diagnostics available when the
 shell is stopped or cannot load its configuration. Running the command again
 focuses the existing window.
 
-`hgs settings` opens the same application from the HGS command line.
+`hyprshelld settings` opens the same application from the HyprShelld command line.
 
 ## Navigation
 
 The sidebar groups implemented settings into stable areas. Search finds both
 visible names and familiar configuration terms.
 
-The navigation plane uses the HGS glass treatment while settings remain on a
+The navigation plane uses the HyprShelld glass treatment while settings remain on a
 quiet, high-legibility content surface. The window follows the system font,
 scaling, colour scheme, accessibility settings, and reduced-motion preference.
 
@@ -29,15 +29,15 @@ scaling, colour scheme, accessibility settings, and reduced-motion preference.
 
 | Page | Contents |
 | --- | --- |
-| Home | HGS service state, connected monitors, and useful destinations |
+| Home | HyprShelld service state, connected monitors, and useful destinations |
 | Dash Panel | Live preview, visibility, edge, monitor targeting, motion, material, and floating geometry |
 | Fluid Glass | Whether shell panels use the glass material |
 | Advanced › Diagnostics | Current shell state and diagnostic detail |
 | About | Application and configuration locations |
 
-Changes are validated before replacing `config.json`. When the HGS service is
+Changes are validated before replacing `config.json`. When the HyprShelld service is
 running, Settings requests a live reload. When it is not running, the saved
-configuration is used the next time HGS starts.
+configuration is used the next time HyprShelld starts.
 
 ### Dash Panel
 

@@ -22,7 +22,7 @@ function shellGroup(status: ShellStatus): Adw.PreferencesGroup {
 
   if (status.kind === "not-running") {
     group.add(
-      row("Not running", "Start it with: systemctl --user start hgs.service"),
+      row("Not running", "Start it with: systemctl --user start hyprshelld.service"),
     )
     return group
   }

@@ -20,7 +20,7 @@ import {
   MIN_ANIMATION_DURATION_MS,
   type ConfigDiagnostic,
   type ConfigValidity,
-  type HgsConfig,
+  type HyprShelldConfig,
 } from "./types.ts"
 
 const LOG_LEVELS = new Set(["debug", "info", "warning", "error"])
@@ -36,7 +36,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
   )
 }
 
-function freezeConfig(config: HgsConfig): HgsConfig {
+function freezeConfig(config: HyprShelldConfig): HyprShelldConfig {
   return Object.freeze({
     version: config.version,
     diagnostics: Object.freeze({ ...config.diagnostics }),
@@ -626,7 +626,7 @@ function readDashPanels(
 
 export interface ValidationResult {
   readonly validity: ConfigValidity
-  readonly effective: HgsConfig
+  readonly effective: HyprShelldConfig
   readonly diagnostics: readonly ConfigDiagnostic[]
   readonly parsed: Readonly<Record<string, unknown>> | null
 }
@@ -741,7 +741,7 @@ export function validateConfigDocument(value: unknown): ValidationResult {
         typeof value.diagnostics.level === "string" &&
         LOG_LEVELS.has(value.diagnostics.level)
       ) {
-        level = value.diagnostics.level as HgsConfig["diagnostics"]["level"]
+        level = value.diagnostics.level as HyprShelldConfig["diagnostics"]["level"]
       } else if (value.diagnostics.level !== undefined) {
         diagnostics.push({
           severity: "error",

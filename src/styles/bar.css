@@ -1,4 +1,4 @@
-window.hgs-bar-window {
+window.hyprshelld-bar-window {
   background: transparent;
   color: rgba(248, 250, 255, 0.96);
 }
@@ -8,7 +8,7 @@ window.hgs-bar-window {
  * geometry, not here, so the surface and the compositor material cannot
  * describe different rectangles. This stylesheet owns appearance only.
  */
-.hgs-bar-surface {
+.hyprshelld-bar-surface {
   border: 1px solid rgba(255, 255, 255, 0.24);
   background: rgba(20, 24, 34, 0.88);
   box-shadow:
@@ -16,11 +16,11 @@ window.hgs-bar-window {
     0 8px 28px rgba(0, 0, 0, 0.24);
 }
 
-.hgs-bar-horizontal {
+.hyprshelld-bar-horizontal {
   padding: 0 16px;
 }
 
-.hgs-bar-vertical {
+.hyprshelld-bar-vertical {
   padding: 16px 0;
 }
 
@@ -31,53 +31,53 @@ window.hgs-bar-window {
  * the shader's and adds a shadow the reference does not have, so all of the
  * neutral material's chrome is cleared here — not just its background.
  */
-.hgs-bar-surface.hgs-bar-glass {
+.hyprshelld-bar-surface.hyprshelld-bar-glass {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
 }
 
-.hgs-bar-region {
+.hyprshelld-bar-region {
   min-width: 0;
 }
 
-.hgs-bar-horizontal .hgs-bar-region-start {
+.hyprshelld-bar-horizontal .hyprshelld-bar-region-start {
   padding-right: 12px;
 }
 
-.hgs-bar-horizontal .hgs-bar-region-end {
+.hyprshelld-bar-horizontal .hyprshelld-bar-region-end {
   padding-left: 12px;
 }
 
-.hgs-bar-vertical .hgs-bar-region-start {
+.hyprshelld-bar-vertical .hyprshelld-bar-region-start {
   padding-bottom: 12px;
 }
 
-.hgs-bar-vertical .hgs-bar-region-end {
+.hyprshelld-bar-vertical .hyprshelld-bar-region-end {
   padding-top: 12px;
 }
 
-.hgs-bar-workspace,
-.hgs-bar-clock {
+.hyprshelld-bar-workspace,
+.hyprshelld-bar-clock {
   font-weight: 600;
 }
 
-.hgs-bar-clock {
+.hyprshelld-bar-clock {
   color: rgba(248, 250, 255, 0.92);
 }
 
-.hgs-bar-vertical .hgs-bar-workspace-id,
-.hgs-bar-vertical .hgs-bar-clock-time {
+.hyprshelld-bar-vertical .hyprshelld-bar-workspace-id,
+.hyprshelld-bar-vertical .hyprshelld-bar-clock-time {
   font-weight: 700;
 }
 
-.hgs-bar-vertical .hgs-bar-workspace-name,
-.hgs-bar-vertical .hgs-bar-clock-date,
-.hgs-bar-vertical .hgs-bar-clock-period {
+.hyprshelld-bar-vertical .hyprshelld-bar-workspace-name,
+.hyprshelld-bar-vertical .hyprshelld-bar-clock-date,
+.hyprshelld-bar-vertical .hyprshelld-bar-clock-period {
   font-size: 0.82em;
   color: rgba(226, 232, 244, 0.82);
 }
 
-.hgs-bar-unavailable {
+.hyprshelld-bar-unavailable {
   color: rgba(226, 232, 244, 0.62);
 }

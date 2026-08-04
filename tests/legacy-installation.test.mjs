@@ -46,16 +46,19 @@ test("confirms a statically identified legacy Go executable", () => {
   )
 })
 
-test("reports PATH shadowing without executing the candidate", () => {
+test("reports the former PATH command without executing the candidate", () => {
   const facts = cleanFacts()
   facts.pathExecutable = "/fake/opt/bin/hgs"
 
   const report = classifyLegacyInstallation(facts)
   assert.equal(report.classification, "possible")
-  assert.equal(report.findings.some(({ code }) => code === "path-shadowing"), true)
+  assert.equal(
+    report.findings.some(({ code }) => code === "legacy-path-executable"),
+    true,
+  )
 })
 
-test("reports a user unit that shadows the packaged service", () => {
+test("reports a user unit using the former service name", () => {
   const facts = cleanFacts()
   facts.userUnit = {
     status: "readable",
@@ -66,12 +69,12 @@ test("reports a user unit that shadows the packaged service", () => {
   const report = classifyLegacyInstallation(facts)
   assert.equal(report.classification, "possible")
   assert.equal(
-    report.findings.some(({ code }) => code === "user-unit-shadowing"),
+    report.findings.some(({ code }) => code === "legacy-user-unit"),
     true,
   )
 })
 
-test("accepts a user unit that already invokes the planned executable", () => {
+test("reports a user unit even when it invokes /usr/bin/hgs", () => {
   const facts = cleanFacts()
   facts.pathExecutable = "/usr/bin/hgs"
   facts.usrExecutable = {
@@ -86,9 +89,9 @@ test("accepts a user unit that already invokes the planned executable", () => {
   }
 
   const report = classifyLegacyInstallation(facts)
-  assert.equal(report.classification, "none")
+  assert.equal(report.classification, "possible")
   assert.equal(
-    report.findings.some(({ code }) => code === "compatible-user-unit"),
+    report.findings.some(({ code }) => code === "legacy-user-unit"),
     true,
   )
 })
@@ -111,7 +114,7 @@ test("confirms a legacy Go executable installed in /usr/bin", () => {
   )
 })
 
-test("reports an incompatible installed system unit without a user override", () => {
+test("reports an installed unit using the former service name", () => {
   const facts = cleanFacts()
   facts.systemUnit = {
     exists: true,
@@ -123,12 +126,12 @@ test("reports an incompatible installed system unit without a user override", ()
   const report = classifyLegacyInstallation(facts)
   assert.equal(report.classification, "possible")
   assert.equal(
-    report.findings.some(({ code }) => code === "system-unit-collision"),
+    report.findings.some(({ code }) => code === "legacy-system-unit"),
     true,
   )
 })
 
-test("accepts the planned installed system unit", () => {
+test("reports /usr/bin/hgs as a former installed system unit", () => {
   const facts = cleanFacts()
   facts.systemUnit = {
     exists: true,
@@ -137,7 +140,7 @@ test("accepts the planned installed system unit", () => {
     execStart: parseUnitExecStart("[Service]\nExecStart=/usr/bin/hgs\n"),
   }
 
-  assert.equal(classifyLegacyInstallation(facts).classification, "none")
+  assert.equal(classifyLegacyInstallation(facts).classification, "possible")
 })
 
 test("reports unreadable and malformed user units", () => {
@@ -159,7 +162,7 @@ test("reports unreadable and malformed user units", () => {
   }
 })
 
-test("distinguishes active and inactive collision diagnostics", () => {
+test("distinguishes active and inactive legacy-service diagnostics", () => {
   const activeFacts = cleanFacts()
   activeFacts.localExecutable = {
     exists: true,
@@ -175,11 +178,11 @@ test("distinguishes active and inactive collision diagnostics", () => {
   const active = classifyLegacyInstallation(activeFacts)
   const inactive = classifyLegacyInstallation(inactiveFacts)
   assert.equal(
-    active.findings.some(({ code }) => code === "colliding-service-active"),
+    active.findings.some(({ code }) => code === "legacy-service-active"),
     true,
   )
   assert.equal(
-    inactive.findings.some(({ code }) => code === "colliding-service-active"),
+    inactive.findings.some(({ code }) => code === "legacy-service-active"),
     false,
   )
 })
@@ -212,6 +215,6 @@ test("formats actionable read-only remediation guidance", () => {
   const facts = cleanFacts()
   facts.pathExecutable = "/fake/old/hgs"
   const output = formatLegacyReport(classifyLegacyInstallation(facts))
-  assert.match(output, /possible legacy HGS installation collision/)
+  assert.match(output, /possible legacy HyprGlassShell installation/)
   assert.match(output, /No files, processes, or services were changed/)
 })

@@ -1,7 +1,7 @@
 import GLib from "gi://GLib?version=2.0"
 
 import { GioConfigFileSystem } from "../config/GioConfigFileSystem.ts"
-import { resolveConfigPath } from "../config/paths.ts"
+import { selectConfigPath } from "../config/paths.ts"
 import { DiagnosticService } from "../diagnostics/DiagnosticService.ts"
 import { ConfigurationStore, type ReloadOutcome } from "./ConfigurationStore.ts"
 import { runShellCommand } from "./shellClient.ts"
@@ -25,10 +25,13 @@ async function requestReload(): Promise<ReloadOutcome> {
  */
 export function configurationStore(): ConfigurationStore {
   store ??= new ConfigurationStore({
-    path: resolveConfigPath({
-      XDG_CONFIG_HOME: GLib.getenv("XDG_CONFIG_HOME") ?? undefined,
-      HOME: GLib.getenv("HOME") ?? undefined,
-    }),
+    path: selectConfigPath(
+      {
+        XDG_CONFIG_HOME: GLib.getenv("XDG_CONFIG_HOME") ?? undefined,
+        HOME: GLib.getenv("HOME") ?? undefined,
+      },
+      (path) => GLib.file_test(path, GLib.FileTest.EXISTS),
+    ),
     fileSystem: new GioConfigFileSystem(),
     diagnostics,
     requestReload,

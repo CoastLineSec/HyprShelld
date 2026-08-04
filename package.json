@@ -1,14 +1,14 @@
 {
-  "name": "hyprglassshell",
+  "name": "hyprshelld",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "bootstrap": "node scripts/bootstrap.mjs",
     "bundle": "npm run bundle:shell && npm run bundle:surfaces && npm run bundle:settings",
-    "bundle:settings": "node scripts/build-bundle.mjs src/settings/main.tsx hgs-settings /usr/share/hgs/hgs-settings.js",
-    "bundle:shell": "node scripts/build-bundle.mjs src/main.tsx hgs /usr/share/hgs/hgs.js",
-    "bundle:surfaces": "node scripts/build-bundle.mjs src/surfaces/main.tsx hgs-surfaces /usr/share/hgs/hgs-surfaces.js",
+    "bundle:settings": "node scripts/build-bundle.mjs src/settings/main.tsx hyprshelld-settings /usr/share/hyprshelld/hyprshelld-settings.js",
+    "bundle:shell": "node scripts/build-bundle.mjs src/main.tsx hyprshelld /usr/share/hyprshelld/hyprshelld.js",
+    "bundle:surfaces": "node scripts/build-bundle.mjs src/surfaces/main.tsx hyprshelld-surfaces /usr/share/hyprshelld/hyprshelld-surfaces.js",
     "check": "npm run verify:environment && npm run typecheck && npm run typecheck:tests && npm run test && npm run bundle && npm run verify:systemd && npm run verify:install",
     "check:fast": "npm run verify:environment && npm run typecheck && npm run typecheck:tests && npm run test",
     "preflight:legacy": "node scripts/check-legacy-installation.mjs",

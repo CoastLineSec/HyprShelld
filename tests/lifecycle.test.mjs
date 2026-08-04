@@ -15,7 +15,7 @@ const surfaceHostSource = readFileSync(
 
 function configResult() {
   return {
-    path: "/config/hyprglassshell/config.json",
+    path: "/config/hyprshelld/config.json",
     validity: "defaults",
     effective: DEFAULT_CONFIG,
     diagnostics: [],

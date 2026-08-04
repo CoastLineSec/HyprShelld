@@ -507,7 +507,7 @@ test("leaf pages are named for their effect rather than their backend", () => {
   }
 })
 
-test("the navigation domains match the HGS Settings information architecture", () => {
+test("the navigation domains match the HyprShelld Settings information architecture", () => {
   assert.deepEqual(
     SETTINGS_GROUPS.map(({ id, title }) => [id, title]),
     [
@@ -535,8 +535,8 @@ test("the Quiet Depth window is the sole Settings presentation", () => {
     "utf8",
   )
   assert.match(application, /createSettingsWindow\(\{ application: this \}\)/)
-  assert.doesNotMatch(application, /HGS_SETTINGS_CLASSIC/)
-  assert.match(window, /hgs-settings-sidebar/)
+  assert.doesNotMatch(application, /HYPRSHELLD_SETTINGS_CLASSIC/)
+  assert.match(window, /hyprshelld-settings-sidebar/)
   assert.match(window, /serviceFooter\(\)/)
 })
 

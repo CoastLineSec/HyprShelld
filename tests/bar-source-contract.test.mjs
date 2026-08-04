@@ -10,7 +10,7 @@ const barSource = readFileSync(
   "utf8",
 )
 const applicationSource = readFileSync(
-  join(projectRoot, "src", "application", "HgsApplication.ts"),
+  join(projectRoot, "src", "application", "HyprShelldApplication.ts"),
   "utf8",
 )
 const surfaceManagerSource = readFileSync(
@@ -376,7 +376,7 @@ test("neutral attached presentation is a square-cornered rectangle", () => {
     /border-radius: \$\{radius\}px/,
   )
   assert.doesNotMatch(barStyles, /border-radius/)
-  assert.doesNotMatch(barStyles, /hgs-bar-attached/)
+  assert.doesNotMatch(barStyles, /hyprshelld-bar-attached/)
 })
 
 test("per-panel Fluid Glass policy owns target and morph eligibility", () => {

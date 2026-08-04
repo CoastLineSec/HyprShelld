@@ -11,7 +11,7 @@
 // break rules a person has written and would silently stop glass resolving, so
 // the format is fixed and tested.
 
-/** The shell surfaces HGS draws. Not extensible by enhancements. */
+/** The shell surfaces HyprShelld draws. Not extensible by enhancements. */
 export type ShellSurfaceKind = "dash" | "dock" | "frame"
 
 export const SHELL_SURFACE_KINDS: readonly ShellSurfaceKind[] = Object.freeze([
@@ -68,7 +68,7 @@ export function createShellSurfaceInstanceIdentity(
     outputId,
     instanceId: `${definitionId}@${outputId}`,
     surfaceId: `${definitionId}-${outputId}`,
-    namespace: `hgs:${kind}:${definitionId}:${outputId}`,
+    namespace: `hyprshelld:${kind}:${definitionId}:${outputId}`,
     targetId: `${kind}-${definitionId}-${outputId}`,
   })
 }

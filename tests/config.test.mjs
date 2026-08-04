@@ -3,7 +3,11 @@ import test from "node:test"
 
 import { ConfigService } from "../src/config/ConfigService.ts"
 import { DEFAULT_CONFIG } from "../src/config/defaults.ts"
-import { resolveConfigPath } from "../src/config/paths.ts"
+import {
+  resolveConfigPath,
+  resolveLegacyConfigPath,
+  selectConfigPath,
+} from "../src/config/paths.ts"
 import { validateConfigDocument } from "../src/config/validation.ts"
 import { DiagnosticService } from "../src/diagnostics/DiagnosticService.ts"
 
@@ -20,7 +24,7 @@ function serviceFor(readResult) {
     },
   }
   return {
-    config: new ConfigService("/config/hgs.json", fileSystem, diagnostics),
+    config: new ConfigService("/config/hyprshelld.json", fileSystem, diagnostics),
     fileSystem,
     records,
   }
@@ -32,16 +36,30 @@ test("resolves the XDG configuration path", () => {
       XDG_CONFIG_HOME: "/tmp/config/",
       HOME: "/home/ignored",
     }),
-    "/tmp/config/hyprglassshell/config.json",
+    "/tmp/config/hyprshelld/config.json",
   )
 })
 
 test("falls back to HOME when XDG_CONFIG_HOME is absent", () => {
   assert.equal(
     resolveConfigPath({ HOME: "/home/example" }),
-    "/home/example/.config/hyprglassshell/config.json",
+    "/home/example/.config/hyprshelld/config.json",
   )
   assert.throws(() => resolveConfigPath({}), /HOME is unavailable/)
+})
+
+test("selects the former product configuration only as a compatibility fallback", () => {
+  const environment = { XDG_CONFIG_HOME: "/tmp/config" }
+  const current = "/tmp/config/hyprshelld/config.json"
+  const legacy = "/tmp/config/hyprglassshell/config.json"
+
+  assert.equal(resolveLegacyConfigPath(environment), legacy)
+  assert.equal(selectConfigPath(environment, () => false), current)
+  assert.equal(selectConfigPath(environment, (path) => path === legacy), legacy)
+  assert.equal(
+    selectConfigPath(environment, (path) => path === current || path === legacy),
+    current,
+  )
 })
 
 test("uses defaults without writing when the file is missing", async () => {
@@ -49,7 +67,7 @@ test("uses defaults without writing when the file is missing", async () => {
   const result = await config.load()
   assert.equal(result.validity, "defaults")
   assert.deepEqual(result.effective, DEFAULT_CONFIG)
-  assert.deepEqual(fileSystem.paths, ["/config/hgs.json"])
+  assert.deepEqual(fileSystem.paths, ["/config/hyprshelld.json"])
   assert.equal(records[0].code, "config-missing")
 })
 
@@ -256,7 +274,7 @@ test("does not depend on the real filesystem", async () => {
     content: '{"version":2}',
   })
   await config.load()
-  assert.deepEqual(fileSystem.paths, ["/config/hgs.json"])
+  assert.deepEqual(fileSystem.paths, ["/config/hyprshelld.json"])
 })
 
 test("migrates version 1 in memory without losing existing user intent", () => {

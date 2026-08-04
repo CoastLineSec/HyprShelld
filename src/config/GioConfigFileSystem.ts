@@ -124,7 +124,7 @@ export class GioConfigFileSystem implements WritableConfigFileSystem {
     // Monotonic time plus entropy: two writers racing the same destination
     // must never share a temporary file.
     const temporary = Gio.File.new_for_path(
-      `${path}.hgs-${GLib.get_monotonic_time().toString(16)}-${GLib.random_int_range(0x1000, 0xffff).toString(16)}.tmp`,
+      `${path}.hyprshelld-${GLib.get_monotonic_time().toString(16)}-${GLib.random_int_range(0x1000, 0xffff).toString(16)}.tmp`,
     )
 
     try {

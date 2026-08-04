@@ -10,8 +10,8 @@
 import Gio from "gi://Gio?version=2.0"
 import GLib from "gi://GLib?version=2.0"
 
-const SHELL_APPLICATION_ID = "io.github.coastlinesec.hgs"
-const INSTALLED_SHELL_EXECUTABLE = "/usr/bin/hgs"
+const SHELL_APPLICATION_ID = "io.github.coastlinesec.hyprshelld"
+const INSTALLED_SHELL_EXECUTABLE = "/usr/bin/hyprshelld"
 const DEFAULT_TIMEOUT_MS = 2_000
 
 // Commands started before the window closed must not land after it: the
@@ -37,13 +37,13 @@ export type ShellCommandOutcome =
 /**
  * The shell binary that belongs to this build.
  *
- * A bundle run from a build directory sets `HGS_RUNTIME_DIR`, so a developer
+ * A bundle run from a build directory sets `HYPRSHELLD_RUNTIME_DIR`, so a developer
  * build talks to its own shell rather than the installed one.
  */
 export function shellExecutable(): string {
-  const runtimeDir = GLib.getenv("HGS_RUNTIME_DIR")
+  const runtimeDir = GLib.getenv("HYPRSHELLD_RUNTIME_DIR")
   if (runtimeDir) {
-    const sibling = GLib.build_filenamev([runtimeDir, "hgs"])
+    const sibling = GLib.build_filenamev([runtimeDir, "hyprshelld"])
     if (GLib.file_test(sibling, GLib.FileTest.IS_EXECUTABLE)) return sibling
   }
   return INSTALLED_SHELL_EXECUTABLE

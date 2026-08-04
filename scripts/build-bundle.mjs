@@ -4,7 +4,7 @@
 //
 // `ags bundle` emits a single bash script that carries its JavaScript as a
 // base64 blob and decodes it to $XDG_RUNTIME_DIR on every invocation. That
-// costs a megabyte of decoding before even `hgs ping` can answer, and the
+// costs a megabyte of decoding before even `hyprshelld ping` can answer, and the
 // runtime filename it picks is the first four bytes of the payload rather than
 // a hash, so two unrelated bundles silently share one file.
 //
@@ -96,7 +96,7 @@ if [ -f "$here/${moduleName}" ]; then
 else
   module="${installedModule}"
 fi
-export HGS_RUNTIME_DIR="$here"
+export HYPRSHELLD_RUNTIME_DIR="$here"
 exec env LD_PRELOAD="${preload}" ${interpreter} -m "$module" "$@"
 `
 }

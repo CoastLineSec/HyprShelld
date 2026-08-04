@@ -22,18 +22,18 @@ function runMake(target, installRoot) {
 }
 
 test("stages and removes the runtime layout", () => {
-  const installRoot = mkdtempSync(join(tmpdir(), "hgs-install-"))
-  const module = join(installRoot, "usr/share/hgs/hgs.js")
-  const executable = join(installRoot, "usr/bin/hgs")
-  const service = join(installRoot, "usr/lib/systemd/user/hgs.service")
-  const readme = join(installRoot, "usr/share/doc/hgs/README.md")
-  const settingsModule = join(installRoot, "usr/share/hgs/hgs-settings.js")
-  const settings = join(installRoot, "usr/bin/hgs-settings")
-  const surfacesModule = join(installRoot, "usr/share/hgs/hgs-surfaces.js")
-  const surfaces = join(installRoot, "usr/libexec/hgs/hgs-surfaces")
+  const installRoot = mkdtempSync(join(tmpdir(), "hyprshelld-install-"))
+  const module = join(installRoot, "usr/share/hyprshelld/hyprshelld.js")
+  const executable = join(installRoot, "usr/bin/hyprshelld")
+  const service = join(installRoot, "usr/lib/systemd/user/hyprshelld.service")
+  const readme = join(installRoot, "usr/share/doc/hyprshelld/README.md")
+  const settingsModule = join(installRoot, "usr/share/hyprshelld/hyprshelld-settings.js")
+  const settings = join(installRoot, "usr/bin/hyprshelld-settings")
+  const surfacesModule = join(installRoot, "usr/share/hyprshelld/hyprshelld-surfaces.js")
+  const surfaces = join(installRoot, "usr/libexec/hyprshelld/hyprshelld-surfaces")
   const desktopEntry = join(
     installRoot,
-    "usr/share/applications/io.github.coastlinesec.hgs.Settings.desktop",
+    "usr/share/applications/io.github.coastlinesec.hyprshelld.Settings.desktop",
   )
 
   try {
@@ -47,10 +47,10 @@ test("stages and removes the runtime layout", () => {
     assert.equal(statSync(desktopEntry).mode & 0o777, 0o644)
 
     // Settings is a standalone application and has its own command. It must
-    // remain launchable even when the HGS service is unavailable.
+    // remain launchable even when the HyprShelld service is unavailable.
     const entry = readFileSync(desktopEntry, "utf8")
-    assert.match(entry, /^Exec=\/usr\/bin\/hgs-settings$/m)
-    assert.match(entry, /^StartupWMClass=io\.github\.coastlinesec\.hgs\.Settings$/m)
+    assert.match(entry, /^Exec=\/usr\/bin\/hyprshelld-settings$/m)
+    assert.match(entry, /^StartupWMClass=io\.github\.coastlinesec\.hyprshelld\.Settings$/m)
 
     assert.equal(statSync(module).mode & 0o777, 0o644)
     assert.equal(statSync(executable).mode & 0o777, 0o755)
@@ -60,8 +60,8 @@ test("stages and removes the runtime layout", () => {
     const unit = readFileSync(service, "utf8")
     assert.match(unit, /^PartOf=graphical-session\.target$/m)
     assert.match(unit, /^ConditionEnvironment=WAYLAND_DISPLAY$/m)
-    assert.match(unit, /^ExecStart=\/usr\/bin\/hgs$/m)
-    assert.match(unit, /^ExecReload=\/usr\/bin\/hgs reload$/m)
+    assert.match(unit, /^ExecStart=\/usr\/bin\/hyprshelld$/m)
+    assert.match(unit, /^ExecReload=\/usr\/bin\/hyprshelld reload$/m)
     assert.match(unit, /^Restart=on-failure$/m)
 
     const uninstall = runMake("uninstall", installRoot)
@@ -81,8 +81,8 @@ test("stages and removes the runtime layout", () => {
 })
 
 test("the installed launcher runs the installed module", () => {
-  const installRoot = mkdtempSync(join(tmpdir(), "hgs-install-"))
-  const executable = join(installRoot, "usr/bin/hgs")
+  const installRoot = mkdtempSync(join(tmpdir(), "hyprshelld-install-"))
+  const executable = join(installRoot, "usr/bin/hyprshelld")
 
   try {
     const install = runMake("install", installRoot)
@@ -102,7 +102,7 @@ test("the installed launcher runs the installed module", () => {
     assert.doesNotMatch(launcher, /-ags\.js/)
 
     assert.match(launcher, /^#!\/usr\/bin\/bash$/m)
-    assert.match(launcher, /module="\/usr\/share\/hgs\/hgs\.js"/)
+    assert.match(launcher, /module="\/usr\/share\/hyprshelld\/hyprshelld\.js"/)
     assert.match(launcher, /^exec env LD_PRELOAD=.* -m "\$module" "\$@"$/m)
 
     const syntax = spawnSync("bash", ["-n", executable], { encoding: "utf8" })

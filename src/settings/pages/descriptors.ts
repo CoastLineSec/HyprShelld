@@ -48,7 +48,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDescriptor[] = Object.freeze([
   },
 
   // ── Shell ────────────────────────────────────────────────────────────────
-  // The surfaces HGS itself draws.
+  // The surfaces HyprShelld itself draws.
   {
     id: "dash-panel",
     title: "Dash Panel",
@@ -624,7 +624,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDescriptor[] = Object.freeze([
     parent: "advanced",
     iconName: "text-x-generic-symbolic",
     status: "planned",
-    description: "What HGS manages, and where to put your own changes",
+    description: "What HyprShelld manages, and where to put your own changes",
     keywords: ["config", "lua", "custom.lua", "managed", "backup"],
   },
   {

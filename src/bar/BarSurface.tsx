@@ -135,10 +135,10 @@ function createVerticalWorkspace(
     orientation: Gtk.Orientation.VERTICAL,
     spacing: 1,
   })
-  const id = compactLabel("hgs-bar-workspace-id", 5)
-  const name = compactLabel("hgs-bar-workspace-name", 4)
+  const id = compactLabel("hyprshelld-bar-workspace-id", 5)
+  const name = compactLabel("hyprshelld-bar-workspace-name", 4)
   const labels = Object.freeze([id, name])
-  widget.add_css_class("hgs-bar-workspace")
+  widget.add_css_class("hyprshelld-bar-workspace")
   widget.hexpand = true
   widget.halign = Gtk.Align.FILL
   widget.valign = Gtk.Align.START
@@ -170,11 +170,11 @@ function createVerticalClock(
     orientation: Gtk.Orientation.VERTICAL,
     spacing: 0,
   })
-  const weekday = compactLabel("hgs-bar-clock-date", 5)
-  const month = compactLabel("hgs-bar-clock-date", 5)
-  const day = compactLabel("hgs-bar-clock-date", 5)
-  const time = compactLabel("hgs-bar-clock-time", 5)
-  const dayPeriod = compactLabel("hgs-bar-clock-period", 5)
+  const weekday = compactLabel("hyprshelld-bar-clock-date", 5)
+  const month = compactLabel("hyprshelld-bar-clock-date", 5)
+  const day = compactLabel("hyprshelld-bar-clock-date", 5)
+  const time = compactLabel("hyprshelld-bar-clock-time", 5)
+  const dayPeriod = compactLabel("hyprshelld-bar-clock-period", 5)
   const labels = Object.freeze([
     weekday,
     month,
@@ -182,7 +182,7 @@ function createVerticalClock(
     time,
     dayPeriod,
   ])
-  widget.add_css_class("hgs-bar-clock")
+  widget.add_css_class("hyprshelld-bar-clock")
   widget.hexpand = true
   widget.halign = Gtk.Align.FILL
   widget.valign = Gtk.Align.CENTER
@@ -381,7 +381,7 @@ export function BarSurface({
         )
       }
       radiusProvider.load_from_string(
-        `.hgs-bar-surface { border-radius: ${radius}px; }`,
+        `.hyprshelld-bar-surface { border-radius: ${radius}px; }`,
       )
       appliedRadius = radius
     }
@@ -409,9 +409,9 @@ export function BarSurface({
     const labels = verticalWorkspace?.labels ?? [workspaceLabel]
     for (const label of labels) {
       if (value.available) {
-        label.remove_css_class("hgs-bar-unavailable")
+        label.remove_css_class("hyprshelld-bar-unavailable")
       } else {
-        label.add_css_class("hgs-bar-unavailable")
+        label.add_css_class("hyprshelld-bar-unavailable")
       }
     }
   }
@@ -426,9 +426,9 @@ export function BarSurface({
     const labels = verticalClock?.labels ?? [clockLabel]
     for (const label of labels) {
       if (value.available) {
-        label.remove_css_class("hgs-bar-unavailable")
+        label.remove_css_class("hyprshelld-bar-unavailable")
       } else {
-        label.add_css_class("hgs-bar-unavailable")
+        label.add_css_class("hyprshelld-bar-unavailable")
       }
     }
   }
@@ -555,7 +555,7 @@ export function BarSurface({
       name={`bar-${surfaceId}`}
       application={application}
       namespace={namespace}
-      class="hgs-bar-window"
+      class="hyprshelld-bar-window"
       gdkmonitor={monitor}
       anchor={anchor}
       exclusivity={Astal.Exclusivity.EXCLUSIVE}
@@ -573,7 +573,7 @@ export function BarSurface({
       >
         <centerbox
           cssName="centerbox"
-          class={`hgs-bar-surface hgs-bar-${orientation}`}
+          class={`hyprshelld-bar-surface hyprshelld-bar-${orientation}`}
           orientation={horizontal
             ? Gtk.Orientation.HORIZONTAL
             : Gtk.Orientation.VERTICAL}
@@ -585,7 +585,7 @@ export function BarSurface({
         >
           <box
             $type="start"
-            class="hgs-bar-region hgs-bar-region-start"
+            class="hyprshelld-bar-region hyprshelld-bar-region-start"
             hexpand
             vexpand={!horizontal}
             halign={Gtk.Align.FILL}
@@ -593,7 +593,7 @@ export function BarSurface({
             {horizontal
               ? (
                 <label
-                  class="hgs-bar-workspace"
+                  class="hyprshelld-bar-workspace"
                   label={workspace.text}
                   ellipsize={Pango.EllipsizeMode.END}
                   maxWidthChars={workspaceCharacterLimit(
@@ -611,14 +611,14 @@ export function BarSurface({
           </box>
           <box
             $type="center"
-            class="hgs-bar-region hgs-bar-region-center"
+            class="hyprshelld-bar-region hyprshelld-bar-region-center"
             hexpand={!horizontal}
             halign={Gtk.Align.FILL}
           >
             {horizontal
               ? (
                 <label
-                  class="hgs-bar-clock"
+                  class="hyprshelld-bar-clock"
                   label={clock.text}
                   ellipsize={Pango.EllipsizeMode.END}
                   maxWidthChars={32}
@@ -634,7 +634,7 @@ export function BarSurface({
           </box>
           <box
             $type="end"
-            class="hgs-bar-region hgs-bar-region-end"
+            class="hyprshelld-bar-region hyprshelld-bar-region-end"
             hexpand
             vexpand={!horizontal}
             halign={horizontal ? Gtk.Align.END : Gtk.Align.FILL}
@@ -694,9 +694,9 @@ export function BarSurface({
     setGlassReady(ready: boolean): void {
       if (destroyed || !content) return
       if (ready) {
-        content.add_css_class("hgs-bar-glass")
+        content.add_css_class("hyprshelld-bar-glass")
       } else {
-        content.remove_css_class("hgs-bar-glass")
+        content.remove_css_class("hyprshelld-bar-glass")
       }
     },
     setGeometry(value: BarGeometry | null): void {
@@ -732,7 +732,7 @@ export function BarSurface({
         window.disconnect(realizeSignal)
         realizeSignal = 0
       }
-      content?.remove_css_class("hgs-bar-glass")
+      content?.remove_css_class("hyprshelld-bar-glass")
       if (content && radiusProvider) {
         content.get_style_context().remove_provider(radiusProvider)
       }

@@ -106,7 +106,7 @@ test("keeps one linked wiki documentation tree", () => {
   const readme = readFileSync(join(projectRoot, "README.md"), "utf8")
   assert.match(
     readme,
-    /\[HyprGlassShell Wiki\]\(docs\/wiki\/index\.md\)/,
+    /\[HyprShelld Wiki\]\(docs\/wiki\/index\.md\)/,
   )
 })
 
@@ -218,7 +218,7 @@ test("documents only the implemented Dash Panel contract", () => {
     /monitors selected by its configuration/i,
   )
   assert.match(page, /workspace unavailable/i)
-  assert.match(page, /hgs:dash:dash1:<output-id>/)
+  assert.match(page, /hyprshelld:dash:dash1:<output-id>/)
   assert.match(page, /all monitors are selected by default/i)
   assert.match(page, /defaults to the top edge/i)
   assert.match(page, /bottom,\s+left, or right edge/i)

@@ -149,7 +149,7 @@ test("formats classified diagnostics without stack output", () => {
   facts.commands.node = { available: false, detail: "not found in PATH" }
   const output = formatEnvironmentReport(evaluateEnvironment(facts))
 
-  assert.match(output, /^HyprGlassShell development environment is not ready\./)
+  assert.match(output, /^HyprShelld development environment is not ready\./)
   assert.match(output, /\[ERROR\] Node\.js: not found in PATH/)
   assert.doesNotMatch(output, /\bat\s+\S+\.mjs:\d+/)
 })

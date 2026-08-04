@@ -103,12 +103,12 @@ test("workspace text includes useful names and has a restrained unavailable form
 test("vertical workspace presentation separates identity from bounded display", () => {
   assert.deepEqual(
     verticalWorkspacePresentation(
-      workspaceView({ id: 5, name: "HyprGlassShell", monitor: "DP-1" }),
+      workspaceView({ id: 5, name: "HyprShelld", monitor: "DP-1" }),
     ),
     {
       id: "5",
-      name: "HyprGlassShell",
-      accessibleText: "Workspace 5 · HyprGlassShell",
+      name: "HyprShelld",
+      accessibleText: "Workspace 5 · HyprShelld",
     },
   )
   assert.deepEqual(

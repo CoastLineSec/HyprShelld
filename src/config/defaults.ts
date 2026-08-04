@@ -1,6 +1,6 @@
 import {
   CURRENT_CONFIG_VERSION,
-  type HgsConfig,
+  type HyprShelldConfig,
 } from "./types.ts"
 import { DEFAULT_DASH_PANEL_COLLECTION } from "../dash/types.ts"
 
@@ -18,7 +18,7 @@ import { DEFAULT_DASH_PANEL_COLLECTION } from "../dash/types.ts"
  * luminance compression, so a hardcoded light tint makes the surface read as
  * a bright panel regardless of every other parameter.
  */
-export const DEFAULT_CONFIG: HgsConfig = Object.freeze({
+export const DEFAULT_CONFIG: HyprShelldConfig = Object.freeze({
   version: CURRENT_CONFIG_VERSION,
   diagnostics: Object.freeze({
     level: "info",

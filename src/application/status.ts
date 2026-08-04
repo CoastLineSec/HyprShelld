@@ -1,4 +1,4 @@
-// The one shape of `hgs status`.
+// The one shape of `hyprshelld status`.
 //
 // Everything that serializes, asserts, documents, or consumes the status
 // response shares this type: the serializer in requests.ts implements it, and

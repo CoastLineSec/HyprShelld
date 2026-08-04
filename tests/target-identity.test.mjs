@@ -24,7 +24,7 @@ test("uses one deterministic namespace source for surface and plugin identity", 
     outputId: "DP-1",
     instanceId: "dash1@DP-1",
     surfaceId: "dash1-DP-1",
-    namespace: "hgs:dash:dash1:DP-1",
+    namespace: "hyprshelld:dash:dash1:DP-1",
     targetId: "dash-dash1-DP-1",
   })
   const target = barGlassTarget(
@@ -127,11 +127,11 @@ test("tests never use a retired fake target identity", async () => {
   // Readiness bugs hid for months because unit fixtures used identities the
   // shell cannot produce (a bar-flavored namespace and target-id prefix from
   // before the dash rename), which made namespace-derivation checks vacuously
-  // pass. Production identity is "hgs:dash:<panel>:<out>" /
+  // pass. Production identity is "hyprshelld:dash:<panel>:<out>" /
   // "dash-<panel>-<out>" — every fixture uses it. The forbidden patterns are
   // assembled from pieces so this guard does not match itself.
   const forbidden = [
-    "hgs:" + "bar",
+    "hyprshelld:" + "bar",
     '"' + "bar" + "-",
     "'" + "bar" + "-",
     "dash1" + ".target.",

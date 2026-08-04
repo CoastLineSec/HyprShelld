@@ -17,7 +17,7 @@ import {
 
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 const agsRoot = resolve(
-  process.env.HGS_AGS_JS_ROOT ?? DEVELOPMENT_BASELINE.ags.systemRoot,
+  process.env.HYPRSHELLD_AGS_JS_ROOT ?? DEVELOPMENT_BASELINE.ags.systemRoot,
 )
 
 function run(command, args) {

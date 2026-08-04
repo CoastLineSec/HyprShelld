@@ -19,7 +19,7 @@ import {
   type SurfaceProcessState,
 } from "./protocol.ts"
 
-const INSTALLED_SURFACES_EXECUTABLE = "/usr/libexec/hgs/hgs-surfaces"
+const INSTALLED_SURFACES_EXECUTABLE = "/usr/libexec/hyprshelld/hyprshelld-surfaces"
 const CHANNEL_CHUNK_BYTES = 65_536
 const STOP_TIMEOUT_MS = 2_000
 
@@ -28,9 +28,9 @@ type SurfaceResult = Extract<SurfaceMessage, { type: "result" }>
 // Resolves the surfaces executable beside the running launcher first so a
 // repository build supervises its own child rather than an installed one.
 export function resolveSurfacesExecutable(): string {
-  const runtimeDir = GLib.getenv("HGS_RUNTIME_DIR")
+  const runtimeDir = GLib.getenv("HYPRSHELLD_RUNTIME_DIR")
   if (runtimeDir) {
-    const sibling = GLib.build_filenamev([runtimeDir, "hgs-surfaces"])
+    const sibling = GLib.build_filenamev([runtimeDir, "hyprshelld-surfaces"])
     if (GLib.file_test(sibling, GLib.FileTest.IS_EXECUTABLE)) {
       return sibling
     }

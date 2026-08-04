@@ -15,7 +15,7 @@ test("the Dash Panel's wire names did not move when identity became generic", ()
   // would break hand-written rules and silently stop glass resolving. The
   // nested runtime asserts this exact namespace.
   const identity = createDashPanelInstanceIdentity("dash1", "WAYLAND-1")
-  assert.equal(identity.namespace, "hgs:dash:dash1:WAYLAND-1")
+  assert.equal(identity.namespace, "hyprshelld:dash:dash1:WAYLAND-1")
   assert.equal(identity.targetId, "dash-dash1-WAYLAND-1")
   assert.equal(identity.instanceId, "dash1@WAYLAND-1")
   assert.equal(identity.surfaceId, "dash1-WAYLAND-1")
@@ -29,7 +29,7 @@ test("a dock resolves through the same rules with its own kind", () => {
     outputId: "DP-2",
     instanceId: "dock1@DP-2",
     surfaceId: "dock1-DP-2",
-    namespace: "hgs:dock:dock1:DP-2",
+    namespace: "hyprshelld:dock:dock1:DP-2",
     targetId: "dock-dock1-DP-2",
   })
 })
@@ -41,9 +41,9 @@ test("every kind produces a distinct namespace for the same output", () => {
   )
   assert.equal(new Set(namespaces).size, SHELL_SURFACE_KINDS.length)
   assert.deepEqual(namespaces, [
-    "hgs:dash:dash1:DP-2",
-    "hgs:dock:dock1:DP-2",
-    "hgs:frame:frame1:DP-2",
+    "hyprshelld:dash:dash1:DP-2",
+    "hyprshelld:dock:dock1:DP-2",
+    "hyprshelld:frame:frame1:DP-2",
   ])
 })
 

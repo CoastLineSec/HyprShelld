@@ -37,24 +37,24 @@ export function createDashPanelPreview(): DashPanelPreview {
   })
 
   const windowBody = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL })
-  windowBody.add_css_class("hgs-settings-preview-window")
+  windowBody.add_css_class("hyprshelld-settings-preview-window")
   const windowHeader = new Gtk.Box()
-  windowHeader.add_css_class("hgs-settings-preview-window-header")
+  windowHeader.add_css_class("hyprshelld-settings-preview-window-header")
   windowBody.append(windowHeader)
 
   const desktop = new Gtk.Overlay({ child: windowBody })
-  desktop.add_css_class("hgs-settings-preview-desktop")
+  desktop.add_css_class("hyprshelld-settings-preview-desktop")
 
   const material = new Gtk.Box()
-  material.add_css_class("hgs-settings-preview-material")
+  material.add_css_class("hyprshelld-settings-preview-material")
   desktop.add_overlay(material)
 
   const frame = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL })
-  frame.add_css_class("hgs-settings-preview-frame")
+  frame.add_css_class("hyprshelld-settings-preview-frame")
   frame.append(desktop)
 
   const caption = new Gtk.Label({ xalign: 0 })
-  caption.add_css_class("hgs-settings-preview-caption")
+  caption.add_css_class("hyprshelld-settings-preview-caption")
   frame.append(caption)
   group.add(frame)
 
@@ -94,7 +94,7 @@ export function createDashPanelPreview(): DashPanelPreview {
       )
     }
     radiusProvider.load_from_string(
-      `.hgs-settings-preview-material { border-radius: ${Math.min(24, state.roundness)}px; }`,
+      `.hyprshelld-settings-preview-material { border-radius: ${Math.min(24, state.roundness)}px; }`,
     )
 
     const edge = state.edge[0].toUpperCase() + state.edge.slice(1)

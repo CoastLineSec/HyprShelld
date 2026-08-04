@@ -129,7 +129,7 @@ class FakeClient {
     this.calls.push({ operation: "session.replace", session, replacement, signal })
     if (this.replaceResults.length) return this.replaceResults.shift()
     return ok({
-      owner: `client:hyprglassshell:${session.sessionId}`,
+      owner: `client:hyprshelld:${session.sessionId}`,
       generation: replacement.generation,
       expiresAtMs: session.expiresAtMs + 1000,
     })
@@ -189,7 +189,7 @@ class FakeEventMonitor {
 
 function target(
   id = "dash-dash1-DP-1",
-  namespace = "hgs:dash:dash1:DP-1",
+  namespace = "hyprshelld:dash:dash1:DP-1",
 ) {
   return {
     id,
@@ -279,7 +279,7 @@ test("global re-enable publishes only targets desired while disabled", async () 
     ({ operation }) => operation === "session.replace",
   ).length
   await service.setDesiredTargets([
-    target("dash-dash1-DP-2", "hgs:dash:dash1:DP-2"),
+    target("dash-dash1-DP-2", "hyprshelld:dash:dash1:DP-2"),
   ])
   await service.setEnabled(true)
 
@@ -312,7 +312,7 @@ test("global disable rejects stale publication completion", async () => {
 
   await service.setEnabled(false)
   replacement.resolve(ok({
-    owner: "client:hyprglassshell:session-1",
+    owner: "client:hyprshelld:session-1",
     generation: 2,
     expiresAtMs: 3000,
   }))
@@ -421,10 +421,10 @@ test("opens one session and publishes complete monotonic generations", async () 
   await service.setDesiredTargets([target()])
   await service.setDesiredTargets([
     target(),
-    target("dash-dash1-HDMI-A-1", "hgs:dash:dash1:HDMI-A-1"),
+    target("dash-dash1-HDMI-A-1", "hyprshelld:dash:dash1:HDMI-A-1"),
   ])
   await service.setDesiredTargets([
-    target("dash-dash1-HDMI-A-1", "hgs:dash:dash1:HDMI-A-1"),
+    target("dash-dash1-HDMI-A-1", "hyprshelld:dash:dash1:HDMI-A-1"),
   ])
 
   const replacements = client.calls.filter(
@@ -523,13 +523,13 @@ test("rapid desired-state changes coalesce behind an in-flight generation", asyn
   const first = deferred()
   client.replaceResults.push(first.promise)
   const updateA = service.setDesiredTargets([
-    target("dash-dash1-a", "hgs:dash:dash1:a"),
+    target("dash-dash1-a", "hyprshelld:dash:dash1:a"),
   ])
   const updateB = service.setDesiredTargets([
-    target("dash-dash1-b", "hgs:dash:dash1:b"),
+    target("dash-dash1-b", "hyprshelld:dash:dash1:b"),
   ])
   first.resolve(ok({
-    owner: "client:hyprglassshell:session-1",
+    owner: "client:hyprshelld:session-1",
     generation: 2,
     expiresAtMs: 3000,
   }))
@@ -739,7 +739,7 @@ test("heartbeat renewal cannot invalidate an in-flight generation", async () => 
   await Promise.resolve()
   await service.heartbeatNow()
   replacement.resolve(ok({
-    owner: "client:hyprglassshell:session-1",
+    owner: "client:hyprshelld:session-1",
     generation: 2,
     expiresAtMs: 3000,
   }))
@@ -812,7 +812,7 @@ test("a material change during publication queues a fresh generation", async () 
   })
 
   pending.resolve(ok({
-    owner: "client:hyprglassshell:session-1",
+    owner: "client:hyprshelld:session-1",
     generation: 2,
     expiresAtMs: 3000,
   }))
@@ -852,8 +852,8 @@ test("duplicate layer namespaces are rejected before publication", async () => {
   await service.start(options)
   await assert.rejects(
     service.setDesiredTargets([
-      target("one", "hgs:dash:dash1:DP-1"),
-      target("two", "hgs:dash:dash1:DP-1"),
+      target("one", "hyprshelld:dash:dash1:DP-1"),
+      target("two", "hyprshelld:dash:dash1:DP-1"),
     ]),
     /Duplicate Fluid Glass layer namespace/,
   )
@@ -961,7 +961,7 @@ test("one output's lost row cannot revoke another output's glass", async () => {
   await service.start(options)
   await service.setDesiredTargets([
     target(),
-    target("dash-dash1-DP-2", "hgs:dash:dash1:DP-2"),
+    target("dash-dash1-DP-2", "hyprshelld:dash:dash1:DP-2"),
   ])
   assert.deepEqual(service.status.drawingOutputs, ["DP-1", "DP-2"])
 
@@ -978,11 +978,11 @@ test("exact liveness keeps same-output targets independent", async () => {
   client.livenessOutputs = [{ name: "DP-1", generation: 4, drawing: true }]
   await service.start(options)
   await service.setDesiredTargets([
-    target("dash1", "hgs:dash:dash1:DP-1"),
-    target("dash2", "hgs:dash:dash2:DP-1"),
+    target("dash1", "hyprshelld:dash:dash1:DP-1"),
+    target("dash2", "hyprshelld:dash:dash2:DP-1"),
   ])
   client.livenessTargets = [{
-    owner: "client:hyprglassshell:session-1",
+    owner: "client:hyprshelld:session-1",
     sessionGeneration: service.status.activeGeneration,
     targetId: "dash1",
     state: "accepted",
@@ -993,7 +993,7 @@ test("exact liveness keeps same-output targets independent", async () => {
       drawing: true,
     }],
   }, {
-    owner: "client:hyprglassshell:session-1",
+    owner: "client:hyprshelld:session-1",
     sessionGeneration: service.status.activeGeneration,
     targetId: "dash2",
     state: "accepted",
@@ -1014,9 +1014,9 @@ test("exact liveness keeps same-output targets independent", async () => {
 test("stale target liveness cannot cross a session generation", async () => {
   const { service, client, options } = harness()
   await service.start(options)
-  await service.setDesiredTargets([target("dash1", "hgs:dash:dash1:DP-1")])
+  await service.setDesiredTargets([target("dash1", "hyprshelld:dash:dash1:DP-1")])
   client.livenessTargets = [{
-    owner: "client:hyprglassshell:session-1",
+    owner: "client:hyprshelld:session-1",
     sessionGeneration: service.status.activeGeneration - 1,
     targetId: "dash1",
     state: "accepted",

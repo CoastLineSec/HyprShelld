@@ -10,17 +10,17 @@ import {
 } from "./shellClient.ts"
 import { createSettingsWindow } from "./SettingsWindow.tsx"
 
-export const SETTINGS_APPLICATION_ID = "io.github.coastlinesec.hgs.Settings"
+export const SETTINGS_APPLICATION_ID = "io.github.coastlinesec.hyprshelld.Settings"
 
 const SIGINT = 2
 const SIGTERM = 15
 
-// HGS Settings.
+// HyprShelld Settings.
 //
 // Independent of the shell on purpose. Settings writes the configuration that
 // decides whether the shell starts, so it has to survive a shell that will not
 // boot — otherwise recovering a bad value means editing JSON in a TTY. It also
-// configures things that exist without HGS at all: the Hyprland configuration,
+// configures things that exist without HyprShelld at all: the Hyprland configuration,
 // the greeter, system backends.
 //
 // It is not an enhancement, has no type id, and cannot be disabled.
@@ -42,7 +42,7 @@ export const SettingsApplication = GObject.registerClass(
     vfunc_activate(): void {
       // A second invocation is forwarded here by GIO rather than starting a
       // second process, so presenting the existing window is what makes
-      // `hgs settings` focus rather than duplicate.
+      // `hyprshelld settings` focus rather than duplicate.
       if (!this.window) {
         armShellClientCancellable()
         this.window = createSettingsWindow({ application: this })
@@ -64,7 +64,7 @@ export const SettingsApplication = GObject.registerClass(
       const args = commandLine.get_arguments()
       if (args.length > 0) {
         commandLine.printerr_literal(
-          `hgs-settings takes no arguments (got: ${args.join(" ")})\n`,
+          `hyprshelld-settings takes no arguments (got: ${args.join(" ")})\n`,
         )
         commandLine.set_exit_status(2)
         commandLine.done()

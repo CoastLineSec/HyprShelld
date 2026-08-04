@@ -71,7 +71,7 @@ function spinRow(
   return row
 }
 
-// Dash Panel — the bar HGS draws on each monitor.
+// Dash Panel — the bar HyprShelld draws on each monitor.
 //
 // Two shapes of write need care here. Selecting specific monitors is only valid
 // alongside the list of them, so both cross in one write. And a configuration
@@ -161,7 +161,7 @@ export function buildDashPanelPage(): Gtk.Widget {
     valign: Gtk.Align.CENTER,
     widthRequest: 220,
   })
-  speedScale.add_css_class("hgs-speed-scale")
+  speedScale.add_css_class("hyprshelld-speed-scale")
   const speed = new Adw.ActionRow({
     title: "Animation Speed",
     subtitle: "How quickly panels move",
