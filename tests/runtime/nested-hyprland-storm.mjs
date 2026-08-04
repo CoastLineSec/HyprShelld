@@ -696,7 +696,8 @@ async function executeHarness() {
         exclusiveZone: output?.transition?.exclusiveZone ?? null,
         monitorRect: output?.geometry?.monitorRect ?? null,
         recreation: output?.recreation ?? null,
-        surfaceProcess: current?.surfaceProcess ?? null,
+        dashComponent:
+          current?.components?.find(({ id }) => id === "dash") ?? null,
         layerBoxes: layerBoxes(),
       })
     }

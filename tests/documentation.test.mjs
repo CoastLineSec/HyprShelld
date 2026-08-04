@@ -328,16 +328,40 @@ test("documents exactly the implemented local commands", () => {
   const documented = [...page.matchAll(/^## `([^`]+)`$/gm)]
     .map(([, command]) => command)
     .sort()
-  const expected = ["ping", "quit", "reload", "settings", "status"]
+  const expected = [
+    "component restart",
+    "ping",
+    "quit",
+    "reload",
+    "settings",
+    "status",
+  ]
   assert.deepEqual(documented, expected)
 
-  for (const command of expected) {
+  for (const command of expected.filter((value) => value !== "component restart")) {
     assert.equal(
       routeRequest([command], {}).exitCode,
       0,
       `${command} must remain implemented`,
     )
   }
+  assert.equal(
+    routeRequest(["component", "restart", "dash"], {
+      components: [{
+        id: "dash",
+        kind: "presentation",
+        state: "operational",
+        restarts: 0,
+        lastExitStatus: null,
+        lastFailureCode: null,
+        desiredConfigurationGeneration: 1,
+        appliedConfigurationGeneration: 1,
+        protocolVersion: 1,
+        nextRestartDelayMs: null,
+      }],
+    }).exitCode,
+    0,
+  )
   assert.equal(
     routeRequest(["not-a-command"], {}).exitCode,
     2,

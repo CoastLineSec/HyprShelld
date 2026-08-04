@@ -87,6 +87,12 @@ test("the surface host owns one shared clock and one shared event monitor", () =
   assert.doesNotMatch(applicationSource, /new SurfaceManager\(/)
 })
 
+test("the control plane has no GTK or display dependency", () => {
+  assert.doesNotMatch(applicationSource, /gi:\/\/(?:Gtk|Gdk)/)
+  assert.doesNotMatch(applicationSource, /Gdk\.Display|get_default_display/)
+  assert.match(applicationSource, /extends Gio\.Application/)
+})
+
 test("configuration owns the live primary Dash Panel definition", () => {
   assert.match(
     applicationSource,

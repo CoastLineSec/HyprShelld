@@ -42,15 +42,24 @@ function shellSummary(status: ShellStatus): { title: string; detail: string } {
   // `count` is on-screen panel instances (one panel definition fans out to
   // one instance per monitor), which is what a user sees as "panels".
   const panels = result.bars.count
-  const restarts = result.surfaceProcess.restarts
+  const dash = result.components.find(({ id }) => id === "dash")
+  const restarts = dash?.restarts ?? 0
 
   const detail =
     restarts > 0
-      ? `${panels} panel${panels === 1 ? "" : "s"} — surfaces restarted ${restarts} time${
+      ? `${panels} panel${panels === 1 ? "" : "s"} — Dash restarted ${restarts} time${
           restarts === 1 ? "" : "s"
         }`
-      : `${panels} panel${panels === 1 ? "" : "s"} on screen`
-  return { title: "Everything is running", detail }
+      : dash?.state === "operational"
+        ? `${panels} panel${panels === 1 ? "" : "s"} on screen`
+        : `Dash component ${dash?.state ?? "unavailable"}`
+  return {
+    title:
+      dash?.state === "operational"
+        ? "Everything is running"
+        : "Shell needs attention",
+    detail,
+  }
 }
 
 function displaysDetail(status: ShellStatus): string {

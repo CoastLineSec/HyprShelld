@@ -191,6 +191,10 @@ function shellStatus(environment) {
   return parsed?.ok ? parsed.result : null
 }
 
+function dashComponent(status) {
+  return status?.components?.find(({ id }) => id === "dash") ?? null
+}
+
 function assertFloatingGeometry(output, width) {
   assert.equal(output.attachment, "floating")
   assert.equal(output.attachmentReason, "active-workspace-not-maximized")
@@ -612,6 +616,18 @@ async function executeHarness() {
     })
 
     assert.equal(status.result.running, true)
+    assert.deepEqual(dashComponent(status.result), {
+      id: "dash",
+      kind: "presentation",
+      state: "operational",
+      restarts: 0,
+      lastExitStatus: null,
+      lastFailureCode: null,
+      desiredConfigurationGeneration: 1,
+      appliedConfigurationGeneration: 1,
+      protocolVersion: 1,
+      nextRestartDelayMs: null,
+    })
     assert.equal(status.result.fluidGlass.configured, false)
     assert.equal(status.result.fluidGlass.phase, "disabled")
     assert.equal(status.result.fluidGlass.desiredTargets, 0)
@@ -2006,8 +2022,8 @@ async function executeHarness() {
     )
 
     const beforeKill = shellStatus(nestedEnvironment)
-    assert.equal(beforeKill?.surfaceProcess?.state, "running")
-    assert.equal(beforeKill?.surfaceProcess?.restarts, 0)
+    assert.equal(dashComponent(beforeKill)?.state, "operational")
+    assert.equal(dashComponent(beforeKill)?.restarts, 0)
 
     process.kill(surfacesBefore[0], "SIGKILL")
 
@@ -2027,16 +2043,17 @@ async function executeHarness() {
           )
         }
         assert.equal(current.running, true)
-        return current.surfaceProcess?.state === "running" &&
-          current.surfaceProcess?.restarts === 1 &&
+        const dash = dashComponent(current)
+        return dash?.state === "operational" &&
+          dash.restarts === 1 &&
           current.bars?.count === 1 &&
           current.bars?.outputs?.[0]?.connector === "WAYLAND-1"
           ? current
           : null
       },
     )
-    assert.equal(recovered.surfaceProcess.restarts, 1)
-    assert.equal(recovered.surfaceProcess.lastExitStatus !== null, true)
+    assert.equal(dashComponent(recovered).restarts, 1)
+    assert.equal(dashComponent(recovered).lastExitStatus !== null, true)
 
     const surfacesAfter = surfacesProcessIds(nestedEnvironment)
     assert.equal(surfacesAfter.length, 1)
@@ -2060,6 +2077,23 @@ async function executeHarness() {
     const responsiveSurfaces = surfacesProcessIds(nestedEnvironment)
     assert.equal(responsiveSurfaces.length, 1)
     process.kill(responsiveSurfaces[0], "SIGSTOP")
+
+    // A control-plane-only command must not touch the presentation channel.
+    // It still answers immediately while the child cannot read or write.
+    const pingWhileSurfacesHung = run([shellExecutable, "ping"], {
+      env: nestedEnvironment,
+      timeoutMs: 1_000,
+    })
+    assert.equal(
+      pingWhileSurfacesHung.status,
+      0,
+      pingWhileSurfacesHung.stderr || pingWhileSurfacesHung.stdout,
+    )
+    assert.equal(
+      JSON.parse(pingWhileSurfacesHung.stdout)?.result?.reply,
+      "pong",
+    )
+
     const timedOutStatus = run([shellExecutable, "status"], {
       env: nestedEnvironment,
       timeoutMs: 5_000,
@@ -2072,6 +2106,11 @@ async function executeHarness() {
     const timedOutResponse = JSON.parse(timedOutStatus.stdout)
     assert.equal(timedOutResponse?.ok, true)
     assert.equal(timedOutResponse?.result?.running, true)
+    assert.notEqual(
+      dashComponent(timedOutResponse?.result)?.state,
+      "operational",
+      "a timed-out component was still reported operational",
+    )
     const recoveredFromHang = await poll(
       "the supervisor to replace an unresponsive surfaces process",
       () => {
@@ -2082,8 +2121,9 @@ async function executeHarness() {
           )
         }
         const ids = surfacesProcessIds(nestedEnvironment)
-        return current.surfaceProcess?.state === "running" &&
-          current.surfaceProcess?.restarts === 2 &&
+        const dash = dashComponent(current)
+        return dash?.state === "operational" &&
+          dash.restarts === 2 &&
           current.bars?.count === 1 &&
           ids.length === 1 &&
           ids[0] !== responsiveSurfaces[0]
@@ -2091,7 +2131,7 @@ async function executeHarness() {
           : null
       },
     )
-    assert.equal(recoveredFromHang.surfaceProcess.restarts, 2)
+    assert.equal(dashComponent(recoveredFromHang).restarts, 2)
 
     // Settings is a separate application, not a shell surface. It must open
     // without the shell's involvement, and a second invocation must reach the
@@ -2140,7 +2180,7 @@ async function executeHarness() {
     // Opening Settings must not disturb the shell it does not belong to.
     const withSettings = shellStatus(nestedEnvironment)
     assert.equal(withSettings?.bars?.count, 1)
-    assert.equal(withSettings?.surfaceProcess?.state, "running")
+    assert.equal(dashComponent(withSettings)?.state, "operational")
 
     for (const pid of settingsPids) {
       try {
@@ -2330,24 +2370,25 @@ async function executeHarness() {
           )
         }
         assert.equal(current.running, true)
-        const state = current.surfaceProcess?.state
+        const state = dashComponent(current)?.state
         assert.ok(
-          ["starting", "running", "restarting", "failed"].includes(state),
-          `unexpected surface process state ${state}`,
+          ["starting", "configuring", "operational", "restarting", "failed"]
+            .includes(state),
+          `unexpected Dash component state ${state}`,
         )
         return state === "failed" ? current : null
       },
       30_000,
     )
-    assert.equal(gaveUp.surfaceProcess.restarts, 5)
-    assert.equal(gaveUp.surfaceProcess.lastExitStatus, 3)
+    assert.equal(dashComponent(gaveUp).restarts, 5)
+    assert.equal(dashComponent(gaveUp).lastExitStatus, 3)
     assert.equal(gaveUp.bars.count, 0)
 
     // Given up means down for good: nothing may revive the child later.
     await sleep(1_500)
     const stillDown = shellStatus(nestedEnvironment)
-    assert.equal(stillDown?.surfaceProcess?.state, "failed")
-    assert.equal(stillDown?.surfaceProcess?.restarts, 5)
+    assert.equal(dashComponent(stillDown)?.state, "failed")
+    assert.equal(dashComponent(stillDown)?.restarts, 5)
     const pingAfterGiveUp = run([shellExecutable, "ping"], {
       env: nestedEnvironment,
     })
@@ -2360,6 +2401,46 @@ async function executeHarness() {
       JSON.parse(pingAfterGiveUp.stdout)?.result?.reply,
       "pong",
     )
+
+    // Manual recovery clears the burst latch. Replace the deterministic
+    // fault with the real worker, ask the daemon to restart only Dash, and
+    // require the existing control-plane process to become operational.
+    copyFileSync(
+      join(projectRoot, "build", "hyprshelld-surfaces"),
+      join(stubRoot, "hyprshelld-surfaces"),
+    )
+    copyFileSync(
+      join(projectRoot, "build", "hyprshelld-surfaces.js"),
+      join(stubRoot, "hyprshelld-surfaces.js"),
+    )
+    chmodSync(join(stubRoot, "hyprshelld-surfaces"), 0o755)
+    const manualRestart = run(
+      [shellExecutable, "component", "restart", "dash"],
+      { env: nestedEnvironment },
+    )
+    assert.equal(
+      manualRestart.status,
+      0,
+      manualRestart.stderr || manualRestart.stdout,
+    )
+    assert.deepEqual(JSON.parse(manualRestart.stdout)?.result, {
+      component: "dash",
+      restarting: true,
+    })
+    const manuallyRecovered = await poll(
+      "the manually restarted Dash component to become operational",
+      () => {
+        const current = shellStatus(nestedEnvironment)
+        const dash = dashComponent(current)
+        return dash?.state === "operational" &&
+          dash.appliedConfigurationGeneration ===
+            dash.desiredConfigurationGeneration &&
+          current?.bars?.count === 1
+          ? current
+          : null
+      },
+    )
+    assert.equal(dashComponent(manuallyRecovered).restarts, 5)
 
     const stubQuit = run([shellExecutable, "quit"], { env: nestedEnvironment })
     assert.equal(stubQuit.status, 0, stubQuit.stderr || stubQuit.stdout)

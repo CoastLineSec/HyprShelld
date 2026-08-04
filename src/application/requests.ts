@@ -5,7 +5,7 @@ import type {
   BarTransitionStatus,
 } from "../bar/types.ts"
 import type { FluidGlassStatus } from "../services/fluidglass/types.ts"
-import type { SurfaceProcessHealth } from "../surfaces/protocol.ts"
+import type { ComponentHealth } from "../supervision/Component.ts"
 import type {
   StatusHyprland,
   StatusResponse,
@@ -18,12 +18,18 @@ export interface RequestContext {
   }>
   fluidGlass?: FluidGlassStatus
   hyprland?: StatusHyprland
-  surfaceProcess?: SurfaceProcessHealth
+  components?: readonly ComponentHealth[]
   bars?: BarStatus
 }
 
 export interface RequestResult {
-  action: "none" | "quit" | "reload" | "launch-settings"
+  action:
+    | "none"
+    | "quit"
+    | "reload"
+    | "launch-settings"
+    | "restart-component"
+  componentId?: string
   exitCode: number
   response: string
 }
@@ -247,13 +253,26 @@ function statusResponse(context: RequestContext): StatusResponse {
       ),
     },
     running: true,
-    surfaceProcess: {
-      state: context.surfaceProcess?.state ?? "stopped",
-      restarts: context.surfaceProcess?.restarts ?? 0,
-      lastExitStatus: context.surfaceProcess?.lastExitStatus ?? null,
-    },
+    components: [...(context.components ?? [])].map((component) => ({
+      id: component.id,
+      kind: component.kind,
+      state: component.state,
+      restarts: component.restarts,
+      lastExitStatus: component.lastExitStatus,
+      lastFailureCode: component.lastFailureCode,
+      desiredConfigurationGeneration:
+        component.desiredConfigurationGeneration,
+      appliedConfigurationGeneration:
+        component.appliedConfigurationGeneration,
+      protocolVersion: component.protocolVersion,
+      nextRestartDelayMs: component.nextRestartDelayMs,
+    })),
     bars: pickBars(context.bars),
   }
+}
+
+export function requestNeedsSurfaceStatus(args: readonly string[]): boolean {
+  return (args[0] ?? "status") === "status"
 }
 
 export function routeRequest(
@@ -289,6 +308,45 @@ export function routeRequest(
         ...success({ opening: "settings" }),
         action: "launch-settings",
       }
+    case "component": {
+      const operation = args[1]
+      const componentId = args[2]
+      if (
+        operation !== "restart" ||
+        !componentId ||
+        args.length !== 3
+      ) {
+        return {
+          action: "none",
+          exitCode: 2,
+          response: JSON.stringify({
+            ok: false,
+            error: {
+              code: "invalid-component-command",
+              message: "Usage: hyprshelld component restart <component-id>",
+            },
+          }),
+        }
+      }
+      if (!context.components?.some(({ id }) => id === componentId)) {
+        return {
+          action: "none",
+          exitCode: 2,
+          response: JSON.stringify({
+            ok: false,
+            error: {
+              code: "unknown-component",
+              message: `Unknown component: ${componentId}`,
+            },
+          }),
+        }
+      }
+      return {
+        ...success({ component: componentId, restarting: true }),
+        action: "restart-component",
+        componentId,
+      }
+    }
     default:
       return {
         action: "none",

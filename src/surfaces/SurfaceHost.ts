@@ -45,10 +45,8 @@ export interface SurfaceHostStatus {
 
 export interface SurfaceHost {
   start(configuration: SurfaceHostConfiguration): Promise<void>
-  apply(configuration: SurfaceHostConfiguration): Promise<void>
+  apply(configuration: SurfaceHostConfiguration): Promise<unknown>
   stop(): Promise<void>
-  // Asked for rather than observed. A supervised host answers null when its
-  // process is absent or does not reply in time.
   getStatus(): Promise<SurfaceHostStatus | null>
 }
 
@@ -218,7 +216,9 @@ export class InProcessSurfaceHost implements SurfaceHost {
     this.surfaces.start()
   }
 
-  async apply(configuration: SurfaceHostConfiguration): Promise<void> {
+  async apply(
+    configuration: SurfaceHostConfiguration,
+  ): Promise<"applied"> {
     this.lastAnimations = configuration.animations
     void this.dashAnimations.apply(configuration.animations)
     this.surfaces.setAnimations(configuration.animations)
@@ -228,6 +228,7 @@ export class InProcessSurfaceHost implements SurfaceHost {
     )
     await this.fluidGlass.setMaterial(configuration.fluidGlass.material)
     await this.fluidGlass.setEnabled(configuration.fluidGlass.enabled)
+    return "applied"
   }
 
   async stop(): Promise<void> {

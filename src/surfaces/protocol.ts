@@ -1,5 +1,8 @@
 import type { SurfaceHostConfiguration, SurfaceHostStatus } from "./SurfaceHost.ts"
 
+export const SURFACE_COMPONENT_ID = "dash"
+export const COMPONENT_PROTOCOL_VERSION = 1
+
 // Supervisor/surfaces messages, one JSON object per line.
 //
 // Status is a query result, not an event. It crosses this channel only when
@@ -15,17 +18,32 @@ import type { SurfaceHostConfiguration, SurfaceHostStatus } from "./SurfaceHost.
 export type SupervisorMessage =
   | {
       readonly type: "configure"
+      readonly protocolVersion: typeof COMPONENT_PROTOCOL_VERSION
       readonly id: number
+      readonly configurationGeneration: number
       readonly configuration: SurfaceHostConfiguration
     }
-  | { readonly type: "status"; readonly id: number }
-  | { readonly type: "stop" }
+  | {
+      readonly type: "status"
+      readonly protocolVersion: typeof COMPONENT_PROTOCOL_VERSION
+      readonly id: number
+    }
+  | {
+      readonly type: "stop"
+      readonly protocolVersion: typeof COMPONENT_PROTOCOL_VERSION
+    }
 
 export type SurfaceMessage =
-  | { readonly type: "ready" }
+  | {
+      readonly type: "hello"
+      readonly protocolVersion: typeof COMPONENT_PROTOCOL_VERSION
+      readonly componentId: typeof SURFACE_COMPONENT_ID
+    }
   | {
       readonly type: "result"
+      readonly protocolVersion: typeof COMPONENT_PROTOCOL_VERSION
       readonly id: number
+      readonly appliedConfigurationGeneration?: number
       readonly status?: SurfaceHostStatus
       readonly error?: string
     }
@@ -56,12 +74,19 @@ function parsed(line: string): Record<string, unknown> | null {
 export function parseSupervisorMessage(line: string): SupervisorMessage | null {
   const value = parsed(line)
   if (!value) return null
-  if (value.type === "stop") return { type: "stop" }
+  if (value.protocolVersion !== COMPONENT_PROTOCOL_VERSION) return null
+  if (value.type === "stop") {
+    return { type: "stop", protocolVersion: COMPONENT_PROTOCOL_VERSION }
+  }
   if (typeof value.id !== "number" || !Number.isSafeInteger(value.id)) {
     return null
   }
   if (value.type === "status") {
-    return { type: "status", id: value.id }
+    return {
+      type: "status",
+      protocolVersion: COMPONENT_PROTOCOL_VERSION,
+      id: value.id,
+    }
   }
   if (value.type === "configure") {
     const configuration = value.configuration
@@ -79,13 +104,18 @@ export function parseSupervisorMessage(line: string): SupervisorMessage | null {
       typeof candidate.fluidGlass !== "object" ||
       candidate.fluidGlass === null ||
       typeof candidate.animations !== "object" ||
-      candidate.animations === null
+      candidate.animations === null ||
+      typeof value.configurationGeneration !== "number" ||
+      !Number.isSafeInteger(value.configurationGeneration) ||
+      value.configurationGeneration < 1
     ) {
       return null
     }
     return {
       type: "configure",
+      protocolVersion: COMPONENT_PROTOCOL_VERSION,
       id: value.id,
+      configurationGeneration: value.configurationGeneration,
       configuration: configuration as unknown as SurfaceHostConfiguration,
     }
   }
@@ -95,16 +125,39 @@ export function parseSupervisorMessage(line: string): SupervisorMessage | null {
 export function parseSurfaceMessage(line: string): SurfaceMessage | null {
   const value = parsed(line)
   if (!value) return null
-  if (value.type === "ready") return { type: "ready" }
+  if (value.protocolVersion !== COMPONENT_PROTOCOL_VERSION) return null
+  if (
+    value.type === "hello" &&
+    value.componentId === SURFACE_COMPONENT_ID
+  ) {
+    return {
+      type: "hello",
+      protocolVersion: COMPONENT_PROTOCOL_VERSION,
+      componentId: SURFACE_COMPONENT_ID,
+    }
+  }
   if (value.type !== "result") return null
   if (typeof value.id !== "number" || !Number.isSafeInteger(value.id)) {
     return null
   }
   const status = value.status
   const error = value.error
+  const appliedConfigurationGeneration = value.appliedConfigurationGeneration
+  if (
+    appliedConfigurationGeneration !== undefined &&
+    (typeof appliedConfigurationGeneration !== "number" ||
+      !Number.isSafeInteger(appliedConfigurationGeneration) ||
+      appliedConfigurationGeneration < 1)
+  ) {
+    return null
+  }
   return {
     type: "result",
+    protocolVersion: COMPONENT_PROTOCOL_VERSION,
     id: value.id,
+    ...(typeof appliedConfigurationGeneration === "number"
+      ? { appliedConfigurationGeneration }
+      : {}),
     ...(typeof status === "object" && status !== null && !Array.isArray(status)
       ? { status: status as unknown as SurfaceHostStatus }
       : {}),
@@ -147,72 +200,6 @@ export class LineAssembler {
   }
 }
 
-export type SurfaceProcessState =
-  | "starting"
-  | "running"
-  | "restarting"
-  | "failed"
-  | "stopped"
-
-export interface SurfaceProcessHealth {
-  readonly state: SurfaceProcessState
-  readonly restarts: number
-  readonly lastExitStatus: number | null
-}
-
-// Restart pacing for a crashed surfaces process.
-//
-// A surfaces fault that is deterministic — a bad configuration value, a
-// missing output — would otherwise respawn forever, flickering the desktop and
-// filling the journal. After the burst limit the process is left down and
-// reported instead, which mirrors the systemd unit's own policy for the shell.
-export const SURFACE_RESTART_BASE_DELAY_MS = 1_000
-export const SURFACE_RESTART_MAX_DELAY_MS = 8_000
-export const SURFACE_RESTART_BURST_LIMIT = 5
-export const SURFACE_RESTART_BURST_WINDOW_MS = 30_000
-
 // A surfaces process that stops answering is as broken as one that exited,
 // and must not be able to hang the command that asked.
 export const SURFACE_REQUEST_TIMEOUT_MS = 2_000
-
-export function surfaceRestartDelayMs(consecutiveFailures: number): number {
-  if (consecutiveFailures <= 0) return 0
-  const scaled =
-    SURFACE_RESTART_BASE_DELAY_MS * 2 ** (consecutiveFailures - 1)
-  return Math.min(scaled, SURFACE_RESTART_MAX_DELAY_MS)
-}
-
-export interface SurfaceRestartDecision {
-  readonly action: "restart" | "give-up"
-  readonly delayMs: number
-  /** Failure times still inside the burst window, for the next decision. */
-  readonly recentFailures: readonly number[]
-}
-
-/**
- * Whether a surfaces process that just exited should be restarted.
- *
- * Only failures inside the burst window count, so the limit measures a crash
- * loop rather than a lifetime total: a process that runs for a while between
- * failures is restarted indefinitely, while one that dies immediately gives up
- * after the burst limit. Times are monotonic milliseconds.
- */
-export function decideSurfaceRestart(
-  previousFailures: readonly number[],
-  failedAt: number,
-): SurfaceRestartDecision {
-  const recentFailures = [
-    ...previousFailures.filter(
-      (at) => failedAt - at < SURFACE_RESTART_BURST_WINDOW_MS,
-    ),
-    failedAt,
-  ]
-  if (recentFailures.length > SURFACE_RESTART_BURST_LIMIT) {
-    return { action: "give-up", delayMs: 0, recentFailures }
-  }
-  return {
-    action: "restart",
-    delayMs: surfaceRestartDelayMs(recentFailures.length - 1),
-    recentFailures,
-  }
-}

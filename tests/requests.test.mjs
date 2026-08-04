@@ -1,7 +1,23 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { routeRequest } from "../src/application/requests.ts"
+import {
+  requestNeedsSurfaceStatus,
+  routeRequest,
+} from "../src/application/requests.ts"
+
+test("only status commands cross the presentation-process boundary", () => {
+  assert.equal(requestNeedsSurfaceStatus([]), true)
+  assert.equal(requestNeedsSurfaceStatus(["status"]), true)
+  assert.equal(requestNeedsSurfaceStatus(["ping"]), false)
+  assert.equal(requestNeedsSurfaceStatus(["reload"]), false)
+  assert.equal(requestNeedsSurfaceStatus(["quit"]), false)
+  assert.equal(requestNeedsSurfaceStatus(["settings"]), false)
+  assert.equal(
+    requestNeedsSurfaceStatus(["component", "restart", "dash"]),
+    false,
+  )
+})
 
 test("defaults to a status response", () => {
   const response = routeRequest([], {})
@@ -35,11 +51,7 @@ test("defaults to a status response", () => {
         attachments: [],
       },
       running: true,
-      surfaceProcess: {
-        state: "stopped",
-        restarts: 0,
-        lastExitStatus: null,
-      },
+      components: [],
       bars: {
         count: 0,
         glass: 0,
@@ -64,11 +76,25 @@ test("defaults to a status response", () => {
 })
 
 test("reports service ownership without exposing plugin secrets", () => {
+  const privateComponent = {
+    id: "dash",
+    kind: /** @type {const} */ ("presentation"),
+    state: /** @type {const} */ ("operational"),
+    restarts: 2,
+    lastExitStatus: 137,
+    lastFailureCode: "component-unresponsive",
+    desiredConfigurationGeneration: 4,
+    appliedConfigurationGeneration: 4,
+    protocolVersion: 1,
+    nextRestartDelayMs: null,
+    token: "must-not-pass-through",
+  }
   const response = routeRequest(["status"], {
     configuration: {
       path: "/tmp/config/hyprshelld/config.json",
       validity: "valid",
     },
+    components: [privateComponent],
     hyprland: {
       available: true,
       activeWorkspace: { id: 3, name: "3", monitor: "DP-1" },
@@ -274,6 +300,18 @@ test("reports service ownership without exposing plugin secrets", () => {
   })
   const result = JSON.parse(response.response).result
   assert.equal(result.configuration.validity, "valid")
+  assert.deepEqual(result.components, [{
+    id: "dash",
+    kind: "presentation",
+    state: "operational",
+    restarts: 2,
+    lastExitStatus: 137,
+    lastFailureCode: "component-unresponsive",
+    desiredConfigurationGeneration: 4,
+    appliedConfigurationGeneration: 4,
+    protocolVersion: 1,
+    nextRestartDelayMs: null,
+  }])
   assert.equal(result.hyprland.activeWorkspace.name, "3")
   assert.equal(result.hyprland.workspaces[1].name, "docs")
   assert.equal(result.hyprland.attachments[0].attachment, "attached")
@@ -370,6 +408,7 @@ test("reports service ownership without exposing plugin secrets", () => {
     lastErrorCode: "invalid-token",
   })
   assert.equal(JSON.stringify(result).includes("owner-token"), false)
+  assert.equal(JSON.stringify(result).includes("must-not-pass-through"), false)
   assert.equal(JSON.stringify(result).includes("message"), false)
   assert.equal(JSON.stringify(result).includes("foundation"), false)
 })
@@ -380,6 +419,44 @@ test("answers health probes", () => {
     ok: true,
     result: { reply: "pong" },
   })
+})
+
+test("restarts only a registered component", () => {
+  /** @type {import("../src/supervision/Component.ts").ComponentHealth[]} */
+  const components = [{
+    id: "dash",
+    kind: "presentation",
+    state: "failed",
+    restarts: 5,
+    lastExitStatus: 3,
+    lastFailureCode: "component-restart-limit-reached",
+    desiredConfigurationGeneration: 1,
+    appliedConfigurationGeneration: 0,
+    protocolVersion: null,
+    nextRestartDelayMs: null,
+  }]
+  const accepted = routeRequest(["component", "restart", "dash"], {
+    components,
+  })
+  assert.equal(accepted.action, "restart-component")
+  assert.equal(accepted.componentId, "dash")
+  assert.deepEqual(JSON.parse(accepted.response), {
+    ok: true,
+    result: { component: "dash", restarting: true },
+  })
+
+  const unknown = routeRequest(["component", "restart", "colors"], {
+    components,
+  })
+  assert.equal(unknown.exitCode, 2)
+  assert.equal(JSON.parse(unknown.response).error.code, "unknown-component")
+
+  const malformed = routeRequest(["component", "dash"], { components })
+  assert.equal(malformed.exitCode, 2)
+  assert.equal(
+    JSON.parse(malformed.response).error.code,
+    "invalid-component-command",
+  )
 })
 
 test("requests an orderly shutdown", () => {

@@ -76,12 +76,26 @@ Returns exit status 0 and JSON containing:
 - per-output visibility: state (`visible`, `hidden-grace` or `hidden`),
   whether the surface is mapped, its input state, exclusive zone, and
   whether a hidden surface is still retained
-- surfaces process state, restart count, and last exit status
+- supervised component ID, kind, lifecycle state, restart count, last exit and
+  failure, protocol version, and desired/applied configuration generations
 - current glass, neutral and hidden bar counts
 - running state
 
 The response does not expose Fluid Glass session credentials or private
 protocol responses.
+
+Component state is independent from daemon health. For example, `ping` can
+remain healthy while the Dash presentation component is restarting or failed.
+
+## `component restart`
+
+```sh
+./build/hyprshelld component restart dash
+```
+
+Restarts one known component without restarting the HyprShelld daemon. This
+also clears that component's automatic-restart limit. An unknown component or
+malformed command returns exit status 2.
 
 ## `reload`
 
@@ -147,7 +161,7 @@ Requests orderly shutdown. A successful request returns exit status 0 and:
 
 ## Exit behavior
 
-The five implemented commands return status 0 when accepted. An unknown
+The implemented commands return status 0 when accepted. An unknown
 command returns status 2 with an `unknown-command` error envelope.
 
 If no primary HyprShelld process is running, invoking the executable starts

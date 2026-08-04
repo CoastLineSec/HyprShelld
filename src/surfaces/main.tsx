@@ -14,7 +14,9 @@ import {
   type SurfaceHostConfiguration,
 } from "./SurfaceHost.ts"
 import {
+  COMPONENT_PROTOCOL_VERSION,
   LineAssembler,
+  SURFACE_COMPONENT_ID,
   encodeMessage,
   parseSupervisorMessage,
 } from "./protocol.ts"
@@ -25,7 +27,7 @@ import stylesheet from "../styles/bar.css"
 // reads status from stdout. It owns no configuration file, no IPC name and no
 // keybinds, so a fault here cannot take those down with it.
 //
-// Nothing in this process may write to stdout except sendStatus below. GJS
+// Nothing in this process may write to stdout except send() below. GJS
 // sends console.log and console.error to stderr, which the supervisor
 // inherits, so diagnostics reach the journal without corrupting the channel.
 
@@ -66,7 +68,11 @@ const SurfacesApplication = GObject.registerClass(
       this.stdout = new GioUnix.OutputStream({ fd: 1, closeFd: false })
       this.stdin = new GioUnix.InputStream({ fd: 0, closeFd: false })
       this.readChunk()
-      this.send({ type: "ready" })
+      this.send({
+        type: "hello",
+        protocolVersion: COMPONENT_PROTOCOL_VERSION,
+        componentId: SURFACE_COMPONENT_ID,
+      })
     }
 
     // Chunked, not line-oriented: see the matching note in the supervisor.
@@ -123,16 +129,22 @@ const SurfacesApplication = GObject.registerClass(
         // surfaces rather than whatever was last broadcast.
         this.send({
           type: "result",
+          protocolVersion: COMPONENT_PROTOCOL_VERSION,
           id: message.id,
           ...(this.host ? { status: this.host.status } : {}),
         })
         return
       }
-      void this.configure(message.id, message.configuration)
+      void this.configure(
+        message.id,
+        message.configurationGeneration,
+        message.configuration,
+      )
     }
 
     private async configure(
       id: number,
+      configurationGeneration: number,
       configuration: SurfaceHostConfiguration,
     ): Promise<void> {
       try {
@@ -154,7 +166,12 @@ const SurfacesApplication = GObject.registerClass(
         } else {
           await this.host.apply(configuration)
         }
-        this.send({ type: "result", id })
+        this.send({
+          type: "result",
+          protocolVersion: COMPONENT_PROTOCOL_VERSION,
+          id,
+          appliedConfigurationGeneration: configurationGeneration,
+        })
       } catch (error) {
         this.diagnostics.error(
           "surfaces-configure-failed",
@@ -163,6 +180,7 @@ const SurfacesApplication = GObject.registerClass(
         )
         this.send({
           type: "result",
+          protocolVersion: COMPONENT_PROTOCOL_VERSION,
           id,
           error: error instanceof Error ? error.message : String(error),
         })

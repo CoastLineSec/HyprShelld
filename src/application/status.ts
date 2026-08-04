@@ -8,7 +8,7 @@
 
 import type { BarStatus } from "../bar/types.ts"
 import type { FluidGlassStatus } from "../services/fluidglass/types.ts"
-import type { SurfaceProcessHealth } from "../surfaces/protocol.ts"
+import type { ComponentHealth } from "../supervision/Component.ts"
 
 /**
  * The serialized Fluid Glass block: the service status with its error reduced
@@ -57,6 +57,6 @@ export interface StatusResponse {
   readonly fluidGlass: StatusFluidGlass
   readonly hyprland: StatusHyprland
   readonly running: boolean
-  readonly surfaceProcess: SurfaceProcessHealth
+  readonly components: readonly ComponentHealth[]
   readonly bars: BarStatus
 }

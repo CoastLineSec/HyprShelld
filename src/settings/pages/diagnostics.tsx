@@ -33,7 +33,7 @@ function shellGroup(status: ShellStatus): Adw.PreferencesGroup {
 
   const result = status.status
   const configuration = result.configuration
-  const surfaces = result.surfaceProcess
+  const dash = result.components.find(({ id }) => id === "dash")
 
   group.add(row("Application", result.applicationId))
   group.add(
@@ -42,16 +42,25 @@ function shellGroup(status: ShellStatus): Adw.PreferencesGroup {
       `${configuration.validity ?? "unknown"} — ${configuration.path ?? "no path"}`,
     ),
   )
-  group.add(
-    row(
-      "Surfaces process",
-      surfaces.restarts > 0
-        ? `${surfaces.state} — restarted ${surfaces.restarts} time${
-            surfaces.restarts === 1 ? "" : "s"
-          }`
-        : String(surfaces.state ?? "unknown"),
-    ),
-  )
+  if (dash) {
+    const generations =
+      dash.desiredConfigurationGeneration ===
+      dash.appliedConfigurationGeneration
+        ? `configuration ${dash.appliedConfigurationGeneration} applied`
+        : `configuration ${dash.appliedConfigurationGeneration}/${dash.desiredConfigurationGeneration} applied`
+    group.add(
+      row(
+        "Dash component",
+        `${dash.state} — ${generations}${
+          dash.restarts > 0
+            ? ` — restarted ${dash.restarts} time${dash.restarts === 1 ? "" : "s"}`
+            : ""
+        }${dash.lastFailureCode ? ` — ${dash.lastFailureCode}` : ""}`,
+      ),
+    )
+  } else {
+    group.add(row("Dash component", "Not registered"))
+  }
   return group
 }
 

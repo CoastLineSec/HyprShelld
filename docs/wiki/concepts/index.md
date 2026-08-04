@@ -2,19 +2,23 @@
 
 [Back to the HyprShelld Wiki](../index.md)
 
-## Shell process
+## Service resilience
 
-HyprShelld runs as one GTK application with the application ID
-`io.github.coastlinesec.hyprshelld`. A second invocation can send a local command to
-the running application.
+HyprShelld uses the service identity `io.github.coastlinesec.hyprshelld`. A
+second invocation can send a local command to the running service.
+
+If Dash presentation stops responding, the service keeps its command interface
+available and attempts recovery. `hyprshelld status` reports whether Dash has
+applied the latest configuration, and `hyprshelld component restart dash`
+provides focused manual recovery.
 
 ## Dash Panel surfaces
 
 The mandatory primary Dash Panel has the stable ID `dash1` and the default
-display name `Dash Panel`. It creates one exclusive overlay-layer runtime instance
-for each monitor reported by GTK. Each instance reserves its edge area, shows
-the active workspace assigned to its monitor, and shares the application-owned
-local clock.
+display name `Dash Panel`. Its presentation component creates one exclusive
+overlay-layer runtime instance for each monitor reported by GTK. Each instance
+reserves its edge area, shows the active workspace assigned to its monitor,
+and shares the component-owned local clock.
 
 Each runtime instance is owned by its panel ID and output ID and uses a
 namespace with this form:

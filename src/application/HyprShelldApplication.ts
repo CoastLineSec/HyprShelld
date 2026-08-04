@@ -1,11 +1,9 @@
-import Gdk from "gi://Gdk?version=4.0"
 import Gio from "gi://Gio?version=2.0"
 import GLib from "gi://GLib?version=2.0"
 import GLibUnix from "gi://GLibUnix?version=2.0"
 import GObject from "gi://GObject?version=2.0"
-import Gtk from "gi://Gtk?version=4.0"
 
-import { routeRequest } from "./requests.ts"
+import { requestNeedsSurfaceStatus, routeRequest } from "./requests.ts"
 import { launchSettings } from "../settings/launch.ts"
 import { ShellLifecycle } from "./ShellLifecycle.ts"
 import { ConfigService } from "../config/ConfigService.ts"
@@ -14,7 +12,7 @@ import { GioConfigFileSystem } from "../config/GioConfigFileSystem.ts"
 import { selectConfigPath } from "../config/paths.ts"
 import type { HyprShelldConfig } from "../config/types.ts"
 import { DiagnosticService } from "../diagnostics/DiagnosticService.ts"
-import { AgsCommandRunner } from "../services/process/AgsCommandRunner.ts"
+import { ComponentRegistry } from "../supervision/ComponentRegistry.ts"
 import {
   SupervisedSurfaceHost,
   resolveSurfacesExecutable,
@@ -36,11 +34,11 @@ function surfaceConfiguration(
 }
 
 export const HyprShelldApplication = GObject.registerClass(
-  class HyprShelldApplication extends Gtk.Application {
+  class HyprShelldApplication extends Gio.Application {
     private readonly diagnostics = new DiagnosticService()
-    private readonly commandRunner = new AgsCommandRunner()
     private readonly configService: ConfigService
     private readonly configurationReloader: ConfigurationReloadController
+    private readonly components = new ComponentRegistry()
     private lifecycle: ShellLifecycle | null = null
     private readonly signalSources = new Set<number>()
     private surfaceHost: SupervisedSurfaceHost | null = null
@@ -167,10 +165,9 @@ export const HyprShelldApplication = GObject.registerClass(
         return 0
       }
 
-      // Answering needs a round trip to the surfaces process, so the
-      // invocation is held open and completed once that returns. hold()
-      // keeps the application alive across the wait; the surfaces request
-      // has its own timeout, so a wedged child cannot hang the caller.
+      // Status needs a bounded round trip to the Dash component. Other
+      // commands remain entirely within the daemon. The invocation is held
+      // until whichever path it needs is complete.
       this.hold()
       void this.answer(commandLine).finally(() => this.release())
       return 0
@@ -180,7 +177,9 @@ export const HyprShelldApplication = GObject.registerClass(
       commandLine: Gio.ApplicationCommandLine,
     ): Promise<void> {
       const args = commandLine.get_arguments()
-      const surfaces = (await this.surfaceHost?.getStatus()) ?? null
+      const surfaces = requestNeedsSurfaceStatus(args)
+        ? (await this.surfaceHost?.getStatus()) ?? null
+        : null
       const result = routeRequest(args, {
         configuration: {
           path: this.configService.current?.path ?? null,
@@ -195,7 +194,7 @@ export const HyprShelldApplication = GObject.registerClass(
               attachments: surfaces.hyprland.attachments,
             }
           : undefined,
-        surfaceProcess: this.surfaceHost?.health,
+        components: this.components.health,
         bars: surfaces?.bars,
       })
 
@@ -230,6 +229,14 @@ export const HyprShelldApplication = GObject.registerClass(
           )
         }
       }
+
+      const restartComponentId = result.componentId
+      if (result.action === "restart-component" && restartComponentId) {
+        GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+          void this.components.restart(restartComponentId)
+          return GLib.SOURCE_REMOVE
+        })
+      }
     }
 
     private watchSignal(signal: number): void {
@@ -243,11 +250,6 @@ export const HyprShelldApplication = GObject.registerClass(
     }
 
     private async startShell(): Promise<void> {
-      const display = Gdk.Display.get_default()
-      if (!display) {
-        throw new Error("No GDK display is available")
-      }
-
       const host = new SupervisedSurfaceHost({
         executable: resolveSurfacesExecutable(),
         diagnostics: this.diagnostics,
@@ -263,6 +265,7 @@ export const HyprShelldApplication = GObject.registerClass(
         stopSurfaces: () => host.stop(),
       })
       await this.lifecycle.start()
+      this.components.register(host)
     }
 
     private stopShell(): Promise<void> {
@@ -295,6 +298,7 @@ export const HyprShelldApplication = GObject.registerClass(
         )
       }
       this.lifecycle = null
+      if (this.surfaceHost) this.components.unregister(this.surfaceHost.id)
       this.surfaceHost = null
 
       this.started = false
