@@ -33,6 +33,8 @@ test("stages and removes the runtime layout", () => {
   const surfaces = join(installRoot, "usr/libexec/hyprshelld/hyprshelld-surfaces")
   const colorsModule = join(installRoot, "usr/share/hyprshelld/hyprshelld-colord.js")
   const colors = join(installRoot, "usr/libexec/hyprshelld/hyprshelld-colord")
+  const themesModule = join(installRoot, "usr/share/hyprshelld/hyprshelld-themed.js")
+  const themes = join(installRoot, "usr/libexec/hyprshelld/hyprshelld-themed")
   const colorsLicense = join(
     installRoot,
     "usr/share/licenses/hyprshelld/material-color-utilities.txt",
@@ -52,6 +54,8 @@ test("stages and removes the runtime layout", () => {
     assert.equal(statSync(surfaces).mode & 0o777, 0o755)
     assert.equal(statSync(colorsModule).mode & 0o777, 0o644)
     assert.equal(statSync(colors).mode & 0o777, 0o755)
+    assert.equal(statSync(themesModule).mode & 0o777, 0o644)
+    assert.equal(statSync(themes).mode & 0o777, 0o755)
     assert.equal(statSync(colorsLicense).mode & 0o777, 0o644)
     assert.equal(statSync(desktopEntry).mode & 0o777, 0o644)
 
@@ -81,6 +85,8 @@ test("stages and removes the runtime layout", () => {
     assert.equal(existsSync(surfaces), false)
     assert.equal(existsSync(colorsModule), false)
     assert.equal(existsSync(colors), false)
+    assert.equal(existsSync(themesModule), false)
+    assert.equal(existsSync(themes), false)
     assert.equal(existsSync(colorsLicense), false)
     assert.equal(existsSync(desktopEntry), false)
     assert.equal(existsSync(module), false)

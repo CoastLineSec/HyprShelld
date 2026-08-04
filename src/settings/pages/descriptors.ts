@@ -169,11 +169,12 @@ export const SETTINGS_PAGES: readonly SettingsPageDescriptor[] = Object.freeze([
     keywords: ["pointer", "hyprcursor", "xcursor", "theme", "size"],
   },
   {
-    id: "appearance/themes",
+    id: "themes",
     title: "Themes",
-    parent: "appearance",
+    group: "appearance",
     iconName: "preferences-color-symbolic",
-    status: "planned",
+    status: "ready",
+    description: "Shell colors, appearance mode and surface treatment",
     keywords: ["gtk", "qt", "icons", "shell theme"],
   },
   {

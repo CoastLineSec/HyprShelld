@@ -89,7 +89,7 @@ export function buildColorsPage(): Gtk.Widget {
   const source = new Adw.PreferencesGroup({
     title: "Palette",
     description:
-      "Choose a complete dark and light palette. This does not yet recolor the shell or applications.",
+      "Choose the dark and light palette used when Theme Colors is enabled.",
   })
   const choice = new Adw.ComboRow({
     title: "Built-in Palette",

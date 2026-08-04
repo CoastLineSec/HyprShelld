@@ -23,6 +23,14 @@ defaults:
       "id": "coastline"
     }
   },
+  "theme": {
+    "enabled": true,
+    "variant": "dark",
+    "shell": {
+      "colors": true,
+      "fluidGlass": true
+    }
+  },
   "fluidGlass": {
     "enabled": false,
     "material": {
@@ -84,7 +92,11 @@ defaults:
 | --- | --- | --- | --- |
 | `version` | Integer `2` | Required | Selects the configuration schema. |
 | `diagnostics.level` | `debug`, `info`, `warning`, or `error` | `info` | Sets the minimum diagnostic level after configuration loads. |
-| `colors.source.id` | `coastline`, `nord`, or `dracula` | `coastline` | Selects a complete dark and light palette. Palette selection does not currently recolor the shell or applications. |
+| `colors.source.id` | `coastline`, `nord`, or `dracula` | `coastline` | Selects the complete dark and light palette available to the theme. |
+| `theme.enabled` | Boolean | `true` | Applies HyprShelld visual styling. `false` restores native GTK styling and disables shell glass surfaces. |
+| `theme.variant` | `dark` or `light` | `dark` | Selects the active palette variant and matching Fluid Glass calibration. |
+| `theme.shell.colors` | Boolean | `true` | Applies the selected palette to shell surfaces. `false` keeps native GTK colors. |
+| `theme.shell.fluidGlass` | Boolean | `true` | Allows shell surfaces to use Fluid Glass when the global integration and per-panel setting are also enabled. |
 | `fluidGlass.enabled` | Boolean | `false` | Enables the HyprFluidGlass v2 session and target lifecycle. The neutral material remains active unless current drawing is confirmed. |
 | `dashPanels.nextOrdinal` | Safe integer of at least `2` | `2` | Reserves the next stable Dash Panel ordinal. Creation is not currently exposed. |
 | `dashPanels.panels` | One through eight panel records; `dash1` is mandatory | Built-in primary panel | Defines the Dash Panel collection. A malformed record costs only itself. |
@@ -237,6 +249,10 @@ Pixel values are design pixels; the compositor applies the output scale once.
   built-in defaults and reports an invalid configuration.
 - Missing fields in a version 2 document use their individual defaults.
 - A missing Colors source defaults to the built-in Coastline palette.
+- Missing Theme fields preserve the current dark themed appearance. Older
+  files that set `fluidGlass.material.lightMode` keep the matching variant.
+- An invalid Theme value rejects reload so it cannot replace the running
+  presentation.
 - A missing `monitorTarget` in a version 2 panel defaults to `all`.
 - A missing `fluidGlassEnabled` in a version 2 panel defaults to `true`.
 - A missing `edge` in a version 2 panel defaults to `top`.
@@ -267,7 +283,7 @@ Settings does.
 [HyprShelld Settings](../settings/index.md) writes `config.json` and asks
 the running shell to reload. It currently covers the built-in palette on the
 Colors page, `fluidGlass.enabled` on the Fluid Glass page,
-`diagnostics.level` under Advanced › Diagnostics, and every
+the Theme controls on the Themes page, `diagnostics.level` under Advanced › Diagnostics, and every
 `dashPanels.panels[0]` field on the Dash Panel page, whose Motion group also
 edits the shell-wide `animations` section — the animate toggle and the speed
 slider. Everything else is edited by hand.

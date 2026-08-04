@@ -6,6 +6,7 @@ import { buildDiagnosticsPage } from "./diagnostics.tsx"
 import { buildFluidGlassPage } from "./fluidGlass.tsx"
 import { buildColorsPage } from "./colors.tsx"
 import { buildHomePage, type HomeNavigate } from "./home.tsx"
+import { buildThemesPage } from "./themes.tsx"
 
 export { SETTINGS_GROUPS, SETTINGS_PAGES } from "./descriptors.ts"
 
@@ -26,6 +27,7 @@ const FACTORIES: Readonly<
   home: ({ navigate }) => buildHomePage(navigate as HomeNavigate),
   "dash-panel": () => buildDashPanelPage(),
   colors: () => buildColorsPage(),
+  themes: () => buildThemesPage(),
   "fluid-glass": () => buildFluidGlassPage(),
   "advanced/diagnostics": () => buildDiagnosticsPage(),
   about: () => buildAboutPage(),

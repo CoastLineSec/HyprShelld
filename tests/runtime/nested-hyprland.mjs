@@ -203,6 +203,10 @@ function colorsComponent(status) {
   return status?.components?.find(({ id }) => id === "colors") ?? null
 }
 
+function themesComponent(status) {
+  return status?.components?.find(({ id }) => id === "themes") ?? null
+}
+
 function assertFloatingGeometry(output, width) {
   assert.equal(output.attachment, "floating")
   assert.equal(output.attachmentReason, "active-workspace-not-maximized")
@@ -493,6 +497,7 @@ async function executeHarness() {
     // The baseline harness runs the shell without motion so every settled
     // assert reads settled values; the morph leg opts in explicitly.
     animations = { enabled: false },
+    theme,
   ) => {
     mkdirSync(shellConfigRoot, { recursive: true })
     writeFileSync(
@@ -503,6 +508,7 @@ async function executeHarness() {
         fluidGlass: {
           enabled: globalFluidGlassEnabled,
         },
+        ...(theme ? { theme } : {}),
         dashPanels: {
           nextOrdinal: 2,
           panels: [{
@@ -657,7 +663,9 @@ async function executeHarness() {
       return parsed?.ok &&
         parsed?.result?.bars?.count > 0 &&
         colorsComponent(parsed?.result)?.state === "operational" &&
+        themesComponent(parsed?.result)?.state === "operational" &&
         parsed?.result?.colors?.state === "published" &&
+        parsed?.result?.theme?.state === "palette" &&
         parsed?.result?.hyprland?.available &&
         parsed?.result?.bars?.outputs?.[0]?.workspace?.available
         ? parsed
@@ -665,18 +673,19 @@ async function executeHarness() {
     })
 
     assert.equal(status.result.running, true)
-    assert.deepEqual(dashComponent(status.result), {
-      id: "dash",
-      kind: "presentation",
-      state: "operational",
-      restarts: 0,
-      lastExitStatus: null,
-      lastFailureCode: null,
-      desiredConfigurationGeneration: 1,
-      appliedConfigurationGeneration: 1,
-      protocolVersion: 1,
-      nextRestartDelayMs: null,
-    })
+    const dash = dashComponent(status.result)
+    assert.equal(dash.id, "dash")
+    assert.equal(dash.kind, "presentation")
+    assert.equal(dash.state, "operational")
+    assert.equal(dash.restarts, 0)
+    assert.equal(dash.lastExitStatus, null)
+    assert.equal(dash.lastFailureCode, null)
+    // A fresh profile presents the native fallback first, then applies the
+    // first palette published by the independently supervised Colors child.
+    assert.equal(dash.desiredConfigurationGeneration, 2)
+    assert.equal(dash.appliedConfigurationGeneration, 2)
+    assert.equal(dash.protocolVersion, 1)
+    assert.equal(dash.nextRestartDelayMs, null)
     assert.deepEqual(colorsComponent(status.result), {
       id: "colors",
       kind: "service",
@@ -689,6 +698,19 @@ async function executeHarness() {
       protocolVersion: 1,
       nextRestartDelayMs: null,
     })
+    const themes = themesComponent(status.result)
+    assert.equal(themes.id, "themes")
+    assert.equal(themes.kind, "service")
+    assert.equal(themes.state, "operational")
+    assert.equal(themes.restarts, 0)
+    assert.equal(themes.desiredConfigurationGeneration, 2)
+    assert.equal(themes.appliedConfigurationGeneration, 2)
+    assert.equal(status.result.theme.state, "palette")
+    assert.equal(status.result.theme.configured.enabled, true)
+    assert.equal(status.result.theme.configured.variant, "dark")
+    assert.equal(status.result.theme.presentation.paletteId, "builtin:coastline")
+    assert.equal(status.result.theme.presentation.fluidGlassEnabled, false)
+    assert.equal(status.result.theme.presentation.fallbackReason, null)
     assert.equal(status.result.colors.source.id, "coastline")
     assert.equal(status.result.colors.palette.paletteId, "builtin:coastline")
     assert.equal(status.result.colors.palette.serviceGeneration, 1)
@@ -754,6 +776,38 @@ async function executeHarness() {
 
     const originalInstance = status.result.bars.outputs[0].instanceId
     const originalNamespace = status.result.bars.outputs[0].namespace
+    writeDashPanelConfig(
+      "Dash Panel",
+      true,
+      { mode: "all" },
+      undefined,
+      true,
+      false,
+      "top",
+      true,
+      { enabled: false },
+      {
+        enabled: false,
+        variant: "dark",
+        shell: { colors: true, fluidGlass: true },
+      },
+    )
+    const nativeThemeReload = run([shellExecutable, "reload"], {
+      env: nestedEnvironment,
+    })
+    assert.equal(nativeThemeReload.status, 0, nativeThemeReload.stderr)
+    const nativeTheme = await poll("native GTK Theme fallback", () => {
+      const current = shellStatus(nestedEnvironment)
+      return current?.theme?.state === "native" &&
+          current?.theme?.presentation?.fallbackReason === "theme-disabled" &&
+          current?.bars?.outputs?.[0]?.presentation === "neutral"
+        ? current
+        : null
+    })
+    assert.equal(nativeTheme.theme.presentation.paletteId, null)
+    assert.equal(nativeTheme.theme.presentation.fluidGlassEnabled, false)
+    assert.equal(nativeTheme.bars.outputs[0].instanceId, originalInstance)
+
     writeDashPanelConfig(
       "Dash Panel",
       true,

@@ -19,6 +19,7 @@ const BUNDLES = [
   "hyprshelld.js",
   "hyprshelld-surfaces.js",
   "hyprshelld-colord.js",
+  "hyprshelld-themed.js",
   "hyprshelld-settings.js",
 ]
 

@@ -7,6 +7,7 @@ import type {
 import type { FluidGlassStatus } from "../services/fluidglass/types.ts"
 import type { ComponentHealth } from "../supervision/Component.ts"
 import type { ColorsServiceStatus } from "../colors/types.ts"
+import type { ThemeServiceStatus } from "../themes/types.ts"
 import type {
   StatusHyprland,
   StatusResponse,
@@ -21,6 +22,7 @@ export interface RequestContext {
   hyprland?: StatusHyprland
   components?: readonly ComponentHealth[]
   colors?: ColorsServiceStatus
+  theme?: ThemeServiceStatus
   bars?: BarStatus
 }
 
@@ -228,6 +230,32 @@ function pickColors(
   }
 }
 
+function pickTheme(
+  theme: ThemeServiceStatus | undefined,
+): StatusResponse["theme"] {
+  if (!theme) return null
+  return {
+    state: theme.state,
+    configured: {
+      enabled: theme.configured.enabled,
+      variant: theme.configured.variant,
+      shell: {
+        colors: theme.configured.shell.colors,
+        fluidGlass: theme.configured.shell.fluidGlass,
+      },
+    },
+    presentation: {
+      generation: theme.presentation.generation,
+      generationFingerprint: theme.presentation.generationFingerprint,
+      variant: theme.presentation.variant,
+      paletteId: theme.presentation.paletteId,
+      fluidGlassEnabled: theme.presentation.fluidGlassEnabled,
+      fallbackReason: theme.presentation.fallbackReason,
+    },
+    lastErrorCode: theme.lastErrorCode,
+  }
+}
+
 export function statusResponse(context: RequestContext): StatusResponse {
   return {
     applicationId: "io.github.coastlinesec.hyprshelld",
@@ -274,6 +302,7 @@ export function statusResponse(context: RequestContext): StatusResponse {
       nextRestartDelayMs: component.nextRestartDelayMs,
     })),
     colors: pickColors(context.colors),
+    theme: pickTheme(context.theme),
     bars: pickBars(context.bars),
   }
 }

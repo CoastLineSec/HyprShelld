@@ -29,6 +29,14 @@ export const DEFAULT_CONFIG: HyprShelldConfig = Object.freeze({
       id: "coastline" as const,
     }),
   }),
+  theme: Object.freeze({
+    enabled: true,
+    variant: "dark" as const,
+    shell: Object.freeze({
+      colors: true,
+      fluidGlass: true,
+    }),
+  }),
   fluidGlass: Object.freeze({
     enabled: false,
     material: Object.freeze({

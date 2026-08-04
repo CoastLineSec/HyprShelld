@@ -1,6 +1,7 @@
 import type { DiagnosticLevel } from "../diagnostics/DiagnosticService.ts"
 import type { DashPanelCollection } from "../dash/types.ts"
 import type { ColorsConfig } from "../colors/types.ts"
+import type { ThemeConfig } from "../themes/types.ts"
 
 export const CURRENT_CONFIG_VERSION = 2
 
@@ -64,6 +65,7 @@ export interface HyprShelldConfig {
     level: DiagnosticLevel
   }>
   readonly colors: ColorsConfig
+  readonly theme: ThemeConfig
   readonly fluidGlass: FluidGlassConfig
   readonly dashPanels: DashPanelCollection
   readonly animations: AnimationsConfig

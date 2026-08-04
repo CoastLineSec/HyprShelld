@@ -43,6 +43,8 @@ const SurfacesApplication = GObject.registerClass(
     private readonly assembler = new LineAssembler()
     private host: InProcessSurfaceHost | null = null
     private cssProvider: Gtk.CssProvider | null = null
+    private themeCssProvider: Gtk.CssProvider | null = null
+    private themeFingerprint: string | null = null
 
     private started = false
     private readonly signalSources = new Set<number>()
@@ -152,6 +154,7 @@ const SurfacesApplication = GObject.registerClass(
           const display = Gdk.Display.get_default()
           if (!display) throw new Error("No GDK display is available")
           this.cssProvider = this.loadStyles(display)
+          this.applyThemeStyles(display, configuration)
           const host = new InProcessSurfaceHost({
             application: this,
             display,
@@ -164,6 +167,9 @@ const SurfacesApplication = GObject.registerClass(
           this.host = host
           await host.start(configuration)
         } else {
+          const display = Gdk.Display.get_default()
+          if (!display) throw new Error("No GDK display is available")
+          this.applyThemeStyles(display, configuration)
           await this.host.apply(configuration)
         }
         this.send({
@@ -229,6 +235,30 @@ const SurfacesApplication = GObject.registerClass(
       return provider
     }
 
+    private applyThemeStyles(
+      display: Gdk.Display,
+      configuration: SurfaceHostConfiguration,
+    ): void {
+      if (this.themeFingerprint === configuration.theme.generationFingerprint) {
+        return
+      }
+      if (this.themeCssProvider) {
+        Gtk.StyleContext.remove_provider_for_display(display, this.themeCssProvider)
+        this.themeCssProvider = null
+      }
+      this.themeFingerprint = configuration.theme.generationFingerprint
+      if (configuration.theme.stylesheet.length === 0) return
+
+      const provider = new Gtk.CssProvider()
+      provider.load_from_string(configuration.theme.stylesheet)
+      Gtk.StyleContext.add_provider_for_display(
+        display,
+        provider,
+        Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+      )
+      this.themeCssProvider = provider
+    }
+
     private watchSignal(signal: number): void {
       this.signalSources.add(
         GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal, () => {
@@ -250,7 +280,12 @@ const SurfacesApplication = GObject.registerClass(
       if (display && this.cssProvider) {
         Gtk.StyleContext.remove_provider_for_display(display, this.cssProvider)
       }
+      if (display && this.themeCssProvider) {
+        Gtk.StyleContext.remove_provider_for_display(display, this.themeCssProvider)
+      }
       this.cssProvider = null
+      this.themeCssProvider = null
+      this.themeFingerprint = null
       if (this.started) {
         this.started = false
         this.release()

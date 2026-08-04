@@ -15,7 +15,7 @@ export function buildFluidGlassPage(): Gtk.Widget {
   const group = new Adw.PreferencesGroup({
     title: "Fluid Glass",
     description:
-      "Shell panels are drawn with the compositor's glass material. Without it they use a neutral material that follows your theme.",
+      "Shell panels use the compositor's glass material when both the global integration and Theme surface policy allow it. Otherwise they use the neutral material.",
   })
   const enabled = new Adw.SwitchRow({
     title: "Fluid Glass",

@@ -113,6 +113,11 @@ test("loads and freezes a valid configuration", async () => {
     version: 2,
     diagnostics: { level: "debug" },
     colors: { source: { kind: "builtin", id: "nord" } },
+    theme: {
+      enabled: true,
+      variant: "light",
+      shell: { colors: true, fluidGlass: true },
+    },
     animations: { enabled: false, durationMs: 250 },
     fluidGlass: {
       enabled: true,
@@ -372,6 +377,62 @@ test("invalid Colors intent rejects reload instead of changing the palette", () 
     assert.deepEqual(result.effective.colors, DEFAULT_CONFIG.colors)
     assert.equal(
       result.diagnostics.some(({ code }) => code === "invalid-colors"),
+      true,
+    )
+  }
+})
+
+test("Theme defaults preserve current shell styling and glass eligibility", () => {
+  const result = validateConfigDocument({ version: 2 })
+  assert.deepEqual(result.effective.theme, {
+    enabled: true,
+    variant: "dark",
+    shell: { colors: true, fluidGlass: true },
+  })
+  assert.equal(Object.isFrozen(result.effective.theme), true)
+  assert.equal(Object.isFrozen(result.effective.theme.shell), true)
+})
+
+test("Theme accepts native fallback and independent shell surface intent", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    theme: {
+      enabled: false,
+      variant: "light",
+      shell: { colors: false, fluidGlass: false },
+    },
+  })
+  assert.equal(result.validity, "valid")
+  assert.deepEqual(result.effective.theme, {
+    enabled: false,
+    variant: "light",
+    shell: { colors: false, fluidGlass: false },
+  })
+  assert.equal(result.effective.fluidGlass.material.lightMode, true)
+})
+
+test("a missing Theme keeps the previous light material intent", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    fluidGlass: { material: { lightMode: true } },
+  })
+  assert.equal(result.effective.theme.variant, "light")
+  assert.equal(result.effective.fluidGlass.material.lightMode, true)
+})
+
+test("invalid Theme intent rejects reload instead of changing presentation", () => {
+  for (const theme of [
+    false,
+    { enabled: "yes" },
+    { variant: "system" },
+    { shell: false },
+    { shell: { colors: "yes" } },
+    { shell: { fluidGlass: 1 } },
+  ]) {
+    const result = validateConfigDocument({ version: 2, theme })
+    assert.equal(result.validity, "invalid", JSON.stringify(theme))
+    assert.equal(
+      result.diagnostics.some(({ code }) => code === "invalid-theme"),
       true,
     )
   }

@@ -1,6 +1,6 @@
 window.hyprshelld-bar-window {
   background: transparent;
-  color: rgba(248, 250, 255, 0.96);
+  color: @window_fg_color;
 }
 
 /*
@@ -9,11 +9,11 @@ window.hyprshelld-bar-window {
  * describe different rectangles. This stylesheet owns appearance only.
  */
 .hyprshelld-bar-surface {
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: rgba(20, 24, 34, 0.88);
+  border: 1px solid alpha(@window_fg_color, 0.24);
+  background: alpha(@window_bg_color, 0.92);
   box-shadow:
-    inset 0 1px rgba(255, 255, 255, 0.16),
-    0 8px 28px rgba(0, 0, 0, 0.24);
+    inset 0 1px alpha(@window_fg_color, 0.16),
+    0 8px 28px alpha(black, 0.24);
 }
 
 .hyprshelld-bar-horizontal {
@@ -63,7 +63,7 @@ window.hyprshelld-bar-window {
 }
 
 .hyprshelld-bar-clock {
-  color: rgba(248, 250, 255, 0.92);
+  color: alpha(@window_fg_color, 0.92);
 }
 
 .hyprshelld-bar-vertical .hyprshelld-bar-workspace-id,
@@ -75,9 +75,9 @@ window.hyprshelld-bar-window {
 .hyprshelld-bar-vertical .hyprshelld-bar-clock-date,
 .hyprshelld-bar-vertical .hyprshelld-bar-clock-period {
   font-size: 0.82em;
-  color: rgba(226, 232, 244, 0.82);
+  color: alpha(@window_fg_color, 0.82);
 }
 
 .hyprshelld-bar-unavailable {
-  color: rgba(226, 232, 244, 0.62);
+  color: alpha(@window_fg_color, 0.62);
 }

@@ -28,6 +28,16 @@ import {
 } from "../surfaces/SupervisedSurfaceHost.ts"
 import type { SurfaceHostConfiguration } from "../surfaces/SurfaceHost.ts"
 import type { StatusResponse } from "./status.ts"
+import type { ColorsServiceStatus } from "../colors/types.ts"
+import {
+  SupervisedThemeHost,
+  resolveThemeExecutable,
+} from "../themes/SupervisedThemeHost.ts"
+import {
+  NATIVE_THEME_PRESENTATION,
+  type ThemePresentation,
+  type ThemeServiceConfiguration,
+} from "../themes/types.ts"
 
 const APPLICATION_ID = "io.github.coastlinesec.hyprshelld"
 const SIGINT = 2
@@ -35,12 +45,35 @@ const SIGTERM = 15
 
 function surfaceConfiguration(
   effective: HyprShelldConfig,
+  theme: ThemePresentation,
 ): SurfaceHostConfiguration {
   return {
     panels: effective.dashPanels.panels,
-    fluidGlass: effective.fluidGlass,
+    fluidGlass: {
+      enabled: theme.fluidGlassEnabled,
+      material: {
+        ...effective.fluidGlass.material,
+        lightMode: theme.variant === "light",
+      },
+    },
     animations: effective.animations,
+    theme,
   }
+}
+
+function themeConfiguration(
+  effective: HyprShelldConfig,
+  colors: ColorsServiceStatus | null,
+): ThemeServiceConfiguration {
+  const palette =
+    colors?.snapshot && colors.darkValid && colors.lightValid
+      ? colors.snapshot.bundle
+      : null
+  return Object.freeze({
+    theme: effective.theme,
+    palette,
+    globalFluidGlassEnabled: effective.fluidGlass.enabled,
+  })
 }
 
 export const HyprShelldApplication = GObject.registerClass(
@@ -54,6 +87,12 @@ export const HyprShelldApplication = GObject.registerClass(
     private readonly signalSources = new Set<number>()
     private surfaceHost: SupervisedSurfaceHost | null = null
     private colorsHost: SupervisedColorsHost | null = null
+    private themeHost: SupervisedThemeHost | null = null
+    private effectiveConfiguration: HyprShelldConfig | null = null
+    private stopColorsSubscription: (() => void) | null = null
+    private themeConfigurationKey: string | null = null
+    private surfaceConfigurationKey: string | null = null
+    private themeReconciliation: Promise<void> = Promise.resolve()
     private started = false
     private stopping: Promise<void> | null = null
 
@@ -78,8 +117,9 @@ export const HyprShelldApplication = GObject.registerClass(
       this.configurationReloader = new ConfigurationReloadController({
         load: () => this.configService.load(),
         apply: async ({ effective }) => {
+          this.effectiveConfiguration = effective
           await this.colorsHost?.apply(effective.colors)
-          await this.surfaceHost?.apply(surfaceConfiguration(effective))
+          await this.queueThemeReconciliation()
           this.diagnostics.setMinimumLevel(effective.diagnostics.level)
         },
         applied: ({ validity }) => {
@@ -195,9 +235,10 @@ export const HyprShelldApplication = GObject.registerClass(
     }
 
     private async currentStatus(): Promise<StatusResponse> {
-      const [surfaces, colors] = await Promise.all([
+      const [surfaces, colors, themes] = await Promise.all([
         this.surfaceHost?.getStatus() ?? Promise.resolve(null),
         this.colorsHost?.getStatus() ?? Promise.resolve(null),
+        this.themeHost?.getStatus() ?? Promise.resolve(null),
       ])
       const context: RequestContext = {
         configuration: {
@@ -215,6 +256,7 @@ export const HyprShelldApplication = GObject.registerClass(
           : undefined,
         components: this.components.health,
         colors: colors ?? undefined,
+        theme: themes ?? undefined,
         bars: surfaces?.bars,
       }
       return statusResponse(context)
@@ -246,22 +288,97 @@ export const HyprShelldApplication = GObject.registerClass(
           new GioConfigFileSystem(),
         ),
       })
+      const themes = new SupervisedThemeHost({
+        executable: resolveThemeExecutable(),
+        diagnostics: this.diagnostics,
+      })
       this.surfaceHost = host
       this.colorsHost = colors
+      this.themeHost = themes
+      this.stopColorsSubscription = colors.subscribe(() => {
+        if (this.lifecycle?.started) {
+          void this.queueThemeReconciliation().catch(() => undefined)
+        }
+      })
       this.lifecycle = new ShellLifecycle({
         loadConfiguration: () => this.configService.load(),
         configurationLoaded: ({ effective }) => {
+          this.effectiveConfiguration = effective
           this.diagnostics.setMinimumLevel(effective.diagnostics.level)
         },
         startColors: ({ effective }) => colors.start(effective.colors),
         stopColors: () => colors.stop(),
+        startThemes: async ({ effective }) => {
+          const colorsStatus = await colors.getStatus()
+          const configuration = themeConfiguration(effective, colorsStatus)
+          await themes.start(configuration)
+          this.themeConfigurationKey = JSON.stringify(configuration)
+        },
+        stopThemes: () => themes.stop(),
         startSurfaces: ({ effective }) =>
-          host.start(surfaceConfiguration(effective)),
+          this.startSurfaces(host, effective, themes.presentation),
         stopSurfaces: () => host.stop(),
       })
       await this.lifecycle.start()
       this.components.register(host)
       this.components.register(colors)
+      this.components.register(themes)
+      await this.queueThemeReconciliation()
+    }
+
+    private async startSurfaces(
+      host: SupervisedSurfaceHost,
+      effective: HyprShelldConfig,
+      presentation: ThemePresentation,
+    ): Promise<void> {
+      const configuration = surfaceConfiguration(effective, presentation)
+      this.surfaceConfigurationKey = JSON.stringify(configuration)
+      await host.start(configuration)
+    }
+
+    private queueThemeReconciliation(): Promise<void> {
+      const reconciliation = this.themeReconciliation.then(() =>
+        this.reconcileTheme()
+      )
+      this.themeReconciliation = reconciliation.catch((error: unknown) => {
+        this.diagnostics.warning(
+          "theme-reconcile-failed",
+          "The shell theme could not be reconciled",
+          { message: error instanceof Error ? error.message : String(error) },
+        )
+      })
+      return reconciliation
+    }
+
+    private async reconcileTheme(): Promise<void> {
+      const effective = this.effectiveConfiguration
+      const colors = this.colorsHost
+      const themes = this.themeHost
+      if (!effective || !colors || !themes) return
+      const colorStatus = await colors.getStatus()
+      const configuration = themeConfiguration(effective, colorStatus)
+      const key = JSON.stringify(configuration)
+      if (key !== this.themeConfigurationKey) {
+        await themes.apply(configuration)
+        this.themeConfigurationKey = key
+      }
+      const themeStatus = await themes.getStatus()
+      await this.applySurfacePresentation(
+        themeStatus?.presentation ?? NATIVE_THEME_PRESENTATION,
+      )
+    }
+
+    private async applySurfacePresentation(
+      presentation: ThemePresentation,
+    ): Promise<void> {
+      const effective = this.effectiveConfiguration
+      const host = this.surfaceHost
+      if (!effective || !host || !this.lifecycle?.started) return
+      const configuration = surfaceConfiguration(effective, presentation)
+      const key = JSON.stringify(configuration)
+      if (key === this.surfaceConfigurationKey) return
+      await host.apply(configuration)
+      this.surfaceConfigurationKey = key
     }
 
     private stopShell(): Promise<void> {
@@ -294,10 +411,17 @@ export const HyprShelldApplication = GObject.registerClass(
         )
       }
       this.lifecycle = null
+      this.stopColorsSubscription?.()
+      this.stopColorsSubscription = null
       if (this.surfaceHost) this.components.unregister(this.surfaceHost.id)
       if (this.colorsHost) this.components.unregister(this.colorsHost.id)
+      if (this.themeHost) this.components.unregister(this.themeHost.id)
       this.surfaceHost = null
       this.colorsHost = null
+      this.themeHost = null
+      this.effectiveConfiguration = null
+      this.themeConfigurationKey = null
+      this.surfaceConfigurationKey = null
 
       this.started = false
       this.release()

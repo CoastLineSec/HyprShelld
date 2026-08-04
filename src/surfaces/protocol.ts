@@ -105,6 +105,8 @@ export function parseSupervisorMessage(line: string): SupervisorMessage | null {
       candidate.fluidGlass === null ||
       typeof candidate.animations !== "object" ||
       candidate.animations === null ||
+      typeof candidate.theme !== "object" ||
+      candidate.theme === null ||
       typeof value.configurationGeneration !== "number" ||
       !Number.isSafeInteger(value.configurationGeneration) ||
       value.configurationGeneration < 1

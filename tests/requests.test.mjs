@@ -36,6 +36,7 @@ test("defaults to a status response", () => {
     running: true,
     components: [],
     colors: null,
+    theme: null,
     bars: {
       count: 0,
       glass: 0,
@@ -90,6 +91,26 @@ test("reports service ownership without exposing plugin secrets", () => {
       fallbackReason: null,
       lastErrorCode: null,
       token: "colors-owner-token",
+    }),
+    theme: /** @type {any} */ ({
+      state: "palette",
+      configured: {
+        enabled: true,
+        variant: "dark",
+        shell: { colors: true, fluidGlass: true },
+      },
+      presentation: {
+        state: "palette",
+        generation: 4,
+        generationFingerprint: "fnv1a64:theme",
+        variant: "dark",
+        paletteId: "builtin:coastline",
+        stylesheet: "private generated CSS",
+        fluidGlassEnabled: true,
+        fallbackReason: null,
+      },
+      lastErrorCode: null,
+      token: "theme-owner-token",
     }),
     hyprland: {
       available: true,
@@ -295,6 +316,23 @@ test("reports service ownership without exposing plugin secrets", () => {
     }),
   })
   assert.equal(result.configuration.validity, "valid")
+  assert.deepEqual(result.theme, {
+    state: "palette",
+    configured: {
+      enabled: true,
+      variant: "dark",
+      shell: { colors: true, fluidGlass: true },
+    },
+    presentation: {
+      generation: 4,
+      generationFingerprint: "fnv1a64:theme",
+      variant: "dark",
+      paletteId: "builtin:coastline",
+      fluidGlassEnabled: true,
+      fallbackReason: null,
+    },
+    lastErrorCode: null,
+  })
   assert.deepEqual(result.components, [{
     id: "dash",
     kind: "presentation",

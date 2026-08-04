@@ -23,6 +23,7 @@ import {
   type ConfigValidity,
   type HyprShelldConfig,
 } from "./types.ts"
+import type { ThemeConfig } from "../themes/types.ts"
 
 const LOG_LEVELS = new Set(["debug", "info", "warning", "error"])
 const COLOR = /^#[0-9A-Fa-f]{6}$/
@@ -43,6 +44,11 @@ function freezeConfig(config: HyprShelldConfig): HyprShelldConfig {
     diagnostics: Object.freeze({ ...config.diagnostics }),
     colors: Object.freeze({
       source: Object.freeze({ ...config.colors.source }),
+    }),
+    theme: Object.freeze({
+      enabled: config.theme.enabled,
+      variant: config.theme.variant,
+      shell: Object.freeze({ ...config.theme.shell }),
     }),
     fluidGlass: Object.freeze({
       enabled: config.fluidGlass.enabled,
@@ -73,6 +79,117 @@ function freezeConfig(config: HyprShelldConfig): HyprShelldConfig {
         ),
       ),
     }),
+  })
+}
+
+function readTheme(
+  value: unknown,
+  compatibilityVariant: ThemeConfig["variant"],
+  diagnostics: ConfigDiagnostic[],
+): Readonly<{ theme: ThemeConfig; invalid: boolean }> {
+  if (value === undefined) {
+    return Object.freeze({
+      theme: Object.freeze({
+        ...DEFAULT_CONFIG.theme,
+        variant: compatibilityVariant,
+        shell: DEFAULT_CONFIG.theme.shell,
+      }),
+      invalid: false,
+    })
+  }
+  if (!isObject(value)) {
+    diagnostics.push({
+      severity: "error",
+      code: "invalid-theme",
+      path: "theme",
+      message: "Expected a Theme configuration object",
+    })
+    return Object.freeze({ theme: DEFAULT_CONFIG.theme, invalid: true })
+  }
+  unknownFields(value, new Set(["enabled", "variant", "shell"]), "theme", diagnostics)
+
+  let invalid = false
+  let enabled = DEFAULT_CONFIG.theme.enabled
+  let variant = compatibilityVariant
+  let shellColors = DEFAULT_CONFIG.theme.shell.colors
+  let shellFluidGlass = DEFAULT_CONFIG.theme.shell.fluidGlass
+
+  if (value.enabled !== undefined) {
+    if (typeof value.enabled === "boolean") enabled = value.enabled
+    else {
+      invalid = true
+      diagnostics.push({
+        severity: "error",
+        code: "invalid-theme",
+        path: "theme.enabled",
+        message: "Expected a boolean",
+      })
+    }
+  }
+  if (value.variant !== undefined) {
+    if (value.variant === "dark" || value.variant === "light") {
+      variant = value.variant
+    } else {
+      invalid = true
+      diagnostics.push({
+        severity: "error",
+        code: "invalid-theme",
+        path: "theme.variant",
+        message: "Expected dark or light",
+      })
+    }
+  }
+  if (value.shell !== undefined) {
+    if (!isObject(value.shell)) {
+      invalid = true
+      diagnostics.push({
+        severity: "error",
+        code: "invalid-theme",
+        path: "theme.shell",
+        message: "Expected a shell theme object",
+      })
+    } else {
+      unknownFields(
+        value.shell,
+        new Set(["colors", "fluidGlass"]),
+        "theme.shell",
+        diagnostics,
+      )
+      if (value.shell.colors !== undefined) {
+        if (typeof value.shell.colors === "boolean") shellColors = value.shell.colors
+        else {
+          invalid = true
+          diagnostics.push({
+            severity: "error",
+            code: "invalid-theme",
+            path: "theme.shell.colors",
+            message: "Expected a boolean",
+          })
+        }
+      }
+      if (value.shell.fluidGlass !== undefined) {
+        if (typeof value.shell.fluidGlass === "boolean") {
+          shellFluidGlass = value.shell.fluidGlass
+        } else {
+          invalid = true
+          diagnostics.push({
+            severity: "error",
+            code: "invalid-theme",
+            path: "theme.shell.fluidGlass",
+            message: "Expected a boolean",
+          })
+        }
+      }
+    }
+  }
+
+  return Object.freeze({
+    theme: Object.freeze({
+      enabled,
+      variant,
+      shell: Object.freeze({ colors: shellColors, fluidGlass: shellFluidGlass }),
+    }),
+    invalid,
   })
 }
 
@@ -718,6 +835,7 @@ export function validateConfigDocument(value: unknown): ValidationResult {
           "version",
           "diagnostics",
           "colors",
+          "theme",
           "fluidGlass",
           "dashPanels",
           "animations",
@@ -917,6 +1035,13 @@ export function validateConfigDocument(value: unknown): ValidationResult {
     }
   }
 
+  const themeResult = readTheme(
+    migrating ? undefined : value.theme,
+    lightMode ? "light" : "dark",
+    diagnostics,
+  )
+  const theme = themeResult.theme
+
   let animationsEnabled = DEFAULT_CONFIG.animations.enabled
   let animationDurationMs = DEFAULT_CONFIG.animations.durationMs
   if (value.animations !== undefined && !migrating) {
@@ -973,13 +1098,14 @@ export function validateConfigDocument(value: unknown): ValidationResult {
     version: CURRENT_CONFIG_VERSION,
     diagnostics: { level },
     colors: { source: colorSource },
+    theme,
     fluidGlass: {
       enabled,
       material: {
         glassLevel: required("glassLevel"),
         blurLevel: numbers.get("blurLevel") ?? null,
         tintLevel: numbers.get("tintLevel") ?? null,
-        lightMode,
+        lightMode: theme.variant === "light",
         tintColor,
         refraction: required("refraction"),
         rimBand: required("rimBand"),
@@ -1023,6 +1149,7 @@ export function validateConfigDocument(value: unknown): ValidationResult {
       invalidFloatingGeometry ||
       invalidPanelFluidGlass ||
       invalidPanelEdge ||
+      themeResult.invalid ||
       invalidColors
       ? "invalid"
       : recovered

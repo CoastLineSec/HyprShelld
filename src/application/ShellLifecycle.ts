@@ -5,6 +5,8 @@ export interface ShellLifecycleHooks {
   configurationLoaded(result: ConfigLoadResult): void
   startColors?(result: ConfigLoadResult): Promise<void>
   stopColors?(): Promise<void>
+  startThemes?(result: ConfigLoadResult): Promise<void>
+  stopThemes?(): Promise<void>
   startSurfaces(result: ConfigLoadResult): Promise<void>
   stopSurfaces(): Promise<void>
 }
@@ -16,6 +18,7 @@ export class ShellLifecycle {
   private stopPromise: Promise<void> | null = null
   private surfacesStarted = false
   private colorsStarted = false
+  private themesStarted = false
 
   constructor(hooks: ShellLifecycleHooks) {
     this.hooks = hooks
@@ -60,6 +63,10 @@ export class ShellLifecycle {
       this.colorsStarted = true
       await this.hooks.startColors(configuration)
     }
+    if (this.hooks.startThemes) {
+      this.themesStarted = true
+      await this.hooks.startThemes(configuration)
+    }
     // Ownership is claimed before the call so a partial start is still unwound.
     this.surfacesStarted = true
     await this.hooks.startSurfaces(configuration)
@@ -88,6 +95,13 @@ export class ShellLifecycle {
           firstError ??= error
         }
       }
+      if (this.themesStarted && this.hooks.stopThemes) {
+        try {
+          await this.hooks.stopThemes()
+        } catch (error) {
+          firstError ??= error
+        }
+      }
       if (this.colorsStarted && this.hooks.stopColors) {
         try {
           await this.hooks.stopColors()
@@ -98,6 +112,7 @@ export class ShellLifecycle {
     } finally {
       this.surfacesStarted = false
       this.colorsStarted = false
+      this.themesStarted = false
       this.state = "idle"
     }
     if (firstError !== null) throw firstError

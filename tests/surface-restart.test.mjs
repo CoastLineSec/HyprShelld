@@ -20,6 +20,7 @@ const configuration = {
   panels: [{ id: "dash1" }],
   fluidGlass: { enabled: false },
   animations: { enabled: true },
+  theme: {},
 }
 
 test("the worker greeting negotiates an exact protocol and component", () => {

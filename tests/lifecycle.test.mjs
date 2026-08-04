@@ -65,6 +65,57 @@ test("starts Colors before presentation and stops in reverse order", async () =>
   ])
 })
 
+test("starts Colors, Themes, then presentation and stops in reverse order", async () => {
+  const calls = []
+  const lifecycle = new ShellLifecycle({
+    async loadConfiguration() { calls.push("config.load"); return configResult() },
+    configurationLoaded() { calls.push("config.apply") },
+    async startColors() { calls.push("colors.start") },
+    async stopColors() { calls.push("colors.stop") },
+    async startThemes() { calls.push("themes.start") },
+    async stopThemes() { calls.push("themes.stop") },
+    async startSurfaces() { calls.push("surfaces.start") },
+    async stopSurfaces() { calls.push("surfaces.stop") },
+  })
+  await lifecycle.start()
+  await lifecycle.stop()
+  assert.deepEqual(calls, [
+    "config.load",
+    "config.apply",
+    "colors.start",
+    "themes.start",
+    "surfaces.start",
+    "surfaces.stop",
+    "themes.stop",
+    "colors.stop",
+  ])
+})
+
+test("a Theme startup failure unwinds both owned services", async () => {
+  const calls = []
+  const lifecycle = new ShellLifecycle({
+    async loadConfiguration() { return configResult() },
+    configurationLoaded() {},
+    async startColors() { calls.push("colors.start") },
+    async stopColors() { calls.push("colors.stop") },
+    async startThemes() {
+      calls.push("themes.start")
+      throw new Error("theme failed")
+    },
+    async stopThemes() { calls.push("themes.stop") },
+    async startSurfaces() { calls.push("surfaces.start") },
+    async stopSurfaces() { calls.push("surfaces.stop") },
+  })
+  await assert.rejects(lifecycle.start(), /theme failed/)
+  await lifecycle.stop()
+  assert.deepEqual(calls, [
+    "colors.start",
+    "themes.start",
+    "themes.stop",
+    "colors.stop",
+  ])
+})
+
 test("a presentation startup failure unwinds the already-owned Colors child", async () => {
   const calls = []
   const lifecycle = new ShellLifecycle({

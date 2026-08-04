@@ -53,6 +53,7 @@ export class SupervisedColorsHost
   private readonly stateStore: ColorsStateStore | null
   private retainedStatus: ColorsServiceStatus | null = null
   private stateWriteQueue: Promise<void> = Promise.resolve()
+  private readonly listeners = new Set<(status: ColorsServiceStatus) => void>()
 
   constructor(options: SupervisedColorsHostOptions) {
     this.diagnostics = options.diagnostics
@@ -102,6 +103,12 @@ export class SupervisedColorsHost
     return (await this.process.getStatus()) ?? this.retained()
   }
 
+  subscribe(listener: (status: ColorsServiceStatus) => void): () => void {
+    this.listeners.add(listener)
+    if (this.retainedStatus) listener(this.retainedStatus)
+    return () => this.listeners.delete(listener)
+  }
+
   async start(configuration: ColorsConfig): Promise<void> {
     try {
       const retained = await this.stateStore?.load()
@@ -142,6 +149,7 @@ export class SupervisedColorsHost
   private remember(status: ColorsServiceStatus): ColorsServiceStatus {
     if (!status.snapshot || !status.darkValid || !status.lightValid) return status
     const previous = this.retainedStatus?.snapshot
+    const previousState = this.retainedStatus?.state ?? null
     const same =
       previous?.bundle.generationFingerprint ===
       status.snapshot.bundle.generationFingerprint
@@ -156,6 +164,9 @@ export class SupervisedColorsHost
       }),
     })
     this.retainedStatus = normalized
+    if (!same || status.state !== previousState) {
+      for (const listener of this.listeners) listener(normalized)
+    }
     if (this.stateStore && !same) {
       this.stateWriteQueue = this.stateWriteQueue
         .then(() => this.stateStore!.save(normalized))

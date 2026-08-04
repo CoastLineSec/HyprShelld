@@ -10,6 +10,11 @@ import type { BarStatus } from "../bar/types.ts"
 import type { FluidGlassStatus } from "../services/fluidglass/types.ts"
 import type { ComponentHealth } from "../supervision/Component.ts"
 import type { BuiltinColorSource, PaletteProvenance } from "../colors/types.ts"
+import type {
+  ThemeFallbackReason,
+  ThemePresentationState,
+  ThemeVariant,
+} from "../themes/types.ts"
 
 export interface StatusColors {
   readonly state: "published" | "retained" | "unavailable"
@@ -25,6 +30,24 @@ export interface StatusColors {
   readonly darkValid: boolean
   readonly lightValid: boolean
   readonly fallbackReason: string | null
+  readonly lastErrorCode: string | null
+}
+
+export interface StatusTheme {
+  readonly state: ThemePresentationState
+  readonly configured: Readonly<{
+    enabled: boolean
+    variant: ThemeVariant
+    shell: Readonly<{ colors: boolean; fluidGlass: boolean }>
+  }>
+  readonly presentation: Readonly<{
+    generation: number
+    generationFingerprint: string
+    variant: ThemeVariant
+    paletteId: string | null
+    fluidGlassEnabled: boolean
+    fallbackReason: ThemeFallbackReason
+  }>
   readonly lastErrorCode: string | null
 }
 
@@ -77,5 +100,6 @@ export interface StatusResponse {
   readonly running: boolean
   readonly components: readonly ComponentHealth[]
   readonly colors: StatusColors | null
+  readonly theme: StatusTheme | null
   readonly bars: BarStatus
 }

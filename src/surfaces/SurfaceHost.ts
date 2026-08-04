@@ -22,6 +22,7 @@ import type { HyprlandStatus } from "../services/hyprland/types.ts"
 import type { CommandRunner } from "../services/process/CommandRunner.ts"
 import { ClockService } from "../services/time/ClockService.ts"
 import { SurfaceManager } from "./SurfaceManager.ts"
+import type { ThemePresentation } from "../themes/types.ts"
 
 // The shell surfaces and their compositor material, behind one contract.
 //
@@ -35,12 +36,22 @@ export interface SurfaceHostConfiguration {
   readonly panels: readonly DashPanelDefinition[]
   readonly fluidGlass: FluidGlassConfig
   readonly animations: AnimationsConfig
+  readonly theme: ThemePresentation
 }
 
 export interface SurfaceHostStatus {
   readonly fluidGlass: FluidGlassStatus
   readonly hyprland: HyprlandStatus
   readonly bars: BarStatus | undefined
+  readonly theme: Readonly<{
+    state: ThemePresentation["state"]
+    variant: ThemePresentation["variant"]
+    paletteId: string | null
+    generation: number
+    generationFingerprint: string
+    fluidGlassEnabled: boolean
+    fallbackReason: ThemePresentation["fallbackReason"]
+  }>
 }
 
 export interface SurfaceHost {
@@ -71,6 +82,7 @@ export class InProcessSurfaceHost implements SurfaceHost {
   private readonly surfaces: SurfaceManager
   private readonly dashAnimations: DashLayerAnimations
   private lastAnimations: AnimationsConfig | null = null
+  private theme: ThemePresentation | null = null
   private stopConfigSubscription: (() => void) | null = null
   private readonly eventSocketPath: string
   private readonly compositorInstance: string
@@ -138,6 +150,16 @@ export class InProcessSurfaceHost implements SurfaceHost {
       fluidGlass: this.fluidGlass.status,
       hyprland: this.hyprland.status,
       bars: this.surfacesStarted ? this.surfaces.status : undefined,
+      theme: {
+        state: this.theme?.state ?? "native",
+        variant: this.theme?.variant ?? "dark",
+        paletteId: this.theme?.paletteId ?? null,
+        generation: this.theme?.generation ?? 0,
+        generationFingerprint:
+          this.theme?.generationFingerprint ?? "native:unconfigured",
+        fluidGlassEnabled: this.theme?.fluidGlassEnabled ?? false,
+        fallbackReason: this.theme?.fallbackReason ?? "theme-disabled",
+      },
     }
   }
 
@@ -156,6 +178,7 @@ export class InProcessSurfaceHost implements SurfaceHost {
   private async startOnce(
     configuration: SurfaceHostConfiguration,
   ): Promise<void> {
+    this.theme = configuration.theme
     this.surfaces.setAnimations(configuration.animations)
     await this.surfaces.setPanelDefinitions(
       configuration.panels,
@@ -219,6 +242,7 @@ export class InProcessSurfaceHost implements SurfaceHost {
   async apply(
     configuration: SurfaceHostConfiguration,
   ): Promise<"applied"> {
+    this.theme = configuration.theme
     this.lastAnimations = configuration.animations
     void this.dashAnimations.apply(configuration.animations)
     this.surfaces.setAnimations(configuration.animations)
@@ -283,6 +307,7 @@ export class InProcessSurfaceHost implements SurfaceHost {
     this.hyprlandStarted = false
     this.fluidGlassStarted = false
     this.surfacesStarted = false
+    this.theme = null
 
     if (firstError !== null) {
       throw firstError
