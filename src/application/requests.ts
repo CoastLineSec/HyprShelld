@@ -243,6 +243,11 @@ function pickTheme(
         colors: theme.configured.shell.colors,
         fluidGlass: theme.configured.shell.fluidGlass,
       },
+      applications: {
+        ghostty: {
+          mode: theme.configured.applications.ghostty.mode,
+        },
+      },
     },
     presentation: {
       generation: theme.presentation.generation,
@@ -252,6 +257,16 @@ function pickTheme(
       fluidGlassEnabled: theme.presentation.fluidGlassEnabled,
       fallbackReason: theme.presentation.fallbackReason,
     },
+    targets: theme.targets.map((target) => ({
+      id: target.id,
+      requestedMode: target.requestedMode,
+      effectiveMode: target.effectiveMode,
+      state: target.state,
+      detected: target.detected,
+      generationFingerprint: target.generationFingerprint,
+      reload: target.reload,
+      fallbackReason: target.fallbackReason,
+    })),
     lastErrorCode: theme.lastErrorCode,
   }
 }

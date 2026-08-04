@@ -11,8 +11,12 @@ import type { FluidGlassStatus } from "../services/fluidglass/types.ts"
 import type { ComponentHealth } from "../supervision/Component.ts"
 import type { BuiltinColorSource, PaletteProvenance } from "../colors/types.ts"
 import type {
+  ApplicationThemeMode,
   ThemeFallbackReason,
   ThemePresentationState,
+  ThemeTargetFallbackReason,
+  ThemeTargetReloadState,
+  ThemeTargetState,
   ThemeVariant,
 } from "../themes/types.ts"
 
@@ -39,6 +43,9 @@ export interface StatusTheme {
     enabled: boolean
     variant: ThemeVariant
     shell: Readonly<{ colors: boolean; fluidGlass: boolean }>
+    applications: Readonly<{
+      ghostty: Readonly<{ mode: ApplicationThemeMode }>
+    }>
   }>
   readonly presentation: Readonly<{
     generation: number
@@ -48,6 +55,16 @@ export interface StatusTheme {
     fluidGlassEnabled: boolean
     fallbackReason: ThemeFallbackReason
   }>
+  readonly targets: readonly Readonly<{
+    id: "ghostty"
+    requestedMode: ApplicationThemeMode
+    effectiveMode: ApplicationThemeMode
+    state: ThemeTargetState
+    detected: boolean
+    generationFingerprint: string | null
+    reload: ThemeTargetReloadState
+    fallbackReason: ThemeTargetFallbackReason
+  }>[]
   readonly lastErrorCode: string | null
 }
 

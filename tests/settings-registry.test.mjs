@@ -626,6 +626,19 @@ test("Settings resolves every icon through the active GTK icon theme", () => {
   assert.doesNotMatch(home, /new Gtk\.Image\(\{ iconName/)
 })
 
+test("Themes exposes only implemented Ghostty ownership modes", () => {
+  const source = readFileSync(
+    join(projectRoot, "src", "settings", "pages", "themes.tsx"),
+    "utf8",
+  )
+  assert.match(source, /\["App Default", "HyprShelld Colors"\]/)
+  assert.match(
+    source,
+    /\["theme", "applications", "ghostty", "mode"\]/,
+  )
+  assert.doesNotMatch(source, /Ghostty Fluid Glass|Custom Ghostty Material/)
+})
+
 test("the Dash Panel page includes the live geometry preview", () => {
   const factories = readFileSync(
     join(projectRoot, "src", "settings", "pages", "index.ts"),

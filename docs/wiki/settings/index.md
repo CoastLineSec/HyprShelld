@@ -32,7 +32,7 @@ scaling, colour scheme, accessibility settings, and reduced-motion preference.
 | Home | HyprShelld service state, connected monitors, and useful destinations |
 | Dash Panel | Live preview, visibility, edge, monitor targeting, motion, material, and floating geometry |
 | Colors | Built-in dark and light palette selection and previews |
-| Themes | Dark or light appearance, shell colors, Fluid Glass surface policy, and native GTK fallback |
+| Themes | Dark or light appearance, shell colors, Fluid Glass surface policy, Ghostty colors, and native fallback |
 | Fluid Glass | Whether shell panels use the glass material |
 | Advanced › Diagnostics | Current shell state and diagnostic detail |
 | About | Application and configuration locations |
@@ -42,9 +42,10 @@ running, Settings requests a live reload. When it is not running, the saved
 configuration is used the next time HyprShelld starts.
 
 The Colors page provides Coastline, Nord, and Dracula. The Themes page applies
-the selected dark or light variant to shell surfaces. Turning the HyprShelld
-theme off restores native GTK styling. Fluid Glass also requires the global
-Fluid Glass integration and the surface switches that apply to each panel.
+the selected dark or light variant to shell surfaces and can apply its terminal
+palette to Ghostty. Turning the HyprShelld theme off restores native styling.
+Fluid Glass also requires the global Fluid Glass integration and the surface
+switches that apply to each panel.
 
 ### Dash Panel
 

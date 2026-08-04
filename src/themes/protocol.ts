@@ -5,12 +5,13 @@ import type {
   ThemePresentation,
   ThemeServiceConfiguration,
   ThemeServiceStatus,
+  ThemeTargetStatus,
   ThemeVariant,
 } from "./types.ts"
 
 export const THEME_COMPONENT_ID = "themes"
-export const THEME_PROTOCOL_VERSION = 1
-export const THEME_REQUEST_TIMEOUT_MS = 2_000
+export const THEME_PROTOCOL_VERSION = 2
+export const THEME_REQUEST_TIMEOUT_MS = 6_000
 
 export type ThemeSupervisorMessage =
   | Readonly<{
@@ -74,13 +75,19 @@ function parsed(line: string): Record<string, unknown> | null {
 export function parseThemeConfig(value: unknown): ThemeConfig | null {
   const theme = record(value)
   const shell = record(theme?.shell)
+  const applications = record(theme?.applications)
+  const ghostty = record(applications?.ghostty)
   if (
-    !theme || !exactKeys(theme, ["enabled", "variant", "shell"]) ||
+    !theme ||
+    !exactKeys(theme, ["enabled", "variant", "shell", "applications"]) ||
     typeof theme.enabled !== "boolean" ||
     (theme.variant !== "dark" && theme.variant !== "light") ||
     !shell || !exactKeys(shell, ["colors", "fluidGlass"]) ||
     typeof shell.colors !== "boolean" ||
-    typeof shell.fluidGlass !== "boolean"
+    typeof shell.fluidGlass !== "boolean" ||
+    !applications || !exactKeys(applications, ["ghostty"]) ||
+    !ghostty || !exactKeys(ghostty, ["mode"]) ||
+    (ghostty.mode !== "default" && ghostty.mode !== "colors")
   ) return null
   return Object.freeze({
     enabled: theme.enabled,
@@ -88,6 +95,9 @@ export function parseThemeConfig(value: unknown): ThemeConfig | null {
     shell: Object.freeze({
       colors: shell.colors,
       fluidGlass: shell.fluidGlass,
+    }),
+    applications: Object.freeze({
+      ghostty: Object.freeze({ mode: ghostty.mode }),
     }),
   })
 }
@@ -166,15 +176,73 @@ function parsePresentation(value: unknown): ThemePresentation | null {
   })
 }
 
+function parseTargetStatus(value: unknown): ThemeTargetStatus | null {
+  const target = record(value)
+  if (
+    !target || !exactKeys(target, [
+      "id",
+      "requestedMode",
+      "effectiveMode",
+      "state",
+      "detected",
+      "generationFingerprint",
+      "reload",
+      "fallbackReason",
+    ]) ||
+    target.id !== "ghostty" ||
+    !(target.requestedMode === "default" || target.requestedMode === "colors") ||
+    !(target.effectiveMode === "default" || target.effectiveMode === "colors") ||
+    !(["default", "applied", "retained", "unavailable", "failed"] as const)
+      .includes(target.state as "default") ||
+    typeof target.detected !== "boolean" ||
+    !(target.generationFingerprint === null ||
+      typeof target.generationFingerprint === "string") ||
+    !(["not-requested", "reloaded", "not-running", "unavailable", "failed"] as const)
+      .includes(target.reload as "not-requested") ||
+    !([
+      null,
+      "theme-disabled",
+      "app-default",
+      "palette-unavailable",
+      "target-unavailable",
+      "configuration-conflict",
+      "read-failed",
+      "write-failed",
+      "cleanup-failed",
+      "reload-failed",
+    ] as const).includes(target.fallbackReason as null)
+  ) return null
+  return Object.freeze({
+    id: "ghostty" as const,
+    requestedMode: target.requestedMode as ThemeTargetStatus["requestedMode"],
+    effectiveMode: target.effectiveMode as ThemeTargetStatus["effectiveMode"],
+    state: target.state as ThemeTargetStatus["state"],
+    detected: target.detected,
+    generationFingerprint: target.generationFingerprint as string | null,
+    reload: target.reload as ThemeTargetStatus["reload"],
+    fallbackReason: target.fallbackReason as ThemeTargetStatus["fallbackReason"],
+  })
+}
+
 export function parseThemeStatus(value: unknown): ThemeServiceStatus | null {
   const status = record(value)
-  if (!status || !exactKeys(status, ["state", "configured", "presentation", "lastErrorCode"])) {
+  if (!status || !exactKeys(status, [
+    "state",
+    "configured",
+    "presentation",
+    "targets",
+    "lastErrorCode",
+  ])) {
     return null
   }
   const configured = parseThemeConfig(status.configured)
   const presentation = parsePresentation(status.presentation)
+  const targets = Array.isArray(status.targets)
+    ? status.targets.map(parseTargetStatus)
+    : null
   if (
     !configured || !presentation ||
+    !targets || targets.some((target) => target === null) ||
     status.state !== presentation.state ||
     !(status.lastErrorCode === null || typeof status.lastErrorCode === "string")
   ) return null
@@ -182,6 +250,7 @@ export function parseThemeStatus(value: unknown): ThemeServiceStatus | null {
     state: presentation.state,
     configured,
     presentation,
+    targets: Object.freeze(targets as ThemeTargetStatus[]),
     lastErrorCode: status.lastErrorCode as string | null,
   })
 }

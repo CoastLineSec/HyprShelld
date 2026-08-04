@@ -2,6 +2,16 @@ import type { ColorPaletteBundle } from "../colors/types.ts"
 
 export type ThemeVariant = "dark" | "light"
 
+export type ApplicationThemeMode = "default" | "colors"
+
+export interface ApplicationThemeConfig {
+  readonly mode: ApplicationThemeMode
+}
+
+export interface ThemeApplicationsConfig {
+  readonly ghostty: ApplicationThemeConfig
+}
+
 export interface ThemeConfig {
   readonly enabled: boolean
   readonly variant: ThemeVariant
@@ -9,6 +19,7 @@ export interface ThemeConfig {
     colors: boolean
     fluidGlass: boolean
   }>
+  readonly applications: ThemeApplicationsConfig
 }
 
 export interface ThemeServiceConfiguration {
@@ -24,6 +35,43 @@ export type ThemeFallbackReason =
   | "shell-colors-disabled"
   | "palette-unavailable"
   | null
+
+export type ThemeTargetState =
+  | "default"
+  | "applied"
+  | "retained"
+  | "unavailable"
+  | "failed"
+
+export type ThemeTargetReloadState =
+  | "not-requested"
+  | "reloaded"
+  | "not-running"
+  | "unavailable"
+  | "failed"
+
+export type ThemeTargetFallbackReason =
+  | "theme-disabled"
+  | "app-default"
+  | "palette-unavailable"
+  | "target-unavailable"
+  | "configuration-conflict"
+  | "read-failed"
+  | "write-failed"
+  | "cleanup-failed"
+  | "reload-failed"
+  | null
+
+export interface ThemeTargetStatus {
+  readonly id: "ghostty"
+  readonly requestedMode: ApplicationThemeMode
+  readonly effectiveMode: ApplicationThemeMode
+  readonly state: ThemeTargetState
+  readonly detected: boolean
+  readonly generationFingerprint: string | null
+  readonly reload: ThemeTargetReloadState
+  readonly fallbackReason: ThemeTargetFallbackReason
+}
 
 /** Complete, immutable input for one presentation process. */
 export interface ThemePresentation {
@@ -41,6 +89,7 @@ export interface ThemeServiceStatus {
   readonly state: ThemePresentationState
   readonly configured: ThemeConfig
   readonly presentation: ThemePresentation
+  readonly targets: readonly ThemeTargetStatus[]
   readonly lastErrorCode: string | null
 }
 

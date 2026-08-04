@@ -6,8 +6,16 @@ import GObject from "gi://GObject?version=2.0"
 import { exit, programArgs } from "system"
 
 import { DiagnosticService } from "../diagnostics/DiagnosticService.ts"
+import { AgsCommandRunner } from "../services/process/AgsCommandRunner.ts"
 import { LineAssembler } from "../surfaces/protocol.ts"
 import { ThemeRuntime } from "./ThemeRuntime.ts"
+import {
+  GhosttyThemeAdapter,
+  reloadGhostty,
+  resolveGhosttyThemePaths,
+} from "./adapters/GhosttyThemeAdapter.ts"
+import { GioThemeTargetFileSystem } from "./adapters/GioThemeTargetFileSystem.ts"
+import { ThemeTargetManager } from "./adapters/ThemeTargetManager.ts"
 import {
   THEME_COMPONENT_ID,
   THEME_PROTOCOL_VERSION,
@@ -24,12 +32,24 @@ const SIGTERM = 15
 const ThemeApplication = GObject.registerClass(
   class ThemeApplication extends Gio.Application {
     private readonly diagnostics = new DiagnosticService()
-    private readonly runtime = new ThemeRuntime()
+    private readonly commandRunner = new AgsCommandRunner()
+    private readonly runtime = new ThemeRuntime(new ThemeTargetManager([
+      new GhosttyThemeAdapter({
+        fileSystem: new GioThemeTargetFileSystem(),
+        paths: resolveGhosttyThemePaths({
+          XDG_CONFIG_HOME: GLib.getenv("XDG_CONFIG_HOME") ?? undefined,
+          HOME: GLib.getenv("HOME") ?? undefined,
+        }),
+        detected: () => GLib.find_program_in_path("ghostty") !== null,
+        reload: () => reloadGhostty(this.commandRunner),
+      }),
+    ]))
     private readonly assembler = new LineAssembler()
     private readonly signalSources = new Set<number>()
     private stdin: Gio.InputStream | null = null
     private stdout: Gio.OutputStream | null = null
     private writeQueue: Promise<void> = Promise.resolve()
+    private configureQueue: Promise<void> = Promise.resolve()
     private started = false
 
     constructor() {
@@ -101,30 +121,32 @@ const ThemeApplication = GObject.registerClass(
         })
         return
       }
-      try {
-        const result = this.runtime.configure(message.configuration)
-        this.send({
-          type: "result",
-          protocolVersion: THEME_PROTOCOL_VERSION,
-          id: message.id,
-          appliedConfigurationGeneration: message.configurationGeneration,
-          status: result.status,
-        })
-        if (result.published) {
+      this.configureQueue = this.configureQueue.then(async () => {
+        try {
+          const result = await this.runtime.configure(message.configuration)
           this.send({
-            type: "theme-published",
+            type: "result",
             protocolVersion: THEME_PROTOCOL_VERSION,
+            id: message.id,
+            appliedConfigurationGeneration: message.configurationGeneration,
             status: result.status,
           })
+          if (result.published) {
+            this.send({
+              type: "theme-published",
+              protocolVersion: THEME_PROTOCOL_VERSION,
+              status: result.status,
+            })
+          }
+        } catch (error) {
+          this.send({
+            type: "result",
+            protocolVersion: THEME_PROTOCOL_VERSION,
+            id: message.id,
+            error: error instanceof Error ? error.message : String(error),
+          })
         }
-      } catch (error) {
-        this.send({
-          type: "result",
-          protocolVersion: THEME_PROTOCOL_VERSION,
-          id: message.id,
-          error: error instanceof Error ? error.message : String(error),
-        })
-      }
+      })
     }
 
     private send(message: ThemeWorkerMessage): void {

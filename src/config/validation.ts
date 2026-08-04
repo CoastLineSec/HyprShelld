@@ -49,6 +49,9 @@ function freezeConfig(config: HyprShelldConfig): HyprShelldConfig {
       enabled: config.theme.enabled,
       variant: config.theme.variant,
       shell: Object.freeze({ ...config.theme.shell }),
+      applications: Object.freeze({
+        ghostty: Object.freeze({ ...config.theme.applications.ghostty }),
+      }),
     }),
     fluidGlass: Object.freeze({
       enabled: config.fluidGlass.enabled,
@@ -93,6 +96,7 @@ function readTheme(
         ...DEFAULT_CONFIG.theme,
         variant: compatibilityVariant,
         shell: DEFAULT_CONFIG.theme.shell,
+        applications: DEFAULT_CONFIG.theme.applications,
       }),
       invalid: false,
     })
@@ -106,13 +110,19 @@ function readTheme(
     })
     return Object.freeze({ theme: DEFAULT_CONFIG.theme, invalid: true })
   }
-  unknownFields(value, new Set(["enabled", "variant", "shell"]), "theme", diagnostics)
+  unknownFields(
+    value,
+    new Set(["enabled", "variant", "shell", "applications"]),
+    "theme",
+    diagnostics,
+  )
 
   let invalid = false
   let enabled = DEFAULT_CONFIG.theme.enabled
   let variant = compatibilityVariant
   let shellColors = DEFAULT_CONFIG.theme.shell.colors
   let shellFluidGlass = DEFAULT_CONFIG.theme.shell.fluidGlass
+  let ghosttyMode = DEFAULT_CONFIG.theme.applications.ghostty.mode
 
   if (value.enabled !== undefined) {
     if (typeof value.enabled === "boolean") enabled = value.enabled
@@ -182,12 +192,63 @@ function readTheme(
       }
     }
   }
+  if (value.applications !== undefined) {
+    if (!isObject(value.applications)) {
+      invalid = true
+      diagnostics.push({
+        severity: "error",
+        code: "invalid-theme",
+        path: "theme.applications",
+        message: "Expected an application theme object",
+      })
+    } else {
+      unknownFields(
+        value.applications,
+        new Set(["ghostty"]),
+        "theme.applications",
+        diagnostics,
+      )
+      if (value.applications.ghostty !== undefined) {
+        if (!isObject(value.applications.ghostty)) {
+          invalid = true
+          diagnostics.push({
+            severity: "error",
+            code: "invalid-theme",
+            path: "theme.applications.ghostty",
+            message: "Expected a Ghostty theme object",
+          })
+        } else {
+          unknownFields(
+            value.applications.ghostty,
+            new Set(["mode"]),
+            "theme.applications.ghostty",
+            diagnostics,
+          )
+          const mode = value.applications.ghostty.mode
+          if (mode === "default" || mode === "colors") {
+            ghosttyMode = mode
+          } else if (mode !== undefined) {
+            invalid = true
+            diagnostics.push({
+              severity: "error",
+              code: "invalid-theme",
+              path: "theme.applications.ghostty.mode",
+              message: "Expected default or colors",
+            })
+          }
+        }
+      }
+    }
+  }
 
   return Object.freeze({
     theme: Object.freeze({
       enabled,
       variant,
       shell: Object.freeze({ colors: shellColors, fluidGlass: shellFluidGlass }),
+      applications: Object.freeze({
+        ghostty: Object.freeze({ mode: ghosttyMode }),
+      }),
     }),
     invalid,
   })

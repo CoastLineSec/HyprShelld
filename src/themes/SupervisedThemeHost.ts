@@ -17,8 +17,6 @@ import {
   type ThemeWorkerMessage,
 } from "./protocol.ts"
 import {
-  NATIVE_THEME_PRESENTATION,
-  type ThemePresentation,
   type ThemeServiceConfiguration,
   type ThemeServiceStatus,
 } from "./types.ts"
@@ -47,6 +45,7 @@ export class SupervisedThemeHost
     ThemeEvent
   >
   private current: ThemeServiceStatus | null = null
+  private readonly listeners = new Set<(status: ThemeServiceStatus) => void>()
 
   constructor(options: Readonly<{ executable: string; diagnostics: DiagnosticService }>) {
     this.process = new SupervisedProcess<
@@ -81,7 +80,7 @@ export class SupervisedThemeHost
         }),
       },
       normalizeStatus: (status) => this.remember(status),
-      event: (event) => this.remember(event.status),
+      event: (event) => this.publish(event.status),
     })
   }
 
@@ -89,12 +88,14 @@ export class SupervisedThemeHost
     return this.process.health
   }
 
-  get presentation(): ThemePresentation {
-    return this.current?.presentation ?? NATIVE_THEME_PRESENTATION
-  }
-
   async getStatus(): Promise<ThemeServiceStatus | null> {
     return (await this.process.getStatus()) ?? this.current
+  }
+
+  subscribe(listener: (status: ThemeServiceStatus) => void): () => void {
+    this.listeners.add(listener)
+    if (this.current) listener(this.current)
+    return () => this.listeners.delete(listener)
   }
 
   start(configuration: ThemeServiceConfiguration): Promise<void> {
@@ -115,6 +116,12 @@ export class SupervisedThemeHost
 
   private remember(status: ThemeServiceStatus): ThemeServiceStatus {
     this.current = status
+    return status
+  }
+
+  private publish(status: ThemeServiceStatus): ThemeServiceStatus {
+    this.current = status
+    for (const listener of this.listeners) listener(status)
     return status
   }
 }

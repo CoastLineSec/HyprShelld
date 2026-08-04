@@ -36,6 +36,9 @@ export const DEFAULT_CONFIG: HyprShelldConfig = Object.freeze({
       colors: true,
       fluidGlass: true,
     }),
+    applications: Object.freeze({
+      ghostty: Object.freeze({ mode: "default" as const }),
+    }),
   }),
   fluidGlass: Object.freeze({
     enabled: false,

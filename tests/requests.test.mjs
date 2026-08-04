@@ -98,6 +98,7 @@ test("reports service ownership without exposing plugin secrets", () => {
         enabled: true,
         variant: "dark",
         shell: { colors: true, fluidGlass: true },
+        applications: { ghostty: { mode: "colors" } },
       },
       presentation: {
         state: "palette",
@@ -109,6 +110,17 @@ test("reports service ownership without exposing plugin secrets", () => {
         fluidGlassEnabled: true,
         fallbackReason: null,
       },
+      targets: [{
+        id: "ghostty",
+        requestedMode: "colors",
+        effectiveMode: "colors",
+        state: "applied",
+        detected: true,
+        generationFingerprint: "fnv1a64:ghostty",
+        reload: "reloaded",
+        fallbackReason: null,
+        privatePath: "/home/example/.config/ghostty/config",
+      }],
       lastErrorCode: null,
       token: "theme-owner-token",
     }),
@@ -322,6 +334,7 @@ test("reports service ownership without exposing plugin secrets", () => {
       enabled: true,
       variant: "dark",
       shell: { colors: true, fluidGlass: true },
+      applications: { ghostty: { mode: "colors" } },
     },
     presentation: {
       generation: 4,
@@ -331,6 +344,16 @@ test("reports service ownership without exposing plugin secrets", () => {
       fluidGlassEnabled: true,
       fallbackReason: null,
     },
+    targets: [{
+      id: "ghostty",
+      requestedMode: "colors",
+      effectiveMode: "colors",
+      state: "applied",
+      detected: true,
+      generationFingerprint: "fnv1a64:ghostty",
+      reload: "reloaded",
+      fallbackReason: null,
+    }],
     lastErrorCode: null,
   })
   assert.deepEqual(result.components, [{

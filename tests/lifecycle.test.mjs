@@ -12,6 +12,10 @@ const surfaceHostSource = readFileSync(
   join(projectRoot, "src", "surfaces", "SurfaceHost.ts"),
   "utf8",
 )
+const applicationSource = readFileSync(
+  join(projectRoot, "src", "application", "HyprShelldApplication.ts"),
+  "utf8",
+)
 
 function configResult() {
   return {
@@ -89,6 +93,20 @@ test("starts Colors, Themes, then presentation and stops in reverse order", asyn
     "themes.stop",
     "colors.stop",
   ])
+})
+
+test("presentation startup is native before authoritative Theme reconciliation", () => {
+  const startShell = applicationSource.slice(
+    applicationSource.indexOf("private async startShell"),
+    applicationSource.indexOf("private async startSurfaces"),
+  )
+  assert.match(
+    startShell,
+    /this\.startSurfaces\(host, effective, NATIVE_THEME_PRESENTATION\)/,
+  )
+  assert.doesNotMatch(startShell, /this\.startSurfaces\(host, effective, themes\.presentation\)/)
+  assert.match(startShell, /themes\.subscribe\(\(\) => \{/)
+  assert.match(applicationSource, /this\.stopThemeSubscription\?\.\(\)/)
 })
 
 test("a Theme startup failure unwinds both owned services", async () => {

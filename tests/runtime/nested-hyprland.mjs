@@ -660,8 +660,12 @@ async function executeHarness() {
       const result = run([shellExecutable, "status"], { env: nestedEnvironment })
       if (result.status !== 0) return null
       const parsed = JSON.parse(result.stdout)
+      const dash = dashComponent(parsed?.result)
       return parsed?.ok &&
         parsed?.result?.bars?.count > 0 &&
+        dash?.desiredConfigurationGeneration >= 2 &&
+        dash?.appliedConfigurationGeneration ===
+          dash?.desiredConfigurationGeneration &&
         colorsComponent(parsed?.result)?.state === "operational" &&
         themesComponent(parsed?.result)?.state === "operational" &&
         parsed?.result?.colors?.state === "published" &&
@@ -680,10 +684,16 @@ async function executeHarness() {
     assert.equal(dash.restarts, 0)
     assert.equal(dash.lastExitStatus, null)
     assert.equal(dash.lastFailureCode, null)
-    // A fresh profile presents the native fallback first, then applies the
-    // first palette published by the independently supervised Colors child.
-    assert.equal(dash.desiredConfigurationGeneration, 2)
-    assert.equal(dash.appliedConfigurationGeneration, 2)
+    // Surfaces always claim readable native styling first, then apply the
+    // authoritative palette without depending on child-process timing. A
+    // palette becoming ready between those operations can publish another
+    // complete generation, so settlement rather than an ordinal is the
+    // observable contract.
+    assert.ok(dash.desiredConfigurationGeneration >= 2)
+    assert.equal(
+      dash.appliedConfigurationGeneration,
+      dash.desiredConfigurationGeneration,
+    )
     assert.equal(dash.protocolVersion, 1)
     assert.equal(dash.nextRestartDelayMs, null)
     assert.deepEqual(colorsComponent(status.result), {
@@ -703,14 +713,23 @@ async function executeHarness() {
     assert.equal(themes.kind, "service")
     assert.equal(themes.state, "operational")
     assert.equal(themes.restarts, 0)
-    assert.equal(themes.desiredConfigurationGeneration, 2)
-    assert.equal(themes.appliedConfigurationGeneration, 2)
+    assert.ok([1, 2].includes(themes.desiredConfigurationGeneration))
+    assert.equal(
+      themes.appliedConfigurationGeneration,
+      themes.desiredConfigurationGeneration,
+    )
+    assert.equal(themes.protocolVersion, 2)
     assert.equal(status.result.theme.state, "palette")
     assert.equal(status.result.theme.configured.enabled, true)
     assert.equal(status.result.theme.configured.variant, "dark")
     assert.equal(status.result.theme.presentation.paletteId, "builtin:coastline")
     assert.equal(status.result.theme.presentation.fluidGlassEnabled, false)
     assert.equal(status.result.theme.presentation.fallbackReason, null)
+    assert.deepEqual(status.result.theme.configured.applications, {
+      ghostty: { mode: "default" },
+    })
+    assert.equal(status.result.theme.targets[0].id, "ghostty")
+    assert.equal(status.result.theme.targets[0].effectiveMode, "default")
     assert.equal(status.result.colors.source.id, "coastline")
     assert.equal(status.result.colors.palette.paletteId, "builtin:coastline")
     assert.equal(status.result.colors.palette.serviceGeneration, 1)

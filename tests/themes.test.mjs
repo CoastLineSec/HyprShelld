@@ -20,6 +20,7 @@ function configuration(overrides = {}) {
     enabled: true,
     variant: "dark",
     shell: { colors: true, fluidGlass: true },
+    applications: { ghostty: { mode: "default" } },
   }
   return {
     theme,
@@ -30,9 +31,9 @@ function configuration(overrides = {}) {
   }
 }
 
-test("a complete palette produces one immutable shell presentation", () => {
+test("a complete palette produces one immutable shell presentation", async () => {
   const runtime = new ThemeRuntime()
-  const first = runtime.configure(configuration())
+  const first = await runtime.configure(configuration())
   assert.equal(first.published, true)
   assert.equal(first.status.state, "palette")
   assert.equal(first.status.presentation.paletteId, "builtin:coastline")
@@ -43,7 +44,7 @@ test("a complete palette produces one immutable shell presentation", () => {
   assert.equal(Object.isFrozen(first.status), true)
   assert.equal(Object.isFrozen(first.status.presentation), true)
 
-  const unchanged = runtime.configure(configuration())
+  const unchanged = await runtime.configure(configuration())
   assert.equal(unchanged.published, false)
   assert.equal(
     unchanged.status.presentation.generation,
@@ -51,72 +52,76 @@ test("a complete palette produces one immutable shell presentation", () => {
   )
 })
 
-test("dark and light variants produce distinct palette presentations", () => {
+test("dark and light variants produce distinct palette presentations", async () => {
   const runtime = new ThemeRuntime()
-  const dark = runtime.configure(configuration()).status.presentation
-  const light = runtime.configure(configuration({
+  const dark = (await runtime.configure(configuration())).status.presentation
+  const light = (await runtime.configure(configuration({
     theme: {
       enabled: true,
       variant: "light",
       shell: { colors: true, fluidGlass: true },
+      applications: { ghostty: { mode: "default" } },
     },
-  })).status.presentation
+  }))).status.presentation
   assert.notEqual(dark.generationFingerprint, light.generationFingerprint)
   assert.notEqual(dark.stylesheet, light.stylesheet)
   assert.match(light.stylesheet, /#1A1A1A/i)
 })
 
-test("the master switch restores native GTK and disables shell glass", () => {
-  const presentation = new ThemeRuntime().configure(configuration({
+test("the master switch restores native GTK and disables shell glass", async () => {
+  const presentation = (await new ThemeRuntime().configure(configuration({
     theme: {
       enabled: false,
       variant: "dark",
       shell: { colors: true, fluidGlass: true },
+      applications: { ghostty: { mode: "default" } },
     },
-  })).status.presentation
+  }))).status.presentation
   assert.equal(presentation.state, "native")
   assert.equal(presentation.stylesheet, "")
   assert.equal(presentation.fluidGlassEnabled, false)
   assert.equal(presentation.fallbackReason, "theme-disabled")
 })
 
-test("shell color and Fluid Glass policy remain independent", () => {
-  const nativeGlass = new ThemeRuntime().configure(configuration({
+test("shell color and Fluid Glass policy remain independent", async () => {
+  const nativeGlass = (await new ThemeRuntime().configure(configuration({
     theme: {
       enabled: true,
       variant: "dark",
       shell: { colors: false, fluidGlass: true },
+      applications: { ghostty: { mode: "default" } },
     },
-  })).status.presentation
+  }))).status.presentation
   assert.equal(nativeGlass.state, "native")
   assert.equal(nativeGlass.stylesheet, "")
   assert.equal(nativeGlass.fluidGlassEnabled, true)
   assert.equal(nativeGlass.fallbackReason, "shell-colors-disabled")
 
-  const coloredNeutral = new ThemeRuntime().configure(configuration({
+  const coloredNeutral = (await new ThemeRuntime().configure(configuration({
     theme: {
       enabled: true,
       variant: "dark",
       shell: { colors: true, fluidGlass: false },
+      applications: { ghostty: { mode: "default" } },
     },
-  })).status.presentation
+  }))).status.presentation
   assert.equal(coloredNeutral.state, "palette")
   assert.notEqual(coloredNeutral.stylesheet, "")
   assert.equal(coloredNeutral.fluidGlassEnabled, false)
 })
 
-test("global Fluid Glass disable cannot be bypassed by Theme policy", () => {
-  const presentation = new ThemeRuntime().configure(configuration({
+test("global Fluid Glass disable cannot be bypassed by Theme policy", async () => {
+  const presentation = (await new ThemeRuntime().configure(configuration({
     globalFluidGlassEnabled: false,
-  })).status.presentation
+  }))).status.presentation
   assert.equal(presentation.state, "palette")
   assert.equal(presentation.fluidGlassEnabled, false)
 })
 
-test("a missing requested palette degrades to readable native styling", () => {
-  const presentation = new ThemeRuntime().configure(configuration({
+test("a missing requested palette degrades to readable native styling", async () => {
+  const presentation = (await new ThemeRuntime().configure(configuration({
     palette: null,
-  })).status.presentation
+  }))).status.presentation
   assert.equal(presentation.state, "degraded")
   assert.equal(presentation.stylesheet, "")
   assert.equal(presentation.paletteId, null)
@@ -160,9 +165,9 @@ test("the Theme protocol is strict, correlated, and canonicalizes palettes", () 
   )
 })
 
-test("native base styling follows GTK tokens and generated CSS owns no geometry", () => {
+test("native base styling follows GTK tokens and generated CSS owns no geometry", async () => {
   const base = readFileSync(join(projectRoot, "src/styles/bar.css"), "utf8")
-  const generated = new ThemeRuntime().configure(configuration())
+  const generated = (await new ThemeRuntime().configure(configuration()))
     .status.presentation.stylesheet
   assert.match(base, /@window_bg_color/)
   assert.match(base, /@window_fg_color/)

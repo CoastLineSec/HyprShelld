@@ -90,6 +90,7 @@ export const HyprShelldApplication = GObject.registerClass(
     private themeHost: SupervisedThemeHost | null = null
     private effectiveConfiguration: HyprShelldConfig | null = null
     private stopColorsSubscription: (() => void) | null = null
+    private stopThemeSubscription: (() => void) | null = null
     private themeConfigurationKey: string | null = null
     private surfaceConfigurationKey: string | null = null
     private themeReconciliation: Promise<void> = Promise.resolve()
@@ -300,6 +301,11 @@ export const HyprShelldApplication = GObject.registerClass(
           void this.queueThemeReconciliation().catch(() => undefined)
         }
       })
+      this.stopThemeSubscription = themes.subscribe(() => {
+        if (this.lifecycle?.started) {
+          void this.queueThemeReconciliation().catch(() => undefined)
+        }
+      })
       this.lifecycle = new ShellLifecycle({
         loadConfiguration: () => this.configService.load(),
         configurationLoaded: ({ effective }) => {
@@ -315,8 +321,13 @@ export const HyprShelldApplication = GObject.registerClass(
           this.themeConfigurationKey = JSON.stringify(configuration)
         },
         stopThemes: () => themes.stop(),
+        // Presentation startup is deliberately deterministic: surfaces claim
+        // readable native styling first, then reconciliation applies the
+        // authoritative Theme generation. Sampling the child between spawn
+        // and its first result made Fluid Glass startup depend on process
+        // scheduling.
         startSurfaces: ({ effective }) =>
-          this.startSurfaces(host, effective, themes.presentation),
+          this.startSurfaces(host, effective, NATIVE_THEME_PRESENTATION),
         stopSurfaces: () => host.stop(),
       })
       await this.lifecycle.start()
@@ -413,6 +424,8 @@ export const HyprShelldApplication = GObject.registerClass(
       this.lifecycle = null
       this.stopColorsSubscription?.()
       this.stopColorsSubscription = null
+      this.stopThemeSubscription?.()
+      this.stopThemeSubscription = null
       if (this.surfaceHost) this.components.unregister(this.surfaceHost.id)
       if (this.colorsHost) this.components.unregister(this.colorsHost.id)
       if (this.themeHost) this.components.unregister(this.themeHost.id)

@@ -44,6 +44,20 @@ export function buildThemesPage(): Gtk.Widget {
   shell.add(glass)
   page.add(shell)
 
+  const applications = new Adw.PreferencesGroup({
+    title: "Applications",
+    description:
+      "Choose whether supported applications keep their own appearance or use HyprShelld Colors.",
+  })
+  const ghostty = new Adw.ComboRow({
+    title: "Ghostty",
+    subtitle:
+      "Apply the active terminal palette without changing fonts or layout",
+    model: Gtk.StringList.new(["App Default", "HyprShelld Colors"]),
+  })
+  applications.add(ghostty)
+  page.add(applications)
+
   const runtime = new Adw.PreferencesGroup({ title: "Current Presentation" })
   const applied = new Adw.ActionRow({
     title: "Checking HyprShellThemed…",
@@ -51,6 +65,12 @@ export function buildThemesPage(): Gtk.Widget {
     selectable: false,
   })
   runtime.add(applied)
+  const ghosttyApplied = new Adw.ActionRow({
+    title: "Ghostty — checking…",
+    subtitle: "The application theme state is not available yet",
+    selectable: false,
+  })
+  runtime.add(ghosttyApplied)
   page.add(runtime)
 
   const updateSensitivity = (): void => {
@@ -58,6 +78,7 @@ export function buildThemesPage(): Gtk.Widget {
     variant.set_sensitive(active)
     colors.set_sensitive(active)
     glass.set_sensitive(active)
+    ghostty.set_sensitive(active)
   }
 
   enabled.connect("notify::active", () => {
@@ -73,6 +94,12 @@ export function buildThemesPage(): Gtk.Widget {
   glass.connect("notify::active", () => {
     change(["theme", "shell", "fluidGlass"], glass.get_active())
   })
+  ghostty.connect("notify::selected", () => {
+    change(
+      ["theme", "applications", "ghostty", "mode"],
+      ghostty.get_selected() === 1 ? "colors" : "default",
+    )
+  })
 
   start(() => {
     enabled.set_active(store.effectiveValue(["theme", "enabled"]) === true)
@@ -83,6 +110,12 @@ export function buildThemesPage(): Gtk.Widget {
     glass.set_active(
       store.effectiveValue(["theme", "shell", "fluidGlass"]) === true,
     )
+    ghostty.set_selected(
+      store.effectiveValue(["theme", "applications", "ghostty", "mode"]) ===
+          "colors"
+        ? 1
+        : 0,
+    )
     updateSensitivity()
   })
 
@@ -92,17 +125,25 @@ export function buildThemesPage(): Gtk.Widget {
       if (status.kind === "not-running") {
         applied.set_title("HyprShelld is not running")
         applied.set_subtitle("Saved theme settings apply when the service starts")
+        ghosttyApplied.set_title("Ghostty — waiting for HyprShelld")
+        ghosttyApplied.set_subtitle(
+          "Saved application settings remain available",
+        )
         return
       }
       if (status.kind === "unavailable") {
         applied.set_title("Theme status unavailable")
         applied.set_subtitle(status.reason)
+        ghosttyApplied.set_title("Ghostty — status unavailable")
+        ghosttyApplied.set_subtitle(status.reason)
         return
       }
       const theme = status.status.theme
       if (!theme) {
         applied.set_title("HyprShellThemed is unavailable")
         applied.set_subtitle("Shell surfaces use native GTK styling")
+        ghosttyApplied.set_title("Ghostty — App Default")
+        ghosttyApplied.set_subtitle("HyprShellThemed is unavailable")
         return
       }
       const source = theme.presentation.paletteId?.replace("builtin:", "")
@@ -117,6 +158,28 @@ export function buildThemesPage(): Gtk.Widget {
         theme.presentation.fluidGlassEnabled
           ? "Fluid Glass surfaces are eligible"
           : theme.presentation.fallbackReason ?? "Fluid Glass surfaces are disabled",
+      )
+      const ghosttyTarget = theme.targets.find(
+        ({ id }) => id === "ghostty",
+      )
+      if (!ghosttyTarget) {
+        ghosttyApplied.set_title("Ghostty — status unavailable")
+        ghosttyApplied.set_subtitle("No application theme status was reported")
+        return
+      }
+      ghosttyApplied.set_title(
+        ghosttyTarget.effectiveMode === "colors"
+          ? "Ghostty — HyprShelld Colors"
+          : "Ghostty — App Default",
+      )
+      ghosttyApplied.set_subtitle(
+        ghosttyTarget.state === "applied"
+          ? ghosttyTarget.reload === "reloaded"
+            ? "Applied to the running terminal"
+            : "Applied; new terminal windows use the selected colors"
+          : ghosttyTarget.state === "retained"
+            ? "The last valid colors remain active"
+            : ghosttyTarget.fallbackReason ?? ghosttyTarget.state,
       )
     })
     return GLib.SOURCE_REMOVE

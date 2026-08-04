@@ -29,6 +29,11 @@ defaults:
     "shell": {
       "colors": true,
       "fluidGlass": true
+    },
+    "applications": {
+      "ghostty": {
+        "mode": "default"
+      }
     }
   },
   "fluidGlass": {
@@ -93,10 +98,11 @@ defaults:
 | `version` | Integer `2` | Required | Selects the configuration schema. |
 | `diagnostics.level` | `debug`, `info`, `warning`, or `error` | `info` | Sets the minimum diagnostic level after configuration loads. |
 | `colors.source.id` | `coastline`, `nord`, or `dracula` | `coastline` | Selects the complete dark and light palette available to the theme. |
-| `theme.enabled` | Boolean | `true` | Applies HyprShelld visual styling. `false` restores native GTK styling and disables shell glass surfaces. |
+| `theme.enabled` | Boolean | `true` | Applies HyprShelld visual styling. `false` restores native styling for the shell and managed applications. |
 | `theme.variant` | `dark` or `light` | `dark` | Selects the active palette variant and matching Fluid Glass calibration. |
 | `theme.shell.colors` | Boolean | `true` | Applies the selected palette to shell surfaces. `false` keeps native GTK colors. |
 | `theme.shell.fluidGlass` | Boolean | `true` | Allows shell surfaces to use Fluid Glass when the global integration and per-panel setting are also enabled. |
+| `theme.applications.ghostty.mode` | `default` or `colors` | `default` | Keeps Ghostty's own appearance or applies the active HyprShelld terminal palette. |
 | `fluidGlass.enabled` | Boolean | `false` | Enables the HyprFluidGlass v2 session and target lifecycle. The neutral material remains active unless current drawing is confirmed. |
 | `dashPanels.nextOrdinal` | Safe integer of at least `2` | `2` | Reserves the next stable Dash Panel ordinal. Creation is not currently exposed. |
 | `dashPanels.panels` | One through eight panel records; `dash1` is mandatory | Built-in primary panel | Defines the Dash Panel collection. A malformed record costs only itself. |
@@ -209,6 +215,28 @@ material even when the global integration is enabled:
 
 `./build/hyprshelld reload` applies this setting without recreating the panel. Enabling
 it keeps the neutral material visible until current glass drawing is confirmed.
+
+### Application colors
+
+Ghostty keeps its existing appearance by default. To apply the selected
+HyprShelld Colors palette without changing Ghostty's fonts or layout:
+
+```json
+{
+  "version": 2,
+  "theme": {
+    "applications": {
+      "ghostty": {
+        "mode": "colors"
+      }
+    }
+  }
+}
+```
+
+`./build/hyprshelld reload` applies the change. Returning the mode to `default`
+removes only HyprShelld's managed theme and restores the user's Ghostty
+configuration.
 
 ### Material
 

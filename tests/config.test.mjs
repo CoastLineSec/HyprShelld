@@ -117,6 +117,7 @@ test("loads and freezes a valid configuration", async () => {
       enabled: true,
       variant: "light",
       shell: { colors: true, fluidGlass: true },
+      applications: { ghostty: { mode: "default" } },
     },
     animations: { enabled: false, durationMs: 250 },
     fluidGlass: {
@@ -388,9 +389,12 @@ test("Theme defaults preserve current shell styling and glass eligibility", () =
     enabled: true,
     variant: "dark",
     shell: { colors: true, fluidGlass: true },
+    applications: { ghostty: { mode: "default" } },
   })
   assert.equal(Object.isFrozen(result.effective.theme), true)
   assert.equal(Object.isFrozen(result.effective.theme.shell), true)
+  assert.equal(Object.isFrozen(result.effective.theme.applications), true)
+  assert.equal(Object.isFrozen(result.effective.theme.applications.ghostty), true)
 })
 
 test("Theme accepts native fallback and independent shell surface intent", () => {
@@ -407,8 +411,39 @@ test("Theme accepts native fallback and independent shell surface intent", () =>
     enabled: false,
     variant: "light",
     shell: { colors: false, fluidGlass: false },
+    applications: { ghostty: { mode: "default" } },
   })
   assert.equal(result.effective.fluidGlass.material.lightMode, true)
+})
+
+test("Theme accepts explicit Ghostty color ownership", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    theme: {
+      applications: {
+        ghostty: { mode: "colors" },
+      },
+    },
+  })
+  assert.equal(result.validity, "valid")
+  assert.equal(result.effective.theme.applications.ghostty.mode, "colors")
+})
+
+test("Theme rejects invalid Ghostty ownership without changing the default", () => {
+  for (const ghostty of [false, { mode: "glass" }, { mode: true }]) {
+    const result = validateConfigDocument({
+      version: 2,
+      theme: { applications: { ghostty } },
+    })
+    assert.equal(result.validity, "invalid", JSON.stringify(ghostty))
+    assert.equal(result.effective.theme.applications.ghostty.mode, "default")
+  }
+})
+
+test("version 1 migration leaves Ghostty under the application default", () => {
+  const result = validateConfigDocument({ version: 1 })
+  assert.equal(result.validity, "migrated")
+  assert.equal(result.effective.theme.applications.ghostty.mode, "default")
 })
 
 test("a missing Theme keeps the previous light material intent", () => {
@@ -428,6 +463,8 @@ test("invalid Theme intent rejects reload instead of changing presentation", () 
     { shell: false },
     { shell: { colors: "yes" } },
     { shell: { fluidGlass: 1 } },
+    { applications: false },
+    { applications: { ghostty: { mode: "glass" } } },
   ]) {
     const result = validateConfigDocument({ version: 2, theme })
     assert.equal(result.validity, "invalid", JSON.stringify(theme))
