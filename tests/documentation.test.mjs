@@ -9,7 +9,7 @@ import { dirname, extname, join, relative, resolve } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { routeRequest } from "../src/application/requests.ts"
+import { parseControlCommand } from "../src/application/controlProtocol.ts"
 import { DEFAULT_CONFIG } from "../src/config/defaults.ts"
 import { validateConfigDocument } from "../src/config/validation.ts"
 
@@ -339,31 +339,8 @@ test("documents exactly the implemented local commands", () => {
   assert.deepEqual(documented, expected)
 
   for (const command of expected.filter((value) => value !== "component restart")) {
-    assert.equal(
-      routeRequest([command], {}).exitCode,
-      0,
-      `${command} must remain implemented`,
-    )
+    assert.equal(parseControlCommand([command]).ok, true)
   }
-  assert.equal(
-    routeRequest(["component", "restart", "dash"], {
-      components: [{
-        id: "dash",
-        kind: "presentation",
-        state: "operational",
-        restarts: 0,
-        lastExitStatus: null,
-        lastFailureCode: null,
-        desiredConfigurationGeneration: 1,
-        appliedConfigurationGeneration: 1,
-        protocolVersion: 1,
-        nextRestartDelayMs: null,
-      }],
-    }).exitCode,
-    0,
-  )
-  assert.equal(
-    routeRequest(["not-a-command"], {}).exitCode,
-    2,
-  )
+  assert.equal(parseControlCommand(["component", "restart", "dash"]).ok, true)
+  assert.equal(parseControlCommand(["not-a-command"]).ok, false)
 })

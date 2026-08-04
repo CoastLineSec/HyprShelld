@@ -22,26 +22,6 @@ export interface RequestContext {
   bars?: BarStatus
 }
 
-export interface RequestResult {
-  action:
-    | "none"
-    | "quit"
-    | "reload"
-    | "launch-settings"
-    | "restart-component"
-  componentId?: string
-  exitCode: number
-  response: string
-}
-
-function success(result: object): RequestResult {
-  return {
-    action: "none",
-    exitCode: 0,
-    response: JSON.stringify({ ok: true, result }),
-  }
-}
-
 // Every branch of the response is picked field by field, never spread or
 // passed through whole. That is the mechanism behind the documented
 // guarantee: a value the shell holds internally — a session token, a raw
@@ -222,7 +202,7 @@ function pickBars(bars: BarStatus | undefined): BarStatus {
   }
 }
 
-function statusResponse(context: RequestContext): StatusResponse {
+export function statusResponse(context: RequestContext): StatusResponse {
   return {
     applicationId: "io.github.coastlinesec.hyprshelld",
     configuration: {
@@ -268,96 +248,5 @@ function statusResponse(context: RequestContext): StatusResponse {
       nextRestartDelayMs: component.nextRestartDelayMs,
     })),
     bars: pickBars(context.bars),
-  }
-}
-
-export function requestNeedsSurfaceStatus(args: readonly string[]): boolean {
-  return (args[0] ?? "status") === "status"
-}
-
-export function routeRequest(
-  args: readonly string[],
-  context: RequestContext,
-): RequestResult {
-  const command = args[0] ?? "status"
-
-  switch (command) {
-    case "ping":
-      return success({ reply: "pong" })
-    case "status":
-      return success(statusResponse(context))
-    case "reload":
-      // Re-reads the configuration file and applies the diagnostic level,
-      // Fluid Glass configuration and the primary Dash Panel definition.
-      // Presentation changes re-prove exact target drawing without changing
-      // the stable panel or runtime-instance identity.
-      return {
-        ...success({ reloading: true }),
-        action: "reload",
-      }
-    case "quit":
-      return {
-        ...success({ quitting: true }),
-        action: "quit",
-      }
-    case "settings":
-      // Opens HyprShelld Settings, which runs as its own independent application. A
-      // second invocation focuses the existing window rather than starting a
-      // second one.
-      return {
-        ...success({ opening: "settings" }),
-        action: "launch-settings",
-      }
-    case "component": {
-      const operation = args[1]
-      const componentId = args[2]
-      if (
-        operation !== "restart" ||
-        !componentId ||
-        args.length !== 3
-      ) {
-        return {
-          action: "none",
-          exitCode: 2,
-          response: JSON.stringify({
-            ok: false,
-            error: {
-              code: "invalid-component-command",
-              message: "Usage: hyprshelld component restart <component-id>",
-            },
-          }),
-        }
-      }
-      if (!context.components?.some(({ id }) => id === componentId)) {
-        return {
-          action: "none",
-          exitCode: 2,
-          response: JSON.stringify({
-            ok: false,
-            error: {
-              code: "unknown-component",
-              message: `Unknown component: ${componentId}`,
-            },
-          }),
-        }
-      }
-      return {
-        ...success({ component: componentId, restarting: true }),
-        action: "restart-component",
-        componentId,
-      }
-    }
-    default:
-      return {
-        action: "none",
-        exitCode: 2,
-        response: JSON.stringify({
-          ok: false,
-          error: {
-            code: "unknown-command",
-            message: `Unknown command: ${command}`,
-          },
-        }),
-      }
   }
 }

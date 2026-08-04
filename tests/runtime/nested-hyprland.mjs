@@ -597,9 +597,48 @@ async function executeHarness() {
       }
       return applicationNameOwned(nestedEnvironment)
     })
+    const controlIntrospection = run(
+      [
+        "gdbus",
+        "introspect",
+        "--session",
+        "--dest",
+        "io.github.coastlinesec.hyprshelld",
+        "--object-path",
+        "/io/github/coastlinesec/hyprshelld/Control",
+      ],
+      { env: nestedEnvironment },
+    )
+    assert.equal(
+      controlIntrospection.status,
+      0,
+      controlIntrospection.stderr || controlIntrospection.stdout,
+    )
+    assert.match(
+      controlIntrospection.stdout,
+      /interface io\.github\.coastlinesec\.hyprshelld\.Control1/,
+    )
+    for (const method of [
+      "Ping",
+      "GetStatus",
+      "Reload",
+      "RestartComponent",
+      "Quit",
+    ]) {
+      assert.match(controlIntrospection.stdout, new RegExp(`\\b${method}\\b`))
+    }
     const ping = run([shellExecutable, "ping"], { env: nestedEnvironment })
     assert.equal(ping.status, 0, ping.stderr || ping.stdout)
     assert.equal(JSON.parse(ping.stdout)?.result?.reply, "pong")
+    const unknownComponent = run(
+      [shellExecutable, "component", "restart", "missing"],
+      { env: nestedEnvironment },
+    )
+    assert.equal(unknownComponent.status, 2, unknownComponent.stderr)
+    assert.equal(
+      JSON.parse(unknownComponent.stdout)?.error?.code,
+      "unknown-component",
+    )
     const status = await poll("the HyprShelld primary application", () => {
       if (shell.exitCode !== null || shell.signalCode !== null) {
         throw new Error("HyprShelld exited before becoming reachable")

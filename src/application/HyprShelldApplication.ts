@@ -3,9 +3,10 @@ import GLib from "gi://GLib?version=2.0"
 import GLibUnix from "gi://GLibUnix?version=2.0"
 import GObject from "gi://GObject?version=2.0"
 
-import { requestNeedsSurfaceStatus, routeRequest } from "./requests.ts"
-import { launchSettings } from "../settings/launch.ts"
+import { statusResponse, type RequestContext } from "./requests.ts"
 import { ShellLifecycle } from "./ShellLifecycle.ts"
+import { DaemonControlService } from "./DaemonControlService.ts"
+import { CONTROL_ACCEPTED } from "./controlProtocol.ts"
 import { ConfigService } from "../config/ConfigService.ts"
 import { ConfigurationReloadController } from "../config/ConfigurationReloadController.ts"
 import { GioConfigFileSystem } from "../config/GioConfigFileSystem.ts"
@@ -18,6 +19,7 @@ import {
   resolveSurfacesExecutable,
 } from "../surfaces/SupervisedSurfaceHost.ts"
 import type { SurfaceHostConfiguration } from "../surfaces/SurfaceHost.ts"
+import type { StatusResponse } from "./status.ts"
 
 const APPLICATION_ID = "io.github.coastlinesec.hyprshelld"
 const SIGINT = 2
@@ -39,6 +41,7 @@ export const HyprShelldApplication = GObject.registerClass(
     private readonly configService: ConfigService
     private readonly configurationReloader: ConfigurationReloadController
     private readonly components = new ComponentRegistry()
+    private readonly control: DaemonControlService
     private lifecycle: ShellLifecycle | null = null
     private readonly signalSources = new Set<number>()
     private surfaceHost: SupervisedSurfaceHost | null = null
@@ -48,7 +51,7 @@ export const HyprShelldApplication = GObject.registerClass(
     constructor() {
       super({
         applicationId: APPLICATION_ID,
-        flags: Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
+        flags: Gio.ApplicationFlags.DEFAULT_FLAGS,
       })
 
       const configPath = selectConfigPath(
@@ -93,6 +96,42 @@ export const HyprShelldApplication = GObject.registerClass(
           )
         },
       })
+      this.control = new DaemonControlService({
+        getStatus: () => this.currentStatus(),
+        reload: () => {
+          GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            void this.configurationReloader.request()
+            return GLib.SOURCE_REMOVE
+          })
+        },
+        restartComponent: async (componentId) => {
+          if (!this.components.has(componentId)) {
+            return {
+              accepted: false,
+              code: "unknown-component",
+              message: `Unknown component: ${componentId}`,
+            }
+          }
+          await this.components.restart(componentId)
+          return CONTROL_ACCEPTED
+        },
+        quit: () => {
+          GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            void this.requestShutdown()
+            return GLib.SOURCE_REMOVE
+          })
+        },
+        failed: (operation, error) => {
+          this.diagnostics.error(
+            "daemon-control-failed",
+            "A daemon control request failed",
+            {
+              operation,
+              message: error instanceof Error ? error.message : String(error),
+            },
+          )
+        },
+      })
 
       this.connect("shutdown", () => {
         void this.stopShell().catch(() => undefined)
@@ -118,69 +157,36 @@ export const HyprShelldApplication = GObject.registerClass(
       })
     }
 
-    vfunc_command_line(commandLine: Gio.ApplicationCommandLine): number {
-      if (!commandLine.isRemote) {
-        // This invocation IS the primary instance. A bare `hyprshelld` is the shell
-        // starting; `hyprshelld <command>` with no shell running is a query that
-        // must answer and exit — activating here is what once let a status
-        // probe (or the Settings app losing a race) boot a whole shell.
-        const args = commandLine.get_arguments()
-        if (args.length > 0) {
-          // Settings must open on a machine where the shell will not boot —
-          // a broken configuration is exactly what it exists to repair — so
-          // it launches directly rather than answering not-running.
-          if (args[0] === "settings") {
-            const launched = launchSettings()
-            commandLine.print_literal(
-              `${JSON.stringify(
-                launched.ok
-                  ? { ok: true, result: { opening: "settings" } }
-                  : {
-                      ok: false,
-                      error: {
-                        code: "settings-launch-failed",
-                        message: launched.error ?? "unknown",
-                      },
-                    },
-              )}\n`,
-            )
-            commandLine.set_exit_status(launched.ok ? 0 : 1)
-            commandLine.done()
-            return launched.ok ? 0 : 1
-          }
-          commandLine.print_literal(
-            `${JSON.stringify({
-              ok: false,
-              error: {
-                code: "shell-not-running",
-                message: "No HyprShelld instance is running",
-              },
-            })}\n`,
-          )
-          commandLine.set_exit_status(3)
-          commandLine.done()
-          return 3
-        }
-        this.activate()
-        return 0
+    vfunc_dbus_register(
+      connection: Gio.DBusConnection,
+      objectPath: string,
+    ): boolean {
+      if (!super.vfunc_dbus_register(connection, objectPath)) return false
+      try {
+        this.control.export(connection)
+        return true
+      } catch (error) {
+        this.diagnostics.error(
+          "daemon-control-export-failed",
+          "The daemon control interface could not be exported",
+          { message: error instanceof Error ? error.message : String(error) },
+        )
+        super.vfunc_dbus_unregister(connection, objectPath)
+        return false
       }
-
-      // Status needs a bounded round trip to the Dash component. Other
-      // commands remain entirely within the daemon. The invocation is held
-      // until whichever path it needs is complete.
-      this.hold()
-      void this.answer(commandLine).finally(() => this.release())
-      return 0
     }
 
-    private async answer(
-      commandLine: Gio.ApplicationCommandLine,
-    ): Promise<void> {
-      const args = commandLine.get_arguments()
-      const surfaces = requestNeedsSurfaceStatus(args)
-        ? (await this.surfaceHost?.getStatus()) ?? null
-        : null
-      const result = routeRequest(args, {
+    vfunc_dbus_unregister(
+      connection: Gio.DBusConnection,
+      objectPath: string,
+    ): void {
+      this.control.unexport()
+      super.vfunc_dbus_unregister(connection, objectPath)
+    }
+
+    private async currentStatus(): Promise<StatusResponse> {
+      const surfaces = (await this.surfaceHost?.getStatus()) ?? null
+      const context: RequestContext = {
         configuration: {
           path: this.configService.current?.path ?? null,
           validity: this.configService.current?.validity ?? "loading",
@@ -196,47 +202,8 @@ export const HyprShelldApplication = GObject.registerClass(
           : undefined,
         components: this.components.health,
         bars: surfaces?.bars,
-      })
-
-      commandLine.print_literal(`${result.response}\n`)
-      commandLine.set_exit_status(result.exitCode)
-      commandLine.done()
-
-      if (result.action === "quit") {
-        GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-          void this.requestShutdown()
-          return GLib.SOURCE_REMOVE
-        })
       }
-
-      if (result.action === "reload") {
-        GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-          void this.configurationReloader.request()
-          return GLib.SOURCE_REMOVE
-        })
-      }
-
-      // `hyprshelld settings` is normally intercepted before the application exists,
-      // but a caller invoking the running shell directly over D-Bus reaches
-      // this path — the action must open Settings here too, not vanish.
-      if (result.action === "launch-settings") {
-        const launched = launchSettings()
-        if (!launched.ok) {
-          this.diagnostics.error(
-            "settings-launch-failed",
-            "HyprShelld Settings could not be started",
-            { message: launched.error ?? "unknown" },
-          )
-        }
-      }
-
-      const restartComponentId = result.componentId
-      if (result.action === "restart-component" && restartComponentId) {
-        GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-          void this.components.restart(restartComponentId)
-          return GLib.SOURCE_REMOVE
-        })
-      }
+      return statusResponse(context)
     }
 
     private watchSignal(signal: number): void {

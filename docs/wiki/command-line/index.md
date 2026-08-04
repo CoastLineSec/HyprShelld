@@ -13,6 +13,9 @@ An installed shell answers the same commands as `hyprshelld`, without the
 `./build/` prefix. The old `hgs` command is not an alias for HyprShelld; see
 [Getting started](../getting-started/index.md) before running both products.
 
+Commands talk to the running daemon through its versioned session D-Bus
+interface. They do not activate a stopped service.
+
 HyprShelld Settings has its own standalone command and does not require the
 HyprShelld service:
 
@@ -39,7 +42,7 @@ response has exit status 0:
 ./build/hyprshelld status
 ```
 
-With no shell running, every command except `settings` answers
+With no shell running, every valid daemon command answers
 
 ```json
 {"ok":false,"error":{"code":"shell-not-running","message":"No HyprShelld instance is running"}}
@@ -164,5 +167,4 @@ Requests orderly shutdown. A successful request returns exit status 0 and:
 The implemented commands return status 0 when accepted. An unknown
 command returns status 2 with an `unknown-command` error envelope.
 
-If no primary HyprShelld process is running, invoking the executable starts
-the application rather than acting as a remote health query.
+A bare `hyprshelld` starts the service. A command never does.

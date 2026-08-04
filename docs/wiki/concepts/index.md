@@ -4,8 +4,10 @@
 
 ## Service resilience
 
-HyprShelld uses the service identity `io.github.coastlinesec.hyprshelld`. A
-second invocation can send a local command to the running service.
+HyprShelld uses the service identity `io.github.coastlinesec.hyprshelld`. Its
+command line and Settings application use a versioned session D-Bus interface
+to inspect and manage the running service. Inspection never starts a stopped
+service.
 
 If Dash presentation stops responding, the service keeps its command interface
 available and attempts recovery. `hyprshelld status` reports whether Dash has

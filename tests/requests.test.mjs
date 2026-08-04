@@ -2,75 +2,56 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import {
-  requestNeedsSurfaceStatus,
-  routeRequest,
+  statusResponse,
 } from "../src/application/requests.ts"
 
-test("only status commands cross the presentation-process boundary", () => {
-  assert.equal(requestNeedsSurfaceStatus([]), true)
-  assert.equal(requestNeedsSurfaceStatus(["status"]), true)
-  assert.equal(requestNeedsSurfaceStatus(["ping"]), false)
-  assert.equal(requestNeedsSurfaceStatus(["reload"]), false)
-  assert.equal(requestNeedsSurfaceStatus(["quit"]), false)
-  assert.equal(requestNeedsSurfaceStatus(["settings"]), false)
-  assert.equal(
-    requestNeedsSurfaceStatus(["component", "restart", "dash"]),
-    false,
-  )
-})
-
 test("defaults to a status response", () => {
-  const response = routeRequest([], {})
-  assert.equal(response.exitCode, 0)
-  assert.deepEqual(JSON.parse(response.response), {
-    ok: true,
-    result: {
-      applicationId: "io.github.coastlinesec.hyprshelld",
-      configuration: { path: null, validity: "loading" },
-      fluidGlass: {
-        configured: false,
-        transportActive: false,
-        pluginAvailable: false,
-        protocolCompatible: false,
-        drawingOutputs: [],
-        drawingTargets: [],
-        targetLiveness: false,
-        rendererReady: false,
-        eventConnection: "stopped",
-        phase: "closed",
-        desiredTargets: 0,
-        activeGeneration: null,
-        lastSynchronization: "not-started",
-        compositorInstance: null,
-        lastErrorCode: null,
-      },
-      hyprland: {
+  assert.deepEqual(statusResponse({}), {
+    applicationId: "io.github.coastlinesec.hyprshelld",
+    configuration: { path: null, validity: "loading" },
+    fluidGlass: {
+      configured: false,
+      transportActive: false,
+      pluginAvailable: false,
+      protocolCompatible: false,
+      drawingOutputs: [],
+      drawingTargets: [],
+      targetLiveness: false,
+      rendererReady: false,
+      eventConnection: "stopped",
+      phase: "closed",
+      desiredTargets: 0,
+      activeGeneration: null,
+      lastSynchronization: "not-started",
+      compositorInstance: null,
+      lastErrorCode: null,
+    },
+    hyprland: {
+      available: false,
+      activeWorkspace: null,
+      workspaces: [],
+      attachments: [],
+    },
+    running: true,
+    components: [],
+    bars: {
+      count: 0,
+      glass: 0,
+      neutral: 0,
+      hidden: 0,
+      panels: [],
+      clock: {
         available: false,
-        activeWorkspace: null,
-        workspaces: [],
-        attachments: [],
-      },
-      running: true,
-      components: [],
-      bars: {
-        count: 0,
-        glass: 0,
-        neutral: 0,
-        hidden: 0,
-        panels: [],
-        clock: {
-          available: false,
-          text: "Time unavailable",
-          vertical: {
-            weekday: "",
-            month: "",
-            day: "",
-            time: "",
-            dayPeriod: "",
-          },
+        text: "Time unavailable",
+        vertical: {
+          weekday: "",
+          month: "",
+          day: "",
+          time: "",
+          dayPeriod: "",
         },
-        outputs: [],
       },
+      outputs: [],
     },
   })
 })
@@ -89,7 +70,7 @@ test("reports service ownership without exposing plugin secrets", () => {
     nextRestartDelayMs: null,
     token: "must-not-pass-through",
   }
-  const response = routeRequest(["status"], {
+  const result = statusResponse({
     configuration: {
       path: "/tmp/config/hyprshelld/config.json",
       validity: "valid",
@@ -298,7 +279,6 @@ test("reports service ownership without exposing plugin secrets", () => {
       token: "owner-token",
     }),
   })
-  const result = JSON.parse(response.response).result
   assert.equal(result.configuration.validity, "valid")
   assert.deepEqual(result.components, [{
     id: "dash",
@@ -312,7 +292,9 @@ test("reports service ownership without exposing plugin secrets", () => {
     protocolVersion: 1,
     nextRestartDelayMs: null,
   }])
-  assert.equal(result.hyprland.activeWorkspace.name, "3")
+  const activeWorkspace = result.hyprland.activeWorkspace
+  assert.ok(activeWorkspace)
+  assert.equal(activeWorkspace.name, "3")
   assert.equal(result.hyprland.workspaces[1].name, "docs")
   assert.equal(result.hyprland.attachments[0].attachment, "attached")
   assert.equal(result.bars.count, 2)
@@ -322,9 +304,9 @@ test("reports service ownership without exposing plugin secrets", () => {
     enabled: true,
     fluidGlassEnabled: true,
     globalFluidGlassEnabled: true,
-      fluidGlassEligible: true,
-      edge: "right",
-      orientation: "vertical",
+    fluidGlassEligible: true,
+    edge: "right",
+    orientation: "vertical",
     monitorTarget: {
       mode: "selected",
       configuredConnectors: ["DP-1", "HDMI-A-1"],
@@ -382,14 +364,16 @@ test("reports service ownership without exposing plugin secrets", () => {
   })
   assert.equal(result.bars.outputs[0].transition.state, "settled")
   assert.equal(result.bars.outputs[0].transition.exclusiveZone, 44)
+  const floatingGeometry =
+    result.bars.outputs[0].resolvedFloatingGeometry.geometry
+  assert.ok(floatingGeometry)
   assert.deepEqual(
-    result.bars.outputs[0].resolvedFloatingGeometry.geometry.monitorRect,
+    floatingGeometry.monitorRect,
     { x: 3375, y: 3, width: 44, height: 1428 },
   )
-  assert.equal(
-    result.bars.outputs[0].attachedGeometry.reservedExtent,
-    44,
-  )
+  const attachedGeometry = result.bars.outputs[0].attachedGeometry
+  assert.ok(attachedGeometry)
+  assert.equal(attachedGeometry.reservedExtent, 44)
   assert.deepEqual(result.fluidGlass, {
     configured: true,
     transportActive: true,
@@ -411,73 +395,4 @@ test("reports service ownership without exposing plugin secrets", () => {
   assert.equal(JSON.stringify(result).includes("must-not-pass-through"), false)
   assert.equal(JSON.stringify(result).includes("message"), false)
   assert.equal(JSON.stringify(result).includes("foundation"), false)
-})
-
-test("answers health probes", () => {
-  const response = routeRequest(["ping"], {})
-  assert.deepEqual(JSON.parse(response.response), {
-    ok: true,
-    result: { reply: "pong" },
-  })
-})
-
-test("restarts only a registered component", () => {
-  /** @type {import("../src/supervision/Component.ts").ComponentHealth[]} */
-  const components = [{
-    id: "dash",
-    kind: "presentation",
-    state: "failed",
-    restarts: 5,
-    lastExitStatus: 3,
-    lastFailureCode: "component-restart-limit-reached",
-    desiredConfigurationGeneration: 1,
-    appliedConfigurationGeneration: 0,
-    protocolVersion: null,
-    nextRestartDelayMs: null,
-  }]
-  const accepted = routeRequest(["component", "restart", "dash"], {
-    components,
-  })
-  assert.equal(accepted.action, "restart-component")
-  assert.equal(accepted.componentId, "dash")
-  assert.deepEqual(JSON.parse(accepted.response), {
-    ok: true,
-    result: { component: "dash", restarting: true },
-  })
-
-  const unknown = routeRequest(["component", "restart", "colors"], {
-    components,
-  })
-  assert.equal(unknown.exitCode, 2)
-  assert.equal(JSON.parse(unknown.response).error.code, "unknown-component")
-
-  const malformed = routeRequest(["component", "dash"], { components })
-  assert.equal(malformed.exitCode, 2)
-  assert.equal(
-    JSON.parse(malformed.response).error.code,
-    "invalid-component-command",
-  )
-})
-
-test("requests an orderly shutdown", () => {
-  const response = routeRequest(["quit"], {})
-  assert.equal(response.action, "quit")
-  assert.equal(response.exitCode, 0)
-})
-
-test("accepts a configuration reload request", () => {
-  const response = routeRequest(["reload"], {})
-  assert.equal(response.action, "reload")
-  assert.equal(response.exitCode, 0)
-  assert.deepEqual(JSON.parse(response.response), {
-    ok: true,
-    result: { reloading: true },
-  })
-})
-
-test("rejects unknown commands", () => {
-  const response = routeRequest(["launch"], {})
-  assert.equal(response.action, "none")
-  assert.equal(response.exitCode, 2)
-  assert.equal(JSON.parse(response.response).error.code, "unknown-command")
 })
