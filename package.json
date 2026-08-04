@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "bootstrap": "node scripts/bootstrap.mjs",
-    "bundle": "npm run bundle:shell && npm run bundle:surfaces && npm run bundle:settings",
+    "bundle": "npm run bundle:shell && npm run bundle:surfaces && npm run bundle:colors && npm run bundle:settings",
+    "bundle:colors": "node scripts/build-bundle.mjs src/colors/main.ts hyprshelld-colord /usr/share/hyprshelld/hyprshelld-colord.js",
     "bundle:settings": "node scripts/build-bundle.mjs src/settings/main.tsx hyprshelld-settings /usr/share/hyprshelld/hyprshelld-settings.js",
     "bundle:shell": "node scripts/build-bundle.mjs src/main.tsx hyprshelld /usr/share/hyprshelld/hyprshelld.js",
     "bundle:surfaces": "node scripts/build-bundle.mjs src/surfaces/main.tsx hyprshelld-surfaces /usr/share/hyprshelld/hyprshelld-surfaces.js",
@@ -22,6 +23,9 @@
     "verify:runtime:storm:glass": "npm run bundle && node tests/runtime/nested-hyprland-glass-storm.mjs",
     "verify:systemd": "node scripts/verify-systemd.mjs",
     "typecheck:tests": "tsc -p tsconfig.tests.json"
+  },
+  "dependencies": {
+    "@material/material-color-utilities": "0.3.0"
   },
   "devDependencies": {
     "@ts-for-gir/cli": "4.1.0",

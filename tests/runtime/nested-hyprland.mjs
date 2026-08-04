@@ -151,6 +151,10 @@ function surfacesProcessIds(environment) {
     })
 }
 
+function colorsProcessIds(environment) {
+  return processIdsForModule("hyprshelld-colord.js", environment)
+}
+
 function settingsProcessIds(environment) {
   return processIdsForModule("hyprshelld-settings.js", environment)
 }
@@ -193,6 +197,10 @@ function shellStatus(environment) {
 
 function dashComponent(status) {
   return status?.components?.find(({ id }) => id === "dash") ?? null
+}
+
+function colorsComponent(status) {
+  return status?.components?.find(({ id }) => id === "colors") ?? null
 }
 
 function assertFloatingGeometry(output, width) {
@@ -648,6 +656,8 @@ async function executeHarness() {
       const parsed = JSON.parse(result.stdout)
       return parsed?.ok &&
         parsed?.result?.bars?.count > 0 &&
+        colorsComponent(parsed?.result)?.state === "operational" &&
+        parsed?.result?.colors?.state === "published" &&
         parsed?.result?.hyprland?.available &&
         parsed?.result?.bars?.outputs?.[0]?.workspace?.available
         ? parsed
@@ -667,6 +677,23 @@ async function executeHarness() {
       protocolVersion: 1,
       nextRestartDelayMs: null,
     })
+    assert.deepEqual(colorsComponent(status.result), {
+      id: "colors",
+      kind: "service",
+      state: "operational",
+      restarts: 0,
+      lastExitStatus: null,
+      lastFailureCode: null,
+      desiredConfigurationGeneration: 1,
+      appliedConfigurationGeneration: 1,
+      protocolVersion: 1,
+      nextRestartDelayMs: null,
+    })
+    assert.equal(status.result.colors.source.id, "coastline")
+    assert.equal(status.result.colors.palette.paletteId, "builtin:coastline")
+    assert.equal(status.result.colors.palette.serviceGeneration, 1)
+    assert.equal(status.result.colors.darkValid, true)
+    assert.equal(status.result.colors.lightValid, true)
     assert.equal(status.result.fluidGlass.configured, false)
     assert.equal(status.result.fluidGlass.phase, "disabled")
     assert.equal(status.result.fluidGlass.desiredTargets, 0)
@@ -2050,6 +2077,42 @@ async function executeHarness() {
     })
     assert.equal(layers.namespace, "hyprshelld:dash:dash1:WAYLAND-1")
 
+    // Colors is a second supervised process with no GTK ownership. Killing it
+    // must preserve both the control plane and the existing Dash surface, then
+    // republish the same complete palette without changing its generation.
+    const colorsBefore = colorsProcessIds(nestedEnvironment)
+    const surfacesAcrossColorsRestart = surfacesProcessIds(nestedEnvironment)
+    assert.equal(colorsBefore.length, 1)
+    assert.equal(surfacesAcrossColorsRestart.length, 1)
+    process.kill(colorsBefore[0], "SIGKILL")
+
+    const recoveredColors = await poll(
+      "the supervisor to restart the Colors process",
+      () => {
+        const current = shellStatus(nestedEnvironment)
+        if (!current) throw new Error("the supervisor stopped with Colors")
+        const component = colorsComponent(current)
+        return component?.state === "operational" &&
+          component.restarts === 1 &&
+          current.colors?.state === "published" &&
+          current.colors?.palette?.paletteId === "builtin:coastline" &&
+          current.colors?.palette?.serviceGeneration === 1 &&
+          current.bars?.count === 1
+          ? current
+          : null
+      },
+    )
+    assert.equal(colorsComponent(recoveredColors).lastExitStatus !== null, true)
+    assert.notEqual(colorsComponent(recoveredColors).lastFailureCode, null)
+    const colorsAfter = colorsProcessIds(nestedEnvironment)
+    assert.equal(colorsAfter.length, 1)
+    assert.notEqual(colorsAfter[0], colorsBefore[0])
+    assert.deepEqual(
+      surfacesProcessIds(nestedEnvironment),
+      surfacesAcrossColorsRestart,
+      "restarting Colors recreated the presentation process",
+    )
+
     // The reason the surfaces run in their own process: a fault there must
     // cost the panels and nothing else. Kill the child outright and require
     // that the supervisor keeps answering throughout and brings it back.
@@ -2093,6 +2156,9 @@ async function executeHarness() {
     )
     assert.equal(dashComponent(recovered).restarts, 1)
     assert.equal(dashComponent(recovered).lastExitStatus !== null, true)
+    assert.notEqual(dashComponent(recovered).lastFailureCode, null)
+    assert.equal(colorsComponent(recovered)?.state, "operational")
+    assert.deepEqual(colorsProcessIds(nestedEnvironment), colorsAfter)
 
     const surfacesAfter = surfacesProcessIds(nestedEnvironment)
     assert.equal(surfacesAfter.length, 1)

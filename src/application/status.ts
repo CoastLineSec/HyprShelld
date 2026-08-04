@@ -9,6 +9,24 @@
 import type { BarStatus } from "../bar/types.ts"
 import type { FluidGlassStatus } from "../services/fluidglass/types.ts"
 import type { ComponentHealth } from "../supervision/Component.ts"
+import type { BuiltinColorSource, PaletteProvenance } from "../colors/types.ts"
+
+export interface StatusColors {
+  readonly state: "published" | "retained" | "unavailable"
+  readonly source: BuiltinColorSource
+  readonly palette: Readonly<{
+    serviceGeneration: number
+    paletteId: string
+    displayName: string
+    origin: "builtin"
+    generationFingerprint: string
+    provenance: PaletteProvenance
+  }> | null
+  readonly darkValid: boolean
+  readonly lightValid: boolean
+  readonly fallbackReason: string | null
+  readonly lastErrorCode: string | null
+}
 
 /**
  * The serialized Fluid Glass block: the service status with its error reduced
@@ -58,5 +76,6 @@ export interface StatusResponse {
   readonly hyprland: StatusHyprland
   readonly running: boolean
   readonly components: readonly ComponentHealth[]
+  readonly colors: StatusColors | null
   readonly bars: BarStatus
 }

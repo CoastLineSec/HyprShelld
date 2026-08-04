@@ -95,6 +95,7 @@ test("a version 1 document upgrades only for keys version 1 cannot carry", () =>
   assert.equal(upgradeRequiredFor(legacy, ["fluidGlass", "enabled"]), false)
   assert.equal(upgradeRequiredFor(legacy, ["diagnostics", "level"]), false)
   assert.equal(upgradeRequiredFor(legacy, ["dashPanels", "panels"]), true)
+  assert.equal(upgradeRequiredFor(legacy, ["colors", "source"]), true)
   assert.equal(upgradeRequiredFor({ version: 2 }, ["dashPanels", "panels"]), false)
 })
 

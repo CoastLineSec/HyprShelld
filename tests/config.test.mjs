@@ -75,6 +75,7 @@ test("loads and freezes a valid configuration", async () => {
   const document = {
     version: 2,
     diagnostics: { level: "debug" },
+    colors: { source: { kind: "builtin", id: "nord" } },
     fluidGlass: {
       enabled: true,
       material: {
@@ -111,6 +112,7 @@ test("loads and freezes a valid configuration", async () => {
   assert.deepEqual(result.effective, {
     version: 2,
     diagnostics: { level: "debug" },
+    colors: { source: { kind: "builtin", id: "nord" } },
     animations: { enabled: false, durationMs: 250 },
     fluidGlass: {
       enabled: true,
@@ -293,6 +295,7 @@ test("migrates version 1 in memory without losing existing user intent", () => {
 
   assert.equal(result.validity, "migrated")
   assert.equal(result.effective.version, 2)
+  assert.deepEqual(result.effective.colors, DEFAULT_CONFIG.colors)
   assert.equal(result.effective.diagnostics.level, "warning")
   assert.equal(result.effective.fluidGlass.enabled, true)
   assert.equal(result.effective.fluidGlass.material.glassLevel, 0.8)
@@ -322,6 +325,56 @@ test("migrates version 1 in memory without losing existing user intent", () => {
     true,
   )
   assert.equal(result.parsed.version, 1)
+})
+
+test("Colors defaults safely and accepts every shipped built-in", () => {
+  assert.deepEqual(
+    validateConfigDocument({ version: 2 }).effective.colors,
+    { source: { kind: "builtin", id: "coastline" } },
+  )
+  for (const id of ["coastline", "nord", "dracula"]) {
+    const result = validateConfigDocument({
+      version: 2,
+      colors: { source: { kind: "builtin", id } },
+    })
+    assert.equal(result.validity, "valid", id)
+    assert.equal(result.effective.colors.source.id, id)
+  }
+})
+
+test("the former built-in palette name resolves to Coastline in memory", () => {
+  const result = validateConfigDocument({
+    version: 2,
+    colors: { source: { kind: "builtin", id: "hyprglass" } },
+  })
+  assert.equal(result.validity, "valid")
+  assert.deepEqual(result.effective.colors, {
+    source: { kind: "builtin", id: "coastline" },
+  })
+  assert.equal(
+    result.diagnostics.some(
+      ({ code, path }) =>
+        code === "palette-renamed" && path === "colors.source.id",
+    ),
+    true,
+  )
+})
+
+test("invalid Colors intent rejects reload instead of changing the palette", () => {
+  for (const colors of [
+    { source: { kind: "builtin", id: "unknown" } },
+    { source: { kind: "wallpaper" } },
+    { source: null },
+    false,
+  ]) {
+    const result = validateConfigDocument({ version: 2, colors })
+    assert.equal(result.validity, "invalid", JSON.stringify(colors))
+    assert.deepEqual(result.effective.colors, DEFAULT_CONFIG.colors)
+    assert.equal(
+      result.diagnostics.some(({ code }) => code === "invalid-colors"),
+      true,
+    )
+  }
 })
 
 test("recovers malformed version 1 fields while still establishing dash1", () => {

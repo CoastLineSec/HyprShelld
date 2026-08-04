@@ -12,6 +12,7 @@ import {
   sidebarRows,
   trailOf,
   validateSettingsRegistry,
+  breadcrumbOf,
 } from "../src/settings/registry.ts"
 import { searchSettings } from "../src/settings/search.ts"
 import {
@@ -538,6 +539,91 @@ test("the Quiet Depth window is the sole Settings presentation", () => {
   assert.doesNotMatch(application, /HYPRSHELLD_SETTINGS_CLASSIC/)
   assert.match(window, /hyprshelld-settings-sidebar/)
   assert.match(window, /serviceFooter\(\)/)
+})
+
+test("Settings preserves drill-in history for header and mouse navigation", () => {
+  const window = readFileSync(
+    join(projectRoot, "src", "settings", "SettingsWindow.tsx"),
+    "utf8",
+  )
+  assert.match(window, /MOUSE_BACK_BUTTON = 8/)
+  assert.match(window, /MOUSE_FORWARD_BUTTON = 9/)
+  assert.match(window, /navigationView\.connect\("popped"/)
+  assert.match(window, /navigationView\.connect\("get-next-page"/)
+  assert.match(window, /showPage\(navigationPageFor\(page\), false\)/)
+  assert.match(window, /window\.add_controller\(gesture\)/)
+  assert.match(window, /Gtk\.PropagationPhase\.CAPTURE/)
+})
+
+test("Settings breadcrumbs identify the location and exclude the current page", () => {
+  assert.equal(breadcrumbOf(SETTINGS_GROUPS, SETTINGS_PAGES, "home"), null)
+  assert.equal(
+    breadcrumbOf(SETTINGS_GROUPS, SETTINGS_PAGES, "dash-panel"),
+    "Shell /",
+  )
+  assert.equal(
+    breadcrumbOf(SETTINGS_GROUPS, SETTINGS_PAGES, "colors"),
+    "Appearance /",
+  )
+  assert.equal(
+    breadcrumbOf(SETTINGS_GROUPS, SETTINGS_PAGES, "fluid-glass"),
+    "Appearance /",
+  )
+  assert.equal(
+    breadcrumbOf(SETTINGS_GROUPS, SETTINGS_PAGES, "advanced/diagnostics"),
+    "System / Advanced /",
+  )
+})
+
+test("Settings keeps breadcrumb navigation in the context and a collapsible ribbon", () => {
+  const window = readFileSync(
+    join(projectRoot, "src", "settings", "SettingsWindow.tsx"),
+    "utf8",
+  )
+  assert.match(window, /new Adw\.HeaderBar\(\{ showBackButton: false \}\)/)
+  assert.match(window, /header\.pack_start\(revealButton\)/)
+  assert.match(window, /path\.append\(back\)/)
+  assert.match(window, /path\.append\(location\)/)
+  assert.match(window, /new Adw\.OverlaySplitView/)
+  assert.match(window, /sidebar-show-symbolic/)
+  assert.match(window, /Hide settings navigation/)
+  assert.match(window, /Show settings navigation/)
+  assert.match(window, /sidebarHeader\.set_title_widget\(brandTitle\)/)
+  assert.match(window, /const sidebarHeader = new Adw\.HeaderBar\(\)/)
+  assert.doesNotMatch(window, /hyprshelld-settings-brand-icon/)
+  const domainTitle = window.slice(
+    window.indexOf("function domainTitleBlock"),
+    window.indexOf("function pageFrame"),
+  )
+  assert.doesNotMatch(domainTitle, /hyprshelld-settings-breadcrumb/)
+})
+
+test("Settings resolves every icon through the active GTK icon theme", () => {
+  const window = readFileSync(
+    join(projectRoot, "src", "settings", "SettingsWindow.tsx"),
+    "utf8",
+  )
+  const icons = readFileSync(
+    join(projectRoot, "src", "settings", "icons.ts"),
+    "utf8",
+  )
+  const home = readFileSync(
+    join(projectRoot, "src", "settings", "pages", "home.tsx"),
+    "utf8",
+  )
+  assert.match(icons, /Gtk\.IconTheme\.get_for_display\(display\)/)
+  assert.match(icons, /theme\.has_icon\(name\)/)
+  assert.match(icons, /theme\.connect\("changed", refresh\)/)
+  assert.match(icons, /theme\.disconnect\(changed\)/)
+  assert.match(icons, /"panel"/)
+  assert.match(icons, /"appearance"/)
+  assert.match(window, /const icon = themedImage\(iconName\)/)
+  assert.match(window, /row\.add_prefix\(themedImage\(page\.iconName\)\)/)
+  assert.match(window, /child: themedImage\("go-previous-symbolic"\)/)
+  assert.match(window, /child: themedImage\("sidebar-show-symbolic"\)/)
+  assert.match(home, /row\.add_prefix\(themedImage\(iconName\)\)/)
+  assert.doesNotMatch(window, /new Gtk\.Image\(\{ iconName/)
+  assert.doesNotMatch(home, /new Gtk\.Image\(\{ iconName/)
 })
 
 test("the Dash Panel page includes the live geometry preview", () => {

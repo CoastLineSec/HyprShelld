@@ -5,6 +5,7 @@ import Gtk from "gi://Gtk?version=4.0"
 import { pageById } from "../registry.ts"
 import { readShellStatus, type ShellStatus } from "../shellStatus.ts"
 import { configurationStore } from "../store.ts"
+import { themedImage } from "../icons.ts"
 import { SETTINGS_PAGES } from "./descriptors.ts"
 
 export type HomeNavigate = (pageId: string) => void
@@ -16,8 +17,8 @@ function navigationRow(
   activate: () => void,
 ): Adw.ActionRow {
   const row = new Adw.ActionRow({ title, subtitle, activatable: true })
-  row.add_prefix(new Gtk.Image({ iconName }))
-  row.add_suffix(new Gtk.Image({ iconName: "go-next-symbolic" }))
+  row.add_prefix(themedImage(iconName))
+  row.add_suffix(themedImage("go-next-symbolic"))
   row.connect("activated", activate)
   return row
 }

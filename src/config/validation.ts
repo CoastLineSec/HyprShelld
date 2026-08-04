@@ -1,4 +1,5 @@
 import { DEFAULT_CONFIG } from "./defaults.ts"
+import { isBuiltinPaletteId } from "../colors/catalog.ts"
 import {
   type DashPanelId,
   DEFAULT_DASH_PANEL_COLLECTION,
@@ -40,6 +41,9 @@ function freezeConfig(config: HyprShelldConfig): HyprShelldConfig {
   return Object.freeze({
     version: config.version,
     diagnostics: Object.freeze({ ...config.diagnostics }),
+    colors: Object.freeze({
+      source: Object.freeze({ ...config.colors.source }),
+    }),
     fluidGlass: Object.freeze({
       enabled: config.fluidGlass.enabled,
       material: Object.freeze({ ...config.fluidGlass.material }),
@@ -713,6 +717,7 @@ export function validateConfigDocument(value: unknown): ValidationResult {
       : new Set([
           "version",
           "diagnostics",
+          "colors",
           "fluidGlass",
           "dashPanels",
           "animations",
@@ -749,6 +754,64 @@ export function validateConfigDocument(value: unknown): ValidationResult {
           path: "diagnostics.level",
           message: "Expected debug, info, warning, or error; default was used",
         })
+      }
+    }
+  }
+
+  let colorSource = DEFAULT_CONFIG.colors.source
+  let invalidColors = false
+  if (value.colors !== undefined && !migrating) {
+    if (!isObject(value.colors)) {
+      invalidColors = true
+      diagnostics.push({
+        severity: "error",
+        code: "invalid-colors",
+        path: "colors",
+        message: "Expected a Colors configuration object",
+      })
+    } else {
+      unknownFields(value.colors, new Set(["source"]), "colors", diagnostics)
+      const source = value.colors.source
+      if (!isObject(source)) {
+        invalidColors = true
+        diagnostics.push({
+          severity: "error",
+          code: "invalid-colors",
+          path: "colors.source",
+          message: "Expected a built-in palette source",
+        })
+      } else {
+        unknownFields(source, new Set(["kind", "id"]), "colors.source", diagnostics)
+        if (source.kind !== "builtin") {
+          invalidColors = true
+          diagnostics.push({
+            severity: "error",
+            code: "invalid-colors",
+            path: "colors.source.kind",
+            message: "Expected builtin",
+          })
+        } else if (source.id === "hyprglass") {
+          colorSource = Object.freeze({
+            kind: "builtin" as const,
+            id: "coastline" as const,
+          })
+          diagnostics.push({
+            severity: "info",
+            code: "palette-renamed",
+            path: "colors.source.id",
+            message: "The former HyprGlassColors palette now resolves to Coastline",
+          })
+        } else if (!isBuiltinPaletteId(source.id)) {
+          invalidColors = true
+          diagnostics.push({
+            severity: "error",
+            code: "invalid-colors",
+            path: "colors.source.id",
+            message: "Expected coastline, nord, or dracula",
+          })
+        } else {
+          colorSource = Object.freeze({ kind: "builtin" as const, id: source.id })
+        }
       }
     }
   }
@@ -909,6 +972,7 @@ export function validateConfigDocument(value: unknown): ValidationResult {
   const effective = freezeConfig({
     version: CURRENT_CONFIG_VERSION,
     diagnostics: { level },
+    colors: { source: colorSource },
     fluidGlass: {
       enabled,
       material: {
@@ -958,7 +1022,8 @@ export function validateConfigDocument(value: unknown): ValidationResult {
       invalidTargeting ||
       invalidFloatingGeometry ||
       invalidPanelFluidGlass ||
-      invalidPanelEdge
+      invalidPanelEdge ||
+      invalidColors
       ? "invalid"
       : recovered
         ? "recovered"

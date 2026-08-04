@@ -4,6 +4,7 @@ import test from "node:test"
 import {
   statusResponse,
 } from "../src/application/requests.ts"
+import { builtinPalette } from "../src/colors/catalog.ts"
 
 test("defaults to a status response", () => {
   assert.deepEqual(statusResponse({}), {
@@ -34,6 +35,7 @@ test("defaults to a status response", () => {
     },
     running: true,
     components: [],
+    colors: null,
     bars: {
       count: 0,
       glass: 0,
@@ -76,6 +78,19 @@ test("reports service ownership without exposing plugin secrets", () => {
       validity: "valid",
     },
     components: [privateComponent],
+    colors: /** @type {any} */ ({
+      state: "published",
+      source: { kind: "builtin", id: "coastline" },
+      snapshot: {
+        serviceGeneration: 3,
+        bundle: builtinPalette("coastline"),
+      },
+      darkValid: true,
+      lightValid: true,
+      fallbackReason: null,
+      lastErrorCode: null,
+      token: "colors-owner-token",
+    }),
     hyprland: {
       available: true,
       activeWorkspace: { id: 3, name: "3", monitor: "DP-1" },
@@ -292,6 +307,26 @@ test("reports service ownership without exposing plugin secrets", () => {
     protocolVersion: 1,
     nextRestartDelayMs: null,
   }])
+  assert.deepEqual(result.colors, {
+    state: "published",
+    source: { kind: "builtin", id: "coastline" },
+    palette: {
+      serviceGeneration: 3,
+      paletteId: "builtin:coastline",
+      displayName: "Coastline",
+      origin: "builtin",
+      generationFingerprint: builtinPalette("coastline").generationFingerprint,
+      provenance: {
+        source: "HyprShelld",
+        license: "GPL-3.0-or-later",
+        reference: "Built-in HyprShelld palette",
+      },
+    },
+    darkValid: true,
+    lightValid: true,
+    fallbackReason: null,
+    lastErrorCode: null,
+  })
   const activeWorkspace = result.hyprland.activeWorkspace
   assert.ok(activeWorkspace)
   assert.equal(activeWorkspace.name, "3")
@@ -393,6 +428,8 @@ test("reports service ownership without exposing plugin secrets", () => {
   })
   assert.equal(JSON.stringify(result).includes("owner-token"), false)
   assert.equal(JSON.stringify(result).includes("must-not-pass-through"), false)
+  assert.equal(JSON.stringify(result).includes("colors-owner-token"), false)
+  assert.equal(JSON.stringify(result).includes("#141414"), false)
   assert.equal(JSON.stringify(result).includes("message"), false)
   assert.equal(JSON.stringify(result).includes("foundation"), false)
 })

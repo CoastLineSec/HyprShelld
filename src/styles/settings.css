@@ -8,19 +8,6 @@
   border-right: 1px solid alpha(@window_fg_color, 0.10);
 }
 
-.hyprshelld-settings-brand {
-  margin: 4px 12px 2px;
-  padding: 8px 4px;
-}
-
-.hyprshelld-settings-brand-icon {
-  min-width: 32px;
-  min-height: 32px;
-  border-radius: 10px;
-  background-color: alpha(@accent_bg_color, 0.16);
-  color: @accent_color;
-}
-
 .hyprshelld-settings-brand-title {
   font-size: 16px;
   font-weight: 700;
@@ -99,6 +86,10 @@
   padding: 26px 36px 12px;
 }
 
+.hyprshelld-settings-path {
+  margin-left: -8px;
+}
+
 .hyprshelld-settings-breadcrumb {
   color: alpha(@window_fg_color, 0.58);
   font-size: 12px;
@@ -168,4 +159,28 @@
 
 .hyprshelld-settings-domain-row {
   min-height: 58px;
+}
+
+.hyprshelld-colors-board {
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid alpha(@window_fg_color, 0.10);
+  background-color: alpha(@window_fg_color, 0.03);
+}
+
+.hyprshelld-colors-role {
+  min-width: 130px;
+  min-height: 54px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid alpha(currentColor, 0.18);
+}
+
+.hyprshelld-colors-role-name {
+  font-weight: 700;
+}
+
+.hyprshelld-colors-role-value {
+  font-size: 11px;
+  opacity: 0.78;
 }

@@ -300,6 +300,29 @@ export function trailOf(
   return Object.freeze(parent ? [parent, page] : [page])
 }
 
+/**
+ * The location above a page title, excluding the page currently being shown.
+ *
+ * A trailing separator makes the distinction between location and current page
+ * explicit: `System / Advanced /` sits above the `Diagnostics` title.
+ */
+export function breadcrumbOf(
+  groups: readonly SettingsGroupDescriptor[],
+  pages: readonly SettingsPageDescriptor[],
+  id: string,
+): string | null {
+  const page = pageById(pages, id)
+  if (!page) return null
+  const trail = trailOf(pages, id)
+  const top = trail[0]
+  const group = groups.find(({ id: groupId }) => groupId === top?.group)
+  const parts = [
+    group?.title,
+    ...trail.slice(0, -1).map(({ title }) => title),
+  ].filter((part): part is string => Boolean(part))
+  return parts.length > 0 ? `${parts.join(" / ")} /` : null
+}
+
 // Sidebar rows in declaration order, grouped but FLAT — depth comes from
 // drill-in pages, never from collapsible sidebar sections. Drill-in pages never
 // appear here; they are reached from their parent's landing page. A group with

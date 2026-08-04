@@ -177,6 +177,15 @@ export const SETTINGS_PAGES: readonly SettingsPageDescriptor[] = Object.freeze([
     keywords: ["gtk", "qt", "icons", "shell theme"],
   },
   {
+    id: "colors",
+    title: "Colors",
+    group: "appearance",
+    iconName: "applications-graphics-symbolic",
+    status: "ready",
+    description: "Dark and light palettes for the desktop",
+    keywords: ["accent", "palette", "nord", "dracula", "coastline"],
+  },
+  {
     id: "fluid-glass",
     title: "Fluid Glass",
     group: "appearance",

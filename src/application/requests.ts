@@ -6,6 +6,7 @@ import type {
 } from "../bar/types.ts"
 import type { FluidGlassStatus } from "../services/fluidglass/types.ts"
 import type { ComponentHealth } from "../supervision/Component.ts"
+import type { ColorsServiceStatus } from "../colors/types.ts"
 import type {
   StatusHyprland,
   StatusResponse,
@@ -19,6 +20,7 @@ export interface RequestContext {
   fluidGlass?: FluidGlassStatus
   hyprland?: StatusHyprland
   components?: readonly ComponentHealth[]
+  colors?: ColorsServiceStatus
   bars?: BarStatus
 }
 
@@ -202,6 +204,30 @@ function pickBars(bars: BarStatus | undefined): BarStatus {
   }
 }
 
+function pickColors(
+  colors: ColorsServiceStatus | undefined,
+): StatusResponse["colors"] {
+  if (!colors) return null
+  return {
+    state: colors.state,
+    source: { kind: "builtin", id: colors.source.id },
+    palette: colors.snapshot
+      ? {
+          serviceGeneration: colors.snapshot.serviceGeneration,
+          paletteId: colors.snapshot.bundle.paletteId,
+          displayName: colors.snapshot.bundle.displayName,
+          origin: colors.snapshot.bundle.origin,
+          generationFingerprint: colors.snapshot.bundle.generationFingerprint,
+          provenance: { ...colors.snapshot.bundle.provenance },
+        }
+      : null,
+    darkValid: colors.darkValid,
+    lightValid: colors.lightValid,
+    fallbackReason: colors.fallbackReason,
+    lastErrorCode: colors.lastErrorCode,
+  }
+}
+
 export function statusResponse(context: RequestContext): StatusResponse {
   return {
     applicationId: "io.github.coastlinesec.hyprshelld",
@@ -247,6 +273,7 @@ export function statusResponse(context: RequestContext): StatusResponse {
       protocolVersion: component.protocolVersion,
       nextRestartDelayMs: component.nextRestartDelayMs,
     })),
+    colors: pickColors(context.colors),
     bars: pickBars(context.bars),
   }
 }

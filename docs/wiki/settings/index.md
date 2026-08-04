@@ -31,6 +31,7 @@ scaling, colour scheme, accessibility settings, and reduced-motion preference.
 | --- | --- |
 | Home | HyprShelld service state, connected monitors, and useful destinations |
 | Dash Panel | Live preview, visibility, edge, monitor targeting, motion, material, and floating geometry |
+| Colors | Built-in dark and light palette selection and previews |
 | Fluid Glass | Whether shell panels use the glass material |
 | Advanced › Diagnostics | Current shell state and diagnostic detail |
 | About | Application and configuration locations |
@@ -38,6 +39,10 @@ scaling, colour scheme, accessibility settings, and reduced-motion preference.
 Changes are validated before replacing `config.json`. When the HyprShelld service is
 running, Settings requests a live reload. When it is not running, the saved
 configuration is used the next time HyprShelld starts.
+
+The Colors page provides Coastline, Nord, and Dracula. Selecting a
+palette makes its dark and light variants available. Palette selection does
+not currently recolor the shell or applications.
 
 ### Dash Panel
 

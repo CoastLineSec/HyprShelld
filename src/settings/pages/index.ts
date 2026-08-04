@@ -4,6 +4,7 @@ import { buildAboutPage } from "./about.tsx"
 import { buildDashPanelPage } from "./dashPanel.tsx"
 import { buildDiagnosticsPage } from "./diagnostics.tsx"
 import { buildFluidGlassPage } from "./fluidGlass.tsx"
+import { buildColorsPage } from "./colors.tsx"
 import { buildHomePage, type HomeNavigate } from "./home.tsx"
 
 export { SETTINGS_GROUPS, SETTINGS_PAGES } from "./descriptors.ts"
@@ -24,6 +25,7 @@ const FACTORIES: Readonly<
 > = Object.freeze({
   home: ({ navigate }) => buildHomePage(navigate as HomeNavigate),
   "dash-panel": () => buildDashPanelPage(),
+  colors: () => buildColorsPage(),
   "fluid-glass": () => buildFluidGlassPage(),
   "advanced/diagnostics": () => buildDiagnosticsPage(),
   about: () => buildAboutPage(),

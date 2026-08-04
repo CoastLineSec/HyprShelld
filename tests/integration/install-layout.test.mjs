@@ -31,6 +31,12 @@ test("stages and removes the runtime layout", () => {
   const settings = join(installRoot, "usr/bin/hyprshelld-settings")
   const surfacesModule = join(installRoot, "usr/share/hyprshelld/hyprshelld-surfaces.js")
   const surfaces = join(installRoot, "usr/libexec/hyprshelld/hyprshelld-surfaces")
+  const colorsModule = join(installRoot, "usr/share/hyprshelld/hyprshelld-colord.js")
+  const colors = join(installRoot, "usr/libexec/hyprshelld/hyprshelld-colord")
+  const colorsLicense = join(
+    installRoot,
+    "usr/share/licenses/hyprshelld/material-color-utilities.txt",
+  )
   const desktopEntry = join(
     installRoot,
     "usr/share/applications/io.github.coastlinesec.hyprshelld.Settings.desktop",
@@ -44,6 +50,9 @@ test("stages and removes the runtime layout", () => {
     assert.equal(statSync(settings).mode & 0o777, 0o755)
     assert.equal(statSync(surfacesModule).mode & 0o777, 0o644)
     assert.equal(statSync(surfaces).mode & 0o777, 0o755)
+    assert.equal(statSync(colorsModule).mode & 0o777, 0o644)
+    assert.equal(statSync(colors).mode & 0o777, 0o755)
+    assert.equal(statSync(colorsLicense).mode & 0o777, 0o644)
     assert.equal(statSync(desktopEntry).mode & 0o777, 0o644)
 
     // Settings is a standalone application and has its own command. It must
@@ -70,6 +79,9 @@ test("stages and removes the runtime layout", () => {
     assert.equal(existsSync(settings), false)
     assert.equal(existsSync(surfacesModule), false)
     assert.equal(existsSync(surfaces), false)
+    assert.equal(existsSync(colorsModule), false)
+    assert.equal(existsSync(colors), false)
+    assert.equal(existsSync(colorsLicense), false)
     assert.equal(existsSync(desktopEntry), false)
     assert.equal(existsSync(module), false)
     assert.equal(existsSync(executable), false)

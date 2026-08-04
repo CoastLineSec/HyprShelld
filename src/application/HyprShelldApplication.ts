@@ -12,6 +12,14 @@ import { ConfigurationReloadController } from "../config/ConfigurationReloadCont
 import { GioConfigFileSystem } from "../config/GioConfigFileSystem.ts"
 import { selectConfigPath } from "../config/paths.ts"
 import type { HyprShelldConfig } from "../config/types.ts"
+import {
+  SupervisedColorsHost,
+  resolveColorsExecutable,
+} from "../colors/SupervisedColorsHost.ts"
+import {
+  FileColorsStateStore,
+  resolveColorsStatePath,
+} from "../colors/ColorsStateStore.ts"
 import { DiagnosticService } from "../diagnostics/DiagnosticService.ts"
 import { ComponentRegistry } from "../supervision/ComponentRegistry.ts"
 import {
@@ -45,6 +53,7 @@ export const HyprShelldApplication = GObject.registerClass(
     private lifecycle: ShellLifecycle | null = null
     private readonly signalSources = new Set<number>()
     private surfaceHost: SupervisedSurfaceHost | null = null
+    private colorsHost: SupervisedColorsHost | null = null
     private started = false
     private stopping: Promise<void> | null = null
 
@@ -69,6 +78,7 @@ export const HyprShelldApplication = GObject.registerClass(
       this.configurationReloader = new ConfigurationReloadController({
         load: () => this.configService.load(),
         apply: async ({ effective }) => {
+          await this.colorsHost?.apply(effective.colors)
           await this.surfaceHost?.apply(surfaceConfiguration(effective))
           this.diagnostics.setMinimumLevel(effective.diagnostics.level)
         },
@@ -185,7 +195,10 @@ export const HyprShelldApplication = GObject.registerClass(
     }
 
     private async currentStatus(): Promise<StatusResponse> {
-      const surfaces = (await this.surfaceHost?.getStatus()) ?? null
+      const [surfaces, colors] = await Promise.all([
+        this.surfaceHost?.getStatus() ?? Promise.resolve(null),
+        this.colorsHost?.getStatus() ?? Promise.resolve(null),
+      ])
       const context: RequestContext = {
         configuration: {
           path: this.configService.current?.path ?? null,
@@ -201,6 +214,7 @@ export const HyprShelldApplication = GObject.registerClass(
             }
           : undefined,
         components: this.components.health,
+        colors: colors ?? undefined,
         bars: surfaces?.bars,
       }
       return statusResponse(context)
@@ -221,18 +235,33 @@ export const HyprShelldApplication = GObject.registerClass(
         executable: resolveSurfacesExecutable(),
         diagnostics: this.diagnostics,
       })
+      const colors = new SupervisedColorsHost({
+        executable: resolveColorsExecutable(),
+        diagnostics: this.diagnostics,
+        stateStore: new FileColorsStateStore(
+          resolveColorsStatePath({
+            XDG_STATE_HOME: GLib.getenv("XDG_STATE_HOME") ?? undefined,
+            HOME: GLib.getenv("HOME") ?? undefined,
+          }),
+          new GioConfigFileSystem(),
+        ),
+      })
       this.surfaceHost = host
+      this.colorsHost = colors
       this.lifecycle = new ShellLifecycle({
         loadConfiguration: () => this.configService.load(),
         configurationLoaded: ({ effective }) => {
           this.diagnostics.setMinimumLevel(effective.diagnostics.level)
         },
+        startColors: ({ effective }) => colors.start(effective.colors),
+        stopColors: () => colors.stop(),
         startSurfaces: ({ effective }) =>
           host.start(surfaceConfiguration(effective)),
         stopSurfaces: () => host.stop(),
       })
       await this.lifecycle.start()
       this.components.register(host)
+      this.components.register(colors)
     }
 
     private stopShell(): Promise<void> {
@@ -266,7 +295,9 @@ export const HyprShelldApplication = GObject.registerClass(
       }
       this.lifecycle = null
       if (this.surfaceHost) this.components.unregister(this.surfaceHost.id)
+      if (this.colorsHost) this.components.unregister(this.colorsHost.id)
       this.surfaceHost = null
+      this.colorsHost = null
 
       this.started = false
       this.release()

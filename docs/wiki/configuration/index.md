@@ -17,6 +17,12 @@ defaults:
   "diagnostics": {
     "level": "info"
   },
+  "colors": {
+    "source": {
+      "kind": "builtin",
+      "id": "coastline"
+    }
+  },
   "fluidGlass": {
     "enabled": false,
     "material": {
@@ -78,6 +84,7 @@ defaults:
 | --- | --- | --- | --- |
 | `version` | Integer `2` | Required | Selects the configuration schema. |
 | `diagnostics.level` | `debug`, `info`, `warning`, or `error` | `info` | Sets the minimum diagnostic level after configuration loads. |
+| `colors.source.id` | `coastline`, `nord`, or `dracula` | `coastline` | Selects a complete dark and light palette. Palette selection does not currently recolor the shell or applications. |
 | `fluidGlass.enabled` | Boolean | `false` | Enables the HyprFluidGlass v2 session and target lifecycle. The neutral material remains active unless current drawing is confirmed. |
 | `dashPanels.nextOrdinal` | Safe integer of at least `2` | `2` | Reserves the next stable Dash Panel ordinal. Creation is not currently exposed. |
 | `dashPanels.panels` | One through eight panel records; `dash1` is mandatory | Built-in primary panel | Defines the Dash Panel collection. A malformed record costs only itself. |
@@ -229,6 +236,7 @@ Pixel values are design pixels; the compositor applies the output scale once.
 - An empty file, invalid JSON, unreadable file, or non-object root uses all
   built-in defaults and reports an invalid configuration.
 - Missing fields in a version 2 document use their individual defaults.
+- A missing Colors source defaults to the built-in Coastline palette.
 - A missing `monitorTarget` in a version 2 panel defaults to `all`.
 - A missing `fluidGlassEnabled` in a version 2 panel defaults to `true`.
 - A missing `edge` in a version 2 panel defaults to `top`.
@@ -241,6 +249,8 @@ Pixel values are design pixels; the compositor applies the output scale once.
   the running geometry.
 - An invalid edge rejects a reload. Changing to a valid edge recreates the
   panel at that edge without changing its runtime identity.
+- An invalid Colors source rejects a reload so it cannot replace the current
+  complete palette.
 - Unknown fields are ignored and reported as warnings.
 - A version 1 document is migrated in memory to version 2. Diagnostics and the
   complete Fluid Glass configuration are preserved, and the mandatory
@@ -255,8 +265,9 @@ Settings does.
 ## Changing configuration from Settings
 
 [HyprShelld Settings](../settings/index.md) writes `config.json` and asks
-the running shell to reload. It currently covers `fluidGlass.enabled` on the
-Fluid Glass page, `diagnostics.level` under Advanced › Diagnostics, and every
+the running shell to reload. It currently covers the built-in palette on the
+Colors page, `fluidGlass.enabled` on the Fluid Glass page,
+`diagnostics.level` under Advanced › Diagnostics, and every
 `dashPanels.panels[0]` field on the Dash Panel page, whose Motion group also
 edits the shell-wide `animations` section — the animate toggle and the speed
 slider. Everything else is edited by hand.

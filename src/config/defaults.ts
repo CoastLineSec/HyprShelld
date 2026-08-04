@@ -23,6 +23,12 @@ export const DEFAULT_CONFIG: HyprShelldConfig = Object.freeze({
   diagnostics: Object.freeze({
     level: "info",
   }),
+  colors: Object.freeze({
+    source: Object.freeze({
+      kind: "builtin" as const,
+      id: "coastline" as const,
+    }),
+  }),
   fluidGlass: Object.freeze({
     enabled: false,
     material: Object.freeze({

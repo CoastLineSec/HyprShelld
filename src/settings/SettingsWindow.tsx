@@ -11,9 +11,9 @@ import {
   hasPage,
 } from "./pages/index.ts"
 import {
+  breadcrumbOf,
   childrenOf,
   pageById,
-  trailOf,
   validateSettingsRegistry,
   type RegistryView,
   type SettingsGroupDescriptor,
@@ -21,6 +21,7 @@ import {
 } from "./registry.ts"
 import { searchSettings } from "./search.ts"
 import { readShellStatus } from "./shellStatus.ts"
+import { themedIconName, themedImage } from "./icons.ts"
 
 const DEFAULT_WIDTH = 1120
 const DEFAULT_HEIGHT = 760
@@ -28,6 +29,7 @@ const MINIMUM_WIDTH = 680
 const MINIMUM_HEIGHT = 480
 const SIDEBAR_WIDTH = 286
 const MOUSE_BACK_BUTTON = 8
+const MOUSE_FORWARD_BUTTON = 9
 
 const GROUP_ICONS: Readonly<Record<string, string>> = Object.freeze({
   shell: "focus-top-bar-symbolic",
@@ -62,7 +64,7 @@ function registryFailurePage(
   return new Adw.StatusPage({
     title: "Settings could not be shown",
     description: problems.map(({ message }) => message).join("\n"),
-    iconName: "dialog-error-symbolic",
+    iconName: themedIconName("dialog-error-symbolic"),
   })
 }
 
@@ -77,7 +79,7 @@ function navRow(
   })
   content.add_css_class("hyprshelld-settings-nav-item")
 
-  const icon = new Gtk.Image({ iconName })
+  const icon = themedImage(iconName)
   icon.add_css_class("hyprshelld-settings-nav-icon")
   content.append(icon)
 
@@ -116,26 +118,39 @@ function pageGroup(page: SettingsPageDescriptor): SettingsGroupDescriptor | null
   return SETTINGS_GROUPS.find(({ id }) => id === top.group) ?? null
 }
 
-function titleBlock(page: SettingsPageDescriptor): Gtk.Widget {
+function titleBlock(
+  page: SettingsPageDescriptor,
+  breadcrumb: string | null,
+  backButtons: Set<Gtk.Button>,
+  navigateBack: () => void,
+  canNavigateBack: () => boolean,
+): Gtk.Widget {
   const block = new Gtk.Box({
     orientation: Gtk.Orientation.VERTICAL,
     spacing: 5,
   })
   block.add_css_class("hyprshelld-settings-title-block")
 
-  const group = pageGroup(page)
-  const trail = trailOf(SETTINGS_PAGES, page.id)
-  const breadcrumbParts = [
-    group?.title,
-    ...trail.slice(0, -1).map(({ title }) => title),
-  ].filter((part): part is string => Boolean(part))
-  if (breadcrumbParts.length > 0) {
-    const breadcrumb = new Gtk.Label({
-      label: breadcrumbParts.join("  /  "),
-      xalign: 0,
+  if (breadcrumb) {
+    const path = new Gtk.Box({
+      orientation: Gtk.Orientation.HORIZONTAL,
+      spacing: 8,
     })
-    breadcrumb.add_css_class("hyprshelld-settings-breadcrumb")
-    block.append(breadcrumb)
+    path.add_css_class("hyprshelld-settings-path")
+    const back = new Gtk.Button({
+      child: themedImage("go-previous-symbolic"),
+      tooltipText: "Back",
+      visible: canNavigateBack(),
+    })
+    back.add_css_class("flat")
+    back.connect("clicked", navigateBack)
+    backButtons.add(back)
+    back.connect("destroy", () => backButtons.delete(back))
+    path.append(back)
+    const location = new Gtk.Label({ label: breadcrumb, xalign: 0 })
+    location.add_css_class("hyprshelld-settings-breadcrumb")
+    path.append(location)
+    block.append(path)
   }
 
   const title = new Gtk.Label({ label: page.title, xalign: 0 })
@@ -157,9 +172,6 @@ function domainTitleBlock(group: SettingsGroupDescriptor): Gtk.Widget {
     spacing: 5,
   })
   block.add_css_class("hyprshelld-settings-title-block")
-  const breadcrumb = new Gtk.Label({ label: "Settings", xalign: 0 })
-  breadcrumb.add_css_class("hyprshelld-settings-breadcrumb")
-  block.append(breadcrumb)
   const title = new Gtk.Label({ label: group.title, xalign: 0 })
   title.add_css_class("hyprshelld-settings-page-title")
   block.append(title)
@@ -170,10 +182,23 @@ function pageFrame(
   title: string,
   heading: Gtk.Widget,
   content: Gtk.Widget,
+  revealSidebarButtons: Set<Gtk.Button>,
+  revealSidebar: () => void,
+  sidebarIsVisible: () => boolean,
 ): Adw.NavigationPage {
   const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL })
   box.add_css_class("hyprshelld-settings-content")
-  box.append(new Adw.HeaderBar())
+  const header = new Adw.HeaderBar({ showBackButton: false })
+  const revealButton = new Gtk.Button({
+    child: themedImage("sidebar-show-symbolic"),
+    tooltipText: "Show settings navigation",
+    visible: !sidebarIsVisible(),
+  })
+  revealButton.connect("clicked", revealSidebar)
+  revealSidebarButtons.add(revealButton)
+  revealButton.connect("destroy", () => revealSidebarButtons.delete(revealButton))
+  header.pack_start(revealButton)
+  box.append(header)
   box.append(heading)
   content.set_vexpand(true)
   box.append(content)
@@ -264,6 +289,50 @@ export function createSettingsWindow(
   const navigationView = new Adw.NavigationView()
   const pageCache = new Map<string, Adw.NavigationPage>()
   const domainCache = new Map<string, Adw.NavigationPage>()
+  const forwardPages: Adw.NavigationPage[] = []
+  const revealSidebarButtons = new Set<Gtk.Button>()
+  const backButtons = new Set<Gtk.Button>()
+  let split: Adw.OverlaySplitView | null = null
+
+  const setSidebarVisible = (visible: boolean): void => {
+    if (!split) return
+    split.set_show_sidebar(visible)
+  }
+
+  const updateRevealButtons = (): void => {
+    const visible = split?.get_show_sidebar() ?? true
+    for (const button of revealSidebarButtons) button.set_visible(!visible)
+  }
+
+  const canNavigateBack = (): boolean =>
+    navigationView.get_navigation_stack().get_n_items() > 1
+
+  const updateBackButtons = (): void => {
+    const canGoBack = canNavigateBack()
+    for (const button of backButtons) button.set_visible(canGoBack)
+  }
+
+  navigationView.connect("get-next-page", () =>
+    forwardPages.at(-1) ?? null
+  )
+  navigationView.connect("popped", (_view, page) => {
+    forwardPages.push(page)
+    updateBackButtons()
+  })
+  navigationView.connect("pushed", () => {
+    const visible = navigationView.get_visible_page()
+    if (forwardPages.at(-1) === visible) {
+      forwardPages.pop()
+      updateBackButtons()
+      return
+    }
+    forwardPages.length = 0
+    updateBackButtons()
+  })
+  navigationView.connect("replaced", () => {
+    forwardPages.length = 0
+    updateBackButtons()
+  })
 
   const navigationPageFor = (page: SettingsPageDescriptor): Adw.NavigationPage => {
     const cached = pageCache.get(page.id)
@@ -284,8 +353,8 @@ export function createSettingsWindow(
           subtitle: child.description ?? "",
           activatable: child.status === "ready",
         })
-        row.add_prefix(new Gtk.Image({ iconName: child.iconName }))
-        row.add_suffix(new Gtk.Image({ iconName: "go-next-symbolic" }))
+        row.add_prefix(themedImage(child.iconName))
+        row.add_suffix(themedImage("go-next-symbolic"))
         row.set_sensitive(child.status === "ready")
         row.connect("activated", () => navigate(child.id))
         group.add(row)
@@ -293,7 +362,20 @@ export function createSettingsWindow(
       preferences.add(group)
       content = preferences
     }
-    const framed = pageFrame(page.title, titleBlock(page), content)
+    const framed = pageFrame(
+      page.title,
+      titleBlock(
+        page,
+        breadcrumbOf(SETTINGS_GROUPS, SETTINGS_PAGES, page.id),
+        backButtons,
+        () => { navigationView.pop() },
+        canNavigateBack,
+      ),
+      content,
+      revealSidebarButtons,
+      () => setSidebarVisible(true),
+      () => split?.get_show_sidebar() ?? true,
+    )
     pageCache.set(page.id, framed)
     return framed
   }
@@ -310,14 +392,23 @@ export function createSettingsWindow(
         activatable: page.status === "ready",
       })
       row.add_css_class("hyprshelld-settings-domain-row")
-      row.add_prefix(new Gtk.Image({ iconName: page.iconName }))
-      row.add_suffix(new Gtk.Image({ iconName: "go-next-symbolic" }))
+      row.add_prefix(themedImage(page.iconName))
+      row.add_suffix(themedImage("go-next-symbolic"))
       row.set_sensitive(page.status === "ready")
-      row.connect("activated", () => navigate(page.id))
+      row.connect("activated", () =>
+        showPage(navigationPageFor(page), false)
+      )
       rows.add(row)
     }
     preferences.add(rows)
-    const framed = pageFrame(group.title, domainTitleBlock(group), preferences)
+    const framed = pageFrame(
+      group.title,
+      domainTitleBlock(group),
+      preferences,
+      revealSidebarButtons,
+      () => setSidebarVisible(true),
+      () => split?.get_show_sidebar() ?? true,
+    )
     domainCache.set(group.id, framed)
     return framed
   }
@@ -444,44 +535,52 @@ export function createSettingsWindow(
     stack.set_visible_child_name("navigation")
   })
 
-  const brandIcon = new Gtk.Box({
-    halign: Gtk.Align.CENTER,
-    valign: Gtk.Align.CENTER,
-  })
-  brandIcon.add_css_class("hyprshelld-settings-brand-icon")
-  brandIcon.append(new Gtk.Image({ iconName: "preferences-system-symbolic" }))
-  const brandTitle = new Gtk.Label({ label: "Settings", xalign: 0 })
+  const brandTitle = new Gtk.Label({ label: "Settings" })
   brandTitle.add_css_class("hyprshelld-settings-brand-title")
-  const brand = new Gtk.Box({
-    orientation: Gtk.Orientation.HORIZONTAL,
-    spacing: 10,
+
+  const sidebarHeader = new Adw.HeaderBar()
+  sidebarHeader.set_title_widget(brandTitle)
+  const collapseSidebar = new Gtk.Button({
+    child: themedImage("sidebar-show-symbolic"),
+    tooltipText: "Hide settings navigation",
   })
-  brand.add_css_class("hyprshelld-settings-brand")
-  brand.append(brandIcon)
-  brand.append(brandTitle)
+  collapseSidebar.connect("clicked", () => setSidebarVisible(false))
+  sidebarHeader.pack_end(collapseSidebar)
 
   const sidebar = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL })
   sidebar.add_css_class("hyprshelld-settings-sidebar")
-  sidebar.append(new Adw.HeaderBar())
-  sidebar.append(brand)
+  sidebar.append(sidebarHeader)
   sidebar.append(search)
   sidebar.append(stack)
   sidebar.append(serviceFooter())
 
-  const split = new Adw.NavigationSplitView({
-    sidebar: new Adw.NavigationPage({ title: "Settings", child: sidebar }),
-    content: new Adw.NavigationPage({
-      title: "HyprShelld Settings",
-      child: navigationView,
-    }),
+  split = new Adw.OverlaySplitView({
+    sidebar,
+    content: navigationView,
     minSidebarWidth: SIDEBAR_WIDTH,
     maxSidebarWidth: SIDEBAR_WIDTH,
   })
+  split.connect("notify::show-sidebar", updateRevealButtons)
   window.set_content(split)
 
-  const backGesture = new Gtk.GestureClick({ button: MOUSE_BACK_BUTTON })
-  backGesture.connect("pressed", () => navigationView.pop())
-  navigationView.add_controller(backGesture)
+  const mouseNavigation = (
+    button: number,
+    action: () => boolean,
+  ): void => {
+    const gesture = new Gtk.GestureClick({ button })
+    gesture.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    gesture.connect("pressed", () => {
+      if (action()) gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+    })
+    window.add_controller(gesture)
+  }
+  mouseNavigation(MOUSE_BACK_BUTTON, () => navigationView.pop())
+  mouseNavigation(MOUSE_FORWARD_BUTTON, () => {
+    const page = forwardPages.at(-1)
+    if (!page) return false
+    navigationView.push(page)
+    return true
+  })
 
   const first = sidebarList.get_row_at_index(0)
   if (first) sidebarList.select_row(first)

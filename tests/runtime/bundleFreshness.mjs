@@ -15,7 +15,12 @@ import { join } from "node:path"
  * harness is run directly.
  */
 
-const BUNDLES = ["hyprshelld.js", "hyprshelld-surfaces.js", "hyprshelld-settings.js"]
+const BUNDLES = [
+  "hyprshelld.js",
+  "hyprshelld-surfaces.js",
+  "hyprshelld-colord.js",
+  "hyprshelld-settings.js",
+]
 
 // The bundler and the script wiring shape the bundle as much as src/ does; a
 // bundle older than either would verify a build the current pipeline cannot
