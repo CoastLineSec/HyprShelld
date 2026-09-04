@@ -501,7 +501,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: root.draftDirty && !root.draftValid
         text: qsTr("Finish every curve and animation rule before the combined compositor appearance draft can be saved.")
-        color: ShellTheme.onErrorContainer
+        color: ShellTheme.errorContainerForeground
         wrapMode: Text.Wrap
         textFormat: Text.PlainText
         Accessible.role: Accessible.AlertMessage

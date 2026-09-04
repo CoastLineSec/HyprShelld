@@ -32,6 +32,28 @@ HyprShelld::Components::SurfacePlan defaultPlan()
     return plan;
 }
 
+HyprShelld::Components::SurfacePlan launcherPlan()
+{
+    using namespace HyprShelld::Components;
+
+    auto plan = defaultPlan();
+    const auto launcherInstanceId = QString::fromLatin1(
+        launcherDefaultInstanceId
+    );
+    plan.instances.insert(launcherInstanceId, {
+        .componentId = QString::fromLatin1(launcherComponentId),
+        .componentType = QStringLiteral("bar-widget"),
+        .packageDigest = QString(64, QLatin1Char('c')),
+        .runtimeKind = QStringLiteral("builtin-v1"),
+        .factory = QString::fromLatin1(launcherComponentFactory),
+        .settings = {},
+    });
+    plan.barLayouts[QStringLiteral("main")].start.prepend(
+        launcherInstanceId
+    );
+    return plan;
+}
+
 class SurfacePlanTest final : public QObject {
     Q_OBJECT
 
@@ -79,6 +101,42 @@ private slots:
         QVERIFY(artifact.value->revision != 0);
         QVERIFY(artifact.value->plan.instances.isEmpty());
         QCOMPARE(artifact.value->plan.barLayouts.size(), 1);
+    }
+
+    void acceptsOnlyTheClosedLauncherFactoryTuple()
+    {
+        const auto plan = launcherPlan();
+        const auto artifact =
+            HyprShelld::Components::makeSurfacePlanArtifact(plan);
+        QVERIFY(artifact);
+        QCOMPARE(artifact.value->plan, plan);
+        QCOMPARE(
+            artifact.value->plan.barLayouts.value(
+                QStringLiteral("main")
+            ).start.constFirst(),
+            QLatin1StringView(
+                HyprShelld::Components::launcherDefaultInstanceId
+            )
+        );
+
+        auto invalid = plan;
+        auto launcher = invalid.instances.value(QString::fromLatin1(
+            HyprShelld::Components::launcherDefaultInstanceId
+        ));
+        launcher.settings.insert(QStringLiteral("unknown"), true);
+        invalid.instances.insert(
+            QString::fromLatin1(
+                HyprShelld::Components::launcherDefaultInstanceId
+            ),
+            launcher
+        );
+        const auto rejected =
+            HyprShelld::Components::makeSurfacePlanArtifact(invalid);
+        QVERIFY(!rejected);
+        QCOMPARE(
+            rejected.errors.constFirst().code,
+            QStringLiteral("surface-plan.unsupported-factory-instance")
+        );
     }
 
     void rejectsDuplicateJsonKeys()

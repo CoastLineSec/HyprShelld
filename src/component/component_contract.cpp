@@ -1070,7 +1070,7 @@ ValidationResult<ComponentManifest> parseComponentManifest(
 ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
 {
     ValidationErrors errors;
-    const auto supportedBuiltin = manifest.origin == ComponentOrigin::System
+    const auto supportedWorkspace = manifest.origin == ComponentOrigin::System
         && manifest.id == QLatin1StringView(workspaceSwitcherId)
         && manifest.type == ComponentType::BarWidget
         && manifest.componentApiVersion
@@ -1078,6 +1078,15 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
         && manifest.runtime.kind == RuntimeKind::BuiltinV1
         && manifest.runtime.factory
             == QLatin1StringView(workspaceSwitcherFactory);
+    const auto supportedLauncher = manifest.origin == ComponentOrigin::System
+        && manifest.id == QLatin1StringView(launcherComponentId)
+        && manifest.type == ComponentType::BarWidget
+        && manifest.componentApiVersion
+            == QLatin1StringView(currentComponentApiVersion)
+        && manifest.runtime.kind == RuntimeKind::BuiltinV1
+        && manifest.runtime.factory
+            == QLatin1StringView(launcherComponentFactory);
+    const auto supportedBuiltin = supportedWorkspace || supportedLauncher;
     const auto supportedDeclarative = manifest.origin == ComponentOrigin::User
         && manifest.type == ComponentType::BarWidget
         && manifest.componentApiVersion
@@ -1088,7 +1097,7 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
             errors,
             QStringLiteral("$"),
             QStringLiteral("component.unsupported-by-host"),
-            QStringLiteral("The current host supports only its protected workspace switcher and data-only declarative-v1 user bar widgets.")
+            QStringLiteral("The current host supports only its protected Launcher and workspace switcher plus data-only declarative-v1 user bar widgets.")
         );
     }
     if (!manifest.dependencies.isEmpty()) {
@@ -1115,10 +1124,12 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
         return errors;
     }
 
-    const QSet<QString> requiredCapabilities{
-        QLatin1StringView(workspacesReadCapability),
-        QLatin1StringView(workspacesActivateCapability),
-    };
+    const QSet<QString> requiredCapabilities = supportedWorkspace
+        ? QSet<QString>{
+              QLatin1StringView(workspacesReadCapability),
+              QLatin1StringView(workspacesActivateCapability),
+          }
+        : QSet<QString>{QLatin1StringView(launcherOpenCapability)};
     QSet<QString> declaredCapabilities;
     for (qsizetype index = 0; index < manifest.requestedCapabilities.size();
          ++index) {
@@ -1129,7 +1140,7 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
                 errors,
                 QStringLiteral("$.requestedCapabilities[%1].id").arg(index),
                 QStringLiteral("component.unsupported-capability"),
-                QStringLiteral("The built-in workspace switcher requested an unknown capability.")
+                QStringLiteral("The protected built-in requested an unknown capability.")
             );
         }
     }
@@ -1138,7 +1149,7 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
             errors,
             QStringLiteral("$.requestedCapabilities"),
             QStringLiteral("component.required-capabilities-missing"),
-            QStringLiteral("The built-in workspace switcher must declare the exact capabilities supported by its host.")
+            QStringLiteral("The protected built-in must declare the exact capabilities supported by its host.")
         );
     }
     return errors;

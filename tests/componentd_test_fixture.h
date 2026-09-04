@@ -4,6 +4,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QString>
 
 namespace HyprShelld::Tests {
@@ -12,6 +13,12 @@ inline QString componentDirectory(const QString &catalogRoot)
 {
     return catalogRoot + QLatin1Char('/')
         + QString::fromLatin1(Components::workspaceSwitcherId);
+}
+
+inline QString launcherComponentDirectory(const QString &catalogRoot)
+{
+    return catalogRoot + QLatin1Char('/')
+        + QString::fromLatin1(Components::launcherComponentId);
 }
 
 inline bool copyFile(
@@ -47,22 +54,37 @@ inline bool createValidCatalog(
     QString &error
 )
 {
-    const auto destination = componentDirectory(catalogRoot);
-    if (!QDir().mkpath(destination)) {
+    const auto workspaceDestination = componentDirectory(catalogRoot);
+    const auto launcherDestination = launcherComponentDirectory(catalogRoot);
+    if (!QDir().mkpath(workspaceDestination)
+        || !QDir().mkpath(launcherDestination)) {
         error = QStringLiteral("Cannot create fixture directory: %1")
-                    .arg(destination);
+                    .arg(catalogRoot);
         return false;
     }
 
+    const auto sourceCatalogDirectory = QFileInfo(
+        sourceComponentDirectory
+    ).absolutePath();
+    const auto sourceLauncherDirectory = sourceCatalogDirectory
+        + QLatin1Char('/') + QString::fromLatin1(
+            Components::launcherComponentId
+        );
+
     return copyFile(
                sourceComponentDirectory + QStringLiteral("/manifest.json"),
-               destination + QStringLiteral("/manifest.json"),
+               workspaceDestination + QStringLiteral("/manifest.json"),
                error
            )
         && copyFile(
                sourceComponentDirectory
                    + QStringLiteral("/settings.schema.json"),
-               destination + QStringLiteral("/settings.schema.json"),
+               workspaceDestination + QStringLiteral("/settings.schema.json"),
+               error
+           )
+        && copyFile(
+               sourceLauncherDirectory + QStringLiteral("/manifest.json"),
+               launcherDestination + QStringLiteral("/manifest.json"),
                error
            );
 }

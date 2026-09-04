@@ -39,6 +39,11 @@ file(MAKE_DIRECTORY
 )
 configure_file("${TEST_QML}" "${test_config}/shell.qml" COPYONLY)
 configure_file(
+    "${SHARED_UI_SOURCE_DIR}/LauncherButton.qml"
+    "${test_config}/HyprShelld/UI/LauncherButton.qml"
+    COPYONLY
+)
+configure_file(
     "${SHARED_UI_SOURCE_DIR}/WorkspaceSwitcher.qml"
     "${test_config}/HyprShelld/UI/WorkspaceSwitcher.qml"
     COPYONLY
@@ -63,6 +68,7 @@ foreach(source_file
         ComponentFactory.qml
         BuiltinComponentFactory.qml
         DeclarativeComponentFactory.qml
+        LauncherButtonComponent.qml
         WorkspaceSwitcherComponent.qml)
     configure_file(
         "${SURFACED_SOURCE_DIR}/components/${source_file}"

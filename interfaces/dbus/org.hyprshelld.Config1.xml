@@ -140,6 +140,11 @@
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
 
+    <!-- Ordered Desktop Entry IDs retained even while an application is absent. -->
+    <property name="LauncherFavoriteDesktopIds" type="as" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+
     <!-- Derived hyprsunset and Night Light scheduler state. -->
     <property name="HyprsunsetAvailable" type="b" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
@@ -275,6 +280,22 @@
       <arg name="revision" type="t" direction="out"/>
     </method>
     <method name="ResetNightLightSettings">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+
+    <!--
+      The complete ordered favorites list accepts at most 64 unique IDs. Each
+      ID contains 1 through 512 well-formed, non-control UTF-16 code units.
+      IDs that are not present in the current application catalog remain valid.
+      Errors:
+        org.hyprshelld.Config1.Error.InvalidLauncherFavorites
+        org.hyprshelld.Config1.Error.PersistenceFailed
+    -->
+    <method name="SetLauncherFavoriteDesktopIds">
+      <arg name="desktopIds" type="as" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ResetLauncherFavoriteDesktopIds">
       <arg name="revision" type="t" direction="out"/>
     </method>
   </interface>

@@ -11,6 +11,8 @@ import "components" as Components
 PanelWindow { // qmllint disable uncreatable-type
     id: root
 
+    signal launcherRequested(string outputName)
+
     property var modelData
     required property date currentTime
     required property bool shellDegraded
@@ -80,7 +82,7 @@ PanelWindow { // qmllint disable uncreatable-type
     screen: modelData
     color: "transparent"
     aboveWindows: true
-    implicitHeight: ConfigClient.barHeight
+    implicitHeight: bar.implicitHeight
     exclusionMode: ExclusionMode.Auto
 
     anchors {
@@ -108,12 +110,10 @@ PanelWindow { // qmllint disable uncreatable-type
 
     mask: Region {
         item: bar
-        topLeftRadius: root.attachedToTopEdge
-            ? 0 : bar.renderedCornerRadius
-        topRightRadius: root.attachedToTopEdge
-            ? 0 : bar.renderedCornerRadius
-        bottomLeftRadius: bar.renderedCornerRadius
-        bottomRightRadius: bar.renderedCornerRadius
+        topLeftRadius: bar.renderedOuterTopLeftCornerRadius
+        topRightRadius: bar.renderedOuterTopRightCornerRadius
+        bottomLeftRadius: bar.renderedOuterBottomLeftCornerRadius
+        bottomRightRadius: bar.renderedOuterBottomRightCornerRadius
     }
 
     Bar {
@@ -132,11 +132,13 @@ PanelWindow { // qmllint disable uncreatable-type
                 instances: root.startComponentInstances
                 outputName: root.outputName
                 workspaceSource: root.workspaceSource
-                interactive: root.workspaceSource
-                    ? root.workspaceSource.actionsAvailable
-                    : false
+                interactive: true
                 keyboardNavigationEnabled: false
-                height: bar.height
+                height: bar.barHeight
+
+                onLauncherRequested: outputName => {
+                    root.launcherRequested(outputName);
+                }
             }
         }
         centerComponent: Component {
@@ -144,11 +146,13 @@ PanelWindow { // qmllint disable uncreatable-type
                 instances: root.centerComponentInstances
                 outputName: root.outputName
                 workspaceSource: root.workspaceSource
-                interactive: root.workspaceSource
-                    ? root.workspaceSource.actionsAvailable
-                    : false
+                interactive: true
                 keyboardNavigationEnabled: false
-                height: bar.height
+                height: bar.barHeight
+
+                onLauncherRequested: outputName => {
+                    root.launcherRequested(outputName);
+                }
             }
         }
         endComponent: Component {
@@ -156,11 +160,13 @@ PanelWindow { // qmllint disable uncreatable-type
                 instances: root.endComponentInstances
                 outputName: root.outputName
                 workspaceSource: root.workspaceSource
-                interactive: root.workspaceSource
-                    ? root.workspaceSource.actionsAvailable
-                    : false
+                interactive: true
                 keyboardNavigationEnabled: false
-                height: bar.height
+                height: bar.barHeight
+
+                onLauncherRequested: outputName => {
+                    root.launcherRequested(outputName);
+                }
             }
         }
         shellDegraded: root.shellDegraded

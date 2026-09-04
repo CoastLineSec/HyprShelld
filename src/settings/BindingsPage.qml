@@ -820,7 +820,7 @@ Page {
                 Label {
                     Layout.fillWidth: true
                     text: root.draftIssue.length > 0 && root.projectionInitialized ? root.draftIssue : root.statusMessage()
-                    color: root.externalChangeWhileEditing || root.draftIssue.length > 0 ? ShellTheme.onErrorContainer : ShellTheme.onWarningContainer
+                    color: root.externalChangeWhileEditing || root.draftIssue.length > 0 ? ShellTheme.errorContainerForeground : ShellTheme.warningContainerForeground
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText

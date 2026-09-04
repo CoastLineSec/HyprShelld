@@ -269,12 +269,16 @@ private slots:
             Components::workspaceSwitcherId
         ));
         QVERIFY(workspace != nullptr);
+        const auto catalogDigest = singleEntryCatalogDigest(
+            QString::fromLatin1(Components::workspaceSwitcherId),
+            workspace->packageDigest
+        );
 
         auto bus = QDBusConnection::sessionBus();
         QVERIFY(bus.isConnected());
         FlakyManager manager(
             bus,
-            loaded.catalog->catalogDigest(),
+            catalogDigest,
             workspace->packageDigest,
             readFile(QStringLiteral(HYPRSHELLD_WORKSPACE_SCHEMA_FILE)),
             FailureMode::ListError
@@ -288,7 +292,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(client.available(), 5000);
         QVERIFY(changed.count() >= 1);
         QVERIFY(manager.listCalls >= 2);
-        QCOMPARE(client.catalog().digest, loaded.catalog->catalogDigest());
+        QCOMPARE(client.catalog().digest, catalogDigest);
         QCOMPARE(client.catalog().entries.size(), 1);
 
         bus.unregisterService(serviceName);
@@ -305,12 +309,16 @@ private slots:
             Components::workspaceSwitcherId
         ));
         QVERIFY(workspace != nullptr);
+        const auto catalogDigest = singleEntryCatalogDigest(
+            QString::fromLatin1(Components::workspaceSwitcherId),
+            workspace->packageDigest
+        );
 
         auto bus = QDBusConnection::sessionBus();
         QVERIFY(bus.isConnected());
         FlakyManager manager(
             bus,
-            loaded.catalog->catalogDigest(),
+            catalogDigest,
             workspace->packageDigest,
             readFile(QStringLiteral(HYPRSHELLD_WORKSPACE_SCHEMA_FILE)),
             FailureMode::MalformedGetReply
@@ -323,7 +331,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(client.available(), 5000);
         QVERIFY(manager.listCalls >= 2);
         QVERIFY(manager.getCalls >= 2);
-        QCOMPARE(client.catalog().digest, loaded.catalog->catalogDigest());
+        QCOMPARE(client.catalog().digest, catalogDigest);
 
         bus.unregisterService(serviceName);
         bus.unregisterObject(objectPath);

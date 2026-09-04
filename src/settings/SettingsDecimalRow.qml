@@ -156,7 +156,7 @@ RowLayout {
             Layout.fillWidth: true
             visible: !root.inputValid
             text: root.validationMessage
-            color: ShellTheme.onErrorContainer
+            color: ShellTheme.errorContainerForeground
             font.pixelSize: 12
             wrapMode: Text.Wrap
             textFormat: Text.PlainText

@@ -24,7 +24,7 @@ set_tests_properties(
     quickshell-version
     PROPERTIES
         PASS_REGULAR_EXPRESSION
-            "^Quickshell 0\\.3\\.0 \\(revision .*, distributed by Arch Linux\\)"
+            "^Quickshell 0\\.3\\.1 \\(revision .*, distributed by Arch Linux\\)"
 )
 
 set(
@@ -155,6 +155,11 @@ add_test(
         "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/Bar.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarHeightControl.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherActionDrawer.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherApplicationGrid.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherApplicationTile.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherCategoryPicker.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ShellTheme.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/WorkspaceSwitcher.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/Main.qml"
@@ -187,6 +192,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/HyprlandOptionRow.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/HyprlandOverviewPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/KeyboardShortcutsPage.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/LauncherSettingsPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/NightLightCard.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/PermissionsPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/RuleDecimalField.qml"
@@ -223,6 +229,8 @@ add_test(
         "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}"
         "${PROJECT_SOURCE_DIR}/src/surfaced/shell.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/BarSurface.qml"
+        "${PROJECT_SOURCE_DIR}/src/surfaced/LauncherSurface.qml"
+        "${PROJECT_SOURCE_DIR}/src/surfaced/LauncherSurfaceRouter.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/HyprlandWorkspaceSource.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/HyprlandSocketRequest.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/HyprlandEventStream.qml"
@@ -232,6 +240,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/surfaced/components/BuiltinComponentFactory.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/components/ComponentFactory.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/components/DeclarativeComponentFactory.qml"
+        "${PROJECT_SOURCE_DIR}/src/surfaced/components/LauncherButtonComponent.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/components/WorkspaceSwitcherComponent.qml"
 )
 
@@ -2281,6 +2290,10 @@ set(
     HYPRSHELLD_GENERATED_COMPOSITOR1_ACTIVATION_FILE
     "${PROJECT_BINARY_DIR}/data/dbus/org.hyprshelld.Compositor1.service"
 )
+set(
+    HYPRSHELLD_GENERATED_LAUNCHER1_ACTIVATION_FILE
+    "${PROJECT_BINARY_DIR}/data/dbus/org.hyprshelld.Launcher1.service"
+)
 
 if(IS_ABSOLUTE "${QT6_INSTALL_QML}")
     set(HYPRSHELLD_INSTALL_QML_DIRECTORY "${QT6_INSTALL_QML}")
@@ -2315,10 +2328,12 @@ target_compile_definitions(
         HYPRSHELLD_CONFIG1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_CONFIG1_ACTIVATION_FILE}"
         HYPRSHELLD_COMPONENT_MANAGER1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_COMPONENT_MANAGER1_ACTIVATION_FILE}"
         HYPRSHELLD_COMPOSITOR1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_COMPOSITOR1_ACTIVATION_FILE}"
+        HYPRSHELLD_LAUNCHER1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_LAUNCHER1_ACTIVATION_FILE}"
         HYPRSHELLD_INSTALL_COORDINATOR="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld"
         HYPRSHELLD_INSTALL_CONFIGD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-configd"
         HYPRSHELLD_INSTALL_COMPONENTD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-componentd"
         HYPRSHELLD_INSTALL_COMPOSITORD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-compositord"
+        HYPRSHELLD_INSTALL_LAUNCHD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-launchd"
         HYPRSHELLD_INSTALL_SURFACED="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/surfaced"
         HYPRSHELLD_INSTALL_QML="${HYPRSHELLD_INSTALL_QML_DIRECTORY}"
         HYPRSHELLD_QUICKSHELL_EXECUTABLE="${QUICKSHELL_EXECUTABLE}"
@@ -2353,6 +2368,7 @@ add_test(
         "-DCONFIGD_EXECUTABLE=$<TARGET_FILE:hyprshelld-configd>"
         "-DCOMPONENTD_EXECUTABLE=$<TARGET_FILE:hyprshelld-componentd>"
         "-DCOMPOSITORD_EXECUTABLE=$<TARGET_FILE:hyprshelld-compositord>"
+        "-DLAUNCHD_EXECUTABLE=$<TARGET_FILE:hyprshelld-launchd>"
         "-DQUICKSHELL_EXECUTABLE=${QUICKSHELL_EXECUTABLE}"
         "-DSURFACED_DIRECTORY=${PROJECT_SOURCE_DIR}/src/surfaced"
         -P
@@ -2395,6 +2411,28 @@ add_test(
 
 set_tests_properties(
     configd-activation
+    PROPERTIES
+        TIMEOUT 30
+)
+
+add_test(
+    NAME launchd-activation
+    COMMAND
+        "${CMAKE_COMMAND}"
+        "-DCMAKE_EXECUTABLE=${CMAKE_COMMAND}"
+        "-DDBUS_RUN_SESSION=${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+        "-DBUSCTL=${HYPRSHELLD_BUSCTL_EXECUTABLE}"
+        "-DSOURCE_ACTIVATION_FILE=${HYPRSHELLD_GENERATED_LAUNCHER1_ACTIVATION_FILE}"
+        "-DFIXTURE_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/launchd-activation"
+        "-DINSTALL_LAUNCHD_EXECUTABLE=${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-launchd"
+        "-DBUILD_LAUNCHD_EXECUTABLE=$<TARGET_FILE:hyprshelld-launchd>"
+        "-DACTIVATION_DRIVER=${CMAKE_CURRENT_SOURCE_DIR}/launchd_activation_driver.sh"
+        -P
+        "${CMAKE_CURRENT_SOURCE_DIR}/verify_launchd_activation.cmake"
+)
+
+set_tests_properties(
+    launchd-activation
     PROPERTIES
         TIMEOUT 30
 )
@@ -2454,4 +2492,300 @@ set_tests_properties(
     PROPERTIES
         TIMEOUT 45
         RUN_SERIAL TRUE
+)
+
+qt_add_executable(
+    hyprshelld-launchd-core-test
+    launchd_core_test.cpp
+)
+
+target_link_libraries(
+    hyprshelld-launchd-core-test
+    PRIVATE
+        hyprshelld-launchd-core
+        Qt6::Core
+        Qt6::Test
+)
+
+add_test(
+    NAME launchd-core
+    COMMAND hyprshelld-launchd-core-test
+)
+
+# This target is intentionally explicit rather than part of the ordinary test
+# suite: timing qualification must use a Release build on recorded hardware.
+qt_add_executable(
+    hyprshelld-launchd-performance-qualification
+    launchd_performance_qualification.cpp
+)
+
+set_target_properties(
+    hyprshelld-launchd-performance-qualification
+    PROPERTIES
+        EXCLUDE_FROM_ALL TRUE
+)
+
+target_link_libraries(
+    hyprshelld-launchd-performance-qualification
+    PRIVATE
+        hyprshelld-launchd-core
+        Qt6::Core
+)
+
+qt_add_executable(
+    hyprshelld-launchd-gio-adapter-test
+    launchd_gio_adapter_test.cpp
+)
+
+pkg_check_modules(
+    LaunchdTestGio
+    REQUIRED
+    IMPORTED_TARGET
+    gio-2.0>=2.80
+)
+
+target_link_libraries(
+    hyprshelld-launchd-gio-adapter-test
+    PRIVATE
+        hyprshelld-launchd-gio
+        PkgConfig::LaunchdTestGio
+        Qt6::Core
+        Qt6::Test
+)
+
+add_test(
+    NAME launchd-gio-adapter
+    COMMAND
+        "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+        --
+        "$<TARGET_FILE:hyprshelld-launchd-gio-adapter-test>"
+)
+
+set_tests_properties(
+    launchd-gio-adapter
+    PROPERTIES
+        TIMEOUT 45
+)
+
+qt_add_executable(
+    hyprshelld-launchd-gio-monitor-test
+    launchd_gio_monitor_test.cpp
+)
+
+target_link_libraries(
+    hyprshelld-launchd-gio-monitor-test
+    PRIVATE
+        hyprshelld-launchd-gio
+        Qt6::Core
+        Qt6::Test
+)
+
+add_test(
+    NAME launchd-gio-monitor
+    COMMAND hyprshelld-launchd-gio-monitor-test
+)
+
+qt_add_executable(
+    hyprshelld-launcher1-contract-test
+    launcher1_contract_test.cpp
+)
+
+target_include_directories(
+    hyprshelld-launcher1-contract-test
+    PRIVATE
+        "${PROJECT_SOURCE_DIR}/src"
+)
+
+target_compile_definitions(
+    hyprshelld-launcher1-contract-test
+    PRIVATE
+        HYPRSHELLD_LAUNCHER1_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Launcher1.xml"
+)
+
+target_link_libraries(
+    hyprshelld-launcher1-contract-test
+    PRIVATE
+        Qt6::Core
+        Qt6::DBus
+        Qt6::Test
+)
+
+add_test(
+    NAME launcher1-contract
+    COMMAND
+        "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+        --
+        "$<TARGET_FILE:hyprshelld-launcher1-contract-test>"
+)
+
+set_tests_properties(
+    launcher1-contract
+    PROPERTIES
+        TIMEOUT 15
+)
+
+set(HYPRSHELLD_LAUNCHER_TEST_ADAPTOR_SOURCES)
+
+qt_add_dbus_adaptor(
+    HYPRSHELLD_LAUNCHER_TEST_ADAPTOR_SOURCES
+    "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Launcher1.xml"
+    "${PROJECT_SOURCE_DIR}/src/launchd/launcher_service.h"
+    HyprShelld::Launchd::LauncherService
+    launcher1_adaptor
+    Launcher1Adaptor
+)
+
+qt_add_executable(
+    hyprshelld-launchd-dbus-test
+    launchd_dbus_test.cpp
+    ${HYPRSHELLD_LAUNCHER_TEST_ADAPTOR_SOURCES}
+)
+
+target_include_directories(
+    hyprshelld-launchd-dbus-test
+    PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}"
+        "${PROJECT_SOURCE_DIR}/src"
+        "${PROJECT_SOURCE_DIR}/src/launchd"
+)
+
+target_compile_definitions(
+    hyprshelld-launchd-dbus-test
+    PRIVATE
+        HYPRSHELLD_LAUNCHER1_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Launcher1.xml"
+)
+
+target_link_libraries(
+    hyprshelld-launchd-dbus-test
+    PRIVATE
+        hyprshelld-launchd-service
+        Qt6::Core
+        Qt6::DBus
+        Qt6::Test
+)
+
+add_test(
+    NAME launchd-dbus
+    COMMAND
+        "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+        --
+        "$<TARGET_FILE:hyprshelld-launchd-dbus-test>"
+)
+
+set_tests_properties(
+    launchd-dbus
+    PROPERTIES
+        TIMEOUT 30
+)
+
+qt_add_executable(
+    hyprshelld-launchd-favorites-observer-test
+    launchd_favorites_observer_test.cpp
+)
+
+target_include_directories(
+    hyprshelld-launchd-favorites-observer-test
+    PRIVATE
+        "${PROJECT_SOURCE_DIR}/src"
+)
+
+target_link_libraries(
+    hyprshelld-launchd-favorites-observer-test
+    PRIVATE
+        hyprshelld-launchd-service
+        Qt6::Core
+        Qt6::DBus
+        Qt6::Test
+)
+
+add_test(
+    NAME launchd-favorites-observer
+    COMMAND
+        "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+        --
+        "$<TARGET_FILE:hyprshelld-launchd-favorites-observer-test>"
+)
+
+set_tests_properties(
+    launchd-favorites-observer
+    PROPERTIES
+        TIMEOUT 20
+)
+
+qt_add_executable(
+    hyprshelld-launchd-process-test
+    launchd_process_test.cpp
+)
+
+target_include_directories(
+    hyprshelld-launchd-process-test
+    PRIVATE
+        "${PROJECT_SOURCE_DIR}/src"
+)
+
+target_link_libraries(
+    hyprshelld-launchd-process-test
+    PRIVATE
+        Qt6::Core
+        Qt6::DBus
+        Qt6::Test
+)
+
+add_test(
+    NAME launchd-process
+    COMMAND
+        "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+        --
+        "${CMAKE_COMMAND}"
+        -E
+        env
+        "HYPRSHELLD_LAUNCHD_EXECUTABLE=$<TARGET_FILE:hyprshelld-launchd>"
+        "HYPRSHELLD_LAUNCHER1_XML=${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Launcher1.xml"
+        "$<TARGET_FILE:hyprshelld-launchd-process-test>"
+)
+
+set_tests_properties(
+    launchd-process
+    PROPERTIES
+        TIMEOUT 30
+)
+
+add_executable(
+    hyprshelld-launcher-controller-test
+    launcher_controller_test.cpp
+)
+
+target_include_directories(
+    hyprshelld-launcher-controller-test
+    PRIVATE
+        "${PROJECT_SOURCE_DIR}/src"
+)
+
+target_link_libraries(
+    hyprshelld-launcher-controller-test
+    PRIVATE
+        hyprshelld-client
+        Qt6::Core
+        Qt6::DBus
+        Qt6::Test
+)
+
+add_test(
+    NAME launcher-controller
+    COMMAND
+        "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+        --
+        "$<TARGET_FILE:hyprshelld-launcher-controller-test>"
+)
+
+set_tests_properties(
+    launcher-controller
+    PROPERTIES
+        TIMEOUT 45
 )

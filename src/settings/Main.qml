@@ -22,9 +22,11 @@ ApplicationWindow {
     property string currentPage: "bar"
     property string hyprlandSection: "overview"
     property string hyprlandCategory: "appearance"
+    readonly property alias launcherSettingsPage: launcherPage
     property string lastEffectiveThemeMode: ""
     property bool shellAppearanceRequestPending: false
     property string shellAppearanceRequestError: ""
+    readonly property string launcherDraftNavigationState: root.launcherSettingsPage.externalChangeWhileEditing ? "conflict" : root.launcherSettingsPage.draftDirty ? "dirty" : "clean"
     readonly property string appearanceDraftNavigationState: appearancePage.externalChangeWhileEditing ? "conflict" : appearancePage.draftDirty ? "dirty" : "clean"
     readonly property string inputDraftNavigationState: inputPage.externalChangeWhileEditing ? "conflict" : inputPage.draftDirty ? "dirty" : "clean"
     readonly property string windowsDraftNavigationState: windowsLayoutPage.externalChangeWhileEditing ? "conflict" : windowsLayoutPage.draftDirty ? "dirty" : "clean"
@@ -143,6 +145,11 @@ ApplicationWindow {
             root.currentPage = pageId;
     }
 
+    function openSharedBorderSettings() {
+        root.currentPage = "bar";
+        Qt.callLater(() => barPage.revealSharedBorderSettings());
+    }
+
     function displaysCompositorError(operation) {
         return operation === "adopt" || operation === "display-preview" || operation === "display-confirm" || operation === "display-revert" || operation === "display-refresh" || operation === "compositor-apply";
     }
@@ -150,6 +157,8 @@ ApplicationWindow {
     function navigationItem(page) {
         if (page === "bar")
             return barNavigationItem;
+        if (page === "launcher")
+            return launcherNavigationItem;
         if (page === "hyprland") {
             return root.hyprlandSection === "bindings" ? keyboardShortcutsNavigationItem : hyprlandNavigationItem;
         }
@@ -361,7 +370,7 @@ ApplicationWindow {
     palette.button: ShellTheme.floating
     palette.buttonText: ShellTheme.onSurface
     palette.highlight: ShellTheme.primary
-    palette.highlightedText: ShellTheme.onPrimary
+    palette.highlightedText: ShellTheme.primaryForeground
     palette.placeholderText: ShellTheme.onSurfaceMuted
     palette.light: ShellTheme.floating
     palette.midlight: ShellTheme.track
@@ -595,6 +604,113 @@ ApplicationWindow {
                         }
 
                         ItemDelegate {
+                            id: launcherNavigationItem
+
+                            objectName: "launcherNavigationItem"
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 44
+                            Layout.minimumHeight: 44
+                            checkable: true
+                            checked: root.currentPage === "launcher"
+                            autoExclusive: true
+                            focusPolicy: Qt.StrongFocus
+                            leftPadding: 18
+                            rightPadding: 12
+                            topPadding: 8
+                            bottomPadding: 8
+                            Accessible.role: Accessible.PageTab
+                            Accessible.name: qsTr("Launcher settings")
+                            Accessible.description: root.launcherDraftNavigationState === "conflict" ? qsTr("Launcher Favorites has a preserved draft that conflicts with a newer saved list.") : root.launcherDraftNavigationState === "dirty" ? qsTr("Launcher Favorites has unsaved changes.") : ""
+                            Accessible.checked: checked
+
+                            onClicked: root.currentPage = "launcher"
+
+                            background: Rectangle {
+                                radius: 12
+                                color: launcherNavigationItem.checked ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18) : launcherNavigationItem.hovered ? Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.06) : "transparent"
+                                border.width: launcherNavigationItem.activeFocus ? 2 : 0
+                                border.color: root.palette.highlight
+
+                                Rectangle {
+                                    anchors {
+                                        left: parent.left
+                                        leftMargin: 5
+                                        verticalCenter: parent.verticalCenter
+                                    }
+                                    width: 3
+                                    height: 24
+                                    radius: 2
+                                    visible: launcherNavigationItem.checked
+                                    color: root.palette.highlight
+                                }
+                            }
+
+                            contentItem: RowLayout {
+                                spacing: 11
+
+                                Item {
+                                    Layout.preferredWidth: 22
+                                    Layout.preferredHeight: 22
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 7
+                                        color: launcherNavigationItem.checked ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18) : "transparent"
+                                        border.width: 1
+                                        border.color: launcherNavigationItem.checked ? root.palette.highlight : root.palette.text
+
+                                        Grid {
+                                            anchors.centerIn: parent
+                                            columns: 2
+                                            spacing: 3
+
+                                            Repeater {
+                                                model: 4
+
+                                                Rectangle {
+                                                    required property int index
+                                                    width: 5
+                                                    height: 5
+                                                    radius: 2
+                                                    color: index === 0 && launcherNavigationItem.checked ? root.palette.highlight : root.palette.text
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    text: qsTr("Launcher")
+                                    color: root.palette.text
+                                    font.pixelSize: 14
+                                    font.weight: launcherNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    elide: Text.ElideRight
+                                }
+
+                                Label {
+                                    objectName: "launcherNavigationBadge"
+                                    visible: root.launcherDraftNavigationState !== "clean"
+                                    text: root.launcherDraftNavigationState === "conflict" ? qsTr("Review") : qsTr("Unsaved")
+                                    color: root.launcherDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : root.palette.highlightedText
+                                    font.pixelSize: 10
+                                    font.weight: Font.DemiBold
+                                    leftPadding: 6
+                                    rightPadding: 6
+                                    topPadding: 3
+                                    bottomPadding: 3
+                                    Accessible.ignored: true
+
+                                    background: Rectangle {
+                                        radius: 7
+                                        color: root.launcherDraftNavigationState === "conflict" ? ShellTheme.errorContainer : root.palette.highlight
+                                    }
+                                }
+                            }
+                        }
+
+                        ItemDelegate {
                             id: hyprlandNavigationItem
 
                             objectName: "hyprlandNavigationItem"
@@ -757,7 +873,7 @@ ApplicationWindow {
                                     objectName: "appearanceNavigationBadge"
                                     visible: root.appearanceDraftNavigationState !== "clean"
                                     text: root.appearanceDraftNavigationState === "conflict" ? qsTr("Review") : qsTr("Unsaved")
-                                    color: root.appearanceDraftNavigationState === "conflict" ? ShellTheme.onErrorContainer : root.palette.highlightedText
+                                    color: root.appearanceDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : root.palette.highlightedText
                                     font.pixelSize: 10
                                     font.weight: Font.DemiBold
                                     leftPadding: 6
@@ -881,7 +997,7 @@ ApplicationWindow {
                                     objectName: "inputNavigationBadge"
                                     visible: root.inputDraftNavigationState !== "clean"
                                     text: root.inputDraftNavigationState === "conflict" ? qsTr("Review") : qsTr("Unsaved")
-                                    color: root.inputDraftNavigationState === "conflict" ? ShellTheme.onErrorContainer : root.palette.highlightedText
+                                    color: root.inputDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : root.palette.highlightedText
                                     font.pixelSize: 10
                                     font.weight: Font.DemiBold
                                     leftPadding: 6
@@ -1086,7 +1202,7 @@ ApplicationWindow {
                                     objectName: "windowsNavigationBadge"
                                     visible: root.windowsDraftNavigationState !== "clean"
                                     text: root.windowsDraftNavigationState === "conflict" ? qsTr("Review") : qsTr("Unsaved")
-                                    color: root.windowsDraftNavigationState === "conflict" ? ShellTheme.onErrorContainer : root.palette.highlightedText
+                                    color: root.windowsDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : root.palette.highlightedText
                                     font.pixelSize: 10
                                     font.weight: Font.DemiBold
                                     leftPadding: 6
@@ -1182,7 +1298,7 @@ ApplicationWindow {
                                     objectName: "workspacesNavigationBadge"
                                     visible: root.workspacesDraftNavigationState !== "clean"
                                     text: root.workspacesDraftNavigationState === "conflict" ? qsTr("Review") : qsTr("Unsaved")
-                                    color: root.workspacesDraftNavigationState === "conflict" ? ShellTheme.onErrorContainer : root.palette.highlightedText
+                                    color: root.workspacesDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : root.palette.highlightedText
                                     font.pixelSize: 10
                                     font.weight: Font.DemiBold
                                     leftPadding: 6
@@ -1382,7 +1498,7 @@ ApplicationWindow {
                                     objectName: "rulesNavigationBadge"
                                     visible: root.rulesDraftNavigationState !== "clean"
                                     text: root.rulesDraftNavigationState === "conflict" ? qsTr("Review") : qsTr("Unsaved")
-                                    color: root.rulesDraftNavigationState === "conflict" ? ShellTheme.onErrorContainer : root.palette.highlightedText
+                                    color: root.rulesDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : root.palette.highlightedText
                                     font.pixelSize: 10
                                     font.weight: Font.DemiBold
                                     leftPadding: 6
@@ -1517,7 +1633,7 @@ ApplicationWindow {
                                     objectName: "advancedNavigationBadge"
                                     visible: root.advancedDraftNavigationState !== "clean"
                                     text: root.advancedDraftNavigationState === "conflict" ? qsTr("Review") : qsTr("Unsaved")
-                                    color: root.advancedDraftNavigationState === "conflict" ? ShellTheme.onErrorContainer : root.palette.highlightedText
+                                    color: root.advancedDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : root.palette.highlightedText
                                     font.pixelSize: 10
                                     font.weight: Font.DemiBold
                                     leftPadding: 6
@@ -1684,6 +1800,7 @@ ApplicationWindow {
                     configurationState: shellRuntimeStatus.configurationState
                     componentManagerState: shellRuntimeStatus.componentManagerState
                     compositorState: shellRuntimeStatus.compositorState
+                    launcherState: shellRuntimeStatus.launcherState
                     surfaceState: shellRuntimeStatus.surfaceState
 
                     onRestartRequested: unitName => {
@@ -1695,9 +1812,11 @@ ApplicationWindow {
             StackLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                currentIndex: root.currentPage === "appearance" ? 1 : root.currentPage === "input" ? 2 : root.currentPage === "displays" ? 3 : root.currentPage === "windows" ? 4 : root.currentPage === "workspaces" ? 5 : root.currentPage === "keyboard-shortcuts" ? 6 : root.currentPage === "rules" ? 7 : root.currentPage === "advanced" ? 8 : root.currentPage === "components" ? 9 : root.currentPage === "hyprland" ? 10 : 0
+                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : 0
 
                 BarSettingsPage {
+                    id: barPage
+
                     barHeight: ConfigClient.barHeight
                     minimumBarHeight: ConfigClient.minimumBarHeight
                     maximumBarHeight: ConfigClient.maximumBarHeight
@@ -1739,6 +1858,41 @@ ApplicationWindow {
                     onResetSharedSpacingRequested: ConfigClient.resetSharedSpacing()
                     onWorkspaceSwitcherRequested: (showIdentifiers, showNames, showApplications, maximumApplications, occupiedOnly, scrollMode) => root.replaceWorkspaceSettings(showIdentifiers, showNames, showApplications, maximumApplications, occupiedOnly, scrollMode)
                     onResetWorkspaceSwitcherRequested: root.resetWorkspaceSettings()
+                }
+
+                LauncherSettingsPage {
+                    id: launcherPage
+
+                    objectName: "launcherPage"
+                    favoriteDesktopIds: ConfigClient.launcherFavoriteDesktopIds
+                    applicationModel: LauncherController.applicationModel
+                    catalogStatus: LauncherController.catalogStatus
+                    shellBorderEnabled: ConfigClient.shellBorderEnabled
+                    shellBorderWidth: ConfigClient.shellBorderWidth
+                    catalogGeneration: LauncherController.catalogGeneration
+                    catalogErrorCode: LauncherController.catalogErrorCode
+                    catalogFilterText: LauncherController.filterText
+                    queryPending: LauncherController.queryPending
+                    queryErrorText: LauncherController.queryErrorText
+                    refreshPending: LauncherController.refreshPending
+                    configAvailable: ConfigClient.available
+                    operationBusy: ConfigClient.busy
+                    operationErrorText: ConfigClient.lastErrorOperation === "launcher-favorites" ? ConfigClient.lastErrorMessage : ""
+                    active: root.currentPage === "launcher"
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+
+                    onSessionBeginRequested: {
+                        LauncherController.selectCategory("all");
+                        LauncherController.requestFilter("");
+                        LauncherController.beginSession();
+                    }
+                    onSessionEndRequested: LauncherController.endSession()
+                    onFilterRequested: filterText => LauncherController.requestFilter(filterText)
+                    onCatalogRefreshRequested: LauncherController.refreshCatalog()
+                    onSaveRequested: favoriteDesktopIds => ConfigClient.setLauncherFavoriteDesktopIds(favoriteDesktopIds)
+                    onResetRequested: ConfigClient.resetLauncherFavoriteDesktopIds()
+                    onSharedBorderSettingsRequested:
+                        root.openSharedBorderSettings()
                 }
 
                 AppearancePage {

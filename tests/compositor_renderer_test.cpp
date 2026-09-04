@@ -4209,6 +4209,17 @@ private slots:
                                           .value(keybindsPath)
                                           .contents;
         QCOMPARE(
+            occurrences(
+                baselineKeybinds,
+                QByteArrayLiteral(
+                    "hl.bind(\"SUPER + space\", "
+                    "hl.dsp.global(\"hyprshelld:launcher\"), "
+                    "{description = \"Open the application launcher\"})"
+                )
+            ),
+            qsizetype(1)
+        );
+        QCOMPARE(
             occurrences(baselineKeybinds, QByteArrayLiteral("hl.bind(")),
             shippedDefaultKeybindingCount
         );

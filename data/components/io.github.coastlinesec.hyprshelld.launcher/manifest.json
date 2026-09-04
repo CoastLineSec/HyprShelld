@@ -1,0 +1,29 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.coastlinesec.hyprshelld.launcher",
+  "version": "0.1.0",
+  "type": "bar-widget",
+  "name": "Launcher",
+  "description": "Opens the application launcher on the current monitor.",
+  "authors": [
+    {
+      "name": "CoastLineSec",
+      "homepage": "https://github.com/CoastLineSec/HyprShelld"
+    }
+  ],
+  "license": "LicenseRef-HyprShelld",
+  "homepage": "https://github.com/CoastLineSec/HyprShelld",
+  "source": "https://github.com/CoastLineSec/HyprShelld",
+  "issues": "https://github.com/CoastLineSec/HyprShelld/issues",
+  "componentApiVersion": "1.0",
+  "runtime": {
+    "kind": "builtin-v1",
+    "factory": "launcher"
+  },
+  "requestedCapabilities": [
+    {
+      "id": "shell.launcher.open",
+      "reason": "Open the application launcher on the monitor containing the button."
+    }
+  ]
+}

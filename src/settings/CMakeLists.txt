@@ -41,6 +41,7 @@ qt_add_qml_module(
         HyprlandOptionRow.qml
         HyprlandOverviewPage.qml
         KeyboardShortcutsPage.qml
+        LauncherSettingsPage.qml
         NightLightCard.qml
         PermissionsPage.qml
         RuleDecimalField.qml

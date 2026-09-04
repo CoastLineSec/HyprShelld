@@ -2,6 +2,12 @@
   "formatVersion": 1,
   "revision": "0",
   "components": {
+    "io.github.coastlinesec.hyprshelld.launcher": {
+      "packageDigest": "4b1f3e577e3835271ca83c14aeb85a4a200eef3201f6b1a6a19ba7e5bce0128a",
+      "enabled": true,
+      "grantedCapabilities": [],
+      "settings": {}
+    },
     "io.github.coastlinesec.hyprshelld.workspace-switcher": {
       "packageDigest": "4887e8c9e981ce892d39382e696de83d5b2dee4236e83db6da84780064aeaf54",
       "enabled": true,
@@ -10,6 +16,11 @@
     }
   },
   "instances": {
+    "e4e9c694-3f36-4a4d-9f66-62cb6d7649d5": {
+      "componentId": "io.github.coastlinesec.hyprshelld.launcher",
+      "enabled": true,
+      "settings": {}
+    },
     "7b4e2329-4320-4e15-894d-218fa690d782": {
       "componentId": "io.github.coastlinesec.hyprshelld.workspace-switcher",
       "enabled": true,
@@ -28,7 +39,10 @@
       "main": {
         "outputs": {"mode": "all"},
         "regions": {
-          "start": ["7b4e2329-4320-4e15-894d-218fa690d782"],
+          "start": [
+            "e4e9c694-3f36-4a4d-9f66-62cb6d7649d5",
+            "7b4e2329-4320-4e15-894d-218fa690d782"
+          ],
           "center": [],
           "end": []
         }

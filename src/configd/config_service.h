@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 
 namespace HyprShelld {
@@ -50,6 +51,8 @@ class ConfigService final : public QObject, protected QDBusContext {
   Q_PROPERTY(uint NightLightTemperature READ nightLightTemperature)
   Q_PROPERTY(uint NightLightDayTemperature READ nightLightDayTemperature)
   Q_PROPERTY(bool NightLightGradual READ nightLightGradual)
+  Q_PROPERTY(
+      QStringList LauncherFavoriteDesktopIds READ launcherFavoriteDesktopIds)
   Q_PROPERTY(bool HyprsunsetAvailable READ hyprsunsetAvailable)
   Q_PROPERTY(QString NightLightRuntimeState READ nightLightRuntimeState)
   Q_PROPERTY(
@@ -99,6 +102,7 @@ public:
   [[nodiscard]] uint nightLightTemperature() const;
   [[nodiscard]] uint nightLightDayTemperature() const;
   [[nodiscard]] bool nightLightGradual() const;
+  [[nodiscard]] QStringList launcherFavoriteDesktopIds() const;
   [[nodiscard]] bool hyprsunsetAvailable() const;
   [[nodiscard]] QString nightLightRuntimeState() const;
   [[nodiscard]] uint nightLightCurrentTemperature() const;
@@ -138,6 +142,9 @@ public slots:
                                    double longitude, uint nightTemperature,
                                    uint dayTemperature, bool gradual);
   qulonglong ResetNightLightSettings();
+  qulonglong
+  SetLauncherFavoriteDesktopIds(const QStringList &favoriteDesktopIds);
+  qulonglong ResetLauncherFavoriteDesktopIds();
 
 private:
   qulonglong setBarHeight(uint height);
@@ -149,6 +156,8 @@ private:
   qulonglong
   setAppearanceAutomation(const AppearanceAutomationConfig &automation);
   qulonglong setNightLightSettings(const NightLightConfig &nightLight);
+  qulonglong
+  setLauncherFavoriteDesktopIds(const QStringList &favoriteDesktopIds);
   [[nodiscard]] bool validateSchedule(const ScheduleConfig &schedule,
                                       QString &message) const;
   void reconcileRuntime();

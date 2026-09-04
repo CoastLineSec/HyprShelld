@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE node PUBLIC
+  "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+  "https://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node name="/org/hyprshelld/Launcher1">
+  <interface name="org.hyprshelld.Launcher1">
+    <!--
+      Returns one stable state tuple. status is one of initializing, ready,
+      degraded, or unavailable. generation is zero until the first complete
+      immutable Launcher projection is published. A nonzero generation binds
+      both the exact application catalog and the complete ordered Favorites
+      configuration; either effective change invalidates the prior generation.
+      errorCode is one of none, source-unavailable, invalid-catalog,
+      generation-exhausted, or monitor-unavailable. A degraded catalog remains
+      queryable at the retained generation. monitor-unavailable means the
+      worker can refresh manually but cannot establish automatic monitoring.
+    -->
+    <method name="GetCatalogState">
+      <arg name="status" type="s" direction="out"/>
+      <arg name="generation" type="t" direction="out"/>
+      <arg name="errorCode" type="s" direction="out"/>
+    </method>
+
+    <!--
+      Queues one refresh on the catalog worker without blocking the D-Bus
+      thread. Its delayed reply is the stable tuple after that exact attempt.
+
+      Errors:
+        org.hyprshelld.Launcher1.Error.CatalogUnavailable
+        org.hyprshelld.Launcher1.Error.TooManyRequests
+    -->
+    <method name="RefreshCatalog">
+      <arg name="status" type="s" direction="out"/>
+      <arg name="generation" type="t" direction="out"/>
+      <arg name="errorCode" type="s" direction="out"/>
+    </method>
+
+    <!--
+      Returns one deterministic page from the exact expected Launcher
+      projection generation.
+      category is one of all, favorites, development, internet, office,
+      graphics, audio-video, games, system, utilities, or other. offset is at
+      most 65535 and limit is 1 through 64. Each row is
+      (desktopId, name, genericName, comment, themedIconName, hasActions).
+      No Exec line, argv, working directory, activation mechanics,
+      Desktop Entry source path, or native GIO handle crosses this interface.
+      Desktop IDs and names are at most 512 UTF-16 code units, generic names
+      are at most 512, comments at most 2048, and themed-icon names at most
+      512. Invalid required display fields omit that record; invalid optional
+      fields become empty. Every reply remains below 4 MiB.
+
+      Errors:
+        org.hyprshelld.Launcher1.Error.InvalidRequest
+        org.hyprshelld.Launcher1.Error.CatalogUnavailable
+        org.hyprshelld.Launcher1.Error.StaleCatalog
+    -->
+    <method name="ListApplications">
+      <arg name="expectedGeneration" type="t" direction="in"/>
+      <arg name="category" type="s" direction="in"/>
+      <arg name="offset" type="u" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="applications" type="a(sssssb)" direction="out"/>
+      <arg name="generation" type="t" direction="out"/>
+      <arg name="nextOffset" type="u" direction="out"/>
+      <arg name="hasMore" type="b" direction="out"/>
+      <annotation
+        name="org.qtproject.QtDBus.QtTypeName.Out0"
+        value="HyprShelld::Launcher1::ApplicationRows"/>
+    </method>
+
+    <!--
+      Runs one bounded application query against the exact expected Launcher
+      projection generation without blocking the D-Bus thread.
+      requestId is a caller-scoped 1-to-128-character ASCII identifier, query
+      is nonblank, at most 256 UTF-16 code units after input validation, and at
+      most 64 normalized Unicode scalars; limit is 1 through 64.
+      Each result row extends the browse row with closed matchClass and
+      matchField strings. Normalized match offsets are deliberately private:
+      they cannot safely index the original display string.
+      A caller must use an asynchronous D-Bus call if it may cancel the
+      request. At most four requests per caller and sixteen globally may be
+      pending.
+
+      Errors:
+        org.hyprshelld.Launcher1.Error.InvalidRequest
+        org.hyprshelld.Launcher1.Error.CatalogUnavailable
+        org.hyprshelld.Launcher1.Error.StaleCatalog
+        org.hyprshelld.Launcher1.Error.RequestAlreadyActive
+        org.hyprshelld.Launcher1.Error.TooManyRequests
+        org.hyprshelld.Launcher1.Error.RequestCanceled
+    -->
+    <method name="QueryApplications">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="expectedGeneration" type="t" direction="in"/>
+      <arg name="query" type="s" direction="in"/>
+      <arg name="category" type="s" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="applications" type="a(sssssbss)" direction="out"/>
+      <arg name="generation" type="t" direction="out"/>
+      <annotation
+        name="org.qtproject.QtDBus.QtTypeName.Out0"
+        value="HyprShelld::Launcher1::QueryRows"/>
+    </method>
+
+    <!--
+      Cancels a pending query owned by the calling unique bus name. Unknown or
+      already-complete request IDs are an idempotent success. A matching
+      pending query completes its original reply with RequestCanceled.
+
+      Errors:
+        org.hyprshelld.Launcher1.Error.InvalidRequest
+    -->
+    <method name="CancelQuery">
+      <arg name="requestId" type="s" direction="in"/>
+    </method>
+
+    <!--
+      Returns only actions declared by the selected Desktop Entry at the exact
+      expected Launcher projection generation. Each row is (actionId, displayName,
+      themedIconName), with at most 64 rows. Action IDs are at most 256 UTF-16
+      code units; names and safe themed-icon names are at most 512. The icon
+      field is optional. The native GIO catalog intentionally leaves it empty:
+      GDesktopAppInfo exposes action IDs and localized names but no action-icon
+      accessor, and Launchd does not parse Desktop Entry action groups again.
+
+      Errors:
+        org.hyprshelld.Launcher1.Error.InvalidRequest
+        org.hyprshelld.Launcher1.Error.CatalogUnavailable
+        org.hyprshelld.Launcher1.Error.StaleCatalog
+        org.hyprshelld.Launcher1.Error.EntryUnavailable
+    -->
+    <method name="ListActions">
+      <arg name="expectedGeneration" type="t" direction="in"/>
+      <arg name="desktopId" type="s" direction="in"/>
+      <arg name="actions" type="a(sss)" direction="out"/>
+      <arg name="generation" type="t" direction="out"/>
+      <annotation
+        name="org.qtproject.QtDBus.QtTypeName.Out0"
+        value="HyprShelld::Launcher1::ActionRows"/>
+    </method>
+
+    <!--
+      Activates one catalog identity from the exact expected Launcher
+      projection generation through the typed GIO backend. Empty
+      actionId selects the primary application action. activationToken is an
+      optional Wayland launch token. Desktop ID, nonempty action ID, and token
+      are bounded to 512, 256, and 4096 UTF-16 code units respectively. All
+      text is well-formed and contains no control characters. No arbitrary
+      command is accepted and the token is never echoed or logged.
+      The result is one closed status: accepted, catalog-unavailable, stale-catalog,
+      entry-unavailable, action-unavailable, terminal-unavailable,
+      activation-context-unavailable, or launch-rejected. Only malformed
+      inputs are D-Bus errors; activation outcomes use only the closed result.
+
+      Errors:
+        org.hyprshelld.Launcher1.Error.InvalidRequest
+        org.hyprshelld.Launcher1.Error.TooManyRequests
+    -->
+    <method name="Activate">
+      <arg name="expectedGeneration" type="t" direction="in"/>
+      <arg name="desktopId" type="s" direction="in"/>
+      <arg name="actionId" type="s" direction="in"/>
+      <arg name="activationToken" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!--
+      The complete stable state tuple after status, catalog identity, or
+      ordered Favorites changes. Catalog or effective Favorites changes
+      publish a new generation before any later request is accepted.
+    -->
+    <signal name="CatalogChanged">
+      <arg name="status" type="s"/>
+      <arg name="generation" type="t"/>
+      <arg name="errorCode" type="s"/>
+    </signal>
+  </interface>
+</node>

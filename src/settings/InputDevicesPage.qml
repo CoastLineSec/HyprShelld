@@ -1027,7 +1027,7 @@ Page {
                             Layout.fillWidth: true
                             text: root.statusMessage
                             color: root.statusIsDanger
-                                ? ShellTheme.onErrorContainer : ShellTheme.onWarningContainer
+                                ? ShellTheme.errorContainerForeground : ShellTheme.warningContainerForeground
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.AlertMessage
@@ -1218,7 +1218,7 @@ Page {
                         Label {
                             Layout.fillWidth: true
                             text: qsTr("Restart-required input boundary")
-                            color: ShellTheme.onWarningContainer
+                            color: ShellTheme.warningContainerForeground
                             font.weight: Font.DemiBold
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
@@ -1227,7 +1227,7 @@ Page {
                         Label {
                             Layout.fillWidth: true
                             text: qsTr("Adding, removing, reordering, retargeting, enabling, or changing any override saves a Restart-required desired revision. The editor does not claim stable hardware identity or mutate the running input stack in place.")
-                            color: ShellTheme.onWarningContainer
+                            color: ShellTheme.warningContainerForeground
                             font.pixelSize: 12
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
@@ -1335,7 +1335,7 @@ Page {
                                         text: root.kindLabel(
                                             deviceCard.modelData.kind
                                         ).slice(0, 1).toUpperCase()
-                                        color: ShellTheme.onPrimaryContainer
+                                        color: ShellTheme.primaryContainerForeground
                                         font.pixelSize: 17
                                         font.weight: Font.Bold
                                         textFormat: Text.PlainText
@@ -1401,7 +1401,7 @@ Page {
                                 text: root.deviceIssue(
                                     String(deviceCard.modelData.id)
                                 )
-                                color: ShellTheme.onErrorContainer
+                                color: ShellTheme.errorContainerForeground
                                 wrapMode: Text.Wrap
                                 textFormat: Text.PlainText
                                 Accessible.role: Accessible.AlertMessage
@@ -1506,7 +1506,7 @@ Page {
                                 ? qsTr("All 39 supported override fields and every record are validated before the complete ordered collection replaces desired state.")
                                 : qsTr("Finish every device, remove duplicate selectors, and fix invalid overrides before saving.")
                             color: root.draftValid
-                                ? root.palette.placeholderText : ShellTheme.onErrorContainer
+                                ? root.palette.placeholderText : ShellTheme.errorContainerForeground
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
                         }

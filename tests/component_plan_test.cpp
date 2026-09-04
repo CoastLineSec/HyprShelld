@@ -60,6 +60,49 @@ RuntimeConfigurationSnapshot configurationSnapshot()
     return snapshot;
 }
 
+RuntimeCatalogSnapshot catalogSnapshotWithLauncher()
+{
+    auto snapshot = catalogSnapshot();
+    const auto launcherId = QString::fromLatin1(launcherComponentId);
+    snapshot.listedComponentIds.prepend(launcherId);
+    snapshot.entries.insert(launcherId, {
+        .componentId = launcherId,
+        .componentType = QStringLiteral("bar-widget"),
+        .packageDigest = digestB,
+        .origin = QStringLiteral("system"),
+        .removable = false,
+        .componentApiVersion = QStringLiteral("1.0"),
+        .runtimeKind = QStringLiteral("builtin-v1"),
+        .factory = QString::fromLatin1(launcherComponentFactory),
+        .capabilityIds = {
+            QString::fromLatin1(launcherOpenCapability),
+        },
+    });
+    return snapshot;
+}
+
+RuntimeConfigurationSnapshot configurationSnapshotWithLauncher()
+{
+    auto snapshot = configurationSnapshot();
+    const auto launcherId = QString::fromLatin1(launcherComponentId);
+    const auto launcherInstanceId = QString::fromLatin1(
+        launcherDefaultInstanceId
+    );
+    snapshot.components.insert(launcherId, {
+        .enabled = true,
+        .packageDigest = digestB,
+    });
+    snapshot.instances.insert(launcherInstanceId, {
+        .componentId = launcherId,
+        .enabled = true,
+        .settings = {},
+    });
+    snapshot.barLayouts[QStringLiteral("main")].start.prepend(
+        launcherInstanceId
+    );
+    return snapshot;
+}
+
 class ComponentPlanTest final : public QObject {
     Q_OBJECT
 
@@ -77,6 +120,48 @@ private slots:
         QCOMPARE(
             plan.value->barLayouts.value(QStringLiteral("main")).start,
             QStringList{instanceId}
+        );
+    }
+
+    void buildsLauncherBeforeWorkspaceFromProtectedDefault()
+    {
+        const auto plan = buildSurfacePlan(
+            catalogSnapshotWithLauncher(),
+            configurationSnapshotWithLauncher()
+        );
+        QVERIFY(plan);
+        QCOMPARE(plan.value->instances.size(), 2);
+        QCOMPARE(
+            plan.value->barLayouts.value(QStringLiteral("main")).start,
+            QStringList({
+                QString::fromLatin1(launcherDefaultInstanceId),
+                instanceId,
+            })
+        );
+        const auto launcher = plan.value->instances.value(
+            QString::fromLatin1(launcherDefaultInstanceId)
+        );
+        QCOMPARE(launcher.componentId, QLatin1StringView(launcherComponentId));
+        QCOMPARE(
+            launcher.factory,
+            QLatin1StringView(launcherComponentFactory)
+        );
+        QVERIFY(launcher.settings.isEmpty());
+    }
+
+    void rejectsMalformedProtectedLauncherAuthority()
+    {
+        auto catalog = catalogSnapshotWithLauncher();
+        catalog.entries[QString::fromLatin1(launcherComponentId)].factory =
+            QStringLiteral("search");
+        const auto plan = buildSurfacePlan(
+            catalog,
+            configurationSnapshotWithLauncher()
+        );
+        QVERIFY(!plan);
+        QCOMPARE(
+            plan.errors.constFirst().code,
+            QStringLiteral("component-runtime.invalid-builtin-factory")
         );
     }
 

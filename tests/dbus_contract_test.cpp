@@ -265,6 +265,9 @@ private slots:
             QStringLiteral("property=NightLightGradual:b:read"),
             QStringLiteral("annotation=property:NightLightGradual:org."
                            "freedesktop.DBus.Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=LauncherFavoriteDesktopIds:as:read"),
+            QStringLiteral("annotation=property:LauncherFavoriteDesktopIds:org."
+                           "freedesktop.DBus.Property.EmitsChangedSignal:true"),
             QStringLiteral("property=HyprsunsetAvailable:b:read"),
             QStringLiteral("annotation=property:HyprsunsetAvailable:org."
                            "freedesktop.DBus.Property.EmitsChangedSignal:true"),
@@ -360,6 +363,14 @@ private slots:
             QStringLiteral("arg=method:SetNightLightSettings:revision:t:out"),
             QStringLiteral("method=ResetNightLightSettings"),
             QStringLiteral("arg=method:ResetNightLightSettings:revision:t:out"),
+            QStringLiteral("method=SetLauncherFavoriteDesktopIds"),
+            QStringLiteral(
+                "arg=method:SetLauncherFavoriteDesktopIds:desktopIds:as:in"),
+            QStringLiteral(
+                "arg=method:SetLauncherFavoriteDesktopIds:revision:t:out"),
+            QStringLiteral("method=ResetLauncherFavoriteDesktopIds"),
+            QStringLiteral(
+                "arg=method:ResetLauncherFavoriteDesktopIds:revision:t:out"),
         });
   }
 

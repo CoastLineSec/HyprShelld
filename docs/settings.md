@@ -1,11 +1,11 @@
 # Settings
 
 HyprShelld Settings provides one place to adjust the bar and its workspace
-switcher; change common window appearance, input, layout, grouping, focus, and
-workspace behavior; configure connected displays; edit active shortcuts,
-submaps, per-device profiles, environment variables, and permissions; browse
-the complete pinned Hyprland scalar catalog; and choose which shell components
-are enabled.
+switcher; manage ordered Launcher Favorites; change common window appearance,
+input, layout, grouping, focus, and workspace behavior; configure connected
+displays; edit active shortcuts, submaps, per-device profiles, environment
+variables, and permissions; browse the complete pinned Hyprland scalar catalog;
+and choose which shell components are enabled.
 
 ## Open Settings
 
@@ -15,10 +15,27 @@ services are stopped, so you can inspect their state and reach recovery
 information without the bar running.
 
 Select **Bar** in the left sidebar to see a desktop preview and change the bar
-height, shared spacing, shared border, or workspace switcher. The preview uses
-illustrative workspaces and applications rather than reading or controlling
-your current session. It
-remains visible while the Bar setting cards scroll beneath it.
+height, shared spacing, shared shell border, or workspace switcher. The shared
+border controls its visibility and line width across the Bar and Launcher, uses
+the current shell theme color, and can optionally synchronize matching Hyprland
+window geometry. The preview uses illustrative workspaces and applications
+rather than reading or controlling your current session. It remains visible
+while the Bar setting cards scroll beneath it.
+
+Select **Launcher** to manage the ordered Favorites shown by Launchd. Add
+installed applications from the catalog, remove or reorder favorites, replace a
+missing favorite, and save the complete list as one configuration operation.
+The same page shows the current shared shell-border status and theme-color
+swatch. **Open border settings** routes to the existing single writable control
+on the Bar page; Launcher does not store a second border preference. Its content
+padding remains unchanged when the shared border becomes thicker.
+Saved desktop IDs that are no longer installed remain visible for repair rather
+than being discarded. If configuration changes in another client while a local
+draft is open, Settings asks whether to load the newer list or keep the draft;
+it never silently merges the two. Reset restores an empty favorite list. The
+catalog picker has its own filter and refresh states, while a Launchd outage does
+not erase the saved IDs. See [Launchd](launcher.md) for the surface, shortcut,
+application actions, and failure behavior.
 
 Select **Hyprland** for the compositor configuration hub. Its cards route to
 Appearance, Input, per-device profiles, Windows & Layout, Displays, Workspaces,

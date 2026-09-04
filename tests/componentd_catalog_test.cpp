@@ -32,14 +32,18 @@ void addFramedValue(QCryptographicHash &hash, const QByteArray &value)
     hash.addData(value);
 }
 
-QString singleEntryCatalogDigest(
-    const QString &componentId,
-    const QString &packageDigest
+QString expectedCatalogDigest(
+    const HyprShelld::Components::SystemCatalog &catalog
 )
 {
     QCryptographicHash hash(QCryptographicHash::Sha256);
-    addFramedValue(hash, componentId.toUtf8());
-    addFramedValue(hash, packageDigest.toLatin1());
+    for (const auto &componentId : catalog.componentIds()) {
+        addFramedValue(hash, componentId.toUtf8());
+        addFramedValue(
+            hash,
+            catalog.find(componentId)->packageDigest.toLatin1()
+        );
+    }
     return QString::fromLatin1(hash.result().toHex());
 }
 
@@ -73,10 +77,16 @@ private slots:
         );
         QVERIFY2(second.ok(), qPrintable(second.error));
 
-        const auto id = QString::fromLatin1(
+        const auto workspaceId = QString::fromLatin1(
             HyprShelld::Components::workspaceSwitcherId
         );
-        QCOMPARE(first.catalog->componentIds(), QStringList{id});
+        const auto launcherId = QString::fromLatin1(
+            HyprShelld::Components::launcherComponentId
+        );
+        QCOMPARE(
+            first.catalog->componentIds(),
+            QStringList({launcherId, workspaceId})
+        );
         QCOMPARE(
             first.catalog->catalogDigest(),
             second.catalog->catalogDigest()
@@ -87,13 +97,13 @@ private slots:
                 .hasMatch()
         );
 
-        const auto *entry = first.catalog->find(id);
+        const auto *entry = first.catalog->find(workspaceId);
         QVERIFY(entry != nullptr);
         QVERIFY(
             entry->manifest.origin
             == HyprShelld::Components::ComponentOrigin::System
         );
-        QCOMPARE(entry->manifest.id, id);
+        QCOMPARE(entry->manifest.id, workspaceId);
         QVERIFY(!entry->settingsSchema.isEmpty());
         QCOMPARE(entry->packageDigest.size(), 64);
         QVERIFY(
@@ -103,12 +113,48 @@ private slots:
         );
         QCOMPARE(
             entry->packageDigest,
-            second.catalog->find(id)->packageDigest
+            second.catalog->find(workspaceId)->packageDigest
         );
+        const auto *launcher = first.catalog->find(launcherId);
+        QVERIFY(launcher != nullptr);
+        QCOMPARE(launcher->manifest.id, launcherId);
+        QCOMPARE(
+            launcher->manifest.runtime.factory,
+            QLatin1StringView(
+                HyprShelld::Components::launcherComponentFactory
+            )
+        );
+        QVERIFY(launcher->settingsSchema.isEmpty());
         QCOMPARE(
             first.catalog->catalogDigest(),
-            singleEntryCatalogDigest(id, entry->packageDigest)
+            expectedCatalogDigest(*first.catalog)
         );
+    }
+
+    void missingProtectedLauncherIsRejected()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+
+        QString error;
+        QVERIFY2(
+            HyprShelld::Tests::createValidCatalog(
+                root.path(),
+                sourceComponentDirectory,
+                error
+            ),
+            qPrintable(error)
+        );
+        QDir launcherDirectory(
+            HyprShelld::Tests::launcherComponentDirectory(root.path())
+        );
+        QVERIFY(launcherDirectory.removeRecursively());
+
+        const auto loaded = HyprShelld::Components::SystemCatalog::load(
+            root.path()
+        );
+        QVERIFY(!loaded.ok());
+        QVERIFY(loaded.error.contains(QStringLiteral("missing the Launcher")));
     }
 
     void schemaBytesParticipateInPackageAndCatalogDigests()

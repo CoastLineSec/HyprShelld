@@ -164,7 +164,7 @@ Frame {
                         text: root.builtIn
                             ? qsTr("Built-in") : qsTr("Third-party")
                         color: root.builtIn
-                            ? root.palette.text : ShellTheme.onWarningContainer
+                            ? root.palette.text : ShellTheme.warningContainerForeground
                         font.pixelSize: 11
                         font.weight: Font.Medium
                         textFormat: Text.PlainText
@@ -209,7 +209,7 @@ Frame {
                 objectName: "componentTrust-" + root.componentId
                 visible: root.thirdParty
                 text: qsTr("Unverified third-party code")
-                color: ShellTheme.onWarningContainer
+                color: ShellTheme.warningContainerForeground
                 font.pixelSize: 11
                 font.weight: Font.Medium
                 textFormat: Text.PlainText
@@ -224,7 +224,7 @@ Frame {
                     ? root.errorText : root.statusText
                 visible: text.length > 0
                 color: root.errorText.length > 0
-                    ? ShellTheme.onErrorContainer : root.palette.placeholderText
+                    ? ShellTheme.errorContainerForeground : root.palette.placeholderText
                 font.pixelSize: 11
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText

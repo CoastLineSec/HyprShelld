@@ -266,7 +266,7 @@ ListView {
             Layout.fillWidth: true
             visible: root.draftDirty && !root.draftValid
             text: qsTr("Every rule needs one unique valid workspace selector and complete values before the combined draft can be saved.")
-            color: ShellTheme.onErrorContainer
+            color: ShellTheme.errorContainerForeground
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
             Accessible.role: Accessible.AlertMessage

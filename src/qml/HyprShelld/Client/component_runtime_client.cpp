@@ -1057,7 +1057,20 @@ QVariantList ComponentRuntimeClient::fallbackBarInstances(
         return {};
     }
 
-    Components::SurfaceInstance instance {
+    const Components::SurfaceInstance launcher {
+        .componentId = QString::fromLatin1(Components::launcherComponentId),
+        .componentType = QStringLiteral("bar-widget"),
+        .packageDigest = {},
+        .runtimeKind = QStringLiteral("builtin-v1"),
+        .factory = QString::fromLatin1(
+            Components::launcherComponentFactory
+        ),
+        .declarativeText = {},
+        .declarativeTooltip = {},
+        .declarativeMaximumWidth = 0,
+        .settings = {},
+    };
+    const Components::SurfaceInstance workspaceSwitcher {
         .componentId = QString::fromLatin1(Components::workspaceSwitcherId),
         .componentType = QStringLiteral("bar-widget"),
         .packageDigest = {},
@@ -1070,8 +1083,13 @@ QVariantList ComponentRuntimeClient::fallbackBarInstances(
     };
     return {
         instanceMap(
+            QString::fromLatin1(Components::launcherDefaultInstanceId),
+            launcher,
+            true
+        ),
+        instanceMap(
             QString::fromLatin1(Components::workspaceSwitcherDefaultInstanceId),
-            instance,
+            workspaceSwitcher,
             true
         ),
     };

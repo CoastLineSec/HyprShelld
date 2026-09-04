@@ -125,54 +125,89 @@ TestCase {
     function test_barFollowsConfiguredHeight() {
         const bar = createTemporaryObject(barComponent, this);
         verify(bar !== null);
-        compare(bar.height, 40);
+        compare(bar.height, 42);
         compare(bar.cornerRadius, 15);
 
         bar.barHeight = 24;
-        compare(bar.height, 24);
+        compare(bar.height, 26);
         compare(bar.cornerRadius, 12);
 
         bar.barHeight = 96;
-        compare(bar.height, 96);
+        compare(bar.height, 98);
         compare(bar.cornerRadius, 15);
     }
 
-    function test_barRendersSharedBorderInsideExistingGeometry() {
+    function test_barRendersSharedBorderOutsideBodyGeometry() {
         const bar = createTemporaryObject(barComponent, this);
         verify(bar !== null);
+        const borderFrame = findChild(bar, "barBorderFrame");
         const background = findChild(bar, "barBackground");
+        const statusIndicator = findChild(
+            bar,
+            "configurationStatusIndicator"
+        );
+        verify(borderFrame !== null);
         verify(background !== null);
+        verify(statusIndicator !== null);
 
-        compare(bar.height, 40);
+        compare(bar.height, 42);
+        compare(bar.implicitHeight, 42);
         compare(bar.renderedBorderWidth, 1);
         compare(bar.renderedCornerRadius, 15);
-        compare(background.border.width, 1);
+        compare(bar.renderedOuterCornerRadius, 16);
+        compare(borderFrame.radius, 16);
+        compare(background.x, 1);
+        compare(background.y, 1);
+        compare(background.width, 798);
+        compare(background.height, 40);
+        compare(background.border.width, 0);
         compare(background.radius, 15);
+        compare(statusIndicator.x, 18);
 
         bar.shellBorderWidth = 20;
         bar.shellBorderRadius = 20;
         compare(bar.renderedBorderWidth, 20);
         compare(bar.renderedCornerRadius, 20);
-        compare(background.border.width, 20);
+        compare(bar.renderedOuterCornerRadius, 40);
+        compare(borderFrame.radius, 40);
+        compare(background.x, 20);
+        compare(background.y, 20);
+        compare(background.width, 760);
+        compare(background.height, 40);
+        compare(background.border.width, 0);
         compare(background.radius, 20);
-        compare(bar.height, 40);
+        compare(statusIndicator.x, 18);
+        compare(bar.height, 80);
 
         bar.barHeight = 24;
         compare(bar.renderedCornerRadius, 12);
+        compare(bar.renderedOuterCornerRadius, 32);
+        compare(borderFrame.radius, 32);
         compare(background.radius, 12);
-        compare(bar.height, 24);
+        compare(background.height, 24);
+        compare(statusIndicator.x, 18);
+        compare(bar.height, 64);
 
         bar.shellBorderEnabled = false;
         compare(bar.renderedBorderWidth, 0);
+        compare(background.x, 0);
+        compare(background.y, 0);
+        compare(background.width, 800);
+        compare(background.height, 24);
         compare(background.border.width, 0);
         compare(bar.renderedCornerRadius, 12);
+        compare(bar.renderedOuterCornerRadius, 12);
         compare(background.radius, 12);
+        compare(statusIndicator.x, 18);
+        compare(bar.height, 24);
     }
 
     function test_barAttachedGeometrySquaresOnlyTheTopCorners() {
         const bar = createTemporaryObject(barComponent, this);
         verify(bar !== null);
+        const borderFrame = findChild(bar, "barBorderFrame");
         const background = findChild(bar, "barBackground");
+        verify(borderFrame !== null);
         verify(background !== null);
 
         compare(bar.attachedToTopEdge, false);
@@ -180,6 +215,14 @@ TestCase {
         compare(bar.renderedTopRightCornerRadius, 15);
         compare(bar.renderedBottomLeftCornerRadius, 15);
         compare(bar.renderedBottomRightCornerRadius, 15);
+        compare(bar.renderedOuterTopLeftCornerRadius, 16);
+        compare(bar.renderedOuterTopRightCornerRadius, 16);
+        compare(bar.renderedOuterBottomLeftCornerRadius, 16);
+        compare(bar.renderedOuterBottomRightCornerRadius, 16);
+        compare(borderFrame.topLeftRadius, 16);
+        compare(borderFrame.topRightRadius, 16);
+        compare(borderFrame.bottomLeftRadius, 16);
+        compare(borderFrame.bottomRightRadius, 16);
         compare(background.topLeftRadius, 15);
         compare(background.topRightRadius, 15);
         compare(background.bottomLeftRadius, 15);
@@ -191,6 +234,14 @@ TestCase {
         compare(bar.renderedTopRightCornerRadius, 12);
         compare(bar.renderedBottomLeftCornerRadius, 12);
         compare(bar.renderedBottomRightCornerRadius, 12);
+        compare(bar.renderedOuterTopLeftCornerRadius, 13);
+        compare(bar.renderedOuterTopRightCornerRadius, 13);
+        compare(bar.renderedOuterBottomLeftCornerRadius, 13);
+        compare(bar.renderedOuterBottomRightCornerRadius, 13);
+        compare(borderFrame.topLeftRadius, 13);
+        compare(borderFrame.topRightRadius, 13);
+        compare(borderFrame.bottomLeftRadius, 13);
+        compare(borderFrame.bottomRightRadius, 13);
         compare(background.topLeftRadius, 12);
         compare(background.topRightRadius, 12);
         compare(background.bottomLeftRadius, 12);
@@ -201,12 +252,22 @@ TestCase {
         compare(bar.renderedTopRightCornerRadius, 0);
         compare(bar.renderedBottomLeftCornerRadius, 12);
         compare(bar.renderedBottomRightCornerRadius, 12);
+        compare(bar.renderedOuterTopLeftCornerRadius, 0);
+        compare(bar.renderedOuterTopRightCornerRadius, 0);
+        compare(bar.renderedOuterBottomLeftCornerRadius, 13);
+        compare(bar.renderedOuterBottomRightCornerRadius, 13);
+        compare(borderFrame.topLeftRadius, 0);
+        compare(borderFrame.topRightRadius, 0);
+        compare(borderFrame.bottomLeftRadius, 13);
+        compare(borderFrame.bottomRightRadius, 13);
         compare(background.topLeftRadius, 0);
         compare(background.topRightRadius, 0);
         compare(background.bottomLeftRadius, 12);
         compare(background.bottomRightRadius, 12);
 
         bar.attachedToTopEdge = false;
+        compare(borderFrame.topLeftRadius, 13);
+        compare(borderFrame.topRightRadius, 13);
         compare(background.topLeftRadius, 12);
         compare(background.topRightRadius, 12);
     }
@@ -215,6 +276,7 @@ TestCase {
         const bar = createTemporaryObject(barComponent, this);
         verify(bar !== null);
 
+        const borderFrame = findChild(bar, "barBorderFrame");
         const background = findChild(bar, "barBackground");
         const configurationIndicator = findChild(
             bar,
@@ -224,6 +286,7 @@ TestCase {
         const failureNotice = findChild(bar, "failureNotice");
         const clock = findChild(bar, "clockLabel");
 
+        verify(borderFrame !== null);
         verify(background !== null);
         verify(configurationIndicator !== null);
         verify(healthIndicator !== null);
@@ -231,7 +294,8 @@ TestCase {
         verify(clock !== null);
 
         compare(background.color, ShellTheme.card);
-        compare(background.border.color, ShellTheme.outline);
+        compare(borderFrame.color, ShellTheme.shellBorder);
+        compare(background.border.width, 0);
         compare(configurationIndicator.color, ShellTheme.success);
         compare(healthIndicator.color, ShellTheme.errorContainer);
         compare(healthIndicator.border.color, ShellTheme.errorOutline);
@@ -271,11 +335,11 @@ TestCase {
         bar.shellDegraded = true;
         compare(configurationIndicator.visible, true);
         compare(indicator.visible, true);
-        compare(bar.height, 40);
+        compare(bar.height, 42);
 
         bar.shellDegraded = false;
         compare(indicator.visible, false);
-        compare(bar.height, 40);
+        compare(bar.height, 42);
     }
 
     function test_barHostsGenericSlotsWithoutReplacingClock() {
@@ -298,9 +362,21 @@ TestCase {
                 && findChild(bar, "testCenterComponent") !== null
                 && findChild(bar, "testEndComponent") !== null;
         });
+        const startItem = findChild(bar, "testStartComponent");
+        const centerItem = findChild(bar, "testCenterComponent");
+        const endItem = findChild(bar, "testEndComponent");
         compare(startSlot.active, true);
         compare(centerSlot.active, true);
         compare(endSlot.active, true);
+        verify(startItem !== null);
+        verify(centerItem !== null);
+        verify(endItem !== null);
+        compare(startSlot.height, 40);
+        compare(centerSlot.height, 40);
+        compare(endSlot.height, 40);
+        compare(startItem.height, 40);
+        compare(centerItem.height, 40);
+        compare(endItem.height, 40);
         compare(clock.visible, true);
         verify(centerSlot.x >= clock.x + clock.width);
         verify(centerSlot.x + centerSlot.width <= endSlot.x);
@@ -311,6 +387,15 @@ TestCase {
         verify(centerSlot.x >= clock.x + clock.width);
         verify(centerSlot.x + centerSlot.width <= endSlot.x);
         compare(clock.visible, true);
+
+        bar.shellBorderWidth = 20;
+        compare(bar.height, 80);
+        compare(startSlot.height, 40);
+        compare(centerSlot.height, 40);
+        compare(endSlot.height, 40);
+        compare(startItem.height, 40);
+        compare(centerItem.height, 40);
+        compare(endItem.height, 40);
     }
 
     function test_failureNoticeTemporarilyReplacesClock() {
@@ -335,11 +420,11 @@ TestCase {
         compare(clock.visible, false);
         compare(notice.visible, true);
         verify(noticeLabel.text.includes(bar.failureNoticeText));
-        compare(bar.height, 40);
+        compare(bar.height, 42);
 
         bar.failureNoticeVisible = false;
         compare(clock.visible, true);
         compare(notice.visible, false);
-        compare(bar.height, 40);
+        compare(bar.height, 42);
     }
 }

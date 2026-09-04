@@ -86,6 +86,8 @@ class ConfigClient final : public QObject {
                  nightLightChanged)
   Q_PROPERTY(
       bool nightLightGradual READ nightLightGradual NOTIFY nightLightChanged)
+  Q_PROPERTY(QStringList launcherFavoriteDesktopIds READ
+                 launcherFavoriteDesktopIds NOTIFY launcherFavoritesChanged)
   Q_PROPERTY(bool hyprsunsetAvailable READ hyprsunsetAvailable NOTIFY
                  nightLightRuntimeChanged)
   Q_PROPERTY(QString nightLightRuntimeState READ nightLightRuntimeState NOTIFY
@@ -175,6 +177,7 @@ public:
   [[nodiscard]] uint nightLightTemperature() const;
   [[nodiscard]] uint nightLightDayTemperature() const;
   [[nodiscard]] bool nightLightGradual() const;
+  [[nodiscard]] QStringList launcherFavoriteDesktopIds() const;
   [[nodiscard]] bool hyprsunsetAvailable() const;
   [[nodiscard]] QString nightLightRuntimeState() const;
   [[nodiscard]] uint nightLightCurrentTemperature() const;
@@ -230,6 +233,9 @@ public:
                         uint nightTemperature, uint dayTemperature,
                         bool gradual);
   Q_INVOKABLE void resetNightLightSettings();
+  Q_INVOKABLE void
+  setLauncherFavoriteDesktopIds(const QStringList &favoriteDesktopIds);
+  Q_INVOKABLE void resetLauncherFavoriteDesktopIds();
   Q_INVOKABLE void clearError();
 
 signals:
@@ -242,6 +248,7 @@ signals:
   void appearanceAutomationChanged();
   void appearanceRuntimeChanged();
   void nightLightChanged();
+  void launcherFavoritesChanged();
   void nightLightRuntimeChanged();
   void revisionChanged();
   void recoveryStateChanged();
@@ -305,6 +312,7 @@ private:
   uint nightLightTemperature_ = 0;
   uint nightLightDayTemperature_ = 0;
   bool nightLightGradual_ = true;
+  QStringList launcherFavoriteDesktopIds_;
   bool hyprsunsetAvailable_ = false;
   QString nightLightRuntimeState_;
   uint nightLightCurrentTemperature_ = 0;

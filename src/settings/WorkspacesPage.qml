@@ -1290,7 +1290,7 @@ Page {
                         Layout.fillWidth: true
                         text: root.statusMessage
                         color: root.statusIsDanger
-                            ? ShellTheme.onErrorContainer : ShellTheme.onWarningContainer
+                            ? ShellTheme.errorContainerForeground : ShellTheme.warningContainerForeground
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                         Accessible.role: Accessible.AlertMessage

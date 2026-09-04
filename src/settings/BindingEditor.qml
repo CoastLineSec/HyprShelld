@@ -507,7 +507,7 @@ Frame {
                     Layout.fillWidth: true
                     visible: root.deviceIssue.length > 0
                     text: root.deviceIssue
-                    color: ShellTheme.onErrorContainer
+                    color: ShellTheme.errorContainerForeground
                     font.pixelSize: 11
                     wrapMode: Text.Wrap
                     Accessible.role: Accessible.AlertMessage
@@ -601,7 +601,7 @@ Frame {
                         Layout.fillWidth: true
                         visible: root.argumentsIssue.length > 0
                         text: root.argumentsIssue
-                        color: ShellTheme.onErrorContainer
+                        color: ShellTheme.errorContainerForeground
                         font.pixelSize: 12
                         wrapMode: Text.Wrap
                         Accessible.role: Accessible.AlertMessage
@@ -722,7 +722,7 @@ Frame {
             Layout.fillWidth: true
             visible: root.issue.length > 0
             text: root.issue
-            color: ShellTheme.onErrorContainer
+            color: ShellTheme.errorContainerForeground
             font.pixelSize: 12
             wrapMode: Text.Wrap
             textFormat: Text.PlainText

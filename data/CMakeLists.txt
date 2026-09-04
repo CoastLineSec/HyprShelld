@@ -27,6 +27,7 @@ set(
     hyprshelld-configd.service.in
     hyprshelld-componentd.service.in
     hyprshelld-compositord.service.in
+    hyprshelld-launchd.service.in
     hyprshelld-surfaced.service.in
 )
 
@@ -79,11 +80,18 @@ configure_file(
     @ONLY
 )
 
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.hyprshelld.Launcher1.service.in"
+    "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Launcher1.service"
+    @ONLY
+)
+
 install(
     FILES
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Config1.service"
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.ComponentManager1.service"
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Compositor1.service"
+        "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Launcher1.service"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/dbus-1/services"
 )
 
@@ -145,6 +153,7 @@ install(
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Compositor1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Compositor2.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ComponentRuntime1.xml"
+        "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Launcher1.xml"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/dbus"
 )
 
@@ -159,6 +168,18 @@ install(
 set(
     hyprshelld_workspace_component_source_dir
     "${CMAKE_CURRENT_SOURCE_DIR}/components/io.github.coastlinesec.hyprshelld.workspace-switcher"
+)
+
+set(
+    hyprshelld_launcher_component_source_dir
+    "${CMAKE_CURRENT_SOURCE_DIR}/components/io.github.coastlinesec.hyprshelld.launcher"
+)
+
+install(
+    FILES
+        "${hyprshelld_launcher_component_source_dir}/manifest.json"
+    DESTINATION
+        "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.launcher"
 )
 
 install(

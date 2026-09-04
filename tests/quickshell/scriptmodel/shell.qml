@@ -439,6 +439,7 @@ ShellRoot {
 
         values: root.entries
         objectProp: "key"
+        comparisonMode: ObjectComparison.Identity
     }
 
     Item {

@@ -275,9 +275,15 @@ bool parseInstance(
             return false;
         }
         factory = factoryValue.toString();
-        if (componentId.toString() != QLatin1StringView(workspaceSwitcherId)
-            || factory != QLatin1StringView(workspaceSwitcherFactory)
-            || !isValidWorkspaceSwitcherSettings(settingsValue.toObject())) {
+        const auto workspaceFactory =
+            componentId.toString() == QLatin1StringView(workspaceSwitcherId)
+            && factory == QLatin1StringView(workspaceSwitcherFactory)
+            && isValidWorkspaceSwitcherSettings(settingsValue.toObject());
+        const auto launcherFactory =
+            componentId.toString() == QLatin1StringView(launcherComponentId)
+            && factory == QLatin1StringView(launcherComponentFactory)
+            && settingsValue.toObject().isEmpty();
+        if (!workspaceFactory && !launcherFactory) {
             appendError(
                 errors,
                 path,

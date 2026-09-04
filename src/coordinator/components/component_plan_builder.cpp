@@ -57,6 +57,24 @@ bool isExactWorkspaceCatalogEntry(const RuntimeCatalogEntry &entry)
             };
 }
 
+bool isExactLauncherCatalogEntry(const RuntimeCatalogEntry &entry)
+{
+    return entry.componentId == QLatin1StringView(launcherComponentId)
+        && entry.componentType == QStringLiteral("bar-widget")
+        && digestPattern().match(entry.packageDigest).hasMatch()
+        && entry.origin == QStringLiteral("system")
+        && !entry.removable
+        && entry.componentApiVersion
+            == QLatin1StringView(currentComponentApiVersion)
+        && entry.runtimeKind == QStringLiteral("builtin-v1")
+        && entry.factory == QLatin1StringView(launcherComponentFactory)
+        && entry.runtimeEntryPoint.isEmpty()
+        && entry.runtimeArguments.isEmpty()
+        && entry.dependencyIds.isEmpty()
+        && entry.capabilityIds
+            == QStringList{QString::fromLatin1(launcherOpenCapability)};
+}
+
 bool isExactDeclarativeCatalogEntry(const RuntimeCatalogEntry &entry)
 {
     return entry.componentType == QStringLiteral("bar-widget")
@@ -204,6 +222,19 @@ ValidationResult<SurfacePlan> buildSurfacePlan(
         return result;
     }
 
+    const auto launcherId = QString::fromLatin1(launcherComponentId);
+    const auto launcherCatalog = catalog.entries.constFind(launcherId);
+    if (launcherCatalog != catalog.entries.cend()
+        && !isExactLauncherCatalogEntry(*launcherCatalog)) {
+        appendError(
+            result.errors,
+            QStringLiteral("$.catalog.%1").arg(launcherId),
+            QStringLiteral("component-runtime.invalid-builtin-factory"),
+            QStringLiteral("The protected Launcher factory declaration is invalid.")
+        );
+        return result;
+    }
+
     if (configuration.instances.size() > maximumSurfacePlanInstances
         || configuration.barLayouts.size() > maximumSurfacePlanBarLayouts) {
         appendError(
@@ -296,13 +327,21 @@ ValidationResult<SurfacePlan> buildSurfacePlan(
                     continue;
                 }
 
-                const auto builtinValid =
+                const auto workspaceBuiltinValid =
                     desiredInstance->componentId == workspaceId
                     && isExactWorkspaceCatalogEntry(*catalogEntry)
                     && desiredComponent->grantedCapabilities.isEmpty()
                     && isValidWorkspaceSwitcherSettings(
                         desiredInstance->settings
                     );
+                const auto launcherBuiltinValid =
+                    desiredInstance->componentId == launcherId
+                    && isExactLauncherCatalogEntry(*catalogEntry)
+                    && desiredComponent->grantedCapabilities.isEmpty()
+                    && desiredComponent->settings.isEmpty()
+                    && desiredInstance->settings.isEmpty();
+                const auto builtinValid = workspaceBuiltinValid
+                    || launcherBuiltinValid;
                 const auto declarativeText = resolveDeclarativeText(
                     *catalogEntry,
                     *desiredComponent

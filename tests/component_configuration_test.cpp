@@ -84,16 +84,30 @@ private slots:
         QVERIFY2(parsed, qPrintable(parsed.errors.isEmpty()
             ? QString() : parsed.errors.front().message));
         QCOMPARE(parsed.value->revision, quint64(0));
-        QCOMPARE(parsed.value->components.size(), 1);
-        QCOMPARE(parsed.value->instances.size(), 1);
+        QCOMPARE(parsed.value->components.size(), 2);
+        QCOMPARE(parsed.value->instances.size(), 2);
         QCOMPARE(parsed.value->bars.size(), 1);
         QCOMPARE(
-            parsed.value->instances.first().settings,
+            parsed.value->instances.value(QString::fromLatin1(
+                Components::workspaceSwitcherDefaultInstanceId
+            )).settings,
             Components::workspaceSwitcherDefaultSettings()
         );
+        QVERIFY(
+            parsed.value->instances.value(QString::fromLatin1(
+                Components::launcherDefaultInstanceId
+            )).settings.isEmpty()
+        );
         QCOMPARE(
-            Components::workspaceSwitcherDefaultSettings(),
-            parsed.value->instances.first().settings
+            parsed.value->bars.value(QString::fromLatin1(
+                Components::defaultBarLayoutId
+            )).start,
+            QStringList({
+                QString::fromLatin1(Components::launcherDefaultInstanceId),
+                QString::fromLatin1(
+                    Components::workspaceSwitcherDefaultInstanceId
+                ),
+            })
         );
         const auto canonical = Components::serializeComponentConfiguration(
             *parsed.value
@@ -126,6 +140,21 @@ private slots:
         QCOMPARE(
             desired.value(QStringLiteral("packageDigest")).toString(),
             entry->packageDigest
+        );
+
+        const auto *launcherEntry = system.catalog->find(QString::fromLatin1(
+            Components::launcherComponentId
+        ));
+        QVERIFY(launcherEntry != nullptr);
+        const auto launcherDesired = QJsonDocument::fromJson(defaultsBytes())
+            .object()
+            .value(QStringLiteral("components"))
+            .toObject()
+            .value(QString::fromLatin1(Components::launcherComponentId))
+            .toObject();
+        QCOMPARE(
+            launcherDesired.value(QStringLiteral("packageDigest")).toString(),
+            launcherEntry->packageDigest
         );
     }
 

@@ -1,3 +1,4 @@
 module HyprShelld.UI
 singleton ShellTheme 254.0 ShellTheme.qml
+LauncherButton 254.0 LauncherButton.qml
 WorkspaceSwitcher 254.0 WorkspaceSwitcher.qml

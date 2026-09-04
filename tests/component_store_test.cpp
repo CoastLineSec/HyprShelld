@@ -20,6 +20,18 @@ namespace {
 const QString workspaceId = QString::fromLatin1(
     Components::workspaceSwitcherId
 );
+const QString launcherId = QString::fromLatin1(
+    Components::launcherComponentId
+);
+const QString workspaceInstanceId = QString::fromLatin1(
+    Components::workspaceSwitcherDefaultInstanceId
+);
+const QString launcherInstanceId = QString::fromLatin1(
+    Components::launcherDefaultInstanceId
+);
+const QString mainLayoutId = QString::fromLatin1(
+    Components::defaultBarLayoutId
+);
 const QString previousWorkspaceDigest = QStringLiteral(
     "f4febcab5a093a803d35b93ae5300df3149f9bff5a571c759c771fe61699f0f7"
 );
@@ -35,6 +47,31 @@ Components::ConfigurationCatalog catalog()
         defaultsFile(),
         QStringLiteral(HYPRSHELLD_WORKSPACE_SCHEMA_FILE)
     );
+}
+
+Components::ComponentConfiguration protectedDefaultConfiguration()
+{
+    const auto parsed = Components::parseComponentConfiguration(
+        QByteArrayView(Tests::readBytes(defaultsFile())), catalog()
+    );
+    Q_ASSERT(parsed);
+    return *parsed.value;
+}
+
+Components::ComponentConfiguration preLauncherProtectedDefaultConfiguration()
+{
+    auto state = protectedDefaultConfiguration();
+    state.components.remove(launcherId);
+    state.instances.remove(launcherInstanceId);
+    state.bars[mainLayoutId].start.removeAll(launcherInstanceId);
+    return state;
+}
+
+Components::ComponentConfiguration launcherMigrationTarget()
+{
+    auto state = protectedDefaultConfiguration();
+    state.revision = 1;
+    return state;
 }
 
 QJsonObject previousWorkspaceSettings(
@@ -58,13 +95,11 @@ Components::ComponentConfiguration previousWorkspaceConfiguration(
     const QString &labelMode = QStringLiteral("numbers")
 )
 {
-    const auto parsed = Components::parseComponentConfiguration(
-        QByteArrayView(Tests::readBytes(defaultsFile())), catalog()
-    );
-    Q_ASSERT(parsed);
-    auto state = *parsed.value;
+    auto state = preLauncherProtectedDefaultConfiguration();
     state.components[workspaceId].packageDigest = previousWorkspaceDigest;
-    state.instances.first().settings = previousWorkspaceSettings(labelMode);
+    state.instances[workspaceInstanceId].settings = previousWorkspaceSettings(
+        labelMode
+    );
     return state;
 }
 
@@ -121,14 +156,168 @@ private slots:
         verifyPrivate(paths.activeFile);
         verifyPrivate(paths.recoveryFile);
         QCOMPARE(loaded.state.revision, quint64(0));
-        QCOMPARE(loaded.state.components.size(), 1);
-        QCOMPARE(loaded.state.instances.size(), 1);
+        QCOMPARE(loaded.state.components.size(), 2);
+        QCOMPARE(loaded.state.instances.size(), 2);
         QCOMPARE(loaded.state.bars.first().outputs.mode, QStringLiteral("all"));
         QCOMPARE(
             loaded.state.bars.first().start,
-            QStringList{QString::fromLatin1(
-                Components::workspaceSwitcherDefaultInstanceId
-            )}
+            QStringList({
+                QString::fromLatin1(Components::launcherDefaultInstanceId),
+                QString::fromLatin1(
+                    Components::workspaceSwitcherDefaultInstanceId
+                ),
+            })
+        );
+    }
+
+    void migratesUntouchedPreLauncherProtectedDefault()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto paths = Tests::componentPathsFor(
+            directory.path(), defaultsFile()
+        );
+        const auto previous = preLauncherProtectedDefaultConfiguration();
+        const auto previousBytes =
+            Components::serializeComponentConfiguration(previous);
+        QVERIFY(Tests::writeBytes(paths.activeFile, previousBytes));
+        QVERIFY(Tests::writeBytes(paths.recoveryFile, previousBytes));
+
+        const auto loaded = ComponentStore(paths).load(catalog());
+        QVERIFY2(loaded.available, qPrintable(loaded.error));
+        QVERIFY(loaded.writable);
+        QCOMPARE(loaded.loadState, ComponentLoadState::Normal);
+        QCOMPARE(loaded.state, launcherMigrationTarget());
+        QCOMPARE(loaded.state.revision, quint64(1));
+        QCOMPARE(
+            Tests::readBytes(paths.activeFile),
+            Components::serializeComponentConfiguration(loaded.state)
+        );
+        QCOMPARE(
+            Tests::readBytes(paths.recoveryFile),
+            Components::serializeComponentConfiguration(loaded.state)
+        );
+
+        const auto restarted = ComponentStore(paths).load(catalog());
+        QVERIFY2(restarted.available, qPrintable(restarted.error));
+        QVERIFY(restarted.writable);
+        QCOMPARE(restarted.state, loaded.state);
+        QCOMPARE(restarted.state.revision, quint64(1));
+    }
+
+    void recognizesOnlyExactPreLauncherProtectedDefaultMigration()
+    {
+        const ComponentStore store({
+            .activeFile = QStringLiteral("active"),
+            .recoveryFile = QStringLiteral("recovery"),
+            .defaultsFile = QStringLiteral("defaults"),
+        });
+        const auto previous = preLauncherProtectedDefaultConfiguration();
+        const auto expected = launcherMigrationTarget();
+        const auto currentCatalog = catalog();
+
+        QVERIFY(store.recognizesMigration(previous, expected, currentCatalog));
+
+        auto wrongTarget = expected;
+        wrongTarget.bars[mainLayoutId].start.move(0, 1);
+        QVERIFY(!store.recognizesMigration(
+            previous, wrongTarget, currentCatalog
+        ));
+
+        QVector<Components::ComponentConfiguration> customSources;
+        auto revised = previous;
+        revised.revision = 1;
+        customSources.append(revised);
+        auto disabled = previous;
+        disabled.components[workspaceId].enabled = false;
+        customSources.append(disabled);
+        auto configured = previous;
+        configured.instances[workspaceInstanceId].settings.insert(
+            QStringLiteral("occupiedOnly"), true
+        );
+        customSources.append(configured);
+        auto repositioned = previous;
+        repositioned.bars[mainLayoutId].start.clear();
+        repositioned.bars[mainLayoutId].center = {workspaceInstanceId};
+        customSources.append(repositioned);
+
+        for (const auto &custom : customSources) {
+            QVERIFY(!store.recognizesMigration(
+                custom, expected, currentCatalog
+            ));
+        }
+    }
+
+    void existingCustomLayoutIsNotExpandedWithLauncher()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto paths = Tests::componentPathsFor(
+            directory.path(), defaultsFile()
+        );
+
+        auto customized = preLauncherProtectedDefaultConfiguration();
+        customized.bars[mainLayoutId].start.clear();
+        customized.bars[mainLayoutId].center = {workspaceInstanceId};
+
+        const auto customizedBytes =
+            Components::serializeComponentConfiguration(customized);
+        QVERIFY(Tests::writeBytes(paths.activeFile, customizedBytes));
+        QVERIFY(Tests::writeBytes(paths.recoveryFile, customizedBytes));
+
+        const auto reloaded = ComponentStore(paths).load(catalog());
+        QVERIFY2(reloaded.available, qPrintable(reloaded.error));
+        QVERIFY(reloaded.writable);
+        QCOMPARE(reloaded.loadState, ComponentLoadState::Normal);
+        QCOMPARE(reloaded.state, customized);
+        QCOMPARE(Tests::readBytes(paths.activeFile), customizedBytes);
+        QCOMPARE(Tests::readBytes(paths.recoveryFile), customizedBytes);
+        QVERIFY(!reloaded.state.components.contains(launcherId));
+        QVERIFY(!reloaded.state.instances.contains(launcherInstanceId));
+        QCOMPARE(reloaded.state.revision, quint64(0));
+        QCOMPARE(
+            reloaded.state.bars.value(mainLayoutId).center,
+            QStringList{workspaceInstanceId}
+        );
+    }
+
+    void workspaceMigrationDoesNotInjectLauncherIntoExistingLayout()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto paths = Tests::componentPathsFor(
+            directory.path(), defaultsFile()
+        );
+        auto previous = previousWorkspaceConfiguration(
+            QStringLiteral("names")
+        );
+        previous.revision = 17;
+        const auto previousBytes =
+            Components::serializeComponentConfiguration(previous);
+        QVERIFY(Tests::writeBytes(paths.activeFile, previousBytes));
+        QVERIFY(Tests::writeBytes(paths.recoveryFile, previousBytes));
+
+        const auto loaded = ComponentStore(paths).load(catalog());
+        QVERIFY2(loaded.available, qPrintable(loaded.error));
+        QVERIFY(loaded.writable);
+        QCOMPARE(loaded.state.revision, quint64(18));
+        QVERIFY(!loaded.state.components.contains(launcherId));
+        QVERIFY(!loaded.state.instances.contains(launcherInstanceId));
+        QCOMPARE(
+            loaded.state.bars.value(mainLayoutId).start,
+            QStringList{workspaceInstanceId}
+        );
+        const auto workspaceSettings =
+            loaded.state.instances.value(workspaceInstanceId).settings;
+        QCOMPARE(
+            workspaceSettings.value(
+                QStringLiteral("showIdentifiers")
+            ).toBool(),
+            true
+        );
+        QCOMPARE(
+            workspaceSettings.value(QStringLiteral("showNames")).toBool(),
+            true
         );
     }
 

@@ -10,6 +10,7 @@ namespace {
 const QString configUnit = QStringLiteral("hyprshelld-configd.service");
 const QString componentUnit = QStringLiteral("hyprshelld-componentd.service");
 const QString compositorUnit = QStringLiteral("hyprshelld-compositord.service");
+const QString launcherUnit = QStringLiteral("hyprshelld-launchd.service");
 const QString surfaceUnit = QStringLiteral("hyprshelld-surfaced.service");
 
 } // namespace
@@ -26,12 +27,14 @@ private slots:
                 configUnit,
                 componentUnit,
                 compositorUnit,
+                launcherUnit,
                 surfaceUnit,
             })
         );
         QVERIFY(CoordinatorPolicy::isKnown(configUnit));
         QVERIFY(CoordinatorPolicy::isKnown(componentUnit));
         QVERIFY(CoordinatorPolicy::isKnown(compositorUnit));
+        QVERIFY(CoordinatorPolicy::isKnown(launcherUnit));
         QVERIFY(CoordinatorPolicy::isKnown(surfaceUnit));
         QVERIFY(!CoordinatorPolicy::isKnown(QStringLiteral("hyprshelld.service")));
         QVERIFY(!CoordinatorPolicy::isKnown(configUnit + QLatin1Char(' ')));
@@ -63,6 +66,7 @@ private slots:
             {configUnit, QStringLiteral("failed")},
             {componentUnit, QStringLiteral("active")},
             {compositorUnit, QStringLiteral("active")},
+            {launcherUnit, QStringLiteral("active")},
             {surfaceUnit, QStringLiteral("active")},
         }));
         QVERIFY(!policy.healthy());
@@ -115,14 +119,35 @@ private slots:
             QStringLiteral("4 HyprShelld components need attention.")
         );
 
+        QVERIFY(policy.applySnapshot({{launcherUnit, QStringLiteral("failed")}}));
+        QCOMPARE(
+            policy.failedUnits(),
+            QStringList({
+                componentUnit,
+                compositorUnit,
+                configUnit,
+                launcherUnit,
+                surfaceUnit,
+            })
+        );
+        QCOMPARE(
+            policy.failureSummary(),
+            QStringLiteral("5 HyprShelld components need attention.")
+        );
+
         QVERIFY(policy.applySnapshot({{configUnit, QStringLiteral("active")}}));
         QCOMPARE(
             policy.failedUnits(),
-            QStringList({componentUnit, compositorUnit, surfaceUnit})
+            QStringList({componentUnit, compositorUnit, launcherUnit, surfaceUnit})
         );
         QVERIFY(policy.applySnapshot({{componentUnit, QStringLiteral("active")}}));
-        QCOMPARE(policy.failedUnits(), QStringList({compositorUnit, surfaceUnit}));
+        QCOMPARE(
+            policy.failedUnits(),
+            QStringList({compositorUnit, launcherUnit, surfaceUnit})
+        );
         QVERIFY(policy.applySnapshot({{compositorUnit, QStringLiteral("active")}}));
+        QCOMPARE(policy.failedUnits(), QStringList({launcherUnit, surfaceUnit}));
+        QVERIFY(policy.applySnapshot({{launcherUnit, QStringLiteral("active")}}));
         QCOMPARE(policy.failedUnits(), QStringList({surfaceUnit}));
         QVERIFY(policy.applySnapshot({{surfaceUnit, QStringLiteral("active")}}));
         QVERIFY(policy.healthy());

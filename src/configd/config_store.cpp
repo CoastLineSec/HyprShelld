@@ -1,9 +1,12 @@
 #include "config_store.h"
 
+#include "config/launcher_favorites.h"
+
 #include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
@@ -16,12 +19,16 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 5;
+constexpr auto formatVersion = 6;
+constexpr auto automationFormatVersion = 5;
 constexpr auto appearanceFormatVersion = 4;
 constexpr auto spacingFormatVersion = 3;
 constexpr auto borderFormatVersion = 2;
 constexpr auto legacyFormatVersion = 1;
-constexpr qsizetype maximumSnapshotBytes = 64 * 1024;
+// A valid maximum favorites payload can require six JSON escape bytes per
+// UTF-16 code unit. Keep the file bound finite while admitting every value the
+// public validator accepts.
+constexpr qsizetype maximumSnapshotBytes = 256 * 1024;
 
 enum class FileStatus {
   Missing,
@@ -152,6 +159,12 @@ QByteArray serialize(
                     },
                     {QStringLiteral("gradual"), state.nightLight.gradual},
                 });
+  QJsonArray launcherFavoriteDesktopIds;
+  for (const auto &desktopId : state.launcherFavoriteDesktopIds) {
+    launcherFavoriteDesktopIds.append(desktopId);
+  }
+  object.insert(QStringLiteral("launcherFavoriteDesktopIds"),
+                launcherFavoriteDesktopIds);
   if (legacyWorkspaceSettings) {
     object.insert(QStringLiteral("workspaceSwitcher"),
                   QJsonObject{
@@ -308,7 +321,7 @@ ReadResult readSnapshot(const QString &path) {
   }
   if (version != legacyFormatVersion && version != borderFormatVersion &&
       version != spacingFormatVersion && version != appearanceFormatVersion &&
-      version != formatVersion) {
+      version != automationFormatVersion && version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -418,7 +431,7 @@ ReadResult readSnapshot(const QString &path) {
     state.appearanceMode = appearanceModeValue.toString();
   }
 
-  if (version == formatVersion) {
+  if (version >= automationFormatVersion) {
     const auto automationValue =
         object.value(QStringLiteral("appearanceAutomation"));
     const auto nightLightValue = object.value(QStringLiteral("nightLight"));
@@ -478,6 +491,38 @@ ReadResult readSnapshot(const QString &path) {
         static_cast<quint32>(nightTemperatureValue);
     state.nightLight.dayTemperature = static_cast<quint32>(dayTemperatureValue);
     state.nightLight.gradual = gradual.toBool();
+  }
+
+  if (version == formatVersion) {
+    const auto favoritesValue =
+        object.value(QStringLiteral("launcherFavoriteDesktopIds"));
+    if (!favoritesValue.isArray()) {
+      return {
+          .status = FileStatus::Damaged,
+          .error = QStringLiteral("Invalid Launcher favorites in %1").arg(path),
+      };
+    }
+
+    QStringList favorites;
+    const auto array = favoritesValue.toArray();
+    favorites.reserve(array.size());
+    for (const auto &value : array) {
+      if (!value.isString()) {
+        return {
+            .status = FileStatus::Damaged,
+            .error =
+                QStringLiteral("Invalid Launcher favorites in %1").arg(path),
+        };
+      }
+      favorites.append(value.toString());
+    }
+    if (!LauncherFavorites::isValid(favorites)) {
+      return {
+          .status = FileStatus::Damaged,
+          .error = QStringLiteral("Invalid Launcher favorites in %1").arg(path),
+      };
+    }
+    state.launcherFavoriteDesktopIds = std::move(favorites);
   }
   state.revision = revision;
 
@@ -643,6 +688,12 @@ bool ConfigStore::persist(
     const ConfigState &current, const ConfigState &next,
     const std::optional<LegacyWorkspaceSettings> &legacyWorkspaceSettings,
     QString &error) const {
+  if (!LauncherFavorites::isValid(current.launcherFavoriteDesktopIds) ||
+      !LauncherFavorites::isValid(next.launcherFavoriteDesktopIds)) {
+    error = QStringLiteral("Invalid Launcher favorites");
+    return false;
+  }
+
   if (!writeSnapshot(paths_.recoveryFile, current, legacyWorkspaceSettings,
                      error)) {
     return false;
@@ -664,6 +715,11 @@ bool ConfigStore::persist(
 
 bool ConfigStore::retireLegacyWorkspaceSettings(const ConfigState &state,
                                                 QString &error) const {
+  if (!LauncherFavorites::isValid(state.launcherFavoriteDesktopIds)) {
+    error = QStringLiteral("Invalid Launcher favorites");
+    return false;
+  }
+
   if (!writeSnapshot(paths_.recoveryFile, state, std::nullopt, error)) {
     return false;
   }

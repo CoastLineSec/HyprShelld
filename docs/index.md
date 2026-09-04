@@ -9,10 +9,11 @@ configurable for experienced users.
 HyprShelld is in early development. There is not yet a supported complete
 desktop package or daily-use release. The current development installation
 includes a floating bar on each display with configurable per-display workspace
-switching, plus an independent Settings application for changing the bar height
-and workspace presentation. Shared spacing can synchronize normal Hyprland
-window gaps, and a covering maximized (not fullscreen) window attaches only
-its display's bar to the top edge. Settings also provides an Appearance page
+switching and a native application launcher opened from the bar or with
+**Super+Space**, plus an independent Settings application for changing the bar,
+launcher Favorites, and workspace presentation. Shared spacing can synchronize
+normal Hyprland window gaps, and a covering maximized (not fullscreen) window
+attaches only its display's bar to the top edge. Settings also provides an Appearance page
 with 40 reviewed window visuals, including direct exact window corner power,
 whether effective visible borders extend window-shadow bounds, and shadow
 range from 0 through 100 (default 4), falloff power from 1 through 4 (default
@@ -83,6 +84,9 @@ The guides below describe behavior available in the current development build.
 
 - [Bar](bar.md) — switch workspaces, customize shared spacing and borders,
   understand floating and maximized attachment, and change the bar height.
+- [Launchd](launcher.md) — browse and filter installed applications, use
+  declared desktop actions, manage ordered Favorites, and understand Launchd's
+  privacy and failure behavior.
 - [Appearance](appearance.md) — edit 40 reviewed window visuals, including
   exact window corner power, border-inclusive shadow bounds, and retained
   shadow range, falloff, sharp-edge behavior, exact scale, and signed two-axis

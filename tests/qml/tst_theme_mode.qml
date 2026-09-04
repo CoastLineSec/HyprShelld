@@ -646,7 +646,79 @@ TestCase {
         }
     }
 
+    function test_semanticConvenienceProperties_data() {
+        return [
+            { tag: "dark", mode: "dark" },
+            { tag: "light", mode: "light" }
+        ];
+    }
+
+    function test_semanticConvenienceProperties(data) {
+        const mappings = [
+            { propertyName: "well", role: "well" },
+            { propertyName: "canvas", role: "canvas" },
+            { propertyName: "card", role: "card" },
+            { propertyName: "floating", role: "floating" },
+            { propertyName: "track", role: "track" },
+            { propertyName: "onSurface", role: "onSurface" },
+            { propertyName: "onSurfaceMuted", role: "onSurfaceMuted" },
+            {
+                propertyName: "onSurfaceDisabled",
+                role: "onSurfaceDisabled"
+            },
+            { propertyName: "outline", role: "outline" },
+            { propertyName: "outlineStrong", role: "outlineStrong" },
+            { propertyName: "shadow", role: "shadow" },
+            { propertyName: "primary", role: "primary" },
+            { propertyName: "primaryForeground", role: "onPrimary" },
+            { propertyName: "primaryContainer", role: "primaryContainer" },
+            {
+                propertyName: "primaryContainerForeground",
+                role: "onPrimaryContainer"
+            },
+            { propertyName: "success", role: "success" },
+            { propertyName: "successContainer", role: "successContainer" },
+            {
+                propertyName: "successContainerForeground",
+                role: "onSuccessContainer"
+            },
+            { propertyName: "successOutline", role: "successOutline" },
+            { propertyName: "warning", role: "warning" },
+            { propertyName: "warningContainer", role: "warningContainer" },
+            {
+                propertyName: "warningContainerForeground",
+                role: "onWarningContainer"
+            },
+            { propertyName: "warningOutline", role: "warningOutline" },
+            { propertyName: "error", role: "error" },
+            { propertyName: "errorContainer", role: "errorContainer" },
+            {
+                propertyName: "errorContainerForeground",
+                role: "onErrorContainer"
+            },
+            { propertyName: "errorOutline", role: "errorOutline" },
+            { propertyName: "info", role: "info" },
+            { propertyName: "infoContainer", role: "infoContainer" },
+            {
+                propertyName: "infoContainerForeground",
+                role: "onInfoContainer"
+            },
+            { propertyName: "infoOutline", role: "infoOutline" }
+        ];
+
+        ShellTheme.previewMode = data.mode;
+        tryCompare(ShellTheme, "effectiveMode", data.mode);
+        for (const mapping of mappings) {
+            compare(
+                ShellTheme[mapping.propertyName],
+                ShellTheme.colorFor(data.mode, mapping.role),
+                data.mode + " " + mapping.propertyName
+            );
+        }
+    }
+
     function cleanup() {
+        ShellTheme.previewMode = "";
         modeRequestedSpy.target = null;
         modeRequestedSpy.clear();
     }

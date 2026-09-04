@@ -1625,7 +1625,7 @@ Page {
                         objectName: "inputStatusMessage"
                         Layout.fillWidth: true
                         text: root.statusMessage
-                        color: root.statusIsDanger ? ShellTheme.onErrorContainer : ShellTheme.onWarningContainer
+                        color: root.statusIsDanger ? ShellTheme.errorContainerForeground : ShellTheme.warningContainerForeground
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                         Accessible.role: Accessible.AlertMessage
@@ -3469,7 +3469,7 @@ Page {
                         Layout.fillWidth: true
                         visible: root.draftDirty && !root.draftValuesValid
                         text: qsTr("Correct the highlighted Global values before saving.")
-                        color: ShellTheme.onErrorContainer
+                        color: ShellTheme.errorContainerForeground
                         font.pixelSize: 12
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText

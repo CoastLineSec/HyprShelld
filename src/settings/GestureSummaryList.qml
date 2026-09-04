@@ -248,7 +248,7 @@ ColumnLayout {
                             180, gestureCard.width * 0.42
                         )
                         text: qsTr("Compatibility record — read only")
-                        color: ShellTheme.onWarningContainer
+                        color: ShellTheme.warningContainerForeground
                         font.pixelSize: 12
                         font.weight: Font.DemiBold
                         wrapMode: Text.Wrap
@@ -264,7 +264,7 @@ ColumnLayout {
                         && gestureCard.compatibility.reason.length > 0
                     text: gestureCard.compatibility !== null
                         ? gestureCard.compatibility.reason : ""
-                    color: ShellTheme.onWarningContainer
+                    color: ShellTheme.warningContainerForeground
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
@@ -274,7 +274,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     visible: gestureCard.modelData.disableInhibit === true
                     text: qsTr("Allowed while compositor gestures are inhibited")
-                    color: ShellTheme.onWarningContainer
+                    color: ShellTheme.warningContainerForeground
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
@@ -367,7 +367,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: !root.draftValid
         text: qsTr("This ordered gesture draft is not valid. Remove the orphaned compatibility record or restore the current Input draft before saving.")
-        color: ShellTheme.onErrorContainer
+        color: ShellTheme.errorContainerForeground
         wrapMode: Text.Wrap
         textFormat: Text.PlainText
         Accessible.role: Accessible.AlertMessage

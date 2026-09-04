@@ -88,6 +88,7 @@ private slots:
     QCOMPARE(client.nightLightTemperature(), 4000U);
     QCOMPARE(client.nightLightDayTemperature(), 6500U);
     QCOMPARE(client.nightLightGradual(), true);
+    QCOMPARE(client.launcherFavoriteDesktopIds(), QStringList());
     QCOMPARE(client.hyprsunsetAvailable(), false);
     QCOMPARE(client.nightLightRuntimeState(), QStringLiteral("disabled"));
     QCOMPARE(client.nightLightCurrentTemperature(), 0U);
@@ -105,6 +106,7 @@ private slots:
     QCOMPARE(client.appearanceMode(), QStringLiteral("dark"));
     QCOMPARE(client.appearanceAutomationSource(), QStringLiteral("desktop"));
     QCOMPARE(client.nightLightEnabled(), false);
+    QCOMPARE(client.launcherFavoriteDesktopIds(), QStringList());
     QCOMPARE(client.hyprsunsetAvailable(), true);
 
     client.setBarHeight(60);
@@ -474,6 +476,172 @@ private slots:
     QCOMPARE(client.shellInnerSpacing(), 0U);
     QCOMPARE(client.shellOuterSpacing(), 32U);
     QCOMPARE(client.syncHyprlandWindowSpacing(), false);
+  }
+
+  void tracksLauncherFavoritesWithRevisionCoherence() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QCOMPARE(client.launcherFavoriteDesktopIds(), QStringList());
+    QCOMPARE(client.revision(), 0ULL);
+
+    QSignalSpy favoritesChanged(
+        &client, &HyprShelld::ConfigClient::launcherFavoritesChanged);
+    QSignalSpy revisionChanged(&client,
+                               &HyprShelld::ConfigClient::revisionChanged);
+    const QStringList ordered{
+        QStringLiteral("missing.desktop"),
+        QStringLiteral("present.desktop"),
+        QStringLiteral("another-missing.desktop"),
+    };
+    client.setLauncherFavoriteDesktopIds(ordered);
+    QVERIFY(client.busy());
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(client.launcherFavoriteDesktopIds(), ordered,
+                              3000);
+    QCOMPARE(client.revision(), 1ULL);
+    QCOMPARE(favoritesChanged.count(), 1);
+    QCOMPARE(revisionChanged.count(), 1);
+    QVERIFY(client.lastErrorName().isEmpty());
+
+    client.setLauncherFavoriteDesktopIds(
+        {QStringLiteral("same.desktop"), QStringLiteral("same.desktop")});
+    QVERIFY(client.busy());
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QCOMPARE(client.lastErrorName(),
+             QStringLiteral(
+                 "org.hyprshelld.Config1.Error.InvalidLauncherFavorites"));
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("launcher-favorites"));
+    QCOMPARE(client.launcherFavoriteDesktopIds(), ordered);
+    QCOMPARE(client.revision(), 1ULL);
+    QCOMPARE(favoritesChanged.count(), 1);
+
+    client.setLauncherFavoriteDesktopIds(ordered);
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QCOMPARE(client.revision(), 1ULL);
+    QCOMPARE(favoritesChanged.count(), 1);
+    QVERIFY(client.lastErrorName().isEmpty());
+
+    const QStringList reordered{
+        QStringLiteral("present.desktop"),
+        QStringLiteral("missing.desktop"),
+    };
+    QDBusInterface external(busName, objectPath, interfaceName, bus_);
+    QDBusPendingReply<qulonglong> externalChange = external.asyncCall(
+        QStringLiteral("SetLauncherFavoriteDesktopIds"), reordered);
+    externalChange.waitForFinished();
+    QVERIFY2(!externalChange.isError(),
+             qPrintable(externalChange.error().message()));
+    QCOMPARE(externalChange.value(), 2ULL);
+    QTRY_COMPARE_WITH_TIMEOUT(client.launcherFavoriteDesktopIds(), reordered,
+                              3000);
+    QCOMPARE(client.revision(), 2ULL);
+    QCOMPARE(favoritesChanged.count(), 2);
+    QCOMPARE(revisionChanged.count(), 2);
+
+    const QStringList noInvalidatedProperties;
+    const auto inject =
+        [&client, &noInvalidatedProperties](const QVariantMap &properties) {
+          return QMetaObject::invokeMethod(
+              &client, "propertiesChanged", Qt::DirectConnection,
+              Q_ARG(QString, interfaceName), Q_ARG(QVariantMap, properties),
+              Q_ARG(QStringList, noInvalidatedProperties));
+        };
+    const auto verifyRejectedAndRefreshed = [&client, &reordered] {
+      QCOMPARE(client.available(), false);
+      QCOMPARE(client.launcherFavoriteDesktopIds(), reordered);
+      QCOMPARE(client.revision(), 2ULL);
+      QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    };
+
+    QVERIFY(inject({
+        {QStringLiteral("LauncherFavoriteDesktopIds"), reordered},
+    }));
+    verifyRejectedAndRefreshed();
+
+    QVERIFY(inject({
+        {QStringLiteral("LauncherFavoriteDesktopIds"),
+         QVariantList{QStringLiteral("wrong-wire-type.desktop")}},
+        {QStringLiteral("Revision"), qulonglong(3)},
+    }));
+    verifyRejectedAndRefreshed();
+
+    QString unmatchedSurrogate;
+    unmatchedSurrogate.append(QChar(0xd800));
+    auto control = QStringLiteral("control.desktop");
+    control.append(QChar::Null);
+    QStringList tooMany;
+    for (int index = 0; index < 65; ++index) {
+      tooMany.append(QStringLiteral("app-%1.desktop").arg(index));
+    }
+    const QList<QStringList> malformedFavorites{
+        {QString()},
+        {QString(513, QLatin1Char('x'))},
+        {QStringLiteral("same.desktop"), QStringLiteral("same.desktop")},
+        {control},
+        tooMany,
+        {unmatchedSurrogate},
+    };
+    for (const auto &malformed : malformedFavorites) {
+      QVERIFY(inject({
+          {QStringLiteral("LauncherFavoriteDesktopIds"), malformed},
+          {QStringLiteral("Revision"), qulonglong(3)},
+      }));
+      verifyRejectedAndRefreshed();
+    }
+
+    const QStringList different{QStringLiteral("different.desktop")};
+    QVERIFY(inject({
+        {QStringLiteral("LauncherFavoriteDesktopIds"), different},
+        {QStringLiteral("Revision"), qulonglong(1)},
+    }));
+    verifyRejectedAndRefreshed();
+
+    QVERIFY(inject({
+        {QStringLiteral("LauncherFavoriteDesktopIds"), different},
+        {QStringLiteral("Revision"), qulonglong(2)},
+    }));
+    verifyRejectedAndRefreshed();
+
+    QVERIFY(inject({
+        {QStringLiteral("LauncherFavoriteDesktopIds"), reordered},
+        {QStringLiteral("Revision"), qulonglong(2)},
+    }));
+    QCOMPARE(client.available(), true);
+    QCOMPARE(client.launcherFavoriteDesktopIds(), reordered);
+    QCOMPARE(client.revision(), 2ULL);
+    QCOMPARE(favoritesChanged.count(), 2);
+    QCOMPARE(revisionChanged.count(), 2);
+
+    client.resetLauncherFavoriteDesktopIds();
+    QVERIFY(client.busy());
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(client.launcherFavoriteDesktopIds(),
+                              QStringList(), 3000);
+    QCOMPARE(client.revision(), 3ULL);
+    QCOMPARE(favoritesChanged.count(), 3);
+    QCOMPARE(revisionChanged.count(), 3);
+
+    client.resetLauncherFavoriteDesktopIds();
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QCOMPARE(client.revision(), 3ULL);
+    QCOMPARE(favoritesChanged.count(), 3);
+
+    client.setLauncherFavoriteDesktopIds(ordered);
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(client.launcherFavoriteDesktopIds(), ordered,
+                              3000);
+    QCOMPARE(client.revision(), 4ULL);
+    stopService();
+    QTRY_VERIFY_WITH_TIMEOUT(!client.available(), 3000);
+    QCOMPARE(client.launcherFavoriteDesktopIds(), ordered);
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QCOMPARE(client.launcherFavoriteDesktopIds(), ordered);
+    QCOMPARE(client.revision(), 4ULL);
   }
 
   void tracksAppearanceModeAndRejectsMalformedProjections() {

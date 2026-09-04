@@ -748,7 +748,7 @@ Page {
                         objectName: "advancedStatusMessage"
                         Layout.fillWidth: true
                         text: root.statusMessage
-                        color: root.statusIsDanger ? ShellTheme.onErrorContainer : ShellTheme.onWarningContainer
+                        color: root.statusIsDanger ? ShellTheme.errorContainerForeground : ShellTheme.warningContainerForeground
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                         Accessible.role: Accessible.AlertMessage
@@ -1148,7 +1148,7 @@ Page {
                             objectName: "advancedWorkspaceUnderlayRenderingCautionMessage"
                             anchors.fill: parent
                             text: qsTr("Caution: When this is on, the active-workspace render path skips construction of Hyprland's compositor fallback background, layer-shell background and bottom passes, and the post-wallpaper pass. Windows and layer-shell top and overlay surfaces still render. The no-workspace render path is unchanged. This does not stop those surfaces or their processes, and it does not clear prior buffer pixels, so uncovered pixels may be stale or undefined.")
-                            color: ShellTheme.onWarningContainer
+                            color: ShellTheme.warningContainerForeground
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.AlertMessage
@@ -1227,7 +1227,7 @@ Page {
                             objectName: "advancedSdrWorkBufferTransferCautionMessage"
                             anchors.fill: parent
                             text: qsTr("Caution: This changes only the internal FP16 or ICC SDR work-buffer transfer. It does not enable FP16, HDR, or ICC, and it does not change the output transfer function or color profile. On ordinary sRGB output without an ICC profile, the choice may remain dormant. HDR-like paths stay linear regardless of this setting.")
-                            color: ShellTheme.onWarningContainer
+                            color: ShellTheme.warningContainerForeground
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.AlertMessage
@@ -1310,7 +1310,7 @@ Page {
                             objectName: "advancedDirectScanoutCautionMessage"
                             anchors.fill: parent
                             text: qsTr("Caution: Eligible direct scanout bypasses normal composition, but activation is never guaranteed. Overlays such as the lock screen or notifications, screen capture, mirrored outputs, a software cursor, and incompatible buffers, transforms, or color management can keep normal composition active. Settings does not test display or GPU support.")
-                            color: ShellTheme.onWarningContainer
+                            color: ShellTheme.warningContainerForeground
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.AlertMessage
@@ -1391,7 +1391,7 @@ Page {
                             objectName: "advancedNativeWaylandResizeCautionMessage"
                             anchors.fill: parent
                             text: qsTr("Caution: This affects native Wayland surfaces only. It does not resize the client buffer, window, or display, and it does not make the application respond sooner. X11 windows handled through XWayland are unaffected.")
-                            color: ShellTheme.onWarningContainer
+                            color: ShellTheme.warningContainerForeground
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.AlertMessage
@@ -1471,7 +1471,7 @@ Page {
                             objectName: "advancedXWaylandCautionMessage"
                             anchors.fill: parent
                             text: qsTr("Caution: This global choice affects only X11 windows handled through XWayland. Native Wayland windows are unchanged, and a per-window Nearest-neighbor scaling Rule can still enable the filter when this choice is off.")
-                            color: ShellTheme.onWarningContainer
+                            color: ShellTheme.warningContainerForeground
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.AlertMessage
@@ -1552,7 +1552,7 @@ Page {
                             objectName: "advancedInputCaptureProtocolCautionMessage"
                             anchors.fill: parent
                             text: qsTr("Caution: These choices do not grant input-capture permission, create or enable a capture session, or release an active one. They affect only later modifier events and new barrier requests. Changing them does not synthesize or retract held modifier state, and it does not revalidate, repair, or remove existing barriers.")
-                            color: ShellTheme.onWarningContainer
+                            color: ShellTheme.warningContainerForeground
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.AlertMessage

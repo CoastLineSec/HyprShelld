@@ -1,10 +1,12 @@
 # Hyprland keybinding layers
 
-HyprShelld ships a managed baseline of 64 native Hyprland shortcuts adapted
-from the 117-row Legacy HyprGlassShell (HGS) keybinding receipt. The baseline
-contains only actions that the pinned action catalog can represent as native,
-typed Hyprland dispatchers without executing a process or sending an
-active-layout-specific message.
+HyprShelld ships a managed baseline of 65 typed Hyprland shortcuts adapted from
+the 117-row Legacy HyprGlassShell (HGS) keybinding receipt. Sixty-four are exact
+portable native-dispatcher ports. The additional **Super+Space** shortcut adapts
+Legacy ordinal 2 to Hyprland's native `global` dispatcher and the current
+HyprShelld Launchd endpoint; it does not execute a process or retain the Legacy
+IPC command. The baseline contains no shell command or active-layout-specific
+message.
 
 The immutable Legacy receipt remains
 [`keyboard-shortcuts-reference-v1.json`](../src/hyprland/resources/keyboard-shortcuts-reference-v1.json).
@@ -12,14 +14,23 @@ The compiled managed baseline is
 [`default_keybindings.cpp`](../src/hyprland/default_keybindings.cpp). The
 Legacy receipt is provenance, not an editable or active configuration file.
 
-## Exact 64-row native baseline
+## Managed 65-row baseline
+
+The first managed record is:
+
+| Legacy intent | Managed chord | Managed native action |
+| --- | --- | --- |
+| 2, open the application launcher | `SUPER + space` | `hl.dsp.global("hyprshelld:launcher")` |
+
+The remaining exact portable Legacy ordinals are:
 
 The exact Legacy ordinals are:
 
 `14; 28–32; 34–49; 52–65; 83–100; 104–112; 117`
 
-That is 64 rows: 1 + 5 + 16 + 14 + 18 + 9 + 1. They are emitted in Legacy
-ordinal order.
+That is 64 exact rows: 1 + 5 + 16 + 14 + 18 + 9 + 1. Together with the
+Launchd shortcut, the managed baseline contains 65 records. The exact rows are
+emitted in Legacy ordinal order after the product shortcut.
 
 The table uses the Legacy Lua spelling so each row can be checked directly
 against the receipt. The managed records preserve the same behavior while
@@ -98,7 +109,7 @@ tokens carry the behavior.
 
 ## The 21 blocked native rows
 
-The Legacy receipt contains 85 non-`exec_cmd` rows. The 64 above are exact
+The Legacy receipt contains 85 non-`exec_cmd` rows. The 64 exact rows above are
 portable dispatcher ports. The remaining 21 are intentionally not seeded; a
 nearby action with different behavior is not an acceptable default.
 
@@ -111,9 +122,11 @@ nearby action with different behavior is not an acceptable default.
 
 ## Classification of the 32 process-command rows
 
-All 32 Legacy `exec_cmd` rows are excluded from the shipped baseline. The
+Legacy ordinal 2 is the one adapted process-command row in the shipped
+baseline: its old `hgs ipc` command is replaced by the typed native global
+shortcut described above. The other 31 `exec_cmd` rows remain excluded. The
 action catalog does not admit arbitrary commands into managed desired state.
-Seventeen have a direct catalog-level semantic destination, but typed
+Sixteen of the remaining rows have a direct catalog-level semantic destination, but typed
 `defaultApp` and `hyprshelld` bindings are not renderable until the fixed
 action broker exists; the current renderer fails them closed with
 `renderer.broker-unavailable`. Volume and brightness destinations preserve the
@@ -122,7 +135,6 @@ intent but cannot yet encode Legacy's exact 3% and 5% steps.
 | Legacy ordinals | Count | Typed destination after broker implementation |
 | --- | ---: | --- |
 | 1 | 1 | `defaultApp.terminal` |
-| 2 | 1 | `hyprshelld.launcher` |
 | 6 | 1 | `hyprshelld.settings` |
 | 11 | 1 | `hyprshelld.sessionMenu` |
 | 12 | 1 | `hyprshelld.shortcutGuide` |
@@ -166,7 +178,7 @@ the old command immediately may author it explicitly in `user-custom.lua`.
 ## Sparse desired-state semantics
 
 The desired-state `bindings` array is the persistent **user layer**, not a
-materialized copy of the 64 defaults. An empty array means “use every shipped
+materialized copy of the 65 defaults. An empty array means “use every shipped
 default.” The Settings projection merges the compiled baseline with that
 sparse array.
 
@@ -211,14 +223,14 @@ records and do not gain managed validation or reset behavior.
 
 ## Renderer-v1 pinning assumption
 
-The compiled 64-row set affects active renderer-v1 output but is not copied
+The compiled 65-row set affects active renderer-v1 output but is not copied
 into desired-state JSON and is not independently named in the snapshot digest.
 This implementation therefore relies on one explicit compatibility assumption:
 the current branch is completing renderer v1 before that exact output contract
 is treated as externally shipped. Under that assumption, the baseline may be
 introduced without migrating existing sparse snapshots.
 
-Once released, the ordered 64 records—their stable IDs, chords, actions,
+Once released, the ordered 65 records—their stable IDs, chords, actions,
 payloads, and options—are pinned renderer behavior. A later material change
 requires a renderer-version bump or a new receipt/digest migration that binds
 the defaults explicitly. Changing the compiled set while continuing to call it

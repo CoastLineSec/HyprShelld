@@ -2,6 +2,8 @@ set(HYPRSHELLD_CONFIG_CLIENT_PROXY_SOURCES)
 
 set(HYPRSHELLD_COORDINATOR_CLIENT_PROXY_SOURCES)
 
+set(HYPRSHELLD_LAUNCHER_CLIENT_PROXY_SOURCES)
+
 qt_add_dbus_interface(
     HYPRSHELLD_COORDINATOR_CLIENT_PROXY_SOURCES
     "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Coordinator1.xml"
@@ -12,6 +14,18 @@ qt_add_dbus_interface(
     HYPRSHELLD_CONFIG_CLIENT_PROXY_SOURCES
     "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Config1.xml"
     config1_interface
+)
+
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Launcher1.xml"
+    PROPERTIES
+        INCLUDE "launchd/launcher1_dbus_types.h"
+)
+
+qt_add_dbus_interface(
+    HYPRSHELLD_LAUNCHER_CLIENT_PROXY_SOURCES
+    "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Launcher1.xml"
+    launcher1_interface
 )
 
 qt_add_qml_module(
@@ -31,6 +45,10 @@ qt_add_qml_module(
         input_device_projection.h
         keyboard_shortcut_reference_model.cpp
         keyboard_shortcut_reference_model.h
+        launcher_controller.cpp
+        launcher_controller.h
+        launcher_models.cpp
+        launcher_models.h
         compositor_option_catalog.cpp
         compositor_option_catalog.h
         compositor_snapshot_editor.cpp
@@ -43,6 +61,7 @@ qt_add_qml_module(
         shell_runtime_status.h
         ${HYPRSHELLD_COORDINATOR_CLIENT_PROXY_SOURCES}
         ${HYPRSHELLD_CONFIG_CLIENT_PROXY_SOURCES}
+        ${HYPRSHELLD_LAUNCHER_CLIENT_PROXY_SOURCES}
 )
 
 target_include_directories(
@@ -59,6 +78,7 @@ target_link_libraries(
     PUBLIC
         Qt6::Core
         Qt6::DBus
+        Qt6::Gui
         Qt6::Qml
         hyprshelld-component-core
         hyprshelld-hyprland-core

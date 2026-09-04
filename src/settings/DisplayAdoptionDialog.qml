@@ -93,7 +93,7 @@ Dialog {
                 Label {
                     anchors.fill: parent
                     text: qsTr("This changes which file owns your Hyprland configuration.")
-                    color: ShellTheme.onWarningContainer
+                    color: ShellTheme.warningContainerForeground
                     font.weight: Font.DemiBold
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText

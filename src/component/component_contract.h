@@ -16,10 +16,14 @@ inline constexpr auto builtinIdPrefix =
 inline constexpr auto workspaceSwitcherId =
     "io.github.coastlinesec.hyprshelld.workspace-switcher";
 inline constexpr auto workspaceSwitcherFactory = "workspace-switcher";
+inline constexpr auto launcherComponentId =
+    "io.github.coastlinesec.hyprshelld.launcher";
+inline constexpr auto launcherComponentFactory = "launcher";
 inline constexpr auto currentComponentApiVersion = "1.0";
 inline constexpr auto workspacesReadCapability = "shell.workspaces.read";
 inline constexpr auto workspacesActivateCapability =
     "shell.workspaces.activate";
+inline constexpr auto launcherOpenCapability = "shell.launcher.open";
 
 enum class ComponentOrigin {
     System,
@@ -129,9 +133,10 @@ struct ComponentManifest final {
     ComponentOrigin origin
 );
 
-// The current host supports one protected built-in factory and the deliberately
-// data-only declarative-v1 bar runtime. Structural parsing remains separate so
-// reserved executable runtimes do not become usable by implication.
+// The current host supports its exact protected built-in factories and the
+// deliberately data-only declarative-v1 bar runtime. Structural parsing
+// remains separate so reserved executable runtimes do not become usable by
+// implication.
 [[nodiscard]] ValidationErrors validateCurrentHostSupport(
     const ComponentManifest &manifest
 );

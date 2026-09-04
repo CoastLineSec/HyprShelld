@@ -10,7 +10,7 @@ namespace HyprShelld::Hyprland {
 // The managed baseline is deliberately limited to reviewed native Hyprland
 // dispatchers. Legacy HGS process commands and layout-specific messages stay
 // out until their typed HyprShelld actions have a working broker.
-inline constexpr qsizetype shippedDefaultKeybindingCount = 64;
+inline constexpr qsizetype shippedDefaultKeybindingCount = 65;
 
 [[nodiscard]] const QVector<BindingConfiguration> &
 shippedDefaultKeybindings();

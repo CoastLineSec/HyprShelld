@@ -155,7 +155,7 @@ Page {
                     Layout.minimumWidth: 0
                     text: qsTr("Legacy reference — not current keybindings")
                     textFormat: Text.PlainText
-                    color: ShellTheme.onWarningContainer
+                    color: ShellTheme.warningContainerForeground
                     font.pixelSize: 14
                     font.weight: Font.DemiBold
                     wrapMode: Text.Wrap
@@ -170,7 +170,7 @@ Page {
                     Layout.minimumWidth: 0
                     text: qsTr("This immutable page reproduces the pinned old keybinds.lua in source order. It does not read your active Hyprland configuration and cannot edit, activate, repair, or replace any shortcut.")
                     textFormat: Text.PlainText
-                    color: ShellTheme.onWarningContainer
+                    color: ShellTheme.warningContainerForeground
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
                     Accessible.ignored: true
@@ -188,7 +188,7 @@ Page {
                     .arg(root.referenceErrorMessage)
                 : qsTr("The pinned legacy shortcut reference is unavailable.")
             textFormat: Text.PlainText
-            color: ShellTheme.onErrorContainer
+            color: ShellTheme.errorContainerForeground
             font.pixelSize: 12
             wrapMode: Text.Wrap
             Accessible.role: Accessible.AlertMessage
@@ -362,7 +362,7 @@ Page {
                         Layout.minimumWidth: 0
                         text: qsTr("Reference only — not editable or active")
                         textFormat: Text.PlainText
-                        color: ShellTheme.onWarningContainer
+                        color: ShellTheme.warningContainerForeground
                         font.pixelSize: 11
                         font.weight: Font.DemiBold
                         wrapMode: Text.Wrap

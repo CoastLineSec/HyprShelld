@@ -172,10 +172,12 @@ maximized window gapless.
 
 Open **HyprShelld Settings**, select **Bar**, and use the **Border** card:
 
-- **Show border** draws or removes the border line on the bar and, while
-  synchronization is on, on Hyprland windows. Hiding the line does not discard
-  its saved width or corner radius.
-- **Border width** sets the line from 0 through 20 logical pixels.
+- **Show border** draws or removes the shared border line on the Bar and
+  Launcher and, while synchronization is on, on Hyprland windows. Hiding the
+  line does not discard its saved width or corner radius.
+- **Border width** sets the Bar and Launcher line from 0 through 20 logical
+  pixels. Launcher keeps the same content padding as the line grows, so a
+  thicker border does not consume the spacing around its controls.
 - **Corner radius** rounds the bar from 0 through 20 logical pixels.
 - **Sync Hyprland window borders** makes HyprShelld the visual authority for
   the matching managed Hyprland border options. While synchronization is on,
@@ -183,10 +185,17 @@ Open **HyprShelld Settings**, select **Bar**, and use the **Border** card:
   off when window borders should use their explicit Hyprland override without
   changing the bar.
 
+The shared border color follows the current HyprShelld light or dark theme. The
+Launcher uses that semantic theme color rather than storing a separate color or
+creating a second border-style authority. Its responsive panel shape remains
+tailored to Launcher while the shared visibility and line width stay aligned
+with the Bar.
+
 Each interaction automatically saves the complete enabled, width, radius, and
 synchronization choice as one shared-border update. The pinned desktop preview
 renders the real Bar component as an illustration; viewing the preview does not
-itself change the live session. Saving updates every live Bar through Config1.
+itself change the live session. Saving updates every live Bar and Launcher
+surface through Config1.
 With synchronization enabled, the same saved geometry reaches managed Hyprland
 windows automatically only from an exact current managed baseline. That
 verified activation may reload the managed Hyprland configuration. Otherwise,

@@ -108,7 +108,7 @@ Frame {
             visible: root.included && !root.fieldValid
             text: root.definition.errorText
                 || qsTr("This value is incomplete or outside the supported range.")
-            color: ShellTheme.onErrorContainer
+            color: ShellTheme.errorContainerForeground
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
             Accessible.role: Accessible.AlertMessage

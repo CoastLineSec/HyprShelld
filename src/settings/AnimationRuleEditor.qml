@@ -263,7 +263,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 visible: root.animationIssue.length > 0
                 text: root.animationIssue
-                color: ShellTheme.onErrorContainer
+                color: ShellTheme.errorContainerForeground
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
                 Accessible.role: Accessible.AlertMessage

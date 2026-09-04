@@ -207,7 +207,7 @@ Frame {
             Layout.fillWidth: true
             visible: root.errorText.length > 0
             text: root.errorText
-            color: ShellTheme.onErrorContainer
+            color: ShellTheme.errorContainerForeground
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
             Accessible.role: Accessible.AlertMessage

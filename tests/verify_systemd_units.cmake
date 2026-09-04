@@ -6,6 +6,7 @@ foreach(required IN ITEMS
     CONFIGD_EXECUTABLE
     COMPONENTD_EXECUTABLE
     COMPOSITORD_EXECUTABLE
+    LAUNCHD_EXECUTABLE
     QUICKSHELL_EXECUTABLE
     SURFACED_DIRECTORY
 )
@@ -22,6 +23,7 @@ set(units
     hyprshelld-configd.service
     hyprshelld-componentd.service
     hyprshelld-compositord.service
+    hyprshelld-launchd.service
     hyprshelld-surfaced.service
 )
 
@@ -46,6 +48,7 @@ quoted_systemd_argument(coordinator "${COORDINATOR_EXECUTABLE}")
 quoted_systemd_argument(configd "${CONFIGD_EXECUTABLE}")
 quoted_systemd_argument(componentd "${COMPONENTD_EXECUTABLE}")
 quoted_systemd_argument(compositord "${COMPOSITORD_EXECUTABLE}")
+quoted_systemd_argument(launchd "${LAUNCHD_EXECUTABLE}")
 quoted_systemd_argument(quickshell "${QUICKSHELL_EXECUTABLE}")
 quoted_systemd_argument(surfaced "${SURFACED_DIRECTORY}")
 
@@ -54,6 +57,7 @@ foreach(service IN ITEMS
     hyprshelld-configd
     hyprshelld-componentd
     hyprshelld-compositord
+    hyprshelld-launchd
     hyprshelld-surfaced
 )
     file(MAKE_DIRECTORY "${VERIFY_DIRECTORY}/${service}.service.d")
@@ -70,6 +74,9 @@ file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-componentd.service.d/verify.conf"
 )
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-compositord.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${compositord}\n"
+)
+file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-launchd.service.d/verify.conf"
+    "[Service]\nExecStart=\nExecStart=${launchd}\n"
 )
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-surfaced.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${quickshell} --path ${surfaced}\n"

@@ -440,7 +440,7 @@ Frame {
                 ? root.errorText
                 : qsTr("The settings service is unavailable. Your current display mode is still being used.")
             color: root.errorText.length > 0
-                ? ShellTheme.onErrorContainer : root.palette.placeholderText
+                ? ShellTheme.errorContainerForeground : root.palette.placeholderText
             font.pixelSize: 12
             wrapMode: Text.Wrap
             textFormat: Text.PlainText

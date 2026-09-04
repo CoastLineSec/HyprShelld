@@ -84,7 +84,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: !root.inputValid
         text: qsTr("Enter a canonical whole number from −9007199254740991 through 9007199254740991.")
-        color: ShellTheme.onErrorContainer
+        color: ShellTheme.errorContainerForeground
         wrapMode: Text.Wrap
         textFormat: Text.PlainText
         Accessible.role: Accessible.AlertMessage

@@ -5,6 +5,9 @@
 
 pragma ComponentBehavior: Bound
 
+// Quickshell 0.3's Hyprland GlobalShortcut tooling metadata references its
+// PostReloadHook base without declaring that cross-module dependency.
+// qmllint disable import
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
@@ -33,6 +36,17 @@ ShellRoot {
     }
     readonly property string surfacedUnitName: "hyprshelld-surfaced.service"
     readonly property string coordinatorUnitName: "hyprshelld.service"
+    readonly property var availableOutputNames: {
+        const names = [];
+        const screens = Quickshell.screens;
+        for (let index = 0; index < screens.length; ++index)
+            names.push(String(screens[index].name || ""));
+        return names.filter(name => name.length > 0);
+    }
+    readonly property string focusedOutputName:
+        Hyprland.focusedMonitor
+            ? String(Hyprland.focusedMonitor.name || "")
+            : ""
 
     HyprlandWorkspaceSource {
         id: hyprlandWorkspaceSource
@@ -156,8 +170,40 @@ ShellRoot {
     }
 
     Component.onCompleted: root.authorizeRuntimePlan()
-    Component.onDestruction:
-        ComponentRuntimeClient.cancelCurrentPlanAuthorization()
+    Component.onDestruction: {
+        LauncherController.endSession();
+        ComponentRuntimeClient.cancelCurrentPlanAuthorization();
+    }
+
+    LauncherSurfaceRouter {
+        id: launcherSurfaceRouter
+
+        availableOutputNames: root.availableOutputNames
+        focusedOutputName: root.focusedOutputName
+
+        onOpened: LauncherController.beginSession()
+        onClosed: LauncherController.endSession()
+    }
+
+    // Quickshell exports this through Quickshell.Hyprland at runtime, but its
+    // 0.3 tooling metadata does not resolve the re-export for qmllint.
+    // qmllint disable unresolved-type
+    GlobalShortcut {
+        appid: "hyprshelld"
+        name: "launcher"
+        description: qsTr("Open the application launcher")
+
+        onPressed: launcherSurfaceRouter.toggle(root.focusedOutputName)
+    }
+    // qmllint enable unresolved-type
+
+    Connections {
+        target: LauncherController
+
+        function onActivationAccepted(desktopId, actionId) {
+            launcherSurfaceRouter.dismiss("activation-accepted");
+        }
+    }
 
     Connections {
         target: ComponentRuntimeClient
@@ -238,6 +284,24 @@ ShellRoot {
             failureNoticeActive: root.failureNoticeVisible
             failureNoticeScreenName: root.failureNoticeScreenName
             failureNoticeText: root.failureNoticeText
+
+            onLauncherRequested: outputName =>
+                launcherSurfaceRouter.toggle(outputName)
+        }
+    }
+
+    Variants {
+        model: Quickshell.screens
+
+        LauncherSurface {
+            id: launcherSurface
+
+            presented: launcherSurfaceRouter.presented
+                && launcherSurface.outputName
+                    === launcherSurfaceRouter.targetOutputName
+
+            onDismissRequested: reason =>
+                launcherSurfaceRouter.dismiss(reason)
         }
     }
 }

@@ -13,6 +13,8 @@ Item {
     property bool keyboardNavigationEnabled: false
     property bool animationsEnabled: true
 
+    signal launcherRequested(string outputName)
+
     objectName: "barComponentHost"
     implicitWidth: componentLayout.implicitWidth
     implicitHeight: componentLayout.implicitHeight
@@ -23,6 +25,7 @@ Item {
 
         values: Array.from(root.instances || [])
         objectProp: "instanceId"
+        comparisonMode: ObjectComparison.Identity
     }
 
     Item {
@@ -96,6 +99,9 @@ Item {
 
                 onWidthChanged: ++componentLayout.layoutRevision
                 onIndexChanged: ++componentLayout.layoutRevision
+                onLauncherRequested: outputName => {
+                    root.launcherRequested(outputName);
+                }
             }
         }
     }

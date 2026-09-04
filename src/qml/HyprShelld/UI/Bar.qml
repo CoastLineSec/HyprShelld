@@ -23,11 +23,17 @@ Item {
     readonly property int renderedBorderWidth: shellBorderEnabled
         ? Math.max(0, Math.min(20, shellBorderWidth))
         : 0
+    readonly property real renderedBodyWidth: Math.max(
+        0,
+        width - renderedBorderWidth * 2
+    )
     readonly property int renderedCornerRadius: Math.floor(Math.min(
         Math.max(0, Math.min(20, shellBorderRadius)),
-        width / 2,
-        height / 2
+        renderedBodyWidth / 2,
+        barHeight / 2
     ))
+    readonly property int renderedOuterCornerRadius:
+        renderedCornerRadius + renderedBorderWidth
     readonly property int cornerRadius: renderedCornerRadius
     readonly property int renderedTopLeftCornerRadius:
         attachedToTopEdge ? 0 : renderedCornerRadius
@@ -37,24 +43,31 @@ Item {
         renderedCornerRadius
     readonly property int renderedBottomRightCornerRadius:
         renderedCornerRadius
+    readonly property int renderedOuterTopLeftCornerRadius:
+        attachedToTopEdge ? 0 : renderedOuterCornerRadius
+    readonly property int renderedOuterTopRightCornerRadius:
+        attachedToTopEdge ? 0 : renderedOuterCornerRadius
+    readonly property int renderedOuterBottomLeftCornerRadius:
+        renderedOuterCornerRadius
+    readonly property int renderedOuterBottomRightCornerRadius:
+        renderedOuterCornerRadius
     readonly property string accessibleHealthSummary: healthSummary.length > 0
         ? healthSummary
         : qsTr("A HyprShelld component needs attention.")
 
-    implicitHeight: barHeight
-    height: barHeight
+    implicitHeight: barHeight + renderedBorderWidth * 2
+    height: implicitHeight
 
     Rectangle {
-        objectName: "barBackground"
+        objectName: "barBorderFrame"
         anchors.fill: parent
-        color: ShellTheme.card
-        radius: root.renderedCornerRadius
-        topLeftRadius: root.renderedTopLeftCornerRadius
-        topRightRadius: root.renderedTopRightCornerRadius
-        bottomLeftRadius: root.renderedBottomLeftCornerRadius
-        bottomRightRadius: root.renderedBottomRightCornerRadius
-        border.color: ShellTheme.outline
-        border.width: root.renderedBorderWidth
+        visible: root.renderedBorderWidth > 0
+        color: ShellTheme.shellBorder
+        radius: root.renderedOuterCornerRadius
+        topLeftRadius: root.renderedOuterTopLeftCornerRadius
+        topRightRadius: root.renderedOuterTopRightCornerRadius
+        bottomLeftRadius: root.renderedOuterBottomLeftCornerRadius
+        bottomRightRadius: root.renderedOuterBottomRightCornerRadius
 
         Behavior on color {
             enabled: root.animationsEnabled
@@ -64,8 +77,23 @@ Item {
                 easing.type: Easing.OutCubic
             }
         }
+    }
 
-        Behavior on border.color {
+    Rectangle {
+        objectName: "barBackground"
+        anchors {
+            fill: parent
+            margins: root.renderedBorderWidth
+        }
+        color: ShellTheme.card
+        radius: root.renderedCornerRadius
+        topLeftRadius: root.renderedTopLeftCornerRadius
+        topRightRadius: root.renderedTopRightCornerRadius
+        bottomLeftRadius: root.renderedBottomLeftCornerRadius
+        bottomRightRadius: root.renderedBottomRightCornerRadius
+        border.width: 0
+
+        Behavior on color {
             enabled: root.animationsEnabled
 
             ColorAnimation {
@@ -214,7 +242,7 @@ Item {
                 verticalCenter: parent.verticalCenter
             }
 
-            width: Math.min(18, Math.max(14, root.height - 6))
+            width: Math.min(18, Math.max(14, parent.height - 6))
             height: width
             radius: width / 2
             color: ShellTheme.errorContainer
@@ -248,7 +276,7 @@ Item {
                 objectName: "shellHealthIndicatorGlyph"
                 anchors.centerIn: parent
                 text: "!"
-                color: ShellTheme.onErrorContainer
+                color: ShellTheme.errorContainerForeground
                 font.pixelSize: Math.max(10, parent.height - 6)
                 font.weight: Font.Bold
                 Accessible.ignored: true
@@ -292,7 +320,7 @@ Item {
             anchors.centerIn: parent
             visible: root.failureNoticeVisible
             width: Math.min(parent.width * 0.52, noticeLabel.implicitWidth + 28)
-            height: Math.min(28, Math.max(20, root.height - 6))
+            height: Math.min(28, Math.max(20, parent.height - 6))
             radius: height / 2
             color: ShellTheme.errorContainer
             border.color: ShellTheme.errorOutline
@@ -330,7 +358,7 @@ Item {
                     rightMargin: 12
                 }
                 text: qsTr("!  %1").arg(root.failureNoticeText)
-                color: ShellTheme.onErrorContainer
+                color: ShellTheme.errorContainerForeground
                 font.pixelSize: 12
                 font.weight: Font.Medium
                 horizontalAlignment: Text.AlignHCenter

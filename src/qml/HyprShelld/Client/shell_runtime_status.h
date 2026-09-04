@@ -19,6 +19,7 @@ class ShellRuntimeStatus : public QObject {
     Q_PROPERTY(QString configurationState READ configurationState NOTIFY statesChanged)
     Q_PROPERTY(QString componentManagerState READ componentManagerState NOTIFY statesChanged)
     Q_PROPERTY(QString compositorState READ compositorState NOTIFY statesChanged)
+    Q_PROPERTY(QString launcherState READ launcherState NOTIFY statesChanged)
     Q_PROPERTY(QString surfaceState READ surfaceState NOTIFY statesChanged)
     Q_PROPERTY(QString lastErrorName READ lastErrorName NOTIFY lastErrorChanged)
     Q_PROPERTY(QString lastErrorMessage READ lastErrorMessage NOTIFY lastErrorChanged)
@@ -37,6 +38,7 @@ public:
     [[nodiscard]] QString configurationState() const;
     [[nodiscard]] QString componentManagerState() const;
     [[nodiscard]] QString compositorState() const;
+    [[nodiscard]] QString launcherState() const;
     [[nodiscard]] QString surfaceState() const;
     [[nodiscard]] QString lastErrorName() const;
     [[nodiscard]] QString lastErrorMessage() const;
@@ -67,6 +69,7 @@ private:
     QString configurationState_ = QStringLiteral("unknown");
     QString componentManagerState_ = QStringLiteral("unknown");
     QString compositorState_ = QStringLiteral("unknown");
+    QString launcherState_ = QStringLiteral("unknown");
     QString surfaceState_ = QStringLiteral("unknown");
     QString lastErrorName_;
     QString lastErrorMessage_;

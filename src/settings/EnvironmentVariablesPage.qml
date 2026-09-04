@@ -522,7 +522,7 @@ Page {
                         objectName: "environmentStatusMessage"
                         Layout.fillWidth: true
                         text: root.statusMessage
-                        color: root.statusIsDanger ? ShellTheme.onErrorContainer : ShellTheme.onWarningContainer
+                        color: root.statusIsDanger ? ShellTheme.errorContainerForeground : ShellTheme.warningContainerForeground
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                         Accessible.role: Accessible.AlertMessage
@@ -678,7 +678,7 @@ Page {
                             Layout.fillWidth: true
                             visible: !root.uwsmIntegrationAvailable
                             text: qsTr("UWSM publishing is currently unavailable. UWSM records remain visible and editable, but cannot be saved through this page yet.")
-                            color: ShellTheme.onWarningContainer
+                            color: ShellTheme.warningContainerForeground
                             font.pixelSize: 12
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
@@ -949,7 +949,7 @@ Page {
                                     Layout.fillWidth: true
                                     visible: root.editorIssue.length > 0
                                     text: root.editorIssue
-                                    color: ShellTheme.onErrorContainer
+                                    color: ShellTheme.errorContainerForeground
                                     wrapMode: Text.Wrap
                                     textFormat: Text.PlainText
                                     Accessible.role: Accessible.AlertMessage
@@ -997,7 +997,7 @@ Page {
                     Label {
                         Layout.fillWidth: true
                         text: !root.draftValid ? qsTr("Finish every variable and remove duplicate names before saving.") : root.draftHasUnavailableUwsm ? qsTr("UWSM-owned records are preserved, but cannot be saved until UWSM publishing is available.") : qsTr("The complete ordered collection is validated before it replaces desired state.")
-                        color: root.draftValid && !root.draftHasUnavailableUwsm ? root.palette.placeholderText : ShellTheme.onErrorContainer
+                        color: root.draftValid && !root.draftHasUnavailableUwsm ? root.palette.placeholderText : ShellTheme.errorContainerForeground
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                     }

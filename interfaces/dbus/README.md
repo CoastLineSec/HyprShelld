@@ -13,6 +13,7 @@ different types, field counts, or ordering.
 | Configuration | `org.hyprshelld.Config1` | `/org/hyprshelld/Config1` | `org.hyprshelld.Config1` |
 | Component configuration | `org.hyprshelld.Config1` | `/org/hyprshelld/Config1/Components` | `org.hyprshelld.ComponentConfig1` |
 | Component manager | `org.hyprshelld.ComponentManager1` | `/org/hyprshelld/ComponentManager1` | `org.hyprshelld.ComponentManager1` |
+| Application launcher | `org.hyprshelld.Launcher1` | `/org/hyprshelld/Launcher1` | `org.hyprshelld.Launcher1` |
 | Compositor configuration | `org.hyprshelld.Compositor1` | `/org/hyprshelld/Compositor2` | `org.hyprshelld.Compositor2` |
 | Legacy compositor compatibility | `org.hyprshelld.Compositor1` | `/org/hyprshelld/Compositor1` | `org.hyprshelld.Compositor1` |
 
@@ -20,6 +21,33 @@ All services use the session bus. Configuration, compositor configuration, and
 the component manager may be D-Bus activated so Settings can remain independent
 when the shell target is stopped. Settings treats an absent coordinator bus
 name as coordinator unavailability.
+
+Launcher1 is a separately owned, D-Bus-activatable session service. Its systemd
+user unit belongs to `hyprshelld.target`, while Settings and other independent
+clients can activate it through the installed session-bus service file when the
+shell target is stopped.
+
+## Application launcher
+
+Launcher1 exposes one immutable, generation-numbered installed-application
+catalog. `ready` means the latest refresh published; `degraded` means a failed
+refresh retained an earlier usable generation; `unavailable` means no complete
+generation exists. A transient refresh never hides the retained generation.
+
+Browse and query rows contain bounded display metadata and typed match data
+only. Desktop Entry source paths, `Exec` text, argv, working directories, and
+native GIO handles never cross the interface. Only safe themed-icon names are
+published; file-backed and malformed icons become empty. Application and
+declared-action activation accept catalog identities rather than commands.
+Declared-action icons are an optional wire field and are empty in the native
+GIO catalog: GDesktopAppInfo exposes action IDs and localized names but has no
+action-icon accessor, and Launchd does not independently parse action groups.
+
+Favorites are read from HyprShelld's existing configuration authority. They
+are never accepted as caller-owned ranking input. Launchd observes the ordered
+`LauncherFavoriteDesktopIds` projection and publishes a new catalog generation
+when its effective order changes. Invalid or unavailable configuration authority
+clears the live Favorites projection without altering persisted configuration.
 
 ## Coordinator
 
@@ -30,8 +58,8 @@ accepted; health changes only after systemd reports recovery.
 
 Coordinator1 accepts only `hyprshelld-configd.service`,
 `hyprshelld-componentd.service`, `hyprshelld-compositord.service`, and
-`hyprshelld-surfaced.service`. The method cannot be used as a generic systemd
-restart endpoint.
+`hyprshelld-launchd.service`, and `hyprshelld-surfaced.service`. The method
+cannot be used as a generic systemd restart endpoint.
 
 Restart errors have these meanings:
 
@@ -72,14 +100,25 @@ revision, and combined-notification semantics as the border tuple.
 not. `SetAppearanceMode` persists a real change before publishing it, while
 `ResetAppearanceMode` restores `dark`.
 
-The current snapshot format is version 4. Valid version-1 through version-3
-snapshots migrate during loading without incrementing their revision. Version
-1 receives the established border migration; later versions retain their
-complete border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing
+`LauncherFavoriteDesktopIds` is the persisted, ordered list used to project the
+Launcher's Favorites category. `SetLauncherFavoriteDesktopIds` accepts at most
+64 unique desktop IDs. Each ID must contain 1 through 512 well-formed UTF-16
+code units and no control characters. An ID need not exist in the current
+application catalog: missing applications remain in their original position so
+they can return after installation or catalog recovery.
+`ResetLauncherFavoriteDesktopIds` restores the empty list.
+
+The current snapshot format is version 6. Valid version-1 through version-5
+snapshots migrate during loading without incrementing their revision. Version 1
+receives the established border migration; later versions retain their complete
+border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing
 synchronization disabled so an upgrade does not replace existing managed gaps;
-version 3 retains its complete spacing tuple. All three receive `dark`, which
-preserves the presentation used before appearance modes existed. The recovery
-snapshot is rewritten before the active snapshot and before publication.
+version 3 and later retain their complete spacing tuple. Versions 1 through 3
+receive `dark`, which preserves the presentation used before appearance modes
+existed. Versions 1 through 4 receive the default appearance-automation and
+Night Light state. Versions 1 through 5 receive an empty Launcher favorites
+list. The recovery snapshot is rewritten before the active snapshot and before
+publication.
 
 The active snapshot follows the XDG base directories at
 `$XDG_CONFIG_HOME/hyprshelld/settings.json`, normally
@@ -106,7 +145,10 @@ Configuration errors have these meanings:
 - `org.hyprshelld.Config1.Error.InvalidSharedSpacing`: the requested inner or
   outer spacing is outside the accepted range;
 - `org.hyprshelld.Config1.Error.InvalidAppearanceMode`: the requested mode is
-  not `automatic`, `light`, or `dark`; and
+  not `automatic`, `light`, or `dark`;
+- `org.hyprshelld.Config1.Error.InvalidLauncherFavorites`: the ordered desktop
+  ID list violates its count, uniqueness, text-length, well-formed UTF-16, or
+  control-character constraint; and
 - `org.hyprshelld.Config1.Error.PersistenceFailed`: the new state could not be
   persisted atomically, so the active value and revision remain unchanged.
 

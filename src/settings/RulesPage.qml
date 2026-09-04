@@ -1136,7 +1136,7 @@ Page {
                     objectName: "rulesStatusMessage"
                     Layout.fillWidth: true
                     text: root.statusMessage
-                    color: root.statusIsDanger ? ShellTheme.onErrorContainer : ShellTheme.onWarningContainer
+                    color: root.statusIsDanger ? ShellTheme.errorContainerForeground : ShellTheme.warningContainerForeground
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     Accessible.role: Accessible.AlertMessage
@@ -1439,7 +1439,7 @@ Page {
                                 Layout.fillWidth: true
                                 visible: root.editorIssue.length > 0
                                 text: root.editorIssue
-                                color: ShellTheme.onErrorContainer
+                                color: ShellTheme.errorContainerForeground
                                 wrapMode: Text.Wrap
                                 textFormat: Text.PlainText
                                 Accessible.role: Accessible.AlertMessage

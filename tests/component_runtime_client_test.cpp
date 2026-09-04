@@ -476,12 +476,26 @@ private slots:
         HyprShelld::ComponentRuntimeClient client(bus_, nullptr);
         QVERIFY(client.usingFallback());
         QVERIFY(!client.planCurrent());
+        const auto fallback = client.barInstances(
+            QStringLiteral("main"),
+            QStringLiteral("DP-4"),
+            QStringLiteral("start")
+        );
+        QCOMPARE(fallback.size(), 2);
         QCOMPARE(
-            client.barInstances(
-                QStringLiteral("main"),
-                QStringLiteral("DP-4"),
-                QStringLiteral("start")
-            ).constFirst().toMap().value(
+            fallback.constFirst().toMap().value(
+                QStringLiteral("componentId")
+            ).toString(),
+            QLatin1StringView(launcherComponentId)
+        );
+        QCOMPARE(
+            fallback.constLast().toMap().value(
+                QStringLiteral("componentId")
+            ).toString(),
+            QLatin1StringView(workspaceSwitcherId)
+        );
+        QCOMPARE(
+            fallback.constFirst().toMap().value(
                 QStringLiteral("compiledFallback")
             ).toBool(),
             true

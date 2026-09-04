@@ -139,7 +139,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 visible: root.curveIssue.length > 0
                 text: root.curveIssue
-                color: ShellTheme.onErrorContainer
+                color: ShellTheme.errorContainerForeground
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
                 Accessible.role: Accessible.AlertMessage

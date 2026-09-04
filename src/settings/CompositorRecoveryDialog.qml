@@ -87,7 +87,7 @@ Dialog {
                     text: qsTr("Recovery is not limited to %1. It replaces every pending compositor setting, including display and other settings, with the last verified working snapshot.").arg(
                         root.settingsAreaName
                     )
-                    color: ShellTheme.onErrorContainer
+                    color: ShellTheme.errorContainerForeground
                     font.weight: Font.DemiBold
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText

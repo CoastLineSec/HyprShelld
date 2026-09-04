@@ -12,11 +12,15 @@ Item {
     property bool keyboardNavigationEnabled: false
     property bool animationsEnabled: true
 
+    signal launcherRequested(string outputName)
+
     readonly property var settings: root.activation
         ? (root.activation.settings || ({}))
         : ({})
-    readonly property bool settingsValid:
+    readonly property bool workspaceSettingsValid:
         root.validWorkspaceSettings(root.settings)
+    readonly property bool launcherSettingsValid:
+        root.hasExactKeys(root.settings, [])
     readonly property bool authorityValid: {
         if (!root.activation)
             return false;
@@ -36,7 +40,16 @@ Item {
         && String(root.activation.runtimeKind || "") === "builtin-v1"
         && String(root.activation.factory || "") === "workspace-switcher"
         && root.authorityValid
-        && root.settingsValid
+        && root.workspaceSettingsValid
+    readonly property bool launcherFactorySupported:
+        root.activation
+        && String(root.activation.componentId || "")
+            === "io.github.coastlinesec.hyprshelld.launcher"
+        && String(root.activation.componentType || "") === "bar-widget"
+        && String(root.activation.runtimeKind || "") === "builtin-v1"
+        && String(root.activation.factory || "") === "launcher"
+        && root.authorityValid
+        && root.launcherSettingsValid
     readonly property Item loadedComponent: componentLoader.item as Item
 
     function hasExactKeys(object, expectedKeys) {
@@ -97,9 +110,29 @@ Item {
         objectName: "builtinComponentLoader"
         anchors.fill: parent
         active: root.workspaceFactorySupported
+            || root.launcherFactorySupported
         sourceComponent: root.workspaceFactorySupported
             ? workspaceSwitcherComponent
-            : null
+            : root.launcherFactorySupported
+                ? launcherButtonComponent
+                : null
+    }
+
+    Component {
+        id: launcherButtonComponent
+
+        LauncherButtonComponent {
+            activation: root.activation
+            outputName: root.outputName
+            interactive: root.interactive
+            keyboardNavigationEnabled:
+                root.keyboardNavigationEnabled
+            animationsEnabled: root.animationsEnabled
+
+            onLauncherRequested: outputName => {
+                root.launcherRequested(outputName);
+            }
+        }
     }
 
     Component {

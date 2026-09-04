@@ -164,7 +164,7 @@ Frame {
     palette.dark: ShellTheme.outlineStrong
     palette.shadow: ShellTheme.shadow
     palette.highlight: ShellTheme.primary
-    palette.highlightedText: ShellTheme.onPrimary
+    palette.highlightedText: ShellTheme.primaryForeground
     palette.toolTipBase: ShellTheme.floating
     palette.toolTipText: ShellTheme.onSurface
 
@@ -584,7 +584,7 @@ Frame {
             Label {
                 anchors.fill: parent
                 text: qsTr("The desktop appearance preference remains authoritative. Change it in your desktop or portal settings.")
-                color: ShellTheme.onInfoContainer
+                color: ShellTheme.infoContainerForeground
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
@@ -877,7 +877,7 @@ Frame {
                     Layout.fillWidth: true
                     visible: root.timeValidationText.length > 0
                     text: root.timeValidationText
-                    color: ShellTheme.onErrorContainer
+                    color: ShellTheme.errorContainerForeground
                     font.pixelSize: 11
                     wrapMode: Text.Wrap
                     leftPadding: 9
@@ -1133,8 +1133,8 @@ Frame {
                             : qsTr("GeoClue supplies location directly to the local scheduling service. Its coordinates are not copied into the manual fields.")
                         color: root.status === "ready"
                                 || root.status === "no-transition"
-                            ? ShellTheme.onSuccessContainer
-                            : ShellTheme.onInfoContainer
+                            ? ShellTheme.successContainerForeground
+                            : ShellTheme.infoContainerForeground
                         font.pixelSize: 12
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
@@ -1231,7 +1231,7 @@ Frame {
                         Layout.fillWidth: true
                         visible: root.locationValidationText.length > 0
                         text: root.locationValidationText
-                        color: ShellTheme.onErrorContainer
+                        color: ShellTheme.errorContainerForeground
                         font.pixelSize: 11
                         wrapMode: Text.Wrap
                         leftPadding: 9
@@ -1311,8 +1311,8 @@ Frame {
                         ? qsTr("Following Night Light")
                         : qsTr("Night Light schedule unavailable")
                     color: root.nightLightReady
-                        ? ShellTheme.onInfoContainer
-                        : ShellTheme.onWarningContainer
+                        ? ShellTheme.infoContainerForeground
+                        : ShellTheme.warningContainerForeground
                     font.pixelSize: 13
                     font.weight: Font.DemiBold
                 }
@@ -1329,15 +1329,15 @@ Frame {
                         Label {
                             text: qsTr("Light from")
                             color: root.nightLightReady
-                                ? ShellTheme.onInfoContainer
-                                : ShellTheme.onWarningContainer
+                                ? ShellTheme.infoContainerForeground
+                                : ShellTheme.warningContainerForeground
                             font.pixelSize: 10
                         }
                         Label {
                             text: root.displayTime(root.sunrise)
                             color: root.nightLightReady
-                                ? ShellTheme.onInfoContainer
-                                : ShellTheme.onWarningContainer
+                                ? ShellTheme.infoContainerForeground
+                                : ShellTheme.warningContainerForeground
                             font.pixelSize: 12
                             font.weight: Font.Medium
                         }
@@ -1349,15 +1349,15 @@ Frame {
                         Label {
                             text: qsTr("Dark from")
                             color: root.nightLightReady
-                                ? ShellTheme.onInfoContainer
-                                : ShellTheme.onWarningContainer
+                                ? ShellTheme.infoContainerForeground
+                                : ShellTheme.warningContainerForeground
                             font.pixelSize: 10
                         }
                         Label {
                             text: root.displayTime(root.sunset)
                             color: root.nightLightReady
-                                ? ShellTheme.onInfoContainer
-                                : ShellTheme.onWarningContainer
+                                ? ShellTheme.infoContainerForeground
+                                : ShellTheme.warningContainerForeground
                             font.pixelSize: 12
                             font.weight: Font.Medium
                         }
@@ -1369,8 +1369,8 @@ Frame {
                         Label {
                             text: qsTr("Next change")
                             color: root.nightLightReady
-                                ? ShellTheme.onInfoContainer
-                                : ShellTheme.onWarningContainer
+                                ? ShellTheme.infoContainerForeground
+                                : ShellTheme.warningContainerForeground
                             font.pixelSize: 10
                         }
                         Label {
@@ -1379,8 +1379,8 @@ Frame {
                                 root.nextTransition
                             )
                             color: root.nightLightReady
-                                ? ShellTheme.onInfoContainer
-                                : ShellTheme.onWarningContainer
+                                ? ShellTheme.infoContainerForeground
+                                : ShellTheme.warningContainerForeground
                             font.pixelSize: 12
                             font.weight: Font.Medium
                             wrapMode: Text.Wrap
@@ -1414,9 +1414,9 @@ Frame {
                     text: root.busy ? "…"
                         : root.effectiveMode === "light" ? "☀" : "☾"
                     color: !root.serviceAvailable
-                        ? ShellTheme.onWarningContainer
+                        ? ShellTheme.warningContainerForeground
                         : root.errorText.length > 0
-                            ? ShellTheme.onErrorContainer
+                            ? ShellTheme.errorContainerForeground
                             : root.palette.highlight
                     font.pixelSize: 18
                     Accessible.ignored: true
@@ -1433,9 +1433,9 @@ Frame {
                         text: root.errorText.length > 0
                             ? root.errorText : root.normalizedStatusText()
                         color: !root.serviceAvailable
-                            ? ShellTheme.onWarningContainer
+                            ? ShellTheme.warningContainerForeground
                             : root.errorText.length > 0
-                                ? ShellTheme.onErrorContainer
+                                ? ShellTheme.errorContainerForeground
                                 : root.palette.text
                         font.pixelSize: 12
                         wrapMode: Text.Wrap

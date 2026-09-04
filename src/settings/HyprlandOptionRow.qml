@@ -307,7 +307,7 @@ Rectangle {
                     id: riskLabel
                     anchors.centerIn: parent
                     text: root.definition.risk === "dangerous" ? qsTr("Danger") : qsTr("Caution")
-                    color: root.definition.risk === "dangerous" ? ShellTheme.onErrorContainer : ShellTheme.onWarningContainer
+                    color: root.definition.risk === "dangerous" ? ShellTheme.errorContainerForeground : ShellTheme.warningContainerForeground
                     font.pixelSize: 10
                     font.weight: Font.DemiBold
                 }
@@ -361,7 +361,7 @@ Rectangle {
             Layout.fillWidth: true
             visible: !root.writable
             text: qsTr("This value is preserved by the managed Lua contract but is read-only because its syntax is not safely editable yet.")
-            color: ShellTheme.onWarningContainer
+            color: ShellTheme.warningContainerForeground
             font.pixelSize: 12
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
@@ -604,7 +604,7 @@ Rectangle {
             Layout.fillWidth: true
             visible: root.validationError.length > 0
             text: root.validationError
-            color: ShellTheme.onErrorContainer
+            color: ShellTheme.errorContainerForeground
             font.pixelSize: 12
             wrapMode: Text.Wrap
             textFormat: Text.PlainText

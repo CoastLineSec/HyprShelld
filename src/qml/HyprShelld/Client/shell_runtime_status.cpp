@@ -29,6 +29,7 @@ const QString coordinatorUnit = QStringLiteral("hyprshelld.service");
 const QString configurationUnit = QStringLiteral("hyprshelld-configd.service");
 const QString componentUnit = QStringLiteral("hyprshelld-componentd.service");
 const QString compositorUnit = QStringLiteral("hyprshelld-compositord.service");
+const QString launcherUnit = QStringLiteral("hyprshelld-launchd.service");
 const QString surfaceUnit = QStringLiteral("hyprshelld-surfaced.service");
 
 const QStringList &runtimeUnits()
@@ -39,6 +40,7 @@ const QStringList &runtimeUnits()
         configurationUnit,
         componentUnit,
         compositorUnit,
+        launcherUnit,
         surfaceUnit,
     };
     return units;
@@ -189,6 +191,11 @@ QString ShellRuntimeStatus::compositorState() const
     return compositorState_;
 }
 
+QString ShellRuntimeStatus::launcherState() const
+{
+    return launcherState_;
+}
+
 QString ShellRuntimeStatus::surfaceState() const
 {
     return surfaceState_;
@@ -290,12 +297,14 @@ void ShellRuntimeStatus::refresh()
             const auto configurationState = states.value(configurationUnit);
             const auto componentManagerState = states.value(componentUnit);
             const auto compositorState = states.value(compositorUnit);
+            const auto launcherState = states.value(launcherUnit);
             const auto surfaceState = states.value(surfaceUnit);
             const bool statesChanged = targetState != targetState_
                 || coordinatorState != coordinatorState_
                 || configurationState != configurationState_
                 || componentManagerState != componentManagerState_
                 || compositorState != compositorState_
+                || launcherState != launcherState_
                 || surfaceState != surfaceState_;
 
             targetState_ = targetState;
@@ -303,6 +312,7 @@ void ShellRuntimeStatus::refresh()
             configurationState_ = configurationState;
             componentManagerState_ = componentManagerState;
             compositorState_ = compositorState;
+            launcherState_ = launcherState;
             surfaceState_ = surfaceState;
 
             if (statesChanged) {

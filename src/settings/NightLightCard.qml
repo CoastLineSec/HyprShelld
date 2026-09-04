@@ -177,7 +177,7 @@ Frame {
     palette.dark: ShellTheme.outlineStrong
     palette.shadow: ShellTheme.shadow
     palette.highlight: ShellTheme.primary
-    palette.highlightedText: ShellTheme.onPrimary
+    palette.highlightedText: ShellTheme.primaryForeground
     palette.toolTipBase: ShellTheme.floating
     palette.toolTipText: ShellTheme.onSurface
 
@@ -634,7 +634,7 @@ Frame {
             Layout.fillWidth: true
             visible: root.availabilityErrorText.length > 0
             text: root.availabilityErrorText
-            color: ShellTheme.onErrorContainer
+            color: ShellTheme.errorContainerForeground
             font.pixelSize: 12
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
@@ -1566,9 +1566,9 @@ Frame {
                             Layout.fillWidth: true
                             text: root.statusText()
                             color: root.runtimeFailure
-                                ? ShellTheme.onErrorContainer
+                                ? ShellTheme.errorContainerForeground
                                 : root.runtimeWarning
-                                    ? ShellTheme.onWarningContainer
+                                    ? ShellTheme.warningContainerForeground
                                     : ShellTheme.onSurface
                             font.pixelSize: 13
                             font.weight: Font.Medium

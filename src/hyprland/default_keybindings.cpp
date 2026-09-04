@@ -58,6 +58,12 @@ namespace {
         result.append(std::move(record));
     };
     add(binding(
+        QStringLiteral("hyprshelld.default.shell.launcher"), super,
+        QStringLiteral("space"), QStringLiteral("global"),
+        {{QStringLiteral("name"), QStringLiteral("hyprshelld:launcher")}},
+        QStringLiteral("Open the application launcher")
+    ));
+    add(binding(
         QStringLiteral("hyprshelld.default.session.exit"),
         {QStringLiteral("super"), QStringLiteral("shift")},
         QStringLiteral("e"), QStringLiteral("exit"), {},

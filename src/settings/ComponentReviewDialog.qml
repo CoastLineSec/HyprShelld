@@ -97,7 +97,7 @@ Dialog {
                     Label {
                         Layout.fillWidth: true
                         text: qsTr("Unverified third-party code")
-                        color: ShellTheme.onWarningContainer
+                        color: ShellTheme.warningContainerForeground
                         font.weight: Font.DemiBold
                         textFormat: Text.PlainText
                         Accessible.role: Accessible.AlertMessage
@@ -107,7 +107,7 @@ Dialog {
                     Label {
                         Layout.fillWidth: true
                         text: qsTr("HyprShelld verified the package structure and integrity, not that its code is safe. Install only code you have reviewed and trust.")
-                        color: ShellTheme.onWarningContainer
+                        color: ShellTheme.warningContainerForeground
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                     }
@@ -286,7 +286,7 @@ Dialog {
                 Layout.fillWidth: true
                 visible: root.errorText.length > 0
                 text: root.errorText
-                color: ShellTheme.onErrorContainer
+                color: ShellTheme.errorContainerForeground
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
                 Accessible.role: Accessible.AlertMessage

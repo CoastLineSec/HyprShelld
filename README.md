@@ -7,21 +7,23 @@ desktop from unrelated components.
 
 HyprShelld is in early development and does not yet provide a supported complete
 desktop package. The current source includes an installable development runtime,
-a floating bar, automatic shell colors, `hyprsunset`-backed Night Light, a
-Settings application for the bar, common window appearance, displays, and shell
-components, and the supporting services. Appearance uses a validated draft and
-verified compositor reload. Display changes use an explicit compositor-takeover
-step and a timed live test before they are saved.
+a floating bar, the native Launchd application launcher, automatic shell colors,
+`hyprsunset`-backed Night Light, a Settings application for the bar, launcher,
+common window appearance, displays, and shell components, and the supporting
+services. Appearance uses a validated draft and verified compositor reload.
+Display changes use an explicit compositor-takeover step and a timed live test
+before they are saved.
 
 User documentation begins in [docs/index.md](docs/index.md).
 
 ## Build checks
 
 The current Arch Linux build checks require CMake 3.24 or newer, Ninja, a C++23
-compiler, Qt 6.8 or newer, Quickshell 0.3.0, `dbus-run-session`, and systemd 257
+compiler, Qt 6.8 or newer, Quickshell 0.3.1, `dbus-run-session`, and systemd 257
 or newer with `busctl` and `systemd-analyze`, plus the double-conversion,
-libzip, libxkbcommon, and RE2 development packages. Compositor generation
-checks require the pinned Hyprland 0.56.2 executable and the Lua
+libzip, libxkbcommon, RE2, and GLib/GIO (`glib2` on Arch Linux) development
+packages. Compositor generation checks require the pinned Hyprland 0.56.2
+executable and the Lua
 interpreter/compiler (`lua` and `luac`). Night Light additionally requires
 `hyprsunset`, `hyprctl`, and `pgrep`; configure fails if any executable is
 missing. On Arch Linux those commands are supplied by the `hyprsunset`,
@@ -35,8 +37,8 @@ checks also use `desktop-file-validate` from `desktop-file-utils` and the Python
 
 This source tree does not yet include an Arch `PKGBUILD` or another package
 manager manifest. CMake verifies the source-build environment only; a package
-must declare `hyprsunset`, `hyprland`, and `procps-ng` as runtime dependencies
-and may offer `geoclue` as an optional dependency.
+must declare `glib2`, `hyprsunset`, `hyprland`, and `procps-ng` as runtime
+dependencies and may offer `geoclue` as an optional dependency.
 
 ```sh
 cmake --preset dev

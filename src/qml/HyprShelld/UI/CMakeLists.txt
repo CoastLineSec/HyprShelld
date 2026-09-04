@@ -11,6 +11,12 @@ qt_add_qml_module(
         ShellTheme.qml
         Bar.qml
         BarHeightControl.qml
+        LauncherButton.qml
+        LauncherActionDrawer.qml
+        LauncherApplicationGrid.qml
+        LauncherApplicationTile.qml
+        LauncherCategoryPicker.qml
+        LauncherPanel.qml
         WorkspaceSwitcher.qml
 )
 

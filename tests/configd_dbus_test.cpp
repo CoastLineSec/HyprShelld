@@ -9,6 +9,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QList>
@@ -201,6 +202,7 @@ private slots:
     QCOMPARE(proxy.nightLightTemperature(), 4000U);
     QCOMPARE(proxy.nightLightDayTemperature(), 6500U);
     QCOMPARE(proxy.nightLightGradual(), true);
+    QCOMPARE(proxy.launcherFavoriteDesktopIds(), QStringList());
     QCOMPARE(proxy.hyprsunsetAvailable(), true);
     QCOMPARE(proxy.nightLightRuntimeState(), QStringLiteral("disabled"));
     QCOMPARE(proxy.nightLightCurrentTemperature(), 0U);
@@ -261,8 +263,8 @@ private slots:
     QVERIFY(!bytesSeenAtSignal_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.size(), 13);
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 5);
+    QCOMPARE(persisted.size(), 14);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 6);
     QCOMPARE(persisted.value(QStringLiteral("barHeight")).toInteger(), 60);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderEnabled")).toBool(),
              true);
@@ -295,6 +297,9 @@ private slots:
                  .value(QStringLiteral("nightTemperature"))
                  .toInteger(),
              4000);
+    QCOMPARE(
+        persisted.value(QStringLiteral("launcherFavoriteDesktopIds")).toArray(),
+        QJsonArray());
     QCOMPARE(proxy.barHeight(), 60U);
     QCOMPARE(proxy.revision(), 1ULL);
 
@@ -389,7 +394,7 @@ private slots:
     QVERIFY(lastInvalidated_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 5);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 6);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderEnabled")).toBool(),
              false);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderWidth")).toInteger(),
@@ -501,7 +506,7 @@ private slots:
     QVERIFY(lastInvalidated_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 5);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 6);
     QCOMPARE(persisted.value(QStringLiteral("shellInnerSpacing")).toInteger(),
              0);
     QCOMPARE(persisted.value(QStringLiteral("shellOuterSpacing")).toInteger(),
@@ -559,6 +564,150 @@ private slots:
     QCOMPARE(readFile(recoveryFile_), resetRecovery);
   }
 
+  void persistsOrderedLauncherFavoritesWithClosedValidation() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QVERIFY(connectPropertiesSignal());
+
+    OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+    QCOMPARE(proxy.launcherFavoriteDesktopIds(), QStringList());
+    const QStringList ordered{
+        QStringLiteral("missing.desktop"),
+        QStringLiteral("present.desktop"),
+        QStringLiteral("another-missing.desktop"),
+    };
+    auto changed = proxy.SetLauncherFavoriteDesktopIds(ordered);
+    changed.waitForFinished();
+    QVERIFY2(!changed.isError(), qPrintable(changed.error().message()));
+    QCOMPARE(changed.value(), 1ULL);
+    QTRY_COMPARE_WITH_TIMEOUT(signalCount_, 1, 1000);
+    QCOMPARE(lastChanged_.size(), 2);
+    QCOMPARE(lastChanged_.value(QStringLiteral("LauncherFavoriteDesktopIds"))
+                 .toStringList(),
+             ordered);
+    QCOMPARE(lastChanged_.value(QStringLiteral("Revision")).toULongLong(),
+             1ULL);
+    QCOMPARE(proxy.launcherFavoriteDesktopIds(), ordered);
+
+    const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
+    const auto persistedFavorites =
+        persisted.value(QStringLiteral("launcherFavoriteDesktopIds")).toArray();
+    QCOMPARE(persistedFavorites.size(), ordered.size());
+    for (qsizetype index = 0; index < ordered.size(); ++index) {
+      QCOMPARE(persistedFavorites.at(index).toString(), ordered.at(index));
+    }
+
+    const auto changedActive = readFile(activeFile_);
+    const auto changedRecovery = readFile(recoveryFile_);
+    const auto configDirectory = QFileInfo(activeFile_).absolutePath();
+    const auto stateDirectory = QFileInfo(recoveryFile_).absolutePath();
+    QVERIFY(blockDirectory(configDirectory));
+    QVERIFY(blockDirectory(stateDirectory));
+    auto idempotent = proxy.SetLauncherFavoriteDesktopIds(ordered);
+    idempotent.waitForFinished();
+    QVERIFY(restoreDirectory(stateDirectory));
+    QVERIFY(restoreDirectory(configDirectory));
+    QVERIFY2(!idempotent.isError(), qPrintable(idempotent.error().message()));
+    QCOMPARE(idempotent.value(), 1ULL);
+    QTest::qWait(50);
+    QCOMPARE(signalCount_, 1);
+    QCOMPARE(readFile(activeFile_), changedActive);
+    QCOMPARE(readFile(recoveryFile_), changedRecovery);
+
+    QStringList maximumCount;
+    maximumCount.append(QString(512, QLatin1Char('x')));
+    for (int index = 1; index < 64; ++index) {
+      maximumCount.append(QStringLiteral("boundary-%1.desktop").arg(index));
+    }
+    auto boundary = proxy.SetLauncherFavoriteDesktopIds(maximumCount);
+    boundary.waitForFinished();
+    QVERIFY2(!boundary.isError(), qPrintable(boundary.error().message()));
+    QCOMPARE(boundary.value(), 2ULL);
+    QTRY_COMPARE_WITH_TIMEOUT(signalCount_, 2, 1000);
+    QCOMPARE(proxy.launcherFavoriteDesktopIds(), maximumCount);
+
+    QStringList tooMany = maximumCount;
+    tooMany.append(QStringLiteral("overflow.desktop"));
+    auto control = QStringLiteral("control");
+    control.append(QLatin1Char('\n'));
+    control.append(QStringLiteral(".desktop"));
+    const QList<QStringList> invalidValues{
+        {QString()},
+        {QString(513, QLatin1Char('x'))},
+        {QStringLiteral("same.desktop"), QStringLiteral("same.desktop")},
+        {control},
+        tooMany,
+    };
+    const auto beforeInvalidActive = readFile(activeFile_);
+    const auto beforeInvalidRecovery = readFile(recoveryFile_);
+    for (const auto &invalidValue : invalidValues) {
+      auto invalid = proxy.SetLauncherFavoriteDesktopIds(invalidValue);
+      invalid.waitForFinished();
+      QVERIFY(invalid.isError());
+      QCOMPARE(invalid.error().name(),
+               QStringLiteral(
+                   "org.hyprshelld.Config1.Error.InvalidLauncherFavorites"));
+      QCOMPARE(proxy.launcherFavoriteDesktopIds(), maximumCount);
+      QCOMPARE(proxy.revision(), 2ULL);
+      QCOMPARE(readFile(activeFile_), beforeInvalidActive);
+      QCOMPARE(readFile(recoveryFile_), beforeInvalidRecovery);
+    }
+    QTest::qWait(50);
+    QCOMPARE(signalCount_, 2);
+
+    auto reset = proxy.ResetLauncherFavoriteDesktopIds();
+    reset.waitForFinished();
+    QVERIFY2(!reset.isError(), qPrintable(reset.error().message()));
+    QCOMPARE(reset.value(), 3ULL);
+    QTRY_COMPARE_WITH_TIMEOUT(signalCount_, 3, 1000);
+    QCOMPARE(proxy.launcherFavoriteDesktopIds(), QStringList());
+
+    const auto resetActive = readFile(activeFile_);
+    const auto resetRecovery = readFile(recoveryFile_);
+    QVERIFY(blockDirectory(configDirectory));
+    QVERIFY(blockDirectory(stateDirectory));
+    auto repeatedReset = proxy.ResetLauncherFavoriteDesktopIds();
+    repeatedReset.waitForFinished();
+    QVERIFY(restoreDirectory(stateDirectory));
+    QVERIFY(restoreDirectory(configDirectory));
+    QVERIFY2(!repeatedReset.isError(),
+             qPrintable(repeatedReset.error().message()));
+    QCOMPARE(repeatedReset.value(), 3ULL);
+    QTest::qWait(50);
+    QCOMPARE(signalCount_, 3);
+    QCOMPARE(readFile(activeFile_), resetActive);
+    QCOMPARE(readFile(recoveryFile_), resetRecovery);
+  }
+
+  void recoversLauncherFavoritesAcrossServiceRestart() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+
+    const QStringList favorites{
+        QStringLiteral("missing.desktop"),
+        QStringLiteral("present.desktop"),
+    };
+    {
+      OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+      auto changed = proxy.SetLauncherFavoriteDesktopIds(favorites);
+      changed.waitForFinished();
+      QVERIFY2(!changed.isError(), qPrintable(changed.error().message()));
+      QCOMPARE(changed.value(), 1ULL);
+    }
+
+    stopService();
+    QVERIFY(writeFile(activeFile_, QByteArrayLiteral("not json\n")));
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+
+    OrgHyprshelldConfig1Interface recovered(busName, objectPath, bus_);
+    QCOMPARE(recovered.recoveryState(), QStringLiteral("recovered"));
+    QCOMPARE(recovered.launcherFavoriteDesktopIds(), favorites);
+    QCOMPARE(recovered.revision(), 1ULL);
+    QCOMPARE(readFile(activeFile_), readFile(recoveryFile_));
+  }
+
   void reportsPersistenceFailureWithoutChangingState() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -582,6 +731,10 @@ private slots:
     auto failedAppearance = proxy.SetAppearanceMode(QStringLiteral("light"));
     failedAppearance.waitForFinished();
 
+    auto failedFavorites = proxy.SetLauncherFavoriteDesktopIds(
+        QStringList{QStringLiteral("missing.desktop")});
+    failedFavorites.waitForFinished();
+
     QVERIFY(restoreDirectory(configDirectory));
     QVERIFY(failed.isError());
     QCOMPARE(failed.error().name(),
@@ -595,6 +748,9 @@ private slots:
     QVERIFY(failedAppearance.isError());
     QCOMPARE(failedAppearance.error().name(),
              QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
+    QVERIFY(failedFavorites.isError());
+    QCOMPARE(failedFavorites.error().name(),
+             QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
     QTest::qWait(50);
     QCOMPARE(signalCount_, 0);
     QCOMPARE(proxy.barHeight(), 40U);
@@ -606,6 +762,7 @@ private slots:
     QCOMPARE(proxy.shellOuterSpacing(), 12U);
     QCOMPARE(proxy.syncHyprlandWindowSpacing(), true);
     QCOMPARE(proxy.appearanceMode(), QStringLiteral("dark"));
+    QCOMPARE(proxy.launcherFavoriteDesktopIds(), QStringList());
     QCOMPARE(proxy.revision(), 0ULL);
     QCOMPARE(readFile(activeFile_), originalBytes);
   }
@@ -707,7 +864,7 @@ private slots:
     QCOMPARE(proxy.appearanceMode(), QStringLiteral("light"));
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 5);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 6);
     QCOMPARE(persisted.value(QStringLiteral("appearanceMode")).toString(),
              QStringLiteral("light"));
 
@@ -1074,7 +1231,8 @@ private slots:
     QCOMPARE(readFile(activeFile_), readFile(recoveryFile_));
     const auto migrated =
         QJsonDocument::fromJson(readFile(activeFile_)).object();
-    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 5);
+    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 6);
+    QCOMPARE(proxy.launcherFavoriteDesktopIds(), QStringList());
     QCOMPARE(migrated.value(QStringLiteral("revision")).toString(),
              QStringLiteral("9"));
     QCOMPARE(migrated.value(QStringLiteral("shellBorderRadius")).toInteger(),
@@ -1123,6 +1281,14 @@ private slots:
     QCOMPARE(idempotentAppearance.value(),
              std::numeric_limits<qulonglong>::max());
 
+    auto idempotentFavorites =
+        proxy.SetLauncherFavoriteDesktopIds(QStringList());
+    idempotentFavorites.waitForFinished();
+    QVERIFY2(!idempotentFavorites.isError(),
+             qPrintable(idempotentFavorites.error().message()));
+    QCOMPARE(idempotentFavorites.value(),
+             std::numeric_limits<qulonglong>::max());
+
     auto failed = proxy.SetSharedSpacing(0U, 32U, false);
     failed.waitForFinished();
     QVERIFY(failed.isError());
@@ -1137,12 +1303,22 @@ private slots:
              QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
     QVERIFY(failedAppearance.error().message().contains(
         QStringLiteral("exhausted")));
+
+    auto failedFavorites = proxy.SetLauncherFavoriteDesktopIds(
+        QStringList{QStringLiteral("missing.desktop")});
+    failedFavorites.waitForFinished();
+    QVERIFY(failedFavorites.isError());
+    QCOMPARE(failedFavorites.error().name(),
+             QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
+    QVERIFY(failedFavorites.error().message().contains(
+        QStringLiteral("exhausted")));
     QTest::qWait(50);
     QCOMPARE(signalCount_, 0);
     QCOMPARE(proxy.shellInnerSpacing(), 8U);
     QCOMPARE(proxy.shellOuterSpacing(), 12U);
     QCOMPARE(proxy.syncHyprlandWindowSpacing(), true);
     QCOMPARE(proxy.appearanceMode(), QStringLiteral("dark"));
+    QCOMPARE(proxy.launcherFavoriteDesktopIds(), QStringList());
     QCOMPARE(proxy.revision(), std::numeric_limits<qulonglong>::max());
     QCOMPARE(readFile(activeFile_), original);
   }

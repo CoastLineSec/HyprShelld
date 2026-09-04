@@ -1737,7 +1737,7 @@ Page {
                             Layout.fillWidth: true
                             text: root.statusMessage
                             color: root.statusIsDanger
-                                ? ShellTheme.onErrorContainer : ShellTheme.onWarningContainer
+                                ? ShellTheme.errorContainerForeground : ShellTheme.warningContainerForeground
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.AlertMessage
@@ -2013,7 +2013,7 @@ Page {
                                 visible: root.projectionInitialized
                                     && !root.aspectRatioCoherent
                                 text: qsTr("Width and height must both be 0, or both be greater than 0, before this draft can be saved.")
-                                color: ShellTheme.onErrorContainer
+                                color: ShellTheme.errorContainerForeground
                                 font.pixelSize: 12
                                 wrapMode: Text.Wrap
                                 textFormat: Text.PlainText

@@ -151,6 +151,9 @@ private slots:
         compositord_ = std::make_unique<IniFile>(
             unitDirectory + QStringLiteral("/hyprshelld-compositord.service")
         );
+        launchd_ = std::make_unique<IniFile>(
+            unitDirectory + QStringLiteral("/hyprshelld-launchd.service")
+        );
         surfaced_ = std::make_unique<IniFile>(
             unitDirectory + QStringLiteral("/hyprshelld-surfaced.service")
         );
@@ -163,6 +166,9 @@ private slots:
         compositorActivation_ = std::make_unique<IniFile>(
             QStringLiteral(HYPRSHELLD_COMPOSITOR1_ACTIVATION_FILE)
         );
+        launcherActivation_ = std::make_unique<IniFile>(
+            QStringLiteral(HYPRSHELLD_LAUNCHER1_ACTIVATION_FILE)
+        );
 
         for (const auto *file : {
                  target_.get(),
@@ -172,10 +178,12 @@ private slots:
                  configd_.get(),
                  componentd_.get(),
                  compositord_.get(),
+                 launchd_.get(),
                  surfaced_.get(),
                  activation_.get(),
                  componentActivation_.get(),
                  compositorActivation_.get(),
+                 launcherActivation_.get(),
              }) {
             QVERIFY2(file->error().isEmpty(), qPrintable(file->error()));
         }
@@ -190,6 +198,7 @@ private slots:
                 QStringLiteral("hyprshelld-configd.service"),
                 QStringLiteral("hyprshelld-componentd.service"),
                 QStringLiteral("hyprshelld-compositord.service"),
+                QStringLiteral("hyprshelld-launchd.service"),
                 QStringLiteral("hyprshelld-surfaced.service"),
             })
         );
@@ -220,6 +229,7 @@ private slots:
                  configd_.get(),
                  componentd_.get(),
                  compositord_.get(),
+                 launchd_.get(),
                  surfaced_.get(),
              }) {
             QCOMPARE(
@@ -393,6 +403,19 @@ private slots:
         );
 
         QCOMPARE(
+            launchd_->values(QStringLiteral("Service"), QStringLiteral("Type")),
+            QStringList{QStringLiteral("dbus")}
+        );
+        QCOMPARE(
+            launchd_->values(QStringLiteral("Service"), QStringLiteral("BusName")),
+            QStringList{QStringLiteral("org.hyprshelld.Launcher1")}
+        );
+        QCOMPARE(
+            launchd_->words(QStringLiteral("Service"), QStringLiteral("ExecStart")),
+            QStringList{QStringLiteral(HYPRSHELLD_INSTALL_LAUNCHD)}
+        );
+
+        QCOMPARE(
             surfaced_->values(QStringLiteral("Service"), QStringLiteral("Type")),
             QStringList{QStringLiteral("exec")}
         );
@@ -508,6 +531,36 @@ private slots:
         ).isEmpty());
     }
 
+    void launcherActivationMatchesServiceUnit()
+    {
+        QVERIFY(launcherActivation_->hasSection(QStringLiteral("D-BUS Service")));
+        QCOMPARE(
+            launcherActivation_->values(
+                QStringLiteral("D-BUS Service"),
+                QStringLiteral("Name")
+            ),
+            launchd_->values(QStringLiteral("Service"), QStringLiteral("BusName"))
+        );
+        QCOMPARE(
+            launcherActivation_->values(
+                QStringLiteral("D-BUS Service"),
+                QStringLiteral("SystemdService")
+            ),
+            QStringList{QStringLiteral("hyprshelld-launchd.service")}
+        );
+        QCOMPARE(
+            launcherActivation_->words(
+                QStringLiteral("D-BUS Service"),
+                QStringLiteral("Exec")
+            ),
+            launchd_->words(QStringLiteral("Service"), QStringLiteral("ExecStart"))
+        );
+        QVERIFY(launcherActivation_->values(
+                                           QStringLiteral("D-BUS Service"),
+                                           QStringLiteral("User")
+        ).isEmpty());
+    }
+
 private:
     std::unique_ptr<IniFile> target_;
     std::unique_ptr<IniFile> slice_;
@@ -516,10 +569,12 @@ private:
     std::unique_ptr<IniFile> configd_;
     std::unique_ptr<IniFile> componentd_;
     std::unique_ptr<IniFile> compositord_;
+    std::unique_ptr<IniFile> launchd_;
     std::unique_ptr<IniFile> surfaced_;
     std::unique_ptr<IniFile> activation_;
     std::unique_ptr<IniFile> componentActivation_;
     std::unique_ptr<IniFile> compositorActivation_;
+    std::unique_ptr<IniFile> launcherActivation_;
 };
 
 QTEST_GUILESS_MAIN(SystemdUnitContractTest)

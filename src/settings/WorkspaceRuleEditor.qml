@@ -265,7 +265,7 @@ ScrollView {
                     Layout.fillWidth: true
                     visible: root.ruleIssue.length > 0
                     text: root.ruleIssue
-                    color: ShellTheme.onErrorContainer
+                    color: ShellTheme.errorContainerForeground
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     Accessible.role: Accessible.AlertMessage

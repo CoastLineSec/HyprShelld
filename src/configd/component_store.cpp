@@ -26,6 +26,8 @@ constexpr auto workspaceSwitcherLabelModePackageDigest =
     "f4febcab5a093a803d35b93ae5300df3149f9bff5a571c759c771fe61699f0f7";
 constexpr auto workspaceSwitcherIdentifierFlagsPackageDigest =
     "4887e8c9e981ce892d39382e696de83d5b2dee4236e83db6da84780064aeaf54";
+constexpr auto launcherInitialPackageDigest =
+    "4b1f3e577e3835271ca83c14aeb85a4a200eef3201f6b1a6a19ba7e5bce0128a";
 
 enum class FileStatus {
     Missing,
@@ -177,7 +179,8 @@ std::optional<QJsonObject> migrateWorkspaceSwitcherLabelMode(
     };
 }
 
-std::optional<Components::ComponentConfiguration> migrationCandidate(
+std::optional<Components::ComponentConfiguration>
+workspaceSwitcherMigrationCandidate(
     const Components::ComponentConfiguration &current,
     const Components::ConfigurationCatalog &catalog
 )
@@ -228,6 +231,119 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
         return std::nullopt;
     }
     return next;
+}
+
+std::optional<Components::ComponentConfiguration>
+launcherDefaultMigrationCandidate(
+    const Components::ComponentConfiguration &current,
+    const Components::ConfigurationCatalog &catalog
+)
+{
+    const auto workspaceComponentId = QString::fromLatin1(
+        Components::workspaceSwitcherId
+    );
+    const auto launcherComponentId = QString::fromLatin1(
+        Components::launcherComponentId
+    );
+    const auto workspaceInstanceId = QString::fromLatin1(
+        Components::workspaceSwitcherDefaultInstanceId
+    );
+    const auto launcherInstanceId = QString::fromLatin1(
+        Components::launcherDefaultInstanceId
+    );
+    const auto layoutId = QString::fromLatin1(
+        Components::defaultBarLayoutId
+    );
+    const auto workspaceDesired = current.components.constFind(
+        workspaceComponentId
+    );
+    const auto workspaceInstance = current.instances.constFind(
+        workspaceInstanceId
+    );
+    const auto layout = current.bars.constFind(layoutId);
+    const auto workspaceCatalog = catalog.entries.constFind(
+        workspaceComponentId
+    );
+    const auto launcherCatalog = catalog.entries.constFind(
+        launcherComponentId
+    );
+
+    // This is the exact protected default shipped immediately before Launcher.
+    // Any authored revision or composition remains untouched.
+    if (current.revision != 0 || current.components.size() != 1
+        || workspaceDesired == current.components.cend()
+        || workspaceDesired->packageDigest
+            != QString::fromLatin1(
+                workspaceSwitcherIdentifierFlagsPackageDigest
+            )
+        || !workspaceDesired->enabled
+        || !workspaceDesired->grantedCapabilities.isEmpty()
+        || !workspaceDesired->settings.isEmpty()
+        || current.instances.size() != 1
+        || workspaceInstance == current.instances.cend()
+        || workspaceInstance->componentId != workspaceComponentId
+        || !workspaceInstance->enabled
+        || workspaceInstance->settings
+            != Components::workspaceSwitcherDefaultSettings()
+        || current.bars.size() != 1 || layout == current.bars.cend()
+        || layout->outputs.mode != QStringLiteral("all")
+        || !layout->outputs.names.isEmpty()
+        || layout->start != QStringList{workspaceInstanceId}
+        || !layout->center.isEmpty() || !layout->end.isEmpty()
+        || workspaceCatalog == catalog.entries.cend()
+        || workspaceCatalog->packageDigest
+            != QString::fromLatin1(
+                workspaceSwitcherIdentifierFlagsPackageDigest
+            )
+        || workspaceCatalog->origin != Components::ComponentOrigin::System
+        || workspaceCatalog->type != Components::ComponentType::BarWidget
+        || launcherCatalog == catalog.entries.cend()
+        || launcherCatalog->packageDigest
+            != QString::fromLatin1(launcherInitialPackageDigest)
+        || launcherCatalog->origin != Components::ComponentOrigin::System
+        || launcherCatalog->type != Components::ComponentType::BarWidget) {
+        return std::nullopt;
+    }
+
+    auto next = current;
+    next.components.insert(
+        launcherComponentId,
+        {
+            .packageDigest = launcherCatalog->packageDigest,
+            .enabled = true,
+        }
+    );
+    next.instances.insert(
+        launcherInstanceId,
+        {
+            .componentId = launcherComponentId,
+            .enabled = true,
+        }
+    );
+    next.bars[layoutId].start.prepend(launcherInstanceId);
+    ++next.revision;
+
+    const auto validated = Components::parseComponentConfiguration(
+        QByteArrayView(Components::serializeComponentConfiguration(next)),
+        catalog
+    );
+    if (!validated || *validated.value != next) {
+        return std::nullopt;
+    }
+    return next;
+}
+
+std::optional<Components::ComponentConfiguration> migrationCandidate(
+    const Components::ComponentConfiguration &current,
+    const Components::ConfigurationCatalog &catalog
+)
+{
+    if (const auto workspace = workspaceSwitcherMigrationCandidate(
+            current, catalog
+        )) {
+        return workspace;
+    }
+    return launcherDefaultMigrationCandidate(current, catalog);
 }
 
 ReadResult readSnapshot(
@@ -376,36 +492,71 @@ bool protectedDefaultMatchesCatalog(
     QString &error
 )
 {
-    const auto componentId = QString::fromLatin1(
+    const auto workspaceComponentId = QString::fromLatin1(
         Components::workspaceSwitcherId
     );
-    const auto desired = state.components.constFind(componentId);
-    const auto catalogEntry = catalog.entries.constFind(componentId);
-    if (desired == state.components.cend()
-        || catalogEntry == catalog.entries.cend()
-        || desired->packageDigest != catalogEntry->packageDigest) {
+    const auto launcherComponentId = QString::fromLatin1(
+        Components::launcherComponentId
+    );
+    const auto workspaceDesired = state.components.constFind(
+        workspaceComponentId
+    );
+    const auto launcherDesired = state.components.constFind(
+        launcherComponentId
+    );
+    const auto workspaceCatalog = catalog.entries.constFind(
+        workspaceComponentId
+    );
+    const auto launcherCatalog = catalog.entries.constFind(
+        launcherComponentId
+    );
+    if (workspaceDesired == state.components.cend()
+        || launcherDesired == state.components.cend()
+        || workspaceCatalog == catalog.entries.cend()
+        || launcherCatalog == catalog.entries.cend()
+        || workspaceDesired->packageDigest != workspaceCatalog->packageDigest
+        || launcherDesired->packageDigest != launcherCatalog->packageDigest) {
         error = QStringLiteral(
-            "Protected component defaults do not match the workspace catalog digest"
+            "Protected component defaults do not match the built-in catalog digests"
         );
         return false;
     }
-    const auto instanceId = QString::fromLatin1(
+    const auto workspaceInstanceId = QString::fromLatin1(
         Components::workspaceSwitcherDefaultInstanceId
     );
-    const auto instance = state.instances.constFind(instanceId);
+    const auto launcherInstanceId = QString::fromLatin1(
+        Components::launcherDefaultInstanceId
+    );
+    const auto workspaceInstance = state.instances.constFind(
+        workspaceInstanceId
+    );
+    const auto launcherInstance = state.instances.constFind(
+        launcherInstanceId
+    );
     const auto layout = state.bars.constFind(QString::fromLatin1(
         Components::defaultBarLayoutId
     ));
-    if (state.revision != 0 || state.components.size() != 1
-        || !desired->enabled || !desired->grantedCapabilities.isEmpty()
-        || !desired->settings.isEmpty() || state.instances.size() != 1
-        || instance == state.instances.cend()
-        || instance->componentId != componentId || !instance->enabled
-        || instance->settings != Components::workspaceSwitcherDefaultSettings()
+    if (state.revision != 0 || state.components.size() != 2
+        || !workspaceDesired->enabled
+        || !workspaceDesired->grantedCapabilities.isEmpty()
+        || !workspaceDesired->settings.isEmpty()
+        || !launcherDesired->enabled
+        || !launcherDesired->grantedCapabilities.isEmpty()
+        || !launcherDesired->settings.isEmpty()
+        || state.instances.size() != 2
+        || workspaceInstance == state.instances.cend()
+        || workspaceInstance->componentId != workspaceComponentId
+        || !workspaceInstance->enabled
+        || workspaceInstance->settings
+            != Components::workspaceSwitcherDefaultSettings()
+        || launcherInstance == state.instances.cend()
+        || launcherInstance->componentId != launcherComponentId
+        || !launcherInstance->enabled || !launcherInstance->settings.isEmpty()
         || state.bars.size() != 1 || layout == state.bars.cend()
         || layout->outputs.mode != QStringLiteral("all")
         || !layout->outputs.names.isEmpty()
-        || layout->start != QStringList{instanceId}
+        || layout->start
+            != QStringList{launcherInstanceId, workspaceInstanceId}
         || !layout->center.isEmpty() || !layout->end.isEmpty()) {
         error = QStringLiteral(
             "Protected component defaults do not match the compiled first-run composition"

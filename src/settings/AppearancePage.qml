@@ -2445,8 +2445,8 @@ Page {
                             Layout.fillWidth: true
                             text: root.statusMessage
                             color: root.statusIsDanger
-                                ? ShellTheme.onErrorContainer
-                                : ShellTheme.onWarningContainer
+                                ? ShellTheme.errorContainerForeground
+                                : ShellTheme.warningContainerForeground
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.AlertMessage
@@ -2747,7 +2747,7 @@ Page {
                                     text: qsTr("The shared spacing source could not be changed. %1").arg(
                                         root.sharedSpacingSourceActionError
                                     )
-                                    color: ShellTheme.onErrorContainer
+                                    color: ShellTheme.errorContainerForeground
                                     wrapMode: Text.Wrap
                                     textFormat: Text.PlainText
                                     Accessible.role: Accessible.AlertMessage
@@ -3018,7 +3018,7 @@ Page {
                                     text: qsTr("The shared border source could not be changed. %1").arg(
                                         root.sharedBorderSourceActionError
                                     )
-                                    color: ShellTheme.onErrorContainer
+                                    color: ShellTheme.errorContainerForeground
                                     wrapMode: Text.Wrap
                                     textFormat: Text.PlainText
                                     Accessible.role: Accessible.AlertMessage
@@ -3489,7 +3489,7 @@ Page {
                             Layout.fillWidth: true
                             visible: root.glowSafetyViolation
                             text: qsTr("Inner window glow is on with a range below 10. Turn it off or set Glow range to at least 10 before saving or applying.")
-                            color: ShellTheme.onErrorContainer
+                            color: ShellTheme.errorContainerForeground
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.AlertMessage
@@ -4384,7 +4384,7 @@ Page {
                                 : !root.glowDraftSafe
                                     ? qsTr("Turn Inner window glow off or set Glow range to at least 10 before the combined compositor appearance draft can be saved.")
                                     : qsTr("Finish every curve and animation rule before the combined compositor appearance draft can be saved.")
-                            color: ShellTheme.onErrorContainer
+                            color: ShellTheme.errorContainerForeground
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.AlertMessage

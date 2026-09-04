@@ -330,7 +330,7 @@ Page {
                 Label {
                     Layout.fillWidth: true
                     text: root.statusText()
-                    color: root.externalChangeWhileEditing || root.managementState === "conflict" ? ShellTheme.onErrorContainer : ShellTheme.onWarningContainer
+                    color: root.externalChangeWhileEditing || root.managementState === "conflict" ? ShellTheme.errorContainerForeground : ShellTheme.warningContainerForeground
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText

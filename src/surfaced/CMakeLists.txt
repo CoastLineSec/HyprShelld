@@ -2,6 +2,8 @@ install(
     FILES
         shell.qml
         BarSurface.qml
+        LauncherSurface.qml
+        LauncherSurfaceRouter.qml
         HyprlandWorkspaceSource.qml
         HyprlandSocketRequest.qml
         HyprlandEventStream.qml
@@ -16,6 +18,7 @@ install(
         components/ComponentFactory.qml
         components/BuiltinComponentFactory.qml
         components/DeclarativeComponentFactory.qml
+        components/LauncherButtonComponent.qml
         components/WorkspaceSwitcherComponent.qml
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/surfaced/components"
 )

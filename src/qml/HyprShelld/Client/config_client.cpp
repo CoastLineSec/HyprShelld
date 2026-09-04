@@ -1,6 +1,7 @@
 #include "config_client.h"
 
 #include "config/config_values.h"
+#include "config/launcher_favorites.h"
 #include "config1_interface.h"
 
 #include <QDBusError>
@@ -165,6 +166,9 @@ uint ConfigClient::nightLightDayTemperature() const {
   return nightLightDayTemperature_;
 }
 bool ConfigClient::nightLightGradual() const { return nightLightGradual_; }
+QStringList ConfigClient::launcherFavoriteDesktopIds() const {
+  return launcherFavoriteDesktopIds_;
+}
 bool ConfigClient::hyprsunsetAvailable() const { return hyprsunsetAvailable_; }
 QString ConfigClient::nightLightRuntimeState() const {
   return nightLightRuntimeState_;
@@ -338,6 +342,17 @@ void ConfigClient::resetNightLightSettings() {
                 QStringLiteral("night-light"));
 }
 
+void ConfigClient::setLauncherFavoriteDesktopIds(
+    const QStringList &favoriteDesktopIds) {
+  beginMutation(interface_->SetLauncherFavoriteDesktopIds(favoriteDesktopIds),
+                QStringLiteral("launcher-favorites"));
+}
+
+void ConfigClient::resetLauncherFavoriteDesktopIds() {
+  beginMutation(interface_->ResetLauncherFavoriteDesktopIds(),
+                QStringLiteral("launcher-favorites"));
+}
+
 void ConfigClient::clearError() {
   if (lastErrorName_.isEmpty() && lastErrorOperation_.isEmpty() &&
       lastErrorMessage_.isEmpty()) {
@@ -453,6 +468,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
       QStringLiteral("NightLightTemperature"),
       QStringLiteral("NightLightDayTemperature"),
       QStringLiteral("NightLightGradual"),
+      QStringLiteral("LauncherFavoriteDesktopIds"),
       QStringLiteral("HyprsunsetAvailable"),
       QStringLiteral("NightLightRuntimeState"),
       QStringLiteral("NightLightCurrentTemperature"),
@@ -554,7 +570,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if ((properties.contains(QStringLiteral("BarHeight")) ||
        sharedBorderSupplied || sharedSpacingSupplied ||
        properties.contains(QStringLiteral("AppearanceMode")) ||
-       *appearanceAutomationSupplied || *nightLightSupplied) &&
+       *appearanceAutomationSupplied || *nightLightSupplied ||
+       properties.contains(QStringLiteral("LauncherFavoriteDesktopIds"))) &&
       !properties.contains(QStringLiteral("Revision"))) {
     return false;
   }
@@ -593,6 +610,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   auto nextNightLightTemperature = nightLightTemperature_;
   auto nextNightLightDayTemperature = nightLightDayTemperature_;
   auto nextNightLightGradual = nightLightGradual_;
+  auto nextLauncherFavoriteDesktopIds = launcherFavoriteDesktopIds_;
   auto nextHyprsunsetAvailable = hyprsunsetAvailable_;
   auto nextNightLightRuntimeState = nightLightRuntimeState_;
   auto nextNightLightCurrentTemperature = nightLightCurrentTemperature_;
@@ -849,6 +867,19 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
     return false;
   }
 
+  const auto launcherFavoriteDesktopIds =
+      properties.constFind(QStringLiteral("LauncherFavoriteDesktopIds"));
+  if (launcherFavoriteDesktopIds != properties.cend()) {
+    if (launcherFavoriteDesktopIds->metaType() !=
+        QMetaType::fromType<QStringList>()) {
+      return false;
+    }
+    nextLauncherFavoriteDesktopIds = launcherFavoriteDesktopIds->toStringList();
+    if (!LauncherFavorites::isValid(nextLauncherFavoriteDesktopIds)) {
+      return false;
+    }
+  }
+
   if (revision != properties.cend()) {
     if (revision->metaType().id() != QMetaType::ULongLong) {
       return false;
@@ -904,6 +935,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
       nextNightLightTemperature != nightLightTemperature_ ||
       nextNightLightDayTemperature != nightLightDayTemperature_ ||
       nextNightLightGradual != nightLightGradual_;
+  const auto launcherFavoritesChanged =
+      nextLauncherFavoriteDesktopIds != launcherFavoriteDesktopIds_;
   const auto nightLightRuntimeChanged =
       nextHyprsunsetAvailable != hyprsunsetAvailable_ ||
       nextNightLightRuntimeState != nightLightRuntimeState_ ||
@@ -920,7 +953,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
        (nextRevision == revision_ &&
         (barHeightChanged || sharedBorderChanged || sharedSpacingChanged ||
          appearanceModeChanged || appearanceAutomationChanged ||
-         nightLightChanged)))) {
+         nightLightChanged || launcherFavoritesChanged)))) {
     return false;
   }
 
@@ -958,6 +991,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   nightLightTemperature_ = nextNightLightTemperature;
   nightLightDayTemperature_ = nextNightLightDayTemperature;
   nightLightGradual_ = nextNightLightGradual;
+  launcherFavoriteDesktopIds_ = nextLauncherFavoriteDesktopIds;
   hyprsunsetAvailable_ = nextHyprsunsetAvailable;
   nightLightRuntimeState_ = nextNightLightRuntimeState;
   nightLightCurrentTemperature_ = nextNightLightCurrentTemperature;
@@ -989,6 +1023,9 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   }
   if (nightLightChanged) {
     emit this->nightLightChanged();
+  }
+  if (launcherFavoritesChanged) {
+    emit this->launcherFavoritesChanged();
   }
   if (nightLightRuntimeChanged) {
     emit this->nightLightRuntimeChanged();

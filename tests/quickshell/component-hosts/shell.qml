@@ -21,6 +21,10 @@ ShellRoot {
         "7b4e2329-4320-4e15-894d-218fa690d782"
     readonly property string secondInstanceId:
         "d520f90e-1521-4e0d-9ddc-ae20a4e948da"
+    readonly property string launcherInstanceId:
+        "e4e9c694-3f36-4a4d-9f66-62cb6d7649d5"
+    property int launcherRequestCount: 0
+    property string launcherRequestOutput: ""
     readonly property var validSettings: ({
         showIdentifiers: true,
         showNames: false,
@@ -44,6 +48,19 @@ ShellRoot {
             runtimeKind: "builtin-v1",
             factory: "workspace-switcher",
             settings: Object.assign({}, root.validSettings),
+            compiledFallback: true
+        };
+    }
+
+    function launcherActivation() {
+        return {
+            instanceId: root.launcherInstanceId,
+            componentId: "io.github.coastlinesec.hyprshelld.launcher",
+            componentType: "bar-widget",
+            packageDigest: "",
+            runtimeKind: "builtin-v1",
+            factory: "launcher",
+            settings: {},
             compiledFallback: true
         };
     }
@@ -126,6 +143,18 @@ ShellRoot {
                 validFactory,
                 "workspaceSwitcher"
             );
+            const launcherLoader = root.findNamed(
+                launcherHost,
+                "builtinComponentLoader"
+            );
+            const launcherButton = root.findNamed(
+                launcherHost,
+                "launcherButtonControl"
+            );
+            const invalidLauncherLoader = root.findNamed(
+                invalidLauncherFactory,
+                "builtinComponentLoader"
+            );
             if (!root.check(validLoader && validLoader.active
                     && root.findNamed(
                         validFactory,
@@ -134,6 +163,19 @@ ShellRoot {
                     && validSwitcher["showIdentifiers"]
                     && !validSwitcher["showNames"],
                     "compiled fallback did not load identifier settings")) {
+                return;
+            }
+            if (!root.check(launcherLoader && launcherLoader.active
+                    && launcherButton && launcherButton.enabled
+                    && invalidLauncherLoader
+                    && !invalidLauncherLoader.active,
+                    "protected Launcher factory did not load")) {
+                return;
+            }
+            launcherButton.click();
+            if (!root.check(root.launcherRequestCount === 1
+                    && root.launcherRequestOutput === "DP-4",
+                    "Launcher request did not retain its bar output")) {
                 return;
             }
             if (!root.check(unknownLoader && !unknownLoader.active
@@ -302,6 +344,22 @@ ShellRoot {
         )
     }
 
+    SurfaceComponents.BuiltinComponentFactory {
+        id: invalidLauncherFactory
+
+        width: implicitWidth
+        height: 40
+        outputName: "DP-4"
+        workspaceSource: workspaceSource
+        interactive: true
+        animationsEnabled: false
+        activation: Object.assign(
+            {},
+            root.launcherActivation(),
+            { settings: { unexpected: true } }
+        )
+    }
+
     SurfaceComponents.BarComponentHost {
         id: host
 
@@ -312,6 +370,23 @@ ShellRoot {
         interactive: false
         animationsEnabled: false
         instances: root.instances
+    }
+
+    SurfaceComponents.BarComponentHost {
+        id: launcherHost
+
+        width: implicitWidth
+        height: 40
+        outputName: "DP-4"
+        workspaceSource: workspaceSource
+        interactive: true
+        animationsEnabled: false
+        instances: [root.launcherActivation()]
+
+        onLauncherRequested: outputName => {
+            ++root.launcherRequestCount;
+            root.launcherRequestOutput = outputName;
+        }
     }
 
     SurfaceComponents.DeclarativeComponentFactory {

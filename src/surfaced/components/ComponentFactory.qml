@@ -14,6 +14,8 @@ Item {
     property bool animationsEnabled: true
     readonly property int stabilizationWindowMs: 2000
 
+    signal launcherRequested(string outputName)
+
     readonly property bool digestValid: root.activation
         && /^[0-9a-f]{64}$/.test(
             String(root.activation.packageDigest || "")
@@ -134,6 +136,10 @@ Item {
             interactive: root.interactive
             keyboardNavigationEnabled: root.keyboardNavigationEnabled
             animationsEnabled: root.animationsEnabled
+
+            onLauncherRequested: outputName => {
+                root.launcherRequested(outputName);
+            }
         }
     }
 

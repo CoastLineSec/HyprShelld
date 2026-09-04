@@ -183,6 +183,22 @@ Page {
         root.resetSharedBorderRequested();
     }
 
+    function revealSharedBorderSettings() {
+        const flickable = barOptionsScrollView.contentItem;
+        if (!flickable)
+            return;
+        const maximumContentY = Math.max(
+            0,
+            barOptionsScrollView.contentHeight
+                - barOptionsScrollView.availableHeight
+        );
+        flickable.contentY = Math.max(0, Math.min(
+            maximumContentY,
+            sharedBorderSettingsCard.y - 12
+        ));
+        shellBorderEnabledControl.forceActiveFocus();
+    }
+
     function synchronizeSpacingDraft() {
         root.spacingDraftInner = root.shellInnerSpacing;
         root.spacingDraftOuter = root.shellOuterSpacing;
@@ -347,6 +363,8 @@ Page {
         }
 
         ScrollView {
+            id: barOptionsScrollView
+
             objectName: "barOptionsScrollView"
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -443,7 +461,7 @@ Page {
                     Label {
                         anchors.fill: parent
                         text: qsTr("Bar settings are unavailable. The displayed size, spacing, and border may be stale, and core Bar changes are disabled until settings reconnect.")
-                        color: ShellTheme.onWarningContainer
+                        color: ShellTheme.warningContainerForeground
                         wrapMode: Text.Wrap
                         Accessible.role: Accessible.AlertMessage
                         Accessible.name: text
@@ -468,7 +486,7 @@ Page {
                         objectName: "componentServiceWarningLabel"
                         anchors.fill: parent
                         text: root.componentWarningMessage
-                        color: ShellTheme.onWarningContainer
+                        color: ShellTheme.warningContainerForeground
                         wrapMode: Text.Wrap
                         Accessible.role: Accessible.AlertMessage
                         Accessible.name: text
@@ -497,8 +515,8 @@ Page {
                         anchors.fill: parent
                         text: root.coreRecoveryMessage
                         color: root.coreRecoveryState === "defaulted"
-                            ? ShellTheme.onErrorContainer
-                            : ShellTheme.onInfoContainer
+                            ? ShellTheme.errorContainerForeground
+                            : ShellTheme.infoContainerForeground
                         wrapMode: Text.Wrap
                         Accessible.role: Accessible.AlertMessage
                         Accessible.name: text
@@ -528,8 +546,8 @@ Page {
                         anchors.fill: parent
                         text: root.componentRecoveryMessage
                         color: root.componentRecoveryState === "defaulted"
-                            ? ShellTheme.onErrorContainer
-                            : ShellTheme.onInfoContainer
+                            ? ShellTheme.errorContainerForeground
+                            : ShellTheme.infoContainerForeground
                         wrapMode: Text.Wrap
                         Accessible.role: Accessible.AlertMessage
                         Accessible.name: text
@@ -556,7 +574,7 @@ Page {
                         text: qsTr("The Bar settings could not be saved. %1").arg(
                             root.coreErrorText
                         )
-                        color: ShellTheme.onErrorContainer
+                        color: ShellTheme.errorContainerForeground
                         wrapMode: Text.Wrap
                         Accessible.role: Accessible.AlertMessage
                         Accessible.name: text
@@ -583,7 +601,7 @@ Page {
                         text: qsTr("The workspace settings could not be saved. %1").arg(
                             root.componentErrorText
                         )
-                        color: ShellTheme.onErrorContainer
+                        color: ShellTheme.errorContainerForeground
                         wrapMode: Text.Wrap
                         Accessible.role: Accessible.AlertMessage
                         Accessible.name: text
@@ -881,6 +899,8 @@ Page {
                 }
 
                 Frame {
+                    id: sharedBorderSettingsCard
+
                     objectName: "sharedBorderSettingsCard"
                     Layout.fillWidth: true
                     padding: 22
@@ -900,7 +920,7 @@ Page {
                             spacing: 3
 
                             Label {
-                                text: qsTr("Border")
+                                text: qsTr("Shared shell border")
                                 color: root.palette.text
                                 font.pixelSize: 18
                                 font.weight: Font.DemiBold
@@ -909,8 +929,9 @@ Page {
                             }
 
                             Label {
+                                objectName: "sharedBorderSummary"
                                 Layout.fillWidth: true
-                                text: qsTr("Use one HyprShelld border shape for the bar and synchronized Hyprland windows.")
+                                text: qsTr("Use one HyprShelld border stroke for the Bar and Launcher. Its color follows the shell theme, and synchronized Hyprland windows use the shared geometry.")
                                 color: root.palette.placeholderText
                                 font.pixelSize: 13
                                 wrapMode: Text.Wrap
@@ -938,7 +959,7 @@ Page {
                                 Label {
                                     objectName: "shellBorderEnabledDescription"
                                     Layout.fillWidth: true
-                                    text: qsTr("Show the shared border line on the bar and, while synced, on Hyprland windows. Width and radius are kept when hidden.")
+                                    text: qsTr("Show the shared border line on the Bar and Launcher and, while synced, on Hyprland windows. Width and radius are kept when hidden.")
                                     color: root.palette.placeholderText
                                     font.pixelSize: 12
                                     wrapMode: Text.Wrap
@@ -957,7 +978,7 @@ Page {
                                 checked: root.borderDraftEnabled
                                 enabled: root.coreControlsEnabled
                                 text: checked ? qsTr("On") : qsTr("Off")
-                                Accessible.name: qsTr("Show shared border on the bar and synchronized windows")
+                                Accessible.name: qsTr("Show shared border on the Bar, Launcher, and synchronized windows")
 
                                 onClicked: root.requestSharedBorder(
                                     checked,
@@ -993,8 +1014,9 @@ Page {
                                     }
 
                                     Label {
+                                        objectName: "shellBorderWidthDescription"
                                         Layout.fillWidth: true
-                                        text: qsTr("Thickness in logical pixels.")
+                                        text: qsTr("Thickness in logical pixels. Launcher keeps its content padding as the border grows.")
                                         color: root.palette.placeholderText
                                         font.pixelSize: 12
                                         wrapMode: Text.Wrap

@@ -32,65 +32,80 @@ QtObject {
 
     // Legacy HGS' elevation ladder. A surface chooses one rung instead of
     // inventing a page-local gray.
-    readonly property color well: colorFor(effectiveMode, "well")
-    readonly property color canvas: colorFor(effectiveMode, "canvas")
-    readonly property color card: colorFor(effectiveMode, "card")
-    readonly property color floating: colorFor(effectiveMode, "floating")
-    readonly property color track: colorFor(effectiveMode, "track")
+    readonly property color well: root.colorFor(root.effectiveMode, "well")
+    readonly property color canvas: root.colorFor(root.effectiveMode, "canvas")
+    readonly property color card: root.colorFor(root.effectiveMode, "card")
+    readonly property color floating:
+        root.colorFor(root.effectiveMode, "floating")
+    readonly property color track: root.colorFor(root.effectiveMode, "track")
 
-    readonly property color onSurface: colorFor(effectiveMode, "onSurface")
+    readonly property color onSurface:
+        root.colorFor(root.effectiveMode, "onSurface")
     readonly property color onSurfaceMuted:
-        colorFor(effectiveMode, "onSurfaceMuted")
+        root.colorFor(root.effectiveMode, "onSurfaceMuted")
     readonly property color onSurfaceDisabled:
-        colorFor(effectiveMode, "onSurfaceDisabled")
-    readonly property color outline: colorFor(effectiveMode, "outline")
+        root.colorFor(root.effectiveMode, "onSurfaceDisabled")
+    readonly property color outline:
+        root.colorFor(root.effectiveMode, "outline")
     readonly property color outlineStrong:
-        colorFor(effectiveMode, "outlineStrong")
-    readonly property color shadow: colorFor(effectiveMode, "shadow")
+        root.colorFor(root.effectiveMode, "outlineStrong")
+    readonly property color shellBorder: root.outline
+    readonly property color shadow:
+        root.colorFor(root.effectiveMode, "shadow")
 
-    readonly property color primary: colorFor(effectiveMode, "primary")
-    readonly property color onPrimary: colorFor(effectiveMode, "onPrimary")
+    readonly property color primary:
+        root.colorFor(root.effectiveMode, "primary")
+    readonly property color primaryForeground:
+        root.colorFor(root.effectiveMode, "onPrimary")
     readonly property color primaryContainer:
-        colorFor(effectiveMode, "primaryContainer")
-    readonly property color onPrimaryContainer:
-        colorFor(effectiveMode, "onPrimaryContainer")
+        root.colorFor(root.effectiveMode, "primaryContainer")
+    readonly property color primaryContainerForeground:
+        root.colorFor(root.effectiveMode, "onPrimaryContainer")
 
-    readonly property color success: colorFor(effectiveMode, "success")
+    readonly property color success:
+        root.colorFor(root.effectiveMode, "success")
     readonly property color successContainer:
-        colorFor(effectiveMode, "successContainer")
-    readonly property color onSuccessContainer:
-        colorFor(effectiveMode, "onSuccessContainer")
+        root.colorFor(root.effectiveMode, "successContainer")
+    readonly property color successContainerForeground:
+        root.colorFor(root.effectiveMode, "onSuccessContainer")
     readonly property color successOutline:
-        colorFor(effectiveMode, "successOutline")
+        root.colorFor(root.effectiveMode, "successOutline")
 
-    readonly property color warning: colorFor(effectiveMode, "warning")
+    readonly property color warning:
+        root.colorFor(root.effectiveMode, "warning")
     readonly property color warningContainer:
-        colorFor(effectiveMode, "warningContainer")
-    readonly property color onWarningContainer:
-        colorFor(effectiveMode, "onWarningContainer")
+        root.colorFor(root.effectiveMode, "warningContainer")
+    readonly property color warningContainerForeground:
+        root.colorFor(root.effectiveMode, "onWarningContainer")
     readonly property color warningOutline:
-        colorFor(effectiveMode, "warningOutline")
+        root.colorFor(root.effectiveMode, "warningOutline")
 
-    readonly property color error: colorFor(effectiveMode, "error")
+    readonly property color error:
+        root.colorFor(root.effectiveMode, "error")
     readonly property color errorContainer:
-        colorFor(effectiveMode, "errorContainer")
-    readonly property color onErrorContainer:
-        colorFor(effectiveMode, "onErrorContainer")
+        root.colorFor(root.effectiveMode, "errorContainer")
+    readonly property color errorContainerForeground:
+        root.colorFor(root.effectiveMode, "onErrorContainer")
     readonly property color errorOutline:
-        colorFor(effectiveMode, "errorOutline")
+        root.colorFor(root.effectiveMode, "errorOutline")
 
-    readonly property color info: colorFor(effectiveMode, "info")
+    readonly property color info:
+        root.colorFor(root.effectiveMode, "info")
     readonly property color infoContainer:
-        colorFor(effectiveMode, "infoContainer")
-    readonly property color onInfoContainer:
-        colorFor(effectiveMode, "onInfoContainer")
+        root.colorFor(root.effectiveMode, "infoContainer")
+    readonly property color infoContainerForeground:
+        root.colorFor(root.effectiveMode, "onInfoContainer")
     readonly property color infoOutline:
-        colorFor(effectiveMode, "infoOutline")
+        root.colorFor(root.effectiveMode, "infoOutline")
 
-    readonly property color surfaceHover: overlay(onSurface, 0.07, card)
-    readonly property color surfacePressed: overlay(onSurface, 0.14, card)
-    readonly property color neutralButton: overlay(onSurface, 0.10, card)
-    readonly property color neutralButtonHover: overlay(onSurface, 0.15, card)
+    readonly property color surfaceHover:
+        root.overlay(root.onSurface, 0.07, root.card)
+    readonly property color surfacePressed:
+        root.overlay(root.onSurface, 0.14, root.card)
+    readonly property color neutralButton:
+        root.overlay(root.onSurface, 0.10, root.card)
+    readonly property color neutralButtonHover:
+        root.overlay(root.onSurface, 0.15, root.card)
 
     function normalizedMode(mode) {
         if (mode === "automatic")

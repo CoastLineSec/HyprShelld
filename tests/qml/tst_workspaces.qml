@@ -569,7 +569,7 @@ TestCase {
 
         compare(switcher.activeFillColor, ShellTheme.primaryContainer);
         compare(switcher.activeEdgeColor, ShellTheme.primary);
-        compare(switcher.strongTextColor, ShellTheme.onPrimaryContainer);
+        compare(switcher.strongTextColor, ShellTheme.primaryContainerForeground);
         compare(switcher.occupiedRingColor, ShellTheme.outlineStrong);
         compare(switcher.occupiedTextColor, ShellTheme.onSurface);
         compare(switcher.emptyRingColor, ShellTheme.outline);

@@ -239,7 +239,7 @@ ScrollView {
                     Layout.fillWidth: true
                     visible: root.deviceIssue.length > 0
                     text: root.deviceIssue
-                    color: ShellTheme.onErrorContainer
+                    color: ShellTheme.errorContainerForeground
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     Accessible.role: Accessible.AlertMessage

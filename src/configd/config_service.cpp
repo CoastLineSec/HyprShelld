@@ -2,6 +2,7 @@
 
 #include "appearance_schedule.h"
 #include "config/config_values.h"
+#include "config/launcher_favorites.h"
 #include "geoclue_client.h"
 #include "hyprsunset_controller.h"
 
@@ -33,6 +34,8 @@ const QString invalidAppearanceAutomationError =
     QStringLiteral("org.hyprshelld.Config1.Error.InvalidAppearanceAutomation");
 const QString invalidNightLightError =
     QStringLiteral("org.hyprshelld.Config1.Error.InvalidNightLightSettings");
+const QString invalidLauncherFavoritesError =
+    QStringLiteral("org.hyprshelld.Config1.Error.InvalidLauncherFavorites");
 const QString persistenceError =
     QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed");
 
@@ -224,6 +227,10 @@ bool ConfigService::nightLightGradual() const {
   return state_.nightLight.gradual;
 }
 
+QStringList ConfigService::launcherFavoriteDesktopIds() const {
+  return state_.launcherFavoriteDesktopIds;
+}
+
 bool ConfigService::hyprsunsetAvailable() const { return hyprsunsetAvailable_; }
 
 QString ConfigService::nightLightRuntimeState() const {
@@ -384,6 +391,15 @@ qulonglong ConfigService::SetNightLightSettings(
 
 qulonglong ConfigService::ResetNightLightSettings() {
   return setNightLightSettings(NightLightConfig());
+}
+
+qulonglong ConfigService::SetLauncherFavoriteDesktopIds(
+    const QStringList &favoriteDesktopIds) {
+  return setLauncherFavoriteDesktopIds(favoriteDesktopIds);
+}
+
+qulonglong ConfigService::ResetLauncherFavoriteDesktopIds() {
+  return setLauncherFavoriteDesktopIds({});
 }
 
 qulonglong ConfigService::setBarHeight(uint height) {
@@ -654,6 +670,44 @@ ConfigService::setNightLightSettings(const NightLightConfig &nightLight) {
   state_ = next;
   publishChange(previous);
   reconcileRuntime();
+  return state_.revision;
+}
+
+qulonglong ConfigService::setLauncherFavoriteDesktopIds(
+    const QStringList &favoriteDesktopIds) {
+  if (!LauncherFavorites::isValid(favoriteDesktopIds)) {
+    reportError(
+        invalidLauncherFavoritesError,
+        QStringLiteral("Launcher favorites must contain at most %1 unique "
+                       "non-empty desktop IDs, each no longer than %2 UTF-16 "
+                       "code units and containing no control characters")
+            .arg(LauncherFavorites::maximumDesktopIds)
+            .arg(LauncherFavorites::maximumDesktopIdCodeUnits));
+    return state_.revision;
+  }
+
+  if (favoriteDesktopIds == state_.launcherFavoriteDesktopIds) {
+    return state_.revision;
+  }
+
+  if (state_.revision == std::numeric_limits<quint64>::max()) {
+    reportError(persistenceError,
+                QStringLiteral("Configuration revision is exhausted"));
+    return state_.revision;
+  }
+
+  auto next = state_;
+  next.launcherFavoriteDesktopIds = favoriteDesktopIds;
+  next.revision = state_.revision + 1;
+  QString error;
+  if (!store_.persist(state_, next, legacyWorkspaceSettings_, error)) {
+    reportError(persistenceError, error);
+    return state_.revision;
+  }
+
+  const auto previous = state_;
+  state_ = std::move(next);
+  publishChange(previous);
   return state_.revision;
 }
 
@@ -1068,6 +1122,11 @@ void ConfigService::publishChange(const ConfigState &previous) const {
     changed.insert(QStringLiteral("NightLightDayTemperature"),
                    nightLight.dayTemperature);
     changed.insert(QStringLiteral("NightLightGradual"), nightLight.gradual);
+  }
+  if (state_.launcherFavoriteDesktopIds !=
+      previous.launcherFavoriteDesktopIds) {
+    changed.insert(QStringLiteral("LauncherFavoriteDesktopIds"),
+                   state_.launcherFavoriteDesktopIds);
   }
   changed.insert(QStringLiteral("Revision"),
                  QVariant::fromValue<qulonglong>(state_.revision));

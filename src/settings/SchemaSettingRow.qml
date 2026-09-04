@@ -385,7 +385,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: root.validationError.length > 0
         text: root.validationError
-        color: ShellTheme.onErrorContainer
+        color: ShellTheme.errorContainerForeground
         font.pixelSize: 11
         wrapMode: Text.Wrap
         textFormat: Text.PlainText

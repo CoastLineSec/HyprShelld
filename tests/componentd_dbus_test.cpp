@@ -350,7 +350,13 @@ private slots:
         const auto id = QString::fromLatin1(
             HyprShelld::Components::workspaceSwitcherId
         );
-        QCOMPARE(listReply.arguments().at(0).toStringList(), QStringList{id});
+        const auto launcherId = QString::fromLatin1(
+            HyprShelld::Components::launcherComponentId
+        );
+        QCOMPARE(
+            listReply.arguments().at(0).toStringList(),
+            QStringList({launcherId, id})
+        );
         const auto catalogDigest = listReply.arguments().at(1).toString();
         QVERIFY(
             QRegularExpression(QStringLiteral("^[0-9a-f]{64}$"))
@@ -410,6 +416,26 @@ private slots:
         );
         QCOMPARE(fields.at(23).toString(), QStringLiteral("system"));
         QCOMPARE(fields.at(24).toBool(), false);
+
+        getCall.setArguments({launcherId, catalogDigest});
+        const auto launcherReply = QDBusConnection::sessionBus().call(
+            getCall
+        );
+        QCOMPARE(launcherReply.type(), QDBusMessage::ReplyMessage);
+        const auto launcherFields = launcherReply.arguments();
+        QCOMPARE(launcherFields.size(), 25);
+        QCOMPARE(launcherFields.at(3).toString(), QStringLiteral("Launcher"));
+        QCOMPARE(
+            launcherFields.at(14).toString(),
+            QStringLiteral("launcher")
+        );
+        QVERIFY(launcherFields.at(17).toByteArray().isEmpty());
+        QCOMPARE(
+            launcherFields.at(18).toStringList(),
+            QStringList{QStringLiteral("shell.launcher.open")}
+        );
+        QCOMPARE(launcherFields.at(23).toString(), QStringLiteral("system"));
+        QCOMPARE(launcherFields.at(24).toBool(), false);
 
         auto runtimeCall = QDBusMessage::createMethodCall(
             QString::fromLatin1(busName),

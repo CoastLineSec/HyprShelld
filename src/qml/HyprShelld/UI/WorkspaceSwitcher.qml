@@ -31,7 +31,7 @@ Item {
     )
     readonly property color activeFillColor: ShellTheme.primaryContainer
     readonly property color activeEdgeColor: ShellTheme.primary
-    readonly property color strongTextColor: ShellTheme.onPrimaryContainer
+    readonly property color strongTextColor: ShellTheme.primaryContainerForeground
     readonly property color occupiedRingColor: ShellTheme.outlineStrong
     readonly property color occupiedTextColor: ShellTheme.onSurface
     readonly property color emptyRingColor: ShellTheme.outline

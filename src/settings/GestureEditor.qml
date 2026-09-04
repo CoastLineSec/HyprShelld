@@ -605,7 +605,7 @@ Frame {
             Label {
                 Layout.fillWidth: true
                 text: qsTr("Advanced: this bypasses an application's request to inhibit compositor gestures. It can make a managed gesture activate during interactions that expect gestures to be reserved.")
-                color: ShellTheme.onWarningContainer
+                color: ShellTheme.warningContainerForeground
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
@@ -616,7 +616,7 @@ Frame {
             Layout.fillWidth: true
             visible: root.issue.length > 0
             text: root.issue
-            color: ShellTheme.onErrorContainer
+            color: ShellTheme.errorContainerForeground
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
             Accessible.role: Accessible.AlertMessage

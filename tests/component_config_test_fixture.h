@@ -53,10 +53,6 @@ inline Components::ConfigurationCatalog configurationCatalog(
 {
     const auto root = QJsonDocument::fromJson(readBytes(defaultsFile)).object();
     const auto desired = root.value(QStringLiteral("components"))
-                             .toObject()
-                             .value(QString::fromLatin1(
-                                 Components::workspaceSwitcherId
-                             ))
                              .toObject();
     const auto parsedSchema = Components::parseSettingsSchema(
         QByteArrayView(readBytes(schemaFile))
@@ -68,7 +64,9 @@ inline Components::ConfigurationCatalog configurationCatalog(
     catalog.entries.insert(
         QString::fromLatin1(Components::workspaceSwitcherId),
         {
-            .packageDigest = desired.value(
+            .packageDigest = desired.value(QString::fromLatin1(
+                Components::workspaceSwitcherId
+            )).toObject().value(
                 QStringLiteral("packageDigest")
             ).toString(),
             .type = Components::ComponentType::BarWidget,
@@ -77,6 +75,22 @@ inline Components::ConfigurationCatalog configurationCatalog(
             .requestedCapabilities = {
                 QString::fromLatin1(Components::workspacesActivateCapability),
                 QString::fromLatin1(Components::workspacesReadCapability),
+            },
+        }
+    );
+    catalog.entries.insert(
+        QString::fromLatin1(Components::launcherComponentId),
+        {
+            .packageDigest = desired.value(QString::fromLatin1(
+                Components::launcherComponentId
+            )).toObject().value(
+                QStringLiteral("packageDigest")
+            ).toString(),
+            .type = Components::ComponentType::BarWidget,
+            .origin = Components::ComponentOrigin::System,
+            .settingsSchema = {},
+            .requestedCapabilities = {
+                QString::fromLatin1(Components::launcherOpenCapability),
             },
         }
     );

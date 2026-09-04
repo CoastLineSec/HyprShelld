@@ -3695,6 +3695,11 @@ TestCase {
             page,
             "shellBorderEnabledDescription"
         );
+        const summary = findChild(page, "sharedBorderSummary");
+        const widthDescription = findChild(
+            page,
+            "shellBorderWidthDescription"
+        );
         const reset = findChild(page, "resetSharedBorder");
         const previewBar = findChild(page, "previewBarVisual");
         verify(enabledControl !== null);
@@ -3703,6 +3708,8 @@ TestCase {
         verify(syncControl !== null);
         verify(authorityMessage !== null);
         verify(enabledDescription !== null);
+        verify(summary !== null);
+        verify(widthDescription !== null);
         verify(reset !== null);
         verify(previewBar !== null);
 
@@ -3717,13 +3724,19 @@ TestCase {
         compare(reset.enabled, false);
         compare(
             enabledControl.Accessible.name,
-            "Show shared border on the bar and synchronized windows"
+            "Show shared border on the Bar, Launcher, and synchronized windows"
         );
+        verify(summary.text.includes("Bar and Launcher"));
+        verify(summary.text.includes("color follows the shell theme"));
         verify(enabledDescription.text.includes(
             "while synced"
         ));
+        verify(enabledDescription.text.includes("Bar and Launcher"));
         verify(enabledDescription.text.includes(
             "kept when hidden"
+        ));
+        verify(widthDescription.text.includes(
+            "keeps its content padding"
         ));
         verify(authorityMessage.text.includes("HyprShelld controls"));
         verify(authorityMessage.text.includes("read-only"));
@@ -3811,6 +3824,25 @@ TestCase {
         compare(widthControl.enabled, false);
         compare(radiusControl.enabled, false);
         compare(syncControl.enabled, false);
+    }
+
+    function test_sharedBorderControlsCanBeRevealedFromLauncher() {
+        const page = createTemporaryObject(pageComponent, this);
+        verify(page !== null);
+        enableCoreSettings(page);
+        const scroll = findChild(page, "barOptionsScrollView");
+        const borderCard = findChild(page, "sharedBorderSettingsCard");
+        const enabledControl = findChild(page, "shellBorderEnabled");
+        verify(scroll !== null);
+        verify(borderCard !== null);
+        verify(enabledControl !== null);
+        waitForRendering(page);
+        wait(0);
+
+        scroll.contentItem.contentY = 0;
+        page.revealSharedBorderSettings();
+        verify(scroll.contentItem.contentY > 0);
+        compare(enabledControl.activeFocus, true);
     }
 
     function test_sharedSpacingControlsUseOneAtomicRequestAndAttachedPreview() {
@@ -5889,6 +5921,31 @@ TestCase {
         ) !== null);
     }
 
+    function test_launcherFailureHasDedicatedRow() {
+        const testWindow = createTemporaryObject(healthWarningComponent, this);
+        verify(testWindow !== null);
+        const warning = testWindow.warning;
+        verify(warning !== null);
+        warning.coordinatorHealthy = false;
+        warning.coordinatorFailedUnits = [
+            "hyprshelld-launchd.service"
+        ];
+        waitForRendering(warning);
+
+        compare(warning.failedComponentCount, 1);
+        compare(
+            warning.friendlyName("hyprshelld-launchd.service"),
+            "Application launcher"
+        );
+        verify(warning.componentDescription(
+            "hyprshelld-launchd.service"
+        ).includes("Indexes installed applications"));
+        verify(findChild(
+            warning,
+            "restartButton-hyprshelld-launchd.service"
+        ) !== null);
+    }
+
     function test_systemdFallbackIsReadOnly() {
         const testWindow = createTemporaryObject(healthWarningComponent, this);
         verify(testWindow !== null);
@@ -5902,10 +5959,11 @@ TestCase {
         warning.configurationState = "active";
         warning.componentManagerState = "failed";
         warning.compositorState = "failed";
+        warning.launcherState = "failed";
         warning.surfaceState = "active";
         waitForRendering(warning);
         compare(warning.warningVisible, true);
-        compare(warning.failedComponentCount, 3);
+        compare(warning.failedComponentCount, 4);
         compare(warning.friendlyName("hyprshelld.service"), "Shell health");
         compare(
             warning.friendlyName("hyprshelld-componentd.service"),
@@ -5914,6 +5972,10 @@ TestCase {
         compare(
             warning.friendlyName("hyprshelld-compositord.service"),
             "Compositor settings"
+        );
+        compare(
+            warning.friendlyName("hyprshelld-launchd.service"),
+            "Application launcher"
         );
 
         const restartButton = findChild(
@@ -5934,6 +5996,12 @@ TestCase {
         );
         verify(compositorRestartButton !== null);
         compare(compositorRestartButton.visible, false);
+        const launcherRestartButton = findChild(
+            warning,
+            "restartButton-hyprshelld-launchd.service"
+        );
+        verify(launcherRestartButton !== null);
+        compare(launcherRestartButton.visible, false);
         verify(warning.warningDescription.includes("directly from systemd"));
     }
 
@@ -20836,6 +20904,19 @@ TestCase {
         page.openDisplaysRequested();
         compare(application.currentPage, "displays");
         compare(findChild(application, "displaysPage").visible, true);
+    }
+
+    function test_launcherSharedBorderLinkOpensExistingBarControls() {
+        const application = createTemporaryObject(mainComponent, this);
+        verify(application !== null);
+        application.currentPage = "launcher";
+        const launcher = application.launcherSettingsPage;
+        const barCard = findChild(application, "sharedBorderSettingsCard");
+        verify(launcher !== null);
+        verify(barCard !== null);
+
+        launcher.sharedBorderSettingsRequested();
+        compare(application.currentPage, "bar");
     }
 
     function test_mainNavigationIncludesHyprlandHubAndStructuredEditors() {

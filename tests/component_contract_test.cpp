@@ -43,6 +43,14 @@ namespace {
     );
 }
 
+[[nodiscard]] QByteArray launcherManifest()
+{
+    return readTestData(
+        "../data/components/"
+        "io.github.coastlinesec.hyprshelld.launcher/manifest.json"
+    );
+}
+
 } // namespace
 
 class ComponentContractTest final : public QObject {
@@ -72,6 +80,63 @@ private slots:
         );
         QCOMPARE(result.value->requestedCapabilities.size(), 2);
         QVERIFY(validateCurrentHostSupport(*result.value).isEmpty());
+    }
+
+    void parsesProtectedLauncherManifest()
+    {
+        const auto bytes = launcherManifest();
+        QVERIFY(!bytes.isEmpty());
+        const auto result = parseComponentManifest(
+            bytes,
+            ComponentOrigin::System
+        );
+        QVERIFY2(result.ok(), "The shipped Launcher manifest must validate");
+        QCOMPARE(result.value->id, QLatin1StringView(launcherComponentId));
+        QVERIFY(result.value->origin == ComponentOrigin::System);
+        QVERIFY(result.value->type == ComponentType::BarWidget);
+        QVERIFY(result.value->runtime.kind == RuntimeKind::BuiltinV1);
+        QCOMPARE(
+            result.value->runtime.factory,
+            QLatin1StringView(launcherComponentFactory)
+        );
+        QCOMPARE(result.value->requestedCapabilities.size(), 1);
+        QCOMPARE(
+            result.value->requestedCapabilities.constFirst().id,
+            QLatin1StringView(launcherOpenCapability)
+        );
+        QVERIFY(validateCurrentHostSupport(*result.value).isEmpty());
+    }
+
+    void launcherSupportGatePinsIdentityFactoryAndCapability()
+    {
+        auto wrongFactory = launcherManifest();
+        wrongFactory.replace("\"factory\": \"launcher\"", "\"factory\": \"search\"");
+        auto parsed = parseComponentManifest(
+            wrongFactory,
+            ComponentOrigin::System
+        );
+        QVERIFY(parsed.ok());
+        QVERIFY(hasCode(
+            validateCurrentHostSupport(*parsed.value),
+            QStringLiteral("component.unsupported-by-host")
+        ));
+
+        auto wrongCapability = launcherManifest();
+        wrongCapability.replace("shell.launcher.open", "shell.launcher.read");
+        parsed = parseComponentManifest(
+            wrongCapability,
+            ComponentOrigin::System
+        );
+        QVERIFY(parsed.ok());
+        const auto errors = validateCurrentHostSupport(*parsed.value);
+        QVERIFY(hasCode(
+            errors,
+            QStringLiteral("component.unsupported-capability")
+        ));
+        QVERIFY(hasCode(
+            errors,
+            QStringLiteral("component.required-capabilities-missing")
+        ));
     }
 
     void derivesOriginAndProtectsBuiltinNamespace()

@@ -26,6 +26,31 @@ TestCase {
         }
     }
 
+    Component {
+        id: launcherButtonComponent
+
+        LauncherButton {
+            outputName: "Staged output"
+            animationsEnabled: false
+        }
+    }
+
+    Component {
+        id: launcherPanelComponent
+
+        LauncherPanel {
+            width: implicitWidth
+            height: implicitHeight
+            categoryModel: []
+            applicationModel: []
+            actionModel: []
+            shellBorderEnabled: true
+            shellBorderWidth: 1
+            catalogStatus: "ready"
+            animationsEnabled: false
+        }
+    }
+
     function test_pluginsLoadFromStagedTree() {
         const control = createTemporaryObject(controlComponent, this);
         verify(control !== null);
@@ -33,6 +58,19 @@ TestCase {
         compare(control.minimumValue, 24);
         compare(control.maximumValue, 96);
         compare(CoordinatorClient.healthy, true);
+        compare(LauncherController.categoryModel.count, 11);
+        compare(LauncherController.categoryModel.get(0).categoryId, "all");
+        compare(
+            LauncherController.categoryModel.get(10).categoryId,
+            "other"
+        );
+        compare(LauncherController.applicationModel.count, 0);
+        compare(
+            LauncherController.applicationModel.applicationByDesktopId(
+                "missing.desktop"
+            ).desktopId,
+            undefined
+        );
         compare(KeyboardShortcutReferenceModel.available, true);
         compare(KeyboardShortcutReferenceModel.rowCount, 117);
         compare(
@@ -64,5 +102,27 @@ TestCase {
         compare(runtimeStatus.active, false);
         compare(runtimeStatus.available, false);
         compare(runtimeStatus.targetState, "unknown");
+        compare(runtimeStatus.launcherState, "unknown");
+
+        verify(LauncherController.categoryModel !== null);
+        compare(LauncherController.categoryModel.count, 11);
+        verify(LauncherController.applicationModel !== null);
+        verify(LauncherController.actionModel !== null);
+
+        const launcherPanel = createTemporaryObject(
+            launcherPanelComponent,
+            this
+        );
+        verify(launcherPanel !== null);
+        compare(launcherPanel.objectName, "launcherPanel");
+        compare(launcherPanel.catalogStatus, "ready");
+
+        const launcherButton = createTemporaryObject(
+            launcherButtonComponent,
+            this
+        );
+        verify(launcherButton !== null);
+        compare(launcherButton.objectName, "launcherButton");
+        compare(launcherButton.outputName, "Staged output");
     }
 }

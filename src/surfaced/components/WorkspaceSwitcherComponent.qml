@@ -133,6 +133,7 @@ Item {
 
         values: root.workspaceEntries
         objectProp: "key"
+        comparisonMode: ObjectComparison.Identity
     }
 
     WorkspaceSwitcher {

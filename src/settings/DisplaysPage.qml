@@ -545,7 +545,7 @@ Page {
                                 return qsTr("The connected display inventory changed. Your draft was refreshed so you can review it safely.");
                             return "";
                         }
-                        color: root.managementState === "conflict" || root.applyState === "failed" ? ShellTheme.onErrorContainer : ShellTheme.onWarningContainer
+                        color: root.managementState === "conflict" || root.applyState === "failed" ? ShellTheme.errorContainerForeground : ShellTheme.warningContainerForeground
                         wrapMode: Text.Wrap
                         Accessible.role: Accessible.AlertMessage
                         Accessible.name: text
@@ -798,7 +798,7 @@ Page {
                             return qsTr("The displayed countdown has elapsed. The daemon rejects late confirmation and reverts automatically.");
                         return root.confirmationSecondsRemaining === 1 ? qsTr("Reverting automatically in 1 second.") : qsTr("Reverting automatically in %1 seconds.").arg(root.confirmationSecondsRemaining);
                     }
-                    color: root.confirmationState === "failed" ? ShellTheme.onErrorContainer : root.palette.placeholderText
+                    color: root.confirmationState === "failed" ? ShellTheme.errorContainerForeground : root.palette.placeholderText
                     font.pixelSize: 14
                     wrapMode: Text.Wrap
                     Accessible.role: root.confirmationState === "failed" ? Accessible.AlertMessage : Accessible.StaticText

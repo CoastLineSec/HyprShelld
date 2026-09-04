@@ -4,6 +4,7 @@
 #include "legacy_workspace_settings.h"
 
 #include <QString>
+#include <QStringList>
 #include <QtTypes>
 
 #include <optional>
@@ -65,6 +66,7 @@ struct ConfigState final {
   QString appearanceMode = ConfigValues::defaultAppearanceMode;
   AppearanceAutomationConfig appearanceAutomation;
   NightLightConfig nightLight;
+  QStringList launcherFavoriteDesktopIds;
   quint64 revision = 0;
 
   friend bool operator==(const ConfigState &, const ConfigState &) = default;

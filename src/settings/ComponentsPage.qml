@@ -489,7 +489,7 @@ Page {
                     anchors.fill: parent
                     text: root.availabilityMessage.length > 0
                         ? root.availabilityMessage : root.managerError
-                    color: ShellTheme.onWarningContainer
+                    color: ShellTheme.warningContainerForeground
                     wrapMode: Text.Wrap
                     Accessible.role: Accessible.AlertMessage
                     Accessible.name: text
@@ -511,7 +511,7 @@ Page {
                 Label {
                     anchors.fill: parent
                     text: qsTr("Third-party components are temporarily disabled because their runtime recovery data could not be trusted. Built-in features remain available.")
-                    color: ShellTheme.onWarningContainer
+                    color: ShellTheme.warningContainerForeground
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     Accessible.role: Accessible.AlertMessage
@@ -535,7 +535,7 @@ Page {
                 Label {
                     anchors.fill: parent
                     text: root.packageError
-                    color: ShellTheme.onErrorContainer
+                    color: ShellTheme.errorContainerForeground
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     Accessible.role: Accessible.AlertMessage
