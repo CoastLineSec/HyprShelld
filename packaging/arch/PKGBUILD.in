@@ -1,0 +1,47 @@
+# Local, unreleased source snapshot. Generate with tools/prepare-arch-package.sh.
+# No redistribution license has been selected in this source tree. Do not
+# publish this development package as a licensed/supported release.
+pkgname=hyprshelld
+pkgver=0.0.0.dev.@SNAPSHOT@
+pkgrel=1
+pkgdesc='Hyprland desktop shell (development snapshot)'
+arch=('x86_64')
+url='https://github.com/CoastLineSec/HyprShelld'
+depends=(
+  'gcc-libs' 'glibc' 'qt6-base>=6.8' 'qt6-declarative>=6.8' 'qt6-wayland'
+  'quickshell=0.3.1' 'dbus' 'systemd' 'systemd-libs>=257'
+  'double-conversion' 'libzip' 'sqlite' 'poppler>=26.08' 'exiv2>=0.28'
+  'taglib>=2.0' 'attr>=2.5' 'libxkbcommon' 're2' 'glib2>=2.80'
+  'hyprland=0.56.2' 'hyprsunset=0.4.0' 'procps-ng'
+)
+makedepends=('cmake>=3.24' 'ninja' 'gcc' 'pkgconf')
+checkdepends=('python-jsonschema' 'nodejs' 'lua' 'desktop-file-utils')
+optdepends=('geoclue: permission-aware automatic location for solar schedules')
+source=('hyprshelld-source.tar.gz')
+sha256sums=('@SHA256@')
+
+build() {
+  cmake -S "$srcdir/hyprshelld-source" -B "$srcdir/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=None \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DCMAKE_INSTALL_LIBEXECDIR=lib \
+    -DHYPRSHELLD_SYSTEMD_USER_UNIT_DIR=/usr/lib/systemd/user \
+    -DBUILD_TESTING=ON
+  cmake --build "$srcdir/build"
+}
+
+check() {
+  # Non-interactive package checks; no live desktop, compositor takeover, or
+  # user service enablement. This is not the full release-qualification suite.
+  QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+    ctest --test-dir "$srcdir/build" --output-on-failure \
+    -R '^(config-store|searchd-core|searchd-extraction-process|dbus-contract|systemd-unit-contract|systemd-unit-syntax|hyprland-contract-schema|hyprland-settings-coverage|arch-package-contract|staged-install)$'
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+  install -Dm644 "$srcdir/hyprshelld-source/README.md" \
+    "$pkgdir/usr/share/doc/hyprshelld/README.md"
+  cp -a "$srcdir/hyprshelld-source/docs" "$pkgdir/usr/share/doc/hyprshelld/guide"
+}

@@ -1487,6 +1487,12 @@ add_test(
 )
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(
+    NAME arch-package-contract
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/arch_package_contract_test.py"
+)
+set_tests_properties(arch-package-contract PROPERTIES TIMEOUT 30)
+
 execute_process(
     COMMAND
         "${Python3_EXECUTABLE}"

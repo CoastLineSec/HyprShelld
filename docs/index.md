@@ -80,6 +80,10 @@ The guides below describe behavior available in the current development build.
 
 ## Available guides
 
+- [Local Arch development package](packaging.md) — build a checksum-pinned
+  working-tree snapshot with explicit dependencies, without installing or
+  starting the shell; understand the remaining release gates.
+
 - [Hyprland Settings coverage](hyprland-settings-coverage.md) — trace every
   pinned 0.56.2 scalar and complex surface to its page and control, review
   current-wiki version gates, and see concrete reasons for intentional limits.

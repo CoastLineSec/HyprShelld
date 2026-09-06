@@ -40,10 +40,11 @@ Node.js as an independent ECMAScript number-serialization oracle. The build
 checks also use `desktop-file-validate` from `desktop-file-utils` and the Python
 `jsonschema` package for Draft 2020-12 contract validation.
 
-This source tree does not yet include an Arch `PKGBUILD` or another package
-manager manifest. CMake verifies the source-build environment only; a package
-must declare `glib2`, `hyprsunset`, `hyprland`, and `procps-ng` as runtime
-dependencies and may offer `geoclue` as an optional dependency.
+An [Arch development-package workflow](docs/packaging.md) stages the current
+source snapshot into a checksum-pinned `PKGBUILD`, including explicit runtime,
+build, check, and optional GeoClue dependencies. It does not install the shell
+or enable services. Licensing, clean-machine qualification, and live acceptance
+remain release gates; this is not yet a supported desktop package.
 
 ```sh
 cmake --preset dev
