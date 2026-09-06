@@ -13,7 +13,7 @@ different types, field counts, or ordering.
 | Configuration | `org.hyprshelld.Config1` | `/org/hyprshelld/Config1` | `org.hyprshelld.Config1` |
 | Component configuration | `org.hyprshelld.Config1` | `/org/hyprshelld/Config1/Components` | `org.hyprshelld.ComponentConfig1` |
 | Component manager | `org.hyprshelld.ComponentManager1` | `/org/hyprshelld/ComponentManager1` | `org.hyprshelld.ComponentManager1` |
-| Application launcher | `org.hyprshelld.Launcher1` | `/org/hyprshelld/Launcher1` | `org.hyprshelld.Launcher1` |
+| Searchd providers and activation | `org.hyprshelld.Search1` | `/org/hyprshelld/Search1` | `org.hyprshelld.Search1` |
 | Compositor configuration | `org.hyprshelld.Compositor1` | `/org/hyprshelld/Compositor2` | `org.hyprshelld.Compositor2` |
 | Legacy compositor compatibility | `org.hyprshelld.Compositor1` | `/org/hyprshelld/Compositor1` | `org.hyprshelld.Compositor1` |
 
@@ -22,17 +22,20 @@ the component manager may be D-Bus activated so Settings can remain independent
 when the shell target is stopped. Settings treats an absent coordinator bus
 name as coordinator unavailability.
 
-Launcher1 is a separately owned, D-Bus-activatable session service. Its systemd
-user unit belongs to `hyprshelld.target`, while Settings and other independent
-clients can activate it through the installed session-bus service file when the
-shell target is stopped.
+Searchd is a separately owned, D-Bus-activatable session service and owns the
+Search1 interface. Its systemd user unit belongs to `hyprshelld.target`, while
+Settings and other independent clients can activate it through the installed
+session-bus service file when the shell target is stopped.
 
-## Application launcher
+## Searchd
 
-Launcher1 exposes one immutable, generation-numbered installed-application
-catalog. `ready` means the latest refresh published; `degraded` means a failed
-refresh retained an earlier usable generation; `unavailable` means no complete
-generation exists. A transient refresh never hides the retained generation.
+Search1 exposes Searchd's immutable, generation-numbered installed-application
+catalog plus its opt-in filesystem index, authored Settings catalog, fixed Web
+providers, typed maintenance, and activation. Application `ready` means the
+latest refresh published;
+`degraded` means a failed refresh retained an earlier usable generation;
+`unavailable` means no complete generation exists. A transient refresh never
+hides the retained generation.
 
 Browse and query rows contain bounded display metadata and typed match data
 only. Desktop Entry source paths, `Exec` text, argv, working directories, and
@@ -41,13 +44,37 @@ published; file-backed and malformed icons become empty. Application and
 declared-action activation accept catalog identities rather than commands.
 Declared-action icons are an optional wire field and are empty in the native
 GIO catalog: GDesktopAppInfo exposes action IDs and localized names but has no
-action-icon accessor, and Launchd does not independently parse action groups.
+action-icon accessor, and Searchd does not independently parse action groups.
 
 Favorites are read from HyprShelld's existing configuration authority. They
-are never accepted as caller-owned ranking input. Launchd observes the ordered
+are never accepted as caller-owned ranking input. Searchd observes the ordered
 `LauncherFavoriteDesktopIds` projection and publishes a new catalog generation
 when its effective order changes. Invalid or unavailable configuration authority
 clears the live Favorites projection without altering persisted configuration.
+
+Filesystem querying is disabled until Config1 publishes an enabled policy with
+at least one selected root. Each committed SQLite generation is bound to the
+exact configuration revision and complete policy digest. Search results expose
+bounded display metadata, closed match provenance, and opaque
+caller/request/generation-bound IDs; they never expose an actionable path.
+Extracted content and document metadata remain private generation data. A
+control-free, 240-code-unit excerpt may cross Search1 only when matched excerpts
+are enabled and an extracted field matched. Open and Show in folder resolve
+those capabilities and revalidate the current root policy. Lifecycle and
+maintenance methods report only bounded counts and closed status/error fields.
+Deleting the stored index removes only Searchd's private database members, not
+source files.
+
+Settings results are capabilities over a build-checked authored route catalog.
+No route, anchor, QML filename, object path, URL, command, or argv crosses the
+result interface. Activation revalidates the exact catalog destination before
+starting the fixed Settings executable.
+
+Web state contains one closed engine ID from the built-in manifest. Search1
+accepts no arbitrary endpoint or URL template. `ActivateWebSearch` validates
+the current enabled engine and encodes the bounded query only after explicit
+activation; ordinary querying and result composition perform no network or
+browser action.
 
 ## Coordinator
 
@@ -57,8 +84,8 @@ empty. Successful `RestartComponent` means the bounded recovery request was
 accepted; health changes only after systemd reports recovery.
 
 Coordinator1 accepts only `hyprshelld-configd.service`,
-`hyprshelld-componentd.service`, `hyprshelld-compositord.service`, and
-`hyprshelld-launchd.service`, and `hyprshelld-surfaced.service`. The method
+`hyprshelld-componentd.service`, `hyprshelld-compositord.service`,
+`hyprshelld-searchd.service`, and `hyprshelld-surfaced.service`. The method
 cannot be used as a generic systemd restart endpoint.
 
 Restart errors have these meanings:
@@ -108,7 +135,20 @@ application catalog: missing applications remain in their original position so
 they can return after installation or catalog recovery.
 `ResetLauncherFavoriteDesktopIds` restores the empty list.
 
-The current snapshot format is version 6. Valid version-1 through version-5
+The Search experience tuple defaults to `full-launcher`, application and Web
+results enabled, and the `duckduckgo` engine. The filesystem tuple defaults to
+disabled with no roots and conservative traversal. `SetSearchFilesystem`
+changes only that baseline traversal tuple and preserves the advanced indexing
+tuple. `SetSearchFilesystemIndexing` atomically controls text/markup content,
+source-code content, document content, document properties, curated
+photo/music/video descriptive metadata, embedded GPS/location, bounded textual
+`user.*` extended attributes, the closed 1/5/10/25-MiB extraction limit
+(default 5 MiB), and matched excerpts. Embedded location is valid only while
+media metadata is enabled. Matched excerpts are valid only when at least one
+extracted source is enabled.
+`ResetSearchFilesystem` restores both baseline and advanced defaults.
+
+The current snapshot format is version 9. Valid version-1 through version-8
 snapshots migrate during loading without incrementing their revision. Version 1
 receives the established border migration; later versions retain their complete
 border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing
@@ -117,7 +157,11 @@ version 3 and later retain their complete spacing tuple. Versions 1 through 3
 receive `dark`, which preserves the presentation used before appearance modes
 existed. Versions 1 through 4 receive the default appearance-automation and
 Night Light state. Versions 1 through 5 receive an empty Launcher favorites
-list. The recovery snapshot is rewritten before the active snapshot and before
+list. Versions 1 through 6 receive default Search experience and filesystem
+state. Version 7 retains its baseline Search state and receives the default-off
+document-indexing tuple. Version 8 retains that tuple and receives the three
+default-off media, embedded-location, and textual-user-xattr options. The
+recovery snapshot is rewritten before the active snapshot and before
 publication.
 
 The active snapshot follows the XDG base directories at
@@ -148,7 +192,12 @@ Configuration errors have these meanings:
   not `automatic`, `light`, or `dark`;
 - `org.hyprshelld.Config1.Error.InvalidLauncherFavorites`: the ordered desktop
   ID list violates its count, uniqueness, text-length, well-formed UTF-16, or
-  control-character constraint; and
+  control-character constraint;
+- `org.hyprshelld.Config1.Error.InvalidSearchExperience`: the requested Search
+  surface, result-source, or Web-engine tuple is outside its closed bounds;
+- `org.hyprshelld.Config1.Error.InvalidSearchFilesystem`: the requested roots,
+  traversal policy, extracted-source tuple, input-size enum, or excerpt
+  dependency is invalid; and
 - `org.hyprshelld.Config1.Error.PersistenceFailed`: the new state could not be
   persisted atomically, so the active value and revision remain unchanged.
 

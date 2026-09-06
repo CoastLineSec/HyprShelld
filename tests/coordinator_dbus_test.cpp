@@ -36,7 +36,7 @@ const QString systemdUnitInterface = QStringLiteral("org.freedesktop.systemd1.Un
 const QString configdUnit = QStringLiteral("hyprshelld-configd.service");
 const QString componentdUnit = QStringLiteral("hyprshelld-componentd.service");
 const QString compositordUnit = QStringLiteral("hyprshelld-compositord.service");
-const QString launchdUnit = QStringLiteral("hyprshelld-launchd.service");
+const QString searchdUnit = QStringLiteral("hyprshelld-searchd.service");
 const QString surfacedUnit = QStringLiteral("hyprshelld-surfaced.service");
 
 const QString unknownComponentError = QStringLiteral(
@@ -127,9 +127,9 @@ QString unitPathForName(const QString &unitName)
         );
     }
 
-    if (unitName == launchdUnit) {
+    if (unitName == searchdUnit) {
         return QStringLiteral(
-            "/org/freedesktop/systemd1/unit/hyprshelld_2dlaunchd_2eservice"
+            "/org/freedesktop/systemd1/unit/hyprshelld_2dsearchd_2eservice"
         );
     }
 
@@ -284,7 +284,7 @@ public:
         activeStates_.insert(configdUnit, QStringLiteral("active"));
         activeStates_.insert(componentdUnit, QStringLiteral("active"));
         activeStates_.insert(compositordUnit, QStringLiteral("active"));
-        activeStates_.insert(launchdUnit, QStringLiteral("active"));
+        activeStates_.insert(searchdUnit, QStringLiteral("active"));
         activeStates_.insert(surfacedUnit, QStringLiteral("active"));
         listRequests_.clear();
         callLog_.clear();
@@ -572,7 +572,7 @@ private slots:
                 configdUnit,
                 componentdUnit,
                 compositordUnit,
-                launchdUnit,
+                searchdUnit,
                 surfacedUnit,
             })
         );
@@ -580,7 +580,7 @@ private slots:
         QVERIFY2(!listed.isError(), qPrintable(listed.error().message()));
         QCOMPARE(listed.value().size(), 5);
         QCOMPARE(listed.value().at(0).name, surfacedUnit);
-        QCOMPARE(listed.value().at(1).name, launchdUnit);
+        QCOMPARE(listed.value().at(1).name, searchdUnit);
         QCOMPARE(listed.value().at(2).name, compositordUnit);
         QCOMPARE(listed.value().at(3).name, componentdUnit);
         QCOMPARE(listed.value().at(4).name, configdUnit);
@@ -619,7 +619,7 @@ private slots:
             configdUnit,
             componentdUnit,
             compositordUnit,
-            launchdUnit,
+            searchdUnit,
             surfacedUnit,
         });
         for (auto request : fakeSystemd_.listRequests()) {

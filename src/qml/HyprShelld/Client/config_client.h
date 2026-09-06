@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QVariantList>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
@@ -88,6 +89,55 @@ class ConfigClient final : public QObject {
       bool nightLightGradual READ nightLightGradual NOTIFY nightLightChanged)
   Q_PROPERTY(QStringList launcherFavoriteDesktopIds READ
                  launcherFavoriteDesktopIds NOTIFY launcherFavoritesChanged)
+  Q_PROPERTY(QString searchDefaultSurfaceMode READ searchDefaultSurfaceMode
+                 NOTIFY searchExperienceChanged)
+  Q_PROPERTY(bool searchApplicationResultsEnabled READ
+                 searchApplicationResultsEnabled NOTIFY searchExperienceChanged)
+  Q_PROPERTY(bool searchWebResultsEnabled READ searchWebResultsEnabled NOTIFY
+                 searchExperienceChanged)
+  Q_PROPERTY(QString searchWebEngine READ searchWebEngine NOTIFY
+                 searchExperienceChanged)
+  Q_PROPERTY(bool searchFilesystemEnabled READ searchFilesystemEnabled NOTIFY
+                 searchFilesystemChanged)
+  Q_PROPERTY(QVariantList searchFilesystemRoots READ searchFilesystemRoots
+                 NOTIFY searchFilesystemChanged)
+  Q_PROPERTY(bool searchFilesystemIncludeHidden READ
+                 searchFilesystemIncludeHidden NOTIFY searchFilesystemChanged)
+  Q_PROPERTY(bool searchFilesystemFollowSymlinks READ
+                 searchFilesystemFollowSymlinks NOTIFY searchFilesystemChanged)
+  Q_PROPERTY(
+      bool searchFilesystemIncludeNestedMounts READ
+          searchFilesystemIncludeNestedMounts NOTIFY searchFilesystemChanged)
+  Q_PROPERTY(
+      bool searchFilesystemAllowRemoteFilesystems READ
+          searchFilesystemAllowRemoteFilesystems NOTIFY searchFilesystemChanged)
+  Q_PROPERTY(bool searchFilesystemSearchTextAndMarkupContents READ
+                 searchFilesystemSearchTextAndMarkupContents NOTIFY
+                     searchFilesystemChanged)
+  Q_PROPERTY(bool searchFilesystemSearchSourceCodeContents READ
+                 searchFilesystemSearchSourceCodeContents NOTIFY
+                     searchFilesystemChanged)
+  Q_PROPERTY(
+      bool searchFilesystemSearchDocumentContents READ
+          searchFilesystemSearchDocumentContents NOTIFY searchFilesystemChanged)
+  Q_PROPERTY(bool searchFilesystemSearchDocumentProperties READ
+                 searchFilesystemSearchDocumentProperties NOTIFY
+                     searchFilesystemChanged)
+  Q_PROPERTY(
+      bool searchFilesystemSearchMediaMetadata READ
+          searchFilesystemSearchMediaMetadata NOTIFY searchFilesystemChanged)
+  Q_PROPERTY(bool searchFilesystemSearchEmbeddedGpsLocation READ
+                 searchFilesystemSearchEmbeddedGpsLocation NOTIFY
+                     searchFilesystemChanged)
+  Q_PROPERTY(bool searchFilesystemSearchUserExtendedAttributes READ
+                 searchFilesystemSearchUserExtendedAttributes NOTIFY
+                     searchFilesystemChanged)
+  Q_PROPERTY(uint searchFilesystemMaximumExtractedInputSizeMiB READ
+                 searchFilesystemMaximumExtractedInputSizeMiB NOTIFY
+                     searchFilesystemChanged)
+  Q_PROPERTY(
+      bool searchFilesystemShowMatchedExcerpts READ
+          searchFilesystemShowMatchedExcerpts NOTIFY searchFilesystemChanged)
   Q_PROPERTY(bool hyprsunsetAvailable READ hyprsunsetAvailable NOTIFY
                  nightLightRuntimeChanged)
   Q_PROPERTY(QString nightLightRuntimeState READ nightLightRuntimeState NOTIFY
@@ -178,6 +228,25 @@ public:
   [[nodiscard]] uint nightLightDayTemperature() const;
   [[nodiscard]] bool nightLightGradual() const;
   [[nodiscard]] QStringList launcherFavoriteDesktopIds() const;
+  [[nodiscard]] QString searchDefaultSurfaceMode() const;
+  [[nodiscard]] bool searchApplicationResultsEnabled() const;
+  [[nodiscard]] bool searchWebResultsEnabled() const;
+  [[nodiscard]] QString searchWebEngine() const;
+  [[nodiscard]] bool searchFilesystemEnabled() const;
+  [[nodiscard]] QVariantList searchFilesystemRoots() const;
+  [[nodiscard]] bool searchFilesystemIncludeHidden() const;
+  [[nodiscard]] bool searchFilesystemFollowSymlinks() const;
+  [[nodiscard]] bool searchFilesystemIncludeNestedMounts() const;
+  [[nodiscard]] bool searchFilesystemAllowRemoteFilesystems() const;
+  [[nodiscard]] bool searchFilesystemSearchTextAndMarkupContents() const;
+  [[nodiscard]] bool searchFilesystemSearchSourceCodeContents() const;
+  [[nodiscard]] bool searchFilesystemSearchDocumentContents() const;
+  [[nodiscard]] bool searchFilesystemSearchDocumentProperties() const;
+  [[nodiscard]] bool searchFilesystemSearchMediaMetadata() const;
+  [[nodiscard]] bool searchFilesystemSearchEmbeddedGpsLocation() const;
+  [[nodiscard]] bool searchFilesystemSearchUserExtendedAttributes() const;
+  [[nodiscard]] uint searchFilesystemMaximumExtractedInputSizeMiB() const;
+  [[nodiscard]] bool searchFilesystemShowMatchedExcerpts() const;
   [[nodiscard]] bool hyprsunsetAvailable() const;
   [[nodiscard]] QString nightLightRuntimeState() const;
   [[nodiscard]] uint nightLightCurrentTemperature() const;
@@ -236,6 +305,22 @@ public:
   Q_INVOKABLE void
   setLauncherFavoriteDesktopIds(const QStringList &favoriteDesktopIds);
   Q_INVOKABLE void resetLauncherFavoriteDesktopIds();
+  Q_INVOKABLE void setSearchExperience(const QString &defaultSurfaceMode,
+                                       bool applicationResultsEnabled,
+                                       bool webResultsEnabled,
+                                       const QString &webEngine);
+  Q_INVOKABLE void resetSearchExperience();
+  Q_INVOKABLE void setSearchFilesystem(bool enabled, const QVariantList &roots,
+                                       bool includeHidden, bool followSymlinks,
+                                       bool includeNestedMounts,
+                                       bool allowRemoteFilesystems);
+  Q_INVOKABLE void setSearchFilesystemIndexing(
+      bool searchTextAndMarkupContents, bool searchSourceCodeContents,
+      bool searchDocumentContents, bool searchDocumentProperties,
+      bool searchMediaMetadata, bool searchEmbeddedGpsLocation,
+      bool searchUserExtendedAttributes, uint maximumExtractedInputSizeMiB,
+      bool showMatchedExcerpts);
+  Q_INVOKABLE void resetSearchFilesystem();
   Q_INVOKABLE void clearError();
 
 signals:
@@ -249,6 +334,8 @@ signals:
   void appearanceRuntimeChanged();
   void nightLightChanged();
   void launcherFavoritesChanged();
+  void searchExperienceChanged();
+  void searchFilesystemChanged();
   void nightLightRuntimeChanged();
   void revisionChanged();
   void recoveryStateChanged();
@@ -313,6 +400,25 @@ private:
   uint nightLightDayTemperature_ = 0;
   bool nightLightGradual_ = true;
   QStringList launcherFavoriteDesktopIds_;
+  QString searchDefaultSurfaceMode_;
+  bool searchApplicationResultsEnabled_ = true;
+  bool searchWebResultsEnabled_ = true;
+  QString searchWebEngine_;
+  bool searchFilesystemEnabled_ = false;
+  QVariantList searchFilesystemRoots_;
+  bool searchFilesystemIncludeHidden_ = false;
+  bool searchFilesystemFollowSymlinks_ = false;
+  bool searchFilesystemIncludeNestedMounts_ = false;
+  bool searchFilesystemAllowRemoteFilesystems_ = false;
+  bool searchFilesystemSearchTextAndMarkupContents_ = false;
+  bool searchFilesystemSearchSourceCodeContents_ = false;
+  bool searchFilesystemSearchDocumentContents_ = false;
+  bool searchFilesystemSearchDocumentProperties_ = false;
+  bool searchFilesystemSearchMediaMetadata_ = false;
+  bool searchFilesystemSearchEmbeddedGpsLocation_ = false;
+  bool searchFilesystemSearchUserExtendedAttributes_ = false;
+  uint searchFilesystemMaximumExtractedInputSizeMiB_ = 5;
+  bool searchFilesystemShowMatchedExcerpts_ = false;
   bool hyprsunsetAvailable_ = false;
   QString nightLightRuntimeState_;
   uint nightLightCurrentTemperature_ = 0;

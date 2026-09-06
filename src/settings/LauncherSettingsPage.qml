@@ -13,6 +13,43 @@ Page {
     required property string catalogStatus
     required property bool shellBorderEnabled
     required property int shellBorderWidth
+    property string searchDefaultSurfaceMode: "full-launcher"
+    property bool searchApplicationResultsEnabled: true
+    property bool searchWebResultsEnabled: true
+    property string searchWebEngine: "duckduckgo"
+    property bool searchFilesystemEnabled: false
+    property var searchFilesystemRoots: []
+    property bool searchFilesystemIncludeHidden: false
+    property bool searchFilesystemFollowSymlinks: false
+    property bool searchFilesystemIncludeNestedMounts: false
+    property bool searchFilesystemAllowRemoteFilesystems: false
+    property bool searchFilesystemSearchTextAndMarkupContents: false
+    property bool searchFilesystemSearchSourceCodeContents: false
+    property bool searchFilesystemSearchDocumentContents: false
+    property bool searchFilesystemSearchDocumentProperties: false
+    property bool searchFilesystemSearchMediaMetadata: false
+    property bool searchFilesystemSearchEmbeddedGpsLocation: false
+    property bool searchFilesystemSearchUserExtendedAttributes: false
+    property int searchFilesystemMaximumExtractedInputSizeMiB: 5
+    property bool searchFilesystemShowMatchedExcerpts: false
+    property string searchFilesystemStatus: "off"
+    property string searchFilesystemErrorCode: "none"
+    property string searchConfigurationRevisionToken: "0"
+    property var searchFilesystemConfigRevision: 0
+    property var searchFilesystemGeneration: 0
+    property var searchFilesystemIndexedFiles: 0
+    property var searchFilesystemIndexedFolders: 0
+    property var searchFilesystemIndexedContentFiles: 0
+    property var searchFilesystemIndexedMetadataFiles: 0
+    property var searchFilesystemIndexSizeBytes: 0
+    property var searchFilesystemLastSuccessMilliseconds: -1
+    property var searchFilesystemSkippedCounts: []
+    property var searchFilesystemRootHealth: []
+    property bool searchFilesystemResultsEnabled: false
+    property bool searchFilesystemMaintenancePending: false
+    property string searchFilesystemMaintenanceAction: ""
+    property string searchFilesystemMaintenanceStatus: "idle"
+    property string searchFilesystemMaintenanceErrorText: ""
     property var catalogGeneration: 0
     property string catalogErrorCode: "none"
     property string catalogFilterText: ""
@@ -21,12 +58,20 @@ Page {
     property bool refreshPending: false
     property bool configAvailable: false
     property bool operationBusy: false
+    property bool surfaceOpenAvailable: false
+    property bool surfaceOpenBusy: false
+    property string surfaceOpenPendingMode: ""
+    property string surfaceOpenErrorText: ""
     property string operationErrorText: ""
+    property string experienceOperationErrorText: ""
+    property string filesystemOperationErrorText: ""
+    property string filesystemIndexingOperationErrorText: ""
     property bool active: false
     property bool animationsEnabled: true
     property int layoutDirection: Application.layoutDirection
     property real contentTopMargin: 28
     property int maximumFavorites: 64
+    property string currentSection: "experience"
 
     property var draftFavoriteDesktopIds: []
     property var trustedFavoriteDesktopIds: []
@@ -41,6 +86,19 @@ Page {
     property string pickerMode: "add"
     property int replacementIndex: -1
     property bool sessionAnnounced: false
+
+    readonly property var webEngines: [
+        {id: "duckduckgo", name: qsTr("DuckDuckGo")},
+        {id: "google", name: qsTr("Google")},
+        {id: "bing", name: qsTr("Microsoft Bing")},
+        {id: "brave", name: qsTr("Brave Search")},
+        {id: "startpage", name: qsTr("Startpage")},
+        {id: "ecosia", name: qsTr("Ecosia")},
+        {id: "yahoo", name: qsTr("Yahoo")},
+        {id: "qwant", name: qsTr("Qwant")},
+        {id: "kagi", name: qsTr("Kagi")},
+        {id: "mojeek", name: qsTr("Mojeek")}
+    ]
 
     readonly property bool compact: width < 760
     readonly property int renderedShellBorderWidth: shellBorderEnabled
@@ -64,6 +122,15 @@ Page {
         && duplicateDesktopId(draftFavoriteDesktopIds).length === 0
     readonly property bool controlsEnabled:
         configAvailable && !operationBusy && !externalChangeWhileEditing
+    readonly property bool experienceControlsEnabled:
+        configAvailable && !operationBusy
+    readonly property int selectedWebEngineIndex: {
+        for (let index = 0; index < webEngines.length; ++index) {
+            if (webEngines[index].id === searchWebEngine)
+                return index;
+        }
+        return 0;
+    }
     readonly property bool saveEnabled:
         controlsEnabled && draftDirty && draftValid
         && pendingOperation.length === 0
@@ -102,9 +169,9 @@ Page {
         if (catalogStatus === "degraded")
             return qsTr("The catalog may be out of date. Existing favorites remain preserved.");
         if (catalogStatus === "initializing")
-            return qsTr("Launchd is building the application catalog.");
+            return qsTr("Searchd is building the application catalog.");
         if (catalogErrorCode === "source-unavailable")
-            return qsTr("Launchd is not available. Saved desktop IDs remain visible and unchanged.");
+            return qsTr("Searchd is not available. Saved desktop IDs remain visible and unchanged.");
         return qsTr("Applications cannot be browsed right now. Saved desktop IDs remain visible and unchanged.");
     }
 
@@ -115,6 +182,51 @@ Page {
     signal sessionBeginRequested()
     signal sessionEndRequested()
     signal sharedBorderSettingsRequested()
+    signal openFullLauncherRequested()
+    signal openSearchBarRequested()
+    signal searchExperienceRequested(string defaultSurfaceMode,
+                                     bool applicationResultsEnabled,
+                                     bool webResultsEnabled,
+                                     string webEngine)
+    signal resetSearchExperienceRequested()
+    signal searchFilesystemRequested(bool enabled, var roots,
+                                     bool includeHidden,
+                                     bool followSymlinks,
+                                     bool includeNestedMounts,
+                                     bool allowRemoteFilesystems)
+    signal searchFilesystemIndexingRequested(
+        bool searchTextAndMarkupContents,
+        bool searchSourceCodeContents,
+        bool searchDocumentContents,
+        bool searchDocumentProperties,
+        bool searchMediaMetadata,
+        bool searchEmbeddedGpsLocation,
+        bool searchUserExtendedAttributes,
+        int maximumExtractedInputSizeMiB,
+        bool showMatchedExcerpts)
+    signal resetSearchFilesystemRequested()
+    signal retrySearchFilesystemIndexRequested()
+    signal rescanSearchFilesystemIndexRequested()
+    signal rebuildSearchFilesystemIndexRequested()
+    signal deleteSearchFilesystemIndexRequested()
+
+    function requestSearchExperience(defaultSurfaceMode,
+                                     applicationResultsEnabled,
+                                     webResultsEnabled, webEngine) {
+        if (!experienceControlsEnabled)
+            return;
+        searchExperienceRequested(defaultSurfaceMode,
+            applicationResultsEnabled, webResultsEnabled, webEngine);
+    }
+
+    function selectSection(section) {
+        if (!["experience", "applications", "files", "web"]
+                .includes(section)) {
+            return false;
+        }
+        currentSection = section;
+        return true;
+    }
 
     function copyStringList(values) {
         const copy = [];
@@ -460,6 +572,8 @@ Page {
     ScrollView {
         id: pageScroll
 
+        objectName: "searchdSettingsScroll"
+
         anchors.fill: parent
         contentWidth: availableWidth
         clip: true
@@ -486,7 +600,8 @@ Page {
                     spacing: 4
 
                     Label {
-                        text: qsTr("Launcher")
+                        objectName: "searchdPageTitle"
+                        text: qsTr("Searchd")
                         color: ShellTheme.onSurface
                         font.pixelSize: 30
                         font.weight: Font.DemiBold
@@ -496,7 +611,7 @@ Page {
 
                     Label {
                         Layout.fillWidth: true
-                        text: qsTr("Choose the applications that stay one step away in Launchd.")
+                        text: qsTr("Shape the Full launcher and Search bar, choose their sources, and keep local indexing within boundaries you control.")
                         color: ShellTheme.onSurfaceMuted
                         font.pixelSize: 14
                         wrapMode: Text.Wrap
@@ -504,6 +619,7 @@ Page {
                 }
 
                 Rectangle {
+                    visible: root.currentSection === "applications"
                     Layout.preferredWidth: catalogPillLabel.implicitWidth + 34
                     Layout.preferredHeight: 34
                     radius: 17
@@ -554,10 +670,222 @@ Page {
                 }
             }
 
+            GridLayout {
+                id: searchdSectionTabs
+
+                objectName: "searchdSectionTabs"
+                Layout.fillWidth: true
+                columns: root.compact ? 2 : 4
+                columnSpacing: 8
+                rowSpacing: 8
+
+                Repeater {
+                    model: [
+                        {id: "experience", label: qsTr("Experience")},
+                        {id: "applications", label: qsTr("Applications")},
+                        {id: "files", label: qsTr("Files & folders")},
+                        {id: "web", label: qsTr("Web")}
+                    ]
+
+                    delegate: Button {
+                        id: sectionButton
+
+                        required property int index
+                        required property var modelData
+                        readonly property bool selected:
+                            root.currentSection === modelData.id
+                        objectName: "searchdSection-" + modelData.id
+                        Layout.fillWidth: true
+                        implicitHeight: Math.max(44, implicitContentHeight
+                            + topPadding + bottomPadding)
+                        checkable: true
+                        checked: selected
+                        text: modelData.label
+                        Accessible.role: Accessible.PageTab
+                        Accessible.name: modelData.label
+                        Accessible.checked: selected
+                        onClicked: root.selectSection(modelData.id)
+
+                        background: Rectangle {
+                            radius: 12
+                            color: sectionButton.selected
+                                ? ShellTheme.primaryContainer
+                                : sectionButton.hovered
+                                    ? ShellTheme.surfaceHover
+                                    : ShellTheme.card
+                            border.width: sectionButton.activeFocus ? 2 : 1
+                            border.color: sectionButton.selected
+                                || sectionButton.activeFocus
+                                ? ShellTheme.primary : ShellTheme.outline
+                        }
+
+                        contentItem: Label {
+                            text: sectionButton.text
+                            color: sectionButton.selected
+                                ? ShellTheme.primaryContainerForeground
+                                : ShellTheme.onSurface
+                            font.weight: sectionButton.selected
+                                ? Font.DemiBold : Font.Normal
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+            }
+
+            Frame {
+                objectName: "searchdExperiencePreview"
+                Layout.fillWidth: true
+                Layout.preferredHeight: root.compact ? 210 : 226
+                visible: root.currentSection === "experience"
+                padding: root.compact ? 16 : 22
+
+                background: Rectangle {
+                    radius: 22
+                    color: ShellTheme.well
+                    border.width: 1
+                    border.color: ShellTheme.outline
+
+                    Rectangle {
+                        anchors {
+                            right: parent.right
+                            top: parent.top
+                            margins: 16
+                        }
+                        width: 116
+                        height: 116
+                        radius: 58
+                        color: Qt.rgba(ShellTheme.primary.r,
+                            ShellTheme.primary.g, ShellTheme.primary.b, 0.08)
+                    }
+                }
+
+                GridLayout {
+                    anchors.fill: parent
+                    columns: root.compact ? 1 : 2
+                    columnSpacing: 24
+                    rowSpacing: 12
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.preferredWidth: root.compact ? -1 : 440
+                        spacing: 8
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: root.searchDefaultSurfaceMode
+                                === "search-bar"
+                                ? qsTr("Search bar by default")
+                                : qsTr("Full launcher by default")
+                            color: ShellTheme.onSurface
+                            font.pixelSize: root.compact ? 17 : 20
+                            font.weight: Font.DemiBold
+                            wrapMode: Text.Wrap
+                        }
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: root.searchDefaultSurfaceMode
+                                === "search-bar"
+                                ? qsTr("A compact query opens with Applications, Files, Folders, then Web in fixed sections.")
+                                : qsTr("A category-driven panel opens on Applications and searches only the category you deliberately select.")
+                            color: ShellTheme.onSurfaceMuted
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                        }
+                    }
+
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.preferredWidth: root.compact ? -1 : 400
+                        Layout.preferredHeight: root.compact ? 82 : 132
+
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: Math.min(parent.width, root.compact
+                                ? 300 : 360)
+                            height: root.searchDefaultSurfaceMode
+                                === "search-bar" ? 68 : 124
+                            radius: root.searchDefaultSurfaceMode
+                                === "search-bar" ? 24 : 20
+                            color: ShellTheme.card
+                            border.width: root.renderedShellBorderWidth > 0
+                                ? Math.min(root.renderedShellBorderWidth, 5) : 1
+                            border.color: root.renderedShellBorderWidth > 0
+                                ? ShellTheme.shellBorder : ShellTheme.outline
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 7
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 34
+                                    radius: 14
+                                    color: ShellTheme.well
+                                    border.width: 1
+                                    border.color: ShellTheme.outline
+
+                                    Label {
+                                        anchors {
+                                            left: parent.left
+                                            verticalCenter: parent.verticalCenter
+                                            leftMargin: 13
+                                        }
+                                        text: qsTr("⌕  Search")
+                                        color: ShellTheme.onSurfaceMuted
+                                        font.pixelSize: 12
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    visible: root.searchDefaultSurfaceMode
+                                        !== "search-bar"
+                                    spacing: 5
+
+                                    Repeater {
+                                        model: ["Apps", "Files", "Folders",
+                                            "Settings", "Web"]
+
+                                        Rectangle {
+                                            id: categoryChip
+
+                                            required property string modelData
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: 28
+                                            radius: 9
+                                            color: modelData === "Apps"
+                                                ? ShellTheme.primaryContainer
+                                                : ShellTheme.well
+
+                                            Label {
+                                                anchors.centerIn: parent
+                                                text: categoryChip.modelData
+                                                color: categoryChip.modelData
+                                                    === "Apps"
+                                                    ? ShellTheme.primaryContainerForeground
+                                                    : ShellTheme.onSurfaceMuted
+                                                font.pixelSize: 9
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Frame {
                 id: launcherPreview
 
                 objectName: "launcherSettingsPreview"
+                visible: root.currentSection === "applications"
                 Layout.fillWidth: true
                 Layout.preferredHeight: root.compact ? 170 : 196
                 padding: root.compact ? 16 : 22
@@ -652,10 +980,10 @@ Page {
                         Label {
                             Layout.fillWidth: true
                             text: root.favoriteRows.length === 0
-                                ? qsTr("Add apps below. Launchd keeps this exact order in its Favorites view.")
+                                ? qsTr("Add apps below. Searchd keeps this exact order in its Favorites view.")
                                 : root.missingFavoriteCount > 0
                                     ? qsTr("Installed apps stay launchable; missing desktop IDs stay preserved for repair.")
-                                    : qsTr("Launchd keeps this exact order in its Favorites view.")
+                                    : qsTr("Searchd keeps this exact order in its Favorites view.")
                             color: ShellTheme.onSurfaceMuted
                             font.pixelSize: 12
                             wrapMode: Text.Wrap
@@ -733,6 +1061,7 @@ Page {
             Frame {
                 objectName: "launcherSharedBorderCard"
                 Layout.fillWidth: true
+                visible: root.currentSection === "experience"
                 padding: root.compact ? 16 : 20
 
                 background: Rectangle {
@@ -809,7 +1138,7 @@ Page {
                         Label {
                             objectName: "launcherSharedBorderDescription"
                             Layout.fillWidth: true
-                            text: qsTr("Launchd follows the shared border visibility, width, and theme color used by the Bar. Its content padding stays unchanged as the border grows.")
+                            text: qsTr("Searchd follows the shared border visibility, width, and theme color used by the Bar. Its content padding stays unchanged as the border grows.")
                             color: ShellTheme.onSurfaceMuted
                             font.pixelSize: 12
                             wrapMode: Text.Wrap
@@ -851,7 +1180,7 @@ Page {
 
                 Label {
                     anchors.fill: parent
-                    text: qsTr("Launcher favorites are read-only while the Settings service is unavailable. Your saved desktop IDs remain preserved.")
+                    text: qsTr("Searchd settings are read-only while the Settings service is unavailable. Saved preferences, folders, exclusions, and Favorites remain preserved.")
                     color: ShellTheme.warningContainerForeground
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
@@ -861,11 +1190,584 @@ Page {
             }
 
             Frame {
+                objectName: "searchdExperienceCard"
+                Layout.fillWidth: true
+                visible: root.currentSection === "experience"
+                padding: root.compact ? 16 : 20
+
+                background: Rectangle {
+                    radius: 18
+                    color: ShellTheme.card
+                    border.width: 1
+                    border.color: ShellTheme.outline
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 14
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Default interface")
+                        color: ShellTheme.onSurface
+                        font.pixelSize: 18
+                        font.weight: Font.DemiBold
+                        wrapMode: Text.Wrap
+                        Accessible.role: Accessible.Heading
+                        Accessible.name: text
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Both interfaces remain available. This chooses which one the ordinary Searchd action opens.")
+                        color: ShellTheme.onSurfaceMuted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: root.compact ? 1 : 2
+                        columnSpacing: 12
+                        rowSpacing: 12
+
+                        Button {
+                            id: fullLauncherMode
+
+                            objectName: "searchdDefaultFullLauncher"
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 94
+                            checkable: true
+                            checked: root.searchDefaultSurfaceMode
+                                === "full-launcher"
+                            enabled: root.experienceControlsEnabled
+                            Accessible.role: Accessible.RadioButton
+                            Accessible.name: qsTr("Use Full launcher by default")
+                            Accessible.description: qsTr("Category-driven application and search control panel")
+                            onClicked: root.requestSearchExperience(
+                                "full-launcher",
+                                root.searchApplicationResultsEnabled,
+                                root.searchWebResultsEnabled,
+                                root.searchWebEngine
+                            )
+
+                            background: Rectangle {
+                                radius: 14
+                                color: fullLauncherMode.checked
+                                    ? ShellTheme.primaryContainer
+                                    : ShellTheme.well
+                                border.width: fullLauncherMode.activeFocus
+                                    ? 2 : 1
+                                border.color: fullLauncherMode.checked
+                                    || fullLauncherMode.activeFocus
+                                    ? ShellTheme.primary : ShellTheme.outline
+                            }
+
+                            contentItem: ColumnLayout {
+                                spacing: 4
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Full launcher")
+                                    color: fullLauncherMode.checked
+                                        ? ShellTheme.primaryContainerForeground
+                                        : ShellTheme.onSurface
+                                    font.weight: Font.DemiBold
+                                    wrapMode: Text.Wrap
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Choose Applications, Files, Folders, Settings, or Web before searching.")
+                                    color: fullLauncherMode.checked
+                                        ? ShellTheme.primaryContainerForeground
+                                        : ShellTheme.onSurfaceMuted
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                        }
+
+                        Button {
+                            id: searchBarMode
+
+                            objectName: "searchdDefaultSearchBar"
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 94
+                            checkable: true
+                            checked: root.searchDefaultSurfaceMode
+                                === "search-bar"
+                            enabled: root.experienceControlsEnabled
+                            Accessible.role: Accessible.RadioButton
+                            Accessible.name: qsTr("Use Search bar by default")
+                            Accessible.description: qsTr("Compact automatically sectioned search")
+                            onClicked: root.requestSearchExperience(
+                                "search-bar",
+                                root.searchApplicationResultsEnabled,
+                                root.searchWebResultsEnabled,
+                                root.searchWebEngine
+                            )
+
+                            background: Rectangle {
+                                radius: 14
+                                color: searchBarMode.checked
+                                    ? ShellTheme.primaryContainer
+                                    : ShellTheme.well
+                                border.width: searchBarMode.activeFocus
+                                    ? 2 : 1
+                                border.color: searchBarMode.checked
+                                    || searchBarMode.activeFocus
+                                    ? ShellTheme.primary : ShellTheme.outline
+                            }
+
+                            contentItem: ColumnLayout {
+                                spacing: 4
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Search bar")
+                                    color: searchBarMode.checked
+                                        ? ShellTheme.primaryContainerForeground
+                                        : ShellTheme.onSurface
+                                    font.weight: Font.DemiBold
+                                    wrapMode: Text.Wrap
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Automatically shows Applications, Files, Folders, then Web as separate sections.")
+                                    color: searchBarMode.checked
+                                        ? ShellTheme.primaryContainerForeground
+                                        : ShellTheme.onSurfaceMuted
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Open an interface")
+                            color: ShellTheme.onSurface
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
+                            wrapMode: Text.Wrap
+                            Accessible.role: Accessible.Heading
+                            Accessible.name: text
+                        }
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Open either interface on the focused display without changing the default above.")
+                            color: ShellTheme.onSurfaceMuted
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                            textFormat: Text.PlainText
+                        }
+
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: root.compact ? 1 : 2
+                            columnSpacing: 12
+                            rowSpacing: 8
+
+                            Button {
+                                objectName: "openSearchdFullLauncherButton"
+                                Layout.fillWidth: true
+                                text: root.surfaceOpenBusy
+                                        && root.surfaceOpenPendingMode
+                                            === "full-launcher"
+                                    ? qsTr("Opening Full launcher…")
+                                    : qsTr("Open Full launcher")
+                                enabled: root.surfaceOpenAvailable
+                                    && !root.surfaceOpenBusy
+                                Accessible.name: qsTr("Open Full launcher")
+                                Accessible.description: qsTr("Open Searchd's category-driven interface on the focused display")
+                                onClicked: root.openFullLauncherRequested()
+                            }
+
+                            Button {
+                                objectName: "openSearchdSearchBarButton"
+                                Layout.fillWidth: true
+                                text: root.surfaceOpenBusy
+                                        && root.surfaceOpenPendingMode
+                                            === "search-bar"
+                                    ? qsTr("Opening Search bar…")
+                                    : qsTr("Open Search bar")
+                                enabled: root.surfaceOpenAvailable
+                                    && !root.surfaceOpenBusy
+                                Accessible.name: qsTr("Open Search bar")
+                                Accessible.description: qsTr("Open Searchd's compact automatically sectioned interface on the focused display")
+                                onClicked: root.openSearchBarRequested()
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight:
+                                surfaceOpenError.implicitHeight + 24
+                            visible: !root.surfaceOpenAvailable
+                                || root.surfaceOpenErrorText.length > 0
+                            radius: 12
+                            color: ShellTheme.errorContainer
+                            border.width: 1
+                            border.color: ShellTheme.errorOutline
+
+                            Label {
+                                id: surfaceOpenError
+
+                                objectName: "searchdSurfaceOpenError"
+
+                                anchors {
+                                    fill: parent
+                                    margins: 12
+                                }
+                                text: root.surfaceOpenAvailable
+                                    ? root.surfaceOpenErrorText
+                                    : qsTr("Opening Searchd requires an active Hyprland session and its control tool.")
+                                color: ShellTheme.errorContainerForeground
+                                wrapMode: Text.Wrap
+                                textFormat: Text.PlainText
+                                Accessible.role: Accessible.AlertMessage
+                                Accessible.name: text
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: sourceOrder.implicitHeight + 24
+                        radius: 12
+                        color: ShellTheme.well
+                        border.width: 1
+                        border.color: ShellTheme.outline
+
+                        Label {
+                            id: sourceOrder
+
+                            objectName: "searchdCompactOrder"
+                            anchors {
+                                left: parent.left
+                                right: parent.right
+                                verticalCenter: parent.verticalCenter
+                                margins: 12
+                            }
+                            text: qsTr("Search bar order: Applications  →  Files  →  Folders  →  Web. Settings appears only as a deliberately selected Full launcher category.")
+                            color: ShellTheme.onSurfaceMuted
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                            textFormat: Text.PlainText
+                        }
+                    }
+
+                    Button {
+                        objectName: "resetSearchdExperienceButton"
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("Restore interface and provider defaults")
+                        enabled: root.experienceControlsEnabled
+                            && (root.searchDefaultSurfaceMode
+                                    !== "full-launcher"
+                                || !root.searchApplicationResultsEnabled
+                                || !root.searchWebResultsEnabled
+                                || root.searchWebEngine !== "duckduckgo")
+                        Accessible.description: qsTr("Use Full launcher, enable Applications and Web, and select DuckDuckGo")
+                        onClicked: root.resetSearchExperienceRequested()
+                    }
+                }
+            }
+
+            Frame {
+                objectName: "searchdExperienceErrorBanner"
+                Layout.fillWidth: true
+                visible: root.currentSection !== "files"
+                    && root.experienceOperationErrorText.length > 0
+                padding: 16
+
+                background: Rectangle {
+                    radius: 14
+                    color: ShellTheme.errorContainer
+                    border.width: 1
+                    border.color: ShellTheme.errorOutline
+                }
+
+                Label {
+                    anchors.fill: parent
+                    text: root.experienceOperationErrorText
+                    color: ShellTheme.errorContainerForeground
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    Accessible.role: Accessible.AlertMessage
+                    Accessible.name: text
+                }
+            }
+
+            Frame {
+                objectName: "searchdApplicationsProviderCard"
+                Layout.fillWidth: true
+                visible: root.currentSection === "applications"
+                padding: root.compact ? 16 : 20
+
+                background: Rectangle {
+                    radius: 18
+                    color: ShellTheme.card
+                    border.width: 1
+                    border.color: ShellTheme.outline
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 10
+
+                    SettingsToggleRow {
+                        Layout.fillWidth: true
+                        title: qsTr("Application results")
+                        description: qsTr("Use Searchd's native application catalog in the Full launcher and Search bar. Disabling results preserves Favorites.")
+                        checked: root.searchApplicationResultsEnabled
+                        enabled: root.experienceControlsEnabled
+                        controlObjectName: "searchdApplicationResultsEnabled"
+                        accessibleName: qsTr("Enable Searchd application results")
+                        onValueModified: value =>
+                            root.requestSearchExperience(
+                                root.searchDefaultSurfaceMode, value,
+                                root.searchWebResultsEnabled,
+                                root.searchWebEngine
+                            )
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        visible: !root.searchApplicationResultsEnabled
+                        text: qsTr("Application results are off. Your ordered Favorites remain stored below and return unchanged when re-enabled.")
+                        color: ShellTheme.warning
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
+
+            SearchdFilesystemSettings {
+                id: filesystemSettings
+
+                objectName: "searchdFilesystemSettings"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredWidth: 0
+                Layout.maximumWidth: parent.width
+                visible: root.currentSection === "files"
+                authorityEnabled: root.searchFilesystemEnabled
+                authorityRoots: root.searchFilesystemRoots
+                authorityRevisionToken: root.searchConfigurationRevisionToken
+                authorityIncludeHidden:
+                    root.searchFilesystemIncludeHidden
+                authorityFollowSymlinks:
+                    root.searchFilesystemFollowSymlinks
+                authorityIncludeNestedMounts:
+                    root.searchFilesystemIncludeNestedMounts
+                authorityAllowRemoteFilesystems:
+                    root.searchFilesystemAllowRemoteFilesystems
+                authoritySearchTextAndMarkupContents:
+                    root.searchFilesystemSearchTextAndMarkupContents
+                authoritySearchSourceCodeContents:
+                    root.searchFilesystemSearchSourceCodeContents
+                authoritySearchDocumentContents:
+                    root.searchFilesystemSearchDocumentContents
+                authoritySearchDocumentProperties:
+                    root.searchFilesystemSearchDocumentProperties
+                authoritySearchMediaMetadata:
+                    root.searchFilesystemSearchMediaMetadata
+                authoritySearchEmbeddedGpsLocation:
+                    root.searchFilesystemSearchEmbeddedGpsLocation
+                authoritySearchUserExtendedAttributes:
+                    root.searchFilesystemSearchUserExtendedAttributes
+                authorityMaximumExtractedInputSizeMiB:
+                    root.searchFilesystemMaximumExtractedInputSizeMiB
+                authorityShowMatchedExcerpts:
+                    root.searchFilesystemShowMatchedExcerpts
+                configAvailable: root.configAvailable
+                operationBusy: root.operationBusy
+                operationErrorText: root.filesystemOperationErrorText
+                indexingOperationErrorText:
+                    root.filesystemIndexingOperationErrorText
+                lifecycleStatus: root.searchFilesystemStatus
+                lifecycleErrorCode: root.searchFilesystemErrorCode
+                lifecycleConfigRevision:
+                    root.searchFilesystemConfigRevision
+                lifecycleGeneration: root.searchFilesystemGeneration
+                lifecycleIndexedFiles:
+                    root.searchFilesystemIndexedFiles
+                lifecycleIndexedFolders:
+                    root.searchFilesystemIndexedFolders
+                lifecycleIndexedContentFiles:
+                    root.searchFilesystemIndexedContentFiles
+                lifecycleIndexedMetadataFiles:
+                    root.searchFilesystemIndexedMetadataFiles
+                lifecycleIndexSizeBytes:
+                    root.searchFilesystemIndexSizeBytes
+                lifecycleLastSuccessMilliseconds:
+                    root.searchFilesystemLastSuccessMilliseconds
+                lifecycleSkippedCounts:
+                    root.searchFilesystemSkippedCounts
+                lifecycleRootHealth: root.searchFilesystemRootHealth
+                lifecycleResultsEnabled:
+                    root.searchFilesystemResultsEnabled
+                maintenancePending:
+                    root.searchFilesystemMaintenancePending
+                maintenanceAction:
+                    root.searchFilesystemMaintenanceAction
+                maintenanceStatus:
+                    root.searchFilesystemMaintenanceStatus
+                maintenanceErrorText:
+                    root.searchFilesystemMaintenanceErrorText
+                compact: root.compact
+                animationsEnabled: root.animationsEnabled
+
+                onSaveRequested: (enabled, roots, includeHidden,
+                        followSymlinks, includeNestedMounts,
+                        allowRemoteFilesystems) =>
+                    root.searchFilesystemRequested(enabled, roots,
+                        includeHidden, followSymlinks,
+                        includeNestedMounts, allowRemoteFilesystems)
+                onSaveIndexingRequested: (
+                        searchTextAndMarkupContents,
+                        searchSourceCodeContents,
+                        searchDocumentContents,
+                        searchDocumentProperties,
+                        searchMediaMetadata,
+                        searchEmbeddedGpsLocation,
+                        searchUserExtendedAttributes,
+                        maximumExtractedInputSizeMiB,
+                        showMatchedExcerpts) =>
+                    root.searchFilesystemIndexingRequested(
+                        searchTextAndMarkupContents,
+                        searchSourceCodeContents,
+                        searchDocumentContents,
+                        searchDocumentProperties,
+                        searchMediaMetadata,
+                        searchEmbeddedGpsLocation,
+                        searchUserExtendedAttributes,
+                        maximumExtractedInputSizeMiB,
+                        showMatchedExcerpts)
+                onResetRequested: root.resetSearchFilesystemRequested()
+                onRetryIndexRequested:
+                    root.retrySearchFilesystemIndexRequested()
+                onRescanIndexRequested:
+                    root.rescanSearchFilesystemIndexRequested()
+                onRebuildIndexRequested:
+                    root.rebuildSearchFilesystemIndexRequested()
+                onDeleteIndexRequested:
+                    root.deleteSearchFilesystemIndexRequested()
+            }
+
+            Frame {
+                objectName: "searchdWebProviderCard"
+                Layout.fillWidth: true
+                visible: root.currentSection === "web"
+                padding: root.compact ? 16 : 20
+
+                background: Rectangle {
+                    radius: 18
+                    color: ShellTheme.card
+                    border.width: 1
+                    border.color: ShellTheme.outline
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 14
+
+                    SettingsToggleRow {
+                        Layout.fillWidth: true
+                        title: qsTr("Web search result")
+                        description: qsTr("Show one final browser action using the selected engine. Searchd never sends a query while you type.")
+                        checked: root.searchWebResultsEnabled
+                        enabled: root.experienceControlsEnabled
+                        controlObjectName: "searchdWebResultsEnabled"
+                        accessibleName: qsTr("Enable Searchd Web result")
+                        onValueModified: value =>
+                            root.requestSearchExperience(
+                                root.searchDefaultSurfaceMode,
+                                root.searchApplicationResultsEnabled, value,
+                                root.searchWebEngine
+                            )
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Search engine")
+                        color: ShellTheme.onSurface
+                        font.weight: Font.DemiBold
+                    }
+
+                    ComboBox {
+                        id: webEnginePicker
+
+                        objectName: "searchdWebEngine"
+                        Layout.fillWidth: true
+                        implicitHeight: Math.max(44, implicitContentHeight
+                            + topPadding + bottomPadding)
+                        model: root.webEngines
+                        textRole: "name"
+                        valueRole: "id"
+                        currentIndex: root.selectedWebEngineIndex
+                        enabled: root.experienceControlsEnabled
+                        Accessible.name: qsTr("Searchd web search engine")
+                        Accessible.description: qsTr("The fixed engine used only after explicit activation")
+                        onActivated: index => root.requestSearchExperience(
+                            root.searchDefaultSurfaceMode,
+                            root.searchApplicationResultsEnabled,
+                            root.searchWebResultsEnabled,
+                            root.webEngines[index].id
+                        )
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: webPrivacyCopy.implicitHeight
+                            + 24
+                        radius: 12
+                        color: ShellTheme.infoContainer
+                        border.width: 1
+                        border.color: ShellTheme.infoOutline
+
+                        Label {
+                            id: webPrivacyCopy
+                            anchors {
+                                left: parent.left
+                                right: parent.right
+                                verticalCenter: parent.verticalCenter
+                                margins: 12
+                            }
+                            text: qsTr("Typing stays local: no suggestions, DNS lookup, browser opening, or engine request occurs. Enter or a deliberate click opens the encoded query in your default browser.")
+                            color: ShellTheme.infoContainerForeground
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                            textFormat: Text.PlainText
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        visible: root.searchWebEngine === "kagi"
+                        text: qsTr("Kagi may require you to sign in or subscribe in your browser. Searchd stores no provider credentials.")
+                        color: ShellTheme.onSurfaceMuted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
+
+            Frame {
                 id: conflictBanner
 
                 objectName: "launcherExternalChangeBanner"
                 Layout.fillWidth: true
-                visible: root.externalChangeWhileEditing
+                visible: root.currentSection === "applications"
+                    && root.externalChangeWhileEditing
                 padding: 16
 
                 background: Rectangle {
@@ -917,8 +1819,9 @@ Page {
             Frame {
                 objectName: "launcherOperationErrorBanner"
                 Layout.fillWidth: true
-                visible: root.localOperationError.length > 0
-                    || root.draftIssue.length > 0
+                visible: root.currentSection === "applications"
+                    && (root.localOperationError.length > 0
+                        || root.draftIssue.length > 0)
                 padding: 16
 
                 background: Rectangle {
@@ -944,6 +1847,7 @@ Page {
 
             GridLayout {
                 Layout.fillWidth: true
+                visible: root.currentSection === "applications"
                 columns: root.compact ? 1 : 2
                 columnSpacing: 18
                 rowSpacing: 18
@@ -1283,7 +2187,7 @@ Page {
                                     Layout.fillWidth: true
                                     text: root.pickerMode === "replace"
                                         ? qsTr("The new app keeps this favorite's position.")
-                                        : qsTr("Search the native Launchd catalog.")
+                                        : qsTr("Search the native Searchd application catalog.")
                                     color: ShellTheme.onSurfaceMuted
                                     font.pixelSize: 12
                                     wrapMode: Text.Wrap
@@ -1576,6 +2480,7 @@ Page {
             Frame {
                 objectName: "launcherSaveBar"
                 Layout.fillWidth: true
+                visible: root.currentSection === "applications"
                 padding: 16
 
                 background: Rectangle {

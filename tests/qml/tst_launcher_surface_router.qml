@@ -80,6 +80,57 @@ TestCase {
         compare(closedSpy.signalArguments[0][0], "toggle");
     }
 
+    function test_defaultAndExplicitModesRemainClosedAndDeliberate() {
+        const router = createRouter({
+            availableOutputNames: ["DP-1"],
+            focusedOutputName: "DP-1",
+            defaultSurfaceMode: "search-bar"
+        });
+        const modeSpy = createTemporaryObject(signalSpy, testCase, {
+            target: router,
+            signalName: "modeChanged"
+        });
+        const retargetedSpy = createTemporaryObject(signalSpy, testCase, {
+            target: router,
+            signalName: "retargeted"
+        });
+
+        verify(router.requestOpen("DP-1"));
+        compare(router.surfaceMode, "search-bar");
+        compare(modeSpy.count, 1);
+
+        // Switching mode on the same output keeps the one owned surface and
+        // does not misreport an output retarget.
+        verify(router.requestOpenMode("DP-1", "full-launcher"));
+        compare(router.presented, true);
+        compare(router.surfaceMode, "full-launcher");
+        compare(modeSpy.count, 2);
+        compare(retargetedSpy.count, 0);
+
+        // The active explicit mode toggles closed, while a different explicit
+        // mode switches in place.
+        verify(router.toggleMode("DP-1", "search-bar"));
+        compare(router.presented, true);
+        compare(router.surfaceMode, "search-bar");
+        verify(router.toggleMode("DP-1", "search-bar"));
+        compare(router.presented, false);
+        compare(router.surfaceMode, "search-bar");
+    }
+
+    function test_invalidModeNeverOpensOrReplacesTheSurface() {
+        const router = createRouter({
+            availableOutputNames: ["DP-1"],
+            defaultSurfaceMode: "not-a-mode"
+        });
+
+        // Invalid persisted input fails to the closed built-in default.
+        verify(router.requestOpen("DP-1"));
+        compare(router.surfaceMode, "full-launcher");
+        compare(router.requestOpenMode("DP-1", "all"), false);
+        compare(router.surfaceMode, "full-launcher");
+        compare(router.presented, true);
+    }
+
     function test_outputRemovalClosesInsteadOfMovingTheSurface() {
         const router = createRouter({
             availableOutputNames: ["DP-1", "DP-2"],

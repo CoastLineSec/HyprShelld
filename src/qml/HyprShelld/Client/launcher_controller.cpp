@@ -1,7 +1,7 @@
 #include "launcher_controller.h"
 
-#include "launchd/launcher1_dbus_types.h"
-#include "launcher1_interface.h"
+#include "search1_interface.h"
+#include "searchd/search1_dbus_types.h"
 
 #include <QChar>
 #include <QDBusError>
@@ -21,8 +21,8 @@
 namespace HyprShelld {
 namespace {
 
-const QString serviceName = QStringLiteral("org.hyprshelld.Launcher1");
-const QString objectPath = QStringLiteral("/org/hyprshelld/Launcher1");
+const QString serviceName = QStringLiteral("org.hyprshelld.Search1");
+const QString objectPath = QStringLiteral("/org/hyprshelld/Search1");
 
 constexpr int callTimeoutMs = 5000;
 constexpr int queryDebounceMs = 60;
@@ -41,11 +41,11 @@ constexpr qsizetype maximumActionRows = 64;
 constexpr qsizetype maximumActivationTokenCodeUnits = 4096;
 
 const QString staleCatalogError =
-    QStringLiteral("org.hyprshelld.Launcher1.Error.StaleCatalog");
+    QStringLiteral("org.hyprshelld.Search1.Error.StaleCatalog");
 const QString requestCanceledError =
-    QStringLiteral("org.hyprshelld.Launcher1.Error.RequestCanceled");
+    QStringLiteral("org.hyprshelld.Search1.Error.RequestCanceled");
 const QString entryUnavailableError =
-    QStringLiteral("org.hyprshelld.Launcher1.Error.EntryUnavailable");
+    QStringLiteral("org.hyprshelld.Search1.Error.EntryUnavailable");
 
 bool boundedDisplayText(const QStringView value,
                         const qsizetype maximumCodeUnits,
@@ -147,7 +147,7 @@ bool validCatalogState(const QStringView status, const qulonglong generation,
   return status != u"initializing" || errorCode == u"none";
 }
 
-bool validApplicationRow(const Launcher1::ApplicationRow &row) {
+bool validApplicationRow(const Search1::ApplicationRow &row) {
   return boundedDisplayText(row.desktopId, maximumDesktopIdCodeUnits, false) &&
          boundedDisplayText(row.name, maximumNameCodeUnits, false) &&
          boundedDisplayText(row.genericName, maximumNameCodeUnits, true) &&
@@ -155,7 +155,7 @@ bool validApplicationRow(const Launcher1::ApplicationRow &row) {
          safeIconName(row.iconName);
 }
 
-bool validQueryRow(const Launcher1::QueryRow &row) {
+bool validQueryRow(const Search1::ApplicationQueryRow &row) {
   static const QSet<QString> matchClasses{
       QStringLiteral("exact-name"),
       QStringLiteral("name-prefix"),
@@ -170,7 +170,7 @@ bool validQueryRow(const Launcher1::QueryRow &row) {
       QStringLiteral("generic-name"),
       QStringLiteral("keyword"),
   };
-  const Launcher1::ApplicationRow application{
+  const Search1::ApplicationRow application{
       .desktopId = row.desktopId,
       .name = row.name,
       .genericName = row.genericName,
@@ -183,13 +183,13 @@ bool validQueryRow(const Launcher1::QueryRow &row) {
          matchFields.contains(row.matchField);
 }
 
-bool validActionRow(const Launcher1::ActionRow &row) {
+bool validActionRow(const Search1::ApplicationActionRow &row) {
   return boundedDisplayText(row.id, maximumActionIdCodeUnits, false) &&
          boundedDisplayText(row.name, maximumNameCodeUnits, false) &&
          safeIconName(row.iconName);
 }
 
-LauncherResultItem resultItem(const Launcher1::ApplicationRow &row) {
+LauncherResultItem resultItem(const Search1::ApplicationRow &row) {
   return {
       .desktopId = row.desktopId,
       .name = row.name,
@@ -202,7 +202,7 @@ LauncherResultItem resultItem(const Launcher1::ApplicationRow &row) {
   };
 }
 
-LauncherResultItem resultItem(const Launcher1::QueryRow &row) {
+LauncherResultItem resultItem(const Search1::ApplicationQueryRow &row) {
   return {
       .desktopId = row.desktopId,
       .name = row.name,
@@ -254,12 +254,12 @@ QString activationFailureStatus(const QString &status) {
 void registerLauncherTypes() {
   static std::once_flag once;
   std::call_once(once, [] {
-    qDBusRegisterMetaType<Launcher1::ApplicationRow>();
-    qDBusRegisterMetaType<Launcher1::ApplicationRows>();
-    qDBusRegisterMetaType<Launcher1::QueryRow>();
-    qDBusRegisterMetaType<Launcher1::QueryRows>();
-    qDBusRegisterMetaType<Launcher1::ActionRow>();
-    qDBusRegisterMetaType<Launcher1::ActionRows>();
+    qDBusRegisterMetaType<Search1::ApplicationRow>();
+    qDBusRegisterMetaType<Search1::ApplicationRows>();
+    qDBusRegisterMetaType<Search1::ApplicationQueryRow>();
+    qDBusRegisterMetaType<Search1::ApplicationQueryRows>();
+    qDBusRegisterMetaType<Search1::ApplicationActionRow>();
+    qDBusRegisterMetaType<Search1::ApplicationActionRows>();
   });
 }
 
@@ -272,16 +272,16 @@ public:
       : q(controller), connection(std::move(connection)) {
     registerLauncherTypes();
 
-    interface = new OrgHyprshelldLauncher1Interface(serviceName, objectPath,
-                                                    this->connection, q);
+    interface = new OrgHyprshelldSearch1Interface(serviceName, objectPath,
+                                                  this->connection, q);
     interface->setTimeout(callTimeoutMs);
-    QObject::connect(interface,
-                     &OrgHyprshelldLauncher1Interface::CatalogChanged, q,
-                     [this](const QString &status, const qulonglong generation,
-                            const QString &errorCode) {
-                       ++stateRequestSerial;
-                       applyCatalogState(status, generation, errorCode);
-                     });
+    QObject::connect(
+        interface, &OrgHyprshelldSearch1Interface::ApplicationCatalogChanged, q,
+        [this](const QString &status, const qulonglong generation,
+               const QString &errorCode) {
+          ++stateRequestSerial;
+          applyCatalogState(status, generation, errorCode);
+        });
 
     serviceWatcher =
         new QDBusServiceWatcher(serviceName, this->connection,
@@ -321,7 +321,7 @@ public:
 
   LauncherController *q = nullptr;
   QDBusConnection connection;
-  OrgHyprshelldLauncher1Interface *interface = nullptr;
+  OrgHyprshelldSearch1Interface *interface = nullptr;
   QDBusServiceWatcher *serviceWatcher = nullptr;
   QTimer *queryDebounce = nullptr;
 
@@ -532,7 +532,7 @@ public:
     const auto expectedOwnerEpoch = ownerEpoch;
     const auto requestSerial = ++stateRequestSerial;
     auto *watcher =
-        new QDBusPendingCallWatcher(interface->GetCatalogState(), q);
+        new QDBusPendingCallWatcher(interface->GetApplicationCatalogState(), q);
     QObject::connect(
         watcher, &QDBusPendingCallWatcher::finished, q,
         [this, watcher, expectedOwnerEpoch, requestSerial] {
@@ -663,7 +663,7 @@ public:
     QObject::connect(
         watcher, &QDBusPendingCallWatcher::finished, q,
         [this, watcher, state = std::move(state)] {
-          const QDBusPendingReply<Launcher1::ApplicationRows, qulonglong, uint,
+          const QDBusPendingReply<Search1::ApplicationRows, qulonglong, uint,
                                   bool>
               reply = *watcher;
           watcher->deleteLater();
@@ -744,8 +744,8 @@ public:
     QObject::connect(
         watcher, &QDBusPendingCallWatcher::finished, q,
         [this, watcher, requestId, serial, specification] {
-          const QDBusPendingReply<Launcher1::QueryRows, qulonglong> reply =
-              *watcher;
+          const QDBusPendingReply<Search1::ApplicationQueryRows, qulonglong>
+              reply = *watcher;
           watcher->deleteLater();
 
           if (requestId != activeQueryId ||
@@ -824,12 +824,12 @@ public:
     setActionsPending(true);
 
     auto *watcher = new QDBusPendingCallWatcher(
-        interface->ListActions(generation, desktopId), q);
+        interface->ListApplicationActions(generation, desktopId), q);
     QObject::connect(
         watcher, &QDBusPendingCallWatcher::finished, q,
         [this, watcher, serial, expectedOwnerEpoch, generation, desktopId] {
-          const QDBusPendingReply<Launcher1::ActionRows, qulonglong> reply =
-              *watcher;
+          const QDBusPendingReply<Search1::ApplicationActionRows, qulonglong>
+              reply = *watcher;
           watcher->deleteLater();
           if (serial != actionSerial || expectedOwnerEpoch != ownerEpoch ||
               actionDesktopId != desktopId) {
@@ -883,7 +883,8 @@ public:
     const auto expectedOwnerEpoch = ownerEpoch;
     const auto serial = ++refreshSerial;
     setRefreshPending(true);
-    auto *watcher = new QDBusPendingCallWatcher(interface->RefreshCatalog(), q);
+    auto *watcher =
+        new QDBusPendingCallWatcher(interface->RefreshApplicationCatalog(), q);
     QObject::connect(
         watcher, &QDBusPendingCallWatcher::finished, q,
         [this, watcher, expectedOwnerEpoch, serial] {
@@ -928,7 +929,8 @@ public:
     setActivationState(desktopId, QStringLiteral("pending"));
 
     auto *watcher = new QDBusPendingCallWatcher(
-        interface->Activate(generation, desktopId, actionId, activationToken),
+        interface->ActivateApplication(generation, desktopId, actionId,
+                                       activationToken),
         q);
     QObject::connect(
         watcher, &QDBusPendingCallWatcher::finished, q,

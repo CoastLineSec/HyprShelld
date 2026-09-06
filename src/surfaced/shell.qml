@@ -172,6 +172,7 @@ ShellRoot {
     Component.onCompleted: root.authorizeRuntimePlan()
     Component.onDestruction: {
         LauncherController.endSession();
+        SearchdController.endSession();
         ComponentRuntimeClient.cancelCurrentPlanAuthorization();
     }
 
@@ -180,9 +181,22 @@ ShellRoot {
 
         availableOutputNames: root.availableOutputNames
         focusedOutputName: root.focusedOutputName
+        defaultSurfaceMode: ConfigClient.searchDefaultSurfaceMode
 
-        onOpened: LauncherController.beginSession()
-        onClosed: LauncherController.endSession()
+        onOpened: {
+            LauncherController.beginSession();
+            SearchdController.beginSession();
+        }
+        onClosed: {
+            LauncherController.endSession();
+            SearchdController.endSession();
+        }
+    }
+
+    Binding {
+        target: SearchdController
+        property: "applicationResultsEnabled"
+        value: ConfigClient.searchApplicationResultsEnabled
     }
 
     // Quickshell exports this through Quickshell.Hyprland at runtime, but its
@@ -191,9 +205,31 @@ ShellRoot {
     GlobalShortcut {
         appid: "hyprshelld"
         name: "launcher"
-        description: qsTr("Open the application launcher")
+        description: qsTr("Open the default Searchd interface")
 
         onPressed: launcherSurfaceRouter.toggle(root.focusedOutputName)
+    }
+
+    GlobalShortcut {
+        appid: "hyprshelld"
+        name: "full-launcher"
+        description: qsTr("Open the Searchd Full launcher")
+
+        onPressed: launcherSurfaceRouter.toggleMode(
+            root.focusedOutputName,
+            "full-launcher"
+        )
+    }
+
+    GlobalShortcut {
+        appid: "hyprshelld"
+        name: "search-bar"
+        description: qsTr("Open the Searchd Search bar")
+
+        onPressed: launcherSurfaceRouter.toggleMode(
+            root.focusedOutputName,
+            "search-bar"
+        )
     }
     // qmllint enable unresolved-type
 
@@ -201,6 +237,14 @@ ShellRoot {
         target: LauncherController
 
         function onActivationAccepted(desktopId, actionId) {
+            launcherSurfaceRouter.dismiss("activation-accepted");
+        }
+    }
+
+    Connections {
+        target: SearchdController
+
+        function onActivationAccepted(resultId, resultKind, actionId) {
             launcherSurfaceRouter.dismiss("activation-accepted");
         }
     }
@@ -299,6 +343,7 @@ ShellRoot {
             presented: launcherSurfaceRouter.presented
                 && launcherSurface.outputName
                     === launcherSurfaceRouter.targetOutputName
+            surfaceMode: launcherSurfaceRouter.surfaceMode
 
             onDismissRequested: reason =>
                 launcherSurfaceRouter.dismiss(reason)

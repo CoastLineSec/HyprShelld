@@ -8,7 +8,29 @@ class SettingsSmokeTest final : public QObject {
 
 private slots:
     void startsWithoutConfigService();
+    void startsAtValidatedRouteWithoutConfigService();
+    void rejectsInvalidRouteBeforeQmlLoad_data();
+    void rejectsInvalidRouteBeforeQmlLoad();
 };
+
+namespace {
+
+[[nodiscard]] QProcessEnvironment isolatedEnvironment(const QString &root)
+{
+    auto environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("offscreen"));
+    environment.insert(QStringLiteral("QT_FATAL_WARNINGS"), QStringLiteral("1"));
+    environment.insert(QStringLiteral("XDG_CONFIG_HOME"), root + QStringLiteral("/config"));
+    environment.insert(QStringLiteral("XDG_STATE_HOME"), root + QStringLiteral("/state"));
+    environment.remove(QStringLiteral("QML_IMPORT_PATH"));
+    environment.remove(QStringLiteral("QML2_IMPORT_PATH"));
+    environment.remove(QStringLiteral("LD_LIBRARY_PATH"));
+    environment.remove(QStringLiteral("QT_PLUGIN_PATH"));
+    environment.remove(QStringLiteral("QT_QPA_PLATFORM_PLUGIN_PATH"));
+    return environment;
+}
+
+} // namespace
 
 void SettingsSmokeTest::startsWithoutConfigService()
 {
@@ -18,26 +40,9 @@ void SettingsSmokeTest::startsWithoutConfigService()
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
 
-    auto environment = QProcessEnvironment::systemEnvironment();
-    environment.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("offscreen"));
-    environment.insert(QStringLiteral("QT_FATAL_WARNINGS"), QStringLiteral("1"));
-    environment.insert(
-        QStringLiteral("XDG_CONFIG_HOME"),
-        directory.path() + QStringLiteral("/config")
-    );
-    environment.insert(
-        QStringLiteral("XDG_STATE_HOME"),
-        directory.path() + QStringLiteral("/state")
-    );
-    environment.remove(QStringLiteral("QML_IMPORT_PATH"));
-    environment.remove(QStringLiteral("QML2_IMPORT_PATH"));
-    environment.remove(QStringLiteral("LD_LIBRARY_PATH"));
-    environment.remove(QStringLiteral("QT_PLUGIN_PATH"));
-    environment.remove(QStringLiteral("QT_QPA_PLATFORM_PLUGIN_PATH"));
-
     QProcess process;
     process.setProcessChannelMode(QProcess::MergedChannels);
-    process.setProcessEnvironment(environment);
+    process.setProcessEnvironment(isolatedEnvironment(directory.path()));
     process.start(executable);
 
     QVERIFY2(process.waitForStarted(), qPrintable(process.errorString()));
@@ -53,6 +58,81 @@ void SettingsSmokeTest::startsWithoutConfigService()
         process.kill();
         QVERIFY(process.waitForFinished(3000));
     }
+}
+
+void SettingsSmokeTest::startsAtValidatedRouteWithoutConfigService()
+{
+    const auto executable = qEnvironmentVariable("HYPRSHELLD_SETTINGS_EXECUTABLE");
+    QVERIFY2(!executable.isEmpty(), "HYPRSHELLD_SETTINGS_EXECUTABLE is not set");
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    QProcess process;
+    process.setProcessChannelMode(QProcess::MergedChannels);
+    process.setProcessEnvironment(isolatedEnvironment(directory.path()));
+    process.start(
+        executable,
+        {QStringLiteral("--route"),
+         QStringLiteral("settings.searchd.files-and-folders"),
+         QStringLiteral("--anchor"), QStringLiteral("files-and-folders")});
+
+    QVERIFY2(process.waitForStarted(), qPrintable(process.errorString()));
+    QTest::qWait(750);
+
+    const auto output = process.readAll();
+    QCOMPARE(process.state(), QProcess::Running);
+    QVERIFY2(!output.contains("QQmlApplicationEngine failed"), output.constData());
+    QVERIFY2(!output.contains("module \"HyprShelld"), output.constData());
+
+    process.terminate();
+    if (!process.waitForFinished(3000)) {
+        process.kill();
+        QVERIFY(process.waitForFinished(3000));
+    }
+}
+
+void SettingsSmokeTest::rejectsInvalidRouteBeforeQmlLoad_data()
+{
+    QTest::addColumn<QStringList>("arguments");
+
+    QTest::newRow("unknown-route")
+        << QStringList{QStringLiteral("--route"),
+                       QStringLiteral("settings.exec.shell")};
+    QTest::newRow("missing-anchor")
+        << QStringList{QStringLiteral("--route"),
+                       QStringLiteral("settings.searchd.web")};
+    QTest::newRow("mismatched-anchor")
+        << QStringList{QStringLiteral("--route"),
+                       QStringLiteral("settings.searchd.web"),
+                       QStringLiteral("--anchor"),
+                       QStringLiteral("applications")};
+    QTest::newRow("unknown-option")
+        << QStringList{QStringLiteral("--qml"),
+                       QStringLiteral("../../Main.qml")};
+}
+
+void SettingsSmokeTest::rejectsInvalidRouteBeforeQmlLoad()
+{
+    QFETCH(QStringList, arguments);
+    const auto executable = qEnvironmentVariable("HYPRSHELLD_SETTINGS_EXECUTABLE");
+    QVERIFY2(!executable.isEmpty(), "HYPRSHELLD_SETTINGS_EXECUTABLE is not set");
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    QProcess process;
+    process.setProcessChannelMode(QProcess::MergedChannels);
+    process.setProcessEnvironment(isolatedEnvironment(directory.path()));
+    process.start(executable, arguments);
+
+    QVERIFY2(process.waitForStarted(), qPrintable(process.errorString()));
+    QVERIFY2(process.waitForFinished(5000), qPrintable(process.errorString()));
+    const auto output = process.readAll();
+    QCOMPARE(process.exitStatus(), QProcess::NormalExit);
+    QCOMPARE(process.exitCode(), 2);
+    QVERIFY2(output.contains("hyprshelld-settings:"), output.constData());
+    QVERIFY2(!output.contains("QQmlApplicationEngine"), output.constData());
 }
 
 QTEST_GUILESS_MAIN(SettingsSmokeTest)

@@ -12,26 +12,57 @@ FocusScope {
     required property bool shellBorderEnabled
     required property int shellBorderWidth
 
+    property string selectedSourceId: "applications"
     property string selectedCategoryId: "all"
     property string selectedDesktopId: ""
     property int selectedApplicationIndex: -1
+    property string selectedResultId: ""
+    property int selectedResultIndex: -1
+    property string activationPendingResultId: ""
     property string filterText: ""
+    property bool applicationResultsEnabled: true
+    property bool filesystemResultsEnabled: false
+    property var fileModel: []
+    property var folderModel: []
+    property var settingsModel: []
+    property var webModel: []
     property string catalogStatus: "initializing"
     property string catalogErrorCode: ""
+    property string fileStatus: "off"
+    property string folderStatus: "off"
+    property string settingsStatus: "ready"
+    property string webStatus: "ready"
     property bool queryPending: false
     property string queryErrorText: ""
+    property bool fileQueryPending: false
+    property bool folderQueryPending: false
+    property bool settingsQueryPending: false
+    property bool webQueryPending: false
+    property string fileErrorText: ""
+    property string folderErrorText: ""
+    property string settingsErrorText: ""
+    property string webErrorText: ""
     property bool actionsPending: false
     property string actionErrorText: ""
     property string activationPendingDesktopId: ""
     property string activationStatus: ""
+    property string resultActivationErrorText: ""
     property bool animationsEnabled: true
     property int layoutDirection: Application.layoutDirection
 
+    signal sourceRequested(string sourceId)
     signal filterRequested(string text)
     signal categoryRequested(string categoryId)
     signal selectionRequested(string desktopId)
     signal actionsRequested(string desktopId)
     signal activateRequested(string desktopId, string actionId)
+    signal resultSelectionRequested(string resultId, string resultKind)
+    signal resultActivationRequested(
+        string resultId,
+        string resultKind,
+        string actionId
+    )
+    signal sourceRetryRequested(string sourceId)
     signal retryRequested()
     signal dismissRequested()
 
@@ -55,19 +86,101 @@ FocusScope {
     readonly property int renderedBodyCornerRadius: compact ? 18 : 24
     readonly property int renderedOuterCornerRadius:
         renderedBodyCornerRadius + renderedBorderWidth
-    readonly property bool catalogUsable:
+    readonly property bool applicationsDisabled:
+        !applicationResultsEnabled
+    readonly property bool catalogReady:
         catalogStatus === "ready" || catalogStatus === "degraded"
+    readonly property bool catalogUsable:
+        applicationResultsEnabled && catalogReady
     readonly property bool catalogUnavailable:
-        catalogStatus !== "initializing" && !catalogUsable
+        applicationResultsEnabled && catalogStatus !== "initializing"
+            && !catalogReady
     readonly property bool catalogRetryable:
         catalogErrorCode !== "generation-exhausted"
+    readonly property bool applicationsSelected:
+        selectedSourceId === "applications"
+    readonly property var activeResultModel:
+        selectedSourceId === "files" ? fileModel
+            : selectedSourceId === "folders" ? folderModel
+                : selectedSourceId === "settings" ? settingsModel
+                    : selectedSourceId === "web" ? webModel : []
+    readonly property string activeSourceStatus:
+        selectedSourceId === "files" ? fileStatus
+            : selectedSourceId === "folders" ? folderStatus
+                : selectedSourceId === "settings" ? settingsStatus
+                    : selectedSourceId === "web" ? webStatus : "ready"
+    readonly property bool activeSourceQueryPending:
+        selectedSourceId === "files" ? fileQueryPending
+            : selectedSourceId === "folders" ? folderQueryPending
+                : selectedSourceId === "settings" ? settingsQueryPending
+                    : selectedSourceId === "web" ? webQueryPending : false
+    readonly property string activeSourceErrorText:
+        selectedSourceId === "files" ? fileErrorText
+            : selectedSourceId === "folders" ? folderErrorText
+                : selectedSourceId === "settings" ? settingsErrorText
+                    : selectedSourceId === "web" ? webErrorText : ""
     readonly property string activationMessage:
         root.messageForActivationStatus(activationStatus)
-    readonly property bool activationFailed: activationMessage.length > 0
+    readonly property string activeActivationErrorText:
+        applicationsSelected ? activationMessage : resultActivationErrorText
+    readonly property bool activationFailed:
+        activeActivationErrorText.length > 0
     readonly property color warningForeground:
         ShellTheme.warningContainerForeground
     readonly property color errorForeground:
         ShellTheme.errorContainerForeground
+
+    function sourceTitle(sourceId) {
+        switch (sourceId) {
+        case "applications": return qsTr("Applications");
+        case "files": return qsTr("Files");
+        case "folders": return qsTr("Folders");
+        case "settings": return qsTr("Settings");
+        case "web": return qsTr("Web");
+        default: return qsTr("Applications");
+        }
+    }
+
+    function sourcePlaceholder(sourceId) {
+        switch (sourceId) {
+        case "applications": return qsTr("Filter applications");
+        case "files": return qsTr("Search files");
+        case "folders": return qsTr("Search folders");
+        case "settings": return qsTr("Search Settings");
+        case "web": return qsTr("Search the web");
+        default: return qsTr("Search");
+        }
+    }
+
+    function sourceEmptyTitle(sourceId) {
+        if (root.filterText.trim().length === 0) {
+            switch (sourceId) {
+            case "files": return qsTr("Search indexed files");
+            case "folders": return qsTr("Search indexed folders");
+            case "settings": return qsTr("Search Settings");
+            case "web": return qsTr("Search the web");
+            default: return qsTr("No results");
+            }
+        }
+        return qsTr("No matching %1").arg(
+            root.sourceTitle(sourceId).toLowerCase()
+        );
+    }
+
+    function sourceEmptyDescription(sourceId) {
+        if (root.filterText.trim().length > 0)
+            return qsTr("Try a different search in %1.").arg(
+                root.sourceTitle(sourceId)
+            );
+        if (sourceId === "web") {
+            return qsTr(
+                "Type a query, then explicitly open the Web result in your default browser."
+            );
+        }
+        return qsTr("Type to search only %1.").arg(
+            root.sourceTitle(sourceId)
+        );
+    }
 
     function messageForCatalogError(errorCode) {
         switch (errorCode) {
@@ -145,6 +258,20 @@ FocusScope {
         }
     }
 
+    function focusResults() {
+        if (root.applicationsSelected)
+            root.focusApplications();
+        else
+            sourceResultList.focusSelection(Qt.TabFocusReason);
+    }
+
+    function activateCurrentResult() {
+        if (root.applicationsSelected)
+            applicationGrid.activateCurrent();
+        else
+            sourceResultList.activateCurrent();
+    }
+
     function openActions(desktopId, applicationName) {
         if (!root.catalogUsable || root.queryPending)
             return;
@@ -162,6 +289,10 @@ FocusScope {
     }
 
     function requestFilter(nextText) {
+        if (root.applicationsSelected
+                && !root.applicationResultsEnabled) {
+            return;
+        }
         if (actionDrawer.expanded)
             actionDrawer.expanded = false;
         root.filterRequested(nextText);
@@ -174,7 +305,17 @@ FocusScope {
     LayoutMirroring.enabled: layoutDirection === Qt.RightToLeft
     LayoutMirroring.childrenInherit: true
     Accessible.role: Accessible.Pane
-    Accessible.name: qsTr("Launchd application launcher")
+    Accessible.name: qsTr("Searchd Full launcher")
+    Accessible.description: qsTr("Searching only %1").arg(
+        root.sourceTitle(root.selectedSourceId)
+    )
+
+    onSelectedSourceIdChanged: {
+        if (actionDrawer.expanded)
+            actionDrawer.expanded = false;
+        if (!sourcePicker.activeFocus)
+            Qt.callLater(root.focusFilter);
+    }
 
     onSelectedDesktopIdChanged: {
         if (actionDrawer.expanded
@@ -185,6 +326,11 @@ FocusScope {
 
     onCatalogStatusChanged: {
         if (!catalogUsable)
+            actionDrawer.expanded = false;
+    }
+
+    onApplicationResultsEnabledChanged: {
+        if (!applicationResultsEnabled)
             actionDrawer.expanded = false;
     }
 
@@ -270,7 +416,7 @@ FocusScope {
 
                 Text {
                     width: parent.width
-                    text: qsTr("Launchd")
+                    text: qsTr("Searchd")
                     color: ShellTheme.onSurface
                     font.pixelSize: 22
                     font.weight: Font.Bold
@@ -283,7 +429,9 @@ FocusScope {
                 Text {
                     width: parent.width
                     visible: !root.shortLayout
-                    text: qsTr("Applications")
+                    text: qsTr("Full launcher · %1").arg(
+                        root.sourceTitle(root.selectedSourceId)
+                    )
                     color: ShellTheme.onSurfaceMuted
                     font.pixelSize: 11
                     elide: Text.ElideRight
@@ -304,7 +452,7 @@ FocusScope {
                 hoverEnabled: true
 
                 Accessible.role: Accessible.Button
-                Accessible.name: qsTr("Close Launchd")
+                Accessible.name: qsTr("Close Searchd")
                 Accessible.onPressAction: root.dismissRequested()
 
                 onClicked: root.dismissRequested()
@@ -330,18 +478,34 @@ FocusScope {
             }
         }
 
+        SearchSourcePicker {
+            id: sourcePicker
+
+            x: 0
+            y: titleRow.y + titleRow.height + 8
+            width: parent.width
+            height: 48
+            selectedSourceId: root.selectedSourceId
+            compact: root.compact
+            interactive: true
+            animationsEnabled: root.animationsEnabled
+            layoutDirection: root.layoutDirection
+
+            onSourceRequested: sourceId => root.sourceRequested(sourceId)
+        }
+
         TextField {
             id: filterInput
 
             objectName: "launcherFilterInput"
             x: 0
-            y: titleRow.y + titleRow.height + 8
+            y: sourcePicker.y + sourcePicker.height + 8
             width: parent.width
             height: 48
             leftPadding: 16
             rightPadding: filterClearButton.visible ? 52 : 16
             text: root.filterText
-            placeholderText: qsTr("Filter applications")
+            placeholderText: root.sourcePlaceholder(root.selectedSourceId)
             color: ShellTheme.onSurface
             placeholderTextColor: ShellTheme.onSurfaceMuted
             selectionColor: ShellTheme.primary
@@ -349,20 +513,28 @@ FocusScope {
             font.pixelSize: 15
             selectByMouse: true
             persistentSelection: true
+            enabled: !root.applicationsSelected
+                || root.applicationResultsEnabled
             Accessible.role: Accessible.EditableText
-            Accessible.name: qsTr("Filter applications")
-            Accessible.description: qsTr("Type to filter the current application category.")
+            Accessible.name: root.sourcePlaceholder(root.selectedSourceId)
+            Accessible.description: root.applicationsSelected
+                ? qsTr("Type to filter the selected application category.")
+                : qsTr("Type to search only %1.").arg(
+                    root.sourceTitle(root.selectedSourceId)
+                )
 
             onTextEdited: root.requestFilter(text)
 
             Keys.onPressed: event => {
                 if (event.key === Qt.Key_Down) {
-                    root.focusApplications();
+                    root.focusResults();
                     event.accepted = true;
                 } else if ((event.key === Qt.Key_Return
                         || event.key === Qt.Key_Enter)
-                        && root.catalogUsable && !root.queryPending) {
-                    applicationGrid.activateCurrent();
+                        && (!root.applicationsSelected
+                            || (root.catalogUsable
+                                && !root.queryPending))) {
+                    root.activateCurrentResult();
                     event.accepted = true;
                 } else if (event.key === Qt.Key_Escape) {
                     if (actionDrawer.expanded)
@@ -381,9 +553,10 @@ FocusScope {
                     ? ShellTheme.primary : ShellTheme.outline
 
                 Behavior on border.color {
+                    enabled: root.animationsEnabled
+
                     ColorAnimation {
-                        duration: root.animationsEnabled
-                            ? ShellTheme.transitionDuration : 0
+                        duration: ShellTheme.transitionDuration
                     }
                 }
             }
@@ -401,7 +574,7 @@ FocusScope {
                 hoverEnabled: true
 
                 Accessible.role: Accessible.Button
-                Accessible.name: qsTr("Clear application filter")
+                Accessible.name: qsTr("Clear search")
                 Accessible.onPressAction: root.requestFilter("")
 
                 onClicked: {
@@ -439,7 +612,9 @@ FocusScope {
             y: filterInput.y + filterInput.height + 8
             width: parent.width
             height: visible ? 52 : 0
-            visible: root.catalogStatus === "degraded"
+            visible: root.applicationsSelected
+                && root.applicationResultsEnabled
+                && root.catalogStatus === "degraded"
             radius: 13
             color: ShellTheme.warningContainer
             border.width: 1
@@ -484,13 +659,17 @@ FocusScope {
             border.width: 1
             border.color: ShellTheme.errorOutline
             Accessible.role: Accessible.AlertMessage
-            Accessible.name: qsTr("Application launch failed")
-            Accessible.description: root.activationMessage
+            Accessible.name: root.applicationsSelected
+                ? qsTr("Application launch failed")
+                : qsTr("%1 activation failed").arg(
+                    root.sourceTitle(root.selectedSourceId)
+                )
+            Accessible.description: root.activeActivationErrorText
 
             Text {
                 anchors.fill: parent
                 anchors.margins: 12
-                text: root.activationMessage
+                text: root.activeActivationErrorText
                 color: root.errorForeground
                 font.pixelSize: 12
                 verticalAlignment: Text.AlignVCenter
@@ -513,7 +692,8 @@ FocusScope {
                     : filterInput.y + filterInput.height + 8
             width: parent.width
             height: visible ? 48 : 0
-            visible: root.queryErrorText.length > 0
+            visible: root.applicationsSelected
+                && root.queryErrorText.length > 0
             radius: 13
             color: ShellTheme.errorContainer
             border.width: 1
@@ -571,7 +751,7 @@ FocusScope {
                 y: 0
                 width: root.compact ? body.width : 176
                 height: root.compact ? 48 : body.height
-                visible: root.catalogUsable
+                visible: root.applicationsSelected && root.catalogUsable
 
                 onCategoryRequested: categoryId => {
                     if (actionDrawer.expanded)
@@ -601,7 +781,7 @@ FocusScope {
                 height: root.compact
                     ? Math.max(0, body.height - categoryPicker.height - 10)
                     : body.height
-                visible: root.catalogUsable
+                visible: root.applicationsSelected && root.catalogUsable
 
                 onSelectionRequested: desktopId =>
                     root.selectionRequested(desktopId)
@@ -621,7 +801,8 @@ FocusScope {
                 anchors.rightMargin: 8
                 width: queryProgressRow.implicitWidth + 18
                 height: 34
-                visible: root.catalogUsable && root.queryPending
+                visible: root.applicationsSelected
+                    && root.catalogUsable && root.queryPending
                 z: 4
                 Accessible.role: Accessible.Indicator
                 Accessible.name: qsTr("Filtering applications")
@@ -664,7 +845,8 @@ FocusScope {
                 y: applicationGrid.y
                 width: applicationGrid.width
                 height: applicationGrid.height
-                visible: root.catalogUsable && !root.queryPending
+                visible: root.applicationsSelected
+                    && root.catalogUsable && !root.queryPending
                     && applicationGrid.count === 0
                 Accessible.role: Accessible.StaticText
                 Accessible.name: root.emptyTitle()
@@ -723,15 +905,20 @@ FocusScope {
 
                 objectName: "launcherStatusPane"
                 anchors.fill: parent
-                visible: !root.catalogUsable
+                visible: root.applicationsSelected
+                    && (root.applicationsDisabled || !root.catalogUsable)
                 Accessible.role: root.catalogUnavailable
                     ? Accessible.AlertMessage : Accessible.StaticText
-                Accessible.name: root.catalogStatus === "initializing"
-                    ? qsTr("Loading applications")
-                    : qsTr("Applications unavailable")
-                Accessible.description: root.catalogUnavailable
-                    ? root.messageForCatalogError(root.catalogErrorCode)
-                    : qsTr("Reading the installed application catalog.")
+                Accessible.name: root.applicationsDisabled
+                    ? qsTr("Application results disabled")
+                    : root.catalogStatus === "initializing"
+                        ? qsTr("Loading applications")
+                        : qsTr("Applications unavailable")
+                Accessible.description: root.applicationsDisabled
+                    ? qsTr("Enable Applications in Searchd Settings to show application results here.")
+                    : root.catalogUnavailable
+                        ? root.messageForCatalogError(root.catalogErrorCode)
+                        : qsTr("Reading the installed application catalog.")
 
                 Column {
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -743,9 +930,11 @@ FocusScope {
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: 42
                         height: 42
-                        running: root.catalogStatus === "initializing"
+                        running: !root.applicationsDisabled
+                            && root.catalogStatus === "initializing"
                             && root.animationsEnabled
-                        visible: root.catalogStatus === "initializing"
+                        visible: !root.applicationsDisabled
+                            && root.catalogStatus === "initializing"
                         Accessible.ignored: true
                     }
 
@@ -754,15 +943,20 @@ FocusScope {
                         width: 52
                         height: 52
                         radius: 17
-                        visible: root.catalogUnavailable
-                        color: ShellTheme.errorContainer
+                        visible: root.applicationsDisabled
+                            || root.catalogUnavailable
+                        color: root.applicationsDisabled
+                            ? ShellTheme.well : ShellTheme.errorContainer
                         border.width: 1
-                        border.color: ShellTheme.errorOutline
+                        border.color: root.applicationsDisabled
+                            ? ShellTheme.outline : ShellTheme.errorOutline
 
                         Text {
                             anchors.centerIn: parent
-                            text: "!"
-                            color: root.errorForeground
+                            text: root.applicationsDisabled ? "−" : "!"
+                            color: root.applicationsDisabled
+                                ? ShellTheme.onSurfaceMuted
+                                : root.errorForeground
                             font.pixelSize: 24
                             font.weight: Font.Bold
                             textFormat: Text.PlainText
@@ -772,9 +966,11 @@ FocusScope {
 
                     Text {
                         width: parent.width
-                        text: root.catalogStatus === "initializing"
-                            ? qsTr("Loading applications…")
-                            : qsTr("Applications unavailable")
+                        text: root.applicationsDisabled
+                            ? qsTr("Application results are off")
+                            : root.catalogStatus === "initializing"
+                                ? qsTr("Loading applications…")
+                                : qsTr("Applications unavailable")
                         color: ShellTheme.onSurface
                         font.pixelSize: 18
                         font.weight: Font.DemiBold
@@ -785,11 +981,13 @@ FocusScope {
 
                     Text {
                         width: parent.width
-                        text: root.catalogStatus === "initializing"
-                            ? qsTr("Reading the installed application catalog.")
-                            : root.messageForCatalogError(
-                                root.catalogErrorCode
-                            )
+                        text: root.applicationsDisabled
+                            ? qsTr("Enable Applications in Searchd Settings to show application results here.")
+                            : root.catalogStatus === "initializing"
+                                ? qsTr("Reading the installed application catalog.")
+                                : root.messageForCatalogError(
+                                    root.catalogErrorCode
+                                )
                         color: ShellTheme.onSurfaceMuted
                         font.pixelSize: 12
                         horizontalAlignment: Text.AlignHCenter
@@ -801,7 +999,8 @@ FocusScope {
                         anchors.horizontalCenter: parent.horizontalCenter
                         columns: 4
                         spacing: 7
-                        visible: root.catalogStatus === "initializing"
+                        visible: !root.applicationsDisabled
+                            && root.catalogStatus === "initializing"
 
                         Repeater {
                             model: 8
@@ -819,7 +1018,8 @@ FocusScope {
                                 border.color: ShellTheme.outline
 
                                 SequentialAnimation on opacity {
-                                    running: root.catalogStatus
+                                    running: !root.applicationsDisabled
+                                        && root.catalogStatus
                                         === "initializing"
                                         && root.animationsEnabled
                                     loops: Animation.Infinite
@@ -840,6 +1040,48 @@ FocusScope {
                     }
                 }
             }
+
+            SearchResultList {
+                id: sourceResultList
+
+                anchors.fill: parent
+                resultModel: root.activeResultModel
+                sourceId: root.selectedSourceId
+                sourceTitle: root.sourceTitle(root.selectedSourceId)
+                selectedResultId: root.selectedResultId
+                selectedResultIndex: root.selectedResultIndex
+                activationPendingResultId: root.activationPendingResultId
+                status: root.activeSourceStatus
+                queryPending: root.activeSourceQueryPending
+                errorText: root.activeSourceErrorText
+                emptyTitle: root.sourceEmptyTitle(root.selectedSourceId)
+                emptyDescription: root.sourceEmptyDescription(
+                    root.selectedSourceId
+                )
+                interactive: !root.applicationsSelected
+                retainedResultsAvailable: root.filesystemResultsEnabled
+                    && (root.selectedSourceId === "files"
+                        || root.selectedSourceId === "folders")
+                animationsEnabled: root.animationsEnabled
+                layoutDirection: root.layoutDirection
+                maxRows: root.selectedSourceId === "web" ? 1 : -1
+                visible: !root.applicationsSelected
+
+                onSelectionRequested: (resultId, resultKind) =>
+                    root.resultSelectionRequested(resultId, resultKind)
+                onActivationRequested: (resultId, resultKind, actionId) =>
+                    root.resultActivationRequested(
+                        resultId,
+                        resultKind,
+                        actionId
+                    )
+                onRetryRequested:
+                    root.sourceRetryRequested(root.selectedSourceId)
+                onNavigationBoundaryRequested: direction => {
+                    if (direction < 0)
+                        root.focusFilter();
+                }
+            }
         }
 
         LauncherActionDrawer {
@@ -858,6 +1100,7 @@ FocusScope {
             width: parent.width
             height: implicitHeight
             z: 6
+            visible: root.applicationsSelected && expanded
 
             onActivationRequested: (desktopId, actionId) =>
                 root.activateRequested(desktopId, actionId)
@@ -878,7 +1121,8 @@ FocusScope {
             y: root.catalogStatus === "degraded"
                 ? statusBanner.y + (statusBanner.height - height) / 2
                 : body.y + body.height / 2 + 66
-            visible: (root.catalogStatus === "degraded"
+            visible: root.applicationsSelected
+                && (root.catalogStatus === "degraded"
                 || root.catalogUnavailable) && root.catalogRetryable
             enabled: visible
             hoverEnabled: true

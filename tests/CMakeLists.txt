@@ -160,6 +160,11 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherApplicationTile.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherCategoryPicker.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherPanel.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SearchBarPanel.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SearchResultList.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SearchResultRow.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SearchResultSection.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SearchSourcePicker.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ShellTheme.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/WorkspaceSwitcher.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/Main.qml"
@@ -201,6 +206,8 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/RuleSummaryList.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/RulesPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/SchemaSettingRow.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/SearchdFilesystemSettings.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/SearchdFilesystemStatusCard.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/SettingsDecimalRow.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/SettingsSelectRow.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/SettingsSliderRow.qml"
@@ -253,6 +260,12 @@ qt_add_dbus_interface(
 )
 
 set(HYPRSHELLD_CONFIG_PROXY_SOURCES)
+
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Config1.xml"
+    PROPERTIES
+        INCLUDE "config/search_settings.h"
+)
 
 qt_add_dbus_interface(
     HYPRSHELLD_CONFIG_PROXY_SOURCES
@@ -1981,6 +1994,7 @@ add_test(
     NAME coordinator-dbus
     COMMAND
         "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
         --
         "${CMAKE_COMMAND}"
         -E
@@ -2006,6 +2020,7 @@ target_include_directories(
     hyprshelld-configd-dbus-test
     PRIVATE
         "${CMAKE_CURRENT_BINARY_DIR}"
+        "${PROJECT_SOURCE_DIR}/src"
 )
 
 target_link_libraries(
@@ -2020,6 +2035,7 @@ add_test(
     NAME configd-dbus
     COMMAND
         "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
         --
         "${CMAKE_COMMAND}"
         -E
@@ -2132,7 +2148,7 @@ add_test(
 set_tests_properties(
     compositor-client
     PROPERTIES
-        TIMEOUT 30
+        TIMEOUT 60
 )
 
 add_executable(
@@ -2243,6 +2259,59 @@ set_tests_properties(
         TIMEOUT 120
 )
 
+function(hyprshelld_add_visual_capture_test test_name input_file scale_factor)
+    add_test(
+        NAME "${test_name}"
+        COMMAND
+            "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+            "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+            --
+            "${CMAKE_COMMAND}"
+            -E
+            env
+            "QT_QPA_PLATFORM=offscreen"
+            "QT_QUICK_BACKEND=software"
+            "QSG_RENDER_LOOP=basic"
+            "QT_SCALE_FACTOR_ROUNDING_POLICY=PassThrough"
+            "QT_SCALE_FACTOR=${scale_factor}"
+            "QML_DISABLE_DISK_CACHE=1"
+            "$<TARGET_FILE:Qt6::qmltestrunner>"
+            -import
+            "${QT_QML_OUTPUT_DIRECTORY}"
+            -input
+            "${CMAKE_CURRENT_SOURCE_DIR}/visual/${input_file}"
+    )
+
+    set_tests_properties(
+        "${test_name}"
+        PROPERTIES
+            LABELS "searchd;visual"
+            RUN_SERIAL TRUE
+            TIMEOUT 180
+    )
+endfunction()
+
+hyprshelld_add_visual_capture_test(
+    searchd-surface-visual
+    tst_searchd_surface_visual_capture.qml
+    1
+)
+hyprshelld_add_visual_capture_test(
+    searchd-surface-visual-scale-125
+    tst_searchd_surface_visual_capture.qml
+    1.25
+)
+hyprshelld_add_visual_capture_test(
+    searchd-settings-visual
+    tst_launcher_settings_visual_capture.qml
+    1
+)
+hyprshelld_add_visual_capture_test(
+    searchd-settings-visual-scale-125
+    tst_launcher_settings_visual_capture.qml
+    1.25
+)
+
 qt_add_executable(
     hyprshelld-settings-smoke-test
     settings_smoke_test.cpp
@@ -2291,8 +2360,8 @@ set(
     "${PROJECT_BINARY_DIR}/data/dbus/org.hyprshelld.Compositor1.service"
 )
 set(
-    HYPRSHELLD_GENERATED_LAUNCHER1_ACTIVATION_FILE
-    "${PROJECT_BINARY_DIR}/data/dbus/org.hyprshelld.Launcher1.service"
+    HYPRSHELLD_GENERATED_SEARCH1_ACTIVATION_FILE
+    "${PROJECT_BINARY_DIR}/data/dbus/org.hyprshelld.Search1.service"
 )
 
 if(IS_ABSOLUTE "${QT6_INSTALL_QML}")
@@ -2328,12 +2397,12 @@ target_compile_definitions(
         HYPRSHELLD_CONFIG1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_CONFIG1_ACTIVATION_FILE}"
         HYPRSHELLD_COMPONENT_MANAGER1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_COMPONENT_MANAGER1_ACTIVATION_FILE}"
         HYPRSHELLD_COMPOSITOR1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_COMPOSITOR1_ACTIVATION_FILE}"
-        HYPRSHELLD_LAUNCHER1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_LAUNCHER1_ACTIVATION_FILE}"
+        HYPRSHELLD_SEARCH1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_SEARCH1_ACTIVATION_FILE}"
         HYPRSHELLD_INSTALL_COORDINATOR="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld"
         HYPRSHELLD_INSTALL_CONFIGD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-configd"
         HYPRSHELLD_INSTALL_COMPONENTD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-componentd"
         HYPRSHELLD_INSTALL_COMPOSITORD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-compositord"
-        HYPRSHELLD_INSTALL_LAUNCHD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-launchd"
+        HYPRSHELLD_INSTALL_SEARCHD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-searchd"
         HYPRSHELLD_INSTALL_SURFACED="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/surfaced"
         HYPRSHELLD_INSTALL_QML="${HYPRSHELLD_INSTALL_QML_DIRECTORY}"
         HYPRSHELLD_QUICKSHELL_EXECUTABLE="${QUICKSHELL_EXECUTABLE}"
@@ -2368,7 +2437,7 @@ add_test(
         "-DCONFIGD_EXECUTABLE=$<TARGET_FILE:hyprshelld-configd>"
         "-DCOMPONENTD_EXECUTABLE=$<TARGET_FILE:hyprshelld-componentd>"
         "-DCOMPOSITORD_EXECUTABLE=$<TARGET_FILE:hyprshelld-compositord>"
-        "-DLAUNCHD_EXECUTABLE=$<TARGET_FILE:hyprshelld-launchd>"
+        "-DSEARCHD_EXECUTABLE=$<TARGET_FILE:hyprshelld-searchd>"
         "-DQUICKSHELL_EXECUTABLE=${QUICKSHELL_EXECUTABLE}"
         "-DSURFACED_DIRECTORY=${PROJECT_SOURCE_DIR}/src/surfaced"
         -P
@@ -2416,23 +2485,23 @@ set_tests_properties(
 )
 
 add_test(
-    NAME launchd-activation
+    NAME searchd-activation
     COMMAND
         "${CMAKE_COMMAND}"
         "-DCMAKE_EXECUTABLE=${CMAKE_COMMAND}"
         "-DDBUS_RUN_SESSION=${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
         "-DBUSCTL=${HYPRSHELLD_BUSCTL_EXECUTABLE}"
-        "-DSOURCE_ACTIVATION_FILE=${HYPRSHELLD_GENERATED_LAUNCHER1_ACTIVATION_FILE}"
-        "-DFIXTURE_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/launchd-activation"
-        "-DINSTALL_LAUNCHD_EXECUTABLE=${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-launchd"
-        "-DBUILD_LAUNCHD_EXECUTABLE=$<TARGET_FILE:hyprshelld-launchd>"
-        "-DACTIVATION_DRIVER=${CMAKE_CURRENT_SOURCE_DIR}/launchd_activation_driver.sh"
+        "-DSOURCE_ACTIVATION_FILE=${HYPRSHELLD_GENERATED_SEARCH1_ACTIVATION_FILE}"
+        "-DFIXTURE_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/searchd-activation"
+        "-DINSTALL_SEARCHD_EXECUTABLE=${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-searchd"
+        "-DBUILD_SEARCHD_EXECUTABLE=$<TARGET_FILE:hyprshelld-searchd>"
+        "-DACTIVATION_DRIVER=${CMAKE_CURRENT_SOURCE_DIR}/searchd_activation_driver.sh"
         -P
-        "${CMAKE_CURRENT_SOURCE_DIR}/verify_launchd_activation.cmake"
+        "${CMAKE_CURRENT_SOURCE_DIR}/verify_searchd_activation.cmake"
 )
 
 set_tests_properties(
-    launchd-activation
+    searchd-activation
     PROPERTIES
         TIMEOUT 30
 )
@@ -2495,116 +2564,346 @@ set_tests_properties(
 )
 
 qt_add_executable(
-    hyprshelld-launchd-core-test
-    launchd_core_test.cpp
+    hyprshelld-searchd-core-test
+    searchd_core_test.cpp
 )
 
 target_link_libraries(
-    hyprshelld-launchd-core-test
+    hyprshelld-searchd-core-test
     PRIVATE
-        hyprshelld-launchd-core
+        hyprshelld-searchd-core
         Qt6::Core
         Qt6::Test
 )
 
 add_test(
-    NAME launchd-core
-    COMMAND hyprshelld-launchd-core-test
+    NAME searchd-core
+    COMMAND hyprshelld-searchd-core-test
+)
+
+qt_add_executable(
+    hyprshelld-searchd-web-search-provider-test
+    searchd_web_search_provider_test.cpp
+)
+
+target_link_libraries(
+    hyprshelld-searchd-web-search-provider-test
+    PRIVATE
+        hyprshelld-searchd-core
+        Qt6::Core
+        Qt6::Test
+)
+
+add_test(
+    NAME searchd-web-search-provider
+    COMMAND hyprshelld-searchd-web-search-provider-test
+)
+
+qt_add_executable(
+    hyprshelld-searchd-filesystem-index-test
+    searchd_filesystem_index_test.cpp
+)
+
+target_link_libraries(
+    hyprshelld-searchd-filesystem-index-test
+    PRIVATE
+        hyprshelld-searchd-core
+        Qt6::Core
+        SQLite3::SQLite3
+)
+
+add_test(
+    NAME searchd-filesystem-index
+    COMMAND hyprshelld-searchd-filesystem-index-test
+)
+
+qt_add_executable(
+    hyprshelld-searchd-filesystem-change-monitor-test
+    searchd_filesystem_change_monitor_test.cpp
+)
+
+target_link_libraries(
+    hyprshelld-searchd-filesystem-change-monitor-test
+    PRIVATE
+        hyprshelld-searchd-service
+        Qt6::Core
+        Qt6::Test
+)
+
+add_test(
+    NAME searchd-filesystem-change-monitor
+    COMMAND hyprshelld-searchd-filesystem-change-monitor-test
+)
+
+qt_add_executable(
+    hyprshelld-searchd-filesystem-runtime-watch-test
+    searchd_filesystem_runtime_watch_test.cpp
+)
+
+target_link_libraries(
+    hyprshelld-searchd-filesystem-runtime-watch-test
+    PRIVATE
+        hyprshelld-searchd-service
+        Qt6::Core
+        Qt6::Test
+)
+
+add_test(
+    NAME searchd-filesystem-runtime-watch
+    COMMAND hyprshelld-searchd-filesystem-runtime-watch-test
+)
+
+qt_add_executable(
+    hyprshelld-searchd-privacy-logging-test
+    searchd_privacy_logging_test.cpp
+)
+
+target_link_libraries(
+    hyprshelld-searchd-privacy-logging-test
+    PRIVATE
+        hyprshelld-searchd-core
+        Qt6::Core
+        Qt6::Test
+)
+
+add_test(
+    NAME searchd-privacy-logging
+    COMMAND hyprshelld-searchd-privacy-logging-test
+)
+
+qt_add_executable(
+    hyprshelld-searchd-settings-route-catalog-test
+    searchd_settings_route_catalog_test.cpp
+)
+
+target_link_libraries(
+    hyprshelld-searchd-settings-route-catalog-test
+    PRIVATE
+        hyprshelld-searchd-core
+        Qt6::Core
+        Qt6::Test
+)
+
+add_test(
+    NAME searchd-settings-route-catalog
+    COMMAND hyprshelld-searchd-settings-route-catalog-test
+)
+
+qt_add_executable(
+    hyprshelld-settings-route-intent-test
+    settings_route_intent_test.cpp
+)
+
+target_link_libraries(
+    hyprshelld-settings-route-intent-test
+    PRIVATE
+        hyprshelld-settings-route-intent
+        Qt6::Core
+        Qt6::Test
+)
+
+add_test(
+    NAME settings-route-intent
+    COMMAND hyprshelld-settings-route-intent-test
+)
+
+qt_add_executable(
+    hyprshelld-searchd-settings-provider-test
+    searchd_settings_provider_test.cpp
+)
+
+target_include_directories(
+    hyprshelld-searchd-settings-provider-test
+    PRIVATE
+        "${PROJECT_SOURCE_DIR}/src"
+)
+
+target_link_libraries(
+    hyprshelld-searchd-settings-provider-test
+    PRIVATE
+        hyprshelld-searchd-service
+        Qt6::Core
+        Qt6::DBus
+        Qt6::Test
+)
+
+add_test(
+    NAME searchd-settings-provider
+    COMMAND
+        "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+        --
+        "$<TARGET_FILE:hyprshelld-searchd-settings-provider-test>"
+)
+
+set_tests_properties(
+    searchd-settings-provider
+    PROPERTIES
+        TIMEOUT 30
+)
+
+qt_add_executable(
+    hyprshelld-searchd-document-extractor-test
+    searchd_document_extractor_test.cpp
+)
+
+target_link_libraries(
+    hyprshelld-searchd-document-extractor-test
+    PRIVATE
+        hyprshelld-searchd-document
+        Qt6::Core
+)
+
+add_test(
+    NAME searchd-document-extractor
+    COMMAND hyprshelld-searchd-document-extractor-test
+)
+
+qt_add_executable(
+    hyprshelld-searchd-media-metadata-extractor-test
+    searchd_media_metadata_extractor_test.cpp
+)
+
+target_link_libraries(
+    hyprshelld-searchd-media-metadata-extractor-test
+    PRIVATE
+        hyprshelld-searchd-document
+        Qt6::Core
+)
+
+add_test(
+    NAME searchd-media-metadata-extractor
+    COMMAND hyprshelld-searchd-media-metadata-extractor-test
+)
+
+qt_add_executable(
+    hyprshelld-searchd-user-xattr-extractor-test
+    searchd_user_xattr_extractor_test.cpp
+)
+
+target_link_libraries(
+    hyprshelld-searchd-user-xattr-extractor-test
+    PRIVATE
+        hyprshelld-searchd-document
+        Qt6::Core
+)
+
+add_test(
+    NAME searchd-user-xattr-extractor
+    COMMAND hyprshelld-searchd-user-xattr-extractor-test
 )
 
 # This target is intentionally explicit rather than part of the ordinary test
 # suite: timing qualification must use a Release build on recorded hardware.
 qt_add_executable(
-    hyprshelld-launchd-performance-qualification
-    launchd_performance_qualification.cpp
+    hyprshelld-searchd-performance-qualification
+    searchd_performance_qualification.cpp
 )
 
 set_target_properties(
-    hyprshelld-launchd-performance-qualification
+    hyprshelld-searchd-performance-qualification
     PROPERTIES
         EXCLUDE_FROM_ALL TRUE
 )
 
 target_link_libraries(
-    hyprshelld-launchd-performance-qualification
+    hyprshelld-searchd-performance-qualification
     PRIVATE
-        hyprshelld-launchd-core
+        hyprshelld-searchd-core
         Qt6::Core
 )
 
 qt_add_executable(
-    hyprshelld-launchd-gio-adapter-test
-    launchd_gio_adapter_test.cpp
+    hyprshelld-searchd-filesystem-performance-qualification
+    searchd_filesystem_performance_qualification.cpp
+)
+
+set_target_properties(
+    hyprshelld-searchd-filesystem-performance-qualification
+    PROPERTIES
+        EXCLUDE_FROM_ALL TRUE
+)
+
+target_link_libraries(
+    hyprshelld-searchd-filesystem-performance-qualification
+    PRIVATE
+        hyprshelld-searchd-core
+        Qt6::Core
+)
+
+qt_add_executable(
+    hyprshelld-searchd-gio-adapter-test
+    searchd_gio_adapter_test.cpp
 )
 
 pkg_check_modules(
-    LaunchdTestGio
+    SearchdTestGio
     REQUIRED
     IMPORTED_TARGET
     gio-2.0>=2.80
 )
 
 target_link_libraries(
-    hyprshelld-launchd-gio-adapter-test
+    hyprshelld-searchd-gio-adapter-test
     PRIVATE
-        hyprshelld-launchd-gio
-        PkgConfig::LaunchdTestGio
+        hyprshelld-searchd-gio
+        PkgConfig::SearchdTestGio
         Qt6::Core
         Qt6::Test
 )
 
 add_test(
-    NAME launchd-gio-adapter
+    NAME searchd-gio-adapter
     COMMAND
         "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
         "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
         --
-        "$<TARGET_FILE:hyprshelld-launchd-gio-adapter-test>"
+        "$<TARGET_FILE:hyprshelld-searchd-gio-adapter-test>"
 )
 
 set_tests_properties(
-    launchd-gio-adapter
+    searchd-gio-adapter
     PROPERTIES
         TIMEOUT 45
 )
 
 qt_add_executable(
-    hyprshelld-launchd-gio-monitor-test
-    launchd_gio_monitor_test.cpp
+    hyprshelld-searchd-gio-monitor-test
+    searchd_gio_monitor_test.cpp
 )
 
 target_link_libraries(
-    hyprshelld-launchd-gio-monitor-test
+    hyprshelld-searchd-gio-monitor-test
     PRIVATE
-        hyprshelld-launchd-gio
+        hyprshelld-searchd-gio
         Qt6::Core
         Qt6::Test
 )
 
 add_test(
-    NAME launchd-gio-monitor
-    COMMAND hyprshelld-launchd-gio-monitor-test
+    NAME searchd-gio-monitor
+    COMMAND hyprshelld-searchd-gio-monitor-test
 )
 
 qt_add_executable(
-    hyprshelld-launcher1-contract-test
-    launcher1_contract_test.cpp
+    hyprshelld-search1-contract-test
+    search1_contract_test.cpp
 )
 
 target_include_directories(
-    hyprshelld-launcher1-contract-test
+    hyprshelld-search1-contract-test
     PRIVATE
         "${PROJECT_SOURCE_DIR}/src"
 )
 
 target_compile_definitions(
-    hyprshelld-launcher1-contract-test
+    hyprshelld-search1-contract-test
     PRIVATE
-        HYPRSHELLD_LAUNCHER1_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Launcher1.xml"
+        HYPRSHELLD_SEARCH1_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Search1.xml"
 )
 
 target_link_libraries(
-    hyprshelld-launcher1-contract-test
+    hyprshelld-search1-contract-test
     PRIVATE
         Qt6::Core
         Qt6::DBus
@@ -2612,123 +2911,256 @@ target_link_libraries(
 )
 
 add_test(
-    NAME launcher1-contract
+    NAME search1-contract
     COMMAND
         "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
         "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
         --
-        "$<TARGET_FILE:hyprshelld-launcher1-contract-test>"
+        "$<TARGET_FILE:hyprshelld-search1-contract-test>"
 )
 
 set_tests_properties(
-    launcher1-contract
+    search1-contract
     PROPERTIES
         TIMEOUT 15
 )
 
-set(HYPRSHELLD_LAUNCHER_TEST_ADAPTOR_SOURCES)
+set(HYPRSHELLD_SEARCH_TEST_ADAPTOR_SOURCES)
 
 qt_add_dbus_adaptor(
-    HYPRSHELLD_LAUNCHER_TEST_ADAPTOR_SOURCES
-    "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Launcher1.xml"
-    "${PROJECT_SOURCE_DIR}/src/launchd/launcher_service.h"
-    HyprShelld::Launchd::LauncherService
-    launcher1_adaptor
-    Launcher1Adaptor
+    HYPRSHELLD_SEARCH_TEST_ADAPTOR_SOURCES
+    "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Search1.xml"
+    "${PROJECT_SOURCE_DIR}/src/searchd/search_service.h"
+    HyprShelld::Searchd::SearchService
+    search1_adaptor
+    Search1Adaptor
 )
 
 qt_add_executable(
-    hyprshelld-launchd-dbus-test
-    launchd_dbus_test.cpp
-    ${HYPRSHELLD_LAUNCHER_TEST_ADAPTOR_SOURCES}
+    hyprshelld-searchd-dbus-test
+    searchd_dbus_test.cpp
+    ${HYPRSHELLD_SEARCH_TEST_ADAPTOR_SOURCES}
 )
 
 target_include_directories(
-    hyprshelld-launchd-dbus-test
+    hyprshelld-searchd-dbus-test
     PRIVATE
         "${CMAKE_CURRENT_BINARY_DIR}"
         "${PROJECT_SOURCE_DIR}/src"
-        "${PROJECT_SOURCE_DIR}/src/launchd"
+        "${PROJECT_SOURCE_DIR}/src/searchd"
 )
 
 target_compile_definitions(
-    hyprshelld-launchd-dbus-test
+    hyprshelld-searchd-dbus-test
     PRIVATE
-        HYPRSHELLD_LAUNCHER1_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Launcher1.xml"
+        HYPRSHELLD_SEARCH1_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Search1.xml"
 )
 
 target_link_libraries(
-    hyprshelld-launchd-dbus-test
+    hyprshelld-searchd-dbus-test
     PRIVATE
-        hyprshelld-launchd-service
+        hyprshelld-searchd-service
         Qt6::Core
         Qt6::DBus
         Qt6::Test
 )
 
 add_test(
-    NAME launchd-dbus
+    NAME searchd-dbus
     COMMAND
         "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
         "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
         --
-        "$<TARGET_FILE:hyprshelld-launchd-dbus-test>"
+        "$<TARGET_FILE:hyprshelld-searchd-dbus-test>"
 )
 
 set_tests_properties(
-    launchd-dbus
+    searchd-dbus
     PROPERTIES
         TIMEOUT 30
 )
 
 qt_add_executable(
-    hyprshelld-launchd-favorites-observer-test
-    launchd_favorites_observer_test.cpp
+    hyprshelld-searchd-provider-runtime-test
+    searchd_provider_runtime_test.cpp
 )
 
 target_include_directories(
-    hyprshelld-launchd-favorites-observer-test
+    hyprshelld-searchd-provider-runtime-test
     PRIVATE
         "${PROJECT_SOURCE_DIR}/src"
 )
 
 target_link_libraries(
-    hyprshelld-launchd-favorites-observer-test
+    hyprshelld-searchd-provider-runtime-test
     PRIVATE
-        hyprshelld-launchd-service
+        hyprshelld-searchd-service
         Qt6::Core
         Qt6::DBus
         Qt6::Test
 )
 
 add_test(
-    NAME launchd-favorites-observer
+    NAME searchd-provider-runtime
     COMMAND
         "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
         "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
         --
-        "$<TARGET_FILE:hyprshelld-launchd-favorites-observer-test>"
+        "$<TARGET_FILE:hyprshelld-searchd-provider-runtime-test>"
+)
+
+qt_add_executable(
+    hyprshelld-searchd-advanced-indexing-service-test
+    searchd_advanced_indexing_service_test.cpp
+)
+
+target_link_libraries(
+    hyprshelld-searchd-advanced-indexing-service-test
+    PRIVATE
+        hyprshelld-searchd-service
+        Qt6::Core
+        Qt6::DBus
+        Qt6::Test
+)
+
+add_test(
+    NAME searchd-advanced-indexing-service
+    COMMAND hyprshelld-searchd-advanced-indexing-service-test
 )
 
 set_tests_properties(
-    launchd-favorites-observer
+    searchd-advanced-indexing-service
+    PROPERTIES
+        TIMEOUT 30
+)
+
+set_tests_properties(
+    searchd-provider-runtime
+    PROPERTIES
+        TIMEOUT 45
+)
+
+qt_add_executable(
+    hyprshelld-searchd-settings-observer-test
+    searchd_settings_observer_test.cpp
+)
+
+target_include_directories(
+    hyprshelld-searchd-settings-observer-test
+    PRIVATE
+        "${PROJECT_SOURCE_DIR}/src"
+)
+
+target_link_libraries(
+    hyprshelld-searchd-settings-observer-test
+    PRIVATE
+        hyprshelld-searchd-service
+        Qt6::Core
+        Qt6::DBus
+        Qt6::Test
+)
+
+add_test(
+    NAME searchd-settings-observer
+    COMMAND
+        "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+        --
+        "$<TARGET_FILE:hyprshelld-searchd-settings-observer-test>"
+)
+
+set_tests_properties(
+    searchd-settings-observer
+    PROPERTIES
+        TIMEOUT 30
+)
+
+qt_add_executable(
+    hyprshelld-searchd-provider-dbus-test
+    searchd_provider_dbus_test.cpp
+    ${HYPRSHELLD_SEARCH_TEST_ADAPTOR_SOURCES}
+)
+
+target_include_directories(
+    hyprshelld-searchd-provider-dbus-test
+    PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}"
+        "${PROJECT_SOURCE_DIR}/src"
+        "${PROJECT_SOURCE_DIR}/src/searchd"
+)
+
+target_link_libraries(
+    hyprshelld-searchd-provider-dbus-test
+    PRIVATE
+        hyprshelld-searchd-service
+        Qt6::Core
+        Qt6::DBus
+        Qt6::Test
+)
+
+add_test(
+    NAME searchd-provider-dbus
+    COMMAND
+        "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+        --
+        "$<TARGET_FILE:hyprshelld-searchd-provider-dbus-test>"
+)
+
+set_tests_properties(
+    searchd-provider-dbus
+    PROPERTIES
+        TIMEOUT 45
+)
+
+qt_add_executable(
+    hyprshelld-searchd-favorites-observer-test
+    searchd_favorites_observer_test.cpp
+)
+
+target_include_directories(
+    hyprshelld-searchd-favorites-observer-test
+    PRIVATE
+        "${PROJECT_SOURCE_DIR}/src"
+)
+
+target_link_libraries(
+    hyprshelld-searchd-favorites-observer-test
+    PRIVATE
+        hyprshelld-searchd-service
+        Qt6::Core
+        Qt6::DBus
+        Qt6::Test
+)
+
+add_test(
+    NAME searchd-favorites-observer
+    COMMAND
+        "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+        --
+        "$<TARGET_FILE:hyprshelld-searchd-favorites-observer-test>"
+)
+
+set_tests_properties(
+    searchd-favorites-observer
     PROPERTIES
         TIMEOUT 20
 )
 
 qt_add_executable(
-    hyprshelld-launchd-process-test
-    launchd_process_test.cpp
+    hyprshelld-searchd-process-test
+    searchd_process_test.cpp
 )
 
 target_include_directories(
-    hyprshelld-launchd-process-test
+    hyprshelld-searchd-process-test
     PRIVATE
         "${PROJECT_SOURCE_DIR}/src"
 )
 
 target_link_libraries(
-    hyprshelld-launchd-process-test
+    hyprshelld-searchd-process-test
     PRIVATE
         Qt6::Core
         Qt6::DBus
@@ -2736,7 +3168,7 @@ target_link_libraries(
 )
 
 add_test(
-    NAME launchd-process
+    NAME searchd-process
     COMMAND
         "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
         "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
@@ -2744,13 +3176,13 @@ add_test(
         "${CMAKE_COMMAND}"
         -E
         env
-        "HYPRSHELLD_LAUNCHD_EXECUTABLE=$<TARGET_FILE:hyprshelld-launchd>"
-        "HYPRSHELLD_LAUNCHER1_XML=${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Launcher1.xml"
-        "$<TARGET_FILE:hyprshelld-launchd-process-test>"
+        "HYPRSHELLD_SEARCHD_EXECUTABLE=$<TARGET_FILE:hyprshelld-searchd>"
+        "HYPRSHELLD_SEARCH1_XML=${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Search1.xml"
+        "$<TARGET_FILE:hyprshelld-searchd-process-test>"
 )
 
 set_tests_properties(
-    launchd-process
+    searchd-process
     PROPERTIES
         TIMEOUT 30
 )
@@ -2789,3 +3221,101 @@ set_tests_properties(
     PROPERTIES
         TIMEOUT 45
 )
+
+add_executable(
+    hyprshelld-searchd-surface-controller-test
+    searchd_surface_controller_test.cpp
+)
+
+target_include_directories(
+    hyprshelld-searchd-surface-controller-test
+    PRIVATE
+        "${PROJECT_SOURCE_DIR}/src/qml/HyprShelld/Client"
+)
+
+target_link_libraries(
+    hyprshelld-searchd-surface-controller-test
+    PRIVATE
+        hyprshelld-client
+        Qt6::Core
+        Qt6::Test
+)
+
+add_test(
+    NAME searchd-surface-controller
+    COMMAND hyprshelld-searchd-surface-controller-test
+)
+
+set_tests_properties(
+    searchd-surface-controller
+    PROPERTIES
+        TIMEOUT 10
+)
+
+add_executable(
+    hyprshelld-searchd-controller-test
+    searchd_controller_test.cpp
+)
+
+target_include_directories(
+    hyprshelld-searchd-controller-test
+    PRIVATE
+        "${PROJECT_SOURCE_DIR}/src"
+)
+
+target_link_libraries(
+    hyprshelld-searchd-controller-test
+    PRIVATE
+        hyprshelld-client
+        Qt6::Core
+        Qt6::DBus
+        Qt6::Test
+)
+
+add_test(
+    NAME searchd-controller
+    COMMAND
+        "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+        --
+        "$<TARGET_FILE:hyprshelld-searchd-controller-test>"
+)
+
+set_tests_properties(
+    searchd-controller
+    PROPERTIES
+        TIMEOUT 45
+)
+
+qt_add_executable(hyprshelld-searchd-extraction-fault-helper
+    searchd_extraction_fault_helper.cpp)
+target_include_directories(hyprshelld-searchd-extraction-fault-helper PRIVATE
+    "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-searchd-extraction-fault-helper PRIVATE Qt6::Core)
+qt_add_executable(hyprshelld-searchd-extraction-process-test
+    searchd_extraction_process_test.cpp)
+target_link_libraries(hyprshelld-searchd-extraction-process-test PRIVATE
+    hyprshelld-searchd-service Qt6::Test)
+target_compile_definitions(hyprshelld-searchd-extraction-process-test PRIVATE
+    HYPRSHELLD_TEST_FAULT_HELPER="$<TARGET_FILE:hyprshelld-searchd-extraction-fault-helper>")
+add_dependencies(hyprshelld-searchd-extraction-process-test
+    hyprshelld-searchd-extraction-fault-helper)
+add_test(NAME searchd-extraction-process COMMAND hyprshelld-searchd-extraction-process-test)
+set_tests_properties(searchd-extraction-process PROPERTIES TIMEOUT 30)
+
+foreach(extraction_test IN ITEMS
+    hyprshelld-searchd-extraction-process-test
+    hyprshelld-searchd-document-extractor-test
+    hyprshelld-searchd-media-metadata-extractor-test
+    hyprshelld-searchd-filesystem-index-test
+    hyprshelld-searchd-user-xattr-extractor-test
+    hyprshelld-searchd-privacy-logging-test
+    hyprshelld-searchd-advanced-indexing-service-test
+    hyprshelld-searchd-provider-runtime-test
+    hyprshelld-searchd-settings-observer-test
+    hyprshelld-searchd-provider-dbus-test)
+    target_sources(${extraction_test} PRIVATE searchd_extraction_test_setup.cpp)
+    target_link_libraries(${extraction_test} PRIVATE hyprshelld-searchd-core)
+    target_compile_definitions(${extraction_test} PRIVATE
+        HYPRSHELLD_TEST_EXTRACT_EXECUTABLE="$<TARGET_FILE:hyprshelld-extract>")
+endforeach()

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config/config_values.h"
+#include "config/search_settings.h"
 #include "legacy_workspace_settings.h"
 
 #include <QString>
@@ -67,6 +68,8 @@ struct ConfigState final {
   AppearanceAutomationConfig appearanceAutomation;
   NightLightConfig nightLight;
   QStringList launcherFavoriteDesktopIds;
+  SearchExperienceConfig searchExperience;
+  SearchFilesystemConfig searchFilesystem;
   quint64 revision = 0;
 
   friend bool operator==(const ConfigState &, const ConfigState &) = default;

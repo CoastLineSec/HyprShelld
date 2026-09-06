@@ -51,6 +51,42 @@ Page {
     signal retryApplyRequested()
     signal recoveryRequested()
 
+    function revealRouteEngine(index) {
+        if (index < 0 || index > 2 || Math.floor(index) !== index)
+            return false;
+        root.engineTabIndex = index;
+        windowsRouteRevealTimer.attemptsRemaining = 12;
+        windowsRouteRevealTimer.restart();
+        return true;
+    }
+
+    Timer {
+        id: windowsRouteRevealTimer
+
+        property int attemptsRemaining: 0
+
+        interval: 16
+        repeat: true
+        onTriggered: {
+            const flickable = windowsOptionsScrollView.contentItem
+                as Flickable;
+            if (!flickable || windowsEngineCard.height <= 0
+                    || flickable.height <= 0
+                    || flickable.contentHeight <= flickable.height) {
+                attemptsRemaining -= 1;
+                if (attemptsRemaining <= 0)
+                    stop();
+                return;
+            }
+            const visibleY = windowsEngineCard.mapToItem(flickable, 0, 0).y;
+            const targetY = flickable.contentY + visibleY;
+            const maximumY = Math.max(0,
+                flickable.contentHeight - flickable.height);
+            flickable.contentY = Math.max(0, Math.min(maximumY, targetY));
+            stop();
+        }
+    }
+
     readonly property string layoutId: "hyprland.general.layout"
     readonly property string resizeOnBorderId:
         "hyprland.general.resize_on_border"
@@ -2195,6 +2231,8 @@ Page {
                 }
 
                 Frame {
+                    id: windowsEngineCard
+
                     objectName: "windowsEngineCard"
                     Layout.fillWidth: true
                     padding: 18

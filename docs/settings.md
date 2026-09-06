@@ -1,7 +1,7 @@
 # Settings
 
 HyprShelld Settings provides one place to adjust the bar and its workspace
-switcher; manage ordered Launcher Favorites; change common window appearance,
+switcher; configure Searchd and its ordered application Favorites; change common window appearance,
 input, layout, grouping, focus, and workspace behavior; configure connected
 displays; edit active shortcuts, submaps, per-device profiles, environment
 variables, and permissions; browse the complete pinned Hyprland scalar catalog;
@@ -22,20 +22,116 @@ window geometry. The preview uses illustrative workspaces and applications
 rather than reading or controlling your current session. It remains visible
 while the Bar setting cards scroll beneath it.
 
-Select **Launcher** to manage the ordered Favorites shown by Launchd. Add
-installed applications from the catalog, remove or reorder favorites, replace a
-missing favorite, and save the complete list as one configuration operation.
-The same page shows the current shared shell-border status and theme-color
-swatch. **Open border settings** routes to the existing single writable control
-on the Bar page; Launcher does not store a second border preference. Its content
-padding remains unchanged when the shared border becomes thicker.
-Saved desktop IDs that are no longer installed remain visible for repair rather
-than being discarded. If configuration changes in another client while a local
-draft is open, Settings asks whether to load the newer list or keep the draft;
-it never silently merges the two. Reset restores an empty favorite list. The
-catalog picker has its own filter and refresh states, while a Launchd outage does
-not erase the saved IDs. See [Launchd](launcher.md) for the surface, shortcut,
-application actions, and failure behavior.
+Select **Searchd** to configure its two interfaces and current result providers.
+The **Experience** tab chooses whether the ordinary action opens the
+category-driven **Full launcher** or compact **Search bar**. Both remain
+available. The Search bar keeps separate Applications, Files, Folders, and Web
+sections in that fixed order; the Full launcher searches only the Applications,
+Files, Folders, Settings, or Web category deliberately selected by the user.
+Use **Open Full launcher** or **Open Search bar** on this tab to open either mode
+immediately without changing the default. Custom Hyprland shortcuts can target
+the exact `hyprshelld:full-launcher` or `hyprshelld:search-bar` global dispatcher.
+
+The **Applications** tab enables or disables application results without
+discarding Favorites. Add installed applications from the native catalog,
+remove or reorder favorites, replace a missing favorite, and save the complete
+list as one configuration operation. Saved desktop IDs that are no longer
+installed remain visible for repair. If another client changes the list while a
+local draft is open, Settings asks whether to load the newer list or keep the
+draft; it never silently merges them. Reset restores an empty favorite list.
+
+The **Files & folders** tab starts off disabled and has no implicit whole-home
+root. Add explicitly chosen folders, order them, and add literal root-relative
+exclusion prefixes such as `.git` or `projects/private`. Enabling search requires
+at least one folder. Include hidden items, follow symlinks beneath an accepted
+root, include nested mounted filesystems, and allow remote or network
+filesystems are four independent options and all default off. Roots, exclusions,
+and traversal policy form one draft and are saved together; a concurrent change
+requires an explicit load-newer or keep-draft choice. The baseline local name
+index records each basename, relative parent folder, file-or-folder type, size,
+modification time, selected-root identity, and exclusion policy.
+
+Content indexing is a separate draft and every source defaults off. **Text and
+markup contents** supports exactly `.txt`, `.text`, `.md`, `.markdown`, `.csv`,
+`.tsv`, `.json`, `.xml`, `.html`, `.htm`, and `.xhtml`. **Source-code contents**
+supports exactly `.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hh`, `.hpp`, `.hxx`, `.m`,
+`.mm`, `.cs`, `.java`, `.kt`, `.kts`, `.swift`, `.go`, `.rs`, `.zig`, `.py`,
+`.pyw`, `.rb`, `.php`, `.pl`, `.pm`, `.lua`, `.js`, `.jsx`, `.mjs`, `.cjs`,
+`.ts`, `.tsx`, `.qml`, `.sh`, `.bash`, `.zsh`, `.fish`, `.ps1`, `.css`, `.scss`,
+`.sass`, `.less`, `.sql`, `.cmake`, `.dart`, `.ex`, `.exs`, `.erl`, `.hrl`,
+`.clj`, `.cljs`, `.scala`, `.r`, `.jl`, `.vim`, `.asm`, `.s`, `.v`, `.sv`,
+`.vhd`, and `.vhdl`. Unlisted extensions remain name-only.
+
+**Document contents** extracts text from exactly `.pdf`, `.odt`, `.ods`, `.odp`,
+`.docx`, `.xlsx`, and `.pptx`. **Document properties** independently stores and
+searches only title, author, subject, and keywords from those same seven types.
+Scanned-image PDFs are not OCRed and encrypted documents are skipped. The exact
+per-file input choices are 1, 5, 10, or 25 MiB; 5 MiB is the default. Matched
+excerpts default off and can be enabled only when at least one extracted source
+is selected.
+
+The separate **Metadata** card keeps three more sensitive sources off by
+default. **Photo, music, and video metadata** searches curated EXIF, IPTC, and
+XMP descriptive photo fields plus curated audio/video tags for exactly `.jpg`,
+`.jpeg`, `.tif`, `.tiff`, `.png`, `.webp`, `.mp3`, `.flac`, `.ogg`, `.oga`,
+`.opus`, `.m4a`, `.wav`, `.mp4`, `.m4v`, `.mov`, `.mkv`, and `.webm`.
+**Embedded GPS location** searches coordinates and location text only for the
+six photo extensions; it requires media metadata and is
+forced off when media metadata is turned off. **Textual user tags and extended
+attributes** searches only bounded, valid text from `user.*` attributes on files
+already authorized by the selected roots and traversal policy. System,
+security, trusted, and non-text attributes are excluded.
+
+Searchd stores enabled extracted fields only in its private local SQLite index.
+Content and metadata indexing consume additional CPU, storage, and rebuild time,
+but perform no OCR, macro or embedded-object execution, archive recursion,
+external XML fetch, cloud enrichment, network request, or telemetry. Safe
+policy broadening and manual Rescan/Rebuild build a replacement generation while
+the last committed results remain searchable; newly eligible results appear
+only after it commits. Privacy-tightening changes revoke affected fields
+immediately while their replacement is built. The page saves folders/traversal and content indexing
+through clearly separate buttons. **Restore all defaults** resets both groups
+together: file search off, no roots, every traversal and extraction option off,
+excerpts off, and the 5 MiB limit.
+
+The page visibly lists every version-1 media field: `title`, `subtitle`,
+`description`, `comment`, `creator`, `album-artist`, `album`, `composer`,
+`genre`, `date`, `copyright`, `keywords`, `camera-make`, `camera-model`, `lens`,
+`location-name`, `city`, `state`, `country`, `gps-latitude`, `gps-longitude`, and
+`gps-altitude`. It also discloses the fixed document, media, user-attribute,
+two-second per-file, and 240-code-unit excerpt bounds beside the controls rather
+than presenting those safety limits as hidden preferences.
+
+The lifecycle card reports total indexed files and folders plus distinct **Files
+with content** and **Files with metadata** aggregates. Each file contributes at
+most once to each aggregate even if it supplies several fields; zero remains an
+honest value when its sources are off or no eligible file contributed. Per-root
+health is keyed only by the configured root index, and Settings resolves the
+visible label from the saved root list rather than accepting a path from the
+runtime report. Each row shows indexed files, indexed folders, watched
+directories, and one bounded status: ready, partial, invalid folder, duplicate
+folder, unsupported filesystem, watch unavailable, or resource limit.
+
+**Rescan now** catches up from the complete saved policy, while **Rebuild index**
+is the deeper explicit request to reprocess every supported field. Both use a
+safe full replacement generation, so the lifecycle report remains the authority
+for progress and completion. Rebuild does not claim or perform secure erasure;
+confirmed **Delete stored index** is a separate database-removal action and is
+also explicitly not forensic erasure.
+
+The **Web** tab independently enables one explicit default-browser result and
+chooses DuckDuckGo, Google, Microsoft Bing, Brave Search, Startpage, Ecosia,
+Yahoo, Qwant, Kagi, or Mojeek. DuckDuckGo is the default. Searchd makes no
+suggestion request, DNS lookup, or browser action while text is being entered;
+only activating the finished result opens the encoded query. Kagi credentials,
+if required, remain in the browser rather than Searchd.
+
+The Experience tab also shows the current shared shell-border status and theme
+color. **Open border settings** routes to the existing single writable control
+on the Bar page; Searchd does not store another border preference, and the Full
+launcher's content padding remains unchanged when the shared border becomes
+thicker. See [Full launcher](launcher.md) for its shortcut, application actions,
+and failure behavior.
 
 Select **Hyprland** for the compositor configuration hub. Its cards route to
 Appearance, Input, per-device profiles, Windows & Layout, Displays, Workspaces,

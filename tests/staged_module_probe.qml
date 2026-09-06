@@ -102,7 +102,7 @@ TestCase {
         compare(runtimeStatus.active, false);
         compare(runtimeStatus.available, false);
         compare(runtimeStatus.targetState, "unknown");
-        compare(runtimeStatus.launcherState, "unknown");
+        compare(runtimeStatus.searchState, "unknown");
 
         verify(LauncherController.categoryModel !== null);
         compare(LauncherController.categoryModel.count, 11);

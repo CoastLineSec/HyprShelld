@@ -26,7 +26,7 @@ Frame {
     property string configurationState: "unknown"
     property string componentManagerState: "unknown"
     property string compositorState: "unknown"
-    property string launcherState: "unknown"
+    property string searchState: "unknown"
     property string surfaceState: "unknown"
 
     readonly property var failedComponentUnits: {
@@ -36,7 +36,7 @@ Frame {
                 if (unitName === "hyprshelld-configd.service"
                         || unitName === "hyprshelld-componentd.service"
                         || unitName === "hyprshelld-compositord.service"
-                        || unitName === "hyprshelld-launchd.service"
+                        || unitName === "hyprshelld-searchd.service"
                         || unitName === "hyprshelld-surfaced.service")
                     units.push(unitName);
             }
@@ -54,8 +54,8 @@ Frame {
             units.push("hyprshelld-componentd.service");
         if (compositorState === "failed")
             units.push("hyprshelld-compositord.service");
-        if (launcherState === "failed")
-            units.push("hyprshelld-launchd.service");
+        if (searchState === "failed")
+            units.push("hyprshelld-searchd.service");
         if (surfaceState === "failed")
             units.push("hyprshelld-surfaced.service");
         return units;
@@ -102,8 +102,8 @@ Frame {
             return qsTr("Component manager");
         if (unitName === "hyprshelld-compositord.service")
             return qsTr("Compositor settings");
-        if (unitName === "hyprshelld-launchd.service")
-            return qsTr("Application launcher");
+        if (unitName === "hyprshelld-searchd.service")
+            return qsTr("Searchd");
         if (unitName === "hyprshelld-surfaced.service")
             return qsTr("Desktop shell");
         return qsTr("Shell component");
@@ -118,8 +118,8 @@ Frame {
             return qsTr("Provides the installed component catalog.");
         if (unitName === "hyprshelld-compositord.service")
             return qsTr("Validates and applies managed compositor configuration.");
-        if (unitName === "hyprshelld-launchd.service")
-            return qsTr("Indexes installed applications and performs trusted launcher actions.");
+        if (unitName === "hyprshelld-searchd.service")
+            return qsTr("Provides application launching and local search results.");
         if (unitName === "hyprshelld-surfaced.service")
             return qsTr("Displays the bar and other desktop surfaces.");
         return qsTr("Provides part of the HyprShelld desktop.");

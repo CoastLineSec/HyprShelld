@@ -17,6 +17,11 @@ qt_add_qml_module(
         LauncherApplicationTile.qml
         LauncherCategoryPicker.qml
         LauncherPanel.qml
+        SearchBarPanel.qml
+        SearchResultList.qml
+        SearchResultRow.qml
+        SearchResultSection.qml
+        SearchSourcePicker.qml
         WorkspaceSwitcher.qml
 )
 

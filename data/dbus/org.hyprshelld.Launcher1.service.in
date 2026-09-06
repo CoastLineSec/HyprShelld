@@ -1,4 +1,0 @@
-[D-BUS Service]
-Name=org.hyprshelld.Launcher1
-Exec=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-launchd
-SystemdService=hyprshelld-launchd.service

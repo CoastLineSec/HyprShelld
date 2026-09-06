@@ -10,7 +10,7 @@ namespace {
 const QString configUnit = QStringLiteral("hyprshelld-configd.service");
 const QString componentUnit = QStringLiteral("hyprshelld-componentd.service");
 const QString compositorUnit = QStringLiteral("hyprshelld-compositord.service");
-const QString launcherUnit = QStringLiteral("hyprshelld-launchd.service");
+const QString searchUnit = QStringLiteral("hyprshelld-searchd.service");
 const QString surfaceUnit = QStringLiteral("hyprshelld-surfaced.service");
 
 } // namespace
@@ -27,14 +27,14 @@ private slots:
                 configUnit,
                 componentUnit,
                 compositorUnit,
-                launcherUnit,
+                searchUnit,
                 surfaceUnit,
             })
         );
         QVERIFY(CoordinatorPolicy::isKnown(configUnit));
         QVERIFY(CoordinatorPolicy::isKnown(componentUnit));
         QVERIFY(CoordinatorPolicy::isKnown(compositorUnit));
-        QVERIFY(CoordinatorPolicy::isKnown(launcherUnit));
+        QVERIFY(CoordinatorPolicy::isKnown(searchUnit));
         QVERIFY(CoordinatorPolicy::isKnown(surfaceUnit));
         QVERIFY(!CoordinatorPolicy::isKnown(QStringLiteral("hyprshelld.service")));
         QVERIFY(!CoordinatorPolicy::isKnown(configUnit + QLatin1Char(' ')));
@@ -66,7 +66,7 @@ private slots:
             {configUnit, QStringLiteral("failed")},
             {componentUnit, QStringLiteral("active")},
             {compositorUnit, QStringLiteral("active")},
-            {launcherUnit, QStringLiteral("active")},
+            {searchUnit, QStringLiteral("active")},
             {surfaceUnit, QStringLiteral("active")},
         }));
         QVERIFY(!policy.healthy());
@@ -119,14 +119,14 @@ private slots:
             QStringLiteral("4 HyprShelld components need attention.")
         );
 
-        QVERIFY(policy.applySnapshot({{launcherUnit, QStringLiteral("failed")}}));
+        QVERIFY(policy.applySnapshot({{searchUnit, QStringLiteral("failed")}}));
         QCOMPARE(
             policy.failedUnits(),
             QStringList({
                 componentUnit,
                 compositorUnit,
                 configUnit,
-                launcherUnit,
+                searchUnit,
                 surfaceUnit,
             })
         );
@@ -138,16 +138,16 @@ private slots:
         QVERIFY(policy.applySnapshot({{configUnit, QStringLiteral("active")}}));
         QCOMPARE(
             policy.failedUnits(),
-            QStringList({componentUnit, compositorUnit, launcherUnit, surfaceUnit})
+            QStringList({componentUnit, compositorUnit, searchUnit, surfaceUnit})
         );
         QVERIFY(policy.applySnapshot({{componentUnit, QStringLiteral("active")}}));
         QCOMPARE(
             policy.failedUnits(),
-            QStringList({compositorUnit, launcherUnit, surfaceUnit})
+            QStringList({compositorUnit, searchUnit, surfaceUnit})
         );
         QVERIFY(policy.applySnapshot({{compositorUnit, QStringLiteral("active")}}));
-        QCOMPARE(policy.failedUnits(), QStringList({launcherUnit, surfaceUnit}));
-        QVERIFY(policy.applySnapshot({{launcherUnit, QStringLiteral("active")}}));
+        QCOMPARE(policy.failedUnits(), QStringList({searchUnit, surfaceUnit}));
+        QVERIFY(policy.applySnapshot({{searchUnit, QStringLiteral("active")}}));
         QCOMPARE(policy.failedUnits(), QStringList({surfaceUnit}));
         QVERIFY(policy.applySnapshot({{surfaceUnit, QStringLiteral("active")}}));
         QVERIFY(policy.healthy());

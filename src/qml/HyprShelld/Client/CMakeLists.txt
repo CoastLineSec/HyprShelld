@@ -2,12 +2,18 @@ set(HYPRSHELLD_CONFIG_CLIENT_PROXY_SOURCES)
 
 set(HYPRSHELLD_COORDINATOR_CLIENT_PROXY_SOURCES)
 
-set(HYPRSHELLD_LAUNCHER_CLIENT_PROXY_SOURCES)
+set(HYPRSHELLD_SEARCH_CLIENT_PROXY_SOURCES)
 
 qt_add_dbus_interface(
     HYPRSHELLD_COORDINATOR_CLIENT_PROXY_SOURCES
     "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Coordinator1.xml"
     coordinator1_interface
+)
+
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Config1.xml"
+    PROPERTIES
+        INCLUDE "config/search_settings.h"
 )
 
 qt_add_dbus_interface(
@@ -17,15 +23,15 @@ qt_add_dbus_interface(
 )
 
 set_source_files_properties(
-    "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Launcher1.xml"
+    "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Search1.xml"
     PROPERTIES
-        INCLUDE "launchd/launcher1_dbus_types.h"
+        INCLUDE "searchd/search1_dbus_types.h"
 )
 
 qt_add_dbus_interface(
-    HYPRSHELLD_LAUNCHER_CLIENT_PROXY_SOURCES
-    "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Launcher1.xml"
-    launcher1_interface
+    HYPRSHELLD_SEARCH_CLIENT_PROXY_SOURCES
+    "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Search1.xml"
+    search1_interface
 )
 
 qt_add_qml_module(
@@ -49,6 +55,12 @@ qt_add_qml_module(
         launcher_controller.h
         launcher_models.cpp
         launcher_models.h
+        search_result_model.cpp
+        search_result_model.h
+        searchd_controller.cpp
+        searchd_controller.h
+        searchd_surface_controller.cpp
+        searchd_surface_controller.h
         compositor_option_catalog.cpp
         compositor_option_catalog.h
         compositor_snapshot_editor.cpp
@@ -61,7 +73,7 @@ qt_add_qml_module(
         shell_runtime_status.h
         ${HYPRSHELLD_COORDINATOR_CLIENT_PROXY_SOURCES}
         ${HYPRSHELLD_CONFIG_CLIENT_PROXY_SOURCES}
-        ${HYPRSHELLD_LAUNCHER_CLIENT_PROXY_SOURCES}
+        ${HYPRSHELLD_SEARCH_CLIENT_PROXY_SOURCES}
 )
 
 target_include_directories(
@@ -71,6 +83,12 @@ target_include_directories(
     PRIVATE
         "${CMAKE_CURRENT_BINARY_DIR}"
         "${PROJECT_SOURCE_DIR}/src"
+)
+
+target_compile_definitions(
+    hyprshelld-client
+    PRIVATE
+        HYPRCTL_EXECUTABLE="${HYPRCTL_EXECUTABLE}"
 )
 
 target_link_libraries(

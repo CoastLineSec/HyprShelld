@@ -155,6 +155,42 @@ Page {
     signal windowSpacingSyncRequested(bool sync)
     signal retrySharedSpacingSyncRequested()
 
+    function revealRouteTab(index) {
+        if (index !== 0 && index !== 1)
+            return false;
+        root.appearanceTabIndex = index;
+        appearanceRouteRevealTimer.attemptsRemaining = 12;
+        appearanceRouteRevealTimer.restart();
+        return true;
+    }
+
+    Timer {
+        id: appearanceRouteRevealTimer
+
+        property int attemptsRemaining: 0
+
+        interval: 16
+        repeat: true
+        onTriggered: {
+            const flickable = appearanceOptionsScrollView.contentItem
+                as Flickable;
+            if (!flickable || appearanceTabBar.height <= 0
+                    || flickable.height <= 0
+                    || flickable.contentHeight <= flickable.height) {
+                attemptsRemaining -= 1;
+                if (attemptsRemaining <= 0)
+                    stop();
+                return;
+            }
+            const visibleY = appearanceTabBar.mapToItem(flickable, 0, 0).y;
+            const targetY = flickable.contentY + visibleY;
+            const maximumY = Math.max(0,
+                flickable.contentHeight - flickable.height);
+            flickable.contentY = Math.max(0, Math.min(maximumY, targetY));
+            stop();
+        }
+    }
+
     readonly property string borderSizeId: "hyprland.general.border_size"
     readonly property string roundingId: "hyprland.decoration.rounding"
     readonly property string roundingPowerId:

@@ -1,5 +1,5 @@
-#include "launchd/launcher1_dbus_types.h"
 #include "launcher_controller.h"
+#include "searchd/search1_dbus_types.h"
 
 #include <QDBusConnection>
 #include <QDBusContext>
@@ -16,19 +16,19 @@
 
 namespace {
 
-using HyprShelld::Launcher1::ActionRow;
-using HyprShelld::Launcher1::ActionRows;
-using HyprShelld::Launcher1::ApplicationRow;
-using HyprShelld::Launcher1::ApplicationRows;
-using HyprShelld::Launcher1::QueryRow;
-using HyprShelld::Launcher1::QueryRows;
+using HyprShelld::Search1::ApplicationActionRow;
+using HyprShelld::Search1::ApplicationActionRows;
+using HyprShelld::Search1::ApplicationQueryRow;
+using HyprShelld::Search1::ApplicationQueryRows;
+using HyprShelld::Search1::ApplicationRow;
+using HyprShelld::Search1::ApplicationRows;
 
-const QString serviceName = QStringLiteral("org.hyprshelld.Launcher1");
-const QString objectPath = QStringLiteral("/org/hyprshelld/Launcher1");
+const QString serviceName = QStringLiteral("org.hyprshelld.Search1");
+const QString objectPath = QStringLiteral("/org/hyprshelld/Search1");
 const QString staleError =
-    QStringLiteral("org.hyprshelld.Launcher1.Error.StaleCatalog");
+    QStringLiteral("org.hyprshelld.Search1.Error.StaleCatalog");
 const QString canceledError =
-    QStringLiteral("org.hyprshelld.Launcher1.Error.RequestCanceled");
+    QStringLiteral("org.hyprshelld.Search1.Error.RequestCanceled");
 
 ApplicationRow application(const int index, const bool hasActions = false) {
   return {
@@ -42,7 +42,8 @@ ApplicationRow application(const int index, const bool hasActions = false) {
   };
 }
 
-QueryRow queryRow(const ApplicationRow &row, const QString &matchClass) {
+ApplicationQueryRow queryRow(const ApplicationRow &row,
+                             const QString &matchClass) {
   return {
       .desktopId = row.desktopId,
       .name = row.name,
@@ -60,9 +61,9 @@ QSet<QString> keySet(const QVariantMap &map) {
   return QSet<QString>(keys.cbegin(), keys.cend());
 }
 
-class FakeLauncher final : public QObject, protected QDBusContext {
+class FakeSearch final : public QObject, protected QDBusContext {
   Q_OBJECT
-  Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.Launcher1")
+  Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.Search1")
 
 public:
   enum class RowFault {
@@ -75,7 +76,7 @@ public:
     OutOfContractNextOffset,
   };
 
-  explicit FakeLauncher(QDBusConnection connection)
+  explicit FakeSearch(QDBusConnection connection)
       : connection_(std::move(connection)) {}
 
   bool start() {
@@ -119,7 +120,7 @@ public:
     applications_ = std::move(applications);
   }
 
-  void setActions(const QString &desktopId, ActionRows actions) {
+  void setActions(const QString &desktopId, ApplicationActionRows actions) {
     actions_.insert(desktopId, std::move(actions));
   }
 
@@ -129,7 +130,7 @@ public:
     generation_ = generation;
     errorCode_ = std::move(errorCode);
     if (publish && running_) {
-      emit CatalogChanged(status_, generation_, errorCode_);
+      emit ApplicationCatalogChanged(status_, generation_, errorCode_);
     }
   }
 
@@ -154,7 +155,7 @@ public:
 
   [[nodiscard]] int maximumHeldQueries() const { return maximumHeldQueries_; }
 
-  bool completeHeldQuery(const QString &requestId, QueryRows rows,
+  bool completeHeldQuery(const QString &requestId, ApplicationQueryRows rows,
                          const qulonglong generation) {
     const auto found = heldQueries_.find(requestId);
     if (found == heldQueries_.end())
@@ -184,13 +185,15 @@ public:
   [[nodiscard]] int refreshCount() const { return refreshCount_; }
 
 public slots:
-  QString GetCatalogState(qulonglong &generation, QString &errorCode) {
+  QString GetApplicationCatalogState(qulonglong &generation,
+                                     QString &errorCode) {
     generation = generation_;
     errorCode = errorCode_;
     return status_;
   }
 
-  QString RefreshCatalog(qulonglong &generation, QString &errorCode) {
+  QString RefreshApplicationCatalog(qulonglong &generation,
+                                    QString &errorCode) {
     ++refreshCount_;
     generation = generation_;
     errorCode = errorCode_;
@@ -237,10 +240,12 @@ public slots:
     return rows;
   }
 
-  QueryRows QueryApplications(const QString &requestId,
-                              const qulonglong expectedGeneration,
-                              const QString &query, const QString &category,
-                              const uint limit, qulonglong &generation) {
+  ApplicationQueryRows QueryApplications(const QString &requestId,
+                                         const qulonglong expectedGeneration,
+                                         const QString &query,
+                                         const QString &category,
+                                         const uint limit,
+                                         qulonglong &generation) {
     Q_UNUSED(category)
     queryRequests_.append(requestId);
     if (expectedGeneration != generation_) {
@@ -249,7 +254,7 @@ public slots:
       return {};
     }
 
-    QueryRows rows;
+    ApplicationQueryRows rows;
     for (const auto &row : applications_) {
       if (!row.name.contains(query, Qt::CaseInsensitive))
         continue;
@@ -293,7 +298,8 @@ public slots:
     heldQueries_.erase(found);
   }
 
-  ActionRows ListActions(const qulonglong expectedGeneration,
+  ApplicationActionRows
+  ListApplicationActions(const qulonglong expectedGeneration,
                          const QString &desktopId, qulonglong &generation) {
     generation =
         actionFault_ == RowFault::BadGeneration ? generation_ + 1 : generation_;
@@ -318,9 +324,9 @@ public slots:
     return rows;
   }
 
-  QString Activate(const qulonglong expectedGeneration,
-                   const QString &desktopId, const QString &actionId,
-                   const QString &activationToken) {
+  QString ActivateApplication(const qulonglong expectedGeneration,
+                              const QString &desktopId, const QString &actionId,
+                              const QString &activationToken) {
     activationDesktopId_ = desktopId;
     activationActionId_ = actionId;
     activationToken_ = activationToken;
@@ -329,8 +335,8 @@ public slots:
   }
 
 signals:
-  void CatalogChanged(const QString &status, qulonglong generation,
-                      const QString &errorCode);
+  void ApplicationCatalogChanged(const QString &status, qulonglong generation,
+                                 const QString &errorCode);
 
 private:
   QDBusConnection connection_;
@@ -338,7 +344,7 @@ private:
   qulonglong generation_ = 1;
   QString errorCode_ = QStringLiteral("none");
   ApplicationRows applications_;
-  QHash<QString, ActionRows> actions_;
+  QHash<QString, ApplicationActionRows> actions_;
   RowFault rowFault_ = RowFault::None;
   RowFault actionFault_ = RowFault::None;
   bool holdQueries_ = false;
@@ -365,10 +371,10 @@ private slots:
   void initTestCase() {
     qDBusRegisterMetaType<ApplicationRow>();
     qDBusRegisterMetaType<ApplicationRows>();
-    qDBusRegisterMetaType<QueryRow>();
-    qDBusRegisterMetaType<QueryRows>();
-    qDBusRegisterMetaType<ActionRow>();
-    qDBusRegisterMetaType<ActionRows>();
+    qDBusRegisterMetaType<ApplicationQueryRow>();
+    qDBusRegisterMetaType<ApplicationQueryRows>();
+    qDBusRegisterMetaType<ApplicationActionRow>();
+    qDBusRegisterMetaType<ApplicationActionRows>();
 
     QVERIFY2(clientBus_.isConnected(),
              qPrintable(clientBus_.lastError().message()));
@@ -615,13 +621,13 @@ private slots:
     for (int index = 0; index < 70; ++index)
       rows.append(application(index));
 
-    const QList<FakeLauncher::RowFault> faults{
-        FakeLauncher::RowFault::Duplicate,
-        FakeLauncher::RowFault::Malformed,
-        FakeLauncher::RowFault::Oversized,
-        FakeLauncher::RowFault::BadGeneration,
-        FakeLauncher::RowFault::StuckPage,
-        FakeLauncher::RowFault::OutOfContractNextOffset,
+    const QList<FakeSearch::RowFault> faults{
+        FakeSearch::RowFault::Duplicate,
+        FakeSearch::RowFault::Malformed,
+        FakeSearch::RowFault::Oversized,
+        FakeSearch::RowFault::BadGeneration,
+        FakeSearch::RowFault::StuckPage,
+        FakeSearch::RowFault::OutOfContractNextOffset,
     };
     for (const auto fault : faults) {
       service_.reset();
@@ -635,7 +641,7 @@ private slots:
                QStringLiteral("invalid-catalog"));
       QCOMPARE(controller.catalogUsable(), false);
       QCOMPARE(controller.applicationModel()->count(), 0);
-      if (fault == FakeLauncher::RowFault::OutOfContractNextOffset)
+      if (fault == FakeSearch::RowFault::OutOfContractNextOffset)
         QCOMPARE(service_.browseOffsets(), QList<uint>{0U});
       service_.stop();
     }
@@ -645,7 +651,7 @@ private slots:
     QVERIFY(service_.start());
     HyprShelld::LauncherController controller(clientBus_, nullptr);
     QTRY_VERIFY_WITH_TIMEOUT(controller.catalogUsable(), 3000);
-    service_.setRowFault(FakeLauncher::RowFault::Malformed);
+    service_.setRowFault(FakeSearch::RowFault::Malformed);
     controller.requestFilter(QStringLiteral("Application"));
     QTRY_COMPARE_WITH_TIMEOUT(service_.queryRequests().size(), 1, 3000);
     QTRY_VERIFY_WITH_TIMEOUT(!controller.queryPending(), 3000);
@@ -683,13 +689,13 @@ private slots:
              QSet<QString>({QStringLiteral("actionId"), QStringLiteral("name"),
                             QStringLiteral("iconSource")}));
 
-    service_.setActionFault(FakeLauncher::RowFault::Duplicate);
+    service_.setActionFault(FakeSearch::RowFault::Duplicate);
     controller.requestActions(row.desktopId);
     QTRY_VERIFY_WITH_TIMEOUT(!controller.actionsPending(), 3000);
     QCOMPARE(controller.actionModel()->count(), 0);
     QVERIFY(!controller.actionErrorText().isEmpty());
 
-    service_.setActionFault(FakeLauncher::RowFault::Oversized);
+    service_.setActionFault(FakeSearch::RowFault::Oversized);
     controller.requestActions(row.desktopId);
     QTRY_VERIFY_WITH_TIMEOUT(!controller.actionsPending(), 3000);
     QCOMPARE(controller.actionModel()->count(), 0);
@@ -783,8 +789,8 @@ private:
   QDBusConnection replacementBus_ = QDBusConnection::connectToBus(
       QDBusConnection::SessionBus,
       QStringLiteral("launcher-controller-replacement-test"));
-  FakeLauncher service_{serviceBus_};
-  FakeLauncher replacement_{replacementBus_};
+  FakeSearch service_{serviceBus_};
+  FakeSearch replacement_{replacementBus_};
 };
 
 QTEST_GUILESS_MAIN(LauncherControllerTest)

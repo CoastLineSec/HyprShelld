@@ -1,0 +1,456 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE node PUBLIC
+  "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+  "https://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node name="/org/hyprshelld/Search1">
+  <interface name="org.hyprshelld.Search1">
+    <!--
+      Returns one stable state tuple. status is one of initializing, ready,
+      degraded, or unavailable. generation is zero until the first complete
+      immutable application projection is published. A nonzero generation binds
+      both the exact application catalog and the complete ordered Favorites
+      configuration; either effective change invalidates the prior generation.
+      errorCode is one of none, source-unavailable, invalid-catalog,
+      generation-exhausted, or monitor-unavailable. A degraded catalog remains
+      queryable at the retained generation. monitor-unavailable means the
+      worker can refresh manually but cannot establish automatic monitoring.
+    -->
+    <method name="GetApplicationCatalogState">
+      <arg name="status" type="s" direction="out"/>
+      <arg name="generation" type="t" direction="out"/>
+      <arg name="errorCode" type="s" direction="out"/>
+    </method>
+
+    <!--
+      Queues one refresh on the catalog worker without blocking the D-Bus
+      thread. Its delayed reply is the stable tuple after that exact attempt.
+
+      Errors:
+        org.hyprshelld.Search1.Error.CatalogUnavailable
+        org.hyprshelld.Search1.Error.TooManyRequests
+    -->
+    <method name="RefreshApplicationCatalog">
+      <arg name="status" type="s" direction="out"/>
+      <arg name="generation" type="t" direction="out"/>
+      <arg name="errorCode" type="s" direction="out"/>
+    </method>
+
+    <!--
+      Returns one deterministic page from the exact expected application
+      projection generation.
+      category is one of all, favorites, development, internet, office,
+      graphics, audio-video, games, system, utilities, or other. offset is at
+      most 65535 and limit is 1 through 64. Each row is
+      (desktopId, name, genericName, comment, themedIconName, hasActions).
+      No Exec line, argv, working directory, activation mechanics,
+      Desktop Entry source path, or native GIO handle crosses this interface.
+      Desktop IDs and names are at most 512 UTF-16 code units, generic names
+      are at most 512, comments at most 2048, and themed-icon names at most
+      512. Invalid required display fields omit that record; invalid optional
+      fields become empty. Every reply remains below 4 MiB.
+
+      Errors:
+        org.hyprshelld.Search1.Error.InvalidRequest
+        org.hyprshelld.Search1.Error.CatalogUnavailable
+        org.hyprshelld.Search1.Error.StaleCatalog
+    -->
+    <method name="ListApplications">
+      <arg name="expectedGeneration" type="t" direction="in"/>
+      <arg name="category" type="s" direction="in"/>
+      <arg name="offset" type="u" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="applications" type="a(sssssb)" direction="out"/>
+      <arg name="generation" type="t" direction="out"/>
+      <arg name="nextOffset" type="u" direction="out"/>
+      <arg name="hasMore" type="b" direction="out"/>
+      <annotation
+        name="org.qtproject.QtDBus.QtTypeName.Out0"
+        value="HyprShelld::Search1::ApplicationRows"/>
+    </method>
+
+    <!--
+      Runs one bounded application query against the exact expected application
+      projection generation without blocking the D-Bus thread.
+      requestId is a caller-scoped 1-to-128-character ASCII identifier, query
+      is nonblank, at most 256 UTF-16 code units after input validation, and at
+      most 64 normalized Unicode scalars; limit is 1 through 64.
+      Each result row extends the browse row with closed matchClass and
+      matchField strings. Normalized match offsets are deliberately private:
+      they cannot safely index the original display string.
+      A caller must use an asynchronous D-Bus call if it may cancel the
+      request. At most four requests per caller and eight application queries
+      globally may be pending; other providers have independent bounds and
+      worker pools. QueryApplications is unavailable while Config1 explicitly
+      disables application results; ListApplications and configured Favorites
+      remain available so Settings and launch surfaces retain catalog state.
+
+      Errors:
+        org.hyprshelld.Search1.Error.InvalidRequest
+        org.hyprshelld.Search1.Error.CatalogUnavailable
+        org.hyprshelld.Search1.Error.StaleCatalog
+        org.hyprshelld.Search1.Error.RequestAlreadyActive
+        org.hyprshelld.Search1.Error.TooManyRequests
+        org.hyprshelld.Search1.Error.RequestCanceled
+    -->
+    <method name="QueryApplications">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="expectedGeneration" type="t" direction="in"/>
+      <arg name="query" type="s" direction="in"/>
+      <arg name="category" type="s" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="applications" type="a(sssssbss)" direction="out"/>
+      <arg name="generation" type="t" direction="out"/>
+      <annotation
+        name="org.qtproject.QtDBus.QtTypeName.Out0"
+        value="HyprShelld::Search1::ApplicationQueryRows"/>
+    </method>
+
+    <!--
+      Cancels every pending provider query with this request ID owned by the
+      calling unique bus name. Unknown or already-complete request IDs are an
+      idempotent success. Each matching pending query completes its original
+      reply with RequestCanceled. Provider-qualified internal reservations let
+      Applications, Files, and Folders use the same caller-scoped request ID
+      concurrently.
+
+      Errors:
+        org.hyprshelld.Search1.Error.InvalidRequest
+    -->
+    <method name="CancelQuery">
+      <arg name="requestId" type="s" direction="in"/>
+    </method>
+
+    <!--
+      Returns only actions declared by the selected Desktop Entry at the exact
+      expected application projection generation. Each row is (actionId, displayName,
+      themedIconName), with at most 64 rows. Action IDs are at most 256 UTF-16
+      code units; names and safe themed-icon names are at most 512. The icon
+      field is optional. The native GIO catalog intentionally leaves it empty:
+      GDesktopAppInfo exposes action IDs and localized names but no action-icon
+      accessor, and Searchd does not parse Desktop Entry action groups again.
+
+      Errors:
+        org.hyprshelld.Search1.Error.InvalidRequest
+        org.hyprshelld.Search1.Error.CatalogUnavailable
+        org.hyprshelld.Search1.Error.StaleCatalog
+        org.hyprshelld.Search1.Error.EntryUnavailable
+    -->
+    <method name="ListApplicationActions">
+      <arg name="expectedGeneration" type="t" direction="in"/>
+      <arg name="desktopId" type="s" direction="in"/>
+      <arg name="actions" type="a(sss)" direction="out"/>
+      <arg name="generation" type="t" direction="out"/>
+      <annotation
+        name="org.qtproject.QtDBus.QtTypeName.Out0"
+        value="HyprShelld::Search1::ApplicationActionRows"/>
+    </method>
+
+    <!--
+      Activates one catalog identity from the exact expected application
+      projection generation through the typed GIO backend. Empty
+      actionId selects the primary application action. activationToken is an
+      optional Wayland launch token. Desktop ID, nonempty action ID, and token
+      are bounded to 512, 256, and 4096 UTF-16 code units respectively. All
+      text is well-formed and contains no control characters. No arbitrary
+      command is accepted and the token is never echoed or logged.
+      The result is one closed status: accepted, catalog-unavailable, stale-catalog,
+      entry-unavailable, action-unavailable, terminal-unavailable,
+      activation-context-unavailable, or launch-rejected.
+      Only malformed inputs are D-Bus errors; activation outcomes use only the
+      closed result.
+
+      Errors:
+        org.hyprshelld.Search1.Error.InvalidRequest
+        org.hyprshelld.Search1.Error.TooManyRequests
+    -->
+    <method name="ActivateApplication">
+      <arg name="expectedGeneration" type="t" direction="in"/>
+      <arg name="desktopId" type="s" direction="in"/>
+      <arg name="actionId" type="s" direction="in"/>
+      <arg name="activationToken" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!--
+      Returns the complete filesystem provider lifecycle snapshot. status is
+      one of off, needs-folders, building, ready, updating, changes-delayed,
+      partial, failed, or deleting. A successful generation is ready only
+      while its complete recursive change-monitoring plan is active;
+      changes-delayed retains a queryable generation when changes cannot be
+      observed promptly. updating retains the previous committed generation
+      while a same-policy refresh or safe policy broadening builds beside it;
+      failed with a nonzero generation reports a failed replacement while
+      retaining that committed generation. A nonzero generation is queryable
+      only in ready, updating, changes-delayed, partial, or failed.
+      off always has generation zero and is never queryable, but may retain
+      indexSizeBytes and the last committed counts, health, diagnostics, and
+      success time as stored-index evidence for the separate Delete action.
+      After a service restart, an existing exact private database is reported
+      at least through indexSizeBytes without opening it for queries.
+      lastSuccessMilliseconds is -1 until the first successful generation or
+      after successful deletion. skippedCounts is the complete
+      fixed list of bounded diagnostic counters and contains no path or name.
+      indexedContentFiles and indexedMetadataFiles count files with committed
+      searchable content and metadata respectively. rootHealth has at most one
+      path-free row per configured root in Config1 order. Each row is
+      (configuredRootIndex, status, indexedFiles, indexedFolders,
+      watchedDirectories); status is exactly ready, partial, invalid-root,
+      duplicate-root, unsupported-filesystem, watch-unavailable, or
+      resource-limit.
+    -->
+    <method name="GetFilesystemIndexState">
+      <arg name="status" type="s" direction="out"/>
+      <arg name="configRevision" type="t" direction="out"/>
+      <arg name="generation" type="t" direction="out"/>
+      <arg name="indexedFiles" type="t" direction="out"/>
+      <arg name="indexedFolders" type="t" direction="out"/>
+      <arg name="indexedContentFiles" type="t" direction="out"/>
+      <arg name="indexedMetadataFiles" type="t" direction="out"/>
+      <arg name="indexSizeBytes" type="t" direction="out"/>
+      <arg name="lastSuccessMilliseconds" type="x" direction="out"/>
+      <arg name="skippedCounts" type="a(st)" direction="out"/>
+      <arg name="rootHealth" type="a(usttt)" direction="out"/>
+      <arg name="errorCode" type="s" direction="out"/>
+      <annotation
+        name="org.qtproject.QtDBus.QtTypeName.Out9"
+        value="HyprShelld::Search1::FilesystemSkippedCounts"/>
+      <annotation
+        name="org.qtproject.QtDBus.QtTypeName.Out10"
+        value="HyprShelld::Search1::FilesystemRootHealthRows"/>
+    </method>
+
+    <!--
+      Starts one serialized cancellable rebuild for the current enabled exact
+      Config1 filesystem policy. Rescan currently performs a full atomic scan;
+      its distinct name preserves the ordinary refresh intent for a future
+      incremental implementation. The previous committed generation and its
+      change monitoring remain queryable until atomic promotion succeeds; a
+      failed replacement is reported without withdrawing it. Returns accepted
+      or unavailable immediately; completion is reported through
+      FilesystemIndexChanged.
+    -->
+    <method name="RescanFilesystemIndex">
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!--
+      Explicitly requests a fresh serialized cancellable rebuild for the
+      current enabled exact Config1 filesystem policy. Rebuild and Rescan both
+      currently use the same full atomic generation primitive and retain the
+      previous queryable generation unless replacement succeeds. Returns
+      accepted or unavailable immediately; completion is reported through
+      FilesystemIndexChanged.
+    -->
+    <method name="RebuildFilesystemIndex">
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!--
+      Cancels maintenance and asynchronously deletes only the exact private
+      SQLite database, WAL, SHM, and rollback-journal members. Master-off does
+      not delete these members. Returns accepted or unavailable; completion is
+      reported through FilesystemIndexChanged.
+    -->
+    <method name="DeleteFilesystemIndex">
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!--
+      Runs a delayed bounded query against exactly expectedGeneration and the
+      current Config1 policy without blocking the D-Bus thread. kind is file
+      or folder. An exactly blank query is a deterministic indexed browse in
+      normalized-name order; otherwise query is nonblank and at most 256
+      UTF-16 code units. Blank browse reads at most limit plus one rows;
+      nonblank search uses fixed internal candidate ceilings. limit is 1
+      through 64. At most four filesystem requests per caller and eight
+      globally may be pending independently of other providers. Each row is
+      (opaqueResultId, basename, displayLocation, relativeParent, kind,
+      sizeBytes, modificationTimeNanoseconds, matchField, excerpt). matchField
+      is exactly basename, relative-parent, text-markup-content,
+      source-code-content, document-content, document-title, document-author,
+      document-subject, document-keywords, media-metadata, embedded-location,
+      or user-extended-attribute. excerpt is empty unless the
+      current matched-excerpt policy is enabled and an extracted field matched;
+      otherwise it is a single-line, control-free presentation string of at
+      most 240 UTF-16 code units. displayLocation includes the
+      selected configured root and relative parent for unambiguous display but
+      is never activation authority. queryStatus is complete, truncated,
+      partial, or partial-truncated. Result IDs are caller/request/generation
+      bound, expire, and cannot be replaced with a path.
+
+      Errors:
+        org.hyprshelld.Search1.Error.InvalidRequest
+        org.hyprshelld.Search1.Error.FilesystemUnavailable
+        org.hyprshelld.Search1.Error.StaleFilesystemIndex
+        org.hyprshelld.Search1.Error.RequestAlreadyActive
+        org.hyprshelld.Search1.Error.TooManyRequests
+        org.hyprshelld.Search1.Error.RequestCanceled
+    -->
+    <method name="QueryFilesystem">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="expectedGeneration" type="t" direction="in"/>
+      <arg name="kind" type="s" direction="in"/>
+      <arg name="query" type="s" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="results" type="a(sssssxxss)" direction="out"/>
+      <arg name="generation" type="t" direction="out"/>
+      <arg name="queryStatus" type="s" direction="out"/>
+      <annotation
+        name="org.qtproject.QtDBus.QtTypeName.Out0"
+        value="HyprShelld::Search1::FilesystemResultRows"/>
+    </method>
+
+    <!--
+      Returns exactly Open and Show in Folder for a live caller-bound result
+      capability. No path or command is accepted.
+
+      Errors:
+        org.hyprshelld.Search1.Error.InvalidRequest
+        org.hyprshelld.Search1.Error.ResultUnavailable
+    -->
+    <method name="ListFilesystemActions">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="resultId" type="s" direction="in"/>
+      <arg name="expectedGeneration" type="t" direction="in"/>
+      <arg name="actions" type="a(ss)" direction="out"/>
+      <annotation
+        name="org.qtproject.QtDBus.QtTypeName.Out0"
+        value="HyprShelld::Search1::FilesystemActionRows"/>
+    </method>
+
+    <!--
+      Resolves and revalidates a cached result beneath a freshly opened current
+      configured root. actionId is open or reveal. The closed result is
+      accepted, result-unavailable, entry-unavailable, root-unavailable,
+      policy-rejected, filesystem-capability-unavailable,
+      handler-unavailable, or rejected. No arbitrary path, URI, command, or
+      argv is accepted.
+
+      Errors:
+        org.hyprshelld.Search1.Error.InvalidRequest
+        org.hyprshelld.Search1.Error.TooManyRequests
+    -->
+    <method name="ActivateFilesystemResult">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="resultId" type="s" direction="in"/>
+      <arg name="expectedGeneration" type="t" direction="in"/>
+      <arg name="actionId" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!--
+      Searches Searchd's build-checked authored Settings route catalog on its
+      independent bounded worker pool without blocking the D-Bus thread. query
+      may be blank for a deterministic browse or contain at most 256 UTF-16
+      code units; limit is 1 through 64. A caller may cancel the asynchronous
+      request with CancelQuery. At most four Settings requests per caller and
+      eight globally may be pending independently of other providers. Each row is
+      (opaqueResultId, title, subtitle, themedIconName, matchClass,
+      matchField). The result capability is bound to the caller and request ID
+      and expires. No route ID, anchor ID, QML filename, object path, command,
+      URL, or argv crosses this result interface.
+
+      Errors:
+        org.hyprshelld.Search1.Error.InvalidRequest
+        org.hyprshelld.Search1.Error.SettingsUnavailable
+        org.hyprshelld.Search1.Error.RequestAlreadyActive
+        org.hyprshelld.Search1.Error.TooManyRequests
+        org.hyprshelld.Search1.Error.RequestCanceled
+    -->
+    <method name="QuerySettings">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="query" type="s" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="results" type="a(ssssss)" direction="out"/>
+      <annotation
+        name="org.qtproject.QtDBus.QtTypeName.Out0"
+        value="HyprShelld::Search1::SettingsResultRows"/>
+    </method>
+
+    <!--
+      Resolves one live caller/request-bound route capability and launches the
+      fixed HyprShelld Settings executable with its exact authored route and
+      optional anchor. It accepts no caller-provided destination or command.
+      The closed result is accepted, result-unavailable,
+      handler-unavailable, or rejected.
+
+      Errors:
+        org.hyprshelld.Search1.Error.InvalidRequest
+        org.hyprshelld.Search1.Error.TooManyRequests
+    -->
+    <method name="ActivateSettingsResult">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="resultId" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!--
+      Returns unavailable until one exact Config1 owner projection is known;
+      otherwise returns configured plus the exact enabled flag, closed engine
+      ID, and Search configuration revision.
+    -->
+    <method name="GetWebSearchState">
+      <arg name="status" type="s" direction="out"/>
+      <arg name="enabled" type="b" direction="out"/>
+      <arg name="engine" type="s" direction="out"/>
+      <arg name="configRevision" type="t" direction="out"/>
+    </method>
+
+    <!--
+      Builds no request and opens nothing until this explicit method is called.
+      engine must exactly equal the currently configured enabled closed engine;
+      query is bounded and encoded as a value by Searchd's immutable provider
+      descriptor. The closed status is accepted, configuration-unavailable,
+      disabled, provider-mismatch, configuration-changed,
+      handler-unavailable, or rejected. No URL or template is accepted.
+
+      Errors:
+        org.hyprshelld.Search1.Error.InvalidRequest
+        org.hyprshelld.Search1.Error.TooManyRequests
+    -->
+    <method name="ActivateWebSearch">
+      <arg name="engine" type="s" direction="in"/>
+      <arg name="query" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!--
+      The complete stable state tuple after status, catalog identity, or
+      ordered Favorites changes. Catalog or effective Favorites changes
+      publish a new generation before any later request is accepted.
+    -->
+    <signal name="ApplicationCatalogChanged">
+      <arg name="status" type="s"/>
+      <arg name="generation" type="t"/>
+      <arg name="errorCode" type="s"/>
+    </signal>
+
+    <signal name="FilesystemIndexChanged">
+      <arg name="status" type="s"/>
+      <arg name="configRevision" type="t"/>
+      <arg name="generation" type="t"/>
+      <arg name="indexedFiles" type="t"/>
+      <arg name="indexedFolders" type="t"/>
+      <arg name="indexedContentFiles" type="t"/>
+      <arg name="indexedMetadataFiles" type="t"/>
+      <arg name="indexSizeBytes" type="t"/>
+      <arg name="lastSuccessMilliseconds" type="x"/>
+      <arg name="skippedCounts" type="a(st)"/>
+      <arg name="rootHealth" type="a(usttt)"/>
+      <arg name="errorCode" type="s"/>
+      <annotation
+        name="org.qtproject.QtDBus.QtTypeName.Out9"
+        value="HyprShelld::Search1::FilesystemSkippedCounts"/>
+      <annotation
+        name="org.qtproject.QtDBus.QtTypeName.Out10"
+        value="HyprShelld::Search1::FilesystemRootHealthRows"/>
+    </signal>
+
+    <signal name="WebSearchChanged">
+      <arg name="status" type="s"/>
+      <arg name="enabled" type="b"/>
+      <arg name="engine" type="s"/>
+      <arg name="configRevision" type="t"/>
+    </signal>
+  </interface>
+</node>

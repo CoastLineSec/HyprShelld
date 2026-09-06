@@ -3,10 +3,12 @@
 #include "appearance_schedule.h"
 #include "config/config_values.h"
 #include "config/launcher_favorites.h"
+#include "config/search_settings.h"
 #include "geoclue_client.h"
 #include "hyprsunset_controller.h"
 
 #include <QDBusMessage>
+#include <QDBusMetaType>
 #include <QDateTime>
 #include <QDebug>
 #include <QMetaObject>
@@ -36,6 +38,10 @@ const QString invalidNightLightError =
     QStringLiteral("org.hyprshelld.Config1.Error.InvalidNightLightSettings");
 const QString invalidLauncherFavoritesError =
     QStringLiteral("org.hyprshelld.Config1.Error.InvalidLauncherFavorites");
+const QString invalidSearchExperienceError =
+    QStringLiteral("org.hyprshelld.Config1.Error.InvalidSearchExperience");
+const QString invalidSearchFilesystemError =
+    QStringLiteral("org.hyprshelld.Config1.Error.InvalidSearchFilesystem");
 const QString persistenceError =
     QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed");
 
@@ -91,6 +97,8 @@ ConfigService::ConfigService(ConfigStore store, const ConfigLoadResult &loaded,
       legacyWorkspaceSettings_(loaded.legacyWorkspaceSettings),
       legacyWorkspaceRetirementPending_(
           loaded.legacyWorkspaceRetirementPending) {
+  qDBusRegisterMetaType<SearchFilesystemRoot>();
+  qDBusRegisterMetaType<SearchFilesystemRoots>();
   legacyWorkspaceRetirementTimer_.setSingleShot(true);
   legacyWorkspaceRetirementTimer_.setInterval(1000);
   connect(&legacyWorkspaceRetirementTimer_, &QTimer::timeout, this,
@@ -229,6 +237,82 @@ bool ConfigService::nightLightGradual() const {
 
 QStringList ConfigService::launcherFavoriteDesktopIds() const {
   return state_.launcherFavoriteDesktopIds;
+}
+
+QString ConfigService::searchDefaultSurfaceMode() const {
+  return state_.searchExperience.defaultSurfaceMode;
+}
+
+bool ConfigService::searchApplicationResultsEnabled() const {
+  return state_.searchExperience.applicationResultsEnabled;
+}
+
+bool ConfigService::searchWebResultsEnabled() const {
+  return state_.searchExperience.webResultsEnabled;
+}
+
+QString ConfigService::searchWebEngine() const {
+  return state_.searchExperience.webEngine;
+}
+
+bool ConfigService::searchFilesystemEnabled() const {
+  return state_.searchFilesystem.enabled;
+}
+
+SearchFilesystemRoots ConfigService::searchFilesystemRoots() const {
+  return state_.searchFilesystem.roots;
+}
+
+bool ConfigService::searchFilesystemIncludeHidden() const {
+  return state_.searchFilesystem.includeHidden;
+}
+
+bool ConfigService::searchFilesystemFollowSymlinks() const {
+  return state_.searchFilesystem.followSymlinks;
+}
+
+bool ConfigService::searchFilesystemIncludeNestedMounts() const {
+  return state_.searchFilesystem.includeNestedMounts;
+}
+
+bool ConfigService::searchFilesystemAllowRemoteFilesystems() const {
+  return state_.searchFilesystem.allowRemoteFilesystems;
+}
+
+bool ConfigService::searchFilesystemSearchTextAndMarkupContents() const {
+  return state_.searchFilesystem.searchTextAndMarkupContents;
+}
+
+bool ConfigService::searchFilesystemSearchSourceCodeContents() const {
+  return state_.searchFilesystem.searchSourceCodeContents;
+}
+
+bool ConfigService::searchFilesystemSearchDocumentContents() const {
+  return state_.searchFilesystem.searchDocumentContents;
+}
+
+bool ConfigService::searchFilesystemSearchDocumentProperties() const {
+  return state_.searchFilesystem.searchDocumentProperties;
+}
+
+bool ConfigService::searchFilesystemSearchMediaMetadata() const {
+  return state_.searchFilesystem.searchMediaMetadata;
+}
+
+bool ConfigService::searchFilesystemSearchEmbeddedGpsLocation() const {
+  return state_.searchFilesystem.searchEmbeddedGpsLocation;
+}
+
+bool ConfigService::searchFilesystemSearchUserExtendedAttributes() const {
+  return state_.searchFilesystem.searchUserExtendedAttributes;
+}
+
+uint ConfigService::searchFilesystemMaximumExtractedInputSizeMiB() const {
+  return static_cast<uint>(state_.searchFilesystem.maximumExtractedInputSize);
+}
+
+bool ConfigService::searchFilesystemShowMatchedExcerpts() const {
+  return state_.searchFilesystem.showMatchedExcerpts;
 }
 
 bool ConfigService::hyprsunsetAvailable() const { return hyprsunsetAvailable_; }
@@ -400,6 +484,59 @@ qulonglong ConfigService::SetLauncherFavoriteDesktopIds(
 
 qulonglong ConfigService::ResetLauncherFavoriteDesktopIds() {
   return setLauncherFavoriteDesktopIds({});
+}
+
+qulonglong ConfigService::SetSearchExperience(
+    const QString &defaultSurfaceMode, const bool applicationResultsEnabled,
+    const bool webResultsEnabled, const QString &webEngine) {
+  return setSearchExperience({
+      .defaultSurfaceMode = defaultSurfaceMode,
+      .applicationResultsEnabled = applicationResultsEnabled,
+      .webResultsEnabled = webResultsEnabled,
+      .webEngine = webEngine,
+  });
+}
+
+qulonglong ConfigService::ResetSearchExperience() {
+  return setSearchExperience(SearchExperienceConfig());
+}
+
+qulonglong ConfigService::SetSearchFilesystem(
+    const bool enabled, const SearchFilesystemRoots &roots,
+    const bool includeHidden, const bool followSymlinks,
+    const bool includeNestedMounts, const bool allowRemoteFilesystems) {
+  auto filesystem = state_.searchFilesystem;
+  filesystem.enabled = enabled;
+  filesystem.roots = roots;
+  filesystem.includeHidden = includeHidden;
+  filesystem.followSymlinks = followSymlinks;
+  filesystem.includeNestedMounts = includeNestedMounts;
+  filesystem.allowRemoteFilesystems = allowRemoteFilesystems;
+  return setSearchFilesystem(filesystem);
+}
+
+qulonglong ConfigService::SetSearchFilesystemIndexing(
+    const bool searchTextAndMarkupContents, const bool searchSourceCodeContents,
+    const bool searchDocumentContents, const bool searchDocumentProperties,
+    const bool searchMediaMetadata, const bool searchEmbeddedGpsLocation,
+    const bool searchUserExtendedAttributes,
+    const uint maximumExtractedInputSizeMiB, const bool showMatchedExcerpts) {
+  auto filesystem = state_.searchFilesystem;
+  filesystem.searchTextAndMarkupContents = searchTextAndMarkupContents;
+  filesystem.searchSourceCodeContents = searchSourceCodeContents;
+  filesystem.searchDocumentContents = searchDocumentContents;
+  filesystem.searchDocumentProperties = searchDocumentProperties;
+  filesystem.searchMediaMetadata = searchMediaMetadata;
+  filesystem.searchEmbeddedGpsLocation = searchEmbeddedGpsLocation;
+  filesystem.searchUserExtendedAttributes = searchUserExtendedAttributes;
+  filesystem.maximumExtractedInputSize =
+      static_cast<SearchFilesystemInputSizeMiB>(maximumExtractedInputSizeMiB);
+  filesystem.showMatchedExcerpts = showMatchedExcerpts;
+  return setSearchFilesystem(filesystem);
+}
+
+qulonglong ConfigService::ResetSearchFilesystem() {
+  return setSearchFilesystem(SearchFilesystemConfig());
 }
 
 qulonglong ConfigService::setBarHeight(uint height) {
@@ -698,6 +835,72 @@ qulonglong ConfigService::setLauncherFavoriteDesktopIds(
 
   auto next = state_;
   next.launcherFavoriteDesktopIds = favoriteDesktopIds;
+  next.revision = state_.revision + 1;
+  QString error;
+  if (!store_.persist(state_, next, legacyWorkspaceSettings_, error)) {
+    reportError(persistenceError, error);
+    return state_.revision;
+  }
+
+  const auto previous = state_;
+  state_ = std::move(next);
+  publishChange(previous);
+  return state_.revision;
+}
+
+qulonglong
+ConfigService::setSearchExperience(const SearchExperienceConfig &experience) {
+  if (!SearchSettings::isValidExperience(experience)) {
+    reportError(invalidSearchExperienceError,
+                QStringLiteral("Search surface mode or Web engine is not "
+                               "one of the supported values"));
+    return state_.revision;
+  }
+  if (experience == state_.searchExperience) {
+    return state_.revision;
+  }
+  if (state_.revision == std::numeric_limits<quint64>::max()) {
+    reportError(persistenceError,
+                QStringLiteral("Configuration revision is exhausted"));
+    return state_.revision;
+  }
+
+  auto next = state_;
+  next.searchExperience = experience;
+  next.revision = state_.revision + 1;
+  QString error;
+  if (!store_.persist(state_, next, legacyWorkspaceSettings_, error)) {
+    reportError(persistenceError, error);
+    return state_.revision;
+  }
+
+  const auto previous = state_;
+  state_ = std::move(next);
+  publishChange(previous);
+  return state_.revision;
+}
+
+qulonglong
+ConfigService::setSearchFilesystem(const SearchFilesystemConfig &filesystem) {
+  SearchFilesystemConfig normalized;
+  if (!SearchSettings::normalizeFilesystem(filesystem, normalized)) {
+    reportError(invalidSearchFilesystemError,
+                QStringLiteral("Enabled file search requires at least one "
+                               "unique absolute root with bounded literal "
+                               "root-relative exclusion prefixes"));
+    return state_.revision;
+  }
+  if (normalized == state_.searchFilesystem) {
+    return state_.revision;
+  }
+  if (state_.revision == std::numeric_limits<quint64>::max()) {
+    reportError(persistenceError,
+                QStringLiteral("Configuration revision is exhausted"));
+    return state_.revision;
+  }
+
+  auto next = state_;
+  next.searchFilesystem = std::move(normalized);
   next.revision = state_.revision + 1;
   QString error;
   if (!store_.persist(state_, next, legacyWorkspaceSettings_, error)) {
@@ -1127,6 +1330,51 @@ void ConfigService::publishChange(const ConfigState &previous) const {
       previous.launcherFavoriteDesktopIds) {
     changed.insert(QStringLiteral("LauncherFavoriteDesktopIds"),
                    state_.launcherFavoriteDesktopIds);
+  }
+  if (state_.searchExperience != previous.searchExperience) {
+    changed.insert(QStringLiteral("SearchDefaultSurfaceMode"),
+                   state_.searchExperience.defaultSurfaceMode);
+    changed.insert(QStringLiteral("SearchApplicationResultsEnabled"),
+                   state_.searchExperience.applicationResultsEnabled);
+    changed.insert(QStringLiteral("SearchWebResultsEnabled"),
+                   state_.searchExperience.webResultsEnabled);
+    changed.insert(QStringLiteral("SearchWebEngine"),
+                   state_.searchExperience.webEngine);
+  }
+  if (state_.searchFilesystem != previous.searchFilesystem) {
+    changed.insert(QStringLiteral("SearchFilesystemEnabled"),
+                   state_.searchFilesystem.enabled);
+    changed.insert(QStringLiteral("SearchFilesystemRoots"),
+                   QVariant::fromValue(state_.searchFilesystem.roots));
+    changed.insert(QStringLiteral("SearchFilesystemIncludeHidden"),
+                   state_.searchFilesystem.includeHidden);
+    changed.insert(QStringLiteral("SearchFilesystemFollowSymlinks"),
+                   state_.searchFilesystem.followSymlinks);
+    changed.insert(QStringLiteral("SearchFilesystemIncludeNestedMounts"),
+                   state_.searchFilesystem.includeNestedMounts);
+    changed.insert(QStringLiteral("SearchFilesystemAllowRemoteFilesystems"),
+                   state_.searchFilesystem.allowRemoteFilesystems);
+    changed.insert(
+        QStringLiteral("SearchFilesystemSearchTextAndMarkupContents"),
+        state_.searchFilesystem.searchTextAndMarkupContents);
+    changed.insert(QStringLiteral("SearchFilesystemSearchSourceCodeContents"),
+                   state_.searchFilesystem.searchSourceCodeContents);
+    changed.insert(QStringLiteral("SearchFilesystemSearchDocumentContents"),
+                   state_.searchFilesystem.searchDocumentContents);
+    changed.insert(QStringLiteral("SearchFilesystemSearchDocumentProperties"),
+                   state_.searchFilesystem.searchDocumentProperties);
+    changed.insert(QStringLiteral("SearchFilesystemSearchMediaMetadata"),
+                   state_.searchFilesystem.searchMediaMetadata);
+    changed.insert(QStringLiteral("SearchFilesystemSearchEmbeddedGpsLocation"),
+                   state_.searchFilesystem.searchEmbeddedGpsLocation);
+    changed.insert(
+        QStringLiteral("SearchFilesystemSearchUserExtendedAttributes"),
+        state_.searchFilesystem.searchUserExtendedAttributes);
+    changed.insert(
+        QStringLiteral("SearchFilesystemMaximumExtractedInputSizeMiB"),
+        static_cast<uint>(state_.searchFilesystem.maximumExtractedInputSize));
+    changed.insert(QStringLiteral("SearchFilesystemShowMatchedExcerpts"),
+                   state_.searchFilesystem.showMatchedExcerpts);
   }
   changed.insert(QStringLiteral("Revision"),
                  QVariant::fromValue<qulonglong>(state_.revision));

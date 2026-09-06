@@ -19,6 +19,10 @@ ApplicationWindow {
 
     readonly property real sidebarWidth: Math.min(232, Math.max(196, width * 0.22))
     readonly property var sidebarNavigationFlickable: sidebarNavigationScroll.contentItem
+    property bool startupRouteRequested: false
+    property string startupRouteDestination: ""
+    property string startupRouteAnchor: ""
+    property bool startupRouteApplied: false
     property string currentPage: "bar"
     property string hyprlandSection: "overview"
     property string hyprlandCategory: "appearance"
@@ -148,6 +152,250 @@ ApplicationWindow {
     function openSharedBorderSettings() {
         root.currentPage = "bar";
         Qt.callLater(() => barPage.revealSharedBorderSettings());
+    }
+
+    function openHyprlandCatalogRoute(anchor) {
+        let category = "";
+        let module = "";
+        switch (anchor) {
+        case "catalog-appearance":
+            category = "appearance";
+            break;
+        case "catalog-appearance-animations":
+            category = "appearance";
+            module = "animations";
+            break;
+        case "catalog-appearance-decoration":
+            category = "appearance";
+            module = "decoration";
+            break;
+        case "catalog-appearance-cursor":
+            category = "appearance";
+            module = "cursor";
+            break;
+        case "catalog-input":
+            category = "input";
+            break;
+        case "catalog-input-defaults":
+            category = "input";
+            module = "input";
+            break;
+        case "catalog-input-gestures":
+            category = "input";
+            module = "gestures";
+            break;
+        case "catalog-windows":
+            category = "windows";
+            break;
+        case "catalog-windows-general":
+            category = "windows";
+            module = "general";
+            break;
+        case "catalog-windows-layout":
+            category = "windows";
+            module = "layout";
+            break;
+        case "catalog-windows-dwindle":
+            category = "windows";
+            module = "dwindle";
+            break;
+        case "catalog-windows-master":
+            category = "windows";
+            module = "master";
+            break;
+        case "catalog-windows-scrolling":
+            category = "windows";
+            module = "scrolling";
+            break;
+        case "catalog-windows-group":
+            category = "windows";
+            module = "group";
+            break;
+        case "catalog-shortcuts":
+            category = "shortcuts";
+            break;
+        case "catalog-shortcuts-binds":
+            category = "shortcuts";
+            module = "binds";
+            break;
+        case "catalog-system":
+            category = "system";
+            break;
+        case "catalog-system-misc":
+            category = "system";
+            module = "misc";
+            break;
+        case "catalog-system-render":
+            category = "system";
+            module = "render";
+            break;
+        case "catalog-system-xwayland":
+            category = "system";
+            module = "xwayland";
+            break;
+        case "catalog-system-opengl":
+            category = "system";
+            module = "opengl";
+            break;
+        case "catalog-system-quirks":
+            category = "system";
+            module = "quirks";
+            break;
+        case "catalog-system-debug":
+            category = "system";
+            module = "debug";
+            break;
+        case "catalog-system-experimental":
+            category = "system";
+            module = "experimental";
+            break;
+        case "catalog-session":
+            category = "session";
+            break;
+        case "catalog-session-ecosystem":
+            category = "session";
+            module = "ecosystem";
+            break;
+        default:
+            return false;
+        }
+
+        root.hyprlandCategory = category;
+        hyprlandCatalogPage.selectedModule = module;
+        root.hyprlandSection = "catalog";
+        root.currentPage = "hyprland";
+        return true;
+    }
+
+    function openSettingsRoute(destination, anchor) {
+        switch (destination) {
+        case "bar":
+            if (anchor.length !== 0)
+                return false;
+            root.currentPage = "bar";
+            return true;
+        case "searchd": {
+            let section = "";
+            switch (anchor) {
+            case "":
+                break;
+            case "experience":
+                section = "experience";
+                break;
+            case "open-full-launcher":
+            case "open-search-bar":
+                section = "experience";
+                break;
+            case "applications":
+                section = "applications";
+                break;
+            case "files-and-folders":
+                section = "files";
+                break;
+            case "web":
+                section = "web";
+                break;
+            default:
+                return false;
+            }
+            if (section.length > 0 && !launcherPage.selectSection(section))
+                return false;
+            root.currentPage = "launcher";
+            return true;
+        }
+        case "appearance":
+            if (!["", "visuals", "animations"].includes(anchor))
+                return false;
+            root.currentPage = "appearance";
+            if (anchor.length > 0
+                    && !appearancePage.revealRouteTab(
+                        anchor === "visuals" ? 0 : 1)) {
+                return false;
+            }
+            return true;
+        case "input":
+            if (!["", "global", "devices", "gestures"].includes(anchor))
+                return false;
+            if (anchor.length > 0)
+                inputPage.inputTabIndex = ["global", "devices", "gestures"].indexOf(anchor);
+            root.currentPage = "input";
+            return true;
+        case "displays":
+            if (anchor.length !== 0)
+                return false;
+            root.currentPage = "displays";
+            return true;
+        case "windows":
+            if (!["", "dwindle", "master", "scrolling"].includes(anchor))
+                return false;
+            root.currentPage = "windows";
+            if (anchor.length > 0
+                    && !windowsLayoutPage.revealRouteEngine(
+                        ["dwindle", "master", "scrolling"].indexOf(anchor))) {
+                return false;
+            }
+            return true;
+        case "workspaces":
+            if (!["", "behavior", "workspace-rules"].includes(anchor))
+                return false;
+            if (anchor.length > 0)
+                workspacesPage.workspacesTabIndex = anchor === "behavior" ? 0 : 1;
+            root.currentPage = "workspaces";
+            return true;
+        case "bindings":
+            if (!["", "shortcuts", "submaps"].includes(anchor))
+                return false;
+            if (anchor.length > 0)
+                bindingsPage.currentTab = anchor === "shortcuts" ? 0 : 1;
+            root.hyprlandSection = "bindings";
+            root.currentPage = "hyprland";
+            return true;
+        case "rules":
+            if (!["", "window-rules", "layer-rules"].includes(anchor))
+                return false;
+            if (anchor.length > 0)
+                rulesPage.rulesTabIndex = anchor === "window-rules" ? 0 : 1;
+            root.currentPage = "rules";
+            return true;
+        case "advanced":
+            if (anchor.length !== 0)
+                return false;
+            root.currentPage = "advanced";
+            return true;
+        case "components":
+            if (anchor.length !== 0)
+                return false;
+            root.currentPage = "components";
+            return true;
+        case "hyprland-overview":
+            if (anchor.length !== 0)
+                return false;
+            root.hyprlandSection = "overview";
+            root.currentPage = "hyprland";
+            return true;
+        case "hyprland-catalog":
+            return root.openHyprlandCatalogRoute(anchor);
+        case "input-devices":
+            if (anchor.length !== 0)
+                return false;
+            root.hyprlandSection = "devices";
+            root.currentPage = "hyprland";
+            return true;
+        case "environment":
+            if (anchor.length !== 0)
+                return false;
+            root.hyprlandSection = "environment";
+            root.currentPage = "hyprland";
+            return true;
+        case "permissions":
+            if (anchor.length !== 0)
+                return false;
+            root.hyprlandSection = "permissions";
+            root.currentPage = "hyprland";
+            return true;
+        default:
+            return false;
+        }
     }
 
     function displaysCompositorError(operation) {
@@ -402,8 +650,14 @@ ApplicationWindow {
     palette.disabled.toolTipBase: ShellTheme.floating
     palette.disabled.toolTipText: ShellTheme.onSurfaceDisabled
 
-    Component.onCompleted:
+    Component.onCompleted: {
         root.lastEffectiveThemeMode = ShellTheme.effectiveMode
+        if (root.startupRouteRequested) {
+            root.startupRouteApplied = root.openSettingsRoute(
+                root.startupRouteDestination, root.startupRouteAnchor
+            );
+        }
+    }
 
     Connections {
         target: ShellTheme
@@ -619,8 +873,8 @@ ApplicationWindow {
                             topPadding: 8
                             bottomPadding: 8
                             Accessible.role: Accessible.PageTab
-                            Accessible.name: qsTr("Launcher settings")
-                            Accessible.description: root.launcherDraftNavigationState === "conflict" ? qsTr("Launcher Favorites has a preserved draft that conflicts with a newer saved list.") : root.launcherDraftNavigationState === "dirty" ? qsTr("Launcher Favorites has unsaved changes.") : ""
+                            Accessible.name: qsTr("Searchd settings")
+                            Accessible.description: root.launcherDraftNavigationState === "conflict" ? qsTr("Searchd Favorites has a preserved draft that conflicts with a newer saved list.") : root.launcherDraftNavigationState === "dirty" ? qsTr("Searchd Favorites has unsaved changes.") : ""
                             Accessible.checked: checked
 
                             onClicked: root.currentPage = "launcher"
@@ -682,7 +936,8 @@ ApplicationWindow {
                                 Label {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
-                                    text: qsTr("Launcher")
+                                    objectName: "searchdNavigationLabel"
+                                    text: qsTr("Searchd")
                                     color: root.palette.text
                                     font.pixelSize: 14
                                     font.weight: launcherNavigationItem.checked ? Font.DemiBold : Font.Normal
@@ -1800,7 +2055,7 @@ ApplicationWindow {
                     configurationState: shellRuntimeStatus.configurationState
                     componentManagerState: shellRuntimeStatus.componentManagerState
                     compositorState: shellRuntimeStatus.compositorState
-                    launcherState: shellRuntimeStatus.launcherState
+                    searchState: shellRuntimeStatus.searchState
                     surfaceState: shellRuntimeStatus.surfaceState
 
                     onRestartRequested: unitName => {
@@ -1869,6 +2124,78 @@ ApplicationWindow {
                     catalogStatus: LauncherController.catalogStatus
                     shellBorderEnabled: ConfigClient.shellBorderEnabled
                     shellBorderWidth: ConfigClient.shellBorderWidth
+                    searchDefaultSurfaceMode:
+                        ConfigClient.searchDefaultSurfaceMode
+                    searchApplicationResultsEnabled:
+                        ConfigClient.searchApplicationResultsEnabled
+                    searchWebResultsEnabled:
+                        ConfigClient.searchWebResultsEnabled
+                    searchWebEngine: ConfigClient.searchWebEngine
+                    searchFilesystemEnabled:
+                        ConfigClient.searchFilesystemEnabled
+                    searchFilesystemRoots:
+                        ConfigClient.searchFilesystemRoots
+                    searchFilesystemIncludeHidden:
+                        ConfigClient.searchFilesystemIncludeHidden
+                    searchFilesystemFollowSymlinks:
+                        ConfigClient.searchFilesystemFollowSymlinks
+                    searchFilesystemIncludeNestedMounts:
+                        ConfigClient.searchFilesystemIncludeNestedMounts
+                    searchFilesystemAllowRemoteFilesystems:
+                        ConfigClient.searchFilesystemAllowRemoteFilesystems
+                    searchFilesystemSearchTextAndMarkupContents:
+                        ConfigClient.searchFilesystemSearchTextAndMarkupContents
+                    searchFilesystemSearchSourceCodeContents:
+                        ConfigClient.searchFilesystemSearchSourceCodeContents
+                    searchFilesystemSearchDocumentContents:
+                        ConfigClient.searchFilesystemSearchDocumentContents
+                    searchFilesystemSearchDocumentProperties:
+                        ConfigClient.searchFilesystemSearchDocumentProperties
+                    searchFilesystemSearchMediaMetadata:
+                        ConfigClient.searchFilesystemSearchMediaMetadata
+                    searchFilesystemSearchEmbeddedGpsLocation:
+                        ConfigClient.searchFilesystemSearchEmbeddedGpsLocation
+                    searchFilesystemSearchUserExtendedAttributes:
+                        ConfigClient.searchFilesystemSearchUserExtendedAttributes
+                    searchFilesystemMaximumExtractedInputSizeMiB:
+                        ConfigClient.searchFilesystemMaximumExtractedInputSizeMiB
+                    searchFilesystemShowMatchedExcerpts:
+                        ConfigClient.searchFilesystemShowMatchedExcerpts
+                    searchFilesystemStatus:
+                        SearchdController.filesystemStatus
+                    searchFilesystemErrorCode:
+                        SearchdController.filesystemErrorCode
+                    searchFilesystemConfigRevision:
+                        SearchdController.filesystemConfigRevisionToken
+                    searchConfigurationRevisionToken: ConfigClient.revisionToken
+                    searchFilesystemGeneration:
+                        SearchdController.filesystemGeneration
+                    searchFilesystemIndexedFiles:
+                        SearchdController.filesystemIndexedFiles
+                    searchFilesystemIndexedFolders:
+                        SearchdController.filesystemIndexedFolders
+                    searchFilesystemIndexedContentFiles:
+                        SearchdController.filesystemIndexedContentFiles
+                    searchFilesystemIndexedMetadataFiles:
+                        SearchdController.filesystemIndexedMetadataFiles
+                    searchFilesystemIndexSizeBytes:
+                        SearchdController.filesystemIndexSizeBytes
+                    searchFilesystemLastSuccessMilliseconds:
+                        SearchdController.filesystemLastSuccessMilliseconds
+                    searchFilesystemSkippedCounts:
+                        SearchdController.filesystemSkippedCounts
+                    searchFilesystemRootHealth:
+                        SearchdController.filesystemRootHealth
+                    searchFilesystemResultsEnabled:
+                        SearchdController.filesystemResultsEnabled
+                    searchFilesystemMaintenancePending:
+                        SearchdController.filesystemMaintenancePending
+                    searchFilesystemMaintenanceAction:
+                        SearchdController.filesystemMaintenanceAction
+                    searchFilesystemMaintenanceStatus:
+                        SearchdController.filesystemMaintenanceStatus
+                    searchFilesystemMaintenanceErrorText:
+                        SearchdController.filesystemMaintenanceErrorText
                     catalogGeneration: LauncherController.catalogGeneration
                     catalogErrorCode: LauncherController.catalogErrorCode
                     catalogFilterText: LauncherController.filterText
@@ -1877,7 +2204,24 @@ ApplicationWindow {
                     refreshPending: LauncherController.refreshPending
                     configAvailable: ConfigClient.available
                     operationBusy: ConfigClient.busy
+                    surfaceOpenAvailable:
+                        SearchdSurfaceController.available
+                    surfaceOpenBusy: SearchdSurfaceController.busy
+                    surfaceOpenPendingMode:
+                        SearchdSurfaceController.pendingSurfaceMode
+                    surfaceOpenErrorText:
+                        SearchdSurfaceController.errorText
                     operationErrorText: ConfigClient.lastErrorOperation === "launcher-favorites" ? ConfigClient.lastErrorMessage : ""
+                    experienceOperationErrorText:
+                        ConfigClient.lastErrorOperation === "search-experience"
+                        ? ConfigClient.lastErrorMessage : ""
+                    filesystemOperationErrorText:
+                        ConfigClient.lastErrorOperation === "search-filesystem"
+                        ? ConfigClient.lastErrorMessage : ""
+                    filesystemIndexingOperationErrorText:
+                        ConfigClient.lastErrorOperation
+                            === "search-filesystem-indexing"
+                        ? ConfigClient.lastErrorMessage : ""
                     active: root.currentPage === "launcher"
                     contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
 
@@ -1891,6 +2235,57 @@ ApplicationWindow {
                     onCatalogRefreshRequested: LauncherController.refreshCatalog()
                     onSaveRequested: favoriteDesktopIds => ConfigClient.setLauncherFavoriteDesktopIds(favoriteDesktopIds)
                     onResetRequested: ConfigClient.resetLauncherFavoriteDesktopIds()
+                    onSearchExperienceRequested: (defaultSurfaceMode,
+                            applicationResultsEnabled, webResultsEnabled,
+                            webEngine) => ConfigClient.setSearchExperience(
+                                defaultSurfaceMode,
+                                applicationResultsEnabled,
+                                webResultsEnabled, webEngine
+                            )
+                    onResetSearchExperienceRequested:
+                        ConfigClient.resetSearchExperience()
+                    onOpenFullLauncherRequested:
+                        SearchdSurfaceController.openFullLauncher()
+                    onOpenSearchBarRequested:
+                        SearchdSurfaceController.openSearchBar()
+                    onSearchFilesystemRequested: (enabled, roots,
+                            includeHidden, followSymlinks,
+                            includeNestedMounts,
+                            allowRemoteFilesystems) =>
+                        ConfigClient.setSearchFilesystem(enabled, roots,
+                            includeHidden, followSymlinks,
+                            includeNestedMounts,
+                            allowRemoteFilesystems)
+                    onSearchFilesystemIndexingRequested: (
+                            searchTextAndMarkupContents,
+                            searchSourceCodeContents,
+                            searchDocumentContents,
+                            searchDocumentProperties,
+                            searchMediaMetadata,
+                            searchEmbeddedGpsLocation,
+                            searchUserExtendedAttributes,
+                            maximumExtractedInputSizeMiB,
+                            showMatchedExcerpts) =>
+                        ConfigClient.setSearchFilesystemIndexing(
+                            searchTextAndMarkupContents,
+                            searchSourceCodeContents,
+                            searchDocumentContents,
+                            searchDocumentProperties,
+                            searchMediaMetadata,
+                            searchEmbeddedGpsLocation,
+                            searchUserExtendedAttributes,
+                            maximumExtractedInputSizeMiB,
+                            showMatchedExcerpts)
+                    onResetSearchFilesystemRequested:
+                        ConfigClient.resetSearchFilesystem()
+                    onRetrySearchFilesystemIndexRequested:
+                        SearchdController.retryProvider("files")
+                    onRescanSearchFilesystemIndexRequested:
+                        SearchdController.rescanFilesystemIndex()
+                    onRebuildSearchFilesystemIndexRequested:
+                        SearchdController.rebuildFilesystemIndex()
+                    onDeleteSearchFilesystemIndexRequested:
+                        SearchdController.deleteFilesystemIndex()
                     onSharedBorderSettingsRequested:
                         root.openSharedBorderSettings()
                 }

@@ -9,9 +9,11 @@ configurable for experienced users.
 HyprShelld is in early development. There is not yet a supported complete
 desktop package or daily-use release. The current development installation
 includes a floating bar on each display with configurable per-display workspace
-switching and a native application launcher opened from the bar or with
-**Super+Space**, plus an independent Settings application for changing the bar,
-launcher Favorites, and workspace presentation. Shared spacing can synchronize
+switching plus Searchd's category-driven Full launcher and compact Search bar,
+opened from the bar or with **Super+Space**. An independent Settings application
+controls the default Searchd interface, providers, private opt-in file index,
+Web engine, ordered application Favorites, bar, and workspace presentation.
+Shared spacing can synchronize
 normal Hyprland window gaps, and a covering maximized (not fullscreen) window
 attaches only its display's bar to the top edge. Settings also provides an Appearance page
 with 40 reviewed window visuals, including direct exact window corner power,
@@ -81,12 +83,16 @@ The guides below describe behavior available in the current development build.
 - [Hyprland Settings coverage](hyprland-settings-coverage.md) — trace every
   pinned 0.56.2 scalar and complex surface to its page and control, review
   current-wiki version gates, and see concrete reasons for intentional limits.
+- [Searchd requirement coverage](searchd-requirement-coverage.md) — trace the
+  Full launcher, Search bar, privacy controls, extractors, lifecycle, typed
+  actions, visual and performance gates, and remaining live acceptance.
 
 - [Bar](bar.md) — switch workspaces, customize shared spacing and borders,
   understand floating and maximized attachment, and change the bar height.
-- [Launchd](launcher.md) — browse and filter installed applications, use
-  declared desktop actions, manage ordered Favorites, and understand Launchd's
-  privacy and failure behavior.
+- [Searchd launcher and Search bar](launcher.md) — use deliberate single-source
+  Full launcher searches or automatically sectioned Applications, Files,
+  Folders, and Web results; manage Favorites, indexing privacy, Web activation,
+  and failure behavior.
 - [Appearance](appearance.md) — edit 40 reviewed window visuals, including
   exact window corner power, border-inclusive shadow bounds, and retained
   shadow range, falloff, sharp-edge behavior, exact scale, and signed two-axis

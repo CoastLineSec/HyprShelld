@@ -27,7 +27,7 @@ set(
     hyprshelld-configd.service.in
     hyprshelld-componentd.service.in
     hyprshelld-compositord.service.in
-    hyprshelld-launchd.service.in
+    hyprshelld-searchd.service.in
     hyprshelld-surfaced.service.in
 )
 
@@ -81,8 +81,8 @@ configure_file(
 )
 
 configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.hyprshelld.Launcher1.service.in"
-    "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Launcher1.service"
+    "${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.hyprshelld.Search1.service.in"
+    "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Search1.service"
     @ONLY
 )
 
@@ -91,7 +91,7 @@ install(
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Config1.service"
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.ComponentManager1.service"
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Compositor1.service"
-        "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Launcher1.service"
+        "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Search1.service"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/dbus-1/services"
 )
 
@@ -153,7 +153,7 @@ install(
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Compositor1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Compositor2.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ComponentRuntime1.xml"
-        "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Launcher1.xml"
+        "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Search1.xml"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/dbus"
 )
 
@@ -213,3 +213,13 @@ install(
     FILES "${CMAKE_CURRENT_SOURCE_DIR}/mime/org.hyprshelld.component.xml"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/mime/packages"
 )
+
+# Searchd replaces the former Launchd service.  Package upgrades must remove
+# only the exact obsolete installed artifacts; user configuration, Favorites,
+# and the still-current Launcher component are deliberately outside this list.
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/remove_obsolete_launchd.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/remove_obsolete_launchd.cmake"
+    @ONLY
+)
+install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/remove_obsolete_launchd.cmake")

@@ -1,3 +1,23 @@
+qt_add_library(
+    hyprshelld-settings-route-intent
+    STATIC
+        settings_route_intent.cpp
+        settings_route_intent.h
+)
+
+target_include_directories(
+    hyprshelld-settings-route-intent
+    PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+
+target_link_libraries(
+    hyprshelld-settings-route-intent
+    PUBLIC
+        Qt6::Core
+        hyprshelld-searchd-core
+)
+
 qt_add_executable(
     hyprshelld-settings
     main.cpp
@@ -50,6 +70,8 @@ qt_add_qml_module(
         RuleSummaryList.qml
         RulesPage.qml
         SchemaSettingRow.qml
+        SearchdFilesystemSettings.qml
+        SearchdFilesystemStatusCard.qml
         SettingsDecimalRow.qml
         SettingsSelectRow.qml
         SettingsSliderRow.qml
@@ -73,6 +95,7 @@ target_link_libraries(
         Qt6::Quick
         Qt6::QuickControls2
         hyprshelld-client
+        hyprshelld-settings-route-intent
         hyprshelld-ui
 )
 

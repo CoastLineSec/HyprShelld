@@ -8,12 +8,24 @@ QtObject {
     property var availableOutputNames: []
     property string focusedOutputName: ""
     property string targetOutputName: ""
+    property string defaultSurfaceMode: "full-launcher"
+    property string surfaceMode: "full-launcher"
 
     readonly property bool presented: targetOutputName.length > 0
 
     signal opened(string outputName)
     signal retargeted(string outputName)
+    signal modeChanged(string surfaceMode)
     signal closed(string reason)
+
+    function validSurfaceMode(mode) {
+        return mode === "full-launcher" || mode === "search-bar";
+    }
+
+    function normalizedDefaultSurfaceMode() {
+        return root.validSurfaceMode(root.defaultSurfaceMode)
+            ? root.defaultSurfaceMode : "full-launcher";
+    }
 
     function hasOutput(outputName) {
         if (typeof outputName !== "string" || outputName.length === 0)
@@ -40,37 +52,64 @@ QtObject {
             ? outputs[0] : "";
     }
 
-    function requestOpen(requestedOutputName) {
+    function requestOpenMode(requestedOutputName, requestedSurfaceMode) {
         const outputName = root.resolvedOutputName(requestedOutputName);
-        if (outputName.length === 0)
+        if (outputName.length === 0
+                || !root.validSurfaceMode(requestedSurfaceMode)) {
             return false;
-        if (root.targetOutputName === outputName)
+        }
+        if (root.targetOutputName === outputName
+                && root.surfaceMode === requestedSurfaceMode) {
             return true;
+        }
 
         const wasPresented = root.presented;
+        const outputChanged = root.targetOutputName !== outputName;
+        const priorMode = root.surfaceMode;
         root.targetOutputName = outputName;
-        if (wasPresented)
+        root.surfaceMode = requestedSurfaceMode;
+        if (wasPresented && outputChanged)
             root.retargeted(outputName);
-        else
+        else if (!wasPresented)
             root.opened(outputName);
+        if (priorMode !== requestedSurfaceMode)
+            root.modeChanged(requestedSurfaceMode);
         return true;
     }
 
+    function requestOpen(requestedOutputName) {
+        return root.requestOpenMode(
+            requestedOutputName,
+            root.normalizedDefaultSurfaceMode()
+        );
+    }
+
     function toggle(requestedOutputName) {
+        return root.toggleMode(
+            requestedOutputName,
+            root.normalizedDefaultSurfaceMode()
+        );
+    }
+
+    function toggleMode(requestedOutputName, requestedSurfaceMode) {
         const outputName = root.resolvedOutputName(requestedOutputName);
-        if (outputName.length === 0)
+        if (outputName.length === 0
+                || !root.validSurfaceMode(requestedSurfaceMode)) {
             return false;
-        if (root.targetOutputName === outputName) {
+        }
+        if (root.targetOutputName === outputName
+                && root.surfaceMode === requestedSurfaceMode) {
             root.dismiss("toggle");
             return true;
         }
-        return root.requestOpen(outputName);
+        return root.requestOpenMode(outputName, requestedSurfaceMode);
     }
 
     function dismiss(reason) {
         if (!root.presented)
             return false;
         root.targetOutputName = "";
+        root.surfaceMode = root.normalizedDefaultSurfaceMode();
         root.closed(typeof reason === "string" && reason.length > 0
             ? reason : "dismissed");
         return true;

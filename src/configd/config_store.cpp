@@ -1,6 +1,7 @@
 #include "config_store.h"
 
 #include "config/launcher_favorites.h"
+#include "config/search_settings.h"
 
 #include <QDebug>
 #include <QDir>
@@ -19,16 +20,20 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 6;
+constexpr auto formatVersion = 9;
+constexpr auto mediaSearchFormatVersion = 9;
+constexpr auto advancedSearchFormatVersion = 8;
+constexpr auto searchFormatVersion = 7;
+constexpr auto launcherFavoritesFormatVersion = 6;
 constexpr auto automationFormatVersion = 5;
 constexpr auto appearanceFormatVersion = 4;
 constexpr auto spacingFormatVersion = 3;
 constexpr auto borderFormatVersion = 2;
 constexpr auto legacyFormatVersion = 1;
-// A valid maximum favorites payload can require six JSON escape bytes per
-// UTF-16 code unit. Keep the file bound finite while admitting every value the
-// public validator accepts.
-constexpr qsizetype maximumSnapshotBytes = 256 * 1024;
+// Favorites and bounded Search paths can expand under JSON escaping. Keep the
+// file bound finite while admitting every combination accepted by the public
+// validators.
+constexpr qsizetype maximumSnapshotBytes = 512 * 1024;
 
 enum class FileStatus {
   Missing,
@@ -63,6 +68,21 @@ QJsonObject serializeSchedule(const ScheduleConfig &schedule) {
       {QStringLiteral("latitude"), schedule.latitude},
       {QStringLiteral("longitude"), schedule.longitude},
   };
+}
+
+QJsonArray serializeFilesystemRoots(const SearchFilesystemRoots &roots) {
+  QJsonArray serialized;
+  for (const auto &root : roots) {
+    QJsonArray exclusions;
+    for (const auto &exclusion : root.excludedRelativePathPrefixes) {
+      exclusions.append(exclusion);
+    }
+    serialized.append(QJsonObject{
+        {QStringLiteral("path"), root.path},
+        {QStringLiteral("excludedRelativePathPrefixes"), exclusions},
+    });
+  }
+  return serialized;
 }
 
 bool parseSchedule(const QJsonValue &value, ScheduleConfig &schedule) {
@@ -165,6 +185,50 @@ QByteArray serialize(
   }
   object.insert(QStringLiteral("launcherFavoriteDesktopIds"),
                 launcherFavoriteDesktopIds);
+  object.insert(
+      QStringLiteral("searchExperience"),
+      QJsonObject{
+          {QStringLiteral("defaultSurfaceMode"),
+           state.searchExperience.defaultSurfaceMode},
+          {QStringLiteral("applicationResultsEnabled"),
+           state.searchExperience.applicationResultsEnabled},
+          {QStringLiteral("webResultsEnabled"),
+           state.searchExperience.webResultsEnabled},
+          {QStringLiteral("webEngine"), state.searchExperience.webEngine},
+      });
+  object.insert(QStringLiteral("searchFilesystem"),
+                QJsonObject{
+                    {QStringLiteral("enabled"), state.searchFilesystem.enabled},
+                    {QStringLiteral("roots"),
+                     serializeFilesystemRoots(state.searchFilesystem.roots)},
+                    {QStringLiteral("includeHidden"),
+                     state.searchFilesystem.includeHidden},
+                    {QStringLiteral("followSymlinks"),
+                     state.searchFilesystem.followSymlinks},
+                    {QStringLiteral("includeNestedMounts"),
+                     state.searchFilesystem.includeNestedMounts},
+                    {QStringLiteral("allowRemoteFilesystems"),
+                     state.searchFilesystem.allowRemoteFilesystems},
+                    {QStringLiteral("searchTextAndMarkupContents"),
+                     state.searchFilesystem.searchTextAndMarkupContents},
+                    {QStringLiteral("searchSourceCodeContents"),
+                     state.searchFilesystem.searchSourceCodeContents},
+                    {QStringLiteral("searchDocumentContents"),
+                     state.searchFilesystem.searchDocumentContents},
+                    {QStringLiteral("searchDocumentProperties"),
+                     state.searchFilesystem.searchDocumentProperties},
+                    {QStringLiteral("searchMediaMetadata"),
+                     state.searchFilesystem.searchMediaMetadata},
+                    {QStringLiteral("searchEmbeddedGpsLocation"),
+                     state.searchFilesystem.searchEmbeddedGpsLocation},
+                    {QStringLiteral("searchUserExtendedAttributes"),
+                     state.searchFilesystem.searchUserExtendedAttributes},
+                    {QStringLiteral("maximumExtractedInputSizeMiB"),
+                     static_cast<qint64>(
+                         state.searchFilesystem.maximumExtractedInputSize)},
+                    {QStringLiteral("showMatchedExcerpts"),
+                     state.searchFilesystem.showMatchedExcerpts},
+                });
   if (legacyWorkspaceSettings) {
     object.insert(QStringLiteral("workspaceSwitcher"),
                   QJsonObject{
@@ -255,6 +319,175 @@ parseLegacyWorkspaceSettings(const QJsonValue &value) {
   };
 }
 
+bool parseSearchExperience(const QJsonValue &value,
+                           SearchExperienceConfig &experience) {
+  if (!value.isObject()) {
+    return false;
+  }
+
+  const auto object = value.toObject();
+  const auto defaultSurfaceMode =
+      object.value(QStringLiteral("defaultSurfaceMode"));
+  const auto applicationResultsEnabled =
+      object.value(QStringLiteral("applicationResultsEnabled"));
+  const auto webResultsEnabled =
+      object.value(QStringLiteral("webResultsEnabled"));
+  const auto webEngine = object.value(QStringLiteral("webEngine"));
+  if (!defaultSurfaceMode.isString() || !applicationResultsEnabled.isBool() ||
+      !webResultsEnabled.isBool() || !webEngine.isString()) {
+    return false;
+  }
+
+  SearchExperienceConfig candidate{
+      .defaultSurfaceMode = defaultSurfaceMode.toString(),
+      .applicationResultsEnabled = applicationResultsEnabled.toBool(),
+      .webResultsEnabled = webResultsEnabled.toBool(),
+      .webEngine = webEngine.toString(),
+  };
+  if (!SearchSettings::isValidExperience(candidate)) {
+    return false;
+  }
+  experience = std::move(candidate);
+  return true;
+}
+
+bool parseSearchFilesystem(const QJsonValue &value,
+                           const bool requireAdvancedSettings,
+                           const bool requireMediaSettings,
+                           SearchFilesystemConfig &filesystem) {
+  if (!value.isObject()) {
+    return false;
+  }
+
+  const auto object = value.toObject();
+  const auto enabled = object.value(QStringLiteral("enabled"));
+  const auto roots = object.value(QStringLiteral("roots"));
+  const auto includeHidden = object.value(QStringLiteral("includeHidden"));
+  const auto followSymlinks = object.value(QStringLiteral("followSymlinks"));
+  const auto includeNestedMounts =
+      object.value(QStringLiteral("includeNestedMounts"));
+  const auto allowRemoteFilesystems =
+      object.value(QStringLiteral("allowRemoteFilesystems"));
+  if (!enabled.isBool() || !roots.isArray() || !includeHidden.isBool() ||
+      !followSymlinks.isBool() || !includeNestedMounts.isBool() ||
+      !allowRemoteFilesystems.isBool()) {
+    return false;
+  }
+
+  SearchFilesystemConfig advancedDefaults;
+  auto searchTextAndMarkupContents =
+      advancedDefaults.searchTextAndMarkupContents;
+  auto searchSourceCodeContents = advancedDefaults.searchSourceCodeContents;
+  auto searchDocumentContents = advancedDefaults.searchDocumentContents;
+  auto searchDocumentProperties = advancedDefaults.searchDocumentProperties;
+  auto searchMediaMetadata = advancedDefaults.searchMediaMetadata;
+  auto searchEmbeddedGpsLocation = advancedDefaults.searchEmbeddedGpsLocation;
+  auto searchUserExtendedAttributes =
+      advancedDefaults.searchUserExtendedAttributes;
+  auto maximumExtractedInputSize = advancedDefaults.maximumExtractedInputSize;
+  auto showMatchedExcerpts = advancedDefaults.showMatchedExcerpts;
+  if (requireAdvancedSettings) {
+    const auto textAndMarkup =
+        object.value(QStringLiteral("searchTextAndMarkupContents"));
+    const auto sourceCode =
+        object.value(QStringLiteral("searchSourceCodeContents"));
+    const auto documentContents =
+        object.value(QStringLiteral("searchDocumentContents"));
+    const auto documentProperties =
+        object.value(QStringLiteral("searchDocumentProperties"));
+    const auto maximumSize =
+        object.value(QStringLiteral("maximumExtractedInputSizeMiB"));
+    const auto excerpts = object.value(QStringLiteral("showMatchedExcerpts"));
+    const auto maximumSizeValue = maximumSize.toInteger(-1);
+    if (!textAndMarkup.isBool() || !sourceCode.isBool() ||
+        !documentContents.isBool() || !documentProperties.isBool() ||
+        !maximumSize.isDouble() || maximumSize.toDouble() != maximumSizeValue ||
+        !excerpts.isBool()) {
+      return false;
+    }
+    searchTextAndMarkupContents = textAndMarkup.toBool();
+    searchSourceCodeContents = sourceCode.toBool();
+    searchDocumentContents = documentContents.toBool();
+    searchDocumentProperties = documentProperties.toBool();
+    maximumExtractedInputSize =
+        static_cast<SearchFilesystemInputSizeMiB>(maximumSizeValue);
+    showMatchedExcerpts = excerpts.toBool();
+  }
+  if (requireMediaSettings) {
+    const auto mediaMetadata =
+        object.value(QStringLiteral("searchMediaMetadata"));
+    const auto embeddedLocation =
+        object.value(QStringLiteral("searchEmbeddedGpsLocation"));
+    const auto extendedAttributes =
+        object.value(QStringLiteral("searchUserExtendedAttributes"));
+    if (!mediaMetadata.isBool() || !embeddedLocation.isBool() ||
+        !extendedAttributes.isBool()) {
+      return false;
+    }
+    searchMediaMetadata = mediaMetadata.toBool();
+    searchEmbeddedGpsLocation = embeddedLocation.toBool();
+    searchUserExtendedAttributes = extendedAttributes.toBool();
+  }
+
+  const auto rootsArray = roots.toArray();
+  if (rootsArray.size() > SearchSettings::maximumFilesystemRoots) {
+    return false;
+  }
+  SearchFilesystemRoots parsedRoots;
+  parsedRoots.reserve(rootsArray.size());
+  for (const auto &rootValue : rootsArray) {
+    if (!rootValue.isObject()) {
+      return false;
+    }
+    const auto rootObject = rootValue.toObject();
+    const auto path = rootObject.value(QStringLiteral("path"));
+    const auto exclusions =
+        rootObject.value(QStringLiteral("excludedRelativePathPrefixes"));
+    if (!path.isString() || !exclusions.isArray()) {
+      return false;
+    }
+    const auto exclusionsArray = exclusions.toArray();
+    if (exclusionsArray.size() >
+        SearchSettings::maximumFilesystemExclusionsPerRoot) {
+      return false;
+    }
+    SearchFilesystemRoot root{.path = path.toString()};
+    root.excludedRelativePathPrefixes.reserve(exclusionsArray.size());
+    for (const auto &exclusion : exclusionsArray) {
+      if (!exclusion.isString()) {
+        return false;
+      }
+      root.excludedRelativePathPrefixes.append(exclusion.toString());
+    }
+    parsedRoots.append(std::move(root));
+  }
+
+  SearchFilesystemConfig candidate{
+      .enabled = enabled.toBool(),
+      .roots = std::move(parsedRoots),
+      .includeHidden = includeHidden.toBool(),
+      .followSymlinks = followSymlinks.toBool(),
+      .includeNestedMounts = includeNestedMounts.toBool(),
+      .allowRemoteFilesystems = allowRemoteFilesystems.toBool(),
+      .searchTextAndMarkupContents = searchTextAndMarkupContents,
+      .searchSourceCodeContents = searchSourceCodeContents,
+      .searchDocumentContents = searchDocumentContents,
+      .searchDocumentProperties = searchDocumentProperties,
+      .searchMediaMetadata = searchMediaMetadata,
+      .searchEmbeddedGpsLocation = searchEmbeddedGpsLocation,
+      .searchUserExtendedAttributes = searchUserExtendedAttributes,
+      .maximumExtractedInputSize = maximumExtractedInputSize,
+      .showMatchedExcerpts = showMatchedExcerpts,
+  };
+  SearchFilesystemConfig normalized;
+  if (!SearchSettings::normalizeFilesystem(candidate, normalized) ||
+      normalized != candidate) {
+    return false;
+  }
+  filesystem = std::move(candidate);
+  return true;
+}
+
 ReadResult readSnapshot(const QString &path) {
   if (!QFileInfo::exists(path)) {
     return {};
@@ -321,7 +554,10 @@ ReadResult readSnapshot(const QString &path) {
   }
   if (version != legacyFormatVersion && version != borderFormatVersion &&
       version != spacingFormatVersion && version != appearanceFormatVersion &&
-      version != automationFormatVersion && version != formatVersion) {
+      version != automationFormatVersion &&
+      version != launcherFavoritesFormatVersion &&
+      version != searchFormatVersion &&
+      version != advancedSearchFormatVersion && version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -493,7 +729,7 @@ ReadResult readSnapshot(const QString &path) {
     state.nightLight.gradual = gradual.toBool();
   }
 
-  if (version == formatVersion) {
+  if (version >= launcherFavoritesFormatVersion) {
     const auto favoritesValue =
         object.value(QStringLiteral("launcherFavoriteDesktopIds"));
     if (!favoritesValue.isArray()) {
@@ -523,6 +759,18 @@ ReadResult readSnapshot(const QString &path) {
       };
     }
     state.launcherFavoriteDesktopIds = std::move(favorites);
+  }
+  if (version >= searchFormatVersion &&
+      (!parseSearchExperience(object.value(QStringLiteral("searchExperience")),
+                              state.searchExperience) ||
+       !parseSearchFilesystem(object.value(QStringLiteral("searchFilesystem")),
+                              version >= advancedSearchFormatVersion,
+                              version >= mediaSearchFormatVersion,
+                              state.searchFilesystem))) {
+    return {
+        .status = FileStatus::Damaged,
+        .error = QStringLiteral("Invalid Searchd settings in %1").arg(path),
+    };
   }
   state.revision = revision;
 
@@ -559,6 +807,12 @@ bool writeSnapshot(
   }
 
   const auto data = serialize(state, legacyWorkspaceSettings);
+  if (data.size() > maximumSnapshotBytes) {
+    error =
+        QStringLiteral("Configuration exceeds the size limit in %1").arg(path);
+    file.cancelWriting();
+    return false;
+  }
   if (file.write(data) != data.size()) {
     error = QStringLiteral("Cannot write %1: %2").arg(path, file.errorString());
     file.cancelWriting();
@@ -693,6 +947,19 @@ bool ConfigStore::persist(
     error = QStringLiteral("Invalid Launcher favorites");
     return false;
   }
+  SearchFilesystemConfig normalizedCurrentFilesystem;
+  SearchFilesystemConfig normalizedNextFilesystem;
+  if (!SearchSettings::isValidExperience(current.searchExperience) ||
+      !SearchSettings::isValidExperience(next.searchExperience) ||
+      !SearchSettings::normalizeFilesystem(current.searchFilesystem,
+                                           normalizedCurrentFilesystem) ||
+      normalizedCurrentFilesystem != current.searchFilesystem ||
+      !SearchSettings::normalizeFilesystem(next.searchFilesystem,
+                                           normalizedNextFilesystem) ||
+      normalizedNextFilesystem != next.searchFilesystem) {
+    error = QStringLiteral("Invalid Searchd settings");
+    return false;
+  }
 
   if (!writeSnapshot(paths_.recoveryFile, current, legacyWorkspaceSettings,
                      error)) {
@@ -717,6 +984,14 @@ bool ConfigStore::retireLegacyWorkspaceSettings(const ConfigState &state,
                                                 QString &error) const {
   if (!LauncherFavorites::isValid(state.launcherFavoriteDesktopIds)) {
     error = QStringLiteral("Invalid Launcher favorites");
+    return false;
+  }
+  SearchFilesystemConfig normalizedFilesystem;
+  if (!SearchSettings::isValidExperience(state.searchExperience) ||
+      !SearchSettings::normalizeFilesystem(state.searchFilesystem,
+                                           normalizedFilesystem) ||
+      normalizedFilesystem != state.searchFilesystem) {
+    error = QStringLiteral("Invalid Searchd settings");
     return false;
   }
 

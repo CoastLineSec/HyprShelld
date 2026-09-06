@@ -27,6 +27,21 @@ endforeach()
 file(REMOVE_RECURSE "${STAGE_DIRECTORY}")
 file(MAKE_DIRECTORY "${STAGE_DIRECTORY}")
 
+# Model an in-place package upgrade, not only a clean install.  The installer
+# must remove these exact former Launchd artifacts while laying down Searchd.
+set(preinstalled_obsolete_files
+    "${STAGE_DIRECTORY}${INSTALL_BINDIR}/hyprshelld-launchd"
+    "${STAGE_DIRECTORY}${INSTALL_SYSTEMD_UNIT_DIR}/hyprshelld-launchd.service"
+    "${STAGE_DIRECTORY}${INSTALL_SYSTEMD_UNIT_DIR}/hyprshelld.target.wants/hyprshelld-launchd.service"
+    "${STAGE_DIRECTORY}${INSTALL_DATADIR}/dbus-1/services/org.hyprshelld.Launcher1.service"
+    "${STAGE_DIRECTORY}${INSTALL_DATADIR}/hyprshelld/dbus/org.hyprshelld.Launcher1.xml"
+)
+foreach(path IN LISTS preinstalled_obsolete_files)
+    cmake_path(GET path PARENT_PATH parent)
+    file(MAKE_DIRECTORY "${parent}")
+    file(WRITE "${path}" "obsolete Launchd test artifact\n")
+endforeach()
+
 set(install_command "${CMAKE_EXECUTABLE}" --install "${BUILD_DIRECTORY}")
 if(DEFINED BUILD_CONFIG AND NOT "${BUILD_CONFIG}" STREQUAL "")
     list(APPEND install_command --config "${BUILD_CONFIG}")
@@ -62,9 +77,10 @@ set(required_files
     "${bin_root}/hyprshelld-configd"
     "${bin_root}/hyprshelld-componentd"
     "${bin_root}/hyprshelld-compositord"
-    "${bin_root}/hyprshelld-launchd"
+    "${bin_root}/hyprshelld-searchd"
     "${bin_root}/hyprshelld-settings"
     "${libexec_root}/hyprshelld/hyprshelld-component-inspector"
+    "${libexec_root}/hyprshelld/hyprshelld-extract"
     "${lib_root}/libhyprshelld-client.so"
     "${lib_root}/libhyprshelld-ui.so"
     "${systemd_root}/hyprshelld.target"
@@ -74,12 +90,12 @@ set(required_files
     "${systemd_root}/hyprshelld-configd.service"
     "${systemd_root}/hyprshelld-componentd.service"
     "${systemd_root}/hyprshelld-compositord.service"
-    "${systemd_root}/hyprshelld-launchd.service"
+    "${systemd_root}/hyprshelld-searchd.service"
     "${systemd_root}/hyprshelld-surfaced.service"
     "${data_root}/dbus-1/services/org.hyprshelld.Config1.service"
     "${data_root}/dbus-1/services/org.hyprshelld.ComponentManager1.service"
     "${data_root}/dbus-1/services/org.hyprshelld.Compositor1.service"
-    "${data_root}/dbus-1/services/org.hyprshelld.Launcher1.service"
+    "${data_root}/dbus-1/services/org.hyprshelld.Search1.service"
     "${data_root}/applications/${SETTINGS_DESKTOP_ID}.desktop"
     "${data_root}/mime/packages/org.hyprshelld.component.xml"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.launcher/manifest.json"
@@ -91,7 +107,7 @@ set(required_files
     "${data_root}/hyprshelld/dbus/org.hyprshelld.ComponentRuntime1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Compositor1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Compositor2.xml"
-    "${data_root}/hyprshelld/dbus/org.hyprshelld.Launcher1.xml"
+    "${data_root}/hyprshelld/dbus/org.hyprshelld.Search1.xml"
     "${data_root}/hyprshelld/hyprland/action-catalog-v1.json"
     "${data_root}/hyprshelld/hyprland/action-catalog-v2.json"
     "${data_root}/hyprshelld/hyprland/config-catalog-v1.json"
@@ -142,12 +158,31 @@ set(required_files
     "${qml_root}/HyprShelld/UI/LauncherApplicationTile.qml"
     "${qml_root}/HyprShelld/UI/LauncherCategoryPicker.qml"
     "${qml_root}/HyprShelld/UI/LauncherPanel.qml"
+    "${qml_root}/HyprShelld/UI/SearchBarPanel.qml"
+    "${qml_root}/HyprShelld/UI/SearchResultList.qml"
+    "${qml_root}/HyprShelld/UI/SearchResultRow.qml"
+    "${qml_root}/HyprShelld/UI/SearchResultSection.qml"
+    "${qml_root}/HyprShelld/UI/SearchSourcePicker.qml"
     "${qml_root}/HyprShelld/UI/WorkspaceSwitcher.qml"
 )
 
 foreach(path IN LISTS required_files)
     if(NOT EXISTS "${path}")
         message(FATAL_ERROR "Staged installation is missing: ${path}")
+    endif()
+endforeach()
+
+set(forbidden_files
+    "${bin_root}/hyprshelld-launchd"
+    "${systemd_root}/hyprshelld-launchd.service"
+    "${systemd_root}/hyprshelld.target.wants/hyprshelld-launchd.service"
+    "${data_root}/dbus-1/services/org.hyprshelld.Launcher1.service"
+    "${data_root}/hyprshelld/dbus/org.hyprshelld.Launcher1.xml"
+)
+
+foreach(path IN LISTS forbidden_files)
+    if(EXISTS "${path}" OR IS_SYMLINK "${path}")
+        message(FATAL_ERROR "Staged installation contains obsolete Launchd artifact: ${path}")
     endif()
 endforeach()
 

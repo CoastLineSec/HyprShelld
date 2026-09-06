@@ -5928,21 +5928,21 @@ TestCase {
         verify(warning !== null);
         warning.coordinatorHealthy = false;
         warning.coordinatorFailedUnits = [
-            "hyprshelld-launchd.service"
+            "hyprshelld-searchd.service"
         ];
         waitForRendering(warning);
 
         compare(warning.failedComponentCount, 1);
         compare(
-            warning.friendlyName("hyprshelld-launchd.service"),
-            "Application launcher"
+            warning.friendlyName("hyprshelld-searchd.service"),
+            "Searchd"
         );
         verify(warning.componentDescription(
-            "hyprshelld-launchd.service"
-        ).includes("Indexes installed applications"));
+            "hyprshelld-searchd.service"
+        ).includes("application launching and local search"));
         verify(findChild(
             warning,
-            "restartButton-hyprshelld-launchd.service"
+            "restartButton-hyprshelld-searchd.service"
         ) !== null);
     }
 
@@ -5959,7 +5959,7 @@ TestCase {
         warning.configurationState = "active";
         warning.componentManagerState = "failed";
         warning.compositorState = "failed";
-        warning.launcherState = "failed";
+        warning.searchState = "failed";
         warning.surfaceState = "active";
         waitForRendering(warning);
         compare(warning.warningVisible, true);
@@ -5974,8 +5974,8 @@ TestCase {
             "Compositor settings"
         );
         compare(
-            warning.friendlyName("hyprshelld-launchd.service"),
-            "Application launcher"
+            warning.friendlyName("hyprshelld-searchd.service"),
+            "Searchd"
         );
 
         const restartButton = findChild(
@@ -5998,7 +5998,7 @@ TestCase {
         compare(compositorRestartButton.visible, false);
         const launcherRestartButton = findChild(
             warning,
-            "restartButton-hyprshelld-launchd.service"
+            "restartButton-hyprshelld-searchd.service"
         );
         verify(launcherRestartButton !== null);
         compare(launcherRestartButton.visible, false);
@@ -20909,6 +20909,16 @@ TestCase {
     function test_launcherSharedBorderLinkOpensExistingBarControls() {
         const application = createTemporaryObject(mainComponent, this);
         verify(application !== null);
+        const navigation = findChild(
+            application, "launcherNavigationItem"
+        );
+        const navigationLabel = findChild(
+            application, "searchdNavigationLabel"
+        );
+        verify(navigation !== null);
+        verify(navigationLabel !== null);
+        compare(navigation.Accessible.name, "Searchd settings");
+        compare(navigationLabel.text, "Searchd");
         application.currentPage = "launcher";
         const launcher = application.launcherSettingsPage;
         const barCard = findChild(application, "sharedBorderSettingsCard");

@@ -1,0 +1,37 @@
+function(hyprshelld_install_root output configured_directory)
+    if(IS_ABSOLUTE "${configured_directory}")
+        set(root "$ENV{DESTDIR}${configured_directory}")
+    else()
+        set(root "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/${configured_directory}")
+    endif()
+    cmake_path(NORMAL_PATH root)
+    set("${output}" "${root}" PARENT_SCOPE)
+endfunction()
+
+hyprshelld_install_root(hyprshelld_bindir "@CMAKE_INSTALL_BINDIR@")
+hyprshelld_install_root(hyprshelld_datadir "@CMAKE_INSTALL_DATADIR@")
+hyprshelld_install_root(
+    hyprshelld_systemd_user_dir
+    "@HYPRSHELLD_SYSTEMD_USER_UNIT_DIR@"
+)
+
+set(
+    hyprshelld_obsolete_launchd_artifacts
+    "${hyprshelld_bindir}/hyprshelld-launchd"
+    "${hyprshelld_systemd_user_dir}/hyprshelld-launchd.service"
+    "${hyprshelld_systemd_user_dir}/hyprshelld.target.wants/hyprshelld-launchd.service"
+    "${hyprshelld_datadir}/dbus-1/services/org.hyprshelld.Launcher1.service"
+    "${hyprshelld_datadir}/hyprshelld/dbus/org.hyprshelld.Launcher1.xml"
+)
+
+foreach(path IN LISTS hyprshelld_obsolete_launchd_artifacts)
+    if(EXISTS "${path}" OR IS_SYMLINK "${path}")
+        file(REMOVE "${path}")
+        if(EXISTS "${path}" OR IS_SYMLINK "${path}")
+            message(FATAL_ERROR
+                "Could not remove obsolete HyprShelld Launchd artifact: ${path}"
+            )
+        endif()
+        message(STATUS "Removed obsolete HyprShelld Launchd artifact: ${path}")
+    endif()
+endforeach()

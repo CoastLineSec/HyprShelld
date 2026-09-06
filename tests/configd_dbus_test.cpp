@@ -1,8 +1,11 @@
+#include "config/search_settings.h"
 #include "config1_interface.h"
 
+#include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusInterface>
+#include <QDBusMetaType>
 #include <QDBusReply>
 #include <QDateTime>
 #include <QDir>
@@ -142,6 +145,21 @@ bool restoreDirectory(const QString &path) {
          QDir().rename(path + QStringLiteral(".held"), path);
 }
 
+HyprShelld::SearchFilesystemRoots
+filesystemRootsFromVariant(const QVariant &value) {
+  if (value.metaType() ==
+      QMetaType::fromType<HyprShelld::SearchFilesystemRoots>()) {
+    return value.value<HyprShelld::SearchFilesystemRoots>();
+  }
+  if (value.metaType() == QMetaType::fromType<QDBusArgument>()) {
+    const auto argument = value.value<QDBusArgument>();
+    if (argument.currentSignature() == QStringLiteral("a(sas)")) {
+      return qdbus_cast<HyprShelld::SearchFilesystemRoots>(argument);
+    }
+  }
+  return {};
+}
+
 } // namespace
 
 class ConfigdDbusTest final : public QObject {
@@ -149,11 +167,16 @@ class ConfigdDbusTest final : public QObject {
 
 private slots:
   void initTestCase() {
+    qDBusRegisterMetaType<HyprShelld::SearchFilesystemRoot>();
+    qDBusRegisterMetaType<HyprShelld::SearchFilesystemRoots>();
     executable_ = qEnvironmentVariable("HYPRSHELLD_CONFIGD_EXECUTABLE");
     contractPath_ = qEnvironmentVariable("HYPRSHELLD_CONFIG1_XML");
     QVERIFY(!executable_.isEmpty());
     QVERIFY(!contractPath_.isEmpty());
     QVERIFY2(bus_.isConnected(), qPrintable(bus_.lastError().message()));
+    const auto names = bus_.interface()->activatableServiceNames();
+    QVERIFY(names.isValid());
+    QCOMPARE(names.value(), QStringList{QStringLiteral("org.freedesktop.DBus")});
   }
 
   void cleanup() {
@@ -203,6 +226,23 @@ private slots:
     QCOMPARE(proxy.nightLightDayTemperature(), 6500U);
     QCOMPARE(proxy.nightLightGradual(), true);
     QCOMPARE(proxy.launcherFavoriteDesktopIds(), QStringList());
+    QCOMPARE(proxy.searchDefaultSurfaceMode(), QStringLiteral("full-launcher"));
+    QCOMPARE(proxy.searchApplicationResultsEnabled(), true);
+    QCOMPARE(proxy.searchWebResultsEnabled(), true);
+    QCOMPARE(proxy.searchWebEngine(), QStringLiteral("duckduckgo"));
+    QCOMPARE(proxy.searchFilesystemEnabled(), false);
+    QCOMPARE(proxy.searchFilesystemRoots(),
+             HyprShelld::SearchFilesystemRoots());
+    QCOMPARE(proxy.searchFilesystemIncludeHidden(), false);
+    QCOMPARE(proxy.searchFilesystemFollowSymlinks(), false);
+    QCOMPARE(proxy.searchFilesystemIncludeNestedMounts(), false);
+    QCOMPARE(proxy.searchFilesystemAllowRemoteFilesystems(), false);
+    QCOMPARE(proxy.searchFilesystemSearchTextAndMarkupContents(), false);
+    QCOMPARE(proxy.searchFilesystemSearchSourceCodeContents(), false);
+    QCOMPARE(proxy.searchFilesystemSearchDocumentContents(), false);
+    QCOMPARE(proxy.searchFilesystemSearchDocumentProperties(), false);
+    QCOMPARE(proxy.searchFilesystemMaximumExtractedInputSizeMiB(), 5U);
+    QCOMPARE(proxy.searchFilesystemShowMatchedExcerpts(), false);
     QCOMPARE(proxy.hyprsunsetAvailable(), true);
     QCOMPARE(proxy.nightLightRuntimeState(), QStringLiteral("disabled"));
     QCOMPARE(proxy.nightLightCurrentTemperature(), 0U);
@@ -263,8 +303,8 @@ private slots:
     QVERIFY(!bytesSeenAtSignal_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.size(), 14);
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 6);
+    QCOMPARE(persisted.size(), 16);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 9);
     QCOMPARE(persisted.value(QStringLiteral("barHeight")).toInteger(), 60);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderEnabled")).toBool(),
              true);
@@ -394,7 +434,7 @@ private slots:
     QVERIFY(lastInvalidated_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 6);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 9);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderEnabled")).toBool(),
              false);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderWidth")).toInteger(),
@@ -506,7 +546,7 @@ private slots:
     QVERIFY(lastInvalidated_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 6);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 9);
     QCOMPARE(persisted.value(QStringLiteral("shellInnerSpacing")).toInteger(),
              0);
     QCOMPARE(persisted.value(QStringLiteral("shellOuterSpacing")).toInteger(),
@@ -680,6 +720,447 @@ private slots:
     QCOMPARE(readFile(recoveryFile_), resetRecovery);
   }
 
+  void mutatesSearchSettingsAsAtomicPersistentGroups() {
+    using HyprShelld::SearchFilesystemRoot;
+    using HyprShelld::SearchFilesystemRoots;
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QVERIFY(connectPropertiesSignal());
+
+    OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+    QCOMPARE(proxy.searchDefaultSurfaceMode(), QStringLiteral("full-launcher"));
+    QCOMPARE(proxy.searchApplicationResultsEnabled(), true);
+    QCOMPARE(proxy.searchWebResultsEnabled(), true);
+    QCOMPARE(proxy.searchWebEngine(), QStringLiteral("duckduckgo"));
+    QCOMPARE(proxy.searchFilesystemEnabled(), false);
+    QCOMPARE(proxy.searchFilesystemRoots(), SearchFilesystemRoots());
+    QCOMPARE(proxy.searchFilesystemIncludeHidden(), false);
+    QCOMPARE(proxy.searchFilesystemFollowSymlinks(), false);
+    QCOMPARE(proxy.searchFilesystemIncludeNestedMounts(), false);
+    QCOMPARE(proxy.searchFilesystemAllowRemoteFilesystems(), false);
+    QCOMPARE(proxy.searchFilesystemSearchTextAndMarkupContents(), false);
+    QCOMPARE(proxy.searchFilesystemSearchSourceCodeContents(), false);
+    QCOMPARE(proxy.searchFilesystemSearchDocumentContents(), false);
+    QCOMPARE(proxy.searchFilesystemSearchDocumentProperties(), false);
+    QCOMPARE(proxy.searchFilesystemMaximumExtractedInputSizeMiB(), 5U);
+    QCOMPARE(proxy.searchFilesystemShowMatchedExcerpts(), false);
+
+    const auto originalActive = readFile(activeFile_);
+    const auto originalRecovery = readFile(recoveryFile_);
+    for (const auto &invalid : {
+             std::pair{QStringLiteral("launcher"),
+                       QStringLiteral("duckduckgo")},
+             std::pair{QStringLiteral("search-bar"), QStringLiteral("custom")},
+         }) {
+      auto reply = proxy.SetSearchExperience(invalid.first, false, false,
+                                             invalid.second);
+      reply.waitForFinished();
+      QVERIFY(reply.isError());
+      QCOMPARE(reply.error().name(),
+               QStringLiteral(
+                   "org.hyprshelld.Config1.Error.InvalidSearchExperience"));
+    }
+    QTest::qWait(50);
+    QCOMPARE(signalCount_, 0);
+    QCOMPARE(proxy.revision(), 0ULL);
+    QCOMPARE(readFile(activeFile_), originalActive);
+    QCOMPARE(readFile(recoveryFile_), originalRecovery);
+
+    auto experience = proxy.SetSearchExperience(
+        QStringLiteral("search-bar"), false, false, QStringLiteral("brave"));
+    experience.waitForFinished();
+    QVERIFY2(!experience.isError(), qPrintable(experience.error().message()));
+    QCOMPARE(experience.value(), 1ULL);
+    QTRY_COMPARE_WITH_TIMEOUT(signalCount_, 1, 1000);
+    QCOMPARE(lastChanged_.size(), 5);
+    QCOMPARE(lastChanged_.value(QStringLiteral("SearchDefaultSurfaceMode"))
+                 .toString(),
+             QStringLiteral("search-bar"));
+    QCOMPARE(
+        lastChanged_.value(QStringLiteral("SearchApplicationResultsEnabled"))
+            .toBool(),
+        false);
+    QCOMPARE(
+        lastChanged_.value(QStringLiteral("SearchWebResultsEnabled")).toBool(),
+        false);
+    QCOMPARE(lastChanged_.value(QStringLiteral("SearchWebEngine")).toString(),
+             QStringLiteral("brave"));
+    QCOMPARE(lastChanged_.value(QStringLiteral("Revision")).toULongLong(),
+             1ULL);
+    QVERIFY(lastInvalidated_.isEmpty());
+    QCOMPARE(proxy.searchDefaultSurfaceMode(), QStringLiteral("search-bar"));
+    QCOMPARE(proxy.searchApplicationResultsEnabled(), false);
+    QCOMPARE(proxy.searchWebResultsEnabled(), false);
+    QCOMPARE(proxy.searchWebEngine(), QStringLiteral("brave"));
+
+    const SearchFilesystemRoots requestedRoots{
+        SearchFilesystemRoot{
+            .path = QStringLiteral("/home/example/../user/Documents"),
+            .excludedRelativePathPrefixes =
+                {
+                    QStringLiteral("Private"),
+                    QStringLiteral("Projects/generated"),
+                },
+        },
+        SearchFilesystemRoot{
+            .path = QStringLiteral("/srv/reference"),
+            .excludedRelativePathPrefixes = {},
+        },
+    };
+    const SearchFilesystemRoots expectedRoots{
+        SearchFilesystemRoot{
+            .path = QStringLiteral("/home/user/Documents"),
+            .excludedRelativePathPrefixes =
+                {
+                    QStringLiteral("Private"),
+                    QStringLiteral("Projects/generated"),
+                },
+        },
+        requestedRoots.at(1),
+    };
+    auto filesystem =
+        proxy.SetSearchFilesystem(true, requestedRoots, true, true, true, true);
+    filesystem.waitForFinished();
+    QVERIFY2(!filesystem.isError(), qPrintable(filesystem.error().message()));
+    QCOMPARE(filesystem.value(), 2ULL);
+    QTRY_COMPARE_WITH_TIMEOUT(signalCount_, 2, 1000);
+    QCOMPARE(lastChanged_.size(), 16);
+    QCOMPARE(
+        lastChanged_.value(QStringLiteral("SearchFilesystemEnabled")).toBool(),
+        true);
+    QCOMPARE(filesystemRootsFromVariant(
+                 lastChanged_.value(QStringLiteral("SearchFilesystemRoots"))),
+             expectedRoots);
+    QCOMPARE(lastChanged_.value(QStringLiteral("SearchFilesystemIncludeHidden"))
+                 .toBool(),
+             true);
+    QCOMPARE(
+        lastChanged_.value(QStringLiteral("SearchFilesystemFollowSymlinks"))
+            .toBool(),
+        true);
+    QCOMPARE(lastChanged_
+                 .value(QStringLiteral("SearchFilesystemIncludeNestedMounts"))
+                 .toBool(),
+             true);
+    QCOMPARE(
+        lastChanged_
+            .value(QStringLiteral("SearchFilesystemAllowRemoteFilesystems"))
+            .toBool(),
+        true);
+    QCOMPARE(lastChanged_
+                 .value(QStringLiteral(
+                     "SearchFilesystemSearchTextAndMarkupContents"))
+                 .toBool(),
+             false);
+    QCOMPARE(
+        lastChanged_
+            .value(QStringLiteral("SearchFilesystemSearchSourceCodeContents"))
+            .toBool(),
+        false);
+    QCOMPARE(
+        lastChanged_
+            .value(QStringLiteral("SearchFilesystemSearchDocumentContents"))
+            .toBool(),
+        false);
+    QCOMPARE(
+        lastChanged_
+            .value(QStringLiteral("SearchFilesystemSearchDocumentProperties"))
+            .toBool(),
+        false);
+    QCOMPARE(lastChanged_
+                 .value(QStringLiteral(
+                     "SearchFilesystemMaximumExtractedInputSizeMiB"))
+                 .toUInt(),
+             5U);
+    QCOMPARE(lastChanged_
+                 .value(QStringLiteral("SearchFilesystemShowMatchedExcerpts"))
+                 .toBool(),
+             false);
+    QCOMPARE(lastChanged_.value(QStringLiteral("Revision")).toULongLong(),
+             2ULL);
+    QCOMPARE(proxy.searchFilesystemEnabled(), true);
+    QCOMPARE(proxy.searchFilesystemRoots(), expectedRoots);
+    QCOMPARE(proxy.searchFilesystemIncludeHidden(), true);
+    QCOMPARE(proxy.searchFilesystemFollowSymlinks(), true);
+    QCOMPARE(proxy.searchFilesystemIncludeNestedMounts(), true);
+    QCOMPARE(proxy.searchFilesystemAllowRemoteFilesystems(), true);
+    QCOMPARE(proxy.searchFilesystemSearchTextAndMarkupContents(), false);
+    QCOMPARE(proxy.searchFilesystemSearchSourceCodeContents(), false);
+    QCOMPARE(proxy.searchFilesystemSearchDocumentContents(), false);
+    QCOMPARE(proxy.searchFilesystemSearchDocumentProperties(), false);
+    QCOMPARE(proxy.searchFilesystemMaximumExtractedInputSizeMiB(), 5U);
+    QCOMPARE(proxy.searchFilesystemShowMatchedExcerpts(), false);
+
+    const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 9);
+    QCOMPARE(persisted.value(QStringLiteral("revision")).toString(),
+             QStringLiteral("2"));
+    QCOMPARE(persisted.value(QStringLiteral("searchExperience"))
+                 .toObject()
+                 .value(QStringLiteral("webEngine"))
+                 .toString(),
+             QStringLiteral("brave"));
+    const auto persistedRoots =
+        persisted.value(QStringLiteral("searchFilesystem"))
+            .toObject()
+            .value(QStringLiteral("roots"))
+            .toArray();
+    QCOMPARE(persistedRoots.size(), 2);
+    QCOMPARE(persistedRoots.at(0)
+                 .toObject()
+                 .value(QStringLiteral("path"))
+                 .toString(),
+             QStringLiteral("/home/user/Documents"));
+
+    const auto changedActive = readFile(activeFile_);
+    const auto changedRecovery = readFile(recoveryFile_);
+    const auto configDirectory = QFileInfo(activeFile_).absolutePath();
+    const auto stateDirectory = QFileInfo(recoveryFile_).absolutePath();
+    QVERIFY(blockDirectory(configDirectory));
+    QVERIFY(blockDirectory(stateDirectory));
+    auto idempotent =
+        proxy.SetSearchFilesystem(true, expectedRoots, true, true, true, true);
+    idempotent.waitForFinished();
+    QVERIFY(restoreDirectory(stateDirectory));
+    QVERIFY(restoreDirectory(configDirectory));
+    QVERIFY2(!idempotent.isError(), qPrintable(idempotent.error().message()));
+    QCOMPARE(idempotent.value(), 2ULL);
+    QTest::qWait(50);
+    QCOMPARE(signalCount_, 2);
+    QCOMPARE(readFile(activeFile_), changedActive);
+    QCOMPARE(readFile(recoveryFile_), changedRecovery);
+
+    const QList<SearchFilesystemRoots> invalidRoots{
+        SearchFilesystemRoots{},
+        {{.path = QStringLiteral("relative")}},
+        {{.path = QStringLiteral("/same")},
+         {.path = QStringLiteral("/same/.")}},
+        {{.path = QStringLiteral("/root"),
+          .excludedRelativePathPrefixes = {QStringLiteral("a/../b")}}},
+        {{.path = QStringLiteral("/root"),
+          .excludedRelativePathPrefixes = {QStringLiteral("same"),
+                                           QStringLiteral("same")}}},
+    };
+    for (const auto &roots : invalidRoots) {
+      auto invalid =
+          proxy.SetSearchFilesystem(true, roots, false, false, false, false);
+      invalid.waitForFinished();
+      QVERIFY(invalid.isError());
+      QCOMPARE(invalid.error().name(),
+               QStringLiteral(
+                   "org.hyprshelld.Config1.Error.InvalidSearchFilesystem"));
+      QCOMPARE(proxy.searchFilesystemRoots(), expectedRoots);
+      QCOMPARE(proxy.revision(), 2ULL);
+      QCOMPARE(readFile(activeFile_), changedActive);
+      QCOMPARE(readFile(recoveryFile_), changedRecovery);
+    }
+    QTest::qWait(50);
+    QCOMPARE(signalCount_, 2);
+
+    stopService();
+    QVERIFY(writeFile(activeFile_, QByteArrayLiteral("not json\n")));
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    OrgHyprshelldConfig1Interface recovered(busName, objectPath, bus_);
+    QCOMPARE(recovered.recoveryState(), QStringLiteral("recovered"));
+    QCOMPARE(recovered.searchDefaultSurfaceMode(),
+             QStringLiteral("search-bar"));
+    QCOMPARE(recovered.searchWebEngine(), QStringLiteral("brave"));
+    QCOMPARE(recovered.searchFilesystemRoots(), expectedRoots);
+    QCOMPARE(recovered.revision(), 2ULL);
+
+    auto resetFilesystem = recovered.ResetSearchFilesystem();
+    resetFilesystem.waitForFinished();
+    QVERIFY2(!resetFilesystem.isError(),
+             qPrintable(resetFilesystem.error().message()));
+    QCOMPARE(resetFilesystem.value(), 3ULL);
+    QCOMPARE(recovered.searchFilesystemEnabled(), false);
+    QCOMPARE(recovered.searchFilesystemRoots(), SearchFilesystemRoots());
+    QCOMPARE(recovered.searchFilesystemIncludeHidden(), false);
+    QCOMPARE(recovered.searchFilesystemFollowSymlinks(), false);
+    QCOMPARE(recovered.searchFilesystemIncludeNestedMounts(), false);
+    QCOMPARE(recovered.searchFilesystemAllowRemoteFilesystems(), false);
+    QCOMPARE(recovered.searchFilesystemSearchTextAndMarkupContents(), false);
+    QCOMPARE(recovered.searchFilesystemSearchSourceCodeContents(), false);
+    QCOMPARE(recovered.searchFilesystemSearchDocumentContents(), false);
+    QCOMPARE(recovered.searchFilesystemSearchDocumentProperties(), false);
+    QCOMPARE(recovered.searchFilesystemMaximumExtractedInputSizeMiB(), 5U);
+    QCOMPARE(recovered.searchFilesystemShowMatchedExcerpts(), false);
+
+    auto resetExperience = recovered.ResetSearchExperience();
+    resetExperience.waitForFinished();
+    QVERIFY2(!resetExperience.isError(),
+             qPrintable(resetExperience.error().message()));
+    QCOMPARE(resetExperience.value(), 4ULL);
+    QCOMPARE(recovered.searchDefaultSurfaceMode(),
+             QStringLiteral("full-launcher"));
+    QCOMPARE(recovered.searchApplicationResultsEnabled(), true);
+    QCOMPARE(recovered.searchWebResultsEnabled(), true);
+    QCOMPARE(recovered.searchWebEngine(), QStringLiteral("duckduckgo"));
+
+    auto repeatedFilesystemReset = recovered.ResetSearchFilesystem();
+    repeatedFilesystemReset.waitForFinished();
+    QVERIFY2(!repeatedFilesystemReset.isError(),
+             qPrintable(repeatedFilesystemReset.error().message()));
+    QCOMPARE(repeatedFilesystemReset.value(), 4ULL);
+    auto repeatedExperienceReset = recovered.ResetSearchExperience();
+    repeatedExperienceReset.waitForFinished();
+    QVERIFY2(!repeatedExperienceReset.isError(),
+             qPrintable(repeatedExperienceReset.error().message()));
+    QCOMPARE(repeatedExperienceReset.value(), 4ULL);
+  }
+
+  void mutatesAdvancedFilesystemIndexingAsOneValidatedGroup() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QVERIFY(connectPropertiesSignal());
+
+    OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+    QCOMPARE(proxy.searchFilesystemSearchTextAndMarkupContents(), false);
+    QCOMPARE(proxy.searchFilesystemSearchSourceCodeContents(), false);
+    QCOMPARE(proxy.searchFilesystemSearchDocumentContents(), false);
+    QCOMPARE(proxy.searchFilesystemSearchDocumentProperties(), false);
+    QCOMPARE(proxy.searchFilesystemSearchMediaMetadata(), false);
+    QCOMPARE(proxy.searchFilesystemSearchEmbeddedGpsLocation(), false);
+    QCOMPARE(proxy.searchFilesystemSearchUserExtendedAttributes(), false);
+    QCOMPARE(proxy.searchFilesystemMaximumExtractedInputSizeMiB(), 5U);
+    QCOMPARE(proxy.searchFilesystemShowMatchedExcerpts(), false);
+
+    auto invalidSize = proxy.SetSearchFilesystemIndexing(
+        true, false, false, false, false, false, false, 2U, false);
+    invalidSize.waitForFinished();
+    QVERIFY(invalidSize.isError());
+    QCOMPARE(
+        invalidSize.error().name(),
+        QStringLiteral("org.hyprshelld.Config1.Error.InvalidSearchFilesystem"));
+    auto invalidExcerpt = proxy.SetSearchFilesystemIndexing(
+        false, false, false, false, false, false, false, 5U, true);
+    invalidExcerpt.waitForFinished();
+    QVERIFY(invalidExcerpt.isError());
+    QCOMPARE(
+        invalidExcerpt.error().name(),
+        QStringLiteral("org.hyprshelld.Config1.Error.InvalidSearchFilesystem"));
+    QCOMPARE(proxy.revision(), 0ULL);
+    QCOMPARE(signalCount_, 0);
+
+    auto invalidLocation = proxy.SetSearchFilesystemIndexing(
+        false, false, false, false, false, true, false, 5U, false);
+    invalidLocation.waitForFinished();
+    QVERIFY(invalidLocation.isError());
+    QCOMPARE(
+        invalidLocation.error().name(),
+        QStringLiteral("org.hyprshelld.Config1.Error.InvalidSearchFilesystem"));
+    QCOMPARE(proxy.revision(), 0ULL);
+    QCOMPARE(signalCount_, 0);
+
+    auto changed = proxy.SetSearchFilesystemIndexing(
+        true, true, true, true, true, true, true, 25U, true);
+    changed.waitForFinished();
+    QVERIFY2(!changed.isError(), qPrintable(changed.error().message()));
+    QCOMPARE(changed.value(), 1ULL);
+    QTRY_COMPARE_WITH_TIMEOUT(signalCount_, 1, 1000);
+    QCOMPARE(lastChanged_.size(), 16);
+    QCOMPARE(proxy.searchFilesystemEnabled(), false);
+    QCOMPARE(proxy.searchFilesystemRoots(),
+             HyprShelld::SearchFilesystemRoots());
+    QCOMPARE(proxy.searchFilesystemSearchTextAndMarkupContents(), true);
+    QCOMPARE(proxy.searchFilesystemSearchSourceCodeContents(), true);
+    QCOMPARE(proxy.searchFilesystemSearchDocumentContents(), true);
+    QCOMPARE(proxy.searchFilesystemSearchDocumentProperties(), true);
+    QCOMPARE(proxy.searchFilesystemSearchMediaMetadata(), true);
+    QCOMPARE(proxy.searchFilesystemSearchEmbeddedGpsLocation(), true);
+    QCOMPARE(proxy.searchFilesystemSearchUserExtendedAttributes(), true);
+    QCOMPARE(proxy.searchFilesystemMaximumExtractedInputSizeMiB(), 25U);
+    QCOMPARE(proxy.searchFilesystemShowMatchedExcerpts(), true);
+    QCOMPARE(lastChanged_
+                 .value(QStringLiteral(
+                     "SearchFilesystemSearchTextAndMarkupContents"))
+                 .toBool(),
+             true);
+    QCOMPARE(lastChanged_
+                 .value(QStringLiteral(
+                     "SearchFilesystemMaximumExtractedInputSizeMiB"))
+                 .toUInt(),
+             25U);
+    QCOMPARE(lastChanged_
+                 .value(QStringLiteral("SearchFilesystemShowMatchedExcerpts"))
+                 .toBool(),
+             true);
+    QCOMPARE(lastChanged_.value(QStringLiteral("Revision")).toULongLong(),
+             1ULL);
+
+    const auto persisted = QJsonDocument::fromJson(readFile(activeFile_))
+                               .object()
+                               .value(QStringLiteral("searchFilesystem"))
+                               .toObject();
+    QCOMPARE(
+        persisted.value(QStringLiteral("searchTextAndMarkupContents")).toBool(),
+        true);
+    QCOMPARE(
+        persisted.value(QStringLiteral("searchSourceCodeContents")).toBool(),
+        true);
+    QCOMPARE(persisted.value(QStringLiteral("searchDocumentContents")).toBool(),
+             true);
+    QCOMPARE(
+        persisted.value(QStringLiteral("searchDocumentProperties")).toBool(),
+        true);
+    QCOMPARE(persisted.value(QStringLiteral("searchMediaMetadata")).toBool(),
+             true);
+    QCOMPARE(
+        persisted.value(QStringLiteral("searchEmbeddedGpsLocation")).toBool(),
+        true);
+    QCOMPARE(persisted.value(QStringLiteral("searchUserExtendedAttributes"))
+                 .toBool(),
+             true);
+    QCOMPARE(persisted.value(QStringLiteral("maximumExtractedInputSizeMiB"))
+                 .toInteger(),
+             25);
+    QCOMPARE(persisted.value(QStringLiteral("showMatchedExcerpts")).toBool(),
+             true);
+
+    const auto active = readFile(activeFile_);
+    auto idempotent = proxy.SetSearchFilesystemIndexing(
+        true, true, true, true, true, true, true, 25U, true);
+    idempotent.waitForFinished();
+    QVERIFY2(!idempotent.isError(), qPrintable(idempotent.error().message()));
+    QCOMPARE(idempotent.value(), 1ULL);
+    QTest::qWait(50);
+    QCOMPARE(signalCount_, 1);
+    QCOMPARE(readFile(activeFile_), active);
+
+    auto baseline = proxy.SetSearchFilesystem(
+        true,
+        HyprShelld::SearchFilesystemRoots{{
+            .path = QStringLiteral("/home/example/Documents"),
+        }},
+        false, false, false, false);
+    baseline.waitForFinished();
+    QVERIFY2(!baseline.isError(), qPrintable(baseline.error().message()));
+    QCOMPARE(baseline.value(), 2ULL);
+    QCOMPARE(proxy.searchFilesystemSearchTextAndMarkupContents(), true);
+    QCOMPARE(proxy.searchFilesystemSearchSourceCodeContents(), true);
+    QCOMPARE(proxy.searchFilesystemSearchDocumentContents(), true);
+    QCOMPARE(proxy.searchFilesystemSearchDocumentProperties(), true);
+    QCOMPARE(proxy.searchFilesystemMaximumExtractedInputSizeMiB(), 25U);
+    QCOMPARE(proxy.searchFilesystemShowMatchedExcerpts(), true);
+
+    auto reset = proxy.ResetSearchFilesystem();
+    reset.waitForFinished();
+    QVERIFY2(!reset.isError(), qPrintable(reset.error().message()));
+    QCOMPARE(reset.value(), 3ULL);
+    QCOMPARE(proxy.searchFilesystemEnabled(), false);
+    QCOMPARE(proxy.searchFilesystemRoots(),
+             HyprShelld::SearchFilesystemRoots());
+    QCOMPARE(proxy.searchFilesystemSearchTextAndMarkupContents(), false);
+    QCOMPARE(proxy.searchFilesystemSearchSourceCodeContents(), false);
+    QCOMPARE(proxy.searchFilesystemSearchDocumentContents(), false);
+    QCOMPARE(proxy.searchFilesystemSearchDocumentProperties(), false);
+    QCOMPARE(proxy.searchFilesystemMaximumExtractedInputSizeMiB(), 5U);
+    QCOMPARE(proxy.searchFilesystemShowMatchedExcerpts(), false);
+  }
+
   void recoversLauncherFavoritesAcrossServiceRestart() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -735,6 +1216,18 @@ private slots:
         QStringList{QStringLiteral("missing.desktop")});
     failedFavorites.waitForFinished();
 
+    auto failedSearchExperience = proxy.SetSearchExperience(
+        QStringLiteral("search-bar"), false, false, QStringLiteral("brave"));
+    failedSearchExperience.waitForFinished();
+
+    auto failedSearchFilesystem = proxy.SetSearchFilesystem(
+        true,
+        HyprShelld::SearchFilesystemRoots{{
+            .path = QStringLiteral("/home/example/Documents"),
+        }},
+        false, false, false, false);
+    failedSearchFilesystem.waitForFinished();
+
     QVERIFY(restoreDirectory(configDirectory));
     QVERIFY(failed.isError());
     QCOMPARE(failed.error().name(),
@@ -751,6 +1244,12 @@ private slots:
     QVERIFY(failedFavorites.isError());
     QCOMPARE(failedFavorites.error().name(),
              QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
+    QVERIFY(failedSearchExperience.isError());
+    QCOMPARE(failedSearchExperience.error().name(),
+             QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
+    QVERIFY(failedSearchFilesystem.isError());
+    QCOMPARE(failedSearchFilesystem.error().name(),
+             QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
     QTest::qWait(50);
     QCOMPARE(signalCount_, 0);
     QCOMPARE(proxy.barHeight(), 40U);
@@ -763,6 +1262,9 @@ private slots:
     QCOMPARE(proxy.syncHyprlandWindowSpacing(), true);
     QCOMPARE(proxy.appearanceMode(), QStringLiteral("dark"));
     QCOMPARE(proxy.launcherFavoriteDesktopIds(), QStringList());
+    QCOMPARE(proxy.searchDefaultSurfaceMode(), QStringLiteral("full-launcher"));
+    QCOMPARE(proxy.searchFilesystemRoots(),
+             HyprShelld::SearchFilesystemRoots());
     QCOMPARE(proxy.revision(), 0ULL);
     QCOMPARE(readFile(activeFile_), originalBytes);
   }
@@ -864,7 +1366,7 @@ private slots:
     QCOMPARE(proxy.appearanceMode(), QStringLiteral("light"));
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 6);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 9);
     QCOMPARE(persisted.value(QStringLiteral("appearanceMode")).toString(),
              QStringLiteral("light"));
 
@@ -1231,7 +1733,7 @@ private slots:
     QCOMPARE(readFile(activeFile_), readFile(recoveryFile_));
     const auto migrated =
         QJsonDocument::fromJson(readFile(activeFile_)).object();
-    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 6);
+    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 9);
     QCOMPARE(proxy.launcherFavoriteDesktopIds(), QStringList());
     QCOMPARE(migrated.value(QStringLiteral("revision")).toString(),
              QStringLiteral("9"));
@@ -1289,6 +1791,23 @@ private slots:
     QCOMPARE(idempotentFavorites.value(),
              std::numeric_limits<qulonglong>::max());
 
+    auto idempotentSearchExperience =
+        proxy.SetSearchExperience(QStringLiteral("full-launcher"), true, true,
+                                  QStringLiteral("duckduckgo"));
+    idempotentSearchExperience.waitForFinished();
+    QVERIFY2(!idempotentSearchExperience.isError(),
+             qPrintable(idempotentSearchExperience.error().message()));
+    QCOMPARE(idempotentSearchExperience.value(),
+             std::numeric_limits<qulonglong>::max());
+
+    auto idempotentSearchFilesystem = proxy.SetSearchFilesystem(
+        false, HyprShelld::SearchFilesystemRoots(), false, false, false, false);
+    idempotentSearchFilesystem.waitForFinished();
+    QVERIFY2(!idempotentSearchFilesystem.isError(),
+             qPrintable(idempotentSearchFilesystem.error().message()));
+    QCOMPARE(idempotentSearchFilesystem.value(),
+             std::numeric_limits<qulonglong>::max());
+
     auto failed = proxy.SetSharedSpacing(0U, 32U, false);
     failed.waitForFinished();
     QVERIFY(failed.isError());
@@ -1312,6 +1831,28 @@ private slots:
              QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
     QVERIFY(failedFavorites.error().message().contains(
         QStringLiteral("exhausted")));
+
+    auto failedSearchExperience = proxy.SetSearchExperience(
+        QStringLiteral("search-bar"), false, true, QStringLiteral("qwant"));
+    failedSearchExperience.waitForFinished();
+    QVERIFY(failedSearchExperience.isError());
+    QCOMPARE(failedSearchExperience.error().name(),
+             QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
+    QVERIFY(failedSearchExperience.error().message().contains(
+        QStringLiteral("exhausted")));
+
+    auto failedSearchFilesystem = proxy.SetSearchFilesystem(
+        true,
+        HyprShelld::SearchFilesystemRoots{{
+            .path = QStringLiteral("/home/example/Documents"),
+        }},
+        false, false, false, false);
+    failedSearchFilesystem.waitForFinished();
+    QVERIFY(failedSearchFilesystem.isError());
+    QCOMPARE(failedSearchFilesystem.error().name(),
+             QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
+    QVERIFY(failedSearchFilesystem.error().message().contains(
+        QStringLiteral("exhausted")));
     QTest::qWait(50);
     QCOMPARE(signalCount_, 0);
     QCOMPARE(proxy.shellInnerSpacing(), 8U);
@@ -1319,6 +1860,9 @@ private slots:
     QCOMPARE(proxy.syncHyprlandWindowSpacing(), true);
     QCOMPARE(proxy.appearanceMode(), QStringLiteral("dark"));
     QCOMPARE(proxy.launcherFavoriteDesktopIds(), QStringList());
+    QCOMPARE(proxy.searchDefaultSurfaceMode(), QStringLiteral("full-launcher"));
+    QCOMPARE(proxy.searchFilesystemRoots(),
+             HyprShelld::SearchFilesystemRoots());
     QCOMPARE(proxy.revision(), std::numeric_limits<qulonglong>::max());
     QCOMPARE(readFile(activeFile_), original);
   }
@@ -1352,6 +1896,18 @@ private:
     auto environment = QProcessEnvironment::systemEnvironment();
     environment.insert(QStringLiteral("XDG_CONFIG_HOME"), configHome);
     environment.insert(QStringLiteral("XDG_STATE_HOME"), stateHome);
+    environment.insert(QStringLiteral("DBUS_SYSTEM_BUS_ADDRESS"),
+                       environment.value(QStringLiteral("DBUS_SESSION_BUS_ADDRESS")));
+    environment.insert(QStringLiteral("XDG_DATA_HOME"), root + QStringLiteral("/data"));
+    environment.insert(QStringLiteral("XDG_CACHE_HOME"), root + QStringLiteral("/cache"));
+    const auto runtime = root + QStringLiteral("/runtime");
+    if (!QDir().mkpath(runtime) ||
+        !QFile::setPermissions(runtime, QFileDevice::ReadOwner |
+                              QFileDevice::WriteOwner | QFileDevice::ExeOwner)) {
+      processError_ = QStringLiteral("Cannot create private test runtime");
+      return false;
+    }
+    environment.insert(QStringLiteral("XDG_RUNTIME_DIR"), runtime);
 
     process_.setProcessEnvironment(environment);
     process_.setProgram(executable_);

@@ -1,0 +1,139 @@
+#include "settings_route_intent.h"
+
+#include "searchd/settings_route_catalog.h"
+
+#include <QtTest>
+
+#include <QSet>
+
+using namespace HyprShelld::Searchd;
+using namespace HyprShelld::Settings;
+
+class SettingsRouteIntentTest final : public QObject {
+  Q_OBJECT
+
+private slots:
+  void acceptsNormalStartup();
+  void resolvesEveryAuthoredCatalogPair();
+  void rejectsUntrustedOrAmbiguousArguments_data();
+  void rejectsUntrustedOrAmbiguousArguments();
+  void providesHelpWithoutLaunching();
+};
+
+void SettingsRouteIntentTest::acceptsNormalStartup() {
+  const auto result =
+      parseSettingsCommandLine({QStringLiteral("hyprshelld-settings")});
+  QCOMPARE(result.action, SettingsCommandLineAction::Launch);
+  QVERIFY(!result.route.has_value());
+  QVERIFY(result.message.isEmpty());
+}
+
+void SettingsRouteIntentTest::resolvesEveryAuthoredCatalogPair() {
+  const auto &catalog = SettingsRouteCatalog::builtIn();
+  QCOMPARE(catalog.status(), SettingsRouteCatalogStatus::Ready);
+  QCOMPARE(catalog.entries().size(), 61);
+
+  QSet<int> destinations;
+  QSet<int> anchors;
+  for (const auto &entry : catalog.entries()) {
+    QStringList arguments{
+        QStringLiteral("hyprshelld-settings"),
+        QStringLiteral("--route"),
+        entry.routeId,
+    };
+    if (!entry.anchorId.isEmpty()) {
+      arguments.append(QStringLiteral("--anchor"));
+      arguments.append(entry.anchorId);
+    }
+
+    const auto result = parseSettingsCommandLine(arguments);
+    QCOMPARE(result.action, SettingsCommandLineAction::Launch);
+    QVERIFY2(result.route.has_value(), qPrintable(entry.routeId));
+    QCOMPARE(result.route->destination, entry.destination);
+    QCOMPARE(result.route->anchor, entry.anchor);
+    QVERIFY(!result.route->destinationToken.isEmpty());
+    QCOMPARE(result.route->anchorToken, entry.anchorId);
+
+    const auto resolved =
+        resolveSettingsRouteIntent(entry.routeId, entry.anchorId);
+    QVERIFY(resolved.has_value());
+    QCOMPARE(*resolved, *result.route);
+    destinations.insert(static_cast<int>(entry.destination));
+    anchors.insert(static_cast<int>(entry.anchor));
+  }
+
+  QCOMPARE(destinations.size(), 16);
+  QCOMPARE(anchors.size(), 47);
+}
+
+void SettingsRouteIntentTest::rejectsUntrustedOrAmbiguousArguments_data() {
+  QTest::addColumn<QStringList>("arguments");
+
+  QTest::newRow("missing-executable") << QStringList{};
+  QTest::newRow("unknown-option")
+      << QStringList{QStringLiteral("hyprshelld-settings"),
+                     QStringLiteral("--execute"), QStringLiteral("Main.qml")};
+  QTest::newRow("positional") << QStringList{
+      QStringLiteral("hyprshelld-settings"), QStringLiteral("settings.bar")};
+  QTest::newRow("anchor-without-route")
+      << QStringList{QStringLiteral("hyprshelld-settings"),
+                     QStringLiteral("--anchor"), QStringLiteral("web")};
+  QTest::newRow("duplicate-route") << QStringList{
+      QStringLiteral("hyprshelld-settings"), QStringLiteral("--route"),
+      QStringLiteral("settings.bar"), QStringLiteral("--route"),
+      QStringLiteral("settings.searchd")};
+  QTest::newRow("duplicate-anchor")
+      << QStringList{QStringLiteral("hyprshelld-settings"),
+                     QStringLiteral("--route"),
+                     QStringLiteral("settings.searchd.web"),
+                     QStringLiteral("--anchor"),
+                     QStringLiteral("web"),
+                     QStringLiteral("--anchor"),
+                     QStringLiteral("web")};
+  QTest::newRow("unknown-route") << QStringList{
+      QStringLiteral("hyprshelld-settings"), QStringLiteral("--route"),
+      QStringLiteral("settings.exec.shell")};
+  QTest::newRow("qml-path") << QStringList{
+      QStringLiteral("hyprshelld-settings"), QStringLiteral("--route"),
+      QStringLiteral("../../Main.qml")};
+  QTest::newRow("url") << QStringList{
+      QStringLiteral("hyprshelld-settings"), QStringLiteral("--route"),
+      QStringLiteral("https://example.invalid")};
+  QTest::newRow("wrong-case")
+      << QStringList{QStringLiteral("hyprshelld-settings"),
+                     QStringLiteral("--route"), QStringLiteral("Settings.Bar")};
+  QTest::newRow("missing-required-anchor") << QStringList{
+      QStringLiteral("hyprshelld-settings"), QStringLiteral("--route"),
+      QStringLiteral("settings.searchd.web")};
+  QTest::newRow("unexpected-anchor")
+      << QStringList{QStringLiteral("hyprshelld-settings"),
+                     QStringLiteral("--route"), QStringLiteral("settings.bar"),
+                     QStringLiteral("--anchor"), QStringLiteral("web")};
+  QTest::newRow("mismatched-anchor") << QStringList{
+      QStringLiteral("hyprshelld-settings"), QStringLiteral("--route"),
+      QStringLiteral("settings.hyprland.catalog.system.render"),
+      QStringLiteral("--anchor"), QStringLiteral("catalog-system-xwayland")};
+  QTest::newRow("empty-route") << QStringList{
+      QStringLiteral("hyprshelld-settings"), QStringLiteral("--route=")};
+}
+
+void SettingsRouteIntentTest::rejectsUntrustedOrAmbiguousArguments() {
+  QFETCH(QStringList, arguments);
+  const auto result = parseSettingsCommandLine(arguments);
+  QCOMPARE(result.action, SettingsCommandLineAction::Error);
+  QVERIFY(!result.route.has_value());
+  QVERIFY(!result.message.isEmpty());
+}
+
+void SettingsRouteIntentTest::providesHelpWithoutLaunching() {
+  const auto result = parseSettingsCommandLine(
+      {QStringLiteral("hyprshelld-settings"), QStringLiteral("--help")});
+  QCOMPARE(result.action, SettingsCommandLineAction::ShowHelp);
+  QVERIFY(!result.route.has_value());
+  QVERIFY(result.message.contains(QStringLiteral("--route")));
+  QVERIFY(result.message.contains(QStringLiteral("--anchor")));
+}
+
+QTEST_GUILESS_MAIN(SettingsRouteIntentTest)
+
+#include "settings_route_intent_test.moc"

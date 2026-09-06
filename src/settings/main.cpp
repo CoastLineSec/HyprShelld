@@ -1,6 +1,10 @@
+#include "settings_route_intent.h"
+
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
+#include <QTextStream>
+#include <QVariantMap>
 
 #include <cstdlib>
 
@@ -16,6 +20,20 @@ int main(int argc, char *argv[])
     );
     QGuiApplication::setOrganizationName(QStringLiteral("CoastLineSec"));
 
+    const auto commandLine =
+        HyprShelld::Settings::parseSettingsCommandLine(application.arguments());
+    if (commandLine.action ==
+        HyprShelld::Settings::SettingsCommandLineAction::Error) {
+        QTextStream(stderr) << "hyprshelld-settings: " << commandLine.message
+                            << Qt::endl;
+        return 2;
+    }
+    if (commandLine.action ==
+        HyprShelld::Settings::SettingsCommandLineAction::ShowHelp) {
+        QTextStream(stdout) << commandLine.message;
+        return EXIT_SUCCESS;
+    }
+
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
     QQmlApplicationEngine engine;
@@ -26,6 +44,15 @@ int main(int argc, char *argv[])
         [] { QCoreApplication::exit(EXIT_FAILURE); },
         Qt::QueuedConnection
     );
+    if (commandLine.route) {
+        engine.setInitialProperties({
+            {QStringLiteral("startupRouteRequested"), true},
+            {QStringLiteral("startupRouteDestination"),
+             commandLine.route->destinationToken},
+            {QStringLiteral("startupRouteAnchor"),
+             commandLine.route->anchorToken},
+        });
+    }
     engine.loadFromModule("HyprShelld.Settings", "Main");
 
     return application.exec();

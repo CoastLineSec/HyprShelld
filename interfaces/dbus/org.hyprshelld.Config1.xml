@@ -145,6 +145,71 @@
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
 
+    <!-- Persisted Searchd surface and result-provider preferences. -->
+    <property name="SearchDefaultSurfaceMode" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="SearchApplicationResultsEnabled" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="SearchWebResultsEnabled" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="SearchWebEngine" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+
+    <!--
+      Ordered local roots and their ordered exact root-relative exclusion
+      prefixes. Each entry is (absolutePath, exclusionPrefixes).
+    -->
+    <property name="SearchFilesystemRoots" type="a(sas)" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="HyprShelld::SearchFilesystemRoots"/>
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="SearchFilesystemEnabled" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="SearchFilesystemIncludeHidden" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="SearchFilesystemFollowSymlinks" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="SearchFilesystemIncludeNestedMounts" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="SearchFilesystemAllowRemoteFilesystems" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="SearchFilesystemSearchTextAndMarkupContents" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="SearchFilesystemSearchSourceCodeContents" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="SearchFilesystemSearchDocumentContents" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="SearchFilesystemSearchDocumentProperties" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="SearchFilesystemSearchMediaMetadata" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="SearchFilesystemSearchEmbeddedGpsLocation" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="SearchFilesystemSearchUserExtendedAttributes" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="SearchFilesystemMaximumExtractedInputSizeMiB" type="u" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="SearchFilesystemShowMatchedExcerpts" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+
     <!-- Derived hyprsunset and Night Light scheduler state. -->
     <property name="HyprsunsetAvailable" type="b" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
@@ -296,6 +361,73 @@
       <arg name="revision" type="t" direction="out"/>
     </method>
     <method name="ResetLauncherFavoriteDesktopIds">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+
+    <!--
+      Saves the complete Searchd experience tuple atomically. Surface mode is
+      full-launcher or search-bar. Web engine is one of duckduckgo, google,
+      bing, brave, startpage, ecosia, yahoo, qwant, kagi, or mojeek.
+      Errors:
+        org.hyprshelld.Config1.Error.InvalidSearchExperience
+        org.hyprshelld.Config1.Error.PersistenceFailed
+    -->
+    <method name="SetSearchExperience">
+      <arg name="defaultSurfaceMode" type="s" direction="in"/>
+      <arg name="applicationResultsEnabled" type="b" direction="in"/>
+      <arg name="webResultsEnabled" type="b" direction="in"/>
+      <arg name="webEngine" type="s" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ResetSearchExperience">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+
+    <!--
+      Saves the complete baseline Files/Folders traversal tuple atomically.
+      Roots are lexical absolute paths and exclusions are literal root-relative
+      component prefixes, not patterns. No root is implied when the list is
+      empty.
+      Errors:
+        org.hyprshelld.Config1.Error.InvalidSearchFilesystem
+        org.hyprshelld.Config1.Error.PersistenceFailed
+    -->
+    <method name="SetSearchFilesystem">
+      <arg name="enabled" type="b" direction="in"/>
+      <arg name="roots" type="a(sas)" direction="in"/>
+      <arg name="includeHidden" type="b" direction="in"/>
+      <arg name="followSymlinks" type="b" direction="in"/>
+      <arg name="includeNestedMounts" type="b" direction="in"/>
+      <arg name="allowRemoteFilesystems" type="b" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.In1" value="HyprShelld::SearchFilesystemRoots"/>
+    </method>
+    <!--
+      Saves the complete advanced extracted-field policy atomically. Document
+      properties are exactly title, author, subject, and keywords. Media
+      metadata uses the versioned curated photo/music/video field allowlist;
+      embedded GPS/location is valid only while media metadata is enabled.
+      User extended attributes admit bounded textual user.* values only. The
+      maximum input size is one of 1, 5, 10, or 25 MiB. Matched excerpts are
+      valid only while at least one extracted source is enabled. Every source
+      and excerpts reset off; the size resets to 5 MiB.
+      Errors:
+        org.hyprshelld.Config1.Error.InvalidSearchFilesystem
+        org.hyprshelld.Config1.Error.PersistenceFailed
+    -->
+    <method name="SetSearchFilesystemIndexing">
+      <arg name="searchTextAndMarkupContents" type="b" direction="in"/>
+      <arg name="searchSourceCodeContents" type="b" direction="in"/>
+      <arg name="searchDocumentContents" type="b" direction="in"/>
+      <arg name="searchDocumentProperties" type="b" direction="in"/>
+      <arg name="searchMediaMetadata" type="b" direction="in"/>
+      <arg name="searchEmbeddedGpsLocation" type="b" direction="in"/>
+      <arg name="searchUserExtendedAttributes" type="b" direction="in"/>
+      <arg name="maximumExtractedInputSizeMiB" type="u" direction="in"/>
+      <arg name="showMatchedExcerpts" type="b" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ResetSearchFilesystem">
       <arg name="revision" type="t" direction="out"/>
     </method>
   </interface>

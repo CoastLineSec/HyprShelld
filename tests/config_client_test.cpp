@@ -1,10 +1,13 @@
+#include "config/search_settings.h"
 #include "config_client.h"
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusInterface>
 #include <QDBusPendingReply>
+#include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QTemporaryDir>
@@ -26,6 +29,9 @@ private slots:
     executable_ = qEnvironmentVariable("HYPRSHELLD_CONFIGD_EXECUTABLE");
     QVERIFY(!executable_.isEmpty());
     QVERIFY2(bus_.isConnected(), qPrintable(bus_.lastError().message()));
+    const auto names = bus_.interface()->activatableServiceNames();
+    QVERIFY(names.isValid());
+    QCOMPARE(names.value(), QStringList{QStringLiteral("org.freedesktop.DBus")});
   }
 
   void cleanup() { stopService(); }
@@ -89,6 +95,26 @@ private slots:
     QCOMPARE(client.nightLightDayTemperature(), 6500U);
     QCOMPARE(client.nightLightGradual(), true);
     QCOMPARE(client.launcherFavoriteDesktopIds(), QStringList());
+    QCOMPARE(client.searchDefaultSurfaceMode(),
+             QStringLiteral("full-launcher"));
+    QCOMPARE(client.searchApplicationResultsEnabled(), true);
+    QCOMPARE(client.searchWebResultsEnabled(), true);
+    QCOMPARE(client.searchWebEngine(), QStringLiteral("duckduckgo"));
+    QCOMPARE(client.searchFilesystemEnabled(), false);
+    QCOMPARE(client.searchFilesystemRoots(), QVariantList());
+    QCOMPARE(client.searchFilesystemIncludeHidden(), false);
+    QCOMPARE(client.searchFilesystemFollowSymlinks(), false);
+    QCOMPARE(client.searchFilesystemIncludeNestedMounts(), false);
+    QCOMPARE(client.searchFilesystemAllowRemoteFilesystems(), false);
+    QCOMPARE(client.searchFilesystemSearchTextAndMarkupContents(), false);
+    QCOMPARE(client.searchFilesystemSearchSourceCodeContents(), false);
+    QCOMPARE(client.searchFilesystemSearchDocumentContents(), false);
+    QCOMPARE(client.searchFilesystemSearchDocumentProperties(), false);
+    QCOMPARE(client.searchFilesystemSearchMediaMetadata(), false);
+    QCOMPARE(client.searchFilesystemSearchEmbeddedGpsLocation(), false);
+    QCOMPARE(client.searchFilesystemSearchUserExtendedAttributes(), false);
+    QCOMPARE(client.searchFilesystemMaximumExtractedInputSizeMiB(), 5U);
+    QCOMPARE(client.searchFilesystemShowMatchedExcerpts(), false);
     QCOMPARE(client.hyprsunsetAvailable(), false);
     QCOMPARE(client.nightLightRuntimeState(), QStringLiteral("disabled"));
     QCOMPARE(client.nightLightCurrentTemperature(), 0U);
@@ -107,6 +133,10 @@ private slots:
     QCOMPARE(client.appearanceAutomationSource(), QStringLiteral("desktop"));
     QCOMPARE(client.nightLightEnabled(), false);
     QCOMPARE(client.launcherFavoriteDesktopIds(), QStringList());
+    QCOMPARE(client.searchDefaultSurfaceMode(),
+             QStringLiteral("full-launcher"));
+    QCOMPARE(client.searchWebEngine(), QStringLiteral("duckduckgo"));
+    QCOMPARE(client.searchFilesystemRoots(), QVariantList());
     QCOMPARE(client.hyprsunsetAvailable(), true);
 
     client.setBarHeight(60);
@@ -644,6 +674,422 @@ private slots:
     QCOMPARE(client.revision(), 4ULL);
   }
 
+  void tracksSearchSettingsWithStrictRevisionedProjections() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QCOMPARE(client.searchDefaultSurfaceMode(),
+             QStringLiteral("full-launcher"));
+    QCOMPARE(client.searchApplicationResultsEnabled(), true);
+    QCOMPARE(client.searchWebResultsEnabled(), true);
+    QCOMPARE(client.searchWebEngine(), QStringLiteral("duckduckgo"));
+    QCOMPARE(client.searchFilesystemEnabled(), false);
+    QCOMPARE(client.searchFilesystemRoots(), QVariantList());
+    QCOMPARE(client.searchFilesystemIncludeHidden(), false);
+    QCOMPARE(client.searchFilesystemFollowSymlinks(), false);
+    QCOMPARE(client.searchFilesystemIncludeNestedMounts(), false);
+    QCOMPARE(client.searchFilesystemAllowRemoteFilesystems(), false);
+    QCOMPARE(client.searchFilesystemSearchTextAndMarkupContents(), false);
+    QCOMPARE(client.searchFilesystemSearchSourceCodeContents(), false);
+    QCOMPARE(client.searchFilesystemSearchDocumentContents(), false);
+    QCOMPARE(client.searchFilesystemSearchDocumentProperties(), false);
+    QCOMPARE(client.searchFilesystemSearchMediaMetadata(), false);
+    QCOMPARE(client.searchFilesystemSearchEmbeddedGpsLocation(), false);
+    QCOMPARE(client.searchFilesystemSearchUserExtendedAttributes(), false);
+    QCOMPARE(client.searchFilesystemMaximumExtractedInputSizeMiB(), 5U);
+    QCOMPARE(client.searchFilesystemShowMatchedExcerpts(), false);
+    QCOMPARE(client.revision(), 0ULL);
+
+    QSignalSpy experienceChanged(
+        &client, &HyprShelld::ConfigClient::searchExperienceChanged);
+    QSignalSpy filesystemChanged(
+        &client, &HyprShelld::ConfigClient::searchFilesystemChanged);
+    QSignalSpy revisionChanged(&client,
+                               &HyprShelld::ConfigClient::revisionChanged);
+
+    client.setSearchExperience(QStringLiteral("search-bar"), false, false,
+                               QStringLiteral("brave"));
+    QVERIFY(client.busy());
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(client.searchDefaultSurfaceMode(),
+                              QStringLiteral("search-bar"), 3000);
+    QCOMPARE(client.searchApplicationResultsEnabled(), false);
+    QCOMPARE(client.searchWebResultsEnabled(), false);
+    QCOMPARE(client.searchWebEngine(), QStringLiteral("brave"));
+    QCOMPARE(client.revision(), 1ULL);
+    QCOMPARE(experienceChanged.count(), 1);
+    QCOMPARE(revisionChanged.count(), 1);
+
+    client.setSearchExperience(QStringLiteral("launcher"), false, false,
+                               QStringLiteral("brave"));
+    QCOMPARE(client.busy(), false);
+    QCOMPARE(
+        client.lastErrorName(),
+        QStringLiteral("org.hyprshelld.Config1.Error.InvalidSearchExperience"));
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("search-experience"));
+    QCOMPARE(client.revision(), 1ULL);
+    QCOMPARE(experienceChanged.count(), 1);
+
+    client.setSearchExperience(QStringLiteral("search-bar"), false, false,
+                               QStringLiteral("custom"));
+    QCOMPARE(client.busy(), false);
+    QCOMPARE(
+        client.lastErrorName(),
+        QStringLiteral("org.hyprshelld.Config1.Error.InvalidSearchExperience"));
+    QCOMPARE(client.revision(), 1ULL);
+
+    const QVariantList requestedRoots{
+        QVariantMap{
+            {QStringLiteral("path"),
+             QStringLiteral("/home/example/../user/Documents")},
+            {QStringLiteral("excludedRelativePathPrefixes"),
+             QStringList{QStringLiteral("Private"),
+                         QStringLiteral("Projects/generated")}},
+        },
+        QVariantMap{
+            {QStringLiteral("path"), QStringLiteral("/srv/reference")},
+            {QStringLiteral("excludedRelativePathPrefixes"), QVariantList{}},
+        },
+    };
+    const QVariantList expectedRoots{
+        QVariantMap{
+            {QStringLiteral("path"), QStringLiteral("/home/user/Documents")},
+            {QStringLiteral("excludedRelativePathPrefixes"),
+             QStringList{QStringLiteral("Private"),
+                         QStringLiteral("Projects/generated")}},
+        },
+        QVariantMap{
+            {QStringLiteral("path"), QStringLiteral("/srv/reference")},
+            {QStringLiteral("excludedRelativePathPrefixes"), QStringList{}},
+        },
+    };
+    client.setSearchFilesystem(true, requestedRoots, true, true, true, true);
+    QVERIFY(client.busy());
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(client.searchFilesystemRoots().size(), 2, 3000);
+    const auto observedRoots = client.searchFilesystemRoots();
+    const auto observedDocuments = observedRoots.at(0).toMap();
+    QCOMPARE(observedDocuments.size(), 2);
+    QCOMPARE(observedDocuments.value(QStringLiteral("path")).toString(),
+             QStringLiteral("/home/user/Documents"));
+    QCOMPARE(
+        observedDocuments.value(QStringLiteral("excludedRelativePathPrefixes"))
+            .toStringList(),
+        QStringList(
+            {QStringLiteral("Private"), QStringLiteral("Projects/generated")}));
+    const auto observedReference = observedRoots.at(1).toMap();
+    QCOMPARE(observedReference.size(), 2);
+    QCOMPARE(observedReference.value(QStringLiteral("path")).toString(),
+             QStringLiteral("/srv/reference"));
+    QCOMPARE(
+        observedReference.value(QStringLiteral("excludedRelativePathPrefixes"))
+            .toStringList(),
+        QStringList());
+    QCOMPARE(observedRoots, expectedRoots);
+    QCOMPARE(client.searchFilesystemEnabled(), true);
+    QCOMPARE(client.searchFilesystemIncludeHidden(), true);
+    QCOMPARE(client.searchFilesystemFollowSymlinks(), true);
+    QCOMPARE(client.searchFilesystemIncludeNestedMounts(), true);
+    QCOMPARE(client.searchFilesystemAllowRemoteFilesystems(), true);
+    QCOMPARE(client.revision(), 2ULL);
+    QCOMPARE(filesystemChanged.count(), 1);
+    QCOMPARE(revisionChanged.count(), 2);
+    QVERIFY(client.lastErrorName().isEmpty());
+
+    const QList<QVariantList> malformedRoots{
+        QVariantList{},
+        {QStringLiteral("not-a-map")},
+        {QVariantMap{{QStringLiteral("path"), QStringLiteral("/root")}}},
+        {QVariantMap{
+            {QStringLiteral("path"), QStringLiteral("relative")},
+            {QStringLiteral("excludedRelativePathPrefixes"), QStringList{}},
+        }},
+        {QVariantMap{
+            {QStringLiteral("path"), QStringLiteral("/root")},
+            {QStringLiteral("excludedRelativePathPrefixes"), QVariantList{1}},
+        }},
+        {QVariantMap{
+            {QStringLiteral("path"), QStringLiteral("/root")},
+            {QStringLiteral("excludedRelativePathPrefixes"),
+             QStringList{QStringLiteral("a/../b")}},
+        }},
+    };
+    for (const auto &malformed : malformedRoots) {
+      client.setSearchFilesystem(true, malformed, false, false, false, false);
+      QCOMPARE(client.busy(), false);
+      QCOMPARE(client.lastErrorName(),
+               QStringLiteral(
+                   "org.hyprshelld.Config1.Error.InvalidSearchFilesystem"));
+      QCOMPARE(client.lastErrorOperation(),
+               QStringLiteral("search-filesystem"));
+      QCOMPARE(client.searchFilesystemRoots(), expectedRoots);
+      QCOMPARE(client.revision(), 2ULL);
+      QCOMPARE(filesystemChanged.count(), 1);
+    }
+
+    const QStringList noInvalidatedProperties;
+    const auto inject =
+        [&client, &noInvalidatedProperties](const QVariantMap &properties) {
+          return QMetaObject::invokeMethod(
+              &client, "propertiesChanged", Qt::DirectConnection,
+              Q_ARG(QString, interfaceName), Q_ARG(QVariantMap, properties),
+              Q_ARG(QStringList, noInvalidatedProperties));
+        };
+    const auto verifyRejectedAndRefreshed = [&client, &expectedRoots] {
+      QCOMPARE(client.available(), false);
+      QCOMPARE(client.searchDefaultSurfaceMode(), QStringLiteral("search-bar"));
+      QCOMPARE(client.searchFilesystemRoots(), expectedRoots);
+      QCOMPARE(client.revision(), 2ULL);
+      QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    };
+
+    QVERIFY(inject({
+        {QStringLiteral("SearchDefaultSurfaceMode"),
+         QStringLiteral("full-launcher")},
+        {QStringLiteral("Revision"), qulonglong(3)},
+    }));
+    verifyRejectedAndRefreshed();
+
+    QVERIFY(inject({
+        {QStringLiteral("SearchDefaultSurfaceMode"),
+         QStringLiteral("launcher")},
+        {QStringLiteral("SearchApplicationResultsEnabled"), true},
+        {QStringLiteral("SearchWebResultsEnabled"), true},
+        {QStringLiteral("SearchWebEngine"), QStringLiteral("duckduckgo")},
+        {QStringLiteral("Revision"), qulonglong(3)},
+    }));
+    verifyRejectedAndRefreshed();
+
+    const QVariantMap malformedFilesystemProjection{
+        {QStringLiteral("SearchFilesystemEnabled"), false},
+        {QStringLiteral("SearchFilesystemRoots"), expectedRoots},
+        {QStringLiteral("SearchFilesystemIncludeHidden"), false},
+        {QStringLiteral("SearchFilesystemFollowSymlinks"), false},
+        {QStringLiteral("SearchFilesystemIncludeNestedMounts"), false},
+        {QStringLiteral("SearchFilesystemAllowRemoteFilesystems"), false},
+        {QStringLiteral("Revision"), qulonglong(3)},
+    };
+    QVERIFY(inject(malformedFilesystemProjection));
+    verifyRejectedAndRefreshed();
+
+    const HyprShelld::SearchFilesystemRoots duplicateRoots{
+        {.path = QStringLiteral("/same")},
+        {.path = QStringLiteral("/same/.")},
+    };
+    auto duplicateProjection = malformedFilesystemProjection;
+    duplicateProjection.insert(
+        QStringLiteral("SearchFilesystemRoots"),
+        QVariant::fromValue<HyprShelld::SearchFilesystemRoots>(duplicateRoots));
+    QVERIFY(inject(duplicateProjection));
+    verifyRejectedAndRefreshed();
+
+    auto enabledWithoutRootsProjection = malformedFilesystemProjection;
+    enabledWithoutRootsProjection.insert(
+        QStringLiteral("SearchFilesystemEnabled"), true);
+    enabledWithoutRootsProjection.insert(
+        QStringLiteral("SearchFilesystemRoots"),
+        QVariant::fromValue<HyprShelld::SearchFilesystemRoots>({}));
+    QVERIFY(inject(enabledWithoutRootsProjection));
+    verifyRejectedAndRefreshed();
+
+    const HyprShelld::SearchFilesystemRoots typedExpectedRoots{
+        {
+            .path = QStringLiteral("/home/user/Documents"),
+            .excludedRelativePathPrefixes =
+                {
+                    QStringLiteral("Private"),
+                    QStringLiteral("Projects/generated"),
+                },
+        },
+        {.path = QStringLiteral("/srv/reference")},
+    };
+    const QVariantMap differentAtSameRevision{
+        {QStringLiteral("SearchFilesystemEnabled"), false},
+        {QStringLiteral("SearchFilesystemRoots"),
+         QVariant::fromValue<HyprShelld::SearchFilesystemRoots>(
+             typedExpectedRoots)},
+        {QStringLiteral("SearchFilesystemIncludeHidden"), false},
+        {QStringLiteral("SearchFilesystemFollowSymlinks"), false},
+        {QStringLiteral("SearchFilesystemIncludeNestedMounts"), false},
+        {QStringLiteral("SearchFilesystemAllowRemoteFilesystems"), false},
+        {QStringLiteral("Revision"), qulonglong(2)},
+    };
+    QVERIFY(inject(differentAtSameRevision));
+    verifyRejectedAndRefreshed();
+
+    client.resetSearchFilesystem();
+    QVERIFY(client.busy());
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(client.searchFilesystemRoots(), QVariantList(),
+                              3000);
+    QCOMPARE(client.searchFilesystemEnabled(), false);
+    QCOMPARE(client.revision(), 3ULL);
+    QCOMPARE(filesystemChanged.count(), 2);
+
+    client.resetSearchExperience();
+    QVERIFY(client.busy());
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(client.searchDefaultSurfaceMode(),
+                              QStringLiteral("full-launcher"), 3000);
+    QCOMPARE(client.searchApplicationResultsEnabled(), true);
+    QCOMPARE(client.searchWebResultsEnabled(), true);
+    QCOMPARE(client.searchWebEngine(), QStringLiteral("duckduckgo"));
+    QCOMPARE(client.revision(), 4ULL);
+    QCOMPARE(experienceChanged.count(), 2);
+
+    client.setSearchExperience(QStringLiteral("search-bar"), true, true,
+                               QStringLiteral("kagi"));
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(client.searchWebEngine(), QStringLiteral("kagi"),
+                              3000);
+    client.setSearchFilesystem(true, expectedRoots, false, false, true, false);
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(client.searchFilesystemRoots(), expectedRoots,
+                              3000);
+    QCOMPARE(client.revision(), 6ULL);
+
+    stopService();
+    QTRY_VERIFY_WITH_TIMEOUT(!client.available(), 3000);
+    QCOMPARE(client.searchWebEngine(), QStringLiteral("kagi"));
+    QCOMPARE(client.searchFilesystemRoots(), expectedRoots);
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QCOMPARE(client.searchDefaultSurfaceMode(), QStringLiteral("search-bar"));
+    QCOMPARE(client.searchWebEngine(), QStringLiteral("kagi"));
+    QCOMPARE(client.searchFilesystemEnabled(), true);
+    QCOMPARE(client.searchFilesystemRoots(), expectedRoots);
+    QCOMPARE(client.searchFilesystemIncludeNestedMounts(), true);
+    QCOMPARE(client.revision(), 6ULL);
+  }
+
+  void tracksAdvancedFilesystemIndexingAndPreservesItAcrossBaselineSaves() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QCOMPARE(client.searchFilesystemSearchTextAndMarkupContents(), false);
+    QCOMPARE(client.searchFilesystemSearchSourceCodeContents(), false);
+    QCOMPARE(client.searchFilesystemSearchDocumentContents(), false);
+    QCOMPARE(client.searchFilesystemSearchDocumentProperties(), false);
+    QCOMPARE(client.searchFilesystemSearchMediaMetadata(), false);
+    QCOMPARE(client.searchFilesystemSearchEmbeddedGpsLocation(), false);
+    QCOMPARE(client.searchFilesystemSearchUserExtendedAttributes(), false);
+    QCOMPARE(client.searchFilesystemMaximumExtractedInputSizeMiB(), 5U);
+    QCOMPARE(client.searchFilesystemShowMatchedExcerpts(), false);
+
+    QSignalSpy filesystemChanged(
+        &client, &HyprShelld::ConfigClient::searchFilesystemChanged);
+    QSignalSpy revisionChanged(&client,
+                               &HyprShelld::ConfigClient::revisionChanged);
+
+    client.setSearchFilesystemIndexing(true, false, false, false, false, false,
+                                       false, 2U, false);
+    QCOMPARE(client.busy(), false);
+    QCOMPARE(
+        client.lastErrorName(),
+        QStringLiteral("org.hyprshelld.Config1.Error.InvalidSearchFilesystem"));
+    QCOMPARE(client.lastErrorOperation(),
+             QStringLiteral("search-filesystem-indexing"));
+    QCOMPARE(client.revision(), 0ULL);
+    QCOMPARE(filesystemChanged.count(), 0);
+
+    client.clearError();
+    client.setSearchFilesystemIndexing(false, false, false, false, false, false,
+                                       false, 5U, true);
+    QCOMPARE(client.busy(), false);
+    QCOMPARE(
+        client.lastErrorName(),
+        QStringLiteral("org.hyprshelld.Config1.Error.InvalidSearchFilesystem"));
+    QCOMPARE(client.revision(), 0ULL);
+
+    client.clearError();
+    client.setSearchFilesystemIndexing(false, false, false, false, false, true,
+                                       false, 5U, false);
+    QCOMPARE(client.busy(), false);
+    QCOMPARE(
+        client.lastErrorName(),
+        QStringLiteral("org.hyprshelld.Config1.Error.InvalidSearchFilesystem"));
+    QCOMPARE(client.revision(), 0ULL);
+
+    client.clearError();
+    client.setSearchFilesystemIndexing(true, false, true, true, true, true,
+                                       true, 10U, true);
+    QVERIFY(client.busy());
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(
+        client.searchFilesystemSearchTextAndMarkupContents(), true, 3000);
+    QCOMPARE(client.searchFilesystemSearchSourceCodeContents(), false);
+    QCOMPARE(client.searchFilesystemSearchDocumentContents(), true);
+    QCOMPARE(client.searchFilesystemSearchDocumentProperties(), true);
+    QCOMPARE(client.searchFilesystemSearchMediaMetadata(), true);
+    QCOMPARE(client.searchFilesystemSearchEmbeddedGpsLocation(), true);
+    QCOMPARE(client.searchFilesystemSearchUserExtendedAttributes(), true);
+    QCOMPARE(client.searchFilesystemMaximumExtractedInputSizeMiB(), 10U);
+    QCOMPARE(client.searchFilesystemShowMatchedExcerpts(), true);
+    QCOMPARE(client.searchFilesystemEnabled(), false);
+    QCOMPARE(client.searchFilesystemRoots(), QVariantList());
+    QCOMPARE(client.revision(), 1ULL);
+    QCOMPARE(filesystemChanged.count(), 1);
+    QCOMPARE(revisionChanged.count(), 1);
+
+    const QVariantList roots{
+        QVariantMap{
+            {QStringLiteral("path"), QStringLiteral("/home/example/Documents")},
+            {QStringLiteral("excludedRelativePathPrefixes"), QStringList{}},
+        },
+    };
+    client.setSearchFilesystem(true, roots, false, false, false, false);
+    QVERIFY(client.busy());
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(client.searchFilesystemEnabled(), true, 3000);
+    QCOMPARE(client.searchFilesystemSearchTextAndMarkupContents(), true);
+    QCOMPARE(client.searchFilesystemSearchSourceCodeContents(), false);
+    QCOMPARE(client.searchFilesystemSearchDocumentContents(), true);
+    QCOMPARE(client.searchFilesystemSearchDocumentProperties(), true);
+    QCOMPARE(client.searchFilesystemSearchMediaMetadata(), true);
+    QCOMPARE(client.searchFilesystemSearchEmbeddedGpsLocation(), true);
+    QCOMPARE(client.searchFilesystemSearchUserExtendedAttributes(), true);
+    QCOMPARE(client.searchFilesystemMaximumExtractedInputSizeMiB(), 10U);
+    QCOMPARE(client.searchFilesystemShowMatchedExcerpts(), true);
+    QCOMPARE(client.revision(), 2ULL);
+    QCOMPARE(filesystemChanged.count(), 2);
+
+    stopService();
+    QTRY_VERIFY_WITH_TIMEOUT(!client.available(), 3000);
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QCOMPARE(client.searchFilesystemSearchTextAndMarkupContents(), true);
+    QCOMPARE(client.searchFilesystemSearchDocumentContents(), true);
+    QCOMPARE(client.searchFilesystemSearchDocumentProperties(), true);
+    QCOMPARE(client.searchFilesystemSearchMediaMetadata(), true);
+    QCOMPARE(client.searchFilesystemSearchEmbeddedGpsLocation(), true);
+    QCOMPARE(client.searchFilesystemSearchUserExtendedAttributes(), true);
+    QCOMPARE(client.searchFilesystemMaximumExtractedInputSizeMiB(), 10U);
+    QCOMPARE(client.searchFilesystemShowMatchedExcerpts(), true);
+    QCOMPARE(client.revision(), 2ULL);
+
+    client.resetSearchFilesystem();
+    QVERIFY(client.busy());
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QCOMPARE(client.searchFilesystemEnabled(), false);
+    QCOMPARE(client.searchFilesystemRoots(), QVariantList());
+    QCOMPARE(client.searchFilesystemSearchTextAndMarkupContents(), false);
+    QCOMPARE(client.searchFilesystemSearchSourceCodeContents(), false);
+    QCOMPARE(client.searchFilesystemSearchDocumentContents(), false);
+    QCOMPARE(client.searchFilesystemSearchDocumentProperties(), false);
+    QCOMPARE(client.searchFilesystemSearchMediaMetadata(), false);
+    QCOMPARE(client.searchFilesystemSearchEmbeddedGpsLocation(), false);
+    QCOMPARE(client.searchFilesystemSearchUserExtendedAttributes(), false);
+    QCOMPARE(client.searchFilesystemMaximumExtractedInputSizeMiB(), 5U);
+    QCOMPARE(client.searchFilesystemShowMatchedExcerpts(), false);
+    QCOMPARE(client.revision(), 3ULL);
+  }
+
   void tracksAppearanceModeAndRejectsMalformedProjections() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -995,6 +1441,18 @@ private:
                        root + QStringLiteral("/config"));
     environment.insert(QStringLiteral("XDG_STATE_HOME"),
                        root + QStringLiteral("/state"));
+    environment.insert(QStringLiteral("DBUS_SYSTEM_BUS_ADDRESS"),
+                       environment.value(QStringLiteral("DBUS_SESSION_BUS_ADDRESS")));
+    environment.insert(QStringLiteral("XDG_DATA_HOME"), root + QStringLiteral("/data"));
+    environment.insert(QStringLiteral("XDG_CACHE_HOME"), root + QStringLiteral("/cache"));
+    const auto runtime = root + QStringLiteral("/runtime");
+    if (!QDir().mkpath(runtime) ||
+        !QFile::setPermissions(runtime, QFileDevice::ReadOwner |
+                              QFileDevice::WriteOwner | QFileDevice::ExeOwner)) {
+      processError_ = QStringLiteral("Cannot create private test runtime");
+      return false;
+    }
+    environment.insert(QStringLiteral("XDG_RUNTIME_DIR"), runtime);
 
     process_.setProcessEnvironment(environment);
     process_.setProgram(executable_);
