@@ -669,6 +669,56 @@ class HyprlandIpcRuntimeTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void sessionSelectionRequiresAuthenticatedPeerAndSafeExactMarker()
+    {
+        FakePeer peer;
+        QVERIFY2(peer.start(), qPrintable(peer.error));
+        auto runtime = peer.runtime();
+        const auto instance = QDir(peer.runtimeRoot).filePath(
+            QStringLiteral("hypr/") + QString::fromLatin1(signature));
+        QFile lock(QDir(instance).filePath(QStringLiteral("hyprland.lock")));
+        QVERIFY(lock.open(QIODevice::ReadOnly));
+        const auto pid = lock.readLine().trimmed();
+        QVERIFY(!pid.isEmpty());
+        const auto path = QDir(instance).filePath(QStringLiteral("hyprshelld-selection"));
+        auto observed = runtime->sessionConfiguration();
+        QVERIFY2(observed.success, qPrintable(observed.errorMessage));
+        QVERIFY(observed.selectedNonce.isEmpty());
+        for (const auto &phase : {QByteArrayLiteral("startup"), QByteArrayLiteral("reload")}) {
+            QFile marker(path);
+            QVERIFY(marker.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            const auto bytes = QByteArrayLiteral("1\n") + pid + '\n' + nonce + '\n' + phase + '\n';
+            QCOMPARE(marker.write(bytes), bytes.size());
+            marker.close();
+            QVERIFY(::chmod(QFile::encodeName(path).constData(), 0600) == 0);
+            observed = runtime->sessionConfiguration();
+            QVERIFY2(observed.success, qPrintable(observed.errorMessage));
+            QCOMPARE(observed.instanceSignature, QString::fromLatin1(signature));
+            QCOMPARE(observed.selectedNonce, QString::fromLatin1(nonce));
+            QCOMPARE(observed.loadedAtStartup, phase == QByteArrayLiteral("startup"));
+        }
+        QVERIFY(::chmod(QFile::encodeName(path).constData(), 0666) == 0);
+        observed = runtime->sessionConfiguration();
+        QVERIFY(observed.success);
+        QVERIFY(observed.selectedNonce.isEmpty());
+        QVERIFY(QFile::remove(path));
+        QVERIFY(QFile::link(lock.fileName(), path));
+        observed = runtime->sessionConfiguration();
+        QVERIFY(observed.success);
+        QVERIFY(observed.selectedNonce.isEmpty());
+    }
+
+    void sessionSelectionRejectsConfigurationErrors()
+    {
+        FakePeer peer;
+        QVERIFY2(peer.start({.baselineErrors = QByteArrayLiteral("[\"invalid option\"]")}), qPrintable(peer.error));
+        auto runtime = peer.runtime();
+        const auto observed = runtime->sessionConfiguration();
+        QVERIFY(!observed.success);
+        QCOMPARE(observed.errorCode, QStringLiteral("VerificationFailed"));
+        QVERIFY(observed.selectedNonce.isEmpty());
+    }
+
     void connectedDisplaysUsesExactAuthenticatedRawIpc()
     {
         FakePeer peer;

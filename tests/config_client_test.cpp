@@ -36,6 +36,24 @@ private slots:
 
   void cleanup() { stopService(); }
 
+  void locationRetryIsTransportedWithoutChangingSavedSettings() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    const auto revision = client.revision();
+    client.retryLocation();
+    QVERIFY(client.busy());
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QCOMPARE(client.lastErrorName(),
+             QStringLiteral("org.hyprshelld.Config1.Error.LocationUnavailable"));
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("location"));
+    QCOMPARE(client.revision(), revision);
+    QCOMPARE(client.appearanceScheduleMode(), QStringLiteral("time"));
+    QCOMPARE(client.nightLightScheduleMode(), QStringLiteral("time"));
+  }
+
   void tracksConfigurationAcrossServiceLifetime() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());

@@ -302,6 +302,7 @@ public:
                         uint nightTemperature, uint dayTemperature,
                         bool gradual);
   Q_INVOKABLE void resetNightLightSettings();
+  Q_INVOKABLE void retryLocation();
   Q_INVOKABLE void
   setLauncherFavoriteDesktopIds(const QStringList &favoriteDesktopIds);
   Q_INVOKABLE void resetLauncherFavoriteDesktopIds();

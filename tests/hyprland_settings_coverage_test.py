@@ -115,8 +115,8 @@ class HyprlandSettingsCoverageTest(unittest.TestCase):
             self.coverage["totals"],
             {
                 "catalogScalars": 353,
-                "implementedScalars": 349,
-                "intentionallyUnsupportedScalars": 4,
+                "implementedScalars": 348,
+                "intentionallyUnsupportedScalars": 5,
                 "catalogComplexSurfaces": 12,
                 "implementedComplexSurfaces": 12,
                 "currentWikiVersionGatedScalars": 47,
@@ -164,15 +164,19 @@ class HyprlandSettingsCoverageTest(unittest.TestCase):
                 for option_id in group["ids"]:
                     option = catalog_by_id[option_id]
                     self.assertEqual(group["module"], option["module"])
-                    self.assertEqual(group["control"], option["control"])
-                    expected_status = "implemented" if option["writable"] else "intentionally-unsupported"
+                    crash_trigger = option_id == "hyprland.debug.manual_crash"
+                    self.assertEqual(group["control"], "none" if crash_trigger else option["control"])
+                    if crash_trigger:
+                        self.assertEqual(group["page"], "none")
+                        self.assertEqual(group["controlComponent"], "none")
+                    expected_status = "implemented" if option["writable"] and not crash_trigger else "intentionally-unsupported"
                     self.assertEqual(group["status"], expected_status)
                     mapped_statuses[expected_status] += 1
 
                 if group["status"] == "intentionally-unsupported":
                     self.assertTrue(str(group.get("reason", "")).strip())
 
-        self.assertEqual(mapped_statuses, Counter({"implemented": 349, "intentionally-unsupported": 4}))
+        self.assertEqual(mapped_statuses, Counter({"implemented": 348, "intentionally-unsupported": 5}))
         self.assertEqual(
             {
                 option_id
@@ -181,6 +185,7 @@ class HyprlandSettingsCoverageTest(unittest.TestCase):
                 for option_id in group["ids"]
             },
             {
+                "hyprland.debug.manual_crash",
                 "hyprland.input.scroll_points",
                 "hyprland.input.tablet.output",
                 "hyprland.input.touchdevice.output",

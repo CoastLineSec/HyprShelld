@@ -50,6 +50,13 @@ public:
         const QString &activationNonce,
         const QDateTime &createdAtUtc
     ) override;
+    [[nodiscard]] AuthorityResult prepareAvailableApply(
+        quint64 expectedRevision, const QString &activationNonce,
+        const QDateTime &createdAtUtc, const QString &instanceSignature
+    ) override;
+    void observeSessionConfiguration(
+        const SessionConfigurationObservation &observation
+    ) override;
     [[nodiscard]] AuthorityResult prepareDisplayApply(
         quint64 expectedRevision,
         const Hyprland::DisplayProfile &profile,

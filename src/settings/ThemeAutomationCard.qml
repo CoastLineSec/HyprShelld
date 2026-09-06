@@ -26,6 +26,8 @@ Frame {
     property string errorText: ""
     property bool nightLightReady: false
 
+    signal retryLocationRequested()
+
     signal settingsRequested(
         string source,
         string scheduleMode,
@@ -43,6 +45,10 @@ Frame {
     readonly property bool scheduleVisible: source === "schedule"
     readonly property bool locationVisible:
         scheduleVisible && scheduleMode === "location"
+    readonly property bool locationRetryVisible:
+        locationVisible && locationSource === "geoclue"
+        && ["location-permission-denied", "location-unavailable",
+            "location-failed"].includes(status)
 
     property string darkStartDraft: minuteText(darkStartMinute)
     property string lightStartDraft: minuteText(lightStartMinute)
@@ -233,7 +239,15 @@ Frame {
         case "ready":
             return qsTr("Automatic switching is ready.");
         case "waiting-location":
-            return qsTr("Waiting for a usable location.");
+            return qsTr("Enter manual coordinates to use this schedule.");
+        case "location-locating":
+            return qsTr("Finding your location…");
+        case "location-permission-denied":
+            return qsTr("Location permission was denied. Allow access in your location service, then choose Retry location.");
+        case "location-unavailable":
+            return qsTr("The system location service is unavailable. Check location services, then choose Retry location.");
+        case "location-failed":
+            return qsTr("Could not obtain a usable location. Choose Retry location to try again.");
         case "no-transition":
             return qsTr("No transition is expected today.");
         case "unavailable":
@@ -1128,8 +1142,8 @@ Frame {
                     Label {
                         objectName: "themeAutomationGeoClueStatus"
                         anchors.fill: parent
-                        text: root.status === "waiting-location"
-                            ? qsTr("Waiting for GeoClue. Check location services and permission if this does not resolve.")
+                        text: root.status.startsWith("location-")
+                            ? root.normalizedStatusText()
                             : qsTr("GeoClue supplies location directly to the local scheduling service. Its coordinates are not copied into the manual fields.")
                         color: root.status === "ready"
                                 || root.status === "no-transition"
@@ -1138,6 +1152,19 @@ Frame {
                         font.pixelSize: 12
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
+                    }
+                }
+
+                Button {
+                    objectName: "themeAutomationRetryLocationButton"
+                    visible: root.locationRetryVisible
+                    enabled: root.canRequest
+                    implicitHeight: root.minimumTargetSize
+                    text: qsTr("Retry location")
+                    Accessible.description: qsTr("Ask the system location service again. It may request permission.")
+                    onClicked: {
+                        if (root.canRequest && root.locationRetryVisible)
+                            root.retryLocationRequested();
                     }
                 }
 

@@ -23,10 +23,17 @@ submap. Removing a referenced submap also removes that reference from its
 shortcuts so the saved collection cannot dangle.
 
 Saving preserves every unrelated scalar option and structured configuration
-surface. Binding and submap changes are restart-classified by the pinned
-Hyprland contract, so Settings can persist correct Lua while reporting that a
-verified compositor restart is still required before the running session uses
-the new keymap.
+surface. HyprShelld conservatively holds binding and submap changes for the next
+normal sign-in: changing the definitions of an active submap during reload can
+leave shortcuts in a removed modal layer. A successful save/apply prepares the
+complete Lua configuration for that next start while applying the changes that
+are safe in the current session. It does not restart Hyprland or sign you out.
+
+**Saved for next sign-in** means the Lua generation has actually been staged,
+not merely saved as JSON. The current keymap stays in effect until that sign-in.
+Settings distinguishes the later observed startup configuration from a verified
+live reload. If preparation fails, the draft's desired revision remains saved
+but is not represented as staged; use the reported retry action.
 
 The former 117-row bundled keybinding table remains a source fixture for
 compatibility tests only. It is no longer the Settings navigation destination

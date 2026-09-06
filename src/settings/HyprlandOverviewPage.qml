@@ -16,6 +16,9 @@ Page {
     readonly property string reviewedHyprlandVersion: "0.56.2"
     readonly property int reviewedOptionCount: 353
     readonly property int loadedCatalogOptionCount: root.normalizedCatalogOptions().length
+    readonly property int displayedOptionCount: root.normalizedCatalogOptions().filter(option => option.id !== "hyprland.debug.manual_crash").length
+    readonly property int editableOptionCount: root.normalizedCatalogOptions().filter(option => option.id !== "hyprland.debug.manual_crash" && option.writable === true).length
+    readonly property string controlsSummary: qsTr("%1 editable controls · %2 read-only · %3 deliberately excluded").arg(root.editableOptionCount).arg(root.displayedOptionCount - root.editableOptionCount).arg(root.loadedCatalogOptionCount - root.displayedOptionCount)
     readonly property real coverageFraction: Math.min(1, root.loadedCatalogOptionCount / root.reviewedOptionCount)
     readonly property bool coverageComplete: root.loadedCatalogOptionCount >= root.reviewedOptionCount
     readonly property int cardColumnCount: width >= 760 ? 2 : 1
@@ -28,11 +31,8 @@ Page {
         return root.palette.placeholderText;
     }
     readonly property string coverageSummary: {
-        if (root.coverageComplete) {
-            return qsTr("%1 of %2 reviewed options are available").arg(root.loadedCatalogOptionCount).arg(root.reviewedOptionCount);
-        }
         if (root.loadedCatalogOptionCount > 0) {
-            return qsTr("%1 of %2 reviewed options are connected").arg(root.loadedCatalogOptionCount).arg(root.reviewedOptionCount);
+            return qsTr("%1 of %2 reviewed catalog entries loaded").arg(root.loadedCatalogOptionCount).arg(root.reviewedOptionCount);
         }
         return qsTr("Waiting for the trusted option catalog · %1 options reviewed").arg(root.reviewedOptionCount);
     }
@@ -161,7 +161,7 @@ Page {
         {
             id: "environment",
             title: qsTr("Environment"),
-            description: qsTr("Manage ordered Hyprland-owned environment variables with exact Lua previews and explicit session activation."),
+            description: qsTr("Edit ordered Hyprland environment variables. Successfully staged changes load at your next sign-in."),
             modules: ["environment"],
             moduleSummary: qsTr("Structured environment variables"),
             pageId: "environment",
@@ -264,6 +264,8 @@ Page {
 
         let count = 0;
         for (const option of root.normalizedCatalogOptions()) {
+            if (option.id === "hyprland.debug.manual_crash")
+                continue;
             if (accepted[root.moduleForOption(option)] === true)
                 ++count;
         }
@@ -295,7 +297,7 @@ Page {
     }
 
     function optionCountLabel(count) {
-        return count === 1 ? qsTr("1 catalog option") : qsTr("%1 catalog options").arg(count);
+        return count === 1 ? qsTr("1 Settings option") : qsTr("%1 Settings options").arg(count);
     }
 
     function translucent(color, alpha) {
@@ -414,8 +416,8 @@ Page {
                 color: root.palette.base
                 border.color: root.palette.mid
                 Accessible.role: Accessible.Note
-                Accessible.name: qsTr("Hyprland current-wiki coverage")
-                Accessible.description: root.coverageSummary
+                Accessible.name: qsTr("Hyprland catalog and editor coverage")
+                Accessible.description: root.coverageSummary + ". " + root.controlsSummary
 
                 ColumnLayout {
                     id: coverageLayout
@@ -453,7 +455,7 @@ Page {
 
                             Label {
                                 Layout.fillWidth: true
-                                text: qsTr("Hyprland %1 · current-wiki coverage").arg(root.reviewedHyprlandVersion)
+                                text: qsTr("Hyprland %1 · catalog inventory").arg(root.reviewedHyprlandVersion)
                                 color: root.palette.text
                                 font.pixelSize: 16
                                 font.weight: Font.DemiBold
@@ -513,8 +515,9 @@ Page {
                     }
 
                     Label {
+                        objectName: "hyprlandEditorCoverageSummary"
                         Layout.fillWidth: true
-                        text: qsTr("Counts below follow generated Lua module ownership. Display profiles, workspace and window rules, and shortcut actions use dedicated structured editors beyond the scalar option catalog.")
+                        text: root.controlsSummary + "\n" + qsTr("These counts describe editors, not active configuration. Apply verifies reloadable changes and stages restart and session changes for your next sign-in. Staged changes are not yet active in this session. Category counts include read-only controls and exclude the deliberate compositor crash trigger.")
                         color: root.palette.placeholderText
                         font.pixelSize: 12
                         lineHeight: 1.18

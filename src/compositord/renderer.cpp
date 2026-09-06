@@ -5,6 +5,7 @@
 
 #include <QCryptographicHash>
 #include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QRegularExpression>
 
@@ -205,6 +206,114 @@ void addError(
     return QByteArray(managedWarningLine) + '\n'
         + "-- Put custom configuration in " + customPath.toUtf8()
         + "; it is loaded last.\n\n";
+}
+
+[[nodiscard]] QByteArray sessionSelectionPrelude(
+    const SessionGenerationSelection &selection,
+    const QString &generationRoot,
+    const QString &activationNonce
+)
+{
+    QByteArray loader = R"lua(local function hyprshelld_session()
+    if hyprshelld_is_verifier() then return nil end
+    local runtime = os.getenv("XDG_RUNTIME_DIR")
+    local signature = os.getenv("HYPRLAND_INSTANCE_SIGNATURE")
+    if not runtime or not signature or #runtime == 0 or #runtime > 4096 then return nil end
+    if string.sub(runtime, 1, 1) ~= "/" or string.find(runtime, "//", 1, true) then return nil end
+    if #runtime > 1 and string.sub(runtime, -1) == "/" then return nil end
+    for part in string.gmatch(runtime, "[^/]+") do
+        if part == "." or part == ".." then return nil end
+    end
+    if #signature == 0 or #signature > 192 or signature == "." or signature == ".." then return nil end
+    if string.find(signature, "[^A-Za-z0-9_.-]") then return nil end
+    local stat = hyprshelld_read_bounded("/proc/self/stat")
+    if not stat then return nil end
+    local pid = string.match(stat, "^(%d+) %(")
+    if not pid or string.sub(pid, 1, 1) == "0" then return nil end
+    local directory = runtime .. "/hypr/" .. signature .. "/"
+    local lock, _, lock_error = io.open(directory .. "hyprland.lock", "rb")
+    local phase = "reload"
+    if not lock then
+        if lock_error ~= 2 then return nil end
+        phase = "startup"
+    else
+        local bytes = lock:read(4097)
+        local closed = lock:close()
+        if not bytes or not closed or #bytes > 4096 or string.match(bytes, "^(%d+)\n") ~= pid then return nil end
+    end
+    return {signature = signature, pid = pid, directory = directory, phase = phase}
+end
+
+local hyprshelld_selected_session = hyprshelld_session()
+)lua";
+    if (selection.currentInstanceSignature.isEmpty()) {
+        return loader;
+    }
+    loader += "if not hyprshelld_is_verifier() then\n";
+    loader += "    local session = hyprshelld_selected_session\n";
+    loader += "    local destination = nil\n";
+    loader += "    if session and session.signature == ";
+    loader += luaString(selection.currentInstanceSignature);
+    loader += " then\n        destination = nil\n";
+    loader += R"lua(    elseif session then
+        local pinned_instance = os.getenv("HYPRSHELLD_SELECTED_INSTANCE")
+        local pinned_nonce = os.getenv("HYPRSHELLD_SELECTED_NONCE")
+        if pinned_instance == session.signature and pinned_nonce and #pinned_nonce >= 32 and #pinned_nonce <= 128 and not string.find(pinned_nonce, "[^0-9a-f]") then
+)lua";
+    loader += "            if pinned_nonce ~= ";
+    loader += luaString(activationNonce);
+    loader += " then destination = ";
+    loader += luaString(QFileInfo(generationRoot).absolutePath() + QLatin1Char('/'));
+    loader += " .. pinned_nonce .. \"/hyprland.lua\" end\n";
+    loader += "        elseif session.phase == \"startup\" then\n            destination = ";
+    loader += luaString(selection.nextLoginEntrypoint);
+    loader += "\n        else\n            destination = ";
+    loader += luaString(selection.priorEntrypoint);
+    loader += "\n        end\n    else\n        destination = ";
+    loader += luaString(selection.priorEntrypoint);
+    loader += "\n    end\n    if destination then\n";
+    loader += "        require(destination)\n";
+    // The immutable outer entrypoint remains the publisher's rollback owner
+    // even when another generation supplies this instance's selected content.
+    loader += "        hl.on(\"config.reloaded\", function()\n";
+    loader += "            if hyprshelld_is_verifier() or not hyprshelld_runtime_ready() then return end\n";
+    loader += "            hl.dispatch(hl.dsp.event(";
+    loader += luaString(QStringLiteral("hyprshelld:") + activationNonce);
+    loader += "))\n        end)\n        return\n    end\nend\n\n";
+    return loader;
+}
+
+[[nodiscard]] QByteArray sessionSelectionCompletion(const QString &activationNonce)
+{
+    QByteArray loader = "\nif hyprshelld_selected_session and not hyprshelld_is_verifier() then\n";
+    loader += "    local session = hyprshelld_selected_session\n    local nonce = ";
+    loader += luaString(activationNonce);
+    loader += R"lua(
+    local phase = session.phase
+    if os.getenv("HYPRSHELLD_SELECTED_INSTANCE") == session.signature and os.getenv("HYPRSHELLD_SELECTED_NONCE") == nonce and os.getenv("HYPRSHELLD_SELECTED_PHASE") == "startup" then
+        phase = "startup"
+    end
+    hl.env("HYPRSHELLD_SELECTED_INSTANCE", session.signature, false)
+    hl.env("HYPRSHELLD_SELECTED_NONCE", nonce, false)
+    hl.env("HYPRSHELLD_SELECTED_PHASE", phase, false)
+    local marker = session.directory .. "hyprshelld-selection"
+    local temporary = marker .. "." .. nonce .. "." .. session.pid .. ".tmp"
+    local removed, _, remove_error = os.remove(temporary)
+    if removed or remove_error == 2 then
+        local file = io.open(temporary, "wb")
+        if file then
+            local written = file:write("1\n" .. session.pid .. "\n" .. nonce .. "\n" .. phase .. "\n")
+            local closed = file:close()
+            if written and closed then
+                if not os.rename(temporary, marker) then os.remove(temporary) end
+            else
+                os.remove(temporary)
+            end
+        end
+    end
+end
+)lua";
+    return loader;
 }
 
 void appendStatement(QByteArray &body, const QByteArrayView statement)
@@ -619,7 +728,7 @@ struct SemanticLuaPayload final {
     const Hyprland::DesiredState &state,
     const Hyprland::Catalog &catalog,
     const Hyprland::ActionCatalog &actionCatalog,
-    const bool includeShippedDefaults,
+    const bool activeGeneration,
     Hyprland::ValidationErrors &errors
 )
 {
@@ -716,10 +825,21 @@ struct SemanticLuaPayload final {
         normalizeWorkspaceCssGap(object, QStringLiteral("float_gaps"));
         object.insert(QStringLiteral("workspace"), record.selector);
         object.insert(QStringLiteral("enabled"), record.enabled);
-        object.insert(QStringLiteral("monitor"), record.monitor);
-        object.insert(QStringLiteral("persistent"), record.persistent);
-        object.insert(QStringLiteral("default"), record.isDefault);
-        object.insert(QStringLiteral("layout"), record.layout);
+        const auto protectedSpacingRule = activeGeneration
+            && record.id == QLatin1String(Hyprland::sharedSpacingWorkspaceRuleId);
+        // The protected spacing rule must not override unrelated workspace
+        // properties. In Lua, an empty layout is an explicit override that
+        // selects Dwindle rather than inheriting general.layout.
+        if (!protectedSpacingRule) {
+            if (!activeGeneration || !record.monitor.isEmpty()) {
+                object.insert(QStringLiteral("monitor"), record.monitor);
+            }
+            object.insert(QStringLiteral("persistent"), record.persistent);
+            object.insert(QStringLiteral("default"), record.isDefault);
+            if (!activeGeneration || !record.layout.isEmpty()) {
+                object.insert(QStringLiteral("layout"), record.layout);
+            }
+        }
         appendStatement(workspaces, QByteArrayLiteral("hl.workspace_rule(")
             + luaObject(object) + QByteArrayLiteral(")"));
     }
@@ -811,7 +931,7 @@ struct SemanticLuaPayload final {
     auto &keybinds = moduleBodies[QStringLiteral("modules/70-keybinds.lua")];
     QMap<QString, QByteArray> submapBindings;
     QByteArray topLevelBindings;
-    if (includeShippedDefaults) {
+    if (activeGeneration) {
         appendStatement(
             keybinds,
             QByteArrayLiteral("-- Shipped HyprShelld defaults (managed baseline)")
@@ -908,7 +1028,8 @@ RenderResult renderGeneration(
     const QString &generationRoot,
     const QString &userCustomPath,
     const QString &activationNonce,
-    const QDateTime &createdAtUtc
+    const QDateTime &createdAtUtc,
+    const SessionGenerationSelection &selection
 )
 {
     RenderResult result;
@@ -948,6 +1069,38 @@ RenderResult renderGeneration(
         addError(result.errors, QStringLiteral("$.createdAt"),
                  QStringLiteral("renderer.invalid-time"),
                  QStringLiteral("A valid UTC creation instant is required."));
+    }
+
+    const auto routing = !selection.currentInstanceSignature.isEmpty()
+        || !selection.nextLoginNonce.isEmpty()
+        || !selection.nextLoginEntrypoint.isEmpty()
+        || !selection.priorEntrypoint.isEmpty();
+    if (routing) {
+        static const QRegularExpression signatureExpression(
+            QStringLiteral("^[A-Za-z0-9_.-]{1,192}$")
+        );
+        const auto siblingEntrypoint = [&](const QString &path) {
+            const auto parent = QFileInfo(path).absolutePath();
+            return safeAbsolutePath(path)
+                && QFileInfo(path).fileName() == QStringLiteral("hyprland.lua")
+                && QFileInfo(parent).absolutePath()
+                    == QFileInfo(generationRoot).absolutePath()
+                && nonceExpression.match(QDir(parent).dirName()).hasMatch()
+                && parent != generationRoot;
+        };
+        if (!selection.recordSessionSelection
+            || !signatureExpression.match(selection.currentInstanceSignature).hasMatch()
+            || selection.currentInstanceSignature == QStringLiteral(".")
+            || selection.currentInstanceSignature == QStringLiteral("..")
+            || !nonceExpression.match(selection.nextLoginNonce).hasMatch()
+            || !siblingEntrypoint(selection.nextLoginEntrypoint)
+            || !siblingEntrypoint(selection.priorEntrypoint)
+            || QDir(QFileInfo(selection.nextLoginEntrypoint).absolutePath()).dirName()
+                != selection.nextLoginNonce) {
+            addError(result.errors, QStringLiteral("$.sessionSelection"),
+                     QStringLiteral("renderer.invalid-session-selection"),
+                     QStringLiteral("Session selection must bind an exact instance and distinct immutable sibling generation entrypoints."));
+        }
     }
 
     const auto canonicalState = Hyprland::serializeDesiredState(state);
@@ -1041,6 +1194,9 @@ RenderResult renderGeneration(
     loader += "    local lock_pid = string.match(lock, \"^(%d+)\\n\")\n";
     loader += "    return lock_pid == pid\n";
     loader += "end\n\n";
+    if (selection.recordSessionSelection) {
+        loader += sessionSelectionPrelude(selection, generationRoot, activationNonce);
+    }
     loader += "hl.on(\"config.reloaded\", function()\n";
     loader += "    if hyprshelld_is_verifier() or not hyprshelld_runtime_ready() then return end\n";
     loader += "    hl.dispatch(hl.dsp.event(";
@@ -1054,6 +1210,9 @@ RenderResult renderGeneration(
     loader += "require(";
     loader += luaString(userCustomPath);
     loader += ")\n";
+    if (selection.recordSessionSelection) {
+        loader += sessionSelectionCompletion(activationNonce);
+    }
     GeneratedFile entrypoint{
         .path = rendered.entrypoint,
         .contents = loader,

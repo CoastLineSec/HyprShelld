@@ -50,6 +50,15 @@ int main(int argc, char *argv[]) {
     return EXIT_FAILURE;
   }
 
+  // Loading can migrate or repair both snapshots. A duplicate must fail
+  // before those writes, not merely before starting runtime companions.
+  if (!connection.registerService(QString::fromLatin1(configBusName))) {
+    qCritical().noquote() << QStringLiteral(
+                                 "Cannot register Config1 service: %1")
+                                 .arg(connection.lastError().message());
+    return EXIT_FAILURE;
+  }
+
   HyprShelld::ConfigStore store(HyprShelld::ConfigPaths::standard());
   const auto loaded = store.load();
   if (!loaded.success) {
@@ -87,13 +96,6 @@ int main(int argc, char *argv[]) {
                                  QDBusConnection::ExportAdaptors)) {
     qCritical().noquote() << QStringLiteral(
                                  "Cannot register ComponentConfig1 object: %1")
-                                 .arg(connection.lastError().message());
-    return EXIT_FAILURE;
-  }
-
-  if (!connection.registerService(QString::fromLatin1(configBusName))) {
-    qCritical().noquote() << QStringLiteral(
-                                 "Cannot register Config1 service: %1")
                                  .arg(connection.lastError().message());
     return EXIT_FAILURE;
   }

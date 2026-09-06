@@ -526,6 +526,7 @@ const char *PersistentStore::fileName(const StoreFile file) const
     case StoreFile::LastGood: return "last-good.json";
     case StoreFile::Activation: return "activation.json";
     case StoreFile::Pending: return "pending.json";
+    case StoreFile::NextLogin: return "next-login.json";
     }
     return "";
 }
@@ -615,7 +616,11 @@ StoreReadResult PersistentStore::read(const StoreFile file) const
             .errorMessage = QStringLiteral("A persistent compositor file is not private and regular"),
         };
     }
-    const qsizetype maximum = file == StoreFile::Desired
+    const qsizetype maximum = file == StoreFile::Pending
+        ? 2 * Hyprland::maximumDesiredStateBytes + 64 * 1024
+        : file == StoreFile::NextLogin
+        ? Hyprland::maximumDesiredStateBytes + 64 * 1024
+        : file == StoreFile::Desired
         || file == StoreFile::LastGood
         ? Hyprland::maximumDesiredStateBytes : maximumMetadataBytes;
     if (before.st_size < 0 || before.st_size > maximum) {
@@ -681,7 +686,11 @@ StoreOperationResult PersistentStore::write(
         return failure(QStringLiteral("store.uninitialized"),
                        QStringLiteral("The compositor store lease is unavailable or no longer named"));
     }
-    const qsizetype maximum = file == StoreFile::Desired
+    const qsizetype maximum = file == StoreFile::Pending
+        ? 2 * Hyprland::maximumDesiredStateBytes + 64 * 1024
+        : file == StoreFile::NextLogin
+        ? Hyprland::maximumDesiredStateBytes + 64 * 1024
+        : file == StoreFile::Desired
         || file == StoreFile::LastGood
         ? Hyprland::maximumDesiredStateBytes : maximumMetadataBytes;
     if (bytes.isEmpty() || bytes.size() > maximum) {

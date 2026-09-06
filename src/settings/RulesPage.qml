@@ -22,6 +22,8 @@ Page {
     property string managementState: "unmanaged"
     property string applyState: "unavailable"
     property string requiredActivation: "none"
+    property string sessionConfigurationState: "unavailable"
+    property bool desiredStaged: false
     property string confirmationState: "idle"
     property string rulesErrorName: ""
     property string rulesErrorMessage: ""
@@ -385,6 +387,10 @@ Page {
         }
         if (root.sharedMutationBusy)
             return qsTr("A shared compositor setting is changing. Rule changes remain locked until that transition is verified.");
+        if (root.desiredStaged)
+            return qsTr("Reloadable changes are verified. The remaining saved configuration is staged for your next sign-in and is not active in this session.%1").arg(sharedDetail);
+        if (root.sessionConfigurationState === "observed-at-startup" && root.applyState === "current")
+            return qsTr("The saved configuration was observed at compositor startup and verified.%1").arg(sharedDetail);
         if (root.applyState === "retained"
                 || root.applyState === "failed"
                 || root.applyState === "inactive") {
@@ -394,9 +400,9 @@ Page {
                     : qsTr("The desired compositor settings are saved but not active. Wait for retry or recovery to become available.%1").arg(sharedDetail);
             }
             if (root.requiredActivation === "restart")
-                return qsTr("The saved desired state requires a verified compositor-restart workflow that HyprShelld does not have yet, so this revision cannot be activated from Settings. Restore the last working compositor configuration to continue.%1").arg(sharedDetail);
+                return qsTr("The saved configuration still needs staging for your next sign-in. Retry apply to verify reloadable changes and stage the rest.%1").arg(sharedDetail);
             if (root.requiredActivation === "session")
-                return qsTr("The saved desired state requires a verified new-session workflow that HyprShelld does not have yet, so this revision cannot be activated from Settings. Restore the last working compositor configuration to continue.%1").arg(sharedDetail);
+                return qsTr("The saved configuration still needs staging for your next sign-in. Retry apply to verify reloadable changes and stage the rest.%1").arg(sharedDetail);
             return qsTr("The desired compositor state is not the active state. Review recovery options before making another change.%1").arg(sharedDetail);
         }
         if (root.loadState === "recovered")

@@ -32,8 +32,8 @@ Choose **Automatic** to expose one of three sources:
 
 The effective-mode badge reports the palette in use. Scheduled sources also
 show the next transition and, for a solar schedule, the calculated sunrise and
-sunset. A waiting-location or no-transition status is shown instead of silently
-guessing when a schedule cannot currently produce a transition.
+sunset. Missing coordinates, location-service failures, and days without a
+solar transition are reported instead of silently guessing.
 
 ### Fixed-time schedules
 
@@ -52,8 +52,9 @@ Select **Sunrise & sunset**, then choose a location source:
 
 - **Current location** requests coordinates from the system
   [GeoClue](https://gitlab.freedesktop.org/geoclue/geoclue) service. GeoClue may
-  require desktop permission and a working location provider. HyprShelld waits
-  visibly if no usable result is available.
+  require desktop permission and a working location provider. Settings shows
+  **Finding your location** while a request is running, and distinguishes
+  denied permission, unavailable service, and failed location requests.
 - **Manual coordinates** accepts latitude from -90 through 90 and longitude
   from -180 through 180. A coordinate pair at 0, 0 is valid; clearing the
   location is a separate action.
@@ -63,6 +64,16 @@ address or coordinates to an IP-geolocation or weather service. Manually
 entered coordinates are part of the locally persisted core settings; a
 GeoClue result is consumed by the local scheduling service rather than copied
 into the manual-coordinate fields.
+
+After a location failure, check GeoClue's availability and permission, then
+choose **Retry location** in the affected card. Permission denial and a client
+stopped by the location service do not trigger automatic authorization loops.
+Other request failures retry at most four times before stopping. A deliberate
+retry can recover after permission is restored without restarting HyprShelld
+or toggling Night Light, and does not alter your saved schedule. Retrying while
+a request is already running does not start another request. A completed retry
+updates both schedules that currently use GeoClue; it never copies its
+coordinates into saved manual settings.
 
 At extreme latitudes, a date may have no sunrise or no sunset. HyprShelld
 reports that condition and keeps the appropriate polar-day or polar-night
@@ -92,6 +103,8 @@ available.
 The Night Light schedule remains saved while the filter is off. This allows
 automatic shell colors to follow it without forcing display warming, and it
 lets the previous filter behavior return when Night Light is enabled again.
+Location failures and **Retry location** remain available for that automatic
+schedule even while the filter is off.
 The custom appearance schedule and Night Light schedule are separate records;
 editing one does not rewrite the other.
 
@@ -150,12 +163,11 @@ Source configuration and the installed runtime require:
 The Arch `geoclue` package is an optional runtime integration. Fixed-time
 schedules and manual coordinates work without it. If **Current location** is
 selected without a usable GeoClue daemon or permission, the schedule remains
-saved and reports that it is waiting for a location.
+saved and reports the location failure with an explicit retry action.
 
-This source tree currently has no package-manager manifest. CMake checks that
-the three required executables exist on the build host, but that is not a
-substitute for installed package metadata. A distributor must declare the
-three hard runtime packages above and may expose `geoclue` as an optional
-dependency.
+The [local Arch development recipe](packaging.md) declares the three hard
+runtime packages above and optional `geoclue`. CMake also checks for the
+executables on the build host. Package installation and live-session
+qualification remain separate from those build checks.
 
 Return to the [HyprShelld User Guide](index.md).

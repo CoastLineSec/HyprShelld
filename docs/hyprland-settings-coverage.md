@@ -23,7 +23,7 @@ below are its human-readable roll-up.
 
 | Requirement set | Total | Implemented/editable | Projected read-only | Version-gated | Absent by policy |
 |---|---:|---:|---:|---:|---:|
-| Pinned 0.56.2 scalar IDs | 353 | 349 | 4 | 0 | 0 |
+| Pinned 0.56.2 scalar IDs | 353 | 348 | 4 | 0 | 1 |
 | Pinned 0.56.2 complex surfaces | 12 | 12 | 0 | 0 | 0 |
 | New scalar paths in current official wiki | 47 | 0 | 0 | 47 | 0 |
 | Additional config-bearing capabilities | 4 | 0 | 0 | 0 | 4 |
@@ -32,8 +32,16 @@ The four pinned read-only scalars are **not absent UI**. They are projected by
 [`HyprlandCatalogPage.qml`](../src/settings/HyprlandCatalogPage.qml) through
 [`HyprlandOptionRow.qml`](../src/settings/HyprlandOptionRow.qml), show their
 current value and explanation, and are deliberately disabled for editing. By
-contrast, the four policy exclusions near the end of this document intentionally
-have no page or control.
+contrast, the deliberate compositor crash trigger and the four policy
+exclusions near the end of this document intentionally have no page or control.
+
+This matrix measures editor coverage, not live activation completeness.
+Apply verifies the reloadable projection and stages the complete saved
+configuration for the next compositor startup. Restart- and session-required
+changes, including bindings, submaps, devices, native environment, and
+permissions, remain inactive in the current session until startup observation
+verifies the staged generation. Settings never signs out or restarts the
+compositor automatically. Staging is distinct from a fully current state.
 
 Status meanings:
 
@@ -41,8 +49,8 @@ Status meanings:
   records participate in the catalog draft/save flow, and complex records use
   their dedicated draft/save transaction.
 - `intentionally-unsupported`: the item is either visible but read-only (the
-  four pinned scalars) or deliberately absent (the four executable/native-code
-  capabilities). Every such record carries a reason.
+  four pinned scalars) or deliberately absent (the crash trigger and four
+  executable/native-code capabilities). Every such record carries a reason.
 - `version-gated`: the official current wiki/source knows the setting, but the
   qualified 0.56.2 contract does not. It does not become writable merely because
   latest-git documents it.
@@ -56,15 +64,15 @@ row is rendered by the typed
 entry point is
 [`HyprlandOverviewPage.qml`](../src/settings/HyprlandOverviewPage.qml).
 
-| UI category | Route | Catalog modules | Total | Editable | Read-only |
-|---|---|---|---:|---:|---:|
-| Appearance & Motion | `hyprland/catalog/appearance` | `animations`, `cursor`, `decoration` | 67 | 67 | 0 |
-| Input & Gestures | `hyprland/catalog/input` | `gestures`, `input` | 76 | 73 | 3 |
-| Windows & Layouts | `hyprland/catalog/windows` | `dwindle`, `general`, `group`, `layout`, `master`, `scrolling` | 106 | 105 | 1 |
-| Shortcuts & Submaps | `hyprland/catalog/shortcuts` | `binds` | 14 | 14 | 0 |
-| System & Compatibility | `hyprland/catalog/system` | `debug`, `experimental`, `misc`, `opengl`, `quirks`, `render`, `xwayland` | 87 | 87 | 0 |
-| Session & Security | `hyprland/catalog/session` | `ecosystem` | 3 | 3 | 0 |
-| **Total** |  |  | **353** | **349** | **4** |
+| UI category | Route | Catalog modules | Total | Editable | Read-only | Absent |
+|---|---|---|---:|---:|---:|---:|
+| Appearance & Motion | `hyprland/catalog/appearance` | `animations`, `cursor`, `decoration` | 67 | 67 | 0 | 0 |
+| Input & Gestures | `hyprland/catalog/input` | `gestures`, `input` | 76 | 73 | 3 | 0 |
+| Windows & Layouts | `hyprland/catalog/windows` | `dwindle`, `general`, `group`, `layout`, `master`, `scrolling` | 106 | 105 | 1 | 0 |
+| Shortcuts & Submaps | `hyprland/catalog/shortcuts` | `binds` | 14 | 14 | 0 | 0 |
+| System & Compatibility | `hyprland/catalog/system` | `debug`, `experimental`, `misc`, `opengl`, `quirks`, `render`, `xwayland` | 87 | 86 | 0 | 1 |
+| Session & Security | `hyprland/catalog/session` | `ecosystem` | 3 | 3 | 0 | 0 |
+| **Total** |  |  | **353** | **348** | **4** | **1** |
 
 The per-module/control reconciliation is:
 
@@ -73,7 +81,7 @@ The per-module/control reconciliation is:
 | `animations` | 2 | toggle 2 | implemented |
 | `binds` | 14 | select 2, spinBox 2, toggle 10 | implemented |
 | `cursor` | 22 | select 5, slider 2, spinBox 2, text 1, toggle 12 | implemented |
-| `debug` | 22 | select 3, spinBox 2, toggle 17 | implemented |
+| `debug` | 22 | select 3, spinBox 1, toggle 17 | 21 implemented, 1 absent |
 | `decoration` | 43 | gradient 4, slider 15, spinBox 8, text 1, toggle 14, vector2 1 | implemented |
 | `dwindle` | 11 | select 2, slider 3, toggle 6 | implemented |
 | `ecosystem` | 3 | toggle 3 | implemented |
@@ -90,7 +98,7 @@ The per-module/control reconciliation is:
 | `render` | 17 | select 9, toggle 8 | implemented |
 | `scrolling` | 9 | select 2, slider 2, text 1, toggle 4 | 8 implemented, 1 projected read-only |
 | `xwayland` | 4 | toggle 4 | implemented |
-| **Total** | **353** | color 6, gradient 16, select 46, slider 34, spinBox 50, text 21, toggle 174, vector2 6 | **349 implemented, 4 projected read-only** |
+| **Total** | **353** | color 6, gradient 16, select 46, slider 34, spinBox 49, text 21, toggle 174, vector2 6 | **348 implemented, 4 projected read-only, 1 absent** |
 
 ### The four projected read-only scalars
 
@@ -100,6 +108,14 @@ The per-module/control reconciliation is:
 | `hyprland.input.tablet.output` | Input & Gestures / `HyprlandCatalogPage.qml` / text row | Its meaning depends on runtime output identity and special empty/current semantics not represented by the scalar contract. The existing value is preserved and shown. |
 | `hyprland.input.touchdevice.output` | Input & Gestures / `HyprlandCatalogPage.qml` / text row | Its meaning depends on runtime output identity plus `[[Auto]]`/empty auto-detection semantics not represented by the scalar contract. The existing value is preserved and shown. |
 | `hyprland.scrolling.explicit_column_widths` | Windows & Layouts / `HyprlandCatalogPage.qml` / text row | It is a comma-separated numeric mini-language also consumed by `+conf`/`-conf` layout messages. No closed typed-list renderer is qualified, so the value is preserved and shown. |
+
+### Deliberate crash-trigger exclusion
+
+`hyprland.debug.manual_crash` has no normal Settings control. It is a
+compositor debugging trigger, not a desktop preference: setting it to 1 and
+then resetting it to 0 deliberately terminates Hyprland. Its exact managed
+compatibility value remains preserved, but ordinary category browsing and
+search do not offer it as an editable option.
 
 ## Complex-surface UI matrix
 
@@ -129,16 +145,15 @@ The environment surface preserves and edits exact-v1 `uwsm` records, but saving
 such a record remains blocked (`environment.scope.uwsm`,
 `intentionally-unsupported`) until there is a verified UWSM publisher. The
 current renderer deliberately refuses to mis-emit UWSM ownership as `hl.env`.
-Native Hyprland-scope environment records are implemented.
+Native Hyprland-scope environment records can be edited, saved, and staged for
+the next sign-in; existing processes retain their current environment.
 
 Two other complex editors have explicit, preserved limitations:
 
 - Curves expose every parameter and collection ordering operation for existing
   Bezier and spring records. Adding, removing, renaming, or changing a curve
-  type remains read-only because those identity-graph changes are
-  restart-classified and the current service has no qualified activation path
-  for a structurally different collection. Existing structure is preserved
-  exactly.
+  type remains read-only in the current editor. Staging support does not
+  expand these authoring controls; existing structure is preserved exactly.
 - Displays exposes the complete monitor record for authenticated connected
   outputs. Description-only and currently disconnected selectors are preserved
   but not editable because the guarded preview transaction cannot safely test

@@ -145,17 +145,13 @@ ApplicationWindow {
     }
 
     function coverageOptions() {
-        const modules = [["animations", 2], ["binds", 14], ["cursor", 22], ["debug", 22], ["decoration", 43], ["dwindle", 11], ["ecosystem", 3], ["experimental", 1], ["general", 23], ["gestures", 14], ["group", 47], ["input", 62], ["layout", 2], ["master", 14], ["misc", 40], ["opengl", 1], ["quirks", 2], ["render", 17], ["scrolling", 9], ["xwayland", 4]];
-        const options = [];
-        for (const pair of modules) {
-            for (let index = 0; index < pair[1]; ++index) {
-                options.push({
-                    id: "hyprland." + pair[0] + ".fixture_" + index,
-                    module: pair[0]
-                });
-            }
-        }
-        return options;
+        // Inventory counts need real IDs and writability, not anonymous rows
+        // that accidentally appear entirely read-only or hide exclusions.
+        return root.loadPinnedCatalog().options.map(source => ({
+            id: source.id,
+            module: source.module,
+            writable: source.writable
+        }));
     }
 
     function option(moduleName, name, type, value, tier, risk) {

@@ -431,6 +431,7 @@ private slots:
                  StoreFile::LastGood,
                  StoreFile::Activation,
                  StoreFile::Pending,
+                 StoreFile::NextLogin,
              }) {
             auto operation = store.write(file, first);
             QVERIFY2(operation.success, qPrintable(operation.errorMessage));
@@ -443,6 +444,7 @@ private slots:
                  fixture.paths.lastGoodPath(),
                  fixture.paths.activationPath(),
                  fixture.paths.pendingPath(),
+                 QDir(fixture.paths.stateRoot).filePath(QStringLiteral("next-login.json")),
              }) {
             QCOMPARE(permissions(path), mode_t(0600));
             const auto info = metadata(path);

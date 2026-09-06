@@ -195,6 +195,7 @@ public slots:
                                    double longitude, uint nightTemperature,
                                    uint dayTemperature, bool gradual);
   qulonglong ResetNightLightSettings();
+  qulonglong RetryLocation();
   qulonglong
   SetLauncherFavoriteDesktopIds(const QStringList &favoriteDesktopIds);
   qulonglong ResetLauncherFavoriteDesktopIds();
@@ -233,6 +234,7 @@ private:
   [[nodiscard]] bool validateSchedule(const ScheduleConfig &schedule,
                                       QString &message) const;
   void reconcileRuntime();
+  [[nodiscard]] bool geoClueNeeded() const;
   void publishRuntimeChange(const QString &previousScheduledAppearanceMode,
                             const QString &previousAppearanceNextTransition,
                             const QString &previousAppearanceSunrise,

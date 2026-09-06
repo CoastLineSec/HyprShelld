@@ -313,7 +313,29 @@ AppearanceSchedule::Evaluation AppearanceSchedule::evaluateLocation(
   auto isDark = false;
   auto status = Status::Ready;
   if (times.condition == SolarCondition::Normal) {
-    isDark = localNow < times.sunrise || localNow >= times.sunset;
+    // Solar days need not fit inside the local calendar day. Follow the most
+    // recent neighboring sunrise/sunset so midnight itself never changes mode.
+    // Elevation supplies the initial state when arriving from a polar period.
+    isDark = elevationRadians < civilSunriseAltitude;
+    QDateTime previousTransition;
+    for (auto offset = -1; offset <= 1; ++offset) {
+      const auto adjacent =
+          offset == 0 ? times
+                      : calculateSolarTimes(localNow.date().addDays(offset),
+                                            timeZone, latitude, longitude);
+      if (adjacent.condition != SolarCondition::Normal) {
+        continue;
+      }
+      for (const auto &boundary : {TimeBoundary{adjacent.sunrise, false},
+                                   TimeBoundary{adjacent.sunset, true}}) {
+        if (boundary.at.isValid() && boundary.at <= localNow &&
+            (!previousTransition.isValid() ||
+             boundary.at >= previousTransition)) {
+          previousTransition = boundary.at;
+          isDark = boundary.darkAfter;
+        }
+      }
+    }
   } else if (times.condition == SolarCondition::PolarNight) {
     isDark = true;
     status = Status::NoTransition;

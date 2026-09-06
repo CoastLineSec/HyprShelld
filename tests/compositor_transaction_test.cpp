@@ -2219,6 +2219,125 @@ private slots:
         QVERIFY(!QFileInfo::exists(fixture.paths.stableEntrypointPath()));
     }
 
+    void availableApplyPreservesDesiredAndStagesNextSignIn()
+    {
+        StoreFixture fixture;
+        auto authority = transaction(fixture.paths);
+        QVERIFY(initializeAppliedDefault(*authority));
+        auto desired = defaults;
+        desired.overrides.insert(QStringLiteral("hyprland.xwayland.enabled"), false);
+        desired.overrides.insert(QStringLiteral("hyprland.decoration.rounding"), 17);
+        const auto saved = authority->replaceSnapshot(0, serializeDesiredState(desired));
+        QVERIFY2(saved.success, qPrintable(saved.errorMessage));
+        const auto prepared = authority->prepareAvailableApply(
+            1, QString::fromLatin1(nonceB), fixedTime(1), QStringLiteral("instance-one"));
+        QVERIFY2(prepared.success, qPrintable(prepared.errorMessage));
+        QCOMPARE(prepared.prepared->requirement, ActivationRequirement::Reload);
+        const auto committed = authority->commitApply(prepared.prepared->id);
+        QVERIFY2(committed.success, qPrintable(committed.errorMessage));
+        QCOMPARE(committed.snapshot.desiredState, saved.snapshot.desiredState);
+        QCOMPARE(readBytes(fixture.paths.desiredPath()), saved.snapshot.desiredState);
+        QCOMPARE(committed.snapshot.appliedRevision, quint64(1));
+        QCOMPARE(committed.snapshot.applyState, QStringLiteral("retained"));
+        QCOMPARE(committed.snapshot.requiredActivation, ActivationRequirement::Restart);
+        QCOMPARE(committed.snapshot.stagedRevision, quint64(1));
+        QCOMPARE(committed.snapshot.sessionConfigurationState, QStringLiteral("staged"));
+        const auto applied = parseDesiredState(committed.snapshot.appliedDesiredState, catalog, actionCatalog);
+        QVERIFY(applied);
+        QVERIFY(!applied.value->overrides.contains(QStringLiteral("hyprland.xwayland.enabled")));
+        QCOMPARE(applied.value->overrides.value(QStringLiteral("hyprland.decoration.rounding")).toInt(), 17);
+        const auto staging = objectFromBytes(readBytes(QDir(fixture.paths.stateRoot).filePath(QStringLiteral("next-login.json"))));
+        const auto selectedNonce = staging.value(QStringLiteral("generation")).toObject()
+            .value(QStringLiteral("activationNonce")).toString();
+        authority.reset();
+        authority = transaction(fixture.paths);
+        const auto restarted = authority->initialize();
+        QVERIFY2(restarted.success, qPrintable(restarted.errorMessage));
+        QCOMPARE(restarted.snapshot.stagedGenerationDigest, committed.snapshot.stagedGenerationDigest);
+        QCOMPARE(restarted.snapshot.sessionConfigurationState, QStringLiteral("staged"));
+        const auto unobserved = authority->prepareAvailableApply(
+            1, QString::fromLatin1(nonceC), fixedTime(2), QStringLiteral("instance-two"));
+        QVERIFY(!unobserved.success);
+        QCOMPARE(unobserved.errorCode, QStringLiteral("ActivationRequired"));
+        QVERIFY(!QFileInfo::exists(fixture.paths.pendingPath()));
+        authority->observeSessionConfiguration({.success = true,
+            .instanceSignature = QStringLiteral("instance-two"),
+            .selectedNonce = selectedNonce, .loadedAtStartup = true});
+        QCOMPARE(authority->snapshot().sessionConfigurationState, QStringLiteral("observed-at-startup"));
+        QCOMPARE(authority->snapshot().applyState, QStringLiteral("current"));
+        const auto topology = oneDisplayTopology();
+        const auto preview = authority->prepareDisplayApply(1, oneDisplayProfile(topology),
+            topology, QString::fromLatin1(nonceD), fixedTime(2));
+        QVERIFY2(preview.success, qPrintable(preview.errorMessage));
+        QCOMPARE(preview.prepared->requirement, ActivationRequirement::Reload);
+        QCOMPARE(preview.prepared->targetInstanceSignature, QStringLiteral("instance-two"));
+        QVERIFY(authority->abortApply(preview.prepared->id).success);
+        QCOMPARE(authority->snapshot().desiredState, saved.snapshot.desiredState);
+        QCOMPARE(authority->snapshot().sessionConfigurationState, QStringLiteral("observed-at-startup"));
+        // After a real next-login observation, a new reloadable edit keeps its
+        // startup-only setting and returns to an ordinary complete generation.
+        auto later = parseDesiredState(saved.snapshot.desiredState, catalog, actionCatalog);
+        QVERIFY(later);
+        later.value->overrides.insert(QStringLiteral("hyprland.decoration.rounding"), 19);
+        QVERIFY(authority->replaceSnapshot(1, serializeDesiredState(*later.value)).success);
+        const auto recovery = authority->prepareRecovery(
+            2, QString(32, QLatin1Char('4')), fixedTime(3));
+        QVERIFY2(recovery.success, qPrintable(recovery.errorMessage));
+        QCOMPARE(recovery.prepared->requirement, ActivationRequirement::Reload);
+        const auto recovered = objectFromBytes(readBytes(fixture.paths.pendingPath()))
+            .value(QStringLiteral("candidateSnapshot")).toObject()
+            .value(QStringLiteral("overrides")).toObject();
+        QCOMPARE(recovered.value(QStringLiteral("hyprland.xwayland.enabled")), QJsonValue(false));
+        QCOMPARE(recovered.value(QStringLiteral("hyprland.decoration.rounding")).toInt(), 17);
+        QVERIFY(authority->abortApply(recovery.prepared->id).success);
+        const auto reload = authority->prepareAvailableApply(
+            2, QString::fromLatin1(nonceC), fixedTime(2), QStringLiteral("instance-two"));
+        QVERIFY2(reload.success, qPrintable(reload.errorMessage));
+        QVERIFY(authority->commitApply(reload.prepared->id).success);
+        QCOMPARE(authority->snapshot().applyState, QStringLiteral("current"));
+        QCOMPARE(authority->snapshot().stagedRevision, quint64(0));
+        QVERIFY(!QFileInfo::exists(QDir(fixture.paths.stateRoot).filePath(QStringLiteral("next-login.json"))));
+    }
+
+    void pendingNextSignInDoesNotBlockLaterReloadOrLoseDesiredOnCommitInterruption()
+    {
+        StoreFixture fixture;
+        QByteArray desiredBytes;
+        {
+            auto authority = transaction(fixture.paths);
+            QVERIFY(initializeAppliedDefault(*authority));
+            auto desired = defaults;
+            desired.overrides.insert(QStringLiteral("hyprland.xwayland.enabled"), false);
+            QVERIFY(authority->replaceSnapshot(0, serializeDesiredState(desired)).success);
+            auto prepared = authority->prepareAvailableApply(
+                1, QString::fromLatin1(nonceB), fixedTime(1), QStringLiteral("instance-one"));
+            QVERIFY2(prepared.success, qPrintable(prepared.errorMessage));
+            QVERIFY(authority->commitApply(prepared.prepared->id).success);
+            desired.revision = 1;
+            desired.overrides.insert(QStringLiteral("hyprland.decoration.rounding"), 18);
+            const auto saved = authority->replaceSnapshot(1, serializeDesiredState(desired));
+            QVERIFY2(saved.success, qPrintable(saved.errorMessage));
+            desiredBytes = saved.snapshot.desiredState;
+            prepared = authority->prepareAvailableApply(
+                2, QString::fromLatin1(nonceC), fixedTime(2), QStringLiteral("instance-one"));
+            QVERIFY2(prepared.success, qPrintable(prepared.errorMessage));
+            auto pending = objectFromBytes(readBytes(fixture.paths.pendingPath()));
+            pending.insert(QStringLiteral("phase"), QStringLiteral("committing"));
+            QVERIFY(replaceBytes(fixture.paths.pendingPath(), canonicalObject(pending)));
+        }
+        auto restarted = transaction(fixture.paths);
+        const auto initialized = restarted->initialize();
+        QVERIFY2(initialized.success, qPrintable(initialized.errorMessage));
+        QCOMPARE(initialized.snapshot.desiredState, desiredBytes);
+        QCOMPARE(readBytes(fixture.paths.desiredPath()), desiredBytes);
+        QCOMPARE(initialized.snapshot.stagedRevision, quint64(2));
+        QCOMPARE(initialized.snapshot.applyState, QStringLiteral("retained"));
+        const auto applied = parseDesiredState(initialized.snapshot.appliedDesiredState, catalog, actionCatalog);
+        QVERIFY(applied);
+        QCOMPARE(applied.value->overrides.value(QStringLiteral("hyprland.decoration.rounding")).toInt(), 18);
+        QVERIFY(!applied.value->overrides.contains(QStringLiteral("hyprland.xwayland.enabled")));
+    }
+
     void deletingRestartAndSessionStateKeepsStrongestRequirement()
     {
         {

@@ -5435,6 +5435,60 @@ TestCase {
         compare(applyRequests, 1);
     }
 
+    function test_displayStagedBaselineDoesNotOfferAnotherApply() {
+        const testWindow = createTemporaryObject(displaysPageComponent, this);
+        verify(testWindow !== null);
+        const page = testWindow.page;
+        configureDisplaysPage(
+            page,
+            [displayRecord("display-a", "DP-1", true, "", -1)],
+            [connectedDisplay("DP-1", true, 0)]
+        );
+        waitForRendering(page);
+        const apply = findChild(page, "applyCompositorBaselineButton");
+        const status = findChild(page, "displayStatusMessage");
+        verify(apply !== null);
+        verify(status !== null);
+        let applyRequests = 0;
+        page.applyRequested.connect(function() { ++applyRequests; });
+
+        for (const mode of ["restart", "session"]) {
+            page.applyState = "retained";
+            page.requiredActivation = mode;
+            page.sessionConfigurationState = "staged";
+            page.desiredStaged = true;
+            wait(0);
+            compare(page.baselineCurrent, false);
+            compare(page.controlsEnabled, false);
+            compare(apply.visible, false);
+            compare(apply.enabled, false);
+            verify(String(status.text).includes("staged for your next sign-in"));
+            const previousRequests = applyRequests;
+            apply.clicked();
+            compare(applyRequests, previousRequests);
+
+            // A newer, not-yet-prepared Desired target can still be applied.
+            page.revision += 1;
+            page.desiredStaged = false;
+            compare(apply.visible, true);
+            compare(apply.enabled, true);
+            apply.clicked();
+            compare(applyRequests, previousRequests + 1);
+
+            // Once startup observation verifies the full target, there is
+            // neither a pending baseline action nor a staged display lock.
+            page.appliedRevision = page.revision;
+            page.applyState = "current";
+            page.requiredActivation = "none";
+            page.sessionConfigurationState = "observed-at-startup";
+            compare(page.baselineCurrent, true);
+            compare(page.controlsEnabled, true);
+            compare(apply.visible, false);
+            apply.clicked();
+            compare(applyRequests, previousRequests + 1);
+        }
+    }
+
     function test_displayMutationsWaitForSharedVisualAuthority() {
         const testWindow = createTemporaryObject(
             displaysPageComponent,
@@ -10949,7 +11003,9 @@ TestCase {
             for (const entry of pages) {
                 entry.page.applyState = "retained";
                 entry.page.requiredActivation = mode;
-                entry.page.retryApplyAvailable = false;
+                entry.page.sessionConfigurationState = "verified-reload";
+                entry.page.desiredStaged = false;
+                entry.page.retryApplyAvailable = true;
                 entry.page.recoveryAvailable = true;
             }
             wait(0);
@@ -10957,20 +11013,18 @@ TestCase {
                 const status = findChild(entry.page, entry.status);
                 verify(status !== null);
                 const message = String(status.text);
-                verify(message.includes(
-                    mode === "restart"
-                        ? "verified compositor-restart workflow"
-                        : "verified new-session workflow"
-                ), message);
-                verify(message.includes("does not have yet"), message);
-                verify(message.includes(
-                    "cannot be activated from Settings"
-                ), message);
-                verify(message.includes(
-                    "Restore the last working compositor configuration"
-                ), message);
+                verify(message.includes("still needs staging"), message);
+                verify(message.includes("Retry apply"), message);
                 verify(!message.includes("restart Hyprland manually"), message);
                 verify(!message.includes("log out"), message);
+                entry.page.sessionConfigurationState = "staged";
+                entry.page.desiredStaged = true;
+                entry.page.retryApplyAvailable = false;
+                wait(0);
+                const stagedMessage = String(status.text);
+                verify(stagedMessage.includes("Reloadable changes are verified"), stagedMessage);
+                verify(stagedMessage.includes("staged for your next sign-in"), stagedMessage);
+                verify(stagedMessage.includes("not active in this session"), stagedMessage);
             }
         }
     }

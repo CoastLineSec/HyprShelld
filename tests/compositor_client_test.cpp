@@ -1038,6 +1038,9 @@ class FakeCompositor final : public QObject, protected QDBusContext {
     Q_PROPERTY(QString ApplyState READ applyState)
     Q_PROPERTY(QString RequiredActivation READ requiredActivation)
     Q_PROPERTY(QString GenerationDigest READ currentGenerationDigest)
+    Q_PROPERTY(qulonglong StagedRevision READ stagedRevision)
+    Q_PROPERTY(QString StagedGenerationDigest READ stagedGenerationDigest)
+    Q_PROPERTY(QString SessionConfigurationState READ sessionConfigurationState)
     Q_PROPERTY(QString DisplayConfirmationState READ confirmationState)
     Q_PROPERTY(qulonglong DisplayConfirmationRevision READ confirmationRevision)
     Q_PROPERTY(qulonglong DisplayConfirmationDeadlineMs READ confirmationDeadlineMs)
@@ -1104,6 +1107,26 @@ public:
     [[nodiscard]] QString confirmationState() const
     {
         return confirmationState_;
+    }
+    [[nodiscard]] qulonglong stagedRevision() const { return stagedRevision_; }
+    [[nodiscard]] QString stagedGenerationDigest() const { return stagedGenerationDigest_; }
+    [[nodiscard]] QString sessionConfigurationState() const { return sessionConfigurationState_; }
+
+    void setApplyActivation(const QString &activation) { applyActivation_ = activation; }
+    void setSessionObservation(const QString &state, const qulonglong revision, const QString &digest)
+    {
+        sessionConfigurationState_ = state;
+        stagedRevision_ = revision;
+        stagedGenerationDigest_ = digest;
+        publishAuthority();
+    }
+    void observeStagedAtStartup()
+    {
+        authorityGenerationDigest_ = stagedGenerationDigest_;
+        applyState_ = QStringLiteral("current");
+        requiredActivation_ = QStringLiteral("none");
+        sessionConfigurationState_ = QStringLiteral("observed-at-startup");
+        publishAuthority();
     }
     [[nodiscard]] qulonglong confirmationRevision() const
     {
@@ -1215,6 +1238,10 @@ public:
         applyState_ = QStringLiteral("current");
         requiredActivation_ = QStringLiteral("none");
         authorityGenerationDigest_ = generationDigest;
+        stagedRevision_ = 0;
+        stagedGenerationDigest_.clear();
+        sessionConfigurationState_ = QStringLiteral("verified-reload");
+        applyActivation_ = QStringLiteral("reload");
         snapshotBytes_ = snapshotBytes(baselineRevision);
         replaceCallCount_ = 0;
         applyCallCount_ = 0;
@@ -1692,7 +1719,7 @@ public slots:
         snapshotBytes_.append('\n');
         ++authorityRevision_;
         applyState_ = QStringLiteral("retained");
-        requiredActivation_ = QStringLiteral("reload");
+        requiredActivation_ = applyActivation_;
         publishAuthority();
         if (ambiguousFirstReplace_ && replaceCallCount_ == 1) {
             sendErrorReply(
@@ -1734,6 +1761,17 @@ public slots:
         requiredActivation_ = QStringLiteral("none");
         authorityGenerationDigest_ = QString(64, QLatin1Char('8'));
         appliedGenerationDigest = authorityGenerationDigest_;
+        if (applyActivation_ != QStringLiteral("reload")) {
+            applyState_ = QStringLiteral("retained");
+            requiredActivation_ = applyActivation_;
+            stagedRevision_ = authorityRevision_;
+            stagedGenerationDigest_ = QString(64, QLatin1Char('6'));
+            sessionConfigurationState_ = QStringLiteral("staged");
+        } else {
+            stagedRevision_ = 0;
+            stagedGenerationDigest_.clear();
+            sessionConfigurationState_ = QStringLiteral("verified-reload");
+        }
         if (ambiguousFirstApplyWithProperties_ && applyCallCount_ == 1) {
             publishAuthority();
             sendErrorReply(
@@ -1955,6 +1993,9 @@ private:
                     QVariant::fromValue<qulonglong>(appliedRevision_)
                 },
                 {QStringLiteral("ApplyState"), applyState_},
+                {QStringLiteral("StagedRevision"), QVariant::fromValue<qulonglong>(stagedRevision_)},
+                {QStringLiteral("StagedGenerationDigest"), stagedGenerationDigest_},
+                {QStringLiteral("SessionConfigurationState"), sessionConfigurationState_},
                 {QStringLiteral("RequiredActivation"), requiredActivation_},
                 {
                     QStringLiteral("GenerationDigest"),
@@ -2045,6 +2086,10 @@ private:
     QString applyState_ = QStringLiteral("current");
     QString requiredActivation_ = QStringLiteral("none");
     QString authorityGenerationDigest_ = generationDigest;
+    qulonglong stagedRevision_ = 0;
+    QString stagedGenerationDigest_;
+    QString sessionConfigurationState_ = QStringLiteral("verified-reload");
+    QString applyActivation_ = QStringLiteral("reload");
     QByteArray snapshotBytes_ = snapshotBytes();
     int replaceCallCount_ = 0;
     int applyCallCount_ = 0;
@@ -2219,6 +2264,106 @@ private slots:
         QVERIFY(!closedMetadata.contains(QStringLiteral("writable")));
         QVERIFY(client.allOptionsErrorName().isEmpty());
         QVERIFY(client.allOptionsErrorMessage().isEmpty());
+    }
+
+    void savesAndStagesNonreloadChangesWithoutClaimingCurrent_data()
+    {
+        QTest::addColumn<QString>("activation");
+        QTest::addColumn<int>("ambiguousReply");
+        for (const auto &activation : {QStringLiteral("restart"), QStringLiteral("session")}) {
+            for (int ambiguous = 0; ambiguous < 3; ++ambiguous) {
+                QTest::newRow(qPrintable(activation + QString::number(ambiguous)))
+                    << activation << ambiguous;
+            }
+        }
+    }
+
+    void savesAndStagesNonreloadChangesWithoutClaimingCurrent()
+    {
+        QFETCH(QString, activation);
+        QFETCH(int, ambiguousReply);
+        service_.setApplyActivation(activation);
+        service_.setAmbiguousFirstApplyWithProperties(ambiguousReply == 1);
+        service_.setAmbiguousFirstApplyWithoutProperties(ambiguousReply == 2);
+        QVERIFY(service_.start());
+        HyprShelld::CompositorClient client(bus_, nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(client.allOptionsAvailable(), 3000);
+        client.saveOptions({{QStringLiteral("hyprland.cursor.zoom_factor"), 2.0}});
+        QTRY_COMPARE_WITH_TIMEOUT(client.revision(), 8ULL, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(client.desiredStaged(), 3000);
+        QCOMPARE(client.appliedRevision(), client.revision());
+        QCOMPARE(client.stagedRevision(), client.revision());
+        QCOMPARE(client.applyState(), QStringLiteral("retained"));
+        QCOMPARE(client.requiredActivation(), activation);
+        QCOMPARE(client.sessionConfigurationState(), QStringLiteral("staged"));
+        QVERIFY(client.generationDigest() != client.stagedGenerationDigest());
+        QVERIFY(client.lastErrorName().isEmpty());
+        QVERIFY(!client.retryApplyAvailable());
+        QVERIFY(client.recoveryAvailable());
+        const auto calls = service_.applyCallCount();
+        client.retryApply();
+        QTest::qWait(30);
+        QCOMPARE(service_.applyCallCount(), calls);
+
+        service_.observeStagedAtStartup();
+        QTRY_COMPARE_WITH_TIMEOUT(client.sessionConfigurationState(), QStringLiteral("observed-at-startup"), 3000);
+        QCOMPARE(client.applyState(), QStringLiteral("current"));
+        QCOMPARE(client.requiredActivation(), QStringLiteral("none"));
+        QVERIFY(!client.desiredStaged());
+        QVERIFY(!client.recoveryAvailable());
+        service_.stop();
+        QTRY_VERIFY_WITH_TIMEOUT(!client.available(), 3000);
+        QCOMPARE(client.sessionConfigurationState(), QStringLiteral("unavailable"));
+        QVERIFY(!client.desiredStaged());
+    }
+
+    void retriesNewDesiredEvenWhenAnOlderRevisionIsStaged()
+    {
+        service_.setApplyActivation(QStringLiteral("session"));
+        QVERIFY(service_.start());
+        HyprShelld::CompositorClient client(bus_, nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(client.allOptionsAvailable(), 3000);
+        client.saveOptions({{QStringLiteral("hyprland.cursor.zoom_factor"), 2.0}});
+        QTRY_VERIFY_WITH_TIMEOUT(client.desiredStaged(), 3000);
+        service_.setFailNextApply(true);
+        client.saveOptions({{QStringLiteral("hyprland.cursor.zoom_factor"), 3.0}});
+        QTRY_COMPARE_WITH_TIMEOUT(client.revision(), 9ULL, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+        QCOMPARE(client.stagedRevision(), 8ULL);
+        QVERIFY(!client.desiredStaged());
+        QTRY_VERIFY_WITH_TIMEOUT(client.retryApplyAvailable(), 3000);
+        client.retryApply();
+        QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(client.desiredStaged(), 3000);
+        QCOMPARE(client.stagedRevision(), 9ULL);
+        QCOMPARE(service_.applyCallCount(), 3);
+        QVERIFY(client.lastErrorName().isEmpty());
+    }
+
+    void rejectsMalformedSessionConfigurationProperties_data()
+    {
+        QTest::addColumn<QString>("state");
+        QTest::addColumn<qulonglong>("revision");
+        QTest::addColumn<QString>("digest");
+        QTest::newRow("unknown-state") << QStringLiteral("active") << 0ULL << QString{};
+        QTest::newRow("missing-digest") << QStringLiteral("staged") << 8ULL << QString{};
+        QTest::newRow("missing-revision") << QStringLiteral("staged") << 0ULL << QString(64, QLatin1Char('5'));
+        QTest::newRow("malformed-digest") << QStringLiteral("staged") << 8ULL << QStringLiteral("not-a-digest");
+    }
+
+    void rejectsMalformedSessionConfigurationProperties()
+    {
+        QFETCH(QString, state);
+        QFETCH(qulonglong, revision);
+        QFETCH(QString, digest);
+        service_.setSessionObservation(state, revision, digest);
+        QVERIFY(service_.start());
+        HyprShelld::CompositorClient client(bus_, nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(client.inputDeviceDiscoveryErrorName(),
+            QStringLiteral("org.hyprshelld.Client.Compositor.Error.InvalidPropertiesReply"), 3000);
+        QVERIFY(!client.available());
+        QVERIFY(!client.desiredStaged());
     }
 
     void savesSparseWritableOptionsAndPreservesEverythingElse()
@@ -6085,7 +6230,7 @@ private slots:
                 )
             );
             QVERIFY(client.appearanceErrorMessage().contains(
-                QStringLiteral("verified compositor restart workflow")
+                QStringLiteral("not supported by the current curve editor")
             ));
             QVERIFY(client.lastErrorName().isEmpty());
         };

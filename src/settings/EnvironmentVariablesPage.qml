@@ -22,6 +22,8 @@ Page {
     property string managementState: "unmanaged"
     property string applyState: "unavailable"
     property string requiredActivation: "none"
+    property string sessionConfigurationState: "unavailable"
+    property bool desiredStaged: false
     property string confirmationState: "idle"
     property string environmentErrorName: ""
     property string environmentErrorMessage: ""
@@ -119,11 +121,15 @@ Page {
         }
         if (root.sharedMutationBusy)
             return qsTr("A shared compositor setting is changing. Environment changes remain locked until that transition is verified.");
+        if (root.desiredStaged)
+            return qsTr("Reloadable changes are verified. The remaining saved configuration is staged for your next sign-in and is not active in this session.%1").arg(sharedDetail);
+        if (root.sessionConfigurationState === "observed-at-startup" && root.applyState === "current")
+            return qsTr("The saved configuration was observed at compositor startup and verified.%1").arg(sharedDetail);
         if (root.applyState === "retained" || root.applyState === "failed" || root.applyState === "inactive") {
             if (root.requiredActivation === "session")
-                return qsTr("The variables were saved, but startup and UWSM environment changes take effect only in a verified new session. The current session was not mutated.%1").arg(sharedDetail);
+                return qsTr("The variables are saved but still need staging for your next sign-in. Retry apply to stage the saved environment.%1").arg(sharedDetail);
             if (root.requiredActivation === "restart")
-                return qsTr("The variables were saved, but this revision requires a verified compositor restart before it becomes active.%1").arg(sharedDetail);
+                return qsTr("The variables are saved but still need staging for your next sign-in. Retry apply to stage the saved environment.%1").arg(sharedDetail);
             return root.retryApplyAvailable ? qsTr("The desired compositor settings were saved but are not active. Retry the exact revision or restore the last working configuration.%1").arg(sharedDetail) : qsTr("The desired compositor state is not active. Review recovery before making another change.%1").arg(sharedDetail);
         }
         if (root.loadState === "recovered")
@@ -405,7 +411,7 @@ Page {
     }
 
     function scopeSummary(scope) {
-        return scope === "uwsm" ? qsTr("UWSM-owned; written to the session environment") : qsTr("Hyprland-owned; emitted with hl.env at startup");
+        return scope === "uwsm" ? qsTr("UWSM publishing is unavailable") : qsTr("Hyprland startup variable; staged for the next sign-in after apply succeeds");
     }
 
     function environmentExample(record) {
@@ -666,7 +672,7 @@ Page {
 
                         Label {
                             Layout.fillWidth: true
-                            text: qsTr("Hyprland scope emits hl.env before compositor startup. UWSM scope belongs in its session environment. Neither choice mutates the already-running process environment.")
+                            text: qsTr("Hyprland startup variables are staged for the next sign-in after apply succeeds. Existing processes keep their current environment. UWSM publishing is unavailable.")
                             color: root.palette.placeholderText
                             font.pixelSize: 12
                             wrapMode: Text.Wrap
@@ -958,7 +964,7 @@ Page {
 
                                 Label {
                                     Layout.fillWidth: true
-                                    text: qsTr("Values are stored literally. Existing shell variables are not expanded by this editor, and a new session may be required before applications inherit the change.")
+                                    text: qsTr("Values are stored literally. Existing shell variables are not expanded. Successfully staged changes take effect at the next sign-in.")
                                     color: ShellTheme.onSurfaceMuted
                                     font.pixelSize: 12
                                     wrapMode: Text.Wrap

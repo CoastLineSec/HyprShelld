@@ -35,6 +35,7 @@ public:
   [[nodiscard]] QString status() const;
 
   void start();
+  void retry();
   void stop();
 
 signals:
@@ -58,10 +59,11 @@ private:
   void disconnectClientSignals(const QDBusObjectPath &path);
   void cleanupClient(bool notifyServer);
   void requestServerCleanup(const QDBusObjectPath &path) const;
-  void scheduleRetry(const QString &message);
+  void scheduleRetry(const QString &status, bool retryAllowed);
   void setState(bool active, bool available, double latitude, double longitude,
                 const QString &status);
-  void fail(const QString &message, quint64 generation);
+  void fail(const QString &status, quint64 generation,
+            bool retryAllowed = true);
 
   QDBusConnection connection_;
   Options options_;

@@ -37,6 +37,9 @@ class CompositorService final : public QObject, protected QDBusContext {
     Q_PROPERTY(QString ApplyState READ applyState)
     Q_PROPERTY(QString RequiredActivation READ requiredActivation)
     Q_PROPERTY(QString GenerationDigest READ generationDigest)
+    Q_PROPERTY(qulonglong StagedRevision READ stagedRevision)
+    Q_PROPERTY(QString StagedGenerationDigest READ stagedGenerationDigest)
+    Q_PROPERTY(QString SessionConfigurationState READ sessionConfigurationState)
     Q_PROPERTY(QString DisplayConfirmationState READ displayConfirmationState)
     Q_PROPERTY(qulonglong DisplayConfirmationRevision READ displayConfirmationRevision)
     Q_PROPERTY(qulonglong DisplayConfirmationDeadlineMs READ displayConfirmationDeadlineMs)
@@ -85,6 +88,9 @@ public:
     [[nodiscard]] QString applyState() const;
     [[nodiscard]] QString requiredActivation() const;
     [[nodiscard]] QString generationDigest() const;
+    [[nodiscard]] qulonglong stagedRevision() const;
+    [[nodiscard]] QString stagedGenerationDigest() const;
+    [[nodiscard]] QString sessionConfigurationState() const;
     [[nodiscard]] QString displayConfirmationState() const;
     [[nodiscard]] qulonglong displayConfirmationRevision() const;
     [[nodiscard]] qulonglong displayConfirmationDeadlineMs() const;
@@ -228,6 +234,7 @@ private:
         const QString &expectedCatalogDigest,
         const QString &expectedActionCatalogDigest
     ) const;
+    [[nodiscard]] AuthorityResult prepareSessionApply(quint64 expectedRevision);
     [[nodiscard]] Completion completePrepared(
         AuthorityResult prepared,
         bool adoption,

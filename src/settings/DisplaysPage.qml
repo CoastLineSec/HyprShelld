@@ -23,6 +23,8 @@ Page {
     property string managementState: "unmanaged"
     property string applyState: "unavailable"
     property string requiredActivation: "none"
+    property string sessionConfigurationState: "unavailable"
+    property bool desiredStaged: false
     property string confirmationState: "idle"
     property double confirmationRevision: 0
     property double confirmationDeadlineMs: 0
@@ -539,6 +541,8 @@ Page {
                                 return qsTr("The display operation failed. %1").arg(root.errorMessage);
                             if (root.managementState === "unmanaged")
                                 return qsTr("HyprShelld is not managing your compositor entrypoint yet. Takeover does not import its settings. If hyprland.lua exists, the exact original is preserved privately for recovery when you confirm; if it does not exist, that absence is recorded. Nothing changes until you confirm.");
+                            if (root.desiredStaged)
+                                return qsTr("Reloadable changes are verified. The remaining configuration is staged for your next sign-in. Display layout tests require a fully active baseline.");
                             if (!root.baselineCurrent)
                                 return qsTr("Other compositor settings are waiting to be applied. Apply that exact baseline before testing a display layout.");
                             if (root.inventoryChangedWhileEditing)
@@ -564,11 +568,18 @@ Page {
 
                     Button {
                         objectName: "applyCompositorBaselineButton"
-                        visible: root.serviceAvailable && root.writable && root.managementState === "managed" && !root.baselineCurrent
+                        visible: root.serviceAvailable && root.writable && root.managementState === "managed" && !root.baselineCurrent && !root.desiredStaged
                         text: qsTr("Apply pending changes")
-                        enabled: !root.busy && !root.sharedMutationBusy && root.sharedApplySafe && root.confirmationState === "idle"
+                        enabled: !root.desiredStaged && !root.busy && !root.sharedMutationBusy && root.sharedApplySafe && root.confirmationState === "idle"
 
-                        onClicked: root.applyRequested()
+                        onClicked: {
+                            if (root.serviceAvailable && root.writable
+                                    && root.managementState === "managed"
+                                    && !root.baselineCurrent && !root.desiredStaged
+                                    && !root.busy && !root.sharedMutationBusy
+                                    && root.sharedApplySafe && root.confirmationState === "idle")
+                                root.applyRequested();
+                        }
                     }
                 }
             }

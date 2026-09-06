@@ -224,9 +224,12 @@ The sixteen values form one Advanced draft. Moving to another Settings page
 keeps that draft, and the sidebar shows **Unsaved** until it is discarded or
 saved.
 
-Select **Save & apply** to persist one validated desired-state revision, reload
-Hyprland, and verify that exact revision. **Discard draft** returns to the
-values from the synchronized revision. **Reset to defaults** prepares these
+Select **Save & apply** to persist one validated desired-state revision and
+verify its reloadable changes in Hyprland. Pending changes from other pages
+that require a new session remain in the Lua configuration staged for the next
+normal sign-in; they do not block these Advanced controls. Staging does not
+restart Hyprland or sign you out. **Discard draft** returns to the values from
+the synchronized revision. **Reset to defaults** prepares these
 sixteen defaults without saving immediately:
 
 - admission of another session-lock client off;
@@ -256,8 +259,9 @@ Advanced requires the managed compositor takeover described in the
 workflow, but it never starts takeover by itself. A running display test also
 locks Advanced changes until the test is kept or reverted.
 
-If a saved revision cannot be activated, **Retry apply** targets that exact
-saved compositor revision. **Restore last working configuration** opens a
+If activation or next-sign-in staging fails, **Retry apply** targets that exact
+saved compositor revision. A successfully staged revision is shown as saved for
+next sign-in, not as a failed reload. **Restore last working configuration** opens a
 separate confirmation because recovery replaces every pending compositor
 setting with the last verified working snapshot; it is not limited to the
 Advanced page.

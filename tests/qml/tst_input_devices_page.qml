@@ -234,7 +234,12 @@ TestCase {
         }
         page.applyState = "retained";
         page.requiredActivation = "restart";
-        verify(page.statusMessage.indexOf("restarted") >= 0);
+        verify(page.statusMessage.indexOf("still need staging") >= 0);
+        page.desiredStaged = true;
+        page.sessionConfigurationState = "staged";
+        verify(page.statusMessage.indexOf("staged for your next sign-in") >= 0);
+        verify(page.statusMessage.indexOf("not active in this session") >= 0);
+        compare(findChild(page, "saveInputDevicesButton").text, "Save device settings");
         page.busyOperation = "input-devices-save";
         page.busy = true;
         verify(page.statusMessage.indexOf("Saving") >= 0);

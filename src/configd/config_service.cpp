@@ -914,6 +914,30 @@ ConfigService::setSearchFilesystem(const SearchFilesystemConfig &filesystem) {
   return state_.revision;
 }
 
+bool ConfigService::geoClueNeeded() const {
+  const auto scheduleNeedsGeoClue = [](const ScheduleConfig &schedule) {
+    return schedule.mode == ConfigValues::locationScheduleMode &&
+           schedule.locationSource == ConfigValues::geoclueLocationSource;
+  };
+  return (state_.appearanceMode == ConfigValues::automaticAppearanceMode &&
+          state_.appearanceAutomation.source ==
+              ConfigValues::scheduleAppearanceAutomationSource &&
+          scheduleNeedsGeoClue(state_.appearanceAutomation.schedule)) ||
+         (state_.nightLight.automatic &&
+          scheduleNeedsGeoClue(state_.nightLight.schedule));
+}
+
+qulonglong ConfigService::RetryLocation() {
+  if (!geoClue_ || !geoClueNeeded()) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.LocationUnavailable"),
+                QStringLiteral("No automatic schedule is using the system "
+                               "location service"));
+    return state_.revision;
+  }
+  geoClue_->retry();
+  return state_.revision;
+}
+
 void ConfigService::reconcileRuntime() {
   if (runtimeReconcileInProgress_) {
     runtimeReconcilePending_ = true;
@@ -948,17 +972,9 @@ void ConfigService::reconcileRuntime() {
   // immediately without first enabling the filter.
   const auto nightLightScheduleActive = state_.nightLight.automatic;
 
-  const auto scheduleNeedsGeoClue = [](const ScheduleConfig &schedule) {
-    return schedule.mode == ConfigValues::locationScheduleMode &&
-           schedule.locationSource == ConfigValues::geoclueLocationSource;
-  };
-  const auto geoClueNeeded =
-      (appearanceOwnScheduleActive &&
-       scheduleNeedsGeoClue(state_.appearanceAutomation.schedule)) ||
-      (nightLightScheduleActive &&
-       scheduleNeedsGeoClue(state_.nightLight.schedule));
+  const auto locationNeeded = geoClueNeeded();
   if (geoClue_) {
-    if (geoClueNeeded) {
+    if (locationNeeded) {
       geoClue_->start();
     } else if (geoClue_->active() ||
                geoClue_->status() != QStringLiteral("idle")) {
@@ -994,6 +1010,20 @@ void ConfigService::reconcileRuntime() {
       longitude = geoClue_->longitude();
     }
     if (!hasLocation) {
+      if (schedule.locationSource == ConfigValues::geoclueLocationSource) {
+        const auto status = geoClue_ ? geoClue_->status()
+                                    : QStringLiteral("unavailable");
+        if (status == QStringLiteral("locating")) {
+          return {.status = QStringLiteral("location-locating")};
+        }
+        if (status == QStringLiteral("permission-denied")) {
+          return {.status = QStringLiteral("location-permission-denied")};
+        }
+        if (status == QStringLiteral("failed")) {
+          return {.status = QStringLiteral("location-failed")};
+        }
+        return {.status = QStringLiteral("location-unavailable")};
+      }
       return {.status = QStringLiteral("waiting-location")};
     }
 
@@ -1097,7 +1127,13 @@ void ConfigService::reconcileRuntime() {
     nightLightCurrentTemperature_ = 0;
   }
 
-  if (!state_.nightLight.enabled) {
+  if (state_.nightLight.automatic &&
+      !nightLightSchedule.evaluation.valid &&
+      nightLightSchedule.status.startsWith(QStringLiteral("location-"))) {
+    // An automatic dry schedule is still used while the display filter is
+    // off. Preserve its recoverable location failure for both consumers.
+    nightLightStatus_ = nightLightSchedule.status;
+  } else if (!state_.nightLight.enabled) {
     nightLightStatus_ = QStringLiteral("disabled");
   } else if (!hyprsunsetAvailable_) {
     nightLightStatus_ = QStringLiteral("unavailable");
@@ -1134,7 +1170,7 @@ void ConfigService::reconcileRuntime() {
 
   automationTimer_.stop();
   const auto scheduleWatchdogNeeded =
-      appearanceOwnScheduleActive || nightLightScheduleActive || geoClueNeeded;
+      appearanceOwnScheduleActive || nightLightScheduleActive || locationNeeded;
   if (scheduleWatchdogNeeded) {
     auto interval = qint64(60000);
     const auto considerRefresh = [&now, &interval](const QDateTime &refresh) {

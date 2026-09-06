@@ -1,4 +1,5 @@
 #include "configd/geoclue_client.h"
+#include "configd/config_service.h"
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -7,6 +8,7 @@
 #include <QDBusMessage>
 #include <QDBusObjectPath>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
 
@@ -78,6 +80,7 @@ public:
   int startCalls = 0;
   int stopCalls = 0;
   int startReplyDelayMs = 0;
+  bool permissionDenied = false;
 
   void publishActive(const bool active, const bool invalidate = false) {
     active_ = active;
@@ -100,6 +103,11 @@ public:
 public slots:
   void Start() {
     ++startCalls;
+    if (permissionDenied) {
+      sendErrorReply(QDBusError::AccessDenied,
+                     QStringLiteral("Location permission denied"));
+      return;
+    }
     if (desktopId_ != settingsDesktopId ||
         requestedAccuracyLevel_ != cityAccuracyLevel) {
       sendErrorReply(QDBusError::InvalidArgs,
@@ -174,8 +182,11 @@ private slots:
   void init();
   void cleanup();
 
-  void retriesToBoundAndLatchesUntilRestarted();
+  void retriesToBoundAndLatchesUntilRetried();
   void configuresCityAccuracyBeforeStarting();
+  void permissionDenialRequiresDeliberateRetryWithSameOwner();
+  void missingServiceIsUnavailableAndRetryable();
+  void configServicePreservesLocationFailureAndManualSchedules();
   void stoppingWhileStartIsInFlightCleansServerClient();
   void rejectsCoordinatesWithWrongDbusTypes();
   void followsActiveChangesAndReacquiresAfterServiceRestart();
@@ -209,6 +220,7 @@ void GeoClueClientTest::init() {
   client_.startCalls = 0;
   client_.stopCalls = 0;
   client_.startReplyDelayMs = 0;
+  client_.permissionDenied = false;
   client_.setDesktopId(QString());
   client_.setRequestedAccuracyLevel(0);
   QVERIFY(bus_.registerService(service));
@@ -221,7 +233,7 @@ void GeoClueClientTest::cleanup() {
   QCoreApplication::processEvents();
 }
 
-void GeoClueClientTest::retriesToBoundAndLatchesUntilRestarted() {
+void GeoClueClientTest::retriesToBoundAndLatchesUntilRetried() {
   manager_.failingGetClientCalls = 10;
   HyprShelld::GeoClueClient geoclue(bus_, fastOptions());
   QSignalSpy changed(&geoclue, &HyprShelld::GeoClueClient::changed);
@@ -230,8 +242,8 @@ void GeoClueClientTest::retriesToBoundAndLatchesUntilRestarted() {
   QTRY_COMPARE_WITH_TIMEOUT(manager_.getClientCalls, 3, 1000);
   QVERIFY(!geoclue.active());
   QVERIFY(!geoclue.available());
-  QVERIFY(geoclue.status().contains(QStringLiteral("no client")));
-  QVERIFY(changed.count() >= 5);
+  QTRY_COMPARE(geoclue.status(), QStringLiteral("failed"));
+  QVERIFY(changed.count() >= 2);
 
   QTest::qWait(100);
   QCOMPARE(manager_.getClientCalls, 3);
@@ -239,11 +251,135 @@ void GeoClueClientTest::retriesToBoundAndLatchesUntilRestarted() {
   QTest::qWait(50);
   QCOMPARE(manager_.getClientCalls, 3);
 
-  geoclue.stop();
   manager_.failingGetClientCalls = 0;
-  geoclue.start();
+  geoclue.retry();
   QTRY_COMPARE_WITH_TIMEOUT(client_.startCalls, 1, 1000);
   QTRY_VERIFY_WITH_TIMEOUT(geoclue.active(), 1000);
+}
+
+void GeoClueClientTest::permissionDenialRequiresDeliberateRetryWithSameOwner() {
+  const auto owner = bus_.interface()->serviceOwner(service).value();
+  client_.permissionDenied = true;
+  HyprShelld::GeoClueClient geoclue(bus_, fastOptions());
+  geoclue.start();
+  QTRY_COMPARE(geoclue.status(), QStringLiteral("permission-denied"));
+  QCOMPARE(client_.startCalls, 1);
+  QTest::qWait(100);
+  QCOMPARE(client_.startCalls, 1);
+
+  client_.permissionDenied = false;
+  geoclue.start();
+  QTest::qWait(50);
+  QCOMPARE(client_.startCalls, 1);
+  geoclue.retry();
+  geoclue.retry();
+  QTRY_COMPARE(client_.startCalls, 2);
+  QTRY_VERIFY(geoclue.active());
+  QCOMPARE(geoclue.status(), QStringLiteral("locating"));
+  client_.publishLocation(validLocationPath);
+  QTRY_VERIFY(geoclue.available());
+  QCOMPARE(geoclue.status(), QStringLiteral("ready"));
+  QCOMPARE(bus_.interface()->serviceOwner(service).value(), owner);
+  geoclue.retry();
+  QTest::qWait(50);
+  QCOMPARE(client_.startCalls, 2);
+  geoclue.stop();
+  geoclue.retry();
+  QTest::qWait(50);
+  QCOMPARE(geoclue.status(), QStringLiteral("idle"));
+  QCOMPARE(client_.startCalls, 2);
+}
+
+void GeoClueClientTest::missingServiceIsUnavailableAndRetryable() {
+  QVERIFY(bus_.unregisterService(service));
+  HyprShelld::GeoClueClient geoclue(bus_, fastOptions(1));
+  geoclue.start();
+  QTRY_COMPARE(geoclue.status(), QStringLiteral("unavailable"));
+  geoclue.retry();
+  QCOMPARE(geoclue.status(), QStringLiteral("locating"));
+  QTRY_COMPARE(geoclue.status(), QStringLiteral("unavailable"));
+  QCOMPARE(manager_.getClientCalls, 0);
+}
+
+void GeoClueClientTest::configServicePreservesLocationFailureAndManualSchedules() {
+  QTemporaryDir directory;
+  QVERIFY(directory.isValid());
+  HyprShelld::ConfigStore store({directory.filePath("settings.json"),
+                                directory.filePath("last-good.json")});
+  auto loaded = store.load();
+  QVERIFY(loaded.success);
+  loaded.state.appearanceMode = QStringLiteral("automatic");
+  loaded.state.appearanceAutomation.source = QStringLiteral("schedule");
+  loaded.state.appearanceAutomation.schedule.mode = QStringLiteral("location");
+  loaded.state.appearanceAutomation.schedule.locationSource =
+      QStringLiteral("geoclue");
+  loaded.state.nightLight.schedule = loaded.state.appearanceAutomation.schedule;
+  HyprShelld::GeoClueClient geoclue(bus_, fastOptions());
+  HyprShelld::ConfigService config(store, loaded, bus_);
+  client_.permissionDenied = true;
+  config.attachAppearanceRuntime(&geoclue, nullptr);
+  QCOMPARE(config.appearanceAutomationStatus(), QStringLiteral("location-locating"));
+  QTRY_COMPARE(config.appearanceAutomationStatus(),
+               QStringLiteral("location-permission-denied"));
+  QCOMPARE(config.nightLightStatus(), QStringLiteral("location-permission-denied"));
+  QCOMPARE(config.nightLightRuntimeState(), QStringLiteral("disabled"));
+  QCOMPARE(config.scheduledAppearanceMode(), QStringLiteral("unavailable"));
+  QCOMPARE(config.RetryLocation(), loaded.state.revision);
+  QTRY_COMPARE(client_.startCalls, 2);
+  QTRY_COMPARE(config.appearanceAutomationStatus(),
+               QStringLiteral("location-permission-denied"));
+  QTest::qWait(100);
+  QCOMPARE(client_.startCalls, 2);
+
+  // Turning only the filter on/off preserves the still-needed dry schedule;
+  // routine reconciliation must neither hide the failure nor request again.
+  config.SetNightLightSettings(true, true, QStringLiteral("location"), 1080,
+                              360, QStringLiteral("geoclue"), false, 0, 0,
+                              4000, 6500, true);
+  config.SetNightLightSettings(false, true, QStringLiteral("location"), 1080,
+                              360, QStringLiteral("geoclue"), false, 0, 0,
+                              4000, 6500, true);
+  QTest::qWait(50);
+  QCOMPARE(client_.startCalls, 2);
+  QCOMPARE(config.nightLightStatus(), QStringLiteral("location-permission-denied"));
+  client_.permissionDenied = false;
+  const auto revision = config.revision();
+  QCOMPARE(config.RetryLocation(), revision);
+  QCOMPARE(config.RetryLocation(), revision);
+  QTRY_VERIFY(geoclue.active());
+  QCOMPARE(client_.startCalls, 3);
+  client_.publishLocation(validLocationPath);
+  QTRY_COMPARE(config.appearanceAutomationStatus(), QStringLiteral("ready"));
+  QCOMPARE(config.nightLightStatus(), QStringLiteral("disabled"));
+  QCOMPARE(config.revision(), revision);
+  QVERIFY(!config.appearanceHasLocation());
+  QVERIFY(!config.nightLightHasLocation());
+  QCOMPARE(config.appearanceLatitude(), 0.0);
+
+  config.SetAppearanceAutomation(QStringLiteral("schedule"),
+                                 QStringLiteral("time"), 1080, 360,
+                                 QStringLiteral("manual"), false, 0, 0);
+  config.SetNightLightSettings(false, true, QStringLiteral("time"), 1200,
+                              360, QStringLiteral("manual"), false, 0, 0,
+                              4000, 6500, true);
+  QCOMPARE(config.appearanceAutomationStatus(), QStringLiteral("ready"));
+  QCOMPARE(geoclue.status(), QStringLiteral("idle"));
+  const auto manualRevision = config.revision();
+  QCOMPARE(config.RetryLocation(), manualRevision);
+  QTest::qWait(50);
+  QCOMPARE(client_.startCalls, 3);
+  QCOMPARE(config.appearanceScheduleMode(), QStringLiteral("time"));
+  QCOMPARE(config.nightLightScheduleMode(), QStringLiteral("time"));
+  config.SetAppearanceAutomation(QStringLiteral("schedule"),
+                                 QStringLiteral("location"), 1080, 360,
+                                 QStringLiteral("manual"), true, 40.7128, -74.0060);
+  QCOMPARE(config.appearanceAutomationStatus(), QStringLiteral("ready"));
+  QVERIFY(config.appearanceHasLocation());
+  QCOMPARE(config.appearanceLatitude(), 40.7128);
+  QCOMPARE(config.appearanceLongitude(), -74.0060);
+  QCOMPARE(geoclue.status(), QStringLiteral("idle"));
+  QTest::qWait(50);
+  QCOMPARE(client_.startCalls, 3);
 }
 
 void GeoClueClientTest::configuresCityAccuracyBeforeStarting() {
@@ -287,8 +423,7 @@ void GeoClueClientTest::rejectsCoordinatesWithWrongDbusTypes() {
   QTRY_COMPARE_WITH_TIMEOUT(client_.stopCalls, 1, 1000);
   QVERIFY(!geoclue.active());
   QVERIFY(!geoclue.available());
-  QCOMPARE(geoclue.status(),
-           QStringLiteral("GeoClue returned invalid coordinates"));
+  QCOMPARE(geoclue.status(), QStringLiteral("failed"));
 
   QTest::qWait(100);
   QCOMPARE(manager_.getClientCalls, 1);
@@ -304,6 +439,10 @@ void GeoClueClientTest::followsActiveChangesAndReacquiresAfterServiceRestart() {
   QCOMPARE(geoclue.longitude(), -74.0060);
 
   client_.publishActive(false, true);
+  QTRY_COMPARE(geoclue.status(), QStringLiteral("unavailable"));
+  QTest::qWait(100);
+  QCOMPARE(client_.startCalls, 1);
+  geoclue.retry();
   QTRY_VERIFY_WITH_TIMEOUT(client_.startCalls >= 2, 1000);
   QTRY_VERIFY_WITH_TIMEOUT(geoclue.active(), 1000);
   QVERIFY(!geoclue.available());
@@ -314,7 +453,7 @@ void GeoClueClientTest::followsActiveChangesAndReacquiresAfterServiceRestart() {
   QVERIFY(bus_.unregisterService(service));
   QTRY_VERIFY_WITH_TIMEOUT(!geoclue.active(), 1000);
   QVERIFY(!geoclue.available());
-  QCOMPARE(geoclue.status(), QStringLiteral("GeoClue service is unavailable"));
+  QCOMPARE(geoclue.status(), QStringLiteral("unavailable"));
 
   QVERIFY(bus_.registerService(service));
   QTRY_VERIFY_WITH_TIMEOUT(client_.startCalls > startsBeforeRestart, 1000);

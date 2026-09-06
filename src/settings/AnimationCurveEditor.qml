@@ -84,7 +84,7 @@ ColumnLayout {
 
             Label {
                 Layout.fillWidth: true
-                text: qsTr("The internal record ID is preserved automatically. Curve names and types are read-only until HyprShelld has a verified compositor-restart workflow.")
+                text: qsTr("The internal record ID is preserved automatically. Curve names and types are read-only in the current editor.")
                 color: root.palette.placeholderText
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
@@ -127,7 +127,7 @@ ColumnLayout {
 
             Label {
                 Layout.fillWidth: true
-                text: qsTr("Settings can tune this curve's parameters and position in the ordered collection. Adding, removing, renaming, and changing a curve type are unavailable until a verified compositor-restart workflow exists. Reset restores the saved curve collection.")
+                text: qsTr("Settings can tune this curve's parameters and position in the ordered collection. The current editor does not add, remove, rename, or change a curve's type. Reset restores the saved curve collection.")
                 color: root.palette.placeholderText
                 font.pixelSize: 12
                 wrapMode: Text.Wrap

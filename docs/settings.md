@@ -208,7 +208,7 @@ blur for a special workspace while one is already open takes effect after that
 workspace is closed and reopened. Animations can tune the
 parameters and ordering of existing custom curves and fully author the fixed
 animation-rule tree; curve names, types, creation, and removal stay unavailable
-until HyprShelld has a verified compositor-restart workflow. Turning animations
+in the current editor. Turning animations
 off retains the detailed values and leaves them inspectable. In the pinned
 preview, the original tile moves from active toward inactive opacity and gains
 the independent inactive-dimming scrim in proportion to the illustrative
@@ -262,6 +262,8 @@ Select **Hyprland > Devices** to author the ordered saved per-device collection
 separately from those diagnostics. The editor exposes all 39 pinned override
 fields, emits only selected overrides, validates the complete collection, and
 saves it atomically without changing global Input values.
+After a successful apply, per-device changes are staged for the next sign-in.
+They are not claimed active in the current session.
 
 Select **Hyprland > Environment** or **Permissions** for their ordered managed
 collections. Environment records use typed process or UWSM targets; records
@@ -269,6 +271,9 @@ whose UWSM publication path is unavailable remain preserved but cannot be
 saved deceptively. Permission records expose exact regex identity, request
 class, and allow/deny/ask decisions. Both editors provide add, edit, remove,
 reorder, conflict, discard, reset, and atomic-save workflows.
+After a successful apply, their saved changes are staged for the next sign-in.
+Existing processes keep their current environment; UWSM publishing remains
+unavailable.
 
 Select **Displays** to inspect the connected-output topology and prepare changes
 to resolution, refresh rate, scale, orientation, arrangement, mirroring, and
@@ -305,14 +310,15 @@ switcher-presentation card and has no simulated preview. See
 [Workspaces](workspaces.md) for the controls, defaults, pointer-warp
 interactions, and gesture and rule workflow.
 
-Select **Shortcuts & Submaps** to edit the active managed binding and submap
+Select **Shortcuts & Submaps** to edit the saved managed binding and submap
 collections. The page provides ordered shortcut and modal-submap CRUD, reviewed
 actions, every supported bind option, device filters, validation, visual chord
 previews, and an atomic save. It never substitutes arbitrary commands for the
 reviewed action catalog. See [Shortcuts and submaps](keyboard-shortcuts.md) for
-the complete workflow. Binding and submap changes remain restart-classified,
-so a successful save can correctly report that activation needs a verified
-compositor restart.
+the complete workflow. Binding and submap changes remain restart-classified:
+Apply verifies the reloadable projection and stages the complete saved
+configuration for the next sign-in. These shortcuts remain inactive in the
+current session until startup observation verifies the staged generation.
 
 Select **Rules** to create ordered Window Rules and Layer Rules with fixed,
 typed match and effect controls. The two tabs share one complete draft and are
@@ -590,6 +596,14 @@ Appearance, Input, Windows & Layout, Workspaces, Rules, and Advanced share this
 compositor recovery domain.
 If a managed settings save is persisted but cannot be activated, **Retry apply** targets the
 exact saved compositor revision regardless of which page initiated it.
+Reloadable changes can be verified immediately; restart and session changes
+are prepared separately for the next sign-in. Settings distinguishes
+`verified-reload`, `staged`, and `observed-at-startup`. A staged revision
+does not mean the whole saved configuration is active, even when its revision
+number equals the applied projection's revision. Once the exact desired
+revision is staged, Retry apply is hidden until another preparation is needed.
+Further edits can replace that staged target. No operation automatically
+signs out or restarts Hyprland.
 **Restore last working configuration** is broader: after a separate
 cancel-first confirmation it can replace all pending compositor settings, not
 only the page where it was opened. See

@@ -98,6 +98,9 @@
     <property name="AppearanceSunset" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
+    <!-- GeoClue states: location-locating, location-permission-denied,
+         location-unavailable, location-failed. waiting-location is reserved
+         for a manual schedule without coordinates. -->
     <property name="AppearanceAutomationStatus" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
@@ -229,6 +232,8 @@
     <property name="NightLightSunset" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
+    <!-- Location failures also describe an automatic schedule with the
+         display filter off; NightLightRuntimeState still reports disabled. -->
     <property name="NightLightStatus" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
@@ -344,6 +349,15 @@
       <arg name="gradual" type="b" direction="in"/>
       <arg name="revision" type="t" direction="out"/>
     </method>
+    <!-- Deliberately retry a terminal GeoClue failure for a currently needed
+         automatic schedule. An in-flight or ready request is unchanged.
+         Returns the unchanged Revision and never persists coordinates.
+         Error: org.hyprshelld.Config1.Error.LocationUnavailable when no
+         automatic schedule needs GeoClue or its runtime is unavailable. -->
+    <method name="RetryLocation">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+
     <method name="ResetNightLightSettings">
       <arg name="revision" type="t" direction="out"/>
     </method>

@@ -77,6 +77,14 @@ local draft across navigation, detects a newer whole-compositor revision, and
 saves the collection atomically while preserving every unrelated configuration
 surface.
 
+Per-device changes are held for the next normal sign-in because some device
+options cannot safely return to their inherited value during a live reload.
+A successful save/apply stages the complete Lua configuration while retaining
+the current session's device profiles. It does not prevent ordinary global
+Input or Appearance changes from applying now, and it never signs you out or
+restarts Hyprland. Saved selectors remain exact; staging does not turn them
+into stable hardware identities.
+
 ## Gestures
 
 Open **Gestures** to create, edit, remove, and reorder up to 64 managed
@@ -401,7 +409,11 @@ per-device record.
 Save uses one whole-compositor compare-and-swap revision while preserving
 Appearance, Windows & Layout, Displays, custom overrides, and every other
 desired-state field.
-HyprShelld then reloads Hyprland and verifies that exact saved revision.
+HyprShelld then applies and verifies the reloadable part of that revision.
+If another page has saved changes that need a new session, those choices are
+preserved in the Lua configuration staged for the next normal sign-in rather
+than blocking the global Input change. **Saved for next sign-in** is distinct
+from an active configuration and from a save whose staging failed.
 Display tests and other compositor mutations cannot overlap the operation.
 
 Settings preserves an Input draft when you visit another page. The Input item

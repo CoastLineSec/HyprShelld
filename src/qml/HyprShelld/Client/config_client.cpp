@@ -464,6 +464,13 @@ void ConfigClient::resetNightLightSettings() {
                 QStringLiteral("night-light"));
 }
 
+void ConfigClient::retryLocation() {
+  if (busy()) {
+    return;
+  }
+  beginMutation(interface_->RetryLocation(), QStringLiteral("location"));
+}
+
 void ConfigClient::setLauncherFavoriteDesktopIds(
     const QStringList &favoriteDesktopIds) {
   beginMutation(interface_->SetLauncherFavoriteDesktopIds(favoriteDesktopIds),

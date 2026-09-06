@@ -35,6 +35,8 @@ Frame {
     property bool busy: false
     property string errorText: ""
 
+    signal retryLocationRequested()
+
     signal settingsRequested(
         bool nightLightEnabled,
         bool automatic,
@@ -60,11 +62,16 @@ Frame {
     readonly property bool scheduleAvailable: root.requestAvailable
     readonly property string normalizedStatus:
         root.status.trim().toLowerCase()
+    readonly property bool locationRetryVisible:
+        root.automatic && root.scheduleMode === "location"
+        && root.locationSource === "geoclue"
+        && ["location-permission-denied", "location-unavailable",
+            "location-failed"].includes(root.normalizedStatus)
     readonly property bool runtimeFailure: {
         const known = [
             "", "off", "disabled", "day", "daytime", "night",
             "applying", "pending", "waiting-location", "external-daemon",
-            "ready", "active", "no-transition"
+            "ready", "active", "no-transition", "location-locating"
         ];
         return root.nightLightEnabled
             && (root.normalizedStatus === "failed"
@@ -73,6 +80,7 @@ Frame {
     }
     readonly property bool runtimeWarning:
         root.normalizedStatus === "waiting-location"
+        || root.locationRetryVisible
         || root.normalizedStatus === "external-daemon"
     readonly property bool solarProjectionAvailable:
         root.nextTransition.trim().length > 0
@@ -481,7 +489,15 @@ Frame {
         case "pending":
             return qsTr("Applying…");
         case "waiting-location":
-            return qsTr("Waiting for a usable location");
+            return qsTr("Enter manual coordinates to use this schedule");
+        case "location-locating":
+            return qsTr("Finding your location…");
+        case "location-permission-denied":
+            return qsTr("Location permission was denied. Allow access in your location service, then choose Retry location.");
+        case "location-unavailable":
+            return qsTr("The system location service is unavailable. Check location services, then choose Retry location.");
+        case "location-failed":
+            return qsTr("Could not obtain a usable location. Choose Retry location to try again.");
         case "external-daemon":
             return qsTr("Managed by another hyprsunset session");
         case "failed":
@@ -1283,9 +1299,11 @@ Frame {
                         Label {
                             objectName: "nightLightGeoClueStatus"
                             Layout.fillWidth: true
-                            text: root.solarProjectionAvailable
-                                ? qsTr("GeoClue supplies location directly to the local scheduling service. Its coordinates are not copied into the manual fields.")
-                                : qsTr("Waiting for the system location service. Check GeoClue permission if this does not resolve.")
+                            text: root.normalizedStatus.startsWith("location-")
+                                ? root.statusText()
+                                : root.solarProjectionAvailable
+                                    ? qsTr("GeoClue supplies location directly to the local scheduling service. Its coordinates are not copied into the manual fields.")
+                                    : qsTr("No system location is available for this schedule.")
                             color: ShellTheme.onSurfaceMuted
                             font.pixelSize: 12
                             wrapMode: Text.Wrap
@@ -1532,6 +1550,20 @@ Frame {
 
             contentItem: ColumnLayout {
                 spacing: 10
+
+                Button {
+                    objectName: "nightLightRetryLocationButton"
+                    visible: root.locationRetryVisible
+                    enabled: root.serviceAvailable && !root.busy
+                    implicitHeight: root.minimumTargetSize
+                    text: qsTr("Retry location")
+                    Accessible.description: qsTr("Ask the system location service again. It may request permission.")
+                    onClicked: {
+                        if (root.serviceAvailable && !root.busy
+                                && root.locationRetryVisible)
+                            root.retryLocationRequested();
+                    }
+                }
 
                 Label {
                     Layout.fillWidth: true

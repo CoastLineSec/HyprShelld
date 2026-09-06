@@ -248,4 +248,54 @@ ActivationRequirement activationRequirementForDelta(
     return result;
 }
 
+Hyprland::DesiredState reloadableDesiredState(
+    const Hyprland::DesiredState &baseline,
+    const Hyprland::DesiredState &desired,
+    const Hyprland::Catalog &catalog
+)
+{
+    auto result = desired;
+    for (const auto &option : catalog.options) {
+        if (fromApplyMode(option.applyMode) == ActivationRequirement::Reload) {
+            continue;
+        }
+        const auto previous = baseline.overrides.constFind(option.id);
+        if (previous == baseline.overrides.cend()) {
+            // Missing means inherited, not an explicit copy of today's default.
+            result.overrides.remove(option.id);
+        } else {
+            result.overrides.insert(option.id, *previous);
+        }
+    }
+
+    const auto retain = [&](const QString &id, const auto member) {
+        const auto *definition = surface(catalog, id);
+        if (!definition || fromApplyMode(definition->applyMode)
+                != ActivationRequirement::Reload) {
+            result.*member = baseline.*member;
+        }
+    };
+    retain(QStringLiteral("monitors"), &Hyprland::DesiredState::monitors);
+    retain(QStringLiteral("devices"), &Hyprland::DesiredState::devices);
+    retain(QStringLiteral("curves"), &Hyprland::DesiredState::curves);
+    retain(QStringLiteral("animations"), &Hyprland::DesiredState::animations);
+    retain(QStringLiteral("gestures"), &Hyprland::DesiredState::gestures);
+    retain(QStringLiteral("workspaceRules"), &Hyprland::DesiredState::workspaceRules);
+    retain(QStringLiteral("windowRules"), &Hyprland::DesiredState::windowRules);
+    retain(QStringLiteral("layerRules"), &Hyprland::DesiredState::layerRules);
+    retain(QStringLiteral("submaps"), &Hyprland::DesiredState::submaps);
+    retain(QStringLiteral("bindings"), &Hyprland::DesiredState::bindings);
+    retain(QStringLiteral("permissions"), &Hyprland::DesiredState::permissions);
+    retain(QStringLiteral("environment"), &Hyprland::DesiredState::environment);
+
+    if (curveStructureRequiresRestart(baseline.curves, desired.curves)) {
+        result.curves = baseline.curves;
+        // A new animation may refer to a curve that is held for next sign-in.
+        // Keep this dependent collection together rather than emitting an
+        // unresolved curve reference or silently rewriting the user's choice.
+        result.animations = baseline.animations;
+    }
+    return result;
+}
+
 } // namespace HyprShelld::Compositor

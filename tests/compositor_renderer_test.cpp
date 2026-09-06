@@ -6,6 +6,7 @@
 
 #include <QCryptographicHash>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -3266,6 +3267,80 @@ private slots:
         }
     }
 
+    void workspaceRulesPreserveLayoutInheritanceAndProtectedScope()
+    {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto root = QDir(temporary.path()).filePath(QString::fromLatin1(nonceA));
+        const auto custom = QDir(temporary.path()).filePath(QStringLiteral("user-custom.lua"));
+        for (const auto &global : {QStringLiteral("master"),
+                                  QStringLiteral("scrolling"),
+                                  QStringLiteral("monocle")}) {
+            for (const auto &selected : {QString{}, QStringLiteral("master")}) {
+                auto state = defaultDesiredState(catalog, actionCatalog);
+                state.overrides.insert(QStringLiteral("hyprland.general.layout"), global);
+                WorkspaceRule rule;
+                rule.id = QStringLiteral("inherited-workspace");
+                rule.selector = QStringLiteral("1");
+                rule.enabled = true;
+                rule.persistent = true;
+                rule.isDefault = true;
+                rule.layout = selected;
+                state.workspaceRules.prepend(rule);
+                const auto rendered = render(state, root, custom);
+                QVERIFY2(rendered, qPrintable(describeErrors(rendered.errors)));
+
+                QByteArray script = R"lua(
+local rules = {}
+local globalLayout
+hl = {
+    config = function(value) globalLayout = value.general.layout end,
+    workspace_rule = function(value) rules[#rules + 1] = value end
+}
+)lua";
+                script += rendered.value->files.value(
+                    QStringLiteral("modules/40-general.lua")).contents;
+                script += rendered.value->files.value(
+                    QStringLiteral("modules/42-workspaces.lua")).contents;
+                script += "\nlocal expectedLayout = " + luaString(
+                    selected.isEmpty() ? global : selected) + "\n";
+                // Hyprland's mergeLeft preserves absent optional fields;
+                // an explicit empty layout instead selects its Dwindle fallback.
+                script += R"lua(
+assert(#rules == 2)
+assert(rules[1].monitor == nil)
+assert(rules[1].persistent == true and rules[1].default == true)
+assert((rules[1].layout or globalLayout) == expectedLayout)
+local protected = rules[2]
+assert(protected.workspace == "f[1]" and protected.enabled == true)
+assert(protected.gaps_out.top == 0 and protected.gaps_out.right == 0
+    and protected.gaps_out.bottom == 0 and protected.gaps_out.left == 0)
+local fields = 0
+for key in pairs(protected) do
+    assert(key == "workspace" or key == "enabled" or key == "gaps_out")
+    fields = fields + 1
+end
+assert(fields == 3)
+local merged = {}
+for _, rule in ipairs(rules) do
+    for key, value in pairs(rule) do merged[key] = value end
+end
+assert((merged.layout or globalLayout) == expectedLayout)
+assert(merged.persistent == true and merged.default == true)
+)lua";
+                const auto path = QDir(temporary.path()).filePath(
+                    global + QLatin1Char('-') + selected + QStringLiteral(".lua"));
+                QVERIFY(writeFile(path, script));
+                QProcess process;
+                process.start(QStringLiteral(HYPRSHELLD_LUA_EXECUTABLE), {path});
+                QVERIFY(process.waitForFinished(10000));
+                QCOMPARE(process.exitStatus(), QProcess::NormalExit);
+                QVERIFY2(process.exitCode() == 0,
+                         process.readAllStandardError().constData());
+            }
+        }
+    }
+
     void pinnedHyprlandAcceptsMaterializedGeneration()
     {
         auto representative = defaults;
@@ -4514,7 +4589,18 @@ private slots:
         const auto keybindPath = QStringLiteral("modules/70-keybinds.lua");
         const auto activeKeybinds = activeFiles.take(keybindPath);
         const auto dormantKeybinds = dormantFiles.take(keybindPath);
+        const auto workspacePath = QStringLiteral("modules/42-workspaces.lua");
+        const auto activeWorkspaces = activeFiles.take(workspacePath);
+        const auto dormantWorkspaces = dormantFiles.take(workspacePath);
         QVERIFY(activeFiles == dormantFiles);
+        // Active workspace inheritance is corrected without rewriting the
+        // immutable dormant renderer's previously qualified payload.
+        QVERIFY(activeWorkspaces.contents.endsWith(
+            QByteArrayLiteral("hl.workspace_rule({enabled = true, gaps_out = {bottom = 0, left = 0, right = 0, top = 0}, workspace = \"f[1]\"})\n")
+        ));
+        QVERIFY(dormantWorkspaces.contents.endsWith(
+            QByteArrayLiteral("hl.workspace_rule({default = false, enabled = true, gaps_out = {bottom = 0, left = 0, right = 0, top = 0}, layout = \"\", monitor = \"\", persistent = false, workspace = \"f[1]\"})\n")
+        ));
         QVERIFY(activeKeybinds != dormantKeybinds);
         QCOMPARE(
             occurrences(activeKeybinds.contents, QByteArrayLiteral("hl.bind(")),
@@ -5049,6 +5135,337 @@ private slots:
             dormantActionCatalogV2
         );
         QVERIFY2(validation.isEmpty(), qPrintable(describeErrors(validation)));
+    }
+
+    void sessionSelectionRejectsAmbiguousRouting()
+    {
+        const auto parsed = parseState(defaults);
+        QVERIFY2(parsed, qPrintable(describeErrors(parsed.errors)));
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto root = temporary.filePath(QString::fromLatin1(nonceA));
+        const auto custom = temporary.filePath(QStringLiteral("user-custom.lua"));
+        SessionGenerationSelection selection{
+            .recordSessionSelection = true,
+            .currentInstanceSignature = QStringLiteral("instance_current"),
+            .nextLoginNonce = QString::fromLatin1(nonceB),
+            .nextLoginEntrypoint = temporary.filePath(QString::fromLatin1(nonceB) + QStringLiteral("/hyprland.lua")),
+            .priorEntrypoint = temporary.filePath(QStringLiteral("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/hyprland.lua")),
+        };
+        const auto selected = [&](const SessionGenerationSelection &candidate) {
+            return renderGeneration(*parsed.value, catalog, actionCatalog,
+                root, custom, QString::fromLatin1(nonceA), fixedTime(), candidate);
+        };
+        QVERIFY(selected(selection));
+        const auto original = render(*parsed.value, root, custom);
+        const auto empty = selected({});
+        QVERIFY(original && empty);
+        QCOMPARE(original.value->manifestBytes, empty.value->manifestBytes);
+        QCOMPARE(original.value->files, empty.value->files);
+        for (int invalid = 0; invalid < 6; ++invalid) {
+            auto candidate = selection;
+            switch (invalid) {
+            case 0: candidate.recordSessionSelection = false; break;
+            case 1: candidate.currentInstanceSignature = QStringLiteral("../foreign"); break;
+            case 2: candidate.nextLoginNonce = QString::fromLatin1(nonceA); break;
+            case 3: candidate.nextLoginEntrypoint = QStringLiteral("/tmp/foreign/hyprland.lua"); break;
+            case 4: candidate.priorEntrypoint = QDir(root).filePath(QStringLiteral("hyprland.lua")); break;
+            case 5: candidate.priorEntrypoint.clear(); break;
+            }
+            const auto result = selected(candidate);
+            QVERIFY(!result);
+            QVERIFY(hasCode(result.errors, QStringLiteral("renderer.invalid-session-selection")));
+        }
+    }
+
+    void sessionSelectionRoutesActualLuaAndRecordsOnlyCompletedLoads()
+    {
+        const auto parsed = parseState(defaults);
+        QVERIFY2(parsed, qPrintable(describeErrors(parsed.errors)));
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto custom = temporary.filePath(QStringLiteral("user-custom.lua"));
+        const auto noncePrior = QStringLiteral("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        const auto nonceOlder = QStringLiteral("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+        const auto rootR = temporary.filePath(QString::fromLatin1(nonceA));
+        const auto rootS = temporary.filePath(QString::fromLatin1(nonceB));
+        const auto rootPrior = temporary.filePath(noncePrior);
+        const auto rootOlder = temporary.filePath(nonceOlder);
+        const auto entry = [](const QString &root) {
+            return QDir(root).filePath(QStringLiteral("hyprland.lua"));
+        };
+        const SessionGenerationSelection selection{
+            .recordSessionSelection = true,
+            .currentInstanceSignature = QStringLiteral("instance_current"),
+            .nextLoginNonce = QString::fromLatin1(nonceB),
+            .nextLoginEntrypoint = entry(rootS),
+            .priorEntrypoint = entry(rootPrior),
+        };
+        SessionGenerationSelection recordOnly;
+        recordOnly.recordSessionSelection = true;
+        const auto renderAt = [&](const QString &root, const QString &nonce,
+                                  const SessionGenerationSelection &policy) {
+            return renderGeneration(*parsed.value, catalog, actionCatalog,
+                root, custom, nonce, fixedTime(), policy);
+        };
+        const auto current = renderAt(rootR, QString::fromLatin1(nonceA), selection);
+        const auto complete = renderAt(rootS, QString::fromLatin1(nonceB), recordOnly);
+        const auto prior = renderAt(rootPrior, noncePrior, {});
+        const auto older = renderAt(rootOlder, nonceOlder, recordOnly);
+        QVERIFY(current && complete && prior && older);
+        const QVector<std::pair<QString, const RenderResult *>> generations{
+            {rootR, &current}, {rootS, &complete}, {rootPrior, &prior}, {rootOlder, &older},
+        };
+        for (const auto &[root, rendered] : generations) {
+            QVERIFY(QDir().mkpath(root));
+            QVERIFY(writeFile(entry(root), rendered->value->files.value(QStringLiteral("hyprland.lua")).contents));
+        }
+        QByteArray script;
+        script += "local root_r = " + luaString(rootR) + "\n";
+        script += "local root_s = " + luaString(rootS) + "\n";
+        script += "local root_prior = " + luaString(rootPrior) + "\n";
+        script += "local root_older = " + luaString(rootOlder) + "\n";
+        script += "local custom_path = " + luaString(custom) + "\n";
+        script += "local nonce_r = " + luaString(QString::fromLatin1(nonceA)) + "\n";
+        script += "local nonce_s = " + luaString(QString::fromLatin1(nonceB)) + "\n";
+        script += "local nonce_older = " + luaString(nonceOlder) + "\n";
+        script += R"lua(
+local environment, lock_mode, verifier, custom_fails, marker_fails
+local counts, custom_count, marker, temporary, callbacks, emitted, env_writes
+local real_open = io.open
+os.getenv = function(name) return environment[name] end
+local function reader(bytes)
+    return {read = function(_, limit)
+        if type(limit) == "number" then return string.sub(bytes, 1, limit) end
+        return bytes
+    end, close = function() return true end}
+end
+io.open = function(path, mode)
+    if path == "/proc/self/cmdline" then
+        return reader("Hyprland" .. string.char(0) .. (verifier and "--verify-config" .. string.char(0) or ""))
+    end
+    if path == "/proc/self/stat" then return reader("4242 (Hyprland) S") end
+    if string.sub(path, -14) == "/hyprland.lock" then
+        if lock_mode == "absent" then return nil, "missing", 2 end
+        if lock_mode == "denied" then return nil, "denied", 13 end
+        return reader((lock_mode == "wrong-pid" and "9999" or "4242") .. "\nwayland-1\n")
+    end
+    if mode == "wb" and string.sub(path, -4) == ".tmp" then
+        if marker_fails then return nil, "denied", 13 end
+        return {write = function(_, bytes) temporary[path] = bytes; return true end,
+                close = function() return true end}
+    end
+    return real_open(path, mode)
+end
+os.remove = function(path) temporary[path] = nil; return nil, "missing", 2 end
+os.rename = function(from, to)
+    assert(string.sub(to, -21) == "/hyprshelld-selection")
+    marker = temporary[from]
+    temporary[from] = nil
+    return true
+end
+hl = {
+    on = function(name, callback) assert(name == "config.reloaded"); callbacks[#callbacks + 1] = callback end,
+    env = function(name, value, dbus) assert(dbus == false); environment[name] = value; env_writes = env_writes + 1 end,
+    dispatch = function(value) emitted[#emitted + 1] = value end,
+    dsp = {event = function(value) return value end},
+}
+require = function(path)
+    if path == custom_path then
+        custom_count = custom_count + 1
+        if custom_fails then error("custom rejected") end
+        return
+    end
+    for _, root in ipairs({root_r, root_s, root_prior, root_older}) do
+        if path == root .. "/hyprland.lua" then return dofile(path) end
+        if string.sub(path, 1, #root + 9) == root .. "/modules/" then
+            counts[root] = (counts[root] or 0) + 1
+            return
+        end
+    end
+    error("unexpected require")
+end
+local function reset(signature, lock)
+    environment = {XDG_RUNTIME_DIR = "/run/user/1000", HYPRLAND_INSTANCE_SIGNATURE = signature}
+    lock_mode, verifier, custom_fails, marker_fails = lock, false, false, false
+    counts, custom_count, marker, temporary, callbacks, emitted, env_writes = {}, 0, nil, {}, {}, {}, 0
+end
+local function run(root)
+    local ok = pcall(dofile, root .. "/hyprland.lua")
+    if ok then for _, callback in ipairs(callbacks) do callback() end end
+    return ok
+end
+local function selected(root)
+    assert(counts[root] == 16, "wrong selected module count")
+    local total = 0
+    for _, count in pairs(counts) do total = total + count end
+    assert(total == 16 and custom_count == 1, "generation or custom loaded twice")
+end
+local function recorded(nonce, phase)
+    assert(marker == "1\n4242\n" .. nonce .. "\n" .. phase .. "\n", "wrong marker")
+end
+
+reset("instance_current", "valid")
+assert(run(root_r)); selected(root_r); recorded(nonce_r, "reload")
+assert(#emitted == 1 and emitted[1] == "hyprshelld:" .. nonce_r)
+
+reset("instance_new", "absent")
+assert(run(root_r)); selected(root_s); recorded(nonce_s, "startup")
+assert(#emitted == 0)
+assert(environment.HYPRSHELLD_SELECTED_NONCE == nonce_s)
+lock_mode = "valid"
+counts, custom_count, marker, callbacks, emitted = {}, 0, nil, {}, {}
+assert(run(root_r)); selected(root_s); recorded(nonce_s, "startup")
+assert(#emitted == 2 and emitted[1] == "hyprshelld:" .. nonce_s and emitted[2] == "hyprshelld:" .. nonce_r)
+
+reset("instance_foreign", "valid")
+assert(run(root_r)); selected(root_prior); assert(marker == nil)
+assert(#emitted == 2 and emitted[2] == "hyprshelld:" .. nonce_r)
+reset("instance_foreign", "valid")
+environment.HYPRSHELLD_SELECTED_INSTANCE = "instance_foreign"
+environment.HYPRSHELLD_SELECTED_NONCE = nonce_older
+environment.HYPRSHELLD_SELECTED_PHASE = "startup"
+assert(run(root_r)); selected(root_older); recorded(nonce_older, "startup")
+assert(#emitted == 2 and emitted[1] == "hyprshelld:" .. nonce_older and emitted[2] == "hyprshelld:" .. nonce_r)
+
+for _, mode in ipairs({"denied", "wrong-pid"}) do
+    reset("instance_new", mode)
+    assert(run(root_r)); selected(root_prior); assert(marker == nil)
+end
+reset("instance_foreign", "valid")
+environment.HYPRSHELLD_SELECTED_INSTANCE = "instance_foreign"
+environment.HYPRSHELLD_SELECTED_NONCE = "../../outside"
+assert(run(root_r)); selected(root_prior)
+reset("instance_foreign", "valid")
+environment.HYPRSHELLD_SELECTED_INSTANCE = "some-other-instance"
+environment.HYPRSHELLD_SELECTED_NONCE = nonce_s
+assert(run(root_r)); selected(root_prior)
+
+for _, root in ipairs({root_r, root_s}) do
+    reset("instance_new", "absent"); verifier = true
+    assert(run(root)); selected(root)
+    assert(marker == nil and env_writes == 0 and #emitted == 0)
+end
+reset("instance_new", "absent"); custom_fails = true
+assert(not run(root_r)); assert(marker == nil and env_writes == 0)
+assert(#callbacks == 1 and #emitted == 0)
+reset("instance_new", "absent"); marker_fails = true
+assert(run(root_r)); selected(root_s); assert(marker == nil)
+assert(environment.HYPRSHELLD_SELECTED_NONCE == nonce_s)
+print("SESSION_SELECTION_PASS")
+)lua";
+        const auto scriptPath = temporary.filePath(QStringLiteral("session-selection.lua"));
+        QVERIFY(writeFile(scriptPath, script));
+        QProcess process;
+        process.setProcessChannelMode(QProcess::MergedChannels);
+        process.start(QStringLiteral(HYPRSHELLD_LUA_EXECUTABLE), {scriptPath});
+        QVERIFY(process.waitForFinished(10000));
+        const auto output = process.readAll();
+        QVERIFY2(process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0,
+                 output.constData());
+        QCOMPARE(output.trimmed(), QByteArrayLiteral("SESSION_SELECTION_PASS"));
+    }
+
+    void sessionSelectionVerifiesBothGenerationsIndependently()
+    {
+        const auto parsed = parseState(defaults);
+        QVERIFY2(parsed, qPrintable(describeErrors(parsed.errors)));
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto custom = temporary.filePath(QStringLiteral("user-custom.lua"));
+        QVERIFY(writeFile(custom, QByteArrayLiteral(
+            "_G.hyprshelld_test_custom_count = (_G.hyprshelld_test_custom_count or 0) + 1\n"
+            "assert(_G.hyprshelld_test_custom_count == 1, 'custom loaded twice')\n"
+        )));
+        const auto rootR = temporary.filePath(QString::fromLatin1(nonceA));
+        const auto rootS = temporary.filePath(QString::fromLatin1(nonceB));
+        const auto entry = [](const QString &root) {
+            return QDir(root).filePath(QStringLiteral("hyprland.lua"));
+        };
+        const SessionGenerationSelection selection{
+            .recordSessionSelection = true,
+            .currentInstanceSignature = QStringLiteral("instance_current"),
+            .nextLoginNonce = QString::fromLatin1(nonceB),
+            .nextLoginEntrypoint = entry(rootS),
+            .priorEntrypoint = temporary.filePath(QStringLiteral("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/hyprland.lua")),
+        };
+        SessionGenerationSelection recordOnly;
+        recordOnly.recordSessionSelection = true;
+        const auto current = renderGeneration(*parsed.value, catalog, actionCatalog,
+            rootR, custom, QString::fromLatin1(nonceA), fixedTime(), selection);
+        const auto complete = renderGeneration(*parsed.value, catalog, actionCatalog,
+            rootS, custom, QString::fromLatin1(nonceB), fixedTime(), recordOnly);
+        QVERIFY(current && complete);
+        const QVector<std::pair<QString, const RenderResult *>> generations{
+            {rootR, &current}, {rootS, &complete},
+        };
+        for (const auto &[root, rendered] : generations) {
+            for (auto file = rendered->value->files.constBegin();
+                 file != rendered->value->files.constEnd(); ++file) {
+                const auto path = QDir(root).filePath(file.key());
+                QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+                QVERIFY(writeFile(path, file.value().contents));
+            }
+        }
+        auto environment = QProcessEnvironment::systemEnvironment();
+        const QVector<std::pair<QString, QString>> isolatedPaths{
+            {QStringLiteral("HOME"), QStringLiteral("home")},
+            {QStringLiteral("XDG_RUNTIME_DIR"), QStringLiteral("runtime")},
+            {QStringLiteral("XDG_STATE_HOME"), QStringLiteral("state")},
+            {QStringLiteral("XDG_CACHE_HOME"), QStringLiteral("cache")},
+            {QStringLiteral("XDG_CONFIG_HOME"), QStringLiteral("config")},
+        };
+        for (const auto &[name, directory] : isolatedPaths) {
+            const auto path = temporary.filePath(directory);
+            QVERIFY(QDir().mkpath(path));
+            QVERIFY(::chmod(QFile::encodeName(path).constData(), 0700) == 0);
+            environment.insert(name, path);
+        }
+        environment.insert(QStringLiteral("HYPRLAND_INSTANCE_SIGNATURE"), QStringLiteral("instance_new"));
+        environment.insert(QStringLiteral("HYPRSHELLD_SELECTED_INSTANCE"), QStringLiteral("instance_new"));
+        environment.insert(QStringLiteral("HYPRSHELLD_SELECTED_NONCE"), QString::fromLatin1(nonceB));
+        environment.insert(QStringLiteral("HYPRSHELLD_SELECTED_PHASE"), QStringLiteral("startup"));
+        environment.remove(QStringLiteral("WAYLAND_DISPLAY"));
+        environment.remove(QStringLiteral("DISPLAY"));
+        environment.remove(QStringLiteral("DBUS_SESSION_BUS_ADDRESS"));
+        QByteArray output;
+        const auto verify = [&](const QString &root) {
+            QProcess process;
+            process.setProcessChannelMode(QProcess::MergedChannels);
+            process.setProcessEnvironment(environment);
+            process.start(QStringLiteral(HYPRSHELLD_HYPRLAND_EXECUTABLE),
+                {QStringLiteral("--verify-config"), QStringLiteral("--config"), entry(root)});
+            const bool finished = process.waitForFinished(30000);
+            output = process.readAll();
+            return finished && process.exitStatus() == QProcess::NormalExit
+                && process.exitCode() == 0 && !output.contains("Config error");
+        };
+        QVERIFY2(verify(rootR), output.constData());
+        QVERIFY2(verify(rootS), output.constData());
+
+        // Each verifier must execute its own module set even when the loader
+        // would select a different immutable generation in a real session.
+        const auto module = QStringLiteral("modules/90-advanced.lua");
+        const auto overwriteModule = [&](const QString &root, const QByteArray &bytes) {
+            QFile file(QDir(root).filePath(module));
+            return file.open(QIODevice::WriteOnly | QIODevice::Truncate)
+                && file.write(bytes) == bytes.size() && file.flush();
+        };
+        QVERIFY(overwriteModule(rootS, QByteArrayLiteral("error('NEXT_LOGIN_ONLY_FAILURE')\n")));
+        QVERIFY2(verify(rootR), output.constData());
+        QVERIFY(!verify(rootS));
+        QVERIFY2(output.contains("NEXT_LOGIN_ONLY_FAILURE"), output.constData());
+        QVERIFY(overwriteModule(rootS, complete.value->files.value(module).contents));
+        QVERIFY(overwriteModule(rootR, QByteArrayLiteral("error('CURRENT_ONLY_FAILURE')\n")));
+        QVERIFY2(verify(rootS), output.constData());
+        QVERIFY(!verify(rootR));
+        QVERIFY2(output.contains("CURRENT_ONLY_FAILURE"), output.constData());
+        QDirIterator runtimeFiles(temporary.filePath(QStringLiteral("runtime")),
+            QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+        while (runtimeFiles.hasNext()) {
+            runtimeFiles.next();
+            QVERIFY(!runtimeFiles.fileName().startsWith(QStringLiteral("hyprshelld-selection")));
+        }
     }
 
     void readOnlyCompatibilityStateCannotRender()

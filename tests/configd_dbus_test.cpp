@@ -181,7 +181,55 @@ private slots:
 
   void cleanup() {
     stopService();
+    bus_.unregisterService(busName);
     resetSignalCapture();
+  }
+
+  void duplicateOwnerLeavesSnapshotsUntouched_data() {
+    QTest::addColumn<bool>("existingSnapshots");
+    QTest::newRow("fresh-storage") << false;
+    QTest::newRow("damaged-storage") << true;
+  }
+
+  void duplicateOwnerLeavesSnapshotsUntouched() {
+    QFETCH(bool, existingSnapshots);
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto active =
+        directory.filePath(QStringLiteral("config/hyprshelld/settings.json"));
+    const auto recovery = directory.filePath(
+        QStringLiteral("state/hyprshelld/settings.last-good.json"));
+    const auto activeBytes =
+        QByteArrayLiteral("preserve damaged active snapshot");
+    const auto recoveryBytes =
+        QByteArrayLiteral("preserve damaged recovery snapshot");
+    if (existingSnapshots) {
+      QVERIFY(writeFile(active, activeBytes));
+      QVERIFY(writeFile(recovery, recoveryBytes));
+    }
+    QVERIFY(bus_.registerService(busName));
+    auto environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QStringLiteral("DBUS_SYSTEM_BUS_ADDRESS"),
+                       environment.value(QStringLiteral("DBUS_SESSION_BUS_ADDRESS")));
+    environment.insert(QStringLiteral("XDG_CONFIG_HOME"),
+                       directory.filePath(QStringLiteral("config")));
+    environment.insert(QStringLiteral("XDG_STATE_HOME"),
+                       directory.filePath(QStringLiteral("state")));
+    environment.insert(QStringLiteral("XDG_DATA_HOME"),
+                       directory.filePath(QStringLiteral("data")));
+    QProcess duplicate;
+    duplicate.setProcessEnvironment(environment);
+    duplicate.start(executable_, {});
+    QVERIFY(duplicate.waitForStarted(3000));
+    QVERIFY(duplicate.waitForFinished(5000));
+    QCOMPARE(duplicate.exitStatus(), QProcess::NormalExit);
+    QVERIFY(duplicate.exitCode() != 0);
+    QCOMPARE(QFileInfo::exists(active), existingSnapshots);
+    QCOMPARE(QFileInfo::exists(recovery), existingSnapshots);
+    if (existingSnapshots) {
+      QCOMPARE(readFile(active), activeBytes);
+      QCOMPARE(readFile(recovery), recoveryBytes);
+    }
   }
 
   void exportsContractAndMutatesConfiguration() {

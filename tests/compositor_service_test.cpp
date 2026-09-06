@@ -441,6 +441,8 @@ public:
     int initializeCalls = 0;
     int replaceCalls = 0;
     int prepareApplyCalls = 0;
+    int prepareAvailableCalls = 0;
+    QString availableInstance;
     int prepareRecoveryCalls = 0;
     int prepareDisplayCalls = 0;
     int commitCalls = 0;
@@ -565,6 +567,14 @@ public:
         return prepareApplyResult;
     }
 
+    AuthorityResult prepareAvailableApply(
+        quint64, const QString &, const QDateTime &, const QString &instance) override
+    {
+        ++prepareAvailableCalls;
+        availableInstance = instance;
+        return prepareApplyResult;
+    }
+
     AuthorityResult prepareRecovery(
         quint64,
         const QString &,
@@ -629,6 +639,7 @@ public:
     BackendResult bindResult;
     BackendResult finalizeResult;
     ConnectedDisplaysResult connectedResult;
+    SessionConfigurationObservation sessionResult;
     QVector<ConnectedDisplaysResult> connectedSequence;
     int connectedSequenceIndex = 0;
     ConnectedInputDevicesResult connectedInputResult;
@@ -672,6 +683,11 @@ public:
     {
         capabilityChecks.append(requirement);
         return supported.contains(requirement);
+    }
+
+    SessionConfigurationObservation sessionConfiguration(int) override
+    {
+        return sessionResult;
     }
 
     QString managementWatchPath() const override
@@ -1331,8 +1347,16 @@ private slots:
                  ).toBool(), false);
     }
 
+    void sharedVisualSyncCoalescesBorderAndSpacingIntoOneCasAndApply_data()
+    {
+        QTest::addColumn<bool>("staged");
+        QTest::newRow("current") << false;
+        QTest::newRow("pending-next-sign-in") << true;
+    }
+
     void sharedVisualSyncCoalescesBorderAndSpacingIntoOneCasAndApply()
     {
+        QFETCH(bool, staged);
         const auto catalog = protectedCatalog();
         QVERIFY(!catalog.isEmpty());
         const auto digest = sha256(catalog);
@@ -1347,9 +1371,19 @@ private slots:
             )
         );
         initial.catalogDigest = digest;
+        if (staged) {
+            initial.applyState = QStringLiteral("retained");
+            initial.requiredActivation = ActivationRequirement::Restart;
+            initial.stagedRevision = initial.revision;
+            initial.stagedGenerationDigest = QString(64, QLatin1Char('d'));
+            initial.sessionConfigurationState = QStringLiteral("staged");
+        }
         auto management = managedStatus();
         management.managedGeneration = QString::fromLatin1(generationId);
         ServiceHarness harness(initial, management);
+
+        if (staged) harness.backend->sessionResult = {.success = true,
+            .instanceSignature = QStringLiteral("current-instance")};
 
         const SharedVisualProjection projection{
             .borderEnabled = true,
@@ -1377,7 +1411,7 @@ private slots:
         saved.revision++;
         saved.appliedRevision = initial.revision;
         saved.applyState = QStringLiteral("retained");
-        saved.requiredActivation = ActivationRequirement::Reload;
+        saved.requiredActivation = staged ? ActivationRequirement::Restart : ActivationRequirement::Reload;
         saved.desiredState = snapshotAtRevision(*candidate, saved.revision);
         harness.authority->replaceResult = {
             .success = true,
@@ -1396,6 +1430,11 @@ private slots:
         current.requiredActivation.reset();
         current.generationDigest = QString::fromLatin1(generationId);
         current.appliedDesiredState = current.desiredState;
+        if (staged) {
+            current.applyState = QStringLiteral("retained");
+            current.requiredActivation = ActivationRequirement::Restart;
+            current.stagedRevision = current.revision;
+        }
         harness.authority->commitResult = {
             .success = true,
             .snapshot = current,
@@ -1419,7 +1458,8 @@ private slots:
         QCOMPARE(harness.service->sharedSpacingSourceRevision(),
                  qulonglong(projection.revision));
         QCOMPARE(harness.authority->replaceCalls, 1);
-        QCOMPARE(harness.authority->prepareApplyCalls, 1);
+        QCOMPARE(harness.authority->prepareApplyCalls, staged ? 0 : 1);
+        QCOMPARE(harness.authority->prepareAvailableCalls, staged ? 1 : 0);
         QCOMPARE(harness.backend->activateCalls, 1);
         QCOMPARE(harness.authority->commitCalls, 1);
         QCOMPARE(harness.authority->lastReplaceCandidate, *candidate);
@@ -3416,7 +3456,7 @@ private slots:
         QCOMPARE(harness.service->revision(), qulonglong(next.revision));
     }
 
-    void restartRequiredApplyStopsBeforePreparationOrPublication()
+    void restartRequiredApplyNeedsAuthenticatedSessionBeforeStaging()
     {
         auto initial = dirtySnapshot();
         initial.requiredActivation = ActivationRequirement::Restart;
@@ -3440,7 +3480,7 @@ private slots:
                  qulonglong(initial.appliedRevision));
         QCOMPARE(generation, initial.generationDigest);
         QCOMPARE(harness.backend->capabilityChecks,
-                 QVector{ActivationRequirement::Restart});
+                 QVector{ActivationRequirement::Reload});
         QCOMPARE(harness.authority->prepareApplyCalls, 0);
         QCOMPARE(harness.backend->activateCalls, 0);
         QCOMPARE(harness.backend->adoptCalls, 0);
@@ -3451,6 +3491,48 @@ private slots:
                  qulonglong(initial.appliedRevision));
         QCOMPARE(harness.service->generationDigest(), initial.generationDigest);
         QVERIFY(published.isEmpty());
+    }
+
+    void restartRequiredApplyPublishesReloadProjectionAndSeparateStagedTuple()
+    {
+        auto initial = dirtySnapshot();
+        initial.requiredActivation = ActivationRequirement::Restart;
+        ServiceHarness harness(initial);
+        setSharedBorderOverride(harness);
+        QTRY_COMPARE(harness.service->sharedBorderSyncState(), QStringLiteral("override"));
+        harness.backend->sessionResult = {.success = true,
+            .instanceSignature = QStringLiteral("authenticated-instance")};
+        harness.authority->prepareApplyResult = {.success = true,
+            .snapshot = initial, .prepared = preparedGeneration()};
+        auto staged = committedSnapshot();
+        staged.applyState = QStringLiteral("retained");
+        staged.requiredActivation = ActivationRequirement::Restart;
+        staged.stagedRevision = staged.revision;
+        staged.stagedGenerationDigest = QString(64, QLatin1Char('d'));
+        staged.sessionConfigurationState = QStringLiteral("staged");
+        harness.authority->commitResult = {.success = true, .snapshot = staged};
+        harness.backend->activationResult = {.success = true,
+            .activationMayHaveOccurred = true,
+            .generation = QString::fromLatin1(generationId),
+            .confirmedRequirement = ActivationRequirement::Reload,
+            .receipt = {QByteArrayLiteral("staged-rollback")},
+            .status = {.state = ManagementState::Managed,
+                .entrypointKind = EntrypointKind::Regular,
+                .entrypointDigest = QStringLiteral("managed-loader-digest")}};
+        QSignalSpy published(harness.service.get(), &CompositorService::propertiesPublished);
+        QString generation;
+        QCOMPARE(harness.service->Apply(initial.revision, initial.catalogDigest,
+            initial.actionCatalogDigest, generation), qulonglong(staged.revision));
+        QCOMPARE(harness.authority->prepareAvailableCalls, 1);
+        QCOMPARE(harness.authority->availableInstance, QStringLiteral("authenticated-instance"));
+        QCOMPARE(harness.authority->prepareApplyCalls, 0);
+        QCOMPARE(harness.backend->activateCalls, 1);
+        QCOMPARE(harness.service->stagedRevision(), staged.revision);
+        QCOMPARE(harness.service->stagedGenerationDigest(), staged.stagedGenerationDigest);
+        QCOMPARE(harness.service->sessionConfigurationState(), QStringLiteral("staged"));
+        QCOMPARE(harness.service->applyState(), QStringLiteral("retained"));
+        QCOMPARE(generation, QString::fromLatin1(generationId));
+        QVERIFY(!published.isEmpty());
     }
 
     void exactCurrentApplyFailsClosedOnManagedActivationSafety()

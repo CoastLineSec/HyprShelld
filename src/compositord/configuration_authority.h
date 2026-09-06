@@ -106,6 +106,9 @@ struct AuthoritySnapshot final {
   QString applyState = QStringLiteral("unavailable");
   std::optional<ActivationRequirement> requiredActivation;
   QString generationDigest;
+  quint64 stagedRevision = 0;
+  QString stagedGenerationDigest;
+  QString sessionConfigurationState = QStringLiteral("unavailable");
 
   friend bool operator==(const AuthoritySnapshot &,
                          const AuthoritySnapshot &) = default;
@@ -120,6 +123,7 @@ struct ActivationGeneration final {
   QString entrypoint;
   QByteArray manifest;
   ActivationRequirement requirement = ActivationRequirement::Reload;
+  QString targetInstanceSignature;
 };
 
 struct AuthorityResult final {
@@ -135,6 +139,17 @@ struct AuthorityResult final {
   QString errorMessage;
   AuthoritySnapshot snapshot;
   std::optional<ActivationGeneration> prepared;
+};
+
+// A selected managed loader observed in one authenticated running instance.
+// Startup observation is not a verified reload or a compositor restart proof.
+struct SessionConfigurationObservation final {
+  bool success = false;
+  QString errorCode;
+  QString errorMessage;
+  QString instanceSignature;
+  QString selectedNonce;
+  bool loadedAtStartup = false;
 };
 
 class ConfigurationAuthority {
@@ -171,6 +186,18 @@ public:
   [[nodiscard]] virtual AuthorityResult
   prepareApply(quint64 expectedRevision, const QString &activationNonce,
                const QDateTime &createdAtUtc) = 0;
+  [[nodiscard]] virtual AuthorityResult prepareAvailableApply(
+      quint64 expectedRevision, const QString &activationNonce,
+      const QDateTime &createdAtUtc, const QString &instanceSignature)
+  {
+      Q_UNUSED(instanceSignature)
+      return prepareApply(expectedRevision, activationNonce, createdAtUtc);
+  }
+  virtual void observeSessionConfiguration(
+      const SessionConfigurationObservation &observation)
+  {
+      Q_UNUSED(observation)
+  }
   [[nodiscard]] virtual AuthorityResult
   prepareRecovery(quint64 expectedRevision, const QString &activationNonce,
                   const QDateTime &createdAtUtc) = 0;

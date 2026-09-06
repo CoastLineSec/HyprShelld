@@ -2301,11 +2301,12 @@ ApplicationWindow {
                         || root.shellAppearanceRequestPending
                     shellAppearanceError: root.shellAppearanceRequestError
                     shellAppearanceAutomationError:
-                        ConfigClient.lastErrorOperation
-                            === "appearance-automation"
+                        ["appearance-automation", "location"].includes(
+                            ConfigClient.lastErrorOperation)
                         ? ConfigClient.lastErrorMessage : ""
                     nightLightSettingsError:
-                        ConfigClient.lastErrorOperation === "night-light"
+                        ["night-light", "location"].includes(
+                            ConfigClient.lastErrorOperation)
                         ? ConfigClient.lastErrorMessage : ""
                     shellAppearanceAutomationSource:
                         ConfigClient.appearanceAutomationSource
@@ -2379,6 +2380,7 @@ ApplicationWindow {
 
                     onShellAppearanceModeRequested: mode =>
                         root.requestShellAppearanceMode(mode)
+                    onRetryLocationRequested: ConfigClient.retryLocation()
                     onShellAppearanceAutomationRequested: (
                         source,
                         scheduleMode,
@@ -2439,6 +2441,8 @@ ApplicationWindow {
                     managementState: CompositorClient.managementState
                     applyState: CompositorClient.applyState
                     requiredActivation: CompositorClient.requiredActivation
+                    sessionConfigurationState: CompositorClient.sessionConfigurationState
+                    desiredStaged: CompositorClient.desiredStaged
                     confirmationState: CompositorClient.displayConfirmationState
                     appearanceErrorName: CompositorClient.appearanceErrorName
                     appearanceErrorMessage: CompositorClient.appearanceErrorMessage
@@ -2482,6 +2486,8 @@ ApplicationWindow {
                     managementState: CompositorClient.managementState
                     applyState: CompositorClient.applyState
                     requiredActivation: CompositorClient.requiredActivation
+                    sessionConfigurationState: CompositorClient.sessionConfigurationState
+                    desiredStaged: CompositorClient.desiredStaged
                     confirmationState: CompositorClient.displayConfirmationState
                     inputErrorName: CompositorClient.inputErrorName
                     inputErrorMessage: CompositorClient.inputErrorMessage
@@ -2536,6 +2542,8 @@ ApplicationWindow {
                     managementState: CompositorClient.managementState
                     applyState: CompositorClient.applyState
                     requiredActivation: CompositorClient.requiredActivation
+                    sessionConfigurationState: CompositorClient.sessionConfigurationState
+                    desiredStaged: CompositorClient.desiredStaged
                     confirmationState: CompositorClient.displayConfirmationState
                     confirmationRevision: CompositorClient.displayConfirmationRevision
                     confirmationDeadlineMs: CompositorClient.displayConfirmationDeadlineMs
@@ -2572,6 +2580,8 @@ ApplicationWindow {
                     managementState: CompositorClient.managementState
                     applyState: CompositorClient.applyState
                     requiredActivation: CompositorClient.requiredActivation
+                    sessionConfigurationState: CompositorClient.sessionConfigurationState
+                    desiredStaged: CompositorClient.desiredStaged
                     confirmationState: CompositorClient.displayConfirmationState
                     windowsErrorName: CompositorClient.windowsErrorName
                     windowsErrorMessage: CompositorClient.windowsErrorMessage
@@ -2612,6 +2622,8 @@ ApplicationWindow {
                     managementState: CompositorClient.managementState
                     applyState: CompositorClient.applyState
                     requiredActivation: CompositorClient.requiredActivation
+                    sessionConfigurationState: CompositorClient.sessionConfigurationState
+                    desiredStaged: CompositorClient.desiredStaged
                     confirmationState: CompositorClient.displayConfirmationState
                     workspacesErrorName: CompositorClient.workspacesErrorName
                     workspacesErrorMessage: CompositorClient.workspacesErrorMessage
@@ -2655,6 +2667,8 @@ ApplicationWindow {
                     managementState: CompositorClient.managementState
                     applyState: CompositorClient.applyState
                     requiredActivation: CompositorClient.requiredActivation
+                    sessionConfigurationState: CompositorClient.sessionConfigurationState
+                    desiredStaged: CompositorClient.desiredStaged
                     confirmationState: CompositorClient.displayConfirmationState
                     rulesErrorName: CompositorClient.rulesErrorName
                     rulesErrorMessage: CompositorClient.rulesErrorMessage
@@ -2692,6 +2706,8 @@ ApplicationWindow {
                     managementState: CompositorClient.managementState
                     applyState: CompositorClient.applyState
                     requiredActivation: CompositorClient.requiredActivation
+                    sessionConfigurationState: CompositorClient.sessionConfigurationState
+                    desiredStaged: CompositorClient.desiredStaged
                     confirmationState: CompositorClient.displayConfirmationState
                     advancedErrorName: CompositorClient.advancedErrorName
                     advancedErrorMessage: CompositorClient.advancedErrorMessage
@@ -2782,6 +2798,8 @@ ApplicationWindow {
                         managementState: CompositorClient.managementState
                         applyState: CompositorClient.applyState
                         requiredActivation: CompositorClient.requiredActivation
+                        sessionConfigurationState: CompositorClient.sessionConfigurationState
+                        desiredStaged: CompositorClient.desiredStaged
                         errorName: CompositorClient.allOptionsErrorName
                         errorMessage: CompositorClient.allOptionsErrorMessage.length > 0 ? CompositorClient.allOptionsErrorMessage : root.hyprlandOptionsCompositorError(CompositorClient.lastErrorOperation) ? CompositorClient.lastErrorMessage : ""
                         allOptions: CompositorClient.allOptions
@@ -2791,6 +2809,8 @@ ApplicationWindow {
                         onBackRequested: root.hyprlandSection = "overview"
                         onRefreshRequested: CompositorClient.refresh()
                         onSaveRequested: values => CompositorClient.saveOptions(values)
+                        retryApplyAvailable: CompositorClient.retryApplyAvailable
+                        onRetryApplyRequested: CompositorClient.retryApply()
                         onOpenSurfaceRequested: pageId => root.openHyprlandSurface(pageId)
                     }
 
@@ -2810,6 +2830,8 @@ ApplicationWindow {
                         managementState: CompositorClient.managementState
                         applyState: CompositorClient.applyState
                         requiredActivation: CompositorClient.requiredActivation
+                        sessionConfigurationState: CompositorClient.sessionConfigurationState
+                        desiredStaged: CompositorClient.desiredStaged
                         confirmationState: CompositorClient.displayConfirmationState
                         bindings: CompositorClient.bindings
                         defaultBindings: CompositorClient.defaultBindings
@@ -2850,6 +2872,8 @@ ApplicationWindow {
                         managementState: CompositorClient.managementState
                         applyState: CompositorClient.applyState
                         requiredActivation: CompositorClient.requiredActivation
+                        sessionConfigurationState: CompositorClient.sessionConfigurationState
+                        desiredStaged: CompositorClient.desiredStaged
                         confirmationState: CompositorClient.displayConfirmationState
                         inputDevicesErrorName: CompositorClient.inputDevicesErrorName
                         inputDevicesErrorMessage: CompositorClient.inputDevicesErrorMessage
@@ -2887,6 +2911,8 @@ ApplicationWindow {
                         managementState: CompositorClient.managementState
                         applyState: CompositorClient.applyState
                         requiredActivation: CompositorClient.requiredActivation
+                        sessionConfigurationState: CompositorClient.sessionConfigurationState
+                        desiredStaged: CompositorClient.desiredStaged
                         confirmationState: CompositorClient.displayConfirmationState
                         environmentErrorName: CompositorClient.environmentErrorName
                         environmentErrorMessage: CompositorClient.environmentErrorMessage
@@ -2923,6 +2949,8 @@ ApplicationWindow {
                         managementState: CompositorClient.managementState
                         applyState: CompositorClient.applyState
                         requiredActivation: CompositorClient.requiredActivation
+                        sessionConfigurationState: CompositorClient.sessionConfigurationState
+                        desiredStaged: CompositorClient.desiredStaged
                         confirmationState: CompositorClient.displayConfirmationState
                         permissionErrorName: CompositorClient.permissionErrorName
                         permissionErrorMessage: CompositorClient.permissionErrorMessage

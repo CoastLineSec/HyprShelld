@@ -79,6 +79,8 @@ Page {
     property string managementState: "unmanaged"
     property string applyState: "unavailable"
     property string requiredActivation: "none"
+    property string sessionConfigurationState: "unavailable"
+    property bool desiredStaged: false
     property string confirmationState: "idle"
     property string appearanceErrorName: ""
     property string appearanceErrorMessage: ""
@@ -122,6 +124,7 @@ Page {
 
     signal refreshRequested()
     signal shellAppearanceModeRequested(string mode)
+    signal retryLocationRequested()
     signal shellAppearanceAutomationRequested(
         string source,
         string scheduleMode,
@@ -638,6 +641,10 @@ Page {
                 return qsTr("Restoring and verifying the last working compositor configuration…");
             return qsTr("Another compositor operation is in progress. Window visual and animation changes are temporarily locked.");
         }
+        if (root.desiredStaged)
+            return qsTr("Reloadable changes are verified. The remaining saved configuration is staged for your next sign-in and is not active in this session.%1").arg(detail);
+        if (root.sessionConfigurationState === "observed-at-startup" && root.applyState === "current")
+            return qsTr("The saved configuration was observed at compositor startup and verified.%1").arg(detail);
         if (root.applyState === "retained"
                 || root.applyState === "failed"
                 || root.applyState === "inactive") {
@@ -647,9 +654,9 @@ Page {
                     : qsTr("The desired compositor settings are saved but not active. Wait for the compositor service to make retry or recovery available.%1").arg(detail);
             }
             if (root.requiredActivation === "restart")
-                return qsTr("The saved desired state requires a verified compositor-restart workflow that HyprShelld does not have yet, so this revision cannot be activated from Settings. Restore the last working compositor configuration to continue.%1").arg(detail);
+                return qsTr("The saved configuration still needs staging for your next sign-in. Retry apply to verify reloadable changes and stage the rest.%1").arg(detail);
             if (root.requiredActivation === "session")
-                return qsTr("The saved desired state requires a verified new-session workflow that HyprShelld does not have yet, so this revision cannot be activated from Settings. Restore the last working compositor configuration to continue.%1").arg(detail);
+                return qsTr("The saved configuration still needs staging for your next sign-in. Retry apply to verify reloadable changes and stage the rest.%1").arg(detail);
             return qsTr("The desired compositor state is not the active state. Review recovery options before making another change.%1").arg(detail);
         }
         if (root.loadState === "recovered")
@@ -2604,6 +2611,8 @@ Page {
                     nightLightReady: root.hyprsunsetAvailable
                         && root.nightLightAutomatic
 
+                    onRetryLocationRequested: root.retryLocationRequested()
+
                     onSettingsRequested: (
                         source,
                         scheduleMode,
@@ -2649,6 +2658,8 @@ Page {
                     serviceAvailable: root.shellAppearanceServiceAvailable
                     busy: root.shellAppearanceBusy
                     errorText: root.nightLightSettingsError
+
+                    onRetryLocationRequested: root.retryLocationRequested()
 
                     onSettingsRequested: (
                         nightLightEnabled,

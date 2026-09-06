@@ -333,7 +333,66 @@ parseAppliedBytes(const QByteArrayView bytes) {
   return record;
 }
 
-enum class PendingKind { Apply, Recovery, DisplayPreview };
+struct NextLoginRecord final {
+  DesiredState state;
+  QByteArray stateBytes;
+  AppliedRecord generation;
+  QString routingGeneration;
+  QString currentInstanceSignature;
+};
+
+[[nodiscard]] QJsonObject snapshotObject(const QByteArrayView bytes) {
+  const auto parsed = Hyprland::JsonSupport::parseStrictObject(
+      bytes, Hyprland::maximumDesiredStateBytes, 64);
+  return parsed ? *parsed.value : QJsonObject{};
+}
+
+[[nodiscard]] QJsonObject nextLoginObject(const NextLoginRecord &record) {
+  return {
+      {QStringLiteral("formatVersion"), 1},
+      {QStringLiteral("snapshot"), snapshotObject(record.stateBytes)},
+      {QStringLiteral("generation"), appliedObject(record.generation)},
+      {QStringLiteral("routingGeneration"), record.routingGeneration},
+      {QStringLiteral("currentInstanceSignature"), record.currentInstanceSignature},
+  };
+}
+
+[[nodiscard]] QByteArray nextLoginBytes(const NextLoginRecord &record) {
+  return Hyprland::JsonSupport::canonicalJson(nextLoginObject(record)) + '\n';
+}
+
+[[nodiscard]] std::optional<NextLoginRecord> parseNextLoginObject(
+    const QJsonObject &object, const Hyprland::Catalog &catalog,
+    const Hyprland::ActionCatalog &actions) {
+  static const QSet<QString> expected{
+      QStringLiteral("formatVersion"), QStringLiteral("snapshot"),
+      QStringLiteral("generation"), QStringLiteral("routingGeneration"),
+      QStringLiteral("currentInstanceSignature")};
+  if (keysOf(object) != expected
+      || object.value(QStringLiteral("formatVersion")).toInt(-1) != 1
+      || !object.value(QStringLiteral("snapshot")).isObject()
+      || !object.value(QStringLiteral("generation")).isObject()
+      || object.value(QStringLiteral("currentInstanceSignature")).toString().isEmpty()
+      || object.value(QStringLiteral("currentInstanceSignature")).toString().size() > 192
+      || !validSha256(object.value(QStringLiteral("routingGeneration")).toString()))
+    return std::nullopt;
+  auto bytes = Hyprland::JsonSupport::canonicalJson(
+      object.value(QStringLiteral("snapshot"))) + '\n';
+  const auto state = parseCompatibleDesiredState(bytes, catalog, actions);
+  const auto generation = parseAppliedObject(
+      object.value(QStringLiteral("generation")).toObject());
+  if (!state || state->state.readOnly || !generation
+      || generation->revision != state->state.revision
+      || generation->snapshotDigest != hashBytes(bytes)
+      || (generation->requirement != ActivationRequirement::Restart
+          && generation->requirement != ActivationRequirement::Session))
+    return std::nullopt;
+  return NextLoginRecord{state->state, std::move(bytes), *generation,
+                        object.value(QStringLiteral("routingGeneration")).toString(),
+                        object.value(QStringLiteral("currentInstanceSignature")).toString()};
+}
+
+enum class PendingKind { Apply, AvailableApply, Recovery, DisplayPreview };
 enum class PendingPhase { Prepared, Committing };
 
 struct PendingRecord final {
@@ -346,17 +405,14 @@ struct PendingRecord final {
   QString snapshotDigest;
   AppliedRecord after;
   std::optional<AppliedRecord> before;
+  std::optional<NextLoginRecord> nextLogin;
 };
-
-[[nodiscard]] QJsonObject snapshotObject(const QByteArrayView bytes) {
-  const auto parsed = Hyprland::JsonSupport::parseStrictObject(
-      bytes, Hyprland::maximumDesiredStateBytes, 64);
-  return parsed ? *parsed.value : QJsonObject{};
-}
 
 [[nodiscard]] QByteArray pendingBytes(const PendingRecord &pending) {
   const auto kindName = pending.kind == PendingKind::Apply
       ? QStringLiteral("apply")
+      : pending.kind == PendingKind::AvailableApply
+          ? QStringLiteral("available-apply")
       : pending.kind == PendingKind::Recovery
           ? QStringLiteral("recovery")
           : QStringLiteral("display-preview");
@@ -377,6 +433,10 @@ struct PendingRecord final {
        pending.before ? QJsonValue(appliedObject(*pending.before))
                       : QJsonValue::Null},
   };
+  if (pending.kind == PendingKind::AvailableApply) {
+    object.insert(QStringLiteral("nextLogin"), pending.nextLogin
+        ? QJsonValue(nextLoginObject(*pending.nextLogin)) : QJsonValue::Null);
+  }
   auto bytes = Hyprland::JsonSupport::canonicalJson(object);
   bytes.append('\n');
   return bytes;
@@ -386,11 +446,12 @@ struct PendingRecord final {
 parsePendingBytes(const QByteArrayView bytes, const Hyprland::Catalog &catalog,
                   const Hyprland::ActionCatalog &actions) {
   const auto parsed =
-      Hyprland::JsonSupport::parseStrictObject(bytes, 4 * 1024 * 1024, 64);
+      Hyprland::JsonSupport::parseStrictObject(
+          bytes, 2 * Hyprland::maximumDesiredStateBytes + 64 * 1024, 64);
   if (!parsed)
     return std::nullopt;
   const auto object = *parsed.value;
-  static const QSet<QString> expected{
+  QSet<QString> expected{
       QStringLiteral("formatVersion"),
       QStringLiteral("kind"),
       QStringLiteral("phase"),
@@ -401,6 +462,8 @@ parsePendingBytes(const QByteArrayView bytes, const Hyprland::Catalog &catalog,
       QStringLiteral("afterActivation"),
       QStringLiteral("beforeActivation"),
   };
+  if (object.value(QStringLiteral("kind")) == QStringLiteral("available-apply"))
+    expected.insert(QStringLiteral("nextLogin"));
   quint64 expectedRevision = 0;
   const auto beforeDesiredDigest =
       object.value(QStringLiteral("beforeDesiredDigest")).toString();
@@ -418,6 +481,8 @@ parsePendingBytes(const QByteArrayView bytes, const Hyprland::Catalog &catalog,
   const auto kindName = object.value(QStringLiteral("kind")).toString();
   if (kindName == QStringLiteral("apply"))
     kind = PendingKind::Apply;
+  else if (kindName == QStringLiteral("available-apply"))
+    kind = PendingKind::AvailableApply;
   else if (kindName == QStringLiteral("recovery"))
     kind = PendingKind::Recovery;
   else if (kindName == QStringLiteral("display-preview"))
@@ -456,7 +521,7 @@ parsePendingBytes(const QByteArrayView bytes, const Hyprland::Catalog &catalog,
     if (!before)
       return std::nullopt;
   }
-  if ((kind == PendingKind::Apply &&
+  if (((kind == PendingKind::Apply || kind == PendingKind::AvailableApply) &&
        candidate->state.revision != expectedRevision) ||
       ((kind == PendingKind::Recovery ||
         kind == PendingKind::DisplayPreview) &&
@@ -468,6 +533,20 @@ parsePendingBytes(const QByteArrayView bytes, const Hyprland::Catalog &catalog,
       beforeDesiredDigest != after->snapshotDigest) {
     return std::nullopt;
   }
+  std::optional<NextLoginRecord> nextLogin;
+  if (kind == PendingKind::AvailableApply
+      && !object.value(QStringLiteral("nextLogin")).isNull()) {
+    nextLogin = parseNextLoginObject(
+        object.value(QStringLiteral("nextLogin")).toObject(), catalog, actions);
+    if (!nextLogin || nextLogin->generation.revision != expectedRevision
+        || nextLogin->generation.snapshotDigest != beforeDesiredDigest
+        || nextLogin->routingGeneration != after->generation
+        || beforeDesiredDigest == after->snapshotDigest)
+      return std::nullopt;
+  }
+  if (kind == PendingKind::AvailableApply && !nextLogin
+      && beforeDesiredDigest != after->snapshotDigest)
+    return std::nullopt;
   PendingRecord result{
       .kind = kind,
       .phase = phase,
@@ -478,6 +557,7 @@ parsePendingBytes(const QByteArrayView bytes, const Hyprland::Catalog &catalog,
       .snapshotDigest = after->snapshotDigest,
       .after = *after,
       .before = before,
+      .nextLogin = std::move(nextLogin),
   };
   if (QByteArrayView(pendingBytes(result)) != bytes)
     return std::nullopt;
@@ -513,6 +593,9 @@ struct ConfigurationTransaction::Impl final {
   QByteArray lastGoodBytes;
   std::optional<AppliedRecord> applied;
   std::optional<PendingRecord> pending;
+  std::optional<NextLoginRecord> nextLogin;
+  std::optional<DesiredState> observedState;
+  QString observedInstance;
   bool desiredSemanticallyMatchesApplied = false;
 
   Impl(StorePaths storePaths, Hyprland::Catalog scalarCatalog,
@@ -538,8 +621,10 @@ struct ConfigurationTransaction::Impl final {
     result.available = true;
     result.writable = !desired.readOnly && !pending.has_value();
     result.desiredState = desiredBytes;
-    if (appliedState) {
-      result.appliedDesiredState = Hyprland::serializeDesiredState(*appliedState);
+    const auto *sessionState = observedState ? &*observedState
+                                            : appliedState ? &*appliedState : nullptr;
+    if (sessionState) {
+      result.appliedDesiredState = Hyprland::serializeDesiredState(*sessionState);
     }
     result.revision = desired.revision;
     result.catalogDigest = desired.catalogDigest;
@@ -548,6 +633,13 @@ struct ConfigurationTransaction::Impl final {
     if (applied) {
       result.appliedRevision = applied->revision;
       result.generationDigest = applied->generation;
+      result.sessionConfigurationState = QStringLiteral("verified-reload");
+    }
+    if (nextLogin) {
+      result.stagedRevision = nextLogin->generation.revision;
+      result.stagedGenerationDigest = nextLogin->generation.generation;
+      result.sessionConfigurationState = observedState
+          ? QStringLiteral("observed-at-startup") : QStringLiteral("staged");
     }
     if (desired.readOnly) {
       result.applyState = QStringLiteral("retained");
@@ -555,7 +647,8 @@ struct ConfigurationTransaction::Impl final {
     }
     if (applied
         && (applied->snapshotDigest == desiredDigest
-            || desiredSemanticallyMatchesApplied)
+            || desiredSemanticallyMatchesApplied
+            || (observedState && *observedState == desired))
         && !pending) {
       result.applyState = QStringLiteral("current");
       return result;
@@ -563,10 +656,11 @@ struct ConfigurationTransaction::Impl final {
     result.applyState =
         applied ? QStringLiteral("retained") : QStringLiteral("inactive");
     if (pending) {
-      result.requiredActivation = pending->after.requirement;
+      result.requiredActivation = pending->nextLogin
+          ? pending->nextLogin->generation.requirement : pending->after.requirement;
     } else {
       result.requiredActivation = activationRequirementForDelta(
-          appliedState ? &*appliedState : nullptr, desired, catalog
+          sessionState, desired, catalog
       );
     }
     return result;
@@ -714,6 +808,39 @@ struct ConfigurationTransaction::Impl final {
     return true;
   }
 
+  [[nodiscard]] bool crossCheckNextLogin(const NextLoginRecord &record,
+                                        QString &error) const {
+    return crossCheckGeneration(PendingRecord{
+        .candidate = record.state, .candidateBytes = record.stateBytes,
+        .snapshotDigest = record.generation.snapshotDigest,
+        .after = record.generation}, error);
+  }
+
+  [[nodiscard]] StoreOperationResult persistNextLogin(
+      const std::optional<NextLoginRecord> &record) {
+    return record ? store.write(StoreFile::NextLogin, nextLoginBytes(*record))
+                  : store.remove(StoreFile::NextLogin);
+  }
+
+  [[nodiscard]] bool loadNextLogin(QString &error) {
+    nextLogin.reset();
+    const auto stored = store.read(StoreFile::NextLogin);
+    if (stored.status == StoreReadStatus::Missing) return true;
+    if (!stored.present()) { error = stored.errorMessage; return false; }
+    const auto object = Hyprland::JsonSupport::parseStrictObject(
+        stored.bytes, Hyprland::maximumDesiredStateBytes + 64 * 1024, 64);
+    const auto parsed = object
+        ? parseNextLoginObject(*object.value, catalog, actions) : std::nullopt;
+    if (!parsed || nextLoginBytes(*parsed) != stored.bytes || !applied
+        || parsed->routingGeneration != applied->generation
+        || !crossCheckNextLogin(*parsed, error)) {
+      if (error.isEmpty()) error = QStringLiteral("Next-login configuration metadata is inconsistent");
+      return false;
+    }
+    nextLogin = *parsed;
+    return true;
+  }
+
   [[nodiscard]] bool reconcilePending(QString &error) {
     const auto stored = store.read(StoreFile::Pending);
     if (stored.status == StoreReadStatus::Missing)
@@ -731,6 +858,8 @@ struct ConfigurationTransaction::Impl final {
     pending = std::move(*parsed);
     if (!crossCheckGeneration(*pending, error))
       return false;
+    if (pending->nextLogin && !crossCheckNextLogin(*pending->nextLogin, error))
+      return false;
 
     QByteArray currentDesiredBytes;
     DesiredState currentDesired;
@@ -745,7 +874,8 @@ struct ConfigurationTransaction::Impl final {
     const auto desiredIsAfter =
         currentDesired.revision == pending->candidate.revision &&
         currentDesiredDigest == pending->snapshotDigest;
-    if (!desiredIsBefore && !desiredIsAfter) {
+    const auto availableApply = pending->kind == PendingKind::AvailableApply;
+    if ((!desiredIsBefore && !desiredIsAfter) || (availableApply && !desiredIsBefore)) {
       error = QStringLiteral(
           "Pending recovery found an unrelated desired snapshot");
       return false;
@@ -823,16 +953,16 @@ struct ConfigurationTransaction::Impl final {
 
     // "committing" is the durable success decision written only after the
     // executor proved the exact nonce. Roll forward every mirror.
-    if ((activationIsAfter && (!desiredIsAfter || !lastGoodIsAfter)) ||
-        (lastGoodIsAfter && !desiredIsAfter)) {
+    if ((activationIsAfter && ((!availableApply && !desiredIsAfter) || !lastGoodIsAfter)) ||
+        (lastGoodIsAfter && !availableApply && !desiredIsAfter)) {
       error = QStringLiteral(
           "Confirmed transaction mirrors violate durable write order");
       return false;
     }
-    if (!store.write(StoreFile::Desired, pending->candidateBytes).success ||
+    if ((!availableApply && !store.write(StoreFile::Desired, pending->candidateBytes).success) ||
         !store.write(StoreFile::LastGood, pending->candidateBytes).success ||
         !store.write(StoreFile::Activation, appliedBytes(pending->after))
-             .success) {
+             .success || !persistNextLogin(pending->nextLogin).success) {
       error = QStringLiteral(
           "Cannot roll forward a confirmed compositor transaction");
       return false;
@@ -996,7 +1126,10 @@ struct ConfigurationTransaction::Impl final {
       const QDateTime &createdAt,
       const PendingKind kind,
       DesiredState candidate,
-      QByteArray candidateBytes
+      QByteArray candidateBytes,
+      std::optional<NextLoginRecord> staged = std::nullopt,
+      const SessionGenerationSelection &selection = {},
+      const QString &targetInstanceSignature = {}
   ) {
     const auto safetyErrors = Hyprland::validateManagedActivationSafety(
         candidate, catalog
@@ -1008,11 +1141,12 @@ struct ConfigurationTransaction::Impl final {
     }
     const auto candidateDigest = hashBytes(candidateBytes);
     auto requirement = activationRequirementForDelta(
-        appliedState ? &*appliedState : nullptr, candidate, catalog
+        observedState ? &*observedState : appliedState ? &*appliedState : nullptr,
+        candidate, catalog
     );
     const auto directory = generations.directoryForNonce(nonce);
     auto rendered = renderGeneration(candidate, catalog, actions, directory,
-                                     paths.userCustomPath(), nonce, createdAt);
+                                     paths.userCustomPath(), nonce, createdAt, selection);
     if (!rendered) {
       const auto deferred =
           std::ranges::any_of(rendered.errors, [](const auto &item) {
@@ -1050,10 +1184,17 @@ struct ConfigurationTransaction::Impl final {
             },
         .before = applied,
     };
+    if (staged) {
+      staged->routingGeneration = transaction.after.generation;
+      transaction.nextLogin = std::move(staged);
+    }
     QString verificationError;
     if (!crossCheckGeneration(transaction, verificationError)) {
       return fail(QStringLiteral("VerificationFailed"), verificationError);
     }
+    if (transaction.nextLogin
+        && !crossCheckNextLogin(*transaction.nextLogin, verificationError))
+      return fail(QStringLiteral("VerificationFailed"), verificationError);
     const auto persisted =
         store.write(StoreFile::Pending, pendingBytes(transaction));
     if (!persisted.success) {
@@ -1075,6 +1216,7 @@ struct ConfigurationTransaction::Impl final {
                 .entrypoint = published.generation->entrypoint,
                 .manifest = published.generation->manifest,
                 .requirement = requirement,
+                .targetInstanceSignature = targetInstanceSignature,
             },
     };
   }
@@ -1106,15 +1248,85 @@ struct ConfigurationTransaction::Impl final {
       return fail(QStringLiteral("RevisionExhausted"),
                   QStringLiteral("The desired revision cannot advance"));
 
-    DesiredState candidate = recovery ? *appliedState : desired;
+    DesiredState candidate = recovery
+        ? (observedState ? *observedState : *appliedState) : desired;
     if (recovery)
       candidate.revision = expectedRevision + 1;
     auto candidateBytes = Hyprland::serializeDesiredState(candidate);
     return stageCandidate(
         expectedRevision, nonce, createdAt,
         recovery ? PendingKind::Recovery : PendingKind::Apply,
-        std::move(candidate), std::move(candidateBytes)
+        std::move(candidate), std::move(candidateBytes), std::nullopt, {},
+        recovery ? observedInstance : QString{}
     );
+  }
+
+  [[nodiscard]] AuthorityResult prepareAvailable(
+      const quint64 expectedRevision, const QString &nonce,
+      const QDateTime &createdAt, const QString &instanceSignature) {
+    if (!initialized || failed || !appliedState || !applied)
+      return fail(QStringLiteral("Unavailable"),
+                  QStringLiteral("A known managed session baseline is required"));
+    if (desired.readOnly)
+      return fail(QStringLiteral("ReadOnly"), QStringLiteral("The desired snapshot is read-only"));
+    if (pending)
+      return fail(QStringLiteral("ApplyFailed"), QStringLiteral("A compositor transaction is already pending"));
+    if (expectedRevision != desired.revision)
+      return fail(QStringLiteral("StaleRevision"), QStringLiteral("The desired revision changed"));
+    if (instanceSignature.isEmpty())
+      return fail(QStringLiteral("VerificationFailed"), QStringLiteral("The current compositor instance is unavailable"));
+    if (observedState && observedInstance != instanceSignature)
+      return fail(QStringLiteral("VerificationFailed"), QStringLiteral(
+          "The compositor session changed after its startup configuration was observed"));
+    if (nextLogin && !observedState
+        && instanceSignature != nextLogin->currentInstanceSignature)
+      return fail(QStringLiteral("ActivationRequired"), QStringLiteral(
+          "The next-sign-in configuration has not been observed in this compositor session; its reload baseline is unknown"));
+
+    const auto &baseline = observedState ? *observedState : *appliedState;
+    auto candidate = reloadableDesiredState(baseline, desired, catalog);
+    auto candidateBytes = Hyprland::serializeDesiredState(candidate);
+    const auto parsed = Hyprland::parseDesiredState(candidateBytes, catalog, actions);
+    if (!parsed || parsed.value->readOnly
+        || activationRequirementForDelta(&baseline, candidate, catalog)
+            != ActivationRequirement::Reload)
+      return fail(QStringLiteral("VerificationFailed"),
+                  QStringLiteral("The available configuration is not a valid reload-only snapshot"));
+    if (candidate == desired)
+      return stageCandidate(expectedRevision, nonce, createdAt,
+          PendingKind::AvailableApply, std::move(candidate), std::move(candidateBytes),
+          std::nullopt, {}, instanceSignature);
+
+    const auto safetyErrors = Hyprland::validateManagedActivationSafety(desired, catalog);
+    if (!safetyErrors.isEmpty())
+      return fail(QStringLiteral("VerificationFailed"), describeErrors(safetyErrors));
+    const auto startupNonce = hashBytes(QByteArrayLiteral("next-login:") + nonce.toUtf8());
+    const auto startupDirectory = generations.directoryForNonce(startupNonce);
+    auto rendered = renderGeneration(desired, catalog, actions, startupDirectory,
+        paths.userCustomPath(), startupNonce, createdAt,
+        SessionGenerationSelection{.recordSessionSelection = true});
+    if (!rendered)
+      return fail(QStringLiteral("VerificationFailed"), describeErrors(rendered.errors));
+    const auto published = generations.publish(*rendered.value);
+    if (!published.success || !published.generation)
+      return fail(QStringLiteral("VerificationFailed"), published.errorMessage);
+    NextLoginRecord staged{
+        .state = desired, .stateBytes = desiredBytes,
+        .generation = AppliedRecord{
+            .revision = desired.revision, .snapshotDigest = desiredDigest,
+            .generation = published.generation->id, .nonce = startupNonce,
+            .entrypoint = published.generation->entrypoint,
+            .requirement = activationRequirementForDelta(&baseline, desired, catalog)},
+        .currentInstanceSignature = instanceSignature,
+    };
+    return stageCandidate(expectedRevision, nonce, createdAt,
+        PendingKind::AvailableApply, std::move(candidate), std::move(candidateBytes),
+        std::move(staged), SessionGenerationSelection{
+            .recordSessionSelection = true,
+            .currentInstanceSignature = instanceSignature,
+            .nextLoginNonce = startupNonce,
+            .nextLoginEntrypoint = published.generation->entrypoint,
+            .priorEntrypoint = applied->entrypoint}, instanceSignature);
   }
 
   [[nodiscard]] AuthorityResult prepareDisplay(
@@ -1137,10 +1349,11 @@ struct ConfigurationTransaction::Impl final {
       return fail(QStringLiteral("StaleRevision"),
                   QStringLiteral("The desired revision changed"));
     const auto exactAppliedBaseline = applied && appliedState
-        && applied->revision == desired.revision
-        && (applied->snapshotDigest == desiredDigest
-            || desiredSemanticallyMatchesApplied)
-        && *appliedState == desired;
+        && ((observedState && *observedState == desired)
+            || (applied->revision == desired.revision
+                && (applied->snapshotDigest == desiredDigest
+                    || desiredSemanticallyMatchesApplied)
+                && *appliedState == desired));
     if (!exactAppliedBaseline) {
       return fail(
           QStringLiteral("DisplayScopeConflict"),
@@ -1158,7 +1371,8 @@ struct ConfigurationTransaction::Impl final {
     }
     return stageCandidate(
         expectedRevision, nonce, createdAt, PendingKind::DisplayPreview,
-        candidate.value->state, candidate.value->bytes
+        candidate.value->state, candidate.value->bytes,
+        std::nullopt, {}, observedInstance
     );
   }
 };
@@ -1193,7 +1407,8 @@ AuthorityResult ConfigurationTransaction::initialize() {
   impl_->initialized = true;
   impl_->loadState = QStringLiteral("normal");
   QString error;
-  if (!impl_->reconcilePending(error) || !impl_->loadSnapshots(error)) {
+  if (!impl_->reconcilePending(error) || !impl_->loadSnapshots(error)
+      || !impl_->loadNextLogin(error)) {
     impl_->failed = true;
     impl_->loadState = QStringLiteral("unavailable");
     impl_->generations.shutdown();
@@ -1360,6 +1575,28 @@ ConfigurationTransaction::prepareApply(const quint64 expectedRevision,
 }
 
 AuthorityResult
+ConfigurationTransaction::prepareAvailableApply(
+    const quint64 expectedRevision, const QString &nonce,
+    const QDateTime &createdAt, const QString &instanceSignature) {
+  return impl_->prepareAvailable(expectedRevision, nonce, createdAt, instanceSignature);
+}
+
+void ConfigurationTransaction::observeSessionConfiguration(
+    const SessionConfigurationObservation &observation) {
+  if (!impl_->initialized || impl_->failed || impl_->pending) return;
+  impl_->observedState.reset();
+  impl_->observedInstance.clear();
+  if (!observation.success || !observation.loadedAtStartup
+      || observation.instanceSignature.isEmpty() || !impl_->nextLogin
+      || observation.selectedNonce != impl_->nextLogin->generation.nonce)
+    return;
+  QString error;
+  if (!impl_->crossCheckNextLogin(*impl_->nextLogin, error)) return;
+  impl_->observedState = impl_->nextLogin->state;
+  impl_->observedInstance = observation.instanceSignature;
+}
+
+AuthorityResult
 ConfigurationTransaction::prepareRecovery(const quint64 expectedRevision,
                                           const QString &nonce,
                                           const QDateTime &createdAt) {
@@ -1396,6 +1633,9 @@ ConfigurationTransaction::commitApply(const QString &generation) {
   }
   QString verificationError;
   if (!impl_->crossCheckGeneration(*impl_->pending, verificationError))
+    return impl_->fail(QStringLiteral("VerificationFailed"), verificationError);
+  if (impl_->pending->nextLogin
+      && !impl_->crossCheckNextLogin(*impl_->pending->nextLogin, verificationError))
     return impl_->fail(QStringLiteral("VerificationFailed"), verificationError);
   auto committing = *impl_->pending;
   committing.phase = PendingPhase::Committing;
@@ -1453,6 +1693,11 @@ ConfigurationTransaction::commitApply(const QString &generation) {
     return durableFailure(QStringLiteral("PersistenceFailed"),
                           persisted.errorMessage);
   }
+  persisted = impl_->persistNextLogin(impl_->pending->nextLogin);
+  if (!persisted.success) {
+    impl_->failed = true;
+    return durableFailure(QStringLiteral("PersistenceFailed"), persisted.errorMessage);
+  }
   const auto publishesDesired =
       impl_->pending->kind == PendingKind::Recovery ||
       impl_->pending->kind == PendingKind::DisplayPreview;
@@ -1477,6 +1722,9 @@ ConfigurationTransaction::commitApply(const QString &generation) {
   impl_->applied = committed.after;
   impl_->appliedState = committed.candidate;
   impl_->lastGoodBytes = committed.candidateBytes;
+  impl_->nextLogin = committed.nextLogin;
+  impl_->observedState.reset();
+  impl_->observedInstance.clear();
   impl_->desiredSemanticallyMatchesApplied = false;
   return {
       .success = true,

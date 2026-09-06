@@ -125,6 +125,17 @@ void appendSurfaceMatrixFailures(
                                     activationRequirementName(actual)
                                 ));
         }
+        const auto projected = reloadableDesiredState(before, after, catalog);
+        const auto projectedRequirement = activationRequirementForDelta(
+            &before, projected, catalog
+        );
+        const auto &expectedValues = expected == ActivationRequirement::Reload
+            ? after.*member : before.*member;
+        if (projectedRequirement != ActivationRequirement::Reload
+            || projected.*member != expectedValues) {
+            failures.append(QStringLiteral("%1 %2: reloadable projection changed a held collection or lost a reloadable change")
+                                .arg(surfaceId, operation));
+        }
     };
     const auto checkBothDirections = [&](
         const QString &operation,
@@ -165,6 +176,74 @@ class CompositorActivationRequirementTest final : public QObject
     Q_OBJECT
 
 private slots:
+    void reloadableProjectionPreservesScalarIntentAndMetadata()
+    {
+        const auto catalog = classifierCatalog();
+        DesiredState baseline;
+        baseline.revision = 3;
+        baseline.overrides.insert(QStringLiteral("restart-option"), false);
+        DesiredState desired = baseline;
+        desired.revision = 4;
+        desired.targetHyprland = QStringLiteral("0.56.2");
+        desired.catalogDigest = QStringLiteral("desired-catalog");
+        desired.actionCatalogDigest = QStringLiteral("desired-actions");
+        desired.overrides.remove(QStringLiteral("restart-option"));
+        desired.overrides.insert(QStringLiteral("session-option"), true);
+        desired.overrides.insert(QStringLiteral("reload-option"), 5);
+        const auto original = desired;
+        const auto projected = reloadableDesiredState(baseline, desired, catalog);
+        QCOMPARE(desired, original);
+        QCOMPARE(projected.revision, desired.revision);
+        QCOMPARE(projected.targetHyprland, desired.targetHyprland);
+        QCOMPARE(projected.catalogDigest, desired.catalogDigest);
+        QCOMPARE(projected.actionCatalogDigest, desired.actionCatalogDigest);
+        QCOMPARE(projected.overrides.value(QStringLiteral("reload-option")), QJsonValue(5));
+        QVERIFY(projected.overrides.contains(QStringLiteral("restart-option")));
+        QCOMPARE(projected.overrides.value(QStringLiteral("restart-option")), QJsonValue(false));
+        QVERIFY(!projected.overrides.contains(QStringLiteral("session-option")));
+        QCOMPARE(activationRequirementForDelta(&baseline, projected, catalog),
+                 ActivationRequirement::Reload);
+        // Reversing explicit override/inheritance remains exact too.
+        const auto reverse = reloadableDesiredState(desired, baseline, catalog);
+        QVERIFY(!reverse.overrides.contains(QStringLiteral("restart-option")));
+        QCOMPARE(reverse.overrides.value(QStringLiteral("session-option")), QJsonValue(true));
+        QVERIFY(!reverse.overrides.contains(QStringLiteral("reload-option")));
+    }
+
+    void changedCurveStructureHoldsDependentAnimations()
+    {
+        auto catalog = classifierCatalog();
+        for (auto &definition : catalog.complexSurfaces) {
+            if (definition.id == QStringLiteral("animations")) {
+                definition.applyMode = ApplyMode::Reload;
+            }
+        }
+        DesiredState baseline;
+        baseline.curves = {bezierCurve(QStringLiteral("old-id"), QStringLiteral("ease"))};
+        AnimationConfiguration animation;
+        animation.id = QStringLiteral("windows");
+        animation.name = QStringLiteral("windows");
+        animation.curve = QStringLiteral("ease");
+        baseline.animations = {animation};
+        auto desired = baseline;
+        desired.curves = {springCurve(QStringLiteral("new-id"), QStringLiteral("bounce"))};
+        desired.animations[0].curve = QStringLiteral("bounce");
+        desired.overrides.insert(QStringLiteral("reload-option"), 9);
+        const auto held = reloadableDesiredState(baseline, desired, catalog);
+        QCOMPARE(held.curves, baseline.curves);
+        QCOMPARE(held.animations, baseline.animations);
+        QCOMPARE(held.overrides, desired.overrides);
+        QCOMPARE(activationRequirementForDelta(&baseline, held, catalog),
+                 ActivationRequirement::Reload);
+
+        desired = baseline;
+        desired.curves[0] = bezierCurve(QStringLiteral("renamed-id"), QStringLiteral("ease"), 0.05);
+        desired.animations[0].speed = 4;
+        const auto tuning = reloadableDesiredState(baseline, desired, catalog);
+        QCOMPARE(tuning.curves, desired.curves);
+        QCOMPARE(tuning.animations, desired.animations);
+    }
+
     void namesAndInvalidFallbackRemainStable()
     {
         QCOMPARE(

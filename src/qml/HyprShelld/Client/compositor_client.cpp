@@ -476,6 +476,24 @@ QString CompositorClient::requiredActivation() const
     return requiredActivation_;
 }
 QString CompositorClient::generationDigest() const { return generationDigest_; }
+qulonglong CompositorClient::stagedRevision() const { return stagedRevision_; }
+QString CompositorClient::stagedGenerationDigest() const
+{
+    return stagedGenerationDigest_;
+}
+QString CompositorClient::sessionConfigurationState() const
+{
+    return available_ ? sessionConfigurationState_ : QStringLiteral("unavailable");
+}
+bool CompositorClient::desiredStaged() const
+{
+    return available_ && sessionConfigurationState_ == QStringLiteral("staged")
+        && stagedRevision_ == revision_ && appliedRevision_ == revision_
+        && isDigest(stagedGenerationDigest_)
+        && applyState_ == QStringLiteral("retained")
+        && (requiredActivation_ == QStringLiteral("restart")
+            || requiredActivation_ == QStringLiteral("session"));
+}
 QVariantMap CompositorClient::snapshot() const { return snapshot_; }
 bool CompositorClient::catalogAvailable() const { return catalogAvailable_; }
 bool CompositorClient::allOptionsAvailable() const
@@ -676,8 +694,10 @@ bool CompositorClient::retryApplyAvailable() const
         && displayConfirmationState_ == QStringLiteral("idle")
         && (applyState_ == QStringLiteral("retained")
             || applyState_ == QStringLiteral("failed"))
-        && appliedRevision_ != revision_
-        && requiredActivation_ == QStringLiteral("reload");
+        && !desiredStaged()
+        && (requiredActivation_ == QStringLiteral("reload")
+            || requiredActivation_ == QStringLiteral("restart")
+            || requiredActivation_ == QStringLiteral("session"));
 }
 bool CompositorClient::recoveryAvailable() const
 {
@@ -686,7 +706,6 @@ bool CompositorClient::recoveryAvailable() const
         && managementState_ == QStringLiteral("managed")
         && displayConfirmationState_ == QStringLiteral("idle")
         && isDigest(generationDigest_)
-        && appliedRevision_ != revision_
         && (applyState_ == QStringLiteral("retained")
             || applyState_ == QStringLiteral("failed"));
 }
@@ -2333,6 +2352,9 @@ bool CompositorClient::applyProperties(
         QStringLiteral("ApplyState"),
         QStringLiteral("RequiredActivation"),
         QStringLiteral("GenerationDigest"),
+        QStringLiteral("StagedRevision"),
+        QStringLiteral("StagedGenerationDigest"),
+        QStringLiteral("SessionConfigurationState"),
         QStringLiteral("DisplayConfirmationState"),
         QStringLiteral("DisplayConfirmationRevision"),
         QStringLiteral("DisplayConfirmationDeadlineMs"),
@@ -2405,6 +2427,9 @@ bool CompositorClient::applyProperties(
     auto nextApplyState = applyState_;
     auto nextRequiredActivation = requiredActivation_;
     auto nextGenerationDigest = generationDigest_;
+    auto nextStagedRevision = stagedRevision_;
+    auto nextStagedGenerationDigest = stagedGenerationDigest_;
+    auto nextSessionConfigurationState = sessionConfigurationState_;
     auto nextConfirmationState = displayConfirmationState_;
     auto nextConfirmationRevision = displayConfirmationRevision_;
     auto nextConfirmationDeadline = displayConfirmationDeadlineMs_;
@@ -2430,6 +2455,9 @@ bool CompositorClient::applyProperties(
         || !string(QStringLiteral("ApplyState"), nextApplyState)
         || !string(QStringLiteral("RequiredActivation"), nextRequiredActivation)
         || !string(QStringLiteral("GenerationDigest"), nextGenerationDigest)
+        || !unsignedInteger(QStringLiteral("StagedRevision"), nextStagedRevision)
+        || !string(QStringLiteral("StagedGenerationDigest"), nextStagedGenerationDigest)
+        || !string(QStringLiteral("SessionConfigurationState"), nextSessionConfigurationState)
         || !string(
             QStringLiteral("DisplayConfirmationState"),
             nextConfirmationState
@@ -2490,6 +2518,15 @@ bool CompositorClient::applyProperties(
             QStringLiteral("none"), QStringLiteral("reload"),
             QStringLiteral("restart"), QStringLiteral("session"),
         }.contains(nextRequiredActivation)
+        || !QStringList{
+            QStringLiteral("unavailable"), QStringLiteral("verified-reload"),
+            QStringLiteral("staged"), QStringLiteral("observed-at-startup"),
+        }.contains(nextSessionConfigurationState)
+        || (!nextStagedGenerationDigest.isEmpty()
+            && !isDigest(nextStagedGenerationDigest))
+        || (nextStagedGenerationDigest.isEmpty() != (nextStagedRevision == 0))
+        || (nextSessionConfigurationState == QStringLiteral("staged")
+            && !isDigest(nextStagedGenerationDigest))
         || !QStringList{
             QStringLiteral("idle"),
             QStringLiteral("awaiting-confirmation"),
@@ -2586,11 +2623,17 @@ bool CompositorClient::applyProperties(
     if (nextAppliedRevision != appliedRevision_
         || nextApplyState != applyState_
         || nextRequiredActivation != requiredActivation_
-        || nextGenerationDigest != generationDigest_) {
+        || nextGenerationDigest != generationDigest_
+        || nextStagedRevision != stagedRevision_
+        || nextStagedGenerationDigest != stagedGenerationDigest_
+        || nextSessionConfigurationState != sessionConfigurationState_) {
         appliedRevision_ = nextAppliedRevision;
         applyState_ = nextApplyState;
         requiredActivation_ = nextRequiredActivation;
         generationDigest_ = nextGenerationDigest;
+        stagedRevision_ = nextStagedRevision;
+        stagedGenerationDigest_ = nextStagedGenerationDigest;
+        sessionConfigurationState_ = nextSessionConfigurationState;
         emit applyStateChanged();
         emitAllOptionGroupsChanged();
     }
@@ -3169,7 +3212,9 @@ void CompositorClient::verifySnapshotReplacement(
                         refresh();
                         return;
                     }
-                    if (requiredActivation_ != QStringLiteral("reload")
+                    if ((requiredActivation_ != QStringLiteral("reload")
+                            && requiredActivation_ != QStringLiteral("restart")
+                            && requiredActivation_ != QStringLiteral("session"))
                         || (applyState_ != QStringLiteral("retained")
                             && applyState_ != QStringLiteral("failed"))) {
                         finishMutation();
@@ -3233,16 +3278,7 @@ void CompositorClient::sendApplyRequest(
             if (ownerGeneration != ownerGeneration_) return;
             if (reply.type() == QDBusMessage::ErrorMessage) {
                 if (isAmbiguousReplyError(reply.errorName())) {
-                    const auto alreadyCurrent =
-                        advertisedRevision_ == request.revision
-                        && advertisedCatalogDigest_ == request.catalogDigest
-                        && advertisedActionCatalogDigest_
-                            == request.actionCatalogDigest
-                        && appliedRevision_ == request.revision
-                        && applyState_ == QStringLiteral("current")
-                        && requiredActivation_ == QStringLiteral("none")
-                        && isDigest(generationDigest_);
-                    if (alreadyCurrent) {
+                    if (applyOutcomeConfirmed(request)) {
                         finishMutation();
                         refresh();
                     } else if (!retry) {
@@ -3278,6 +3314,24 @@ void CompositorClient::sendApplyRequest(
     );
 }
 
+bool CompositorClient::applyOutcomeConfirmed(const ApplyRequest &request) const
+{
+    return advertisedAvailable_
+        && advertisedRevision_ == request.revision
+        && advertisedCatalogDigest_ == request.catalogDigest
+        && advertisedActionCatalogDigest_ == request.actionCatalogDigest
+        && appliedRevision_ == request.revision
+        && isDigest(generationDigest_)
+        && ((applyState_ == QStringLiteral("current")
+                && requiredActivation_ == QStringLiteral("none"))
+            || (sessionConfigurationState_ == QStringLiteral("staged")
+                && stagedRevision_ == request.revision
+                && isDigest(stagedGenerationDigest_)
+                && applyState_ == QStringLiteral("retained")
+                && (requiredActivation_ == QStringLiteral("restart")
+                    || requiredActivation_ == QStringLiteral("session"))));
+}
+
 void CompositorClient::reconcileApplyOutcome(const ApplyRequest &request)
 {
     const auto operation = optionGroupApplyOperation(request.group);
@@ -3303,21 +3357,13 @@ void CompositorClient::reconcileApplyOutcome(const ApplyRequest &request)
             if (ownerGeneration != ownerGeneration_) return;
             const auto confirmed = !reply.isError()
                 && applyProperties(reply.value(), true)
-                && advertisedAvailable_
-                && advertisedRevision_ == request.revision
-                && advertisedCatalogDigest_ == request.catalogDigest
-                && advertisedActionCatalogDigest_
-                    == request.actionCatalogDigest
-                && appliedRevision_ == request.revision
-                && applyState_ == QStringLiteral("current")
-                && requiredActivation_ == QStringLiteral("none")
-                && isDigest(generationDigest_);
+                && applyOutcomeConfirmed(request);
             finishMutation();
             if (!confirmed) {
                 setError(
                     operation,
                     clientErrorPrefix + QStringLiteral("ApplyUnconfirmed"),
-                    QStringLiteral("The compositor reload outcome could not be confirmed")
+                    QStringLiteral("The compositor apply or staging outcome could not be confirmed")
                 );
             }
             refresh();
@@ -3341,6 +3387,7 @@ void CompositorClient::setAvailable(const bool available)
     if (available == available_) return;
     available_ = available;
     emit availableChanged();
+    emit applyStateChanged();
     emitAllOptionGroupsChanged();
 }
 
@@ -3542,9 +3589,10 @@ bool CompositorClient::optionGroupAvailable(const OptionGroup group) const
         && revision_ != std::numeric_limits<qulonglong>::max()
         && managementState_ == QStringLiteral("managed")
         && displayConfirmationState_ == QStringLiteral("idle")
-        && applyState_ == QStringLiteral("current")
-        && appliedRevision_ == revision_
-        && requiredActivation_ == QStringLiteral("none");
+        && ((applyState_ == QStringLiteral("current")
+                && appliedRevision_ == revision_
+                && requiredActivation_ == QStringLiteral("none"))
+            || desiredStaged());
 }
 
 CompositorClient::OptionGroupState *CompositorClient::optionGroupState(

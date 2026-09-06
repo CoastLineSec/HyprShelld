@@ -21,6 +21,8 @@ Page {
     property string managementState: "unmanaged"
     property string applyState: "unavailable"
     property string requiredActivation: "none"
+    property string sessionConfigurationState: "unavailable"
+    property bool desiredStaged: false
     property string confirmationState: "idle"
     property string inputDevicesErrorName: ""
     property string inputDevicesErrorMessage: ""
@@ -457,13 +459,17 @@ Page {
         }
         if (root.sharedMutationBusy)
             return qsTr("A shared compositor setting is changing. Device changes remain locked until that transition is verified.");
+        if (root.desiredStaged)
+            return qsTr("Reloadable changes are verified. The remaining saved configuration is staged for your next sign-in and is not active in this session.%1").arg(sharedDetail);
+        if (root.sessionConfigurationState === "observed-at-startup" && root.applyState === "current")
+            return qsTr("The saved configuration was observed at compositor startup and verified.%1").arg(sharedDetail);
         if (root.applyState === "retained"
                 || root.applyState === "failed"
                 || root.applyState === "inactive") {
             if (root.requiredActivation === "restart")
-                return qsTr("The device records were saved, but Hyprland must be restarted and verified before they become active. The running input configuration was not partially changed.%1").arg(sharedDetail);
+                return qsTr("The device records are saved but still need staging for your next sign-in. Retry apply to stage the saved input configuration.%1").arg(sharedDetail);
             if (root.requiredActivation === "session")
-                return qsTr("The device records were saved, but they require a verified new session before they become active.%1").arg(sharedDetail);
+                return qsTr("The device records are saved but still need staging for your next sign-in. Retry apply to stage the saved input configuration.%1").arg(sharedDetail);
             return root.retryApplyAvailable
                 ? qsTr("The desired compositor settings were saved but are not active. Retry the exact revision or restore the last working configuration.%1").arg(sharedDetail)
                 : qsTr("The desired compositor state is not active. Review recovery before making another change.%1").arg(sharedDetail);
@@ -1226,7 +1232,7 @@ Page {
 
                         Label {
                             Layout.fillWidth: true
-                            text: qsTr("Adding, removing, reordering, retargeting, enabling, or changing any override saves a Restart-required desired revision. The editor does not claim stable hardware identity or mutate the running input stack in place.")
+                            text: qsTr("Changes are staged for the next sign-in after apply succeeds. Device names are session-assigned selectors, not stable hardware identities.")
                             color: ShellTheme.warningContainerForeground
                             font.pixelSize: 12
                             wrapMode: Text.Wrap
@@ -1556,7 +1562,7 @@ Page {
                                     : (root.busyOperation === "compositor-apply"
                                         || root.busyOperation === "input-devices-apply")
                                         ? qsTr("Applying…")
-                                        : qsTr("Save for restart")
+                                        : qsTr("Save device settings")
                                 highlighted: true
                                 enabled: root.saveEnabled
                                 Accessible.name: qsTr("Save the validated per-device collection")

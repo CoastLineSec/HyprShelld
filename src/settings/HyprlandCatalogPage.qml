@@ -18,6 +18,9 @@ Page {
     property string managementState: "unmanaged"
     property string applyState: "unavailable"
     property string requiredActivation: "none"
+    property string sessionConfigurationState: "unavailable"
+    property bool desiredStaged: false
+    property bool retryApplyAvailable: false
     property string errorName: ""
     property string errorMessage: ""
     property var allOptions: []
@@ -28,6 +31,8 @@ Page {
     property var draftValues: ({})
     property bool projectionInitialized: false
     property bool externalChangeWhileEditing: false
+    property string projectionCategoryId: ""
+    property var categoryDrafts: ({})
     property string selectedModule: ""
     property string searchText: ""
     property string tierFilter: "all"
@@ -35,6 +40,7 @@ Page {
     signal backRequested
     signal saveRequested(var values)
     signal refreshRequested
+    signal retryApplyRequested
     signal openSurfaceRequested(string pageId)
 
     readonly property bool revisionTokenValid: /^(0|[1-9][0-9]*)$/.test(revisionToken)
@@ -121,9 +127,10 @@ Page {
     }
 
     function optionsForCategory() {
-        const allowed = new Set(root.modules);
-        return root.listValue(root.allOptions).filter(option => option && typeof option === "object" && allowed.has(String(option.module || ""))).sort((left, right) => {
-            const moduleDelta = root.modules.indexOf(left.module) - root.modules.indexOf(right.module);
+        const categoryModules = root.modulesForCategory(root.categoryId);
+        const allowed = new Set(categoryModules);
+        return root.listValue(root.allOptions).filter(option => option && typeof option === "object" && option.id !== "hyprland.debug.manual_crash" && allowed.has(String(option.module || ""))).sort((left, right) => {
+            const moduleDelta = categoryModules.indexOf(left.module) - categoryModules.indexOf(right.module);
             if (moduleDelta !== 0)
                 return moduleDelta;
             return String(left.path || left.id).localeCompare(String(right.path || right.id));
@@ -149,7 +156,7 @@ Page {
         if (!source || typeof source !== "object" || Array.isArray(source))
             return null;
         const values = {};
-        for (const option of root.listValue(root.categoryOptions)) {
+        for (const option of root.optionsForCategory()) {
             if (!option || typeof option.id !== "string" || !Object.prototype.hasOwnProperty.call(source, option.id)) {
                 return null;
             }
@@ -162,6 +169,26 @@ Page {
         const incoming = root.relevantValues(root.allValues);
         if (incoming === null)
             return;
+        if (root.projectionCategoryId !== root.categoryId) {
+            const drafts = root.clone(root.categoryDrafts) || {};
+            if (root.projectionInitialized && root.projectionCategoryId.length > 0) {
+                drafts[root.projectionCategoryId] = {
+                    synchronizedValues: root.clone(root.synchronizedValues),
+                    draftValues: root.clone(root.draftValues),
+                    externalChangeWhileEditing: root.externalChangeWhileEditing
+                };
+            }
+            const restored = drafts[root.categoryId];
+            root.categoryDrafts = drafts;
+            root.projectionCategoryId = root.categoryId;
+            root.projectionInitialized = false;
+            if (restored) {
+                root.synchronizedValues = root.clone(restored.synchronizedValues);
+                root.draftValues = root.clone(restored.draftValues);
+                root.externalChangeWhileEditing = restored.externalChangeWhileEditing;
+                root.projectionInitialized = true;
+            }
+        }
         if (!root.projectionInitialized || force) {
             root.synchronizedValues = root.clone(incoming);
             root.draftValues = root.clone(incoming);
@@ -171,6 +198,11 @@ Page {
         }
         if (root.valuesEqual(incoming, root.synchronizedValues))
             return;
+        if (root.valuesEqual(incoming, root.draftValues)) {
+            root.synchronizedValues = root.clone(incoming);
+            root.externalChangeWhileEditing = false;
+            return;
+        }
         if (root.draftDirty) {
             root.externalChangeWhileEditing = true;
             return;
@@ -231,8 +263,12 @@ Page {
         }
         if (root.busy)
             return qsTr("Saving and verifying the desired Hyprland Lua state…");
+        if (root.desiredStaged)
+            return qsTr("Reloadable changes are verified. The remaining saved configuration is staged for your next sign-in and is not active in this session.");
+        if (root.sessionConfigurationState === "observed-at-startup" && root.applyState === "current")
+            return qsTr("The saved configuration was observed at compositor startup and verified.");
         if (root.applyState !== "current") {
-            return root.requiredActivation === "restart" ? qsTr("The saved state needs a compositor restart to activate.") : root.requiredActivation === "session" ? qsTr("The saved state activates in the next session.") : qsTr("The saved state is waiting for a verified reload.");
+            return root.requiredActivation === "restart" || root.requiredActivation === "session" ? qsTr("The changes are saved but still need staging for your next sign-in. Retry apply to verify reloadable changes and stage the rest.") : qsTr("The saved state is waiting for a verified reload.");
         }
         return "";
     }
@@ -242,8 +278,7 @@ Page {
     onCategoryIdChanged: {
         root.selectedModule = "";
         root.searchText = "";
-        root.projectionInitialized = false;
-        root.synchronizeProjection(true);
+        root.synchronizeProjection(false);
     }
     Component.onCompleted: root.synchronizeProjection(true)
 
@@ -342,6 +377,18 @@ Page {
                     visible: root.externalChangeWhileEditing
                     text: qsTr("Load Current")
                     onClicked: root.synchronizeProjection(true)
+                }
+
+                Button {
+                    objectName: "catalogRetryApplyButton"
+                    visible: root.retryApplyAvailable && !root.externalChangeWhileEditing
+                    enabled: root.retryApplyAvailable && !root.busy
+                    text: qsTr("Retry apply")
+                    implicitHeight: 44
+                    onClicked: {
+                        if (root.retryApplyAvailable && !root.busy && !root.externalChangeWhileEditing)
+                            root.retryApplyRequested();
+                    }
                 }
 
                 Button {
@@ -495,10 +542,7 @@ Page {
                     text: qsTr("Discard")
                     visible: root.draftDirty
                     enabled: !root.busy
-                    onClicked: {
-                        root.draftValues = root.clone(root.synchronizedValues);
-                        root.externalChangeWhileEditing = false;
-                    }
+                    onClicked: root.synchronizeProjection(true)
                 }
 
                 Button {

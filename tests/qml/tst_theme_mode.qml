@@ -92,6 +92,9 @@ TestCase {
         );
         verify(window !== null);
         const selector = window.selector;
+        waitForRendering(selector);
+        window.requestActivate();
+        tryCompare(window, "active", true);
         const automatic = findChild(selector, "themeMode-automatic");
         const light = findChild(selector, "themeMode-light");
         const dark = findChild(selector, "themeMode-dark");
@@ -148,6 +151,75 @@ TestCase {
         compare(light.checked, true);
         compare(dark.checked, false);
         window.destroy();
+    }
+
+    function test_locationFailuresOfferOnlyDeliberateRetry_data() {
+        const rows = [];
+        for (const status of ["location-permission-denied",
+                "location-unavailable", "location-failed"]) {
+            for (const nightLight of [false, true]) {
+                rows.push({tag: status + "-" + nightLight,
+                    status: status, nightLight: nightLight});
+            }
+        }
+        return rows;
+    }
+
+    function test_locationFailuresOfferOnlyDeliberateRetry(data) {
+        const window = createTemporaryObject(appearanceWindowComponent, testCase);
+        verify(window !== null);
+        const page = window.page;
+        page.shellAppearanceMode = "automatic";
+        page.shellAppearanceServiceAvailable = true;
+        page.shellAppearanceAutomationSource = "schedule";
+        page.shellAppearanceScheduleMode = "location";
+        page.shellAppearanceLocationSource = "geoclue";
+        page.shellAppearanceAutomationStatus = data.status;
+        page.nightLightEnabled = false;
+        page.nightLightAutomatic = true;
+        page.nightLightScheduleMode = "location";
+        page.nightLightLocationSource = "geoclue";
+        page.nightLightStatus = data.status;
+        page.hyprsunsetAvailable = false;
+        let retries = 0;
+        page.retryLocationRequested.connect(function() { ++retries; });
+        const prefix = data.nightLight ? "nightLight" : "themeAutomation";
+        const button = findChild(page, prefix + "RetryLocationButton");
+        const statusLabel = findChild(page, prefix + "GeoClueStatus");
+        verify(button !== null);
+        verify(statusLabel !== null);
+        tryCompare(button, "visible", true);
+        compare(button.enabled, true);
+        verify(button.height >= 44);
+        verify(statusLabel.text.includes("Retry location"));
+        verify(!statusLabel.text.includes("Waiting"));
+        compare(retries, 0);
+        button.clicked();
+        compare(retries, 1);
+        page.shellAppearanceBusy = true;
+        button.clicked();
+        compare(retries, 1);
+        page.shellAppearanceBusy = false;
+        page.shellAppearanceServiceAvailable = false;
+        button.clicked();
+        compare(retries, 1);
+        page.shellAppearanceServiceAvailable = true;
+        page.shellAppearanceAutomationStatus = "location-locating";
+        page.nightLightStatus = "location-locating";
+        tryCompare(button, "visible", false);
+        verify(statusLabel.text.includes("Finding"));
+        button.clicked();
+        compare(retries, 1);
+        page.shellAppearanceAutomationStatus = data.status;
+        page.nightLightStatus = data.status;
+        page.shellAppearanceLocationSource = "manual";
+        page.nightLightLocationSource = "manual";
+        tryCompare(button, "visible", false);
+        button.clicked();
+        compare(retries, 1);
+        compare(page.nightLightEnabled, false);
+        window.destroy();
+        wait(0);
     }
 
     function test_themeAutomationIntegrationAndValidation() {
@@ -520,7 +592,7 @@ TestCase {
         verify(geoclueStatus !== null);
         verify(geoclueStatus.visible);
         compare(card.solarProjectionAvailable, false);
-        verify(String(geoclueStatus.text).indexOf("Waiting") >= 0);
+        verify(String(geoclueStatus.text).indexOf("No system location") >= 0);
         compare(String(geoclueStatus.text).indexOf("not copied"), -1);
 
         page.nightLightSunrise = "2035-07-08T09:30:00Z";

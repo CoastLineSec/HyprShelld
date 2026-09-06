@@ -9,17 +9,20 @@
 #include <QDBusMessage>
 #include <QDBusObjectPath>
 #include <QDBusReply>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QMap>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QSet>
+#include <QTemporaryDir>
 #include <QVariantMap>
 #include <QXmlStreamReader>
 #include <QtTest>
 
 #include <algorithm>
+#include <memory>
 
 namespace {
 
@@ -587,6 +590,13 @@ private slots:
         QCOMPARE(listed.value().at(0).activeState, QStringLiteral("active"));
     }
 
+    void privateBusHasNoInstalledServiceActivation()
+    {
+        const auto names = bus_.interface()->activatableServiceNames();
+        QVERIFY2(names.isValid(), qPrintable(names.error().message()));
+        QCOMPARE(names.value(), QStringList{QStringLiteral("org.freedesktop.DBus")});
+    }
+
     void hydrationRacePublishesLatestSnapshotAndExactContract()
     {
         fakeSystemd_.armHydrationRace(
@@ -931,7 +941,38 @@ private:
         resetSignalCapture();
         processError_.clear();
 
-        process_.setProcessEnvironment(QProcessEnvironment::systemEnvironment());
+        testHome_ = std::make_unique<QTemporaryDir>(
+            QDir::tempPath() + QStringLiteral("/hyprshelld-coordinator-test-XXXXXX")
+        );
+        if (!testHome_->isValid()) {
+            processError_ = QStringLiteral("Cannot create isolated coordinator state");
+            return false;
+        }
+        auto environment = QProcessEnvironment::systemEnvironment();
+        const QMap<QString, QString> directories{
+            {QStringLiteral("HOME"), QStringLiteral("home")},
+            {QStringLiteral("XDG_CONFIG_HOME"), QStringLiteral("config")},
+            {QStringLiteral("XDG_STATE_HOME"), QStringLiteral("state")},
+            {QStringLiteral("XDG_DATA_HOME"), QStringLiteral("data")},
+            {QStringLiteral("XDG_CACHE_HOME"), QStringLiteral("cache")},
+            {QStringLiteral("XDG_RUNTIME_DIR"), QStringLiteral("runtime")},
+            {QStringLiteral("XDG_CONFIG_DIRS"), QStringLiteral("system-config")},
+            {QStringLiteral("XDG_DATA_DIRS"), QStringLiteral("system-data")},
+        };
+        for (auto iterator = directories.cbegin(); iterator != directories.cend();
+             ++iterator) {
+            const auto path = testHome_->filePath(iterator.value());
+            if (!QDir().mkpath(path) || !QFile::setPermissions(
+                    path,
+                    QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                        | QFileDevice::ExeOwner
+                )) {
+                processError_ = QStringLiteral("Cannot protect isolated coordinator state");
+                return false;
+            }
+            environment.insert(iterator.key(), path);
+        }
+        process_.setProcessEnvironment(environment);
         process_.setProgram(executable_);
         process_.setProcessChannelMode(QProcess::MergedChannels);
         process_.start();
@@ -1017,6 +1058,7 @@ private:
     QString executable_;
     QString contractPath_;
     QString processError_;
+    std::unique_ptr<QTemporaryDir> testHome_;
     QProcess process_;
     QDBusConnection bus_ = QDBusConnection::sessionBus();
     FakeSystemdManager fakeSystemd_{bus_};

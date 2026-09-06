@@ -13,6 +13,7 @@ enum class StoreFile {
     LastGood,
     Activation,
     Pending,
+    NextLogin,
 };
 
 enum class StoreFaultPoint {

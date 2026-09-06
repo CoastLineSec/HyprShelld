@@ -82,6 +82,7 @@ struct RuntimeSession final {
     QByteArray baselineConfigErrors;
     QString baselineProvider;
     QString runtimeIdentity;
+    QString instanceSignature;
 };
 
 struct ConnectedDisplaysResult final {
@@ -125,6 +126,12 @@ public:
     virtual ~HyprlandActivationRuntime() = default;
 
     virtual void setVersionPolicy(HyprlandVersionPolicy policy) = 0;
+    [[nodiscard]] virtual SessionConfigurationObservation sessionConfiguration(
+        int maximumWaitMilliseconds = 1000)
+    {
+        Q_UNUSED(maximumWaitMilliseconds)
+        return {};
+    }
     [[nodiscard]] virtual bool canSatisfy(
         ActivationRequirement requirement
     ) const = 0;
@@ -272,6 +279,12 @@ public:
 class ActivationBackend {
 public:
     virtual ~ActivationBackend() = default;
+    [[nodiscard]] virtual SessionConfigurationObservation sessionConfiguration(
+        int maximumWaitMilliseconds = 1000)
+    {
+        Q_UNUSED(maximumWaitMilliseconds)
+        return {};
+    }
 
     [[nodiscard]] virtual ManagementStatus status() const = 0;
     [[nodiscard]] virtual bool canSatisfy(
@@ -456,6 +469,8 @@ public:
     ~HyprlandIpcRuntime() override;
 
     void setVersionPolicy(HyprlandVersionPolicy policy) override;
+    [[nodiscard]] SessionConfigurationObservation sessionConfiguration(
+        int maximumWaitMilliseconds = 1000) override;
     [[nodiscard]] bool canSatisfy(
         ActivationRequirement requirement
     ) const override;
@@ -493,6 +508,8 @@ public:
         std::unique_ptr<EntrypointPublisher> publisher,
         std::unique_ptr<HyprlandActivationRuntime> runtime
     );
+    [[nodiscard]] SessionConfigurationObservation sessionConfiguration(
+        int maximumWaitMilliseconds = 1000) override;
 
     [[nodiscard]] ManagementStatus status() const override;
     [[nodiscard]] bool canSatisfy(

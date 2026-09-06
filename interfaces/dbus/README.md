@@ -442,11 +442,26 @@ can still repair unsafe desired state.
 Startup recovery only reconciles an interrupted transaction; it does not invoke
 this public rollback operation.
 
-The installed backend performs the bounded live Reload protocol above for
-`Apply`, `Recover`, and `AdoptManagedConfiguration`. It never claims a stronger
-transition: snapshots requiring compositor restart or a new session remain
-saved but return `ActivationRequired` without changing the stable entrypoint or
-applied tuple.
+The installed backend performs the bounded live Reload protocol above; it does
+not restart the compositor or sign out the user. For an already managed
+baseline, `Apply` can verify the reloadable projection now and prepare a
+separate immutable generation containing the complete Desired snapshot for the
+next normal compositor startup. The managed loader retains the current
+instance's startup-only settings across reloads and selects the prepared
+generation at the next startup. Partial activation never replaces whole
+Desired with that reloadable projection. Initial adoption still requires its
+existing activation and safety checks; staging is not implicit adoption.
+
+`StagedRevision` and `StagedGenerationDigest` identify the prepared complete
+snapshot; zero and an empty digest mean none. `SessionConfigurationState` is
+`unavailable`, `verified-reload`, `staged`, or `observed-at-startup`. Staging is
+not proof that all desired settings are active: the verified projection and
+the complete staged snapshot can have the same revision but different
+contents. An authenticated instance-local selection marker and empty runtime
+configuration errors distinguish observed startup selection from verified
+reload. A missing or unsafe marker in an unknown new instance cannot establish
+a reload baseline. Clients must compare the complete staged tuple and state,
+not infer full activation from revision equality alone.
 
 Display discovery and preview use a narrower live contract.
 `GetConnectedDisplays` opens a fresh authenticated session and returns filtered,
@@ -482,7 +497,9 @@ terminal failed state without a retained capability does not permanently block
 later discovery. No old device inventory is cached or returned as current.
 
 `PreviewDisplayConfiguration` is permitted only from an exact current managed
-baseline inside one expected authority and revision. It stages a monitor-only
+baseline inside one expected authority and revision. Pending next-sign-in
+changes block preview until the complete desired generation is observed;
+afterward preview and restoration use that observed baseline. It stages a monitor-only
 N+1, activates and proves the realized
 topology, but leaves desired, applied, and last-good authority at N. The
 complete merged preview target must satisfy managed cross-field safety before

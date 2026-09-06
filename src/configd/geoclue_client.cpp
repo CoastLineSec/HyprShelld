@@ -1,5 +1,6 @@
 #include "geoclue_client.h"
 
+#include <QDBusError>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
@@ -27,6 +28,23 @@ const QString propertiesInterface =
     QStringLiteral("org.freedesktop.DBus.Properties");
 const QString activeProperty = QStringLiteral("Active");
 constexpr quint32 cityAccuracyLevel = 4;
+
+QString failureStatus(const QDBusError &error) {
+  if (error.name() == QStringLiteral("org.freedesktop.DBus.Error.AuthFailed")) {
+    return QStringLiteral("permission-denied");
+  }
+  switch (error.type()) {
+  case QDBusError::AccessDenied:
+    return QStringLiteral("permission-denied");
+  case QDBusError::ServiceUnknown:
+  case QDBusError::NoReply:
+  case QDBusError::Disconnected:
+  case QDBusError::NoServer:
+    return QStringLiteral("unavailable");
+  default:
+    return QStringLiteral("failed");
+  }
+}
 
 QDBusMessage methodCall(const QString &path, const QString &interface,
                         const QString &method) {
@@ -109,6 +127,17 @@ void GeoClueClient::stop() {
   setState(false, false, 0.0, 0.0, QStringLiteral("idle"));
 }
 
+void GeoClueClient::retry() {
+  // Routine scheduler reconciliation must not reset a terminal attempt or
+  // repeat a permission prompt. Only a deliberate retry clears the latch.
+  if (shuttingDown_ || !requested_ || !failureLatched_) {
+    return;
+  }
+  attempts_ = 0;
+  failureLatched_ = false;
+  beginAttempt();
+}
+
 void GeoClueClient::beginAttempt() {
   if (!requested_ || shuttingDown_ || active_ || attemptInFlight_ ||
       failureLatched_ || retryTimer_->isActive()) {
@@ -126,7 +155,7 @@ void GeoClueClient::beginAttempt() {
   setState(false, false, 0.0, 0.0, QStringLiteral("locating"));
 
   if (!connection_.isConnected()) {
-    fail(QStringLiteral("GeoClue system bus is unavailable"), generation);
+    fail(QStringLiteral("unavailable"), generation);
     return;
   }
 
@@ -149,8 +178,8 @@ void GeoClueClient::beginAttempt() {
         }
         if (reply.isError() || reply.value().path().isEmpty() ||
             reply.value().path() == QStringLiteral("/")) {
-          fail(reply.isError() ? reply.error().message()
-                               : QStringLiteral("GeoClue returned no client"),
+          fail(reply.isError() ? failureStatus(reply.error())
+                               : QStringLiteral("failed"),
                generation);
           return;
         }
@@ -170,7 +199,7 @@ void GeoClueClient::configureClient(const QDBusObjectPath &path,
       QStringLiteral("PropertiesChanged"), this,
       SLOT(clientPropertiesChanged(QString, QVariantMap, QStringList)));
   if (!locationConnected || !propertiesConnected) {
-    fail(QStringLiteral("Cannot subscribe to GeoClue client updates"),
+    fail(QStringLiteral("failed"),
          generation);
     return;
   }
@@ -193,7 +222,7 @@ void GeoClueClient::configureClient(const QDBusObjectPath &path,
               return;
             }
             if (reply.isError()) {
-              fail(reply.error().message(), generation);
+              fail(failureStatus(reply.error()), generation);
               return;
             }
 
@@ -217,7 +246,7 @@ void GeoClueClient::configureClient(const QDBusObjectPath &path,
                     return;
                   }
                   if (accuracyReply.isError()) {
-                    fail(accuracyReply.error().message(), generation);
+                    fail(failureStatus(accuracyReply.error()), generation);
                     return;
                   }
 
@@ -235,7 +264,7 @@ void GeoClueClient::configureClient(const QDBusObjectPath &path,
                           return;
                         }
                         if (startReply.isError()) {
-                          fail(startReply.error().message(), generation);
+                          fail(failureStatus(startReply.error()), generation);
                           return;
                         }
                         attemptInFlight_ = false;
@@ -243,7 +272,7 @@ void GeoClueClient::configureClient(const QDBusObjectPath &path,
                             true, available_, latitude_, longitude_,
                             available_
                                 ? QStringLiteral("ready")
-                                : QStringLiteral("waiting-for-location"));
+                                : QStringLiteral("locating"));
                       });
                 });
           });
@@ -252,7 +281,8 @@ void GeoClueClient::configureClient(const QDBusObjectPath &path,
 void GeoClueClient::locationUpdated(const QDBusObjectPath &oldLocation,
                                     const QDBusObjectPath &newLocation) {
   Q_UNUSED(oldLocation)
-  if (!requested_ || newLocation.path().isEmpty() ||
+  if (!requested_ || failureLatched_ || clientPath_.path().isEmpty() ||
+      newLocation.path().isEmpty() ||
       newLocation.path() == QStringLiteral("/")) {
     return;
   }
@@ -274,7 +304,7 @@ void GeoClueClient::readLocation(const QDBusObjectPath &path,
               return;
             }
             if (reply.isError()) {
-              fail(reply.error().message(), generation);
+              fail(failureStatus(reply.error()), generation);
               return;
             }
 
@@ -287,7 +317,7 @@ void GeoClueClient::readLocation(const QDBusObjectPath &path,
                 longitudeValue == properties.cend() ||
                 latitudeValue->metaType().id() != QMetaType::Double ||
                 longitudeValue->metaType().id() != QMetaType::Double) {
-              fail(QStringLiteral("GeoClue returned invalid coordinates"),
+              fail(QStringLiteral("failed"),
                    generation);
               return;
             }
@@ -297,7 +327,7 @@ void GeoClueClient::readLocation(const QDBusObjectPath &path,
             if (!std::isfinite(latitude) || latitude < -90.0 ||
                 latitude > 90.0 || !std::isfinite(longitude) ||
                 longitude < -180.0 || longitude > 180.0) {
-              fail(QStringLiteral("GeoClue returned invalid coordinates"),
+              fail(QStringLiteral("failed"),
                    generation);
               return;
             }
@@ -319,7 +349,7 @@ void GeoClueClient::clientPropertiesChanged(const QString &interface,
   const auto active = changed.constFind(activeProperty);
   if (active != changed.cend()) {
     if (active->metaType().id() != QMetaType::Bool) {
-      fail(QStringLiteral("GeoClue returned an invalid Active property"),
+      fail(QStringLiteral("failed"),
            generation_);
       return;
     }
@@ -350,9 +380,8 @@ void GeoClueClient::readClientActive(const quint64 generation) {
             if (reply.isError() ||
                 reply.value().variant().metaType().id() != QMetaType::Bool) {
               fail(reply.isError()
-                       ? reply.error().message()
-                       : QStringLiteral(
-                             "GeoClue returned an invalid Active property"),
+                       ? failureStatus(reply.error())
+                       : QStringLiteral("failed"),
                    generation);
               return;
             }
@@ -366,12 +395,15 @@ void GeoClueClient::applyClientActive(const bool active) {
   }
   if (!active) {
     if (active_ || available_) {
-      fail(QStringLiteral("GeoClue client is inactive"), generation_);
+      // GeoClue can stop a client on the user's behalf. Do not counter that
+      // decision by automatically creating a new authorization request.
+      fail(QStringLiteral("unavailable"), generation_, false);
     }
     return;
   }
 
-  setState(true, false, 0.0, 0.0, QStringLiteral("waiting-for-location"));
+  setState(true, available_, latitude_, longitude_,
+           available_ ? QStringLiteral("ready") : QStringLiteral("locating"));
 }
 
 void GeoClueClient::serviceOwnerChanged(const QString &name,
@@ -393,17 +425,18 @@ void GeoClueClient::serviceOwnerChanged(const QString &name,
     cleanupClient(false);
     setState(false, false, 0.0, 0.0,
              newOwner.isEmpty()
-                 ? QStringLiteral("GeoClue service is unavailable")
-                 : QStringLiteral("GeoClue service owner changed"));
+                 ? QStringLiteral("unavailable")
+                 : QStringLiteral("locating"));
   }
 
   if (!requested_) {
     return;
   }
   if (newOwner.isEmpty()) {
+    failureLatched_ = true;
     if (oldOwner.isEmpty()) {
       setState(false, false, 0.0, 0.0,
-               QStringLiteral("GeoClue service is unavailable"));
+               QStringLiteral("unavailable"));
     }
     return;
   }
@@ -448,19 +481,20 @@ void GeoClueClient::requestServerCleanup(const QDBusObjectPath &path) const {
   connection_.asyncCall(remove);
 }
 
-void GeoClueClient::scheduleRetry(const QString &message) {
-  const auto status =
-      message.isEmpty() ? QStringLiteral("location-unavailable") : message;
-  setState(false, false, 0.0, 0.0, status);
+void GeoClueClient::scheduleRetry(const QString &status,
+                                  const bool retryAllowed) {
   if (!requested_ || shuttingDown_) {
     return;
   }
-  if (attempts_ >= options_.maximumAttempts) {
+  if (!retryAllowed || status == QStringLiteral("permission-denied") ||
+      attempts_ >= options_.maximumAttempts) {
     failureLatched_ = true;
     retryTimer_->stop();
+    setState(false, false, 0.0, 0.0, status);
     return;
   }
   retryTimer_->start(retryDelay(options_, attempts_));
+  setState(false, false, 0.0, 0.0, QStringLiteral("locating"));
 }
 
 void GeoClueClient::setState(const bool active, const bool available,
@@ -478,7 +512,8 @@ void GeoClueClient::setState(const bool active, const bool available,
   emit changed();
 }
 
-void GeoClueClient::fail(const QString &message, const quint64 generation) {
+void GeoClueClient::fail(const QString &status, const quint64 generation,
+                         const bool retryAllowed) {
   if (generation != generation_) {
     return;
   }
@@ -487,7 +522,7 @@ void GeoClueClient::fail(const QString &message, const quint64 generation) {
   attempts_ = std::max(1, attempts_);
   ++generation_;
   cleanupClient(true);
-  scheduleRetry(message);
+  scheduleRetry(status, retryAllowed);
 }
 
 } // namespace HyprShelld

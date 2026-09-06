@@ -6,8 +6,12 @@ and test the complete connected-display layout before saving it.
 
 Display editing is available only when compositor settings are writable,
 HyprShelld owns its managed entrypoint, and the saved and active compositor
-revisions match. This prevents a display test from silently applying unrelated
-pending compositor settings.
+revisions and complete configuration match. This prevents a display test from
+silently applying unrelated pending compositor settings. Unlike ordinary
+Appearance and Input changes, a timed display test still requires a fully
+current baseline. If Settings shows changes saved for next sign-in, finish
+that normal sign-in and let Settings observe the startup configuration before
+testing displays. The display test never stages an unconfirmed monitor layout.
 
 Takeover, pending-baseline Apply, display editing, and **Test changes** also
 wait while shared border or spacing authority is changing or its exact source

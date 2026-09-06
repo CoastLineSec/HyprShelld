@@ -16,6 +16,7 @@
 #include <QJsonParseError>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QStringDecoder>
 #include <QUuid>
@@ -1038,6 +1039,9 @@ struct HyprlandIpcRuntime::Impl final {
         QString errorMessage;
         QString runtimeIdentity;
         QByteArray reply;
+        QString instanceSignature;
+        qint64 peerPid = 0;
+        QByteArray selectionMarker;
     };
 
     QString runtimeRoot;
@@ -1477,7 +1481,8 @@ struct HyprlandIpcRuntime::Impl final {
     [[nodiscard]] AuthenticatedQueryResult authenticatedQuery(
         const QByteArrayView command,
         const int maximumWaitMilliseconds,
-        const QStringView deadlineSubject
+        const QStringView deadlineSubject,
+        const bool readSelection = false
     )
     {
         AuthenticatedQueryResult result;
@@ -1646,6 +1651,15 @@ struct HyprlandIpcRuntime::Impl final {
             result.errorMessage = std::move(error);
             return result;
         }
+        QByteArray selectionMarker;
+        if (readSelection) {
+            QString markerError;
+            if (!readStableRegularAt(
+                    session->trustedInstance.instanceDirectory.get(),
+                    "hyprshelld-selection", 512, true,
+                    selectionMarker, markerError))
+                selectionMarker.clear();
+        }
         if (!verifyIdentity(*session, error)) {
             result.errorCode = QStringLiteral("VerificationFailed");
             result.errorMessage = std::move(error);
@@ -1663,6 +1677,9 @@ struct HyprlandIpcRuntime::Impl final {
         result.success = true;
         result.runtimeIdentity = identity;
         result.reply = std::move(reply);
+        result.instanceSignature = session->instanceSignature;
+        result.peerPid = session->peer.pid;
+        result.selectionMarker = std::move(selectionMarker);
         return result;
     }
 
@@ -1824,6 +1841,41 @@ bool HyprlandIpcRuntime::canSatisfy(
 ) const
 {
     return requirement == ActivationRequirement::Reload;
+}
+
+SessionConfigurationObservation HyprlandIpcRuntime::sessionConfiguration(
+    const int maximumWaitMilliseconds)
+{
+    const auto query = impl_->authenticatedQuery(
+        QByteArrayLiteral("j/configerrors"), maximumWaitMilliseconds,
+        QStringView(u"managed-session observation"), true);
+    SessionConfigurationObservation result{
+        .success = query.success,
+        .errorCode = query.errorCode,
+        .errorMessage = query.errorMessage,
+        .instanceSignature = query.instanceSignature,
+    };
+    if (!query.success) return result;
+    QString error;
+    const auto errors = parseConfigErrors(query.reply, error);
+    if (!errors || *errors != QByteArrayLiteral("[]")) {
+        result.success = false;
+        result.errorCode = QStringLiteral("VerificationFailed");
+        result.errorMessage = QStringLiteral(
+            "The running compositor reports configuration errors.");
+        return result;
+    }
+    const auto fields = query.selectionMarker.split('\n');
+    static const QRegularExpression noncePattern(QStringLiteral("^[0-9a-f]{32,128}$"));
+    if (fields.size() == 5 && fields.at(0) == QByteArrayLiteral("1") &&
+        fields.at(1) == QByteArray::number(query.peerPid) &&
+        noncePattern.match(QString::fromLatin1(fields.at(2))).hasMatch() &&
+        (fields.at(3) == QByteArrayLiteral("startup") ||
+         fields.at(3) == QByteArrayLiteral("reload")) && fields.at(4).isEmpty()) {
+        result.selectedNonce = QString::fromLatin1(fields.at(2));
+        result.loadedAtStartup = fields.at(3) == QByteArrayLiteral("startup");
+    }
+    return result;
 }
 
 ConnectedDisplaysResult HyprlandIpcRuntime::connectedDisplays()
@@ -2145,6 +2197,7 @@ RuntimeSessionResult HyprlandIpcRuntime::prepare(
         .baselineConfigErrors = *baselineErrors,
         .baselineProvider = *provider,
         .runtimeIdentity = impl_->runtimeIdentity(*pending),
+        .instanceSignature = pending->instanceSignature,
     };
     if (publicSession.runtimeIdentity.isEmpty()) {
         result.errorCode = QStringLiteral("VerificationFailed");

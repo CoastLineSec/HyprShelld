@@ -214,7 +214,10 @@ bool CompositorService::initializeAuthority(
     conflict.state = ManagementState::Conflict;
     acceptState(unavailable, conflict);
   } else {
-    acceptState(initialized.snapshot, startup.status);
+    if (initialized.snapshot.stagedRevision != 0
+        && startup.status.state == ManagementState::Managed)
+      authority_->observeSessionConfiguration(activationBackend_->sessionConfiguration());
+    acceptState(authority_->snapshot(), startup.status);
   }
   configureManagementMonitoring();
   sharedVisualSource_->start();
@@ -263,6 +266,10 @@ QString CompositorService::requiredActivation() const {
 QString CompositorService::generationDigest() const {
   return snapshot_.generationDigest;
 }
+
+qulonglong CompositorService::stagedRevision() const { return snapshot_.stagedRevision; }
+QString CompositorService::stagedGenerationDigest() const { return snapshot_.stagedGenerationDigest; }
+QString CompositorService::sessionConfigurationState() const { return snapshot_.sessionConfigurationState; }
 
 QString CompositorService::displayConfirmationState() const {
   return displayConfirmationState_;
@@ -539,7 +546,7 @@ qulonglong CompositorService::Apply(const qulonglong expectedRevision,
                 QStringLiteral("The applied compositor tuple is inconsistent"));
     return appliedRevision();
   }
-  if (!activationBackend_->canSatisfy(*snapshot_.requiredActivation)) {
+  if (!activationBackend_->canSatisfy(ActivationRequirement::Reload)) {
     reportError(
         QStringLiteral("ActivationRequired"),
         QStringLiteral("The required live activation cannot be confirmed"));
@@ -547,9 +554,8 @@ qulonglong CompositorService::Apply(const qulonglong expectedRevision,
   }
 
   auto completion = completePrepared(
-      authority_->prepareApply(expectedRevision, activationNonce(),
-                               QDateTime::currentDateTimeUtc()),
-      false, {}, snapshot_.requiredActivation);
+      prepareSessionApply(expectedRevision),
+      false, {}, ActivationRequirement::Reload);
   if (!completion.success) {
     if (completion.snapshot.available ||
         completion.snapshot.applyState == QStringLiteral("failed")) {
@@ -2057,9 +2063,12 @@ void CompositorService::reconcileSharedVisual() {
   }
   const auto baseWasExactCurrent =
       management_.state == ManagementState::Managed
-      && snapshot_.applyState == QStringLiteral("current")
+      && ((snapshot_.applyState == QStringLiteral("current")
+           && !snapshot_.requiredActivation.has_value())
+          || (snapshot_.sessionConfigurationState == QStringLiteral("staged")
+              && snapshot_.stagedRevision == snapshot_.revision
+              && !snapshot_.stagedGenerationDigest.isEmpty()))
       && snapshot_.appliedRevision == snapshot_.revision
-      && !snapshot_.requiredActivation.has_value()
       && !snapshot_.generationDigest.isEmpty()
       && management_.managedGeneration == snapshot_.generationDigest;
 
@@ -2400,8 +2409,7 @@ void CompositorService::reconcileSharedVisual() {
       || !borderVerified || !spacingVerified
       || management_.state != ManagementState::Managed
       || !snapshot_.requiredActivation.has_value()
-      || *snapshot_.requiredActivation != ActivationRequirement::Reload
-      || !activationBackend_->canSatisfy(*snapshot_.requiredActivation)) {
+      || !activationBackend_->canSatisfy(ActivationRequirement::Reload)) {
     if (!borderFailed && pendingBorder) {
       setSharedBorderStatus(QStringLiteral("saved"), projection.revision);
     }
@@ -2423,14 +2431,10 @@ void CompositorService::reconcileSharedVisual() {
   }
 
   auto completion = completePrepared(
-      authority_->prepareApply(
-          snapshot_.revision,
-          activationNonce(),
-          QDateTime::currentDateTimeUtc()
-      ),
+      prepareSessionApply(snapshot_.revision),
       false,
       {},
-      snapshot_.requiredActivation
+      ActivationRequirement::Reload
   );
   if (!completion.success) {
     if (completion.snapshot.available
@@ -2462,6 +2466,25 @@ void CompositorService::reconcileSharedVisual() {
         projection.revision
     );
   }
+}
+
+AuthorityResult CompositorService::prepareSessionApply(const quint64 expectedRevision) {
+  if (snapshot_.stagedRevision == 0
+      && snapshot_.requiredActivation == ActivationRequirement::Reload)
+    return authority_->prepareApply(expectedRevision, activationNonce(),
+                                    QDateTime::currentDateTimeUtc());
+  const auto observed = activationBackend_->sessionConfiguration();
+  if (!observed.success || observed.instanceSignature.isEmpty())
+    return {.success = false,
+        .errorCode = observed.errorCode.isEmpty() ? QStringLiteral("ActivationRequired") : observed.errorCode,
+        .errorMessage = observed.errorMessage.isEmpty()
+            ? QStringLiteral("Cannot identify the current compositor session for next-sign-in staging")
+            : observed.errorMessage,
+        .snapshot = snapshot_};
+  authority_->observeSessionConfiguration(observed);
+  acceptState(authority_->snapshot(), activationBackend_->status());
+  return authority_->prepareAvailableApply(expectedRevision, activationNonce(),
+      QDateTime::currentDateTimeUtc(), observed.instanceSignature);
 }
 
 CompositorService::Completion CompositorService::completePrepared(
@@ -2777,6 +2800,12 @@ void CompositorService::acceptState(const AuthoritySnapshot &next,
   if (next.generationDigest != snapshot_.generationDigest) {
     insert(QStringLiteral("GenerationDigest"), next.generationDigest);
   }
+  if (next.stagedRevision != snapshot_.stagedRevision)
+    insert(QStringLiteral("StagedRevision"), QVariant::fromValue<qulonglong>(next.stagedRevision));
+  if (next.stagedGenerationDigest != snapshot_.stagedGenerationDigest)
+    insert(QStringLiteral("StagedGenerationDigest"), next.stagedGenerationDigest);
+  if (next.sessionConfigurationState != snapshot_.sessionConfigurationState)
+    insert(QStringLiteral("SessionConfigurationState"), next.sessionConfigurationState);
   if (boundManagement.state != management_.state) {
     insert(QStringLiteral("ManagementState"),
            managementStateName(boundManagement.state));
@@ -2862,8 +2891,12 @@ void CompositorService::refreshManagementStatus() {
     rearmManagementWatch();
     return;
   }
-  const auto live = authorityBoundManagement(
-      snapshot_, activationBackend_->status());
+  const auto status = activationBackend_->status();
+  if (snapshot_.stagedRevision != 0 && status.state == ManagementState::Managed) {
+    authority_->observeSessionConfiguration(activationBackend_->sessionConfiguration(250));
+    acceptState(authority_->snapshot(), status);
+  }
+  const auto live = authorityBoundManagement(snapshot_, status);
   if (live != management_) {
     acceptState(snapshot_, live);
   }

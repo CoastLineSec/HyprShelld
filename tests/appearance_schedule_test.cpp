@@ -32,6 +32,8 @@ private slots:
   void timeScheduleRejectsInvalidInputs();
   void timeScheduleUsesCalendarDaysAcrossDst();
   void locationScheduleMatchesKnownSolarTimes();
+  void locationScheduleFollowsSolarIntervalsAcrossMidnight_data();
+  void locationScheduleFollowsSolarIntervalsAcrossMidnight();
   void locationScheduleAcceptsTheNullIslandCoordinates();
   void locationScheduleHandlesPolarDayAndNight();
   void locationScheduleRejectsInvalidCoordinates();
@@ -145,6 +147,45 @@ void AppearanceScheduleTest::locationScheduleAcceptsTheNullIslandCoordinates() {
            HyprShelld::AppearanceSchedule::SolarCondition::Normal);
   QVERIFY(result.sunrise.isValid());
   QVERIFY(result.sunset.isValid());
+}
+
+void AppearanceScheduleTest::
+    locationScheduleFollowsSolarIntervalsAcrossMidnight_data() {
+  QTest::addColumn<QDateTime>("now");
+  QTest::addColumn<double>("longitude");
+  QTest::addColumn<int>("solarDateOffset");
+  QTest::newRow("previous-day-sunset-after-midnight")
+      << localDateTime(QDate(2026, 6, 15), QTime(0, 15),
+                       QTimeZone("Atlantic/Reykjavik"))
+      << -24.5 << -1;
+  QTest::newRow("next-day-sunrise-before-midnight")
+      << localDateTime(QDate(2026, 6, 14), QTime(23, 45), QTimeZone::utc())
+      << 24.5 << 1;
+}
+
+void AppearanceScheduleTest::
+    locationScheduleFollowsSolarIntervalsAcrossMidnight() {
+  QFETCH(QDateTime, now);
+  QFETCH(double, longitude);
+  QFETCH(int, solarDateOffset);
+  const auto interval = HyprShelld::AppearanceSchedule::evaluateLocation(
+      localDateTime(now.date().addDays(solarDateOffset), QTime(12, 0),
+                    now.timeZone()),
+      65.5, longitude);
+  QVERIFY(interval.sunrise <= now);
+  QVERIFY(now < interval.sunset);
+
+  const auto result =
+      HyprShelld::AppearanceSchedule::evaluateLocation(now, 65.5, longitude);
+  QVERIFY(result.valid);
+  QVERIFY(!result.isDark);
+  QCOMPARE(result.nextTransition, interval.sunset);
+  const auto atSunrise = HyprShelld::AppearanceSchedule::evaluateLocation(
+      interval.sunrise, 65.5, longitude);
+  const auto atSunset = HyprShelld::AppearanceSchedule::evaluateLocation(
+      interval.sunset, 65.5, longitude);
+  QVERIFY(!atSunrise.isDark);
+  QVERIFY(atSunset.isDark);
 }
 
 void AppearanceScheduleTest::locationScheduleHandlesPolarDayAndNight() {

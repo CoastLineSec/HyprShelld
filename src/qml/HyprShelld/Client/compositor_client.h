@@ -45,6 +45,10 @@ class CompositorClient final : public QObject {
     Q_PROPERTY(QString applyState READ applyState NOTIFY applyStateChanged)
     Q_PROPERTY(QString requiredActivation READ requiredActivation NOTIFY applyStateChanged)
     Q_PROPERTY(QString generationDigest READ generationDigest NOTIFY applyStateChanged)
+    Q_PROPERTY(qulonglong stagedRevision READ stagedRevision NOTIFY applyStateChanged)
+    Q_PROPERTY(QString stagedGenerationDigest READ stagedGenerationDigest NOTIFY applyStateChanged)
+    Q_PROPERTY(QString sessionConfigurationState READ sessionConfigurationState NOTIFY applyStateChanged)
+    Q_PROPERTY(bool desiredStaged READ desiredStaged NOTIFY appearanceChanged)
     Q_PROPERTY(QVariantMap snapshot READ snapshot NOTIFY snapshotChanged)
     Q_PROPERTY(bool catalogAvailable READ catalogAvailable NOTIFY appearanceChanged)
     Q_PROPERTY(bool allOptionsAvailable READ allOptionsAvailable NOTIFY allOptionsChanged)
@@ -179,6 +183,10 @@ public:
     [[nodiscard]] QString applyState() const;
     [[nodiscard]] QString requiredActivation() const;
     [[nodiscard]] QString generationDigest() const;
+    [[nodiscard]] qulonglong stagedRevision() const;
+    [[nodiscard]] QString stagedGenerationDigest() const;
+    [[nodiscard]] QString sessionConfigurationState() const;
+    [[nodiscard]] bool desiredStaged() const;
     [[nodiscard]] QVariantMap snapshot() const;
     [[nodiscard]] bool catalogAvailable() const;
     [[nodiscard]] bool allOptionsAvailable() const;
@@ -478,6 +486,7 @@ private:
     void verifySnapshotReplacement(const SnapshotSaveRequest &request);
     void sendApplyRequest(const ApplyRequest &request, bool retry);
     void reconcileApplyOutcome(const ApplyRequest &request);
+    [[nodiscard]] bool applyOutcomeConfirmed(const ApplyRequest &request) const;
     void finishMutation();
     void finishHydration(bool accepted);
     void updateOptionGroupProjection(OptionGroup group);
@@ -555,6 +564,7 @@ private:
     qulonglong advertisedRevision_ = 0;
     qulonglong revision_ = 0;
     qulonglong appliedRevision_ = 0;
+    qulonglong stagedRevision_ = 0;
     qulonglong displaysObservedAtMs_ = 0;
     qulonglong inputDevicesObservedAtMs_ = 0;
     qulonglong inputDeviceProjectionRevision_ = 0;
@@ -577,6 +587,8 @@ private:
     QString applyState_ = QStringLiteral("unavailable");
     QString requiredActivation_ = QStringLiteral("none");
     QString generationDigest_;
+    QString stagedGenerationDigest_;
+    QString sessionConfigurationState_ = QStringLiteral("unavailable");
     QString displayConfirmationState_ = QStringLiteral("idle");
     QString displayConfirmationToken_;
     QString displayConfirmationGeneration_;

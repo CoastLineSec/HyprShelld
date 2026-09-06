@@ -4,7 +4,7 @@ HyprShelld ships a managed baseline of 65 typed Hyprland shortcuts adapted from
 the 117-row Legacy HyprGlassShell (HGS) keybinding receipt. Sixty-four are exact
 portable native-dispatcher ports. The additional **Super+Space** shortcut adapts
 Legacy ordinal 2 to Hyprland's native `global` dispatcher and the current
-HyprShelld Launchd endpoint; it does not execute a process or retain the Legacy
+default Searchd interface; it does not execute a process or retain the Legacy
 IPC command. The baseline contains no shell command or active-layout-specific
 message.
 
@@ -29,8 +29,8 @@ The exact Legacy ordinals are:
 `14; 28–32; 34–49; 52–65; 83–100; 104–112; 117`
 
 That is 64 exact rows: 1 + 5 + 16 + 14 + 18 + 9 + 1. Together with the
-Launchd shortcut, the managed baseline contains 65 records. The exact rows are
-emitted in Legacy ordinal order after the product shortcut.
+Searchd default-interface shortcut, the managed baseline contains 65 records.
+The exact rows are emitted in Legacy ordinal order after the product shortcut.
 
 The table uses the Legacy Lua spelling so each row can be checked directly
 against the receipt. The managed records preserve the same behavior while
@@ -146,12 +146,17 @@ intent but cannot yet encode Legacy's exact 3% and 5% steps.
 | 26–27 | 2 | `hyprshelld.display.brightnessUp` / `hyprshelld.display.brightnessDown` |
 | 113 | 1 | `hyprshelld.screenshot.region` |
 
-Six more rows have only behavior-changing approximations and therefore must
-not be seeded:
+Legacy ordinal 3 now has an exact native runtime destination but is not shipped
+as a second product default. Users can author its **Alt+Space** chord through
+the existing expert `global` action with `name` set to
+`hyprshelld:search-bar`; that opens Searchd's distinct compact Search bar and
+does not use the Legacy IPC command.
+
+Five rows have only behavior-changing approximations and therefore must not be
+seeded:
 
 | Legacy ordinals | Count | Why the nearby catalog action is not equivalent |
 | --- | ---: | --- |
-| 3 | 1 | `hyprshelld.launcher` loses the distinct Legacy Magnifier Bar mode. |
 | 5, 15 | 2 | `defaultApp.systemMonitor` launches an external application; it is not the HGS Process List overlay. |
 | 8 | 1 | `defaultApp.textEditor` launches an external application; it is not the HGS Notepad overlay. |
 | 114 | 1 | `hyprshelld.screenshot.full` captures all displays; Legacy captured the focused output. |

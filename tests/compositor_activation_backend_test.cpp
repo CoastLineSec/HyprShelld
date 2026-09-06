@@ -497,6 +497,22 @@ private slots:
         QCOMPARE(inactive.backend->status().state, ManagementState::Conflict);
     }
 
+    void availableActivationRejectsInstanceChangeBeforePublication()
+    {
+        LiveHarness harness(managedStatus(QString::fromLatin1(oldGeneration)));
+        QVERIFY(harness.start(QString::fromLatin1(oldGeneration)).success);
+        configureTargetActivation(harness);
+        auto candidate = preparedGeneration();
+        candidate.targetInstanceSignature = QStringLiteral("expected-session");
+        harness.runtime->prepareResult.session->instanceSignature = QStringLiteral("other-session");
+        const auto rejected = harness.backend->activate(candidate);
+        QVERIFY(!rejected.success);
+        QCOMPARE(rejected.errorCode, QStringLiteral("VerificationFailed"));
+        QCOMPARE(harness.publisher->publishCalls, 0);
+        QCOMPARE(harness.runtime->proofCalls, 0);
+        QCOMPARE(harness.runtime->cancelCalls, 1);
+    }
+
     void managedActivationOrdersPublicationAndExactProof()
     {
         LiveHarness harness(managedStatus(QString::fromLatin1(oldGeneration)));

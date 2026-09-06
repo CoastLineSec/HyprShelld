@@ -598,6 +598,10 @@ ActivationResult LiveActivationBackend::publishAndActivate(
     const auto cancel = qScopeGuard([this, &session] {
         runtime_->cancel(session);
     });
+    if (!prepared.targetInstanceSignature.isEmpty()
+        && prepared.targetInstanceSignature != session.instanceSignature)
+        return activationFailure(QStringLiteral("VerificationFailed"),
+            QStringLiteral("The compositor session changed before configuration publication"), current);
     const auto published = publisher_->publish(
         prepared, adoption, expectedEntrypointDigest,
         session.baselineConfigErrors, session.baselineProvider
@@ -805,6 +809,14 @@ BackendResult LiveActivationBackend::finalizeCommitted(
 ConnectedDisplaysResult LiveActivationBackend::connectedDisplays()
 {
     return connectedDisplays(-1);
+}
+
+SessionConfigurationObservation LiveActivationBackend::sessionConfiguration(
+    const int maximumWaitMilliseconds)
+{
+    if (!filesystemBound_ || !versionPolicyConfigured_ || finalizationFailed_)
+        return {};
+    return runtime_->sessionConfiguration(maximumWaitMilliseconds);
 }
 
 ConnectedDisplaysResult LiveActivationBackend::connectedDisplays(

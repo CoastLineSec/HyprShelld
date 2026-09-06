@@ -16,10 +16,17 @@ TestCase {
             visible: true
             property alias page: catalogPage
             property alias saveSpy: catalogSaveSpy
+            property alias retrySpy: catalogRetrySpy
 
             Settings.HyprlandCatalogPage {
                 id: catalogPage
                 anchors.fill: parent
+            }
+
+            SignalSpy {
+                id: catalogRetrySpy
+                target: catalogPage
+                signalName: "retryApplyRequested"
             }
 
             SignalSpy {
@@ -224,6 +231,130 @@ TestCase {
         }
     }
 
+    function test_catalogOwnSaveAcknowledgementAndExternalDiscard() {
+        const window = createTemporaryObject(catalogComponent, this);
+        verify(window !== null);
+        const page = window.page;
+        configureCatalog(page, "appearance");
+        page.editValue("hyprland.decoration.rounding", 18);
+        findChild(page, "hyprlandCatalogSaveButton").clicked();
+        compare(window.saveSpy.count, 1);
+        page.busy = true;
+        page.busyOperation = "options-save";
+        const saved = page.clone(page.allValues);
+        saved["hyprland.decoration.rounding"] = 18;
+        page.revisionToken = "10";
+        page.allValues = saved;
+        page.busy = false;
+        compare(page.externalChangeWhileEditing, false);
+        compare(page.draftDirty, false);
+        page.editValue("hyprland.decoration.rounding", 19);
+        const external = page.clone(page.allValues);
+        external["hyprland.decoration.rounding"] = 16;
+        page.revisionToken = "11";
+        page.allValues = external;
+        compare(page.externalChangeWhileEditing, true);
+        findChild(page, "hyprlandCatalogDiscardButton").clicked();
+        compare(page.draftValues["hyprland.decoration.rounding"], 16);
+        compare(page.externalChangeWhileEditing, false);
+        compare(page.draftDirty, false);
+    }
+
+    function test_catalogCategoryNavigationHydratesAndPreservesDrafts() {
+        const window = createTemporaryObject(catalogComponent, this);
+        verify(window !== null);
+        const page = window.page;
+        configureCatalog(page, "appearance");
+        page.editValue("hyprland.decoration.rounding", 18);
+        page.categoryId = "input";
+        compare(page.categoryOptions.length, 1);
+        compare(page.draftValues["hyprland.input.sensitivity"], 0);
+        page.editValue("hyprland.input.sensitivity", 0.5);
+        compare(page.savePatch, {"hyprland.input.sensitivity": 0.5});
+        page.categoryId = "appearance";
+        compare(page.draftValues["hyprland.decoration.rounding"], 18);
+        compare(page.draftDirty, true);
+        compare(page.savePatch, {"hyprland.decoration.rounding": 18});
+        page.categoryId = "input";
+        compare(page.draftValues["hyprland.input.sensitivity"], 0.5);
+        compare(page.draftDirty, true);
+    }
+
+    function test_catalogOffCategoryExternalChangeConflictsOnReturn() {
+        const window = createTemporaryObject(catalogComponent, this);
+        verify(window !== null);
+        const page = window.page;
+        configureCatalog(page, "appearance");
+        page.editValue("hyprland.decoration.rounding", 18);
+        page.categoryId = "input";
+        const external = page.clone(page.allValues);
+        external["hyprland.decoration.rounding"] = 16;
+        page.revisionToken = "10";
+        page.allValues = external;
+        page.categoryId = "appearance";
+        compare(page.draftValues["hyprland.decoration.rounding"], 18);
+        compare(page.externalChangeWhileEditing, true);
+        compare(page.saveEnabled, false);
+        page.synchronizeProjection(true);
+        compare(page.draftValues["hyprland.decoration.rounding"], 16);
+        compare(page.externalChangeWhileEditing, false);
+    }
+
+    function test_catalogExcludesIntentionalCompositorCrashSwitch() {
+        const window = createTemporaryObject(catalogComponent, this);
+        verify(window !== null);
+        const page = window.page;
+        configureCatalog(page, "system");
+        page.allOptions = page.allOptions.concat([
+            option("hyprland.debug.manual_crash", "debug", "integer", 0)
+        ]);
+        page.selectedModule = "debug";
+        page.tierFilter = "all";
+        compare(page.filteredOptions.length, 1);
+        compare(page.filteredOptions[0].id, "hyprland.debug.disable_logs");
+        page.searchText = "manual_crash";
+        compare(page.filteredOptions.length, 0);
+    }
+
+    function test_catalogNonreloadStagingAndDeliberateRetry() {
+        const window = createTemporaryObject(catalogComponent, this);
+        verify(window !== null);
+        const page = window.page;
+        configureCatalog(page, "system");
+        page.applyState = "retained";
+        const retry = findChild(page, "catalogRetryApplyButton");
+        verify(retry !== null);
+        for (const activation of ["restart", "session"]) {
+            page.requiredActivation = activation;
+            page.sessionConfigurationState = "verified-reload";
+            page.desiredStaged = false;
+            page.retryApplyAvailable = true;
+            verify(page.statusText().includes("still need staging"));
+            compare(retry.visible, true);
+            verify(retry.height >= 44);
+            const count = window.retrySpy.count;
+            retry.clicked();
+            compare(window.retrySpy.count, count + 1);
+            page.busy = true;
+            retry.clicked();
+            compare(window.retrySpy.count, count + 1);
+            page.busy = false;
+            page.sessionConfigurationState = "staged";
+            page.desiredStaged = true;
+            page.retryApplyAvailable = false;
+            verify(page.statusText().includes("staged for your next sign-in"));
+            verify(page.statusText().includes("not active in this session"));
+            compare(retry.visible, false);
+            retry.clicked();
+            compare(window.retrySpy.count, count + 1);
+        }
+        page.desiredStaged = false;
+        page.applyState = "current";
+        page.requiredActivation = "none";
+        page.sessionConfigurationState = "observed-at-startup";
+        verify(page.statusText().includes("observed at compositor startup"));
+    }
+
     function test_bindingSchemaChordLimitsAndOptionInvariants() {
         const window = createTemporaryObject(bindingsComponent, this);
         verify(window !== null);
@@ -255,6 +386,20 @@ TestCase {
         invalid.key = "code:4294967295";
         page.draftBindings = [invalid];
         verify(page.draftIssue.includes("invalid key token"));
+    }
+
+    function test_bindingSaveDoesNotPromiseActivationAfterRestart() {
+        const window = createTemporaryObject(bindingsComponent, this);
+        verify(window !== null);
+        const page = window.page;
+        configureBindings(page, [binding("binding.close", "Q")], []);
+        page.applyState = "retained";
+        page.requiredActivation = "restart";
+        verify(page.statusMessage().includes("still need staging"));
+        page.desiredStaged = true;
+        page.sessionConfigurationState = "staged";
+        verify(page.statusMessage().includes("staged for your next sign-in"));
+        verify(page.statusMessage().includes("not active in this session"));
     }
 
     function test_defaultBindingSparseOverrideDisableResetAndSaveAcknowledgement() {

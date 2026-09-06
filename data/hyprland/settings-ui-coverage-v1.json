@@ -26,8 +26,8 @@
   },
   "totals": {
     "catalogScalars": 353,
-    "implementedScalars": 349,
-    "intentionallyUnsupportedScalars": 4,
+    "implementedScalars": 348,
+    "intentionallyUnsupportedScalars": 5,
     "catalogComplexSurfaces": 12,
     "implementedComplexSurfaces": 12,
     "currentWikiVersionGatedScalars": 47,
@@ -627,7 +627,20 @@
       "controlComponent": "HyprlandOptionRow.qml",
       "status": "implemented",
       "ids": [
-        "hyprland.debug.error_limit",
+        "hyprland.debug.error_limit"
+      ]
+    },
+    {
+      "categoryId": "system",
+      "category": "System & Compatibility",
+      "module": "debug",
+      "page": "none",
+      "route": "hyprland/catalog/system",
+      "control": "none",
+      "controlComponent": "none",
+      "status": "intentionally-unsupported",
+      "reason": "This is a deliberate compositor crash trigger, not a desktop preference. Setting it to 1 and then resetting it to 0 terminates Hyprland. The value remains preserved in the managed catalog but is excluded from normal Settings controls.",
+      "ids": [
         "hyprland.debug.manual_crash"
       ]
     },

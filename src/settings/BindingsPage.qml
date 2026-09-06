@@ -20,6 +20,8 @@ Page {
     property string managementState: "unmanaged"
     property string applyState: "unavailable"
     property string requiredActivation: "none"
+    property string sessionConfigurationState: "unavailable"
+    property bool desiredStaged: false
     property string confirmationState: "idle"
     property var defaultBindings: []
     property var bindings: []
@@ -677,8 +679,12 @@ Page {
             return qsTr("Shortcuts changed outside this draft. Load Current before saving.");
         if (root.busy)
             return qsTr("Saving and verifying ordered Lua shortcuts…");
+        if (root.desiredStaged)
+            return qsTr("Reloadable changes are verified. The saved shortcuts are staged for your next sign-in and are not active in this session.");
+        if (root.sessionConfigurationState === "observed-at-startup" && root.applyState === "current")
+            return qsTr("The saved configuration was observed at compositor startup and verified.");
         if (root.applyState !== "current") {
-            return root.requiredActivation === "restart" ? qsTr("The saved shortcuts require a compositor restart to activate.") : qsTr("The saved shortcuts are waiting for activation.");
+            return root.requiredActivation === "restart" ? qsTr("The shortcuts are saved but still need staging for your next sign-in. Retry apply to stage the saved shortcuts.") : qsTr("The saved shortcuts are waiting for activation.");
         }
         if (root.sharedErrorMessage.length > 0)
             return root.sharedErrorMessage;
@@ -734,7 +740,7 @@ Page {
 
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Build ordered Lua keybindings from reviewed Hyprland dispatchers and HyprShelld actions, then organize modal shortcut layers with submaps.")
+                    text: qsTr("Edit ordered keybindings and modal submaps. Changes are staged for the next sign-in after apply succeeds.")
                     color: root.palette.placeholderText
                     font.pixelSize: 13
                     wrapMode: Text.Wrap

@@ -106,7 +106,8 @@
     <!--
       One of none, reload, restart, or session. The live executor can confirm
       reload in this contract version. Restart and session remain explicit
-      pending requirements and fail activation with ActivationRequired.
+      pending requirements while the complete Desired configuration is staged
+      for the next compositor startup.
     -->
     <property name="RequiredActivation" type="s" access="read">
       <annotation
@@ -119,6 +120,27 @@
       <annotation
         name="org.freedesktop.DBus.Property.EmitsChangedSignal"
         value="true"/>
+    </property>
+
+    <!-- Exact saved revision staged for the next compositor startup; zero
+         exactly when StagedGenerationDigest is empty. This is not proof that
+         the running compositor has loaded the complete Desired state. -->
+    <property name="StagedRevision" type="t" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+
+    <!-- Full staged configuration, distinct from the verified live projection
+         identified by AppliedRevision and GenerationDigest. -->
+    <property name="StagedGenerationDigest" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+
+    <!-- One of unavailable, verified-reload, staged, or observed-at-startup.
+         Observed-at-startup requires the exact startup generation marker,
+         authenticated runtime identity, and successful configuration checks.
+         Equal AppliedRevision and Revision alone never imply ApplyState=current. -->
+    <property name="SessionConfigurationState" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
 
     <!--
@@ -305,8 +327,12 @@
       connects to the exact running Hyprland instance, and accepts convergence
       only after the target's exact custom activation-nonce event, the following
       configreloaded event, a successful reload reply, and an empty JSON
-      configerrors result. Restart and session requirements fail with
-      ActivationRequired before entrypoint publication.
+      configerrors result. For restart or session requirements, Apply reloads
+      the safe reloadable projection and stages the complete Desired generation
+      for the next compositor startup. The reply identifies the verified live
+      projection; the independent Staged tuple identifies the complete target.
+      ApplyState remains retained until the full Desired state is verified.
+      Staging neither signs the user out nor restarts the compositor.
 
       Before generation preparation, Apply requires a currently verified,
       available Config1 shared-visual authority. Unavailable or unverified

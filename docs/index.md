@@ -34,7 +34,7 @@ visible for repair instead of being normalized. Glow size, falloff, color,
 opacity, blur, and motion remain summary-only in the preview. Appearance also
 provides parameter tuning and ordering for existing
 custom animation curves and full animation-rule authoring; curve structure remains
-read-only until a verified compositor-restart workflow exists. An Input page
+read-only in the current curve editor. An Input page
 handles global keyboard, virtual keyboard, mouse, pointer behavior, cursor
 visibility and placement, touchpad, touch-device, and drawing-tablet behavior
 and provides authenticated read-only device diagnostics with

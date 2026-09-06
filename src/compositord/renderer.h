@@ -80,6 +80,17 @@ using DormantRenderResultV2 =
 
 [[nodiscard]] QStringList managedModulePaths();
 
+// Ordinary-session selection only. An empty selection preserves the original
+// loader exactly. Routing binds the current reload projection to one instance
+// and an independently published complete generation to its next normal start.
+struct SessionGenerationSelection final {
+    bool recordSessionSelection = false;
+    QString currentInstanceSignature;
+    QString nextLoginNonce;
+    QString nextLoginEntrypoint;
+    QString priorEntrypoint;
+};
+
 // All arguments that would otherwise make a manifest nondeterministic are
 // explicit. Equal validated inputs produce byte-identical Lua and manifest
 // bytes. The custom file is referenced by path but is never read or hashed.
@@ -90,7 +101,8 @@ using DormantRenderResultV2 =
     const QString &generationRoot,
     const QString &userCustomPath,
     const QString &activationNonce,
-    const QDateTime &createdAtUtc
+    const QDateTime &createdAtUtc,
+    const SessionGenerationSelection &selection = {}
 );
 
 // Builds a v2 authority-bound qualification artifact without selecting it for

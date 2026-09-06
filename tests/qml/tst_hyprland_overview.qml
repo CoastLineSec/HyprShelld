@@ -156,7 +156,7 @@ TestCase {
         );
         verify(appearanceCard !== null);
         tryCompare(appearanceCard, "optionCount", 3);
-        compare(appearanceCard.coverageLabel, "3 catalog options");
+        compare(appearanceCard.coverageLabel, "3 Settings options");
         compare(page.optionCountForCategory("appearance"), 3);
         compare(page.optionCountForCategory("input"), 2);
         compare(page.optionCountForCategory("devices"), 0);
@@ -217,6 +217,33 @@ TestCase {
         verify(page.coverageSummary.indexOf("23") >= 0);
         verify(page.coverageSummary.indexOf("353") >= 0);
         verify(!page.coverageComplete);
+    }
+
+    function test_inventoryDoesNotPromiseEveryOptionIsEditableOrActive() {
+        const window = createTemporaryObject(overviewComponent, this);
+        verify(window !== null);
+        const page = window.page;
+        const options = [];
+        for (let index = 0; index < 348; ++index)
+            options.push({ id: "hyprland.misc.fixture" + index, writable: true });
+        for (let index = 0; index < 4; ++index)
+            options.push({ id: "hyprland.input.readonly" + index, writable: false });
+        options.push({ id: "hyprland.debug.manual_crash", writable: true });
+        page.allOptions = options;
+
+        compare(page.loadedCatalogOptionCount, 353);
+        compare(page.displayedOptionCount, 352);
+        compare(page.editableOptionCount, 348);
+        compare(page.optionCountForCategory("system"), 348);
+        compare(page.optionCountForCategory("input"), 4);
+        compare(page.coverageSummary, "353 of 353 reviewed catalog entries loaded");
+        compare(page.controlsSummary, "348 editable controls · 4 read-only · 1 deliberately excluded");
+        const summary = findChild(page, "hyprlandEditorCoverageSummary");
+        verify(summary !== null);
+        verify(summary.text.indexOf("not active configuration") >= 0);
+        verify(summary.text.indexOf("not yet active in this session") >= 0);
+        verify(summary.text.indexOf("next sign-in") >= 0);
+        verify(page.coverageSummary.indexOf("available") < 0);
     }
 
     function test_activationEmitsCategoryAndCurrentSurface() {

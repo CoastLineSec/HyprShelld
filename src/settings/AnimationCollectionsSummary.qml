@@ -109,7 +109,7 @@ ColumnLayout {
 
             Label {
                 Layout.fillWidth: true
-                text: qsTr("Tune and reorder existing Bezier or spring curves. Curve names and types remain read-only until HyprShelld has a verified compositor-restart workflow. The default and linear names are always available; an existing same-name custom curve is labeled as an override.")
+                text: qsTr("Tune and reorder existing Bezier or spring curves. The current editor keeps curve names and types read-only. The default and linear names are always available; an existing same-name custom curve is labeled as an override.")
                 color: root.palette.placeholderText
                 font.pixelSize: 12
                 wrapMode: Text.Wrap

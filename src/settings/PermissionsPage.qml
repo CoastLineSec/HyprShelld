@@ -21,6 +21,8 @@ Page {
     property string managementState: "unmanaged"
     property string applyState: "unavailable"
     property string requiredActivation: "none"
+    property string sessionConfigurationState: "unavailable"
+    property bool desiredStaged: false
     property string confirmationState: "idle"
     property string permissionErrorName: ""
     property string permissionErrorMessage: ""
@@ -110,9 +112,13 @@ Page {
         }
         if (root.sharedMutationBusy)
             return qsTr("A shared compositor setting is changing. Permission changes remain locked until that transition is verified.");
+        if (root.desiredStaged)
+            return qsTr("Reloadable changes are verified. The remaining saved configuration is staged for your next sign-in and is not active in this session.%1").arg(sharedDetail);
+        if (root.sessionConfigurationState === "observed-at-startup" && root.applyState === "current")
+            return qsTr("The saved configuration was observed at compositor startup and verified.%1").arg(sharedDetail);
         if (root.applyState === "retained" || root.applyState === "failed" || root.applyState === "inactive") {
             if (root.requiredActivation === "restart")
-                return qsTr("The permissions were saved, but Hyprland must be restarted and verified before this security policy becomes active. The running policy was not partially changed.%1").arg(sharedDetail);
+                return qsTr("The permissions are saved but still need staging for your next sign-in. Retry apply to stage the saved policy.%1").arg(sharedDetail);
             return root.retryApplyAvailable ? qsTr("The desired compositor settings were saved but are not active. Retry the exact revision or restore the last working configuration.%1").arg(sharedDetail) : qsTr("The desired compositor state is not active. Review recovery before making another change.%1").arg(sharedDetail);
         }
         if (root.loadState === "recovered")
@@ -713,7 +719,7 @@ Page {
 
                     Label {
                         Layout.fillWidth: true
-                        text: qsTr("Permission changes require a verified Hyprland restart. They are effective only when ecosystem.enforce_permissions is enabled. This editor does not enable enforcement, and the trusted backend performs final RE2 compilation before saving.")
+                        text: qsTr("Permission changes are staged for the next sign-in after apply succeeds. The current session keeps its active policy. Permissions also require ecosystem.enforce_permissions; this editor does not enable it.")
                         color: ShellTheme.warningContainerForeground
                         font.pixelSize: 12
                         wrapMode: Text.Wrap
@@ -1029,7 +1035,7 @@ Page {
                         Button {
                             objectName: "savePermissionsButton"
                             implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
-                            text: root.busyOperation === "permissions-save" ? qsTr("Saving…") : (root.busyOperation === "compositor-apply" || root.busyOperation === "permissions-apply") ? qsTr("Applying…") : qsTr("Save & restart")
+                            text: root.busyOperation === "permissions-save" ? qsTr("Saving…") : (root.busyOperation === "compositor-apply" || root.busyOperation === "permissions-apply") ? qsTr("Applying…") : qsTr("Save permissions")
                             highlighted: true
                             enabled: root.saveEnabled
                             Accessible.name: qsTr("Save the validated permission collection")

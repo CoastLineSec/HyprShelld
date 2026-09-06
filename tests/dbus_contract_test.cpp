@@ -449,6 +449,8 @@ private slots:
                 "arg=method:SetNightLightSettings:dayTemperature:u:in"),
             QStringLiteral("arg=method:SetNightLightSettings:gradual:b:in"),
             QStringLiteral("arg=method:SetNightLightSettings:revision:t:out"),
+            QStringLiteral("method=RetryLocation"),
+            QStringLiteral("arg=method:RetryLocation:revision:t:out"),
             QStringLiteral("method=ResetNightLightSettings"),
             QStringLiteral("arg=method:ResetNightLightSettings:revision:t:out"),
             QStringLiteral("method=SetLauncherFavoriteDesktopIds"),
@@ -749,6 +751,15 @@ private slots:
             QStringLiteral("property=GenerationDigest:s:read"),
             QStringLiteral("annotation=property:GenerationDigest:org."
                            "freedesktop.DBus.Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=StagedRevision:t:read"),
+            QStringLiteral("annotation=property:StagedRevision:org.freedesktop."
+                           "DBus.Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=StagedGenerationDigest:s:read"),
+            QStringLiteral("annotation=property:StagedGenerationDigest:org.freedesktop."
+                           "DBus.Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=SessionConfigurationState:s:read"),
+            QStringLiteral("annotation=property:SessionConfigurationState:org.freedesktop."
+                           "DBus.Property.EmitsChangedSignal:true"),
             QStringLiteral("property=DisplayConfirmationState:s:read"),
             QStringLiteral("annotation=property:DisplayConfirmationState:org."
                            "freedesktop.DBus.Property.EmitsChangedSignal:true"),

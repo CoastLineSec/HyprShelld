@@ -239,9 +239,10 @@ shared values from **Bar**, or select **Override window borders** when Hyprland
 should use a separate pair. That override affects only these two values; blur,
 shadows, inactive-window dimming, and animation remain independent. **Sync
 with HyprShelld** restores shared authority and reconciles the current shared
-values. HyprShelld activates that reconciliation automatically only from an
-exact current managed base; otherwise the matching values remain saved pending
-an explicit safe apply or compositor takeover. Turning the shared border line
+values. HyprShelld uses a known managed session baseline for that reconciliation;
+pending next-sign-in changes remain staged while the reloadable shared values
+apply now. Without a usable managed baseline, the matching values remain saved
+pending an explicit safe apply or compositor takeover. Turning the shared border line
 off sets a synchronized Hyprland border width of zero without discarding the
 saved width or corner radius. Opacity and every dimming control remain
 independent of border synchronization. **Include borders in window shadows**
@@ -295,10 +296,11 @@ restores the complete curve collection from the synchronized saved baseline,
 including its order, IDs, names, types, and parameters.
 
 Adding, removing, or renaming a curve and changing between Bezier and spring
-are not available in Settings. Those structural changes remain unavailable
-until HyprShelld has a verified compositor-restart workflow. This prevents
-Settings from offering a save that the current reload-only authority cannot
-activate.
+are not available in the current curve editor. Its controls tune and reorder
+existing curves; next-sign-in staging does not add a new structure editor.
+If the saved configuration already contains a pending curve-structure change,
+its curves and dependent animation rules are kept together for the next sign-in
+so a live reload does not reference a curve that has not been introduced yet.
 
 The `default` and `linear` names are always available to animation rules. If an
 existing custom curve uses either name, it appears once in the picker as a
@@ -408,8 +410,13 @@ copies of defaults in the desired-state document. It does not edit
 compare-and-swap replacement to create exactly one desired-state revision while
 preserving every setting outside the forty visual values, custom curves,
 and animation rules owned by Appearance. It then reloads Hyprland and verifies
-that exact saved revision. Display tests and other compositor mutations cannot
-overlap this operation.
+the part of that revision that can safely apply in the current session. Any
+pending startup or session-only choices remain in the complete Lua configuration
+staged for your next normal sign-in; they do not block an unrelated border,
+shadow, or blur change. Settings keeps staged, startup-observed, and
+reload-verified state distinct. It does not automatically restart Hyprland or
+sign you out. Display tests and other compositor mutations cannot overlap this
+operation.
 
 If another client changes the compositor revision while you are editing,
 Settings preserves the visible draft and refuses to silently rebase or
@@ -422,8 +429,9 @@ new whole-snapshot revision while the Appearance draft is preserved, the
 marker changes to **Review** and **Load current settings** remains the explicit
 way to resolve the conflict.
 
-If saving succeeds but activation fails, the desired revision remains saved
-and Settings says that it is not active. **Retry apply** retries the exact saved
+If saving succeeds but activation or staging fails, the desired revision remains
+saved and Settings reports the failure rather than claiming it is ready for
+the next sign-in. **Retry apply** retries the exact saved
 compositor revision when the authority says that is safe, even when another
 compositor page initiated that revision. It does not create another
 desired-state revision.

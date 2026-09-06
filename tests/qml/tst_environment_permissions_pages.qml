@@ -417,7 +417,11 @@ TestCase {
         }
         environmentPage.applyState = "retained";
         environmentPage.requiredActivation = "session";
-        verify(environmentPage.statusMessage.indexOf("new session") >= 0);
+        verify(environmentPage.statusMessage.indexOf("still need staging") >= 0);
+        environmentPage.desiredStaged = true;
+        environmentPage.sessionConfigurationState = "staged";
+        verify(environmentPage.statusMessage.indexOf("staged for your next sign-in") >= 0);
+        verify(environmentPage.statusMessage.indexOf("not active in this session") >= 0);
 
         const permissionsWindow = createTemporaryObject(
             permissionsPageComponent, this
@@ -450,6 +454,11 @@ TestCase {
         }
         permissionsPage.applyState = "retained";
         permissionsPage.requiredActivation = "restart";
-        verify(permissionsPage.statusMessage.indexOf("restarted") >= 0);
+        verify(permissionsPage.statusMessage.indexOf("still need staging") >= 0);
+        permissionsPage.desiredStaged = true;
+        permissionsPage.sessionConfigurationState = "staged";
+        verify(permissionsPage.statusMessage.indexOf("staged for your next sign-in") >= 0);
+        verify(permissionsPage.statusMessage.indexOf("not active in this session") >= 0);
+        compare(findChild(permissionsPage, "savePermissionsButton").text, "Save permissions");
     }
 }

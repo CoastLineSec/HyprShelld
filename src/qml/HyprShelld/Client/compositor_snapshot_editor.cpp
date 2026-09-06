@@ -870,7 +870,7 @@ CompositorSnapshotEditor::replaceAppearance(
     }
     if (*nextCurveTypes != *originalCurveTypes) {
         error = QStringLiteral(
-            "Curve additions, removals, renames, and type changes require a verified compositor restart workflow and cannot be saved from Settings"
+            "Curve additions, removals, renames, and type changes are not supported by the current curve editor"
         );
         return std::nullopt;
     }
