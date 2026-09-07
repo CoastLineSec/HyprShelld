@@ -4,6 +4,28 @@
   "https://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
 <node name="/org/hyprshelld/Config1">
   <interface name="org.hyprshelld.Config1">
+    <!-- Canonical wallpaper preferences. No runtime or filesystem access is
+         implied by reading or saving this property. -->
+    <property name="WallpaperJson" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <!-- Strict JSON with exactly enabled:boolean, default:{path,fit}, and
+         outputs:{connector:{path,fit}}. At most 32 connector overrides;
+         paths are absolute, at most 4096 UTF-8 bytes, and fit is cover,
+         contain, or tile. Enabled management requires a default image.
+         Reset disables management and clears its assignments only.
+         Both methods require an exact Config1 revision, including no-ops.
+         Errors: InvalidWallpaper, RevisionConflict, PersistenceFailed in
+         the org.hyprshelld.Config1.Error namespace. -->
+    <method name="SetWallpaper">
+      <arg name="json" type="s" direction="in"/>
+      <arg name="expectedRevision" type="t" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ResetWallpaper">
+      <arg name="expectedRevision" type="t" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
     <property name="BarHeight" type="u" access="read">
       <annotation
         name="org.freedesktop.DBus.Property.EmitsChangedSignal"
@@ -86,6 +108,10 @@
     </property>
 
     <!-- Derived scheduler state; changes never advance Revision. -->
+    <!-- Resolved runtime light/dark authority. Changes do not advance Revision. -->
+    <property name="EffectiveAppearanceMode" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
     <property name="ScheduledAppearanceMode" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>

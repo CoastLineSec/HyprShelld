@@ -24,6 +24,7 @@ find_package(
         Core
         DBus
         Gui
+        Network
         Qml
         Quick
         QuickControls2
@@ -53,6 +54,7 @@ find_program(
 find_program(HYPRSUNSET_EXECUTABLE NAMES hyprsunset REQUIRED)
 find_program(HYPRCTL_EXECUTABLE NAMES hyprctl REQUIRED)
 find_program(PGREP_EXECUTABLE NAMES pgrep REQUIRED)
+find_program(HYPRPAPER_EXECUTABLE NAMES hyprpaper REQUIRED)
 
 include(CTest)
 

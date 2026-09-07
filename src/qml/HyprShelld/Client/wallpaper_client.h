@@ -1,0 +1,52 @@
+#pragma once
+#include "wallpaper/media_probe.h"
+#include <QDBusConnection>
+#include <QUrl>
+#include <QtQml/qqmlregistration.h>
+
+namespace HyprShelld {
+class WallpaperClient final : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+    Q_PROPERTY(bool available READ available NOTIFY changed)
+    Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(QString status READ status NOTIFY changed)
+    Q_PROPERTY(QString message READ message NOTIFY changed)
+    Q_PROPERTY(QVariantList displays READ displays NOTIFY changed)
+    Q_PROPERTY(QVariantList outputs READ outputs NOTIFY changed)
+public:
+    explicit WallpaperClient(QObject *parent = nullptr);
+    WallpaperClient(QDBusConnection connection, QObject *parent);
+    bool available() const { return available_; }
+    bool busy() const { return status_ == "starting" || status_ == "applying"; }
+    QString status() const { return status_; }
+    QString message() const { return message_; }
+    QVariantList displays() const { return displays_; }
+    QVariantList outputs() const { return outputs_; }
+    Q_INVOKABLE void retry();
+    Q_INVOKABLE void refreshDisplays();
+    Q_INVOKABLE uint validateImage(const QString &path);
+    Q_INVOKABLE QUrl fileUrl(const QString &path) const;
+    Q_INVOKABLE QUrl previewUrl(const QString &path) const;
+    Q_INVOKABLE QString localFilePath(const QUrl &url) const;
+signals:
+    void changed();
+    void validationFinished(uint token, const QString &path, bool valid, const QString &message);
+private slots:
+    void snapshotChanged(const QString &json);
+private:
+    void refresh();
+    void invoke(const QString &method);
+    QDBusConnection connection_;
+    WallpaperMediaProbe media_;
+    WallpaperDisplayDiscovery discovery_;
+    quint64 generation_ = 0;
+    quint64 refreshSerial_ = 0;
+    bool available_ = false;
+    QString status_ = QStringLiteral("shell-stopped");
+    QString message_ = QStringLiteral("The shell is stopped. Choices can be saved without starting wallpaper.");
+    QVariantList displays_;
+    QVariantList outputs_;
+};
+}

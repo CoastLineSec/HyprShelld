@@ -20,6 +20,8 @@ class ConfigClient final : public QObject {
   QML_SINGLETON
   Q_PROPERTY(bool available READ available NOTIFY availableChanged)
   Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+  Q_PROPERTY(QVariantMap wallpaperSettings READ wallpaperSettings NOTIFY wallpaperSettingsChanged)
+  Q_PROPERTY(bool wallpaperSupported READ wallpaperSupported NOTIFY wallpaperSettingsChanged)
   Q_PROPERTY(uint barHeight READ barHeight NOTIFY barHeightChanged)
   Q_PROPERTY(bool shellBorderEnabled READ shellBorderEnabled NOTIFY
                  sharedBorderChanged)
@@ -55,6 +57,8 @@ class ConfigClient final : public QObject {
                  appearanceAutomationChanged)
   Q_PROPERTY(QString scheduledAppearanceMode READ scheduledAppearanceMode NOTIFY
                  appearanceRuntimeChanged)
+  Q_PROPERTY(QString effectiveAppearanceMode READ effectiveAppearanceMode NOTIFY effectiveAppearanceModeChanged)
+  Q_PROPERTY(bool effectiveAppearanceSupported READ effectiveAppearanceSupported NOTIFY effectiveAppearanceModeChanged)
   Q_PROPERTY(QString appearanceNextTransition READ appearanceNextTransition
                  NOTIFY appearanceRuntimeChanged)
   Q_PROPERTY(QString appearanceSunrise READ appearanceSunrise NOTIFY
@@ -211,6 +215,8 @@ public:
   [[nodiscard]] double appearanceLatitude() const;
   [[nodiscard]] double appearanceLongitude() const;
   [[nodiscard]] QString scheduledAppearanceMode() const;
+  [[nodiscard]] QString effectiveAppearanceMode() const;
+  [[nodiscard]] bool effectiveAppearanceSupported() const;
   [[nodiscard]] QString appearanceNextTransition() const;
   [[nodiscard]] QString appearanceSunrise() const;
   [[nodiscard]] QString appearanceSunset() const;
@@ -232,6 +238,8 @@ public:
   [[nodiscard]] bool searchApplicationResultsEnabled() const;
   [[nodiscard]] bool searchWebResultsEnabled() const;
   [[nodiscard]] QString searchWebEngine() const;
+  [[nodiscard]] QVariantMap wallpaperSettings() const;
+  [[nodiscard]] bool wallpaperSupported() const;
   [[nodiscard]] bool searchFilesystemEnabled() const;
   [[nodiscard]] QVariantList searchFilesystemRoots() const;
   [[nodiscard]] bool searchFilesystemIncludeHidden() const;
@@ -322,6 +330,8 @@ public:
       bool searchUserExtendedAttributes, uint maximumExtractedInputSizeMiB,
       bool showMatchedExcerpts);
   Q_INVOKABLE void resetSearchFilesystem();
+  Q_INVOKABLE void setWallpaper(const QVariantMap &settings, const QString &expectedRevision);
+  Q_INVOKABLE void resetWallpaper(const QString &expectedRevision);
   Q_INVOKABLE void clearError();
 
 signals:
@@ -333,10 +343,13 @@ signals:
   void appearanceModeChanged();
   void appearanceAutomationChanged();
   void appearanceRuntimeChanged();
+  void effectiveAppearanceModeChanged();
   void nightLightChanged();
   void launcherFavoritesChanged();
   void searchExperienceChanged();
   void searchFilesystemChanged();
+  void wallpaperSettingsChanged();
+  void wallpaperMutationFinished(bool success, const QString &revisionToken);
   void nightLightRuntimeChanged();
   void revisionChanged();
   void recoveryStateChanged();
@@ -355,6 +368,8 @@ private:
   [[nodiscard]] bool applyProperties(const QVariantMap &properties,
                                      bool requireComplete);
   void beginMutation(const QDBusPendingCall &call, const QString &operation);
+  [[nodiscard]] bool wallpaperMutationAllowed(const QString &expectedRevision,
+                                             quint64 &revision);
   void setAvailable(bool available);
   void setError(const QString &name, const QString &message,
                 const QString &operation);
@@ -363,9 +378,12 @@ private:
   OrgHyprshelldConfig1Interface *interface_ = nullptr;
   QDBusServiceWatcher *serviceWatcher_ = nullptr;
   quint64 ownerGeneration_ = 0;
+  quint64 refreshGeneration_ = 0;
   int pendingOperations_ = 0;
   bool available_ = false;
   bool projectionEstablished_ = false;
+  QVariantMap wallpaperSettings_;
+  bool wallpaperSupported_ = false;
   uint barHeight_ = 0;
   bool shellBorderEnabled_ = true;
   uint shellBorderWidth_ = 0;
@@ -384,6 +402,7 @@ private:
   double appearanceLatitude_ = 0.0;
   double appearanceLongitude_ = 0.0;
   QString scheduledAppearanceMode_;
+  QString effectiveAppearanceMode_;
   QString appearanceNextTransition_;
   QString appearanceSunrise_;
   QString appearanceSunset_;

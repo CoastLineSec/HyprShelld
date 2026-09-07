@@ -80,6 +80,8 @@ qt_add_qml_module(
         ShellHealthWarning.qml
         ThemeAutomationCard.qml
         ThemeModeSelector.qml
+        WallpaperPage.qml
+        WallpaperPreview.qml
         WorkspaceSwitcherSettings.qml
         WorkspaceRuleEditor.qml
         WorkspaceRuleSummaryList.qml

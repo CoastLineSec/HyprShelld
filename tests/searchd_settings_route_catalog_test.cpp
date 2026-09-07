@@ -73,6 +73,7 @@ private slots:
         QStringLiteral("settings.bar|"),
         QStringLiteral("settings.searchd|"),
         QStringLiteral("settings.appearance|"),
+        QStringLiteral("settings.wallpaper|"),
         QStringLiteral("settings.input|"),
         QStringLiteral("settings.displays|"),
         QStringLiteral("settings.windows|"),
@@ -155,7 +156,7 @@ private slots:
                        "catalog-session-ecosystem"),
     };
     QCOMPARE(routeManifest(catalog), expected);
-    QCOMPARE(catalog.entries().size(), 61);
+    QCOMPARE(catalog.entries().size(), 62);
 
     QSet<QString> ids;
     for (const auto &entry : catalog.entries()) {

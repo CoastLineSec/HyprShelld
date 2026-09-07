@@ -21,8 +21,8 @@ selected.
 
 Choose **Automatic** to expose one of three sources:
 
-- **Desktop** follows Qt's current desktop color-scheme preference. This is the
-  default automatic behavior and needs no schedule or location.
+- **Desktop** follows the qualified Qt desktop color-scheme source described
+  below. This is the default automatic behavior and needs no schedule or location.
 - **Custom schedule** switches independently at fixed local times or at the
   calculated sunrise and sunset for a location.
 - **Night Light** follows the day/night decision from Night Light's automatic
@@ -34,6 +34,38 @@ The effective-mode badge reports the palette in use. Scheduled sources also
 show the next transition and, for a solar schedule, the calculated sunrise and
 sunset. Missing coordinates, location-service failures, and days without a
 solar transition are reported instead of silently guessing.
+
+Config1 resolves one shared effective light/dark mode for Settings, shell
+surfaces, and appearance-following wallpapers. Closing Settings does not stop
+mode changes. A schedule or desktop change does not rewrite preferences or
+advance their revision. Wallpaper following does not enable Night Light.
+
+### Desktop preference compatibility
+
+Qt's desktop preference depends on its selected platform theme, not just the
+desktop portal or the apparent brightness of a custom palette. On the supported
+Hyprland session, Qt 6.11's generic theme and the qualified qt6ct 0.11 package
+report **Unknown**; HyprShelld preserves its existing dark fallback in that case.
+Choosing a light qt6ct palette alone does not select HyprShelld Light mode.
+
+With an explicit `QT_QPA_PLATFORMTHEME=xdgdesktopportal` (`flatpak` and `snap`
+are Qt aliases) and `XDG_CURRENT_DESKTOP=Hyprland`, HyprShelld observes the
+running desktop portal's light/dark preference. No preference, a missing portal,
+or an invalid response resolves to dark. Portal changes and owner replacement
+are observed without idle polling or automatic portal activation.
+
+Other platform-theme selectors, selector lists, and desktop combinations are
+not qualified for shared desktop following and currently use the dark fallback.
+Use explicit Light/Dark or a custom schedule in those configurations. HyprShelld
+does not guess from third-party theme names or substitute an unrelated portal
+preference. When Config1 is unavailable or too old to publish shared mode,
+each visible application retains the earlier local Qt-based fallback; wallpaper
+automation waits for its configuration authority.
+
+These distinctions follow Qt's
+[platform-specific color-scheme contract](https://doc.qt.io/qt-6/qstylehints.html#colorScheme-prop),
+its [generic default](https://github.com/qt/qtbase/blob/v6.11.2/src/gui/kernel/qplatformtheme.cpp),
+and the [portal theme's mapping and fallback](https://github.com/qt/qtbase/blob/v6.11.2/src/plugins/platformthemes/xdgdesktopportal/qxdgdesktopportaltheme.cpp).
 
 ### Fixed-time schedules
 

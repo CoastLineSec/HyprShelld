@@ -20,7 +20,8 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 9;
+constexpr auto formatVersion = 11;
+constexpr auto wallpaperFormatVersion = 10;
 constexpr auto mediaSearchFormatVersion = 9;
 constexpr auto advancedSearchFormatVersion = 8;
 constexpr auto searchFormatVersion = 7;
@@ -33,7 +34,9 @@ constexpr auto legacyFormatVersion = 1;
 // Favorites and bounded Search paths can expand under JSON escaping. Keep the
 // file bound finite while admitting every combination accepted by the public
 // validators.
-constexpr qsizetype maximumSnapshotBytes = 512 * 1024;
+// Leave the existing settings budget available alongside retained wallpaper
+// singles and appearance pairs, including JSON path escaping.
+constexpr qsizetype maximumSnapshotBytes = 2 * 1024 * 1024;
 
 enum class FileStatus {
   Missing,
@@ -133,6 +136,7 @@ QByteArray serialize(
     const std::optional<LegacyWorkspaceSettings> &legacyWorkspaceSettings) {
   QJsonObject object;
   object.insert(QStringLiteral("formatVersion"), formatVersion);
+  object.insert(QStringLiteral("wallpaper"), wallpaperConfigToObject(state.wallpaper));
   object.insert(QStringLiteral("revision"), QString::number(state.revision));
   object.insert(QStringLiteral("barHeight"),
                 static_cast<qint64>(state.barHeight));
@@ -557,7 +561,9 @@ ReadResult readSnapshot(const QString &path) {
       version != automationFormatVersion &&
       version != launcherFavoritesFormatVersion &&
       version != searchFormatVersion &&
-      version != advancedSearchFormatVersion && version != formatVersion) {
+      version != advancedSearchFormatVersion &&
+      version != mediaSearchFormatVersion &&
+      version != wallpaperFormatVersion && version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -772,6 +778,21 @@ ReadResult readSnapshot(const QString &path) {
         .error = QStringLiteral("Invalid Searchd settings in %1").arg(path),
     };
   }
+  if (version >= wallpaperFormatVersion) {
+    const auto strict = Components::parseStrictJsonObject(
+        bytes, {.maximumBytes = maximumSnapshotBytes});
+    QString error;
+    const auto wallpaper = strict
+        ? wallpaperConfigFromJson(QString::fromUtf8(QJsonDocument(
+              strict.value->value(QStringLiteral("wallpaper")).toObject())
+              .toJson(QJsonDocument::Compact)), error)
+        : std::nullopt;
+    if (!wallpaper) {
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid wallpaper settings in %1").arg(path)};
+    }
+    state.wallpaper = *wallpaper;
+  }
   state.revision = revision;
 
   return {
@@ -942,6 +963,11 @@ bool ConfigStore::persist(
     const ConfigState &current, const ConfigState &next,
     const std::optional<LegacyWorkspaceSettings> &legacyWorkspaceSettings,
     QString &error) const {
+  if (!isValidWallpaperConfig(current.wallpaper) ||
+      !isValidWallpaperConfig(next.wallpaper)) {
+    error = QStringLiteral("Invalid wallpaper settings");
+    return false;
+  }
   if (!LauncherFavorites::isValid(current.launcherFavoriteDesktopIds) ||
       !LauncherFavorites::isValid(next.launcherFavoriteDesktopIds)) {
     error = QStringLiteral("Invalid Launcher favorites");
@@ -982,6 +1008,10 @@ bool ConfigStore::persist(
 
 bool ConfigStore::retireLegacyWorkspaceSettings(const ConfigState &state,
                                                 QString &error) const {
+  if (!isValidWallpaperConfig(state.wallpaper)) {
+    error = QStringLiteral("Invalid wallpaper settings");
+    return false;
+  }
   if (!LauncherFavorites::isValid(state.launcherFavoriteDesktopIds)) {
     error = QStringLiteral("Invalid Launcher favorites");
     return false;

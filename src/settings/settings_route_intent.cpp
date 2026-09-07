@@ -18,6 +18,8 @@ destinationToken(const Searchd::SettingsRouteDestination destination) {
     return QStringLiteral("searchd");
   case Destination::Appearance:
     return QStringLiteral("appearance");
+  case Destination::Wallpaper:
+    return QStringLiteral("wallpaper");
   case Destination::Input:
     return QStringLiteral("input");
   case Destination::Displays:

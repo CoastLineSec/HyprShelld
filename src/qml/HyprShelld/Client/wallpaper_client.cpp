@@ -1,0 +1,141 @@
+#include "wallpaper_client.h"
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusServiceWatcher>
+#include <QDBusVariant>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSet>
+
+namespace HyprShelld {
+namespace {
+const QString service = QStringLiteral("org.hyprshelld.Coordinator1");
+const QString path = QStringLiteral("/org/hyprshelld/Coordinator1/Wallpaper");
+const QString interface = QStringLiteral("org.hyprshelld.Wallpaper1");
+bool text(const QJsonValue &value, qsizetype maximum, bool empty = true) {
+    if (!value.isString()) return false;
+    const auto string = value.toString();
+    return string.size() <= maximum && (empty || !string.isEmpty())
+        && !string.contains(QChar::Null) && QString::fromUtf8(string.toUtf8()) == string;
+}
+bool validSnapshot(const QJsonObject &object) {
+    static const QStringList states{QStringLiteral("off"), QStringLiteral("shell-stopped"), QStringLiteral("starting"),
+        QStringLiteral("ready"), QStringLiteral("applying"), QStringLiteral("partial"), QStringLiteral("missing-image"),
+        QStringLiteral("external-owner"), QStringLiteral("failed"), QStringLiteral("unavailable")};
+    if (object.size() != 5 || !states.contains(object.value("status").toString())
+        || !text(object.value("message"), 4096) || !text(object.value("revision"), 20)
+        || !object.value("displays").isArray() || !object.value("outputs").isArray()
+        || object.value("displays").toArray().size() > 128 || object.value("outputs").toArray().size() > 128)
+        return false;
+    const auto revision = object.value("revision").toString();
+    bool revisionValid = false;
+    const auto number = revision.toULongLong(&revisionValid);
+    if (!revision.isEmpty() && (!revisionValid || QString::number(number) != revision)) return false;
+    QSet<QString> names;
+    for (const auto &value : object.value("displays").toArray()) {
+        const auto display = value.toObject();
+        if (!value.isObject() || display.size() != 4 || !text(display.value("name"), 128, false)
+            || !text(display.value("description"), 4096) || display.value("width").toInt() <= 0
+            || display.value("height").toInt() <= 0 || names.contains(display.value("name").toString())) return false;
+        names.insert(display.value("name").toString());
+    }
+    names.clear();
+    const QStringList outputStates{QStringLiteral("pending"), QStringLiteral("accepted"), QStringLiteral("fallback"),
+        QStringLiteral("failed"), QStringLiteral("missing-image")};
+    const QStringList fits{QStringLiteral("cover"), QStringLiteral("contain"), QStringLiteral("tile")};
+    for (const auto &value : object.value("outputs").toArray()) {
+        const auto output = value.toObject();
+        if (!value.isObject() || output.size() != 6 || !text(output.value("name"), 128, false)
+            || !text(output.value("path"), 4096) || !text(output.value("reportedPath"), 4096)
+            || !text(output.value("message"), 4096) || !fits.contains(output.value("fit").toString())
+            || !outputStates.contains(output.value("status").toString())
+            || names.contains(output.value("name").toString())) return false;
+        names.insert(output.value("name").toString());
+    }
+    return true;
+}
+}
+WallpaperClient::WallpaperClient(QObject *parent) : WallpaperClient(QDBusConnection::sessionBus(), parent) {}
+WallpaperClient::WallpaperClient(QDBusConnection connection, QObject *parent)
+    : QObject(parent), connection_(std::move(connection)) {
+    connect(&media_, &WallpaperMediaProbe::finished, this, &WallpaperClient::validationFinished);
+    connect(&discovery_, &WallpaperDisplayDiscovery::finished, this, [this](const QVariantList &displays, const QString &error) {
+        if (!available_) { displays_ = displays; if (!error.isEmpty()) message_ = error; emit changed(); }
+    });
+    auto *watcher = new QDBusServiceWatcher(service, connection_, QDBusServiceWatcher::WatchForOwnerChange, this);
+    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString &, const QString &, const QString &owner) {
+        ++generation_; ++refreshSerial_;
+        available_ = false; outputs_.clear(); displays_.clear();
+        status_ = QStringLiteral("shell-stopped");
+        message_ = QStringLiteral("The shell is stopped. Choices can be saved without starting wallpaper.");
+        emit changed();
+        if (!owner.isEmpty()) refresh();
+    });
+    connection_.connect(service, path, interface, QStringLiteral("SnapshotChanged"), this, SLOT(snapshotChanged(QString)));
+    refresh();
+}
+void WallpaperClient::refresh() {
+    const auto generation = generation_;
+    const auto serial = ++refreshSerial_;
+    auto message = QDBusMessage::createMethodCall(service, path, QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
+    message.setArguments({interface, QStringLiteral("SnapshotJson")});
+    message.setAutoStartService(false);
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(message, 3000), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, generation, serial] {
+        const auto reply = watcher->reply(); watcher->deleteLater();
+        if (generation != generation_ || serial != refreshSerial_) return;
+        if (reply.type() == QDBusMessage::ErrorMessage || reply.arguments().size() != 1) {
+            if (reply.errorName() != QStringLiteral("org.freedesktop.DBus.Error.ServiceUnknown")
+                && reply.errorName() != QStringLiteral("org.freedesktop.DBus.Error.NameHasNoOwner"))
+                snapshotChanged({});
+            return;
+        }
+        snapshotChanged(qvariant_cast<QDBusVariant>(reply.arguments().first()).variant().toString());
+    });
+}
+void WallpaperClient::snapshotChanged(const QString &json) {
+    ++refreshSerial_;
+    QJsonParseError parse;
+    // A row contains both desired and reported paths. Retain room for 64
+    // full-length assignments after JSON escaping without unbounded input.
+    const auto document = json.size() <= 2 * 1024 * 1024 ? QJsonDocument::fromJson(json.toUtf8(), &parse) : QJsonDocument{};
+    const auto object = document.object();
+    if (parse.error != QJsonParseError::NoError || !document.isObject() || !validSnapshot(object)) {
+        available_ = true;
+        status_ = QStringLiteral("unavailable");
+        message_ = QStringLiteral("Wallpaper runtime status is unavailable. Retry to refresh the saved plan.");
+        displays_.clear(); outputs_.clear();
+        emit changed();
+        return;
+    }
+    available_ = true;
+    status_ = object.value("status").toString(); message_ = object.value("message").toString();
+    displays_ = object.value("displays").toArray().toVariantList(); outputs_ = object.value("outputs").toArray().toVariantList();
+    emit changed();
+}
+void WallpaperClient::invoke(const QString &method) {
+    if (!available_) return;
+    auto message = QDBusMessage::createMethodCall(service, path, interface, method);
+    message.setAutoStartService(false);
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(message, 3000), this);
+    const auto generation = generation_;
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, generation] {
+        const auto reply = watcher->reply(); watcher->deleteLater();
+        if (generation != generation_) return;
+        if (reply.type() == QDBusMessage::ErrorMessage) {
+            message_ = QStringLiteral("Wallpaper request failed. Your saved choices are unchanged."); emit changed();
+        }
+    });
+}
+void WallpaperClient::retry() { invoke(QStringLiteral("Retry")); }
+void WallpaperClient::refreshDisplays() {
+    if (available_) invoke(QStringLiteral("RefreshDisplays")); else discovery_.refresh();
+}
+uint WallpaperClient::validateImage(const QString &path) { return media_.validate(path); }
+QUrl WallpaperClient::fileUrl(const QString &path) const { return path.startsWith('/') ? QUrl::fromLocalFile(path) : QUrl{}; }
+QUrl WallpaperClient::previewUrl(const QString &path) const { return media_.previewUrl(path); }
+QString WallpaperClient::localFilePath(const QUrl &url) const {
+    return url.isLocalFile() && url.host().isEmpty() && url.toLocalFile().startsWith('/') ? url.toLocalFile() : QString{};
+}
+}

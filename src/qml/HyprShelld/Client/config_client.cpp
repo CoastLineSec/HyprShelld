@@ -3,6 +3,7 @@
 #include "config/config_values.h"
 #include "config/launcher_favorites.h"
 #include "config/search_settings.h"
+#include "config/wallpaper_config.h"
 #include "config1_interface.h"
 
 #include <QDBusError>
@@ -128,6 +129,7 @@ ConfigClient::ConfigClient(QDBusConnection connection, QObject *parent)
       searchWebEngine_(SearchSettings::defaultWebEngine.toString()),
       nightLightRuntimeState_(QStringLiteral("disabled")),
       nightLightStatus_(QStringLiteral("disabled")) {
+  wallpaperSettings_ = wallpaperConfigToObject(WallpaperConfig()).toVariantMap();
   qDBusRegisterMetaType<SearchFilesystemRoot>();
   qDBusRegisterMetaType<SearchFilesystemRoots>();
   interface_ = new OrgHyprshelldConfig1Interface(serviceName, objectPath,
@@ -149,6 +151,10 @@ ConfigClient::ConfigClient(QDBusConnection connection, QObject *parent)
 bool ConfigClient::available() const { return available_; }
 
 bool ConfigClient::busy() const { return pendingOperations_ > 0; }
+
+QVariantMap ConfigClient::wallpaperSettings() const { return wallpaperSettings_; }
+
+bool ConfigClient::wallpaperSupported() const { return wallpaperSupported_; }
 
 uint ConfigClient::barHeight() const { return barHeight_; }
 
@@ -197,6 +203,9 @@ double ConfigClient::appearanceLongitude() const {
 QString ConfigClient::scheduledAppearanceMode() const {
   return scheduledAppearanceMode_;
 }
+
+QString ConfigClient::effectiveAppearanceMode() const { return effectiveAppearanceMode_; }
+bool ConfigClient::effectiveAppearanceSupported() const { return !effectiveAppearanceMode_.isEmpty(); }
 QString ConfigClient::appearanceNextTransition() const {
   return appearanceNextTransition_;
 }
@@ -612,6 +621,58 @@ void ConfigClient::resetSearchFilesystem() {
                 QStringLiteral("search-filesystem"));
 }
 
+bool ConfigClient::wallpaperMutationAllowed(const QString &expectedRevision,
+                                           quint64 &revision) {
+  QString name;
+  QString message;
+  bool converted = false;
+  revision = expectedRevision.toULongLong(&converted);
+  if (!available_ || !wallpaperSupported_) {
+    name = QStringLiteral("org.hyprshelld.Config1.Error.Unavailable");
+    message = QStringLiteral("Wallpaper settings are unavailable");
+  } else if (busy()) {
+    name = QStringLiteral("org.hyprshelld.Config1.Error.Busy");
+    message = QStringLiteral("Wait for the current settings operation to finish");
+  } else if (!converted || expectedRevision != QString::number(revision)) {
+    name = QStringLiteral("org.hyprshelld.Config1.Error.InvalidRevision");
+    message = QStringLiteral("The wallpaper draft revision is invalid");
+  }
+  if (!name.isEmpty()) {
+    setError(name, message, QStringLiteral("wallpaper"));
+    emit wallpaperMutationFinished(false, revisionToken());
+    return false;
+  }
+  return true;
+}
+
+void ConfigClient::setWallpaper(const QVariantMap &settings,
+                                 const QString &expectedRevision) {
+  quint64 revision = 0;
+  if (!wallpaperMutationAllowed(expectedRevision, revision)) {
+    return;
+  }
+  const auto json = QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(settings))
+                                         .toJson(QJsonDocument::Compact));
+  QString error;
+  const auto config = wallpaperConfigFromJson(json, error);
+  if (!config) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidWallpaper"),
+             error, QStringLiteral("wallpaper"));
+    emit wallpaperMutationFinished(false, revisionToken());
+    return;
+  }
+  beginMutation(interface_->SetWallpaper(wallpaperConfigToJson(*config), revision),
+                QStringLiteral("wallpaper"));
+}
+
+void ConfigClient::resetWallpaper(const QString &expectedRevision) {
+  quint64 revision = 0;
+  if (!wallpaperMutationAllowed(expectedRevision, revision)) {
+    return;
+  }
+  beginMutation(interface_->ResetWallpaper(revision), QStringLiteral("wallpaper"));
+}
+
 void ConfigClient::clearError() {
   if (lastErrorName_.isEmpty() && lastErrorOperation_.isEmpty() &&
       lastErrorMessage_.isEmpty()) {
@@ -630,6 +691,10 @@ void ConfigClient::propertiesChanged(const QString &changedInterface,
   if (changedInterface != interfaceName) {
     return;
   }
+
+  // Runtime-only properties have no revision watermark. A snapshot requested
+  // before a newer signal must not put the shared mode back to an older value.
+  ++refreshGeneration_;
 
   if (!invalidated.isEmpty()) {
     setAvailable(false);
@@ -666,14 +731,15 @@ void ConfigClient::refresh() {
   message.setArguments({interfaceName});
 
   const auto generation = ownerGeneration_;
+  const auto refreshGeneration = ++refreshGeneration_;
   auto *watcher =
       new QDBusPendingCallWatcher(connection_.asyncCall(message), this);
   connect(watcher, &QDBusPendingCallWatcher::finished, this,
-          [this, watcher, generation] {
+          [this, watcher, generation, refreshGeneration] {
             const QDBusPendingReply<QVariantMap> reply = *watcher;
             watcher->deleteLater();
 
-            if (generation != ownerGeneration_) {
+            if (generation != ownerGeneration_ || refreshGeneration != refreshGeneration_) {
               return;
             }
 
@@ -879,12 +945,30 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
        properties.contains(QStringLiteral("AppearanceMode")) ||
        *appearanceAutomationSupplied || *nightLightSupplied ||
        properties.contains(QStringLiteral("LauncherFavoriteDesktopIds")) ||
+       properties.contains(QStringLiteral("WallpaperJson")) ||
        *searchExperienceSupplied || *searchFilesystemSupplied) &&
       !properties.contains(QStringLiteral("Revision"))) {
     return false;
   }
 
   auto nextBarHeight = barHeight_;
+  auto nextWallpaperSettings = wallpaperSettings_;
+  auto nextWallpaperSupported = wallpaperSupported_;
+  const auto wallpaper = properties.constFind(QStringLiteral("WallpaperJson"));
+  if (wallpaper != properties.cend()) {
+    if (wallpaper->metaType().id() != QMetaType::QString) {
+      return false;
+    }
+    QString error;
+    const auto parsed = wallpaperConfigFromJson(wallpaper->toString(), error);
+    if (!parsed) {
+      return false;
+    }
+    nextWallpaperSettings = wallpaperConfigToObject(*parsed).toVariantMap();
+    nextWallpaperSupported = true;
+  } else if (requireComplete) {
+    nextWallpaperSupported = false;
+  }
   auto nextShellBorderEnabled = shellBorderEnabled_;
   auto nextShellBorderWidth = shellBorderWidth_;
   auto nextShellBorderRadius = shellBorderRadius_;
@@ -893,6 +977,16 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   auto nextShellOuterSpacing = shellOuterSpacing_;
   auto nextSyncHyprlandWindowSpacing = syncHyprlandWindowSpacing_;
   auto nextAppearanceMode = appearanceMode_;
+  auto nextEffectiveAppearanceMode = effectiveAppearanceMode_;
+  const auto effective = properties.constFind(QStringLiteral("EffectiveAppearanceMode"));
+  if (effective != properties.cend()) {
+    if (effective->metaType().id() != QMetaType::QString ||
+        (effective->toString() != QStringLiteral("light") && effective->toString() != QStringLiteral("dark")))
+      return false;
+    nextEffectiveAppearanceMode = effective->toString();
+  } else if (requireComplete) {
+    nextEffectiveAppearanceMode.clear();
+  }
   auto nextAppearanceAutomationSource = appearanceAutomationSource_;
   auto nextAppearanceScheduleMode = appearanceScheduleMode_;
   auto nextAppearanceDarkStartMinute = appearanceDarkStartMinute_;
@@ -1342,6 +1436,9 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   }
 
   const auto barHeightChanged = nextBarHeight != barHeight_;
+  const auto wallpaperValueChanged = nextWallpaperSettings != wallpaperSettings_;
+  const auto wallpaperChanged = wallpaperValueChanged ||
+                               nextWallpaperSupported != wallpaperSupported_;
   const auto sharedBorderChanged =
       nextShellBorderEnabled != shellBorderEnabled_ ||
       nextShellBorderWidth != shellBorderWidth_ ||
@@ -1361,6 +1458,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
       nextAppearanceHasLocation != appearanceHasLocation_ ||
       nextAppearanceLatitude != appearanceLatitude_ ||
       nextAppearanceLongitude != appearanceLongitude_;
+  const auto effectiveModeChanged = nextEffectiveAppearanceMode != effectiveAppearanceMode_;
   const auto appearanceRuntimeChanged =
       nextScheduledAppearanceMode != scheduledAppearanceMode_ ||
       nextAppearanceNextTransition != appearanceNextTransition_ ||
@@ -1431,11 +1529,14 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
         (barHeightChanged || sharedBorderChanged || sharedSpacingChanged ||
          appearanceModeChanged || appearanceAutomationChanged ||
          nightLightChanged || launcherFavoritesChanged ||
-         searchExperienceChanged || searchFilesystemChanged)))) {
+         searchExperienceChanged || searchFilesystemChanged ||
+         (wallpaperSupported_ && wallpaperValueChanged))))) {
     return false;
   }
 
   barHeight_ = nextBarHeight;
+  wallpaperSettings_ = nextWallpaperSettings;
+  wallpaperSupported_ = nextWallpaperSupported;
   shellBorderEnabled_ = nextShellBorderEnabled;
   shellBorderWidth_ = nextShellBorderWidth;
   shellBorderRadius_ = nextShellBorderRadius;
@@ -1444,6 +1545,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   shellOuterSpacing_ = nextShellOuterSpacing;
   syncHyprlandWindowSpacing_ = nextSyncHyprlandWindowSpacing;
   appearanceMode_ = nextAppearanceMode;
+  effectiveAppearanceMode_ = nextEffectiveAppearanceMode;
   appearanceAutomationSource_ = nextAppearanceAutomationSource;
   appearanceScheduleMode_ = nextAppearanceScheduleMode;
   appearanceDarkStartMinute_ = nextAppearanceDarkStartMinute;
@@ -1514,6 +1616,9 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if (barHeightChanged) {
     emit this->barHeightChanged();
   }
+  if (wallpaperChanged) {
+    emit wallpaperSettingsChanged();
+  }
   if (sharedBorderChanged) {
     emit this->sharedBorderChanged();
   }
@@ -1529,6 +1634,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if (appearanceRuntimeChanged) {
     emit this->appearanceRuntimeChanged();
   }
+  if (effectiveModeChanged) emit effectiveAppearanceModeChanged();
   if (nightLightChanged) {
     emit this->nightLightChanged();
   }
@@ -1565,12 +1671,22 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
   }
 
   auto *watcher = new QDBusPendingCallWatcher(call, this);
+  const auto ownerGeneration = ownerGeneration_;
   connect(watcher, &QDBusPendingCallWatcher::finished, this,
-          [this, watcher, operation] {
+          [this, watcher, operation, ownerGeneration] {
             const QDBusPendingReply<qulonglong> reply = *watcher;
             watcher->deleteLater();
 
-            if (reply.isError()) {
+            const auto wallpaperMutation = operation == QStringLiteral("wallpaper");
+            const auto ownerChanged = wallpaperMutation &&
+                                      ownerGeneration != ownerGeneration_;
+            if (ownerChanged) {
+              setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+                       QStringLiteral("Configuration service changed during saving; "
+                                      "check the saved settings before retrying"),
+                       operation);
+              refresh();
+            } else if (reply.isError()) {
               const auto error = reply.error();
               setError(error.name(), error.message(), operation);
               if (error.type() == QDBusError::ServiceUnknown) {
@@ -1584,10 +1700,19 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
             if (!busy()) {
               emit busyChanged();
             }
+            if (wallpaperMutation) {
+              emit wallpaperMutationFinished(!ownerChanged && !reply.isError(),
+                  !ownerChanged && !reply.isError()
+                      ? QString::number(reply.value()) : revisionToken());
+            }
           });
 }
 
 void ConfigClient::setAvailable(bool available) {
+  if (!available && !effectiveAppearanceMode_.isEmpty()) {
+    effectiveAppearanceMode_.clear();
+    emit effectiveAppearanceModeChanged();
+  }
   if (available == available_) {
     return;
   }

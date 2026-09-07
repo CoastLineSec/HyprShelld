@@ -1,4 +1,5 @@
 #include <QFile>
+#include <QFileInfo>
 #include <QHash>
 #include <QProcess>
 #include <QSet>
@@ -220,6 +221,29 @@ private slots:
         QVERIFY(target_->values(QStringLiteral("Unit"), QStringLiteral("Upholds")).isEmpty());
         QVERIFY(!target_->words(QStringLiteral("Unit"), QStringLiteral("Wants"))
                      .contains(QStringLiteral("hyprshelld-settings.service")));
+    }
+
+    void wallpaperIsConditionalAndSurvivesCoordinatorRestart()
+    {
+        IniFile paper(QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR)
+                      + QStringLiteral("/hyprshelld-hyprpaper.service"));
+        QVERIFY2(paper.error().isEmpty(), qPrintable(paper.error()));
+        QCOMPARE(paper.words("Unit", "Requisite"), QStringList{"hyprshelld.target"});
+        QCOMPARE(sorted(paper.words("Unit", "PartOf")),
+                 sorted({"hyprshelld.target", "graphical-session.target"}));
+        QVERIFY(!paper.words("Unit", "PartOf").contains("hyprshelld.service"));
+        QVERIFY(paper.words("Unit", "Requires").isEmpty());
+        QVERIFY(!paper.hasSection("Install"));
+        QVERIFY(!target_->words("Unit", "Wants").contains("hyprshelld-hyprpaper.service"));
+        const auto guard = paper.words("Service", "ExecStartPre");
+        QCOMPARE(guard, (QStringList{QFileInfo(QStringLiteral(HYPRSHELLD_INSTALL_COORDINATOR)).absolutePath()
+            + "/hyprshelld-wallpaper-image", "--check-start"}));
+        QCOMPARE(paper.values("Service", "Restart"), QStringList{"on-failure"});
+        const auto command = paper.words("Service", "ExecStart");
+        QCOMPARE(command.size(), 3);
+        QCOMPARE(QFileInfo(command[0]).fileName(), QStringLiteral("hyprpaper"));
+        QCOMPARE(command[1], QStringLiteral("-c"));
+        QVERIFY(command[2].endsWith("/hyprshelld/wallpaper/hyprpaper.conf"));
     }
 
     void servicesUseBoundedSystemdRecovery()

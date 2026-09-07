@@ -31,6 +31,7 @@ ApplicationWindow {
     property bool shellAppearanceRequestPending: false
     property string shellAppearanceRequestError: ""
     readonly property string launcherDraftNavigationState: root.launcherSettingsPage.externalChangeWhileEditing ? "conflict" : root.launcherSettingsPage.draftDirty ? "dirty" : "clean"
+    readonly property string wallpaperDraftNavigationState: wallpaperPage.externalChangeWhileEditing ? "conflict" : wallpaperPage.draftDirty ? "dirty" : "clean"
     readonly property string appearanceDraftNavigationState: appearancePage.externalChangeWhileEditing ? "conflict" : appearancePage.draftDirty ? "dirty" : "clean"
     readonly property string inputDraftNavigationState: inputPage.externalChangeWhileEditing ? "conflict" : inputPage.draftDirty ? "dirty" : "clean"
     readonly property string windowsDraftNavigationState: windowsLayoutPage.externalChangeWhileEditing ? "conflict" : windowsLayoutPage.draftDirty ? "dirty" : "clean"
@@ -312,6 +313,11 @@ ApplicationWindow {
                         anchor === "visuals" ? 0 : 1)) {
                 return false;
             }
+            return true;
+        case "wallpaper":
+            if (anchor.length !== 0)
+                return false;
+            root.currentPage = "wallpaper";
             return true;
         case "input":
             if (!["", "global", "devices", "gestures"].includes(anchor))
@@ -1042,6 +1048,83 @@ ApplicationWindow {
                                     font.pixelSize: 14
                                     font.weight: hyprlandNavigationItem.checked ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
+                                }
+                            }
+                        }
+
+                        ItemDelegate {
+                            id: wallpaperNavigationItem
+                            objectName: "wallpaperNavigationItem"
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 44
+                            Layout.minimumHeight: 44
+                            checkable: true
+                            checked: root.currentPage === "wallpaper"
+                            autoExclusive: true
+                            focusPolicy: Qt.StrongFocus
+                            leftPadding: 18
+                            rightPadding: 12
+                            Accessible.role: Accessible.PageTab
+                            Accessible.name: qsTr("Wallpaper settings")
+                            Accessible.checked: checked
+                            Accessible.description: root.wallpaperDraftNavigationState === "conflict"
+                                ? qsTr("Wallpaper has a preserved draft that conflicts with newer settings.")
+                                : root.wallpaperDraftNavigationState === "dirty"
+                                    ? qsTr("Wallpaper has unsaved changes.") : ""
+                            onClicked: root.currentPage = "wallpaper"
+                            background: Rectangle {
+                                radius: 12
+                                color: wallpaperNavigationItem.checked
+                                    ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18)
+                                    : wallpaperNavigationItem.hovered
+                                        ? Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.06) : "transparent"
+                                border.width: wallpaperNavigationItem.activeFocus ? 2 : 0
+                                border.color: root.palette.highlight
+                            }
+                            contentItem: RowLayout {
+                                spacing: 11
+                                Rectangle {
+                                    Layout.preferredWidth: 22
+                                    Layout.preferredHeight: 18
+                                    radius: 4
+                                    color: "transparent"
+                                    border.color: wallpaperNavigationItem.checked ? root.palette.highlight : root.palette.text
+                                    border.width: 2
+                                    Accessible.ignored: true
+                                    Rectangle {
+                                        x: 5
+                                        y: 4
+                                        width: 4
+                                        height: 4
+                                        radius: 2
+                                        color: parent.border.color
+                                    }
+                                    Rectangle {
+                                        x: 5
+                                        y: 11
+                                        width: 12
+                                        height: 2
+                                        rotation: -16
+                                        color: parent.border.color
+                                    }
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Wallpaper")
+                                    color: root.palette.text
+                                    font.pixelSize: 14
+                                    font.weight: wallpaperNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    objectName: "wallpaperNavigationBadge"
+                                    visible: root.wallpaperDraftNavigationState !== "clean"
+                                    text: root.wallpaperDraftNavigationState === "conflict" ? qsTr("Review") : qsTr("Unsaved")
+                                    font.pixelSize: 10
+                                    font.weight: Font.DemiBold
+                                    color: root.wallpaperDraftNavigationState === "conflict"
+                                        ? ShellTheme.error : root.palette.highlight
+                                    Accessible.ignored: true
                                 }
                             }
                         }
@@ -2067,7 +2150,7 @@ ApplicationWindow {
             StackLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : 0
+                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : 0
 
                 BarSettingsPage {
                     id: barPage
@@ -2969,6 +3052,14 @@ ApplicationWindow {
                         onRetryApplyRequested: CompositorClient.retryApply()
                         onRecoveryRequested: CompositorClient.recoverConfiguration()
                     }
+                }
+
+                WallpaperPage {
+                    id: wallpaperPage
+                    configuration: ConfigClient
+                    runtime: WallpaperClient
+                    active: root.currentPage === "wallpaper"
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
                 }
             }
         }

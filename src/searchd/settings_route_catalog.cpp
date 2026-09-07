@@ -118,6 +118,7 @@ struct Candidate final {
 [[nodiscard]] bool isKnownDestination(const SettingsRouteDestination value) {
   switch (value) {
   case SettingsRouteDestination::Bar:
+  case SettingsRouteDestination::Wallpaper:
   case SettingsRouteDestination::Searchd:
   case SettingsRouteDestination::Appearance:
   case SettingsRouteDestination::Input:
@@ -268,6 +269,7 @@ struct Candidate final {
     return anchor >= SettingsRouteAnchor::CatalogAppearance &&
            anchor <= SettingsRouteAnchor::CatalogSessionEcosystem;
   case SettingsRouteDestination::Bar:
+  case SettingsRouteDestination::Wallpaper:
   case SettingsRouteDestination::Displays:
   case SettingsRouteDestination::Advanced:
   case SettingsRouteDestination::Components:
@@ -301,7 +303,7 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
   using D = SettingsRouteDestination;
   using A = SettingsRouteAnchor;
   QVector<SettingsRouteEntry> result;
-  result.reserve(61);
+  result.reserve(62);
 
   const auto add = [&result](const char *routeId, const char *anchorId,
                              const char *title, const char *subtitle,
@@ -335,6 +337,11 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
       "preferences-desktop-theme",
       {"theme", "dark mode", "light mode", "night light", "animations"},
       D::Appearance);
+  add("settings.wallpaper", "", "Wallpaper",
+      "Choose local wallpaper images, display overrides, and image fit.",
+      "preferences-desktop-wallpaper",
+      {"background", "hyprpaper", "image", "monitor", "cover", "contain", "tile"},
+      D::Wallpaper);
   add("settings.input", "", "Input & Gestures",
       "Configure global keyboard, pointer, touchpad, tablet, and gestures.",
       "preferences-desktop-peripherals",

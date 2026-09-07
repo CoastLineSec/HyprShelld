@@ -1,0 +1,786 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Window
+import QtTest
+import HyprShelld.UI
+import "../../src/settings" as Settings
+
+TestCase {
+    id: testCase
+    name: "WallpaperPage"
+    when: windowShown
+
+    Component {
+        id: hostComponent
+        Window {
+            id: host
+            width: 850
+            height: 720
+            visible: true
+            color: ShellTheme.canvas
+            property alias page: page
+            property alias config: config
+            property alias runtime: runtime
+            property alias fixtureImage: fixtureImage
+            Canvas {
+                id: fixtureImage
+                width: 4
+                height: 4
+                visible: false
+                function imageData(color) {
+                    const context = getContext("2d");
+                    context.fillStyle = color;
+                    context.fillRect(0, 0, width, height);
+                    return toDataURL("image/png");
+                }
+            }
+            QtObject {
+                id: config
+                property bool available: true
+                property bool wallpaperSupported: true
+                property bool effectiveAppearanceSupported: true
+                property string effectiveAppearanceMode: "dark"
+                property bool busy: false
+                property string revisionToken: "9"
+                property string lastErrorMessage: ""
+                property string lastErrorOperation: ""
+                property var wallpaperSettings: ({
+                        enabled: false,
+                        default: {
+                            path: "",
+                            fit: "cover"
+                        },
+                        outputs: {}
+                    })
+                property int saveCount: 0
+                property int resetCount: 0
+                property string requestedRevision: ""
+                property var requestedSettings: null
+                property bool failSave: false
+                function setWallpaper(settings, expectedRevision) {
+                    ++saveCount;
+                    requestedRevision = expectedRevision;
+                    requestedSettings = settings;
+                    busy = true;
+                    Qt.callLater(() => {
+                        if (failSave) {
+                            lastErrorOperation = "wallpaper";
+                            lastErrorMessage = "Cannot persist wallpaper preferences.";
+                        } else {
+                            wallpaperSettings = JSON.parse(JSON.stringify(settings));
+                            revisionToken = String(Number(revisionToken) + 1);
+                        }
+                        busy = false;
+                    });
+                }
+                function resetWallpaper(expectedRevision) {
+                    ++resetCount;
+                    setWallpaper({
+                        enabled: false,
+                        default: {
+                            path: "",
+                            fit: "cover"
+                        },
+                        outputs: {}
+                    }, expectedRevision);
+                }
+            }
+            QtObject {
+                id: runtime
+                property bool available: false
+                property bool busy: false
+                property string status: "shell-stopped"
+                property string message: ""
+                property var displays: [
+                    {
+                        name: "DP-1",
+                        description: "Landscape display",
+                        width: 1920,
+                        height: 1080
+                    },
+                    {
+                        name: "HDMI-A-1",
+                        description: "Portrait display",
+                        width: 1080,
+                        height: 1920
+                    }
+                ]
+                property var outputs: []
+                property var requests: []
+                property int nextToken: 0
+                property int retryCount: 0
+                property int refreshCount: 0
+                property string previewImageSource: ""
+                signal validationFinished(int token, string path, bool valid, string message)
+                function validateImage(path) {
+                    const token = ++nextToken;
+                    requests = requests.concat([
+                        {
+                            token: token,
+                            path: path
+                        }
+                    ]);
+                    return token;
+                }
+                function completeLast(valid = true, detail = "") {
+                    const request = requests[requests.length - 1];
+                    validationFinished(request.token, request.path, valid, detail);
+                }
+                function previewUrl(path) {
+                    return previewImageSource;
+                }
+                function localFilePath(url) {
+                    return decodeURIComponent(url.toString().replace("file://", ""));
+                }
+                function retry() {
+                    ++retryCount;
+                }
+                function refreshDisplays() {
+                    ++refreshCount;
+                }
+            }
+            Settings.WallpaperPage {
+                id: page
+                anchors.fill: parent
+                configuration: config
+                runtime: runtime
+                active: true
+                function chooseImage(field) {
+                    pickerField = field;
+                }
+            }
+        }
+    }
+
+    function host() {
+        const item = createTemporaryObject(hostComponent, testCase);
+        verify(item !== null);
+        wait(0);
+        compare(item.page.initialized, true);
+        return item;
+    }
+    function saved(item, value) {
+        item.config.wallpaperSettings = value;
+        item.config.revisionToken = "10";
+        wait(0);
+    }
+    function init() {
+        ShellTheme.previewMode = "dark";
+    }
+    function cleanup() {
+        ShellTheme.previewMode = "";
+    }
+
+    function test_defaultsNeverActivateOrReadImages() {
+        const item = host();
+        compare(item.page.draft.enabled, false);
+        compare(item.page.draftDirty, false);
+        compare(item.runtime.requests.length, 0);
+        compare(item.runtime.retryCount, 0);
+        compare(item.config.saveCount, 0);
+        compare(item.page.fitIds, ["cover", "contain", "tile"]);
+        compare(item.page.currentRuntimeStatus, "shell-stopped");
+        compare(item.page.displayChoices.length, 3);
+        compare(item.page.draft.default.mode, "static");
+        compare(item.page.draft.default.lightPath, "");
+        compare(item.page.draft.default.darkPath, "");
+    }
+    function pair(item, light = "/tmp/day.png", dark = "/tmp/night.jpg") {
+        item.page.setMode(1);
+        item.page.choosePath(light, "lightPath");
+        item.page.choosePath(dark, "darkPath");
+    }
+    function test_pairChoiceRetainsSingleAndInactivePairValues() {
+        const item = host();
+        item.page.choosePath("/tmp/single.png");
+        pair(item);
+        compare(item.page.draft.default.path, "/tmp/single.png");
+        compare(item.page.draft.default.mode, "appearance");
+        item.page.setFit(2);
+        item.page.setMode(0);
+        compare(item.page.draft.default.lightPath, "/tmp/day.png");
+        compare(item.page.draft.default.darkPath, "/tmp/night.jpg");
+        compare(item.page.draft.default.path, "/tmp/single.png");
+        compare(item.page.draft.default.fit, "tile");
+        item.page.setMode(1);
+        compare(item.page.selectedPreviewPath, "/tmp/night.jpg");
+        compare(item.config.saveCount, 0);
+    }
+    function test_pairedPreviewsUseOneSharedModeWithoutThemeOrDesktopMutation() {
+        const item = host();
+        pair(item);
+        const lightSource = item.fixtureImage.imageData("#eeeeee");
+        const darkSource = item.fixtureImage.imageData("#222222");
+        item.runtime.previewImageSource = lightSource;
+        item.runtime.completeLast();
+        item.runtime.previewImageSource = darkSource;
+        item.runtime.completeLast();
+        compare(item.page.validationPurpose, "");
+        compare(item.page.validatedPreviewPath, "/tmp/night.jpg");
+        verify(lightSource.startsWith("data:image/png"));
+        compare(item.page.previewSource("/tmp/day.png"), lightSource);
+        const requestCount = item.runtime.requests.length;
+        item.config.effectiveAppearanceMode = "light";
+        compare(item.page.validatedPreviewPath, "/tmp/day.png");
+        compare(item.page.validatedPreviewSource.toString(), lightSource);
+        compare(item.runtime.requests.length, requestCount);
+        compare(ShellTheme.previewMode, "dark");
+        compare(item.config.saveCount, 0);
+        compare(item.runtime.retryCount, 0);
+    }
+    function test_pairSaveChecksBothImagesAndKeepsInactiveSingleImage() {
+        const item = host();
+        item.page.choosePath("/tmp/missing-inactive.png");
+        pair(item);
+        item.page.setManagement(true);
+        const before = item.runtime.requests.length;
+        item.page.save();
+        compare(item.runtime.requests[before].path, "/tmp/day.png");
+        item.runtime.completeLast();
+        compare(item.config.saveCount, 0);
+        compare(item.runtime.requests[before + 1].path, "/tmp/night.jpg");
+        item.runtime.completeLast();
+        tryCompare(item.config, "saveCount", 1);
+        tryCompare(item.page, "draftDirty", false);
+        compare(item.config.requestedSettings.default.path, "/tmp/missing-inactive.png");
+        compare(item.config.requestedSettings.default.mode, "appearance");
+        compare(item.config.requestedSettings.default.lightPath, "/tmp/day.png");
+        compare(item.config.requestedSettings.default.darkPath, "/tmp/night.jpg");
+        compare(item.config.requestedRevision, "9");
+    }
+    function test_pairSaveRejectsInvalidInactiveAppearanceImage() {
+        const item = host();
+        pair(item);
+        item.config.effectiveAppearanceMode = "light";
+        item.page.save();
+        item.runtime.completeLast();
+        item.runtime.completeLast(false, "Dark image is unavailable.");
+        compare(item.config.saveCount, 0);
+        compare(item.page.localError, "Dark image is unavailable.");
+        compare(item.page.draftDirty, true);
+        compare(item.page.controlsEnabled, true);
+    }
+    function test_pairRequiresBothPathsBeforeEnableOrOverrideSave() {
+        const item = host();
+        item.page.setMode(1);
+        item.page.choosePath("/tmp/day.png", "lightPath");
+        item.page.setManagement(true);
+        compare(item.page.draftValid, false);
+        verify(item.page.draftIssue.includes("light and dark"));
+        item.page.setManagement(false);
+        compare(item.page.draftValid, true);
+        item.page.selectMonitor("DP-1");
+        item.page.setOverride(true);
+        compare(item.page.draftValid, false);
+        verify(item.page.draftIssue.includes("DP-1"));
+        item.page.choosePath("/tmp/night.jpg", "darkPath");
+        compare(item.page.draftValid, true);
+        compare(item.page.draft.default.darkPath, "");
+    }
+    function test_changedPairWhileDisabledStillChecksBothImages() {
+        const item = host();
+        saved(item, {
+            enabled: false,
+            default: {
+                path: "",
+                fit: "cover",
+                mode: "appearance",
+                lightPath: "/tmp/day.png",
+                darkPath: "/tmp/night.jpg"
+            },
+            outputs: {}
+        });
+        item.page.choosePath("/tmp/new-night.jpg", "darkPath");
+        item.page.save();
+        compare(item.runtime.requests[item.runtime.requests.length - 1].path, "/tmp/day.png");
+        item.runtime.completeLast();
+        compare(item.runtime.requests[item.runtime.requests.length - 1].path, "/tmp/new-night.jpg");
+        item.runtime.completeLast();
+        tryCompare(item.config, "saveCount", 1);
+    }
+    function test_disableRetainsMissingPairWithoutRevalidation() {
+        const item = host();
+        saved(item, {
+            enabled: true,
+            default: {
+                path: "/tmp/single.png",
+                fit: "cover",
+                mode: "appearance",
+                lightPath: "/tmp/gone-day.png",
+                darkPath: "/tmp/gone-night.jpg"
+            },
+            outputs: {}
+        });
+        item.page.setManagement(false);
+        const count = item.runtime.requests.length;
+        item.page.save();
+        compare(item.runtime.requests.length, count);
+        tryCompare(item.page, "draftDirty", false);
+        compare(item.config.requestedSettings.default.lightPath, "/tmp/gone-day.png");
+        compare(item.config.requestedSettings.default.darkPath, "/tmp/gone-night.jpg");
+    }
+    function test_pairAuthorityConflictRejectsSecondImageCompletion() {
+        const item = host();
+        pair(item);
+        item.page.save();
+        item.runtime.completeLast();
+        const request = item.runtime.requests[item.runtime.requests.length - 1];
+        item.config.revisionToken = "10";
+        wait(0);
+        item.runtime.validationFinished(request.token, request.path, true, "");
+        compare(item.config.saveCount, 0);
+        compare(item.page.externalChangeWhileEditing, true);
+        compare(item.page.draft.default.darkPath, "/tmp/night.jpg");
+    }
+    function test_pairModeChangeRejectsStalePreview() {
+        const item = host();
+        item.page.choosePath("/tmp/single.png");
+        pair(item);
+        const stale = item.runtime.requests[item.runtime.requests.length - 1];
+        item.page.setMode(0);
+        item.runtime.validationFinished(stale.token, stale.path, true, "");
+        compare(item.page.validatedPreviewPath, "");
+        item.runtime.completeLast();
+        compare(item.page.validatedPreviewPath, "/tmp/single.png");
+    }
+    function test_singleModeSaveDoesNotDecodeRetainedPair() {
+        const item = host();
+        pair(item, "/tmp/missing-day.png", "/tmp/missing-night.jpg");
+        item.page.setMode(0);
+        item.page.choosePath("/tmp/single.png");
+        item.page.setManagement(true);
+        const count = item.runtime.requests.length;
+        item.page.save();
+        compare(item.runtime.requests[count].path, "/tmp/single.png");
+        item.runtime.completeLast();
+        tryCompare(item.config, "saveCount", 1);
+        compare(item.config.requestedSettings.default.mode, "static");
+        compare(item.config.requestedSettings.default.lightPath, "/tmp/missing-day.png");
+        compare(item.config.requestedSettings.default.darkPath, "/tmp/missing-night.jpg");
+    }
+    function test_pairOverrideKeepsDefaultAndDisconnectedChoices() {
+        const item = host();
+        saved(item, {
+            enabled: false,
+            default: {
+                path: "/tmp/single.png",
+                fit: "cover",
+                mode: "appearance",
+                lightPath: "/tmp/day.png",
+                darkPath: "/tmp/night.jpg"
+            },
+            outputs: {
+                "DP-9": {
+                    path: "/tmp/offline.png",
+                    fit: "tile",
+                    mode: "appearance",
+                    lightPath: "/tmp/offline-day.png",
+                    darkPath: "/tmp/offline-night.jpg"
+                }
+            }
+        });
+        item.page.selectMonitor("DP-1");
+        item.page.setOverride(true);
+        item.page.choosePath("/tmp/own-night.jpg", "darkPath");
+        compare(item.page.draft.default.darkPath, "/tmp/night.jpg");
+        compare(item.page.draft.outputs["DP-1"].lightPath, "/tmp/day.png");
+        compare(item.page.draft.outputs["DP-1"].darkPath, "/tmp/own-night.jpg");
+        compare(item.page.draft.outputs["DP-9"].darkPath, "/tmp/offline-night.jpg");
+        item.page.selectMonitor("DP-9");
+        compare(item.page.selectedDisplay.connected, false);
+        item.page.setMode(0);
+        compare(item.page.selectedAssignment.path, "/tmp/offline.png");
+        compare(item.page.selectedAssignment.darkPath, "/tmp/offline-night.jpg");
+        item.page.setOverride(false);
+        compare(item.page.draft.outputs["DP-1"].darkPath, "/tmp/own-night.jpg");
+        compare(item.config.wallpaperSettings.outputs["DP-9"].darkPath, "/tmp/offline-night.jpg");
+    }
+    function test_resetClearsPairAndRetainedSingleChoices() {
+        const item = host();
+        item.page.choosePath("/tmp/single.png");
+        pair(item);
+        item.page.selectMonitor("DP-1");
+        item.page.setOverride(true);
+        item.page.reset();
+        tryCompare(item.page, "saving", false);
+        compare(item.config.resetCount, 1);
+        compare(item.page.draft.default.mode, "static");
+        compare(item.page.draft.default.path, "");
+        compare(item.page.draft.default.lightPath, "");
+        compare(item.page.draft.default.darkPath, "");
+        compare(Object.keys(item.page.draft.outputs).length, 0);
+    }
+    function test_missingAppearanceAuthorityCannotEnablePairsButCanDisable() {
+        const item = host();
+        item.page.choosePath("/tmp/single.png");
+        pair(item);
+        item.page.setManagement(true);
+        item.config.effectiveAppearanceSupported = false;
+        compare(item.page.draftValid, false);
+        compare(item.page.effectiveAppearanceMode, "");
+        compare(findChild(item, "wallpaperModeSelector").enabled, true);
+        item.page.save();
+        compare(item.config.saveCount, 0);
+        item.page.setManagement(false);
+        compare(item.page.draftValid, true);
+        item.page.setMode(0);
+        compare(item.page.draft.default.mode, "static");
+        compare(item.page.draft.default.lightPath, "/tmp/day.png");
+        compare(item.page.draft.default.darkPath, "/tmp/night.jpg");
+        compare(item.page.saveEnabled, true);
+        compare(findChild(item, "wallpaperModeSelector").enabled, false);
+        item.page.setMode(1);
+        compare(item.page.draft.default.mode, "static");
+    }
+    function test_lostAppearanceAuthorityDuringPairSaveCancelsValidation() {
+        const item = host();
+        pair(item);
+        item.page.setManagement(true);
+        item.page.save();
+        const request = item.runtime.requests[item.runtime.requests.length - 1];
+        item.config.effectiveAppearanceSupported = false;
+        compare(item.page.validationPurpose, "");
+        item.runtime.validationFinished(request.token, request.path, true, "");
+        compare(item.config.saveCount, 0);
+        verify(item.page.localError.includes("appearance"));
+        compare(item.page.draftDirty, true);
+    }
+    function test_previewReservesBezelOutsideExactDisplayAspect() {
+        const item = host();
+        const body = findChild(item.page, "wallpaperPreviewBody");
+        verify(body !== null);
+        verify(Math.abs(body.width / body.height - 1920 / 1080) < 0.001);
+        compare(body.x, 6);
+        compare(body.y, 6);
+        item.page.selectMonitor("HDMI-A-1");
+        wait(0);
+        verify(Math.abs(body.width / body.height - 1080 / 1920) < 0.001);
+        compare(body.parent.width - body.width, 12);
+        compare(body.parent.height - body.height, 12);
+    }
+    function test_emptyOverrideAndTooManyOverridesCannotSave() {
+        const item = host();
+        item.page.selectMonitor("DP-1");
+        item.page.setOverride(true);
+        compare(item.page.draftValid, false);
+        compare(item.page.saveEnabled, false);
+        verify(item.page.draftIssue.includes("DP-1"));
+        item.page.setOverride(false);
+        const changed = item.page.copy(item.page.draft);
+        for (let index = 0; index < 33; ++index)
+            changed.outputs["DP-" + index] = {
+                path: "/tmp/image.png",
+                fit: "cover"
+            };
+        item.page.edit(changed);
+        compare(item.page.draftValid, false);
+        compare(item.page.saveEnabled, false);
+        verify(item.page.draftIssue.includes("32"));
+    }
+    function test_olderConfigServiceIsReadOnly() {
+        const item = host();
+        item.config.wallpaperSupported = false;
+        compare(item.page.configAvailable, false);
+        item.page.choosePath("/tmp/image.png");
+        item.page.setManagement(true);
+        item.page.save();
+        item.page.reset();
+        compare(item.config.saveCount, 0);
+        compare(item.runtime.requests.length, 0);
+    }
+    function test_newErrorRevealsAlertAndPlainDraftPreservesScroll() {
+        const item = host();
+        item.height = 480;
+        item.page.choosePath("/tmp/image.png");
+        const scroll = findChild(item, "wallpaperScrollView");
+        wait(20);
+        const flick = scroll.contentItem;
+        flick.contentY = flick.contentHeight - flick.height;
+        wait(0);
+        verify(flick.contentY > 0);
+        item.page.setFit(1);
+        wait(0);
+        verify(flick.contentY > 0);
+        item.page.localError = "The image could not be checked.";
+        tryCompare(flick, "contentY", 0);
+    }
+    function test_selectionIsDraftOnlyAndValidatesPreview() {
+        const item = host();
+        const path = "/tmp/海岸, blue #1%.png";
+        item.page.choosePath(path);
+        compare(item.page.draft.default.path, path);
+        compare(item.config.wallpaperSettings.default.path, "");
+        compare(item.config.saveCount, 0);
+        compare(item.runtime.retryCount, 0);
+        compare(item.page.validatedPreviewPath, "");
+        item.runtime.completeLast();
+        compare(item.page.validatedPreviewPath, path);
+        compare(item.page.validationPurpose, "");
+    }
+    function test_invalidImageDoesNotSaveOrPreview() {
+        const item = host();
+        item.page.choosePath("/tmp/corrupt.png");
+        item.runtime.completeLast(false, "Image could not be decoded.");
+        compare(item.page.previewError, "Image could not be decoded.");
+        compare(item.page.validatedPreviewPath, "");
+        item.page.setManagement(true);
+        item.page.save();
+        item.runtime.completeLast(false, "Image could not be decoded.");
+        compare(item.page.localError, "Image could not be decoded.");
+        compare(item.config.saveCount, 0);
+        compare(item.page.draftDirty, true);
+        compare(item.page.controlsEnabled, true);
+    }
+    function test_saveChecksEveryDistinctImageThenPersistsWithoutRuntimeActivation() {
+        const item = host();
+        item.page.choosePath("/tmp/default.png");
+        item.page.selectMonitor("DP-1");
+        item.page.setOverride(true);
+        item.page.choosePath("/tmp/output.jpg");
+        item.page.setFit(1);
+        item.page.setManagement(true);
+        item.page.save();
+        compare(item.page.validationPurpose, "save");
+        compare(item.runtime.requests[item.runtime.requests.length - 1].path, "/tmp/default.png");
+        item.runtime.completeLast();
+        compare(item.config.saveCount, 0);
+        compare(item.runtime.requests[item.runtime.requests.length - 1].path, "/tmp/output.jpg");
+        item.runtime.completeLast();
+        tryCompare(item.config, "saveCount", 1);
+        tryCompare(item.page, "draftDirty", false);
+        compare(item.config.requestedRevision, "9");
+        compare(item.config.wallpaperSettings.outputs["DP-1"].fit, "contain");
+        compare(item.runtime.retryCount, 0);
+        compare(item.runtime.available, false);
+        verify(item.page.saveNotice.length > 0);
+    }
+    function test_disableRetainsMissingImagesAndDoesNotRequireDecode() {
+        const item = host();
+        saved(item, {
+            enabled: true,
+            default: {
+                path: "/tmp/gone.png",
+                fit: "contain"
+            },
+            outputs: {
+                "DP-9": {
+                    path: "/tmp/also-gone.jpg",
+                    fit: "tile"
+                }
+            }
+        });
+        item.page.setManagement(false);
+        const count = item.runtime.requests.length;
+        item.page.save();
+        compare(item.runtime.requests.length, count);
+        tryCompare(item.page, "draftDirty", false);
+        compare(item.config.wallpaperSettings.enabled, false);
+        compare(item.config.wallpaperSettings.outputs["DP-9"].path, "/tmp/also-gone.jpg");
+    }
+    function test_disconnectedOverrideRetainedAndInheritRemovesOnlyChosenOverride() {
+        const item = host();
+        saved(item, {
+            enabled: false,
+            default: {
+                path: "/tmp/default.png",
+                fit: "cover"
+            },
+            outputs: {
+                "DP-9": {
+                    path: "/tmp/offline.png",
+                    fit: "tile"
+                },
+                "DP-1": {
+                    path: "/tmp/one.jpg",
+                    fit: "contain"
+                }
+            }
+        });
+        compare(item.page.displayChoices.length, 4);
+        compare(item.page.displayChoices[3].connected, false);
+        item.page.selectMonitor("DP-9");
+        compare(item.page.selectedAssignment.path, "/tmp/offline.png");
+        item.page.setOverride(false);
+        compare(item.page.selectedAssignment.path, "/tmp/default.png");
+        compare(item.page.selectedMonitor, "");
+        compare(item.page.assignmentEditable, true);
+        compare(item.page.draft.outputs["DP-1"].path, "/tmp/one.jpg");
+        verify(!Object.prototype.hasOwnProperty.call(item.page.draft.outputs, "DP-9"));
+        compare(item.config.wallpaperSettings.outputs["DP-9"].path, "/tmp/offline.png");
+    }
+    function test_externalRevisionPreservesDraftAndRejectsStaleValidation() {
+        const item = host();
+        item.page.choosePath("/tmp/new.png");
+        item.page.setManagement(true);
+        item.page.save();
+        const request = item.runtime.requests[item.runtime.requests.length - 1];
+        item.config.revisionToken = "10";
+        wait(0);
+        compare(item.page.externalChangeWhileEditing, true);
+        compare(item.page.draft.default.path, "/tmp/new.png");
+        compare(item.page.saveEnabled, false);
+        item.runtime.validationFinished(request.token, request.path, true, "");
+        compare(item.config.saveCount, 0);
+        item.page.loadCurrent();
+        compare(item.page.externalChangeWhileEditing, false);
+        compare(item.page.draft.default.path, "");
+        compare(item.page.draftRevision, "10");
+    }
+    function test_latestPreviewWins() {
+        const item = host();
+        item.page.choosePath("/tmp/old.png");
+        const oldRequest = item.runtime.requests[item.runtime.requests.length - 1];
+        item.page.choosePath("/tmp/new.png");
+        item.runtime.completeLast();
+        item.runtime.validationFinished(oldRequest.token, oldRequest.path, true, "");
+        compare(item.page.validatedPreviewPath, "/tmp/new.png");
+    }
+    function test_failedSaveKeepsDraftAndExposesRetry() {
+        const item = host();
+        item.config.failSave = true;
+        item.page.choosePath("/tmp/new.png");
+        item.page.save();
+        item.runtime.completeLast();
+        tryCompare(item.page, "saving", false);
+        compare(item.page.draftDirty, true);
+        compare(item.page.localError, "Cannot persist wallpaper preferences.");
+        compare(item.page.saveEnabled, true);
+        compare(item.config.wallpaperSettings.default.path, "");
+    }
+    function test_resetCancelThenExplicitReset() {
+        const item = host();
+        saved(item, {
+            enabled: true,
+            default: {
+                path: "/tmp/image.png",
+                fit: "tile"
+            },
+            outputs: {}
+        });
+        const dialog = findChild(item, "wallpaperResetDialog");
+        verify(dialog !== null);
+        dialog.open();
+        dialog.reject();
+        compare(item.config.resetCount, 0);
+        compare(item.config.wallpaperSettings.enabled, true);
+        dialog.open();
+        tryCompare(dialog, "opened", true);
+        mouseClick(findChild(item.page, "wallpaperConfirmResetButton"));
+        tryCompare(item.config, "busy", false);
+        tryCompare(item.page, "draftDirty", false);
+        tryCompare(item.config, "resetCount", 1);
+        compare(item.config.wallpaperSettings.enabled, false);
+        compare(item.config.wallpaperSettings.default.path, "");
+    }
+    function test_runtimeStatesAreIndependentOfSavedDraft_data() {
+        return ["off", "starting", "ready", "applying", "partial", "missing-image", "external-owner", "failed", "unavailable"].map(value => ({
+                    tag: value,
+                    status: value
+                }));
+    }
+    function test_runtimeStatesAreIndependentOfSavedDraft(data) {
+        const item = host();
+        item.runtime.available = true;
+        item.runtime.status = data.status;
+        compare(item.page.currentRuntimeStatus, data.status);
+        verify(item.page.runtimeTitle.length > 0);
+        compare(item.page.draftDirty, false);
+        compare(item.config.saveCount, 0);
+        item.page.choosePath("/tmp/draft.png");
+        const retry = findChild(item, "wallpaperRetryButton");
+        compare(retry.enabled, false);
+    }
+    function test_compactDarkLightRtlGeometry_data() {
+        return [
+            {
+                tag: "dark-ltr",
+                theme: "dark",
+                direction: Qt.LeftToRight
+            },
+            {
+                tag: "light-ltr",
+                theme: "light",
+                direction: Qt.LeftToRight
+            },
+            {
+                tag: "dark-rtl",
+                theme: "dark",
+                direction: Qt.RightToLeft
+            },
+            {
+                tag: "light-rtl",
+                theme: "light",
+                direction: Qt.RightToLeft
+            }
+        ];
+    }
+    function test_compactDarkLightRtlGeometry(data) {
+        ShellTheme.previewMode = data.theme;
+        const item = host();
+        item.width = 423;
+        item.height = 480;
+        item.page.layoutDirection = data.direction;
+        item.page.choosePath("/tmp/very long path with spaces/海岸, image.png");
+        wait(30);
+        const scroll = findChild(item, "wallpaperScrollView");
+        verify(scroll.contentWidth <= scroll.width);
+        const flick = scroll.contentItem;
+        verify(flick.contentHeight > flick.height);
+        flick.contentY = flick.contentHeight - flick.height;
+        wait(20);
+        const save = findChild(item, "wallpaperSaveButton");
+        const reset = findChild(item, "wallpaperResetButton");
+        verify(save.height >= 44);
+        verify(reset.height >= 44);
+        const position = reset.mapToItem(item.page, 0, 0);
+        verify(position.x >= 0 && position.x + reset.width <= item.width);
+        verify(position.y >= 0 && position.y + reset.height <= item.height);
+        mouseClick(save);
+        compare(item.page.validationPurpose, "save");
+    }
+    function test_pairCardsResponsiveAndRtl_data() {
+        const rows = [];
+        for (const width of [423, 850]) {
+            for (const direction of [Qt.LeftToRight, Qt.RightToLeft])
+                rows.push({
+                    tag: width + "-" + direction,
+                    width: width,
+                    direction: direction
+                });
+        }
+        return rows;
+    }
+    function test_pairCardsResponsiveAndRtl(data) {
+        const item = host();
+        item.width = data.width;
+        item.height = 480;
+        item.page.layoutDirection = data.direction;
+        pair(item, "/tmp/a very long image filename/海岸, light.png", "/tmp/a very long image filename/海岸, dark.jpg");
+        wait(30);
+        const grid = findChild(item, "wallpaperAppearanceGrid");
+        const light = findChild(item, "wallpaperLightCard");
+        const dark = findChild(item, "wallpaperDarkCard");
+        const scroll = findChild(item, "wallpaperScrollView");
+        compare(grid.columns, data.width < 680 ? 1 : 2);
+        verify(scroll.contentWidth <= scroll.width);
+        for (const card of [light, dark]) {
+            const position = card.mapToItem(item.page, 0, 0);
+            verify(position.x >= 0 && position.x + card.width <= item.width);
+        }
+        if (data.width < 680)
+            verify(dark.y >= light.y + light.height);
+        else if (data.direction === Qt.RightToLeft)
+            verify(light.x >= dark.x + dark.width);
+        else
+            verify(dark.x >= light.x + light.width);
+        const button = findChild(item, "wallpaperChooseDarkButton");
+        const flick = scroll.contentItem;
+        flick.contentY = button.mapToItem(flick.contentItem, 0, 0).y - 150;
+        wait(30);
+        verify(button.height >= 44);
+        mouseClick(button);
+        compare(item.page.pickerField, "darkPath");
+        compare(item.config.saveCount, 0);
+    }
+}

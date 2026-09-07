@@ -24,7 +24,12 @@ QtObject {
     readonly property string effectiveMode:
         previewMode === "light" || previewMode === "dark"
             ? previewMode
-            : preference === "automatic" ? automaticMode
+            : ConfigClient.available && ConfigClient.effectiveAppearanceSupported
+                ? ConfigClient.effectiveAppearanceMode
+                : fallbackMode
+    // Compatibility while Config1 is absent or predates shared mode authority.
+    readonly property string fallbackMode:
+        preference === "automatic" ? automaticMode
                 : preference === "light" ? "light" : "dark"
     readonly property bool isLight: effectiveMode === "light"
 

@@ -36,6 +36,99 @@ private slots:
 
   void cleanup() { stopService(); }
 
+  void wallpaperTracksSavedStateAndReportsCasCompletion() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QSignalSpy finished(&client, &HyprShelld::ConfigClient::wallpaperMutationFinished);
+    QCOMPARE(client.wallpaperSupported(), false);
+    client.resetWallpaper(QStringLiteral("0"));
+    QCOMPARE(finished.count(), 1);
+    QCOMPARE(finished.takeFirst().at(0).toBool(), false);
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QVERIFY(client.wallpaperSupported());
+    const auto defaults = client.wallpaperSettings();
+    QCOMPARE(defaults.value(QStringLiteral("enabled")).toBool(), false);
+    QVariantMap selected = defaults;
+    selected.insert(QStringLiteral("enabled"), true);
+    selected.insert(QStringLiteral("default"), QVariantMap{
+        {QStringLiteral("path"), QStringLiteral("/missing/雪, blue.png")},
+        {QStringLiteral("fit"), QStringLiteral("contain")},
+        {QStringLiteral("mode"), QStringLiteral("appearance")},
+        {QStringLiteral("lightPath"), QStringLiteral("/missing/day.png")},
+        {QStringLiteral("darkPath"), QStringLiteral("/missing/night.jpg")}});
+    QSignalSpy changed(&client, &HyprShelld::ConfigClient::wallpaperSettingsChanged);
+    client.setWallpaper(selected, client.revisionToken());
+    QVERIFY(client.busy());
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 3000);
+    QCOMPARE(finished.takeFirst(), (QList<QVariant>{true, QStringLiteral("1")}));
+    QCOMPARE(client.wallpaperSettings(), selected);
+    QCOMPARE(changed.count(), 1);
+    QCOMPARE(client.revisionToken(), QStringLiteral("1"));
+    QVERIFY(!client.busy());
+    client.setWallpaper(selected, QStringLiteral("1"));
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 3000);
+    QCOMPARE(finished.takeFirst(), (QList<QVariant>{true, QStringLiteral("1")}));
+    QCOMPARE(changed.count(), 1);
+    client.resetWallpaper(QStringLiteral("0"));
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 3000);
+    QCOMPARE(finished.takeFirst().at(0).toBool(), false);
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.RevisionConflict"));
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("wallpaper"));
+    QCOMPARE(client.wallpaperSettings(), selected);
+    client.resetWallpaper(QStringLiteral("01"));
+    QCOMPARE(finished.count(), 1);
+    QCOMPARE(finished.takeFirst().at(0).toBool(), false);
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidRevision"));
+    auto invalid = selected;
+    invalid.insert(QStringLiteral("enabled"), QStringLiteral("true"));
+    client.setWallpaper(invalid, QStringLiteral("1"));
+    QCOMPARE(finished.count(), 1);
+    QCOMPARE(finished.takeFirst().at(0).toBool(), false);
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidWallpaper"));
+    QCOMPARE(client.wallpaperSettings(), selected);
+    client.resetWallpaper(QStringLiteral("1"));
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 3000);
+    QCOMPARE(finished.takeFirst(), (QList<QVariant>{true, QStringLiteral("2")}));
+    QCOMPARE(client.wallpaperSettings(), defaults);
+    QCOMPARE(changed.count(), 2);
+  }
+
+  void effectiveAppearanceIsRuntimeOnlyAndClearedOnAuthorityLoss() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QVERIFY(!client.effectiveAppearanceSupported());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QVERIFY(client.effectiveAppearanceSupported());
+    QCOMPARE(client.effectiveAppearanceMode(), QStringLiteral("dark"));
+    QSignalSpy modeChanged(&client, &HyprShelld::ConfigClient::effectiveAppearanceModeChanged);
+    QSignalSpy revisionChanged(&client, &HyprShelld::ConfigClient::revisionChanged);
+    const auto revision = client.revision();
+    const QStringList invalidated;
+    const QVariantMap changed{{QStringLiteral("EffectiveAppearanceMode"), QStringLiteral("light")}};
+    QVERIFY(QMetaObject::invokeMethod(&client, "propertiesChanged", Qt::DirectConnection,
+        Q_ARG(QString, interfaceName), Q_ARG(QVariantMap, changed), Q_ARG(QStringList, invalidated)));
+    QCOMPARE(client.effectiveAppearanceMode(), QStringLiteral("light"));
+    QCOMPARE(client.appearanceMode(), QStringLiteral("dark"));
+    QCOMPARE(client.revision(), revision);
+    QCOMPARE(revisionChanged.count(), 0);
+    QCOMPARE(modeChanged.count(), 1);
+    const QVariantMap malformed{{QStringLiteral("EffectiveAppearanceMode"), QStringLiteral("automatic")}};
+    QVERIFY(QMetaObject::invokeMethod(&client, "propertiesChanged", Qt::DirectConnection,
+        Q_ARG(QString, interfaceName), Q_ARG(QVariantMap, malformed), Q_ARG(QStringList, invalidated)));
+    QVERIFY(!client.available());
+    QVERIFY(!client.effectiveAppearanceSupported());
+    QVERIFY(client.effectiveAppearanceMode().isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QCOMPARE(client.effectiveAppearanceMode(), QStringLiteral("dark"));
+    stopService();
+    QTRY_VERIFY(!client.available());
+    QVERIFY(!client.effectiveAppearanceSupported());
+  }
+
   void locationRetryIsTransportedWithoutChangingSavedSettings() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());

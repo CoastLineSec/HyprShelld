@@ -29,9 +29,14 @@ set(
     hyprshelld-compositord.service.in
     hyprshelld-searchd.service.in
     hyprshelld-surfaced.service.in
+    hyprshelld-hyprpaper.service.in
 )
 
 set(hyprshelld_systemd_units)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/wallpaper/hyprpaper.conf"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/wallpaper")
+install(FILES "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Wallpaper1.xml"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/dbus")
 
 foreach(unit_source IN LISTS hyprshelld_systemd_unit_sources)
     string(REGEX REPLACE "\\.in$" "" unit_name "${unit_source}")

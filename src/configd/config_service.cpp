@@ -1,11 +1,13 @@
 #include "config_service.h"
 
 #include "appearance_schedule.h"
+#include "config/appearance_mode.h"
 #include "config/config_values.h"
 #include "config/launcher_favorites.h"
 #include "config/search_settings.h"
 #include "geoclue_client.h"
 #include "hyprsunset_controller.h"
+#include "desktop_appearance_observer.h"
 
 #include <QDBusMessage>
 #include <QDBusMetaType>
@@ -42,6 +44,10 @@ const QString invalidSearchExperienceError =
     QStringLiteral("org.hyprshelld.Config1.Error.InvalidSearchExperience");
 const QString invalidSearchFilesystemError =
     QStringLiteral("org.hyprshelld.Config1.Error.InvalidSearchFilesystem");
+const QString invalidWallpaperError =
+    QStringLiteral("org.hyprshelld.Config1.Error.InvalidWallpaper");
+const QString revisionConflictError =
+    QStringLiteral("org.hyprshelld.Config1.Error.RevisionConflict");
 const QString persistenceError =
     QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed");
 
@@ -173,6 +179,25 @@ double ConfigService::appearanceLongitude() const {
 
 QString ConfigService::scheduledAppearanceMode() const {
   return scheduledAppearanceMode_;
+}
+
+QString ConfigService::effectiveAppearanceMode() const {
+  return effectiveAppearanceMode_;
+}
+
+void ConfigService::attachDesktopAppearance(DesktopAppearanceObserver *observer) {
+  if (desktopAppearance_) disconnect(desktopAppearance_, nullptr, this, nullptr);
+  desktopAppearance_ = observer;
+  if (observer) {
+    connect(observer, &DesktopAppearanceObserver::modeChanged,
+            this, &ConfigService::reconcileRuntime);
+    connect(observer, &QObject::destroyed, this, [this] {
+      desktopAppearance_.clear();
+      reconcileRuntime();
+    });
+    observer->start();
+  }
+  reconcileRuntime();
 }
 
 QString ConfigService::appearanceNextTransition() const {
@@ -537,6 +562,48 @@ qulonglong ConfigService::SetSearchFilesystemIndexing(
 
 qulonglong ConfigService::ResetSearchFilesystem() {
   return setSearchFilesystem(SearchFilesystemConfig());
+}
+
+QString ConfigService::wallpaperJson() const {
+  return wallpaperConfigToJson(state_.wallpaper);
+}
+
+qulonglong ConfigService::SetWallpaper(const QString &json,
+                                      const qulonglong expectedRevision) {
+  QString error;
+  const auto wallpaper = wallpaperConfigFromJson(json, error);
+  if (!wallpaper) {
+    reportError(invalidWallpaperError, error);
+    return state_.revision;
+  }
+  if (expectedRevision != state_.revision) {
+    reportError(revisionConflictError,
+                QStringLiteral("Settings changed. Load the saved settings before retrying"));
+    return state_.revision;
+  }
+  if (*wallpaper == state_.wallpaper) {
+    return state_.revision;
+  }
+  if (state_.revision == std::numeric_limits<quint64>::max()) {
+    reportError(persistenceError,
+                QStringLiteral("Configuration revision is exhausted"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.wallpaper = *wallpaper;
+  next.revision = state_.revision + 1;
+  if (!store_.persist(state_, next, legacyWorkspaceSettings_, error)) {
+    reportError(persistenceError, error);
+    return state_.revision;
+  }
+  const auto previous = state_;
+  state_ = std::move(next);
+  publishChange(previous);
+  return state_.revision;
+}
+
+qulonglong ConfigService::ResetWallpaper(const qulonglong expectedRevision) {
+  return SetWallpaper(wallpaperConfigToJson(WallpaperConfig()), expectedRevision);
 }
 
 qulonglong ConfigService::setBarHeight(uint height) {
@@ -946,6 +1013,7 @@ void ConfigService::reconcileRuntime() {
   runtimeReconcileInProgress_ = true;
   runtimeReconcilePending_ = false;
 
+  const auto previousEffectiveAppearanceMode = effectiveAppearanceMode_;
   const auto previousScheduledAppearanceMode = scheduledAppearanceMode_;
   const auto previousAppearanceNextTransition = appearanceNextTransition_;
   const auto previousAppearanceSunrise = appearanceSunrise_;
@@ -1189,8 +1257,11 @@ void ConfigService::reconcileRuntime() {
     automationTimer_.start(static_cast<int>(interval));
   }
 
+  effectiveAppearanceMode_ = resolveAppearanceMode(
+      state_.appearanceMode, state_.appearanceAutomation.source,
+      scheduledAppearanceMode_, desktopAppearance_ ? desktopAppearance_->mode() : QString{});
   publishRuntimeChange(
-      previousScheduledAppearanceMode, previousAppearanceNextTransition,
+      previousEffectiveAppearanceMode, previousScheduledAppearanceMode, previousAppearanceNextTransition,
       previousAppearanceSunrise, previousAppearanceSunset,
       previousAppearanceStatus, previousNightLightRuntimeState,
       previousNightLightCurrentTemperature, previousNightLightNextTransition,
@@ -1205,6 +1276,7 @@ void ConfigService::reconcileRuntime() {
 }
 
 void ConfigService::publishRuntimeChange(
+    const QString &previousEffectiveAppearanceMode,
     const QString &previousScheduledAppearanceMode,
     const QString &previousAppearanceNextTransition,
     const QString &previousAppearanceSunrise,
@@ -1223,6 +1295,8 @@ void ConfigService::publishRuntimeChange(
       changed.insert(name, after);
     }
   };
+  addString(QStringLiteral("EffectiveAppearanceMode"),
+            previousEffectiveAppearanceMode, effectiveAppearanceMode_);
   addString(QStringLiteral("ScheduledAppearanceMode"),
             previousScheduledAppearanceMode, scheduledAppearanceMode_);
   addString(QStringLiteral("AppearanceNextTransition"),
@@ -1291,6 +1365,9 @@ void ConfigService::reportError(const QString &name,
 
 void ConfigService::publishChange(const ConfigState &previous) const {
   QVariantMap changed;
+  if (state_.wallpaper != previous.wallpaper) {
+    changed.insert(QStringLiteral("WallpaperJson"), wallpaperJson());
+  }
   if (state_.barHeight != previous.barHeight) {
     changed.insert(QStringLiteral("BarHeight"), state_.barHeight);
   }

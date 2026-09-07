@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node name="/org/hyprshelld/Coordinator1/Wallpaper">
+  <interface name="org.hyprshelld.Wallpaper1">
+    <!-- Existing Coordinator1 bus owner; no D-Bus activation or daemon. -->
+    <!-- Bounded snapshot: status/message/revision strings, displays array
+         {name,description,width,height}, outputs array
+         {name,path,fit,reportedPath,status,message}. No paths enter journals.
+         SnapshotChanged publishes a whole replacement, not PropertiesChanged. -->
+    <property name="SnapshotJson" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="false"/>
+    </property>
+    <method name="Retry"/>
+    <method name="RefreshDisplays"/>
+    <signal name="SnapshotChanged"><arg name="json" type="s"/></signal>
+  </interface>
+</node>

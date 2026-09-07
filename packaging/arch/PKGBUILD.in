@@ -13,6 +13,7 @@ depends=(
   'double-conversion' 'libzip' 'sqlite' 'poppler>=26.08' 'exiv2>=0.28'
   'taglib>=2.0' 'attr>=2.5' 'libxkbcommon' 're2' 'glib2>=2.80'
   'hyprland=0.56.2' 'hyprsunset=0.4.0' 'procps-ng'
+  'hyprpaper>=0.8.4' 'hyprwire>=0.3.1'
 )
 makedepends=('cmake>=3.24' 'ninja' 'gcc' 'pkgconf')
 checkdepends=('python-jsonschema' 'nodejs' 'lua' 'desktop-file-utils')

@@ -13,6 +13,8 @@ qt_add_library(
         config_service.h
         config_store.cpp
         config_store.h
+        desktop_appearance_observer.cpp
+        desktop_appearance_observer.h
         geoclue_client.cpp
         geoclue_client.h
         hyprsunset_controller.cpp

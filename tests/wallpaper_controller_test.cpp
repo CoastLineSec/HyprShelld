@@ -1,0 +1,857 @@
+#include "wallpaper/wallpaper_controller.h"
+
+#include <QDBusConnectionInterface>
+#include <QDBusMessage>
+#include <QDBusVirtualObject>
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QTemporaryDir>
+#include <QUuid>
+#include <QtTest>
+
+#include <optional>
+
+using namespace HyprShelld;
+
+namespace {
+const QString configName = QStringLiteral("org.hyprshelld.Config1");
+const QString configPath = QStringLiteral("/org/hyprshelld/Config1");
+const QString systemdName = QStringLiteral("org.freedesktop.systemd1");
+const QString managerPath = QStringLiteral("/org/freedesktop/systemd1");
+const QString targetPath =
+    managerPath + QStringLiteral("/unit/hyprshelld_2etarget");
+const QString paperPath =
+    managerPath + QStringLiteral("/unit/hyprshelld_2dhyprpaper_2eservice");
+
+class FakeWallpaperServices final : public QDBusVirtualObject {
+  Q_OBJECT
+public:
+  WallpaperConfig config;
+  quint64 revision = 0;
+  QVariant effectiveMode;
+  QString target = QStringLiteral("inactive");
+  QString paper = QStringLiteral("inactive");
+  uint pid = 0;
+  int starts = 0;
+  int stops = 0;
+  QStringList controlledUnits;
+  bool holdTarget = false;
+  bool stopStalls = false;
+  std::optional<QDBusMessage> heldTarget;
+  QDBusConnection bus = QDBusConnection::sessionBus();
+
+  QString introspect(const QString &) const override { return {}; }
+  bool handleMessage(const QDBusMessage &message,
+                     const QDBusConnection &connection) override {
+    if (message.member() == QStringLiteral("GetAll")) {
+      QVariantMap values;
+      if (message.path() == configPath) {
+        values = {
+            {QStringLiteral("WallpaperJson"), wallpaperConfigToJson(config)},
+            {QStringLiteral("Revision"),
+             QVariant::fromValue<qulonglong>(revision)}};
+        if (effectiveMode.isValid())
+          values.insert(QStringLiteral("EffectiveAppearanceMode"),
+                        effectiveMode);
+      } else if (message.path() == targetPath) {
+        if (holdTarget) {
+          message.setDelayedReply(true);
+          heldTarget = message;
+          return true;
+        }
+        values = {{QStringLiteral("ActiveState"), target}};
+      } else if (message.path() == paperPath) {
+        values = message.arguments().value(0).toString() ==
+                         QStringLiteral("org.freedesktop.systemd1.Service")
+                     ? QVariantMap{{QStringLiteral("MainPID"), pid}}
+                     : QVariantMap{{QStringLiteral("ActiveState"), paper}};
+      } else
+        return false;
+      connection.send(message.createReply(QVariantList{values}));
+      return true;
+    }
+    if (message.path() == managerPath &&
+        (message.member() == QStringLiteral("StartUnit") ||
+         message.member() == QStringLiteral("StopUnit"))) {
+      controlledUnits.append(message.arguments().value(0).toString());
+      if (message.member() == QStringLiteral("StartUnit")) {
+        ++starts;
+        paper = QStringLiteral("activating");
+      } else {
+        ++stops;
+        if (!stopStalls) {
+          paper = QStringLiteral("inactive");
+          pid = 0;
+        }
+      }
+      connection.send(message.createReply(QVariantList{QVariant::fromValue(
+          QDBusObjectPath(managerPath + QStringLiteral("/job/1")))}));
+      return true;
+    }
+    return false;
+  }
+  void publishConfig() {
+    auto signal = QDBusMessage::createSignal(
+        configPath, QStringLiteral("org.freedesktop.DBus.Properties"),
+        QStringLiteral("PropertiesChanged"));
+    signal.setArguments(
+        {configName,
+         QVariantMap{
+             {QStringLiteral("WallpaperJson"), wallpaperConfigToJson(config)},
+             {QStringLiteral("Revision"),
+              QVariant::fromValue<qulonglong>(++revision)}},
+         QStringList{}});
+    bus.send(signal);
+  }
+  void releaseTarget(const QString &observed) {
+    holdTarget = false;
+    if (!heldTarget)
+      return;
+    bus.send(heldTarget->createReply(
+        QVariantList{QVariantMap{{QStringLiteral("ActiveState"), observed}}}));
+    heldTarget.reset();
+  }
+  void publishMode(const QVariant &mode) {
+    effectiveMode = mode;
+    auto signal = QDBusMessage::createSignal(
+        configPath, QStringLiteral("org.freedesktop.DBus.Properties"),
+        QStringLiteral("PropertiesChanged"));
+    signal.setArguments(
+        {configName,
+         mode.isValid()
+             ? QVariantMap{{QStringLiteral("EffectiveAppearanceMode"), mode}}
+             : QVariantMap{},
+         mode.isValid()
+             ? QStringList{}
+             : QStringList{QStringLiteral("EffectiveAppearanceMode")}});
+    bus.send(signal);
+  }
+};
+
+QString status(const WallpaperController &controller) {
+  return QJsonDocument::fromJson(controller.snapshotJson().toUtf8())
+      .object()
+      .value(QStringLiteral("status"))
+      .toString();
+}
+} // namespace
+
+class WallpaperControllerTest final : public QObject {
+  Q_OBJECT
+private slots:
+  void initTestCase() {
+    QVERIFY(bus_.isConnected());
+    const auto names = bus_.interface()->activatableServiceNames();
+    QVERIFY(names.isValid());
+    QCOMPARE(names.value(),
+             QStringList{QStringLiteral("org.freedesktop.DBus")});
+    originalRuntime_ = qgetenv("XDG_RUNTIME_DIR");
+    originalInstance_ = qgetenv("HYPRLAND_INSTANCE_SIGNATURE");
+    QVERIFY(directory_.isValid());
+    qputenv("XDG_RUNTIME_DIR", directory_.path().toUtf8());
+    qputenv("HYPRLAND_INSTANCE_SIGNATURE", "wallpaper_controller_test");
+    QVERIFY(QDir().mkpath(
+        directory_.filePath(QStringLiteral("hypr/wallpaper_controller_test"))));
+  }
+  void init() {
+    clientConnectionName_ = QStringLiteral("wallpaper-controller-test-") +
+                            QUuid::createUuid().toString(QUuid::WithoutBraces);
+    clientBus_ = QDBusConnection::connectToBus(QDBusConnection::SessionBus,
+                                               clientConnectionName_);
+    QVERIFY(clientBus_->isConnected());
+    QVERIFY(clientBus_->baseService() != bus_.baseService());
+    fake_ = std::make_unique<FakeWallpaperServices>();
+    QVERIFY(bus_.registerService(configName));
+    QVERIFY(bus_.registerService(systemdName));
+    QVERIFY(bus_.registerVirtualObject(configPath, fake_.get()));
+    QVERIFY(bus_.registerVirtualObject(managerPath, fake_.get(),
+                                       QDBusConnection::SubPath));
+  }
+  void cleanup() {
+    controller_.reset();
+    clientBus_.reset();
+    QDBusConnection::disconnectFromBus(clientConnectionName_);
+    bus_.unregisterObject(configPath);
+    bus_.unregisterObject(managerPath, QDBusConnection::UnregisterTree);
+    bus_.unregisterService(configName);
+    bus_.unregisterService(systemdName);
+    fake_.reset();
+    QFile::remove(socketPath());
+  }
+  void cleanupTestCase() {
+    if (originalRuntime_.isNull())
+      qunsetenv("XDG_RUNTIME_DIR");
+    else
+      qputenv("XDG_RUNTIME_DIR", originalRuntime_);
+    if (originalInstance_.isNull())
+      qunsetenv("HYPRLAND_INSTANCE_SIGNATURE");
+    else
+      qputenv("HYPRLAND_INSTANCE_SIGNATURE", originalInstance_);
+  }
+  void offNeverStartsACompanion() {
+    fake_->target = QStringLiteral("active");
+    start();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("off"),
+                              3000);
+    QCOMPARE(fake_->starts, 0);
+    QCOMPARE(fake_->stops, 0);
+  }
+  void savedWhileTargetStoppedDoesNotActivate() {
+    enable();
+    start();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_),
+                              QStringLiteral("shell-stopped"), 3000);
+    QCOMPARE(fake_->starts, 0);
+    QCOMPARE(fake_->stops, 0);
+  }
+  void existingSocketBlocksStartupWithoutRemovingIt() {
+    enable();
+    fake_->target = QStringLiteral("active");
+    QFile sentinel(socketPath());
+    QVERIFY(sentinel.open(QIODevice::WriteOnly));
+    QCOMPARE(sentinel.write("foreign-owner"), 13);
+    sentinel.close();
+    start();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_),
+                              QStringLiteral("external-owner"), 3000);
+    QCOMPARE(fake_->starts, 0);
+    QCOMPARE(fake_->stops, 0);
+    QVERIFY(sentinel.open(QIODevice::ReadOnly));
+    QCOMPARE(sentinel.readAll(), QByteArrayLiteral("foreign-owner"));
+  }
+  void disablingStopsOnlyTheOwnedUnit() {
+    fake_->target = QStringLiteral("active");
+    fake_->paper = QStringLiteral("active");
+    fake_->pid = 12345;
+    start();
+    QTRY_COMPARE_WITH_TIMEOUT(fake_->stops, 1, 3000);
+    QCOMPARE(fake_->starts, 0);
+    QCOMPARE(fake_->controlledUnits,
+             QStringList{QStringLiteral("hyprshelld-hyprpaper.service")});
+  }
+  void latestDisabledPlanWinsOverDelayedTargetReply() {
+    enable();
+    fake_->target = QStringLiteral("active");
+    fake_->holdTarget = true;
+    start();
+    QTRY_VERIFY_WITH_TIMEOUT(fake_->heldTarget.has_value(), 3000);
+    fake_->config.enabled = false;
+    fake_->publishConfig();
+    QTRY_COMPARE_WITH_TIMEOUT(
+        QJsonDocument::fromJson(controller_->snapshotJson().toUtf8())
+            .object()
+            .value(QStringLiteral("revision"))
+            .toString(),
+        QStringLiteral("1"), 3000);
+    fake_->releaseTarget(QStringLiteral("active"));
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("off"),
+                              3000);
+    QCOMPARE(fake_->starts, 0);
+    QCOMPARE(fake_->stops, 0);
+  }
+  void configOwnerLossPreventsDelayedStartup() {
+    enable();
+    fake_->target = QStringLiteral("active");
+    fake_->holdTarget = true;
+    start();
+    QTRY_VERIFY_WITH_TIMEOUT(fake_->heldTarget.has_value(), 3000);
+    bus_.unregisterService(configName);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        QJsonDocument::fromJson(controller_->snapshotJson().toUtf8())
+            .object()
+            .value(QStringLiteral("message"))
+            .toString()
+            .contains(QStringLiteral("existing wallpaper is retained")),
+        3000);
+    fake_->releaseTarget(QStringLiteral("active"));
+    QTest::qWait(50);
+    QCOMPARE(fake_->starts, 0);
+    QCOMPARE(fake_->stops, 0);
+  }
+  void startingDeadlineIsTerminalWithoutRepeatedStarts() {
+    enable();
+    fake_->target = QStringLiteral("active");
+    start();
+    QTRY_COMPARE_WITH_TIMEOUT(fake_->starts, 1, 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("failed"),
+                              7000);
+    QTest::qWait(100);
+    QCOMPARE(fake_->starts, 1);
+  }
+  void stoppingDeadlineIsTerminalWithoutRepeatedStops() {
+    QVERIFY(makeHelpers());
+    fake_->target = QStringLiteral("active");
+    fake_->paper = QStringLiteral("active");
+    fake_->pid = 12345;
+    fake_->stopStalls = true;
+    startWithHelpers();
+    QTRY_COMPARE_WITH_TIMEOUT(fake_->stops, 1, 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("failed"),
+                              7000);
+    QTest::qWait(100);
+    QCOMPARE(fake_->stops, 1);
+    QCOMPARE(fake_->starts, 0);
+    fake_->stopStalls = false;
+    controller_->Retry();
+    QTRY_COMPARE_WITH_TIMEOUT(fake_->stops, 2, 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("off"),
+                              3000);
+  }
+  void appliesDefaultsAndOverridesWithoutDiscoveryReconnectLoop() {
+    QVERIFY(makeHelpers());
+    enableOwned();
+    fake_->config.defaultAssignment.path =
+        QStringLiteral("/synthetic/雪, blue.png");
+    fake_->config.outputs.insert(
+        QStringLiteral("DP-2"),
+        {QStringLiteral("/synthetic/other.jpg"), QStringLiteral("tile")});
+    startWithHelpers();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"),
+                              5000);
+    const auto applied = readArray(QStringLiteral("applied.json"));
+    QCOMPARE(applied.size(), 2);
+    QCOMPARE(applied[0].toObject().value(QStringLiteral("path")).toString(),
+             fake_->config.defaultAssignment.path);
+    QCOMPARE(applied[1].toObject().value(QStringLiteral("monitor")).toString(),
+             QStringLiteral("DP-2"));
+    QCOMPARE(applied[1].toObject().value(QStringLiteral("fit")).toString(),
+             QStringLiteral("tile"));
+    const auto requests = readArray(QStringLiteral("requests.json"));
+    QVERIFY(requests.size() <= 4);
+    QTest::qWait(200);
+    QCOMPARE(readArray(QStringLiteral("requests.json")).size(),
+             requests.size());
+    controller_->RefreshDisplays();
+    QTest::qWait(200);
+    QCOMPARE(readArray(QStringLiteral("applied.json")).size(), 2);
+  }
+  void rotatedOutputPreviewUsesTransformedDimensions() {
+    QVERIFY(makeHelpers());
+    enableOwned();
+    auto topology = readArray(QStringLiteral("displays.json"));
+    auto first = topology[0].toObject();
+    first["transform"] = 1;
+    topology[0] = first;
+    QVERIFY(writeData(QStringLiteral("displays.json"),
+                      QJsonDocument(topology).toJson()));
+    startWithHelpers();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"),
+                              5000);
+    const auto displays =
+        QJsonDocument::fromJson(controller_->snapshotJson().toUtf8())
+            .object()
+            .value("displays")
+            .toArray();
+    QCOMPARE(displays[0].toObject().value("width").toInt(), 1080);
+    QCOMPARE(displays[0].toObject().value("height").toInt(), 1920);
+    QCOMPARE(displays[1].toObject().value("width").toInt(), 1920);
+  }
+  void unavailableOverrideUsesDefaultOnlyWithoutExistingWallpaper() {
+    QVERIFY(makeHelpers());
+    enableOwned();
+    fake_->config.outputs.insert(
+        QStringLiteral("DP-1"),
+        {QStringLiteral("/synthetic/missing.png"), QStringLiteral("tile")});
+    startWithHelpers();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("partial"),
+                              5000);
+    const auto rows =
+        QJsonDocument::fromJson(controller_->snapshotJson().toUtf8())
+            .object()
+            .value(QStringLiteral("outputs"))
+            .toArray();
+    QCOMPARE(rows[0].toObject().value(QStringLiteral("status")).toString(),
+             QStringLiteral("fallback"));
+    const auto applied = readArray(QStringLiteral("applied.json"));
+    QCOMPARE(applied.size(), 2);
+    QCOMPARE(applied[0].toObject().value(QStringLiteral("path")).toString(),
+             fake_->config.defaultAssignment.path);
+    QCOMPARE(applied[0].toObject().value(QStringLiteral("fit")).toString(),
+             QStringLiteral("cover"));
+  }
+  void badReplacementPreservesPreviouslyReportedImage() {
+    QVERIFY(makeHelpers());
+    enableOwned();
+    startWithHelpers();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"),
+                              5000);
+    fake_->config.outputs.insert(
+        QStringLiteral("DP-1"),
+        {QStringLiteral("/synthetic/missing.png"), QStringLiteral("cover")});
+    fake_->publishConfig();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("partial"),
+                              5000);
+    const auto applied = readArray(QStringLiteral("applied.json"));
+    QCOMPARE(applied.size(), 3);
+    QCOMPARE(
+        applied.last().toObject().value(QStringLiteral("monitor")).toString(),
+        QStringLiteral("DP-2"));
+    const auto rows =
+        QJsonDocument::fromJson(controller_->snapshotJson().toUtf8())
+            .object()
+            .value(QStringLiteral("outputs"))
+            .toArray();
+    QCOMPARE(rows[0].toObject().value(QStringLiteral("status")).toString(),
+             QStringLiteral("missing-image"));
+    QCOMPARE(
+        rows[0].toObject().value(QStringLiteral("reportedPath")).toString(),
+        fake_->config.defaultAssignment.path);
+  }
+  void newerSelectionCancelsOldImagePreparation() {
+    QVERIFY(makeHelpers());
+    enableOwned();
+    fake_->config.defaultAssignment.path =
+        QStringLiteral("/synthetic/slow.png");
+    startWithHelpers();
+    QTRY_VERIFY_WITH_TIMEOUT(
+        readBytes(QStringLiteral("validating")).contains("slow.png"), 5000);
+    fake_->config.defaultAssignment.path =
+        QStringLiteral("/synthetic/latest.png");
+    fake_->publishConfig();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"),
+                              5000);
+    const auto applied = readArray(QStringLiteral("applied.json"));
+    QCOMPARE(applied.size(), 2);
+    for (const auto &request : applied)
+      QCOMPARE(request.toObject().value(QStringLiteral("path")).toString(),
+               QStringLiteral("/synthetic/latest.png"));
+  }
+  void hotplugReappliesRetainedConnectorOverride() {
+    QVERIFY(makeHelpers());
+    enableOwned();
+    fake_->config.outputs.insert(
+        QStringLiteral("DP-2"),
+        {QStringLiteral("/synthetic/override.png"), QStringLiteral("contain")});
+    startWithHelpers();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"),
+                              5000);
+    auto topology = readArray(QStringLiteral("displays.json"));
+    const auto second = topology.takeAt(1);
+    QVERIFY(writeData(QStringLiteral("displays.json"),
+                      QJsonDocument(topology).toJson()));
+    controller_->RefreshDisplays();
+    QTRY_COMPARE_WITH_TIMEOUT(readArray(QStringLiteral("applied.json")).size(),
+                              3, 5000);
+    topology.append(second);
+    QVERIFY(writeData(QStringLiteral("displays.json"),
+                      QJsonDocument(topology).toJson()));
+    controller_->RefreshDisplays();
+    QTRY_COMPARE_WITH_TIMEOUT(readArray(QStringLiteral("applied.json")).size(),
+                              5, 5000);
+    QCOMPARE(readArray(QStringLiteral("applied.json"))
+                 .last()
+                 .toObject()
+                 .value(QStringLiteral("path"))
+                 .toString(),
+             QStringLiteral("/synthetic/override.png"));
+  }
+  void selectedSourceReplacementReappliesWithoutDirectoryScanning() {
+    QVERIFY(makeHelpers());
+    enableOwned();
+    QVERIFY(writeData(QStringLiteral("selected.png"), "first image"));
+    fake_->config.defaultAssignment.path =
+        directory_.filePath(QStringLiteral("selected.png"));
+    startWithHelpers();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"),
+                              5000);
+    QCOMPARE(readArray(QStringLiteral("applied.json")).size(), 2);
+    QVERIFY(writeData(QStringLiteral("unrelated.txt"), "not an image"));
+    QTest::qWait(350);
+    QCOMPARE(readArray(QStringLiteral("applied.json")).size(), 2);
+    QVERIFY(writeData(QStringLiteral("selected.png"), "second selected image"));
+    QTRY_COMPARE_WITH_TIMEOUT(readArray(QStringLiteral("applied.json")).size(),
+                              4, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"),
+                              5000);
+    const auto source = directory_.filePath(QStringLiteral("selected.png"));
+    QVERIFY(QFile::rename(source,
+                          directory_.filePath(QStringLiteral("former.png"))));
+    QVERIFY(writeData(QStringLiteral("selected.png"), "replacement image"));
+    QTRY_COMPARE_WITH_TIMEOUT(readArray(QStringLiteral("applied.json")).size(),
+                              6, 5000);
+    QVERIFY(QFile::remove(source));
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("partial"),
+                              5000);
+    QCOMPARE(readArray(QStringLiteral("applied.json")).size(), 6);
+    QVERIFY(writeData(QStringLiteral("selected.png"), "recreated image"));
+    QTRY_COMPARE_WITH_TIMEOUT(readArray(QStringLiteral("applied.json")).size(),
+                              8, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"),
+                              5000);
+    fake_->config.enabled = false;
+    fake_->publishConfig();
+    QTRY_COMPARE_WITH_TIMEOUT(fake_->stops, 1, 3000);
+    const auto before = readArray(QStringLiteral("applied.json")).size();
+    QVERIFY(
+        writeData(QStringLiteral("selected.png"), "disabled source change"));
+    QTest::qWait(350);
+    QCOMPARE(readArray(QStringLiteral("applied.json")).size(), before);
+  }
+  void pairedDefaultFollowsSharedModeWithoutWritingOrRestarting() {
+    QVERIFY(makeHelpers());
+    enableOwned();
+    pairDefault();
+    fake_->config.outputs.insert(
+        QStringLiteral("DP-2"),
+        {QStringLiteral("/synthetic/fixed.png"), QStringLiteral("tile")});
+    startWithHelpers();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"),
+                              5000);
+    auto applied = readArray(QStringLiteral("applied.json"));
+    QCOMPARE(applied.size(), 2);
+    QCOMPARE(applied[0].toObject().value("path").toString(),
+             fake_->config.defaultAssignment.lightPath);
+    QCOMPARE(applied[1].toObject().value("path").toString(),
+             QStringLiteral("/synthetic/fixed.png"));
+    fake_->publishMode(QStringLiteral("dark"));
+    QTRY_COMPARE_WITH_TIMEOUT(readArray(QStringLiteral("applied.json")).size(),
+                              4, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"),
+                              5000);
+    applied = readArray(QStringLiteral("applied.json"));
+    QCOMPARE(applied[2].toObject().value("path").toString(),
+             fake_->config.defaultAssignment.darkPath);
+    QCOMPARE(applied[2].toObject().value("fit").toString(),
+             QStringLiteral("contain"));
+    QCOMPARE(applied[3].toObject().value("path").toString(),
+             QStringLiteral("/synthetic/fixed.png"));
+    QCOMPARE(applied[3].toObject().value("fit").toString(),
+             QStringLiteral("tile"));
+    QCOMPARE(fake_->revision, 0);
+    QCOMPARE(fake_->starts, 0);
+    QCOMPARE(fake_->stops, 0);
+    fake_->publishMode(QStringLiteral("light"));
+    QTRY_COMPARE_WITH_TIMEOUT(readArray(QStringLiteral("applied.json")).size(),
+                              6, 5000);
+    QCOMPARE(readArray(QStringLiteral("applied.json"))[4]
+                 .toObject()
+                 .value("path")
+                 .toString(),
+             fake_->config.defaultAssignment.lightPath);
+  }
+  void staticAssignmentsIgnoreAppearanceChanges() {
+    QVERIFY(makeHelpers());
+    enableOwned();
+    startWithHelpers();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"),
+                              5000);
+    const auto requests = readArray(QStringLiteral("requests.json")).size();
+    fake_->publishMode(QStringLiteral("light"));
+    QTest::qWait(400);
+    QCOMPARE(readArray(QStringLiteral("requests.json")).size(), requests);
+    QCOMPARE(readArray(QStringLiteral("applied.json")).size(), 2);
+    QCOMPARE(status(*controller_), QStringLiteral("ready"));
+  }
+  void pairedModeUnavailableDoesNotStartRenderer() {
+    enable();
+    pairDefault();
+    fake_->effectiveMode.clear();
+    fake_->target = QStringLiteral("active");
+    start();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_),
+                              QStringLiteral("unavailable"), 3000);
+    QTest::qWait(200);
+    QCOMPARE(fake_->starts, 0);
+    QCOMPARE(fake_->stops, 0);
+    fake_->publishMode(QStringLiteral("dark"));
+    QTRY_COMPARE_WITH_TIMEOUT(fake_->starts, 1, 3000);
+  }
+  void invalidatedAppearanceRetainsImageAndRecovers() {
+    QVERIFY(makeHelpers());
+    enableOwned();
+    pairDefault();
+    startWithHelpers();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"),
+                              5000);
+    fake_->publishMode(QVariant{});
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_),
+                              QStringLiteral("unavailable"), 3000);
+    QTest::qWait(250);
+    QCOMPARE(readArray(QStringLiteral("applied.json")).size(), 2);
+    QCOMPARE(fake_->stops, 0);
+    fake_->publishMode(2u);
+    QTest::qWait(250);
+    QCOMPARE(readArray(QStringLiteral("applied.json")).size(), 2);
+    QCOMPARE(status(*controller_), QStringLiteral("unavailable"));
+    fake_->publishMode(QStringLiteral("dark"));
+    QTRY_COMPARE_WITH_TIMEOUT(readArray(QStringLiteral("applied.json")).size(),
+                              4, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"),
+                              5000);
+    QCOMPARE(readArray(QStringLiteral("applied.json"))[2]
+                 .toObject()
+                 .value("path")
+                 .toString(),
+             fake_->config.defaultAssignment.darkPath);
+  }
+  void modeChangeCancelsPreviousImagePreparation() {
+    QVERIFY(makeHelpers());
+    enableOwned();
+    pairDefault();
+    fake_->config.defaultAssignment.lightPath =
+        QStringLiteral("/synthetic/slow.png");
+    startWithHelpers();
+    QTRY_VERIFY_WITH_TIMEOUT(
+        readBytes(QStringLiteral("validating")).contains("slow.png"), 5000);
+    fake_->publishMode(QStringLiteral("dark"));
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"),
+                              5000);
+    const auto applied = readArray(QStringLiteral("applied.json"));
+    QCOMPARE(applied.size(), 2);
+    for (const auto &request : applied)
+      QCOMPARE(request.toObject().value("path").toString(),
+               fake_->config.defaultAssignment.darkPath);
+  }
+  void missingPairedImageRetainsLastReportedImage() {
+    QVERIFY(makeHelpers());
+    enableOwned();
+    pairDefault();
+    fake_->config.defaultAssignment.darkPath =
+        QStringLiteral("/synthetic/missing.png");
+    startWithHelpers();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"),
+                              5000);
+    fake_->publishMode(QStringLiteral("dark"));
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("partial"),
+                              5000);
+    QCOMPARE(readArray(QStringLiteral("applied.json")).size(), 2);
+    const auto rows =
+        QJsonDocument::fromJson(controller_->snapshotJson().toUtf8())
+            .object()
+            .value("outputs")
+            .toArray();
+    for (const auto &value : rows) {
+      const auto row = value.toObject();
+      QCOMPARE(row.value("status").toString(), QStringLiteral("missing-image"));
+      QCOMPARE(row.value("path").toString(),
+               fake_->config.defaultAssignment.darkPath);
+      QCOMPARE(row.value("reportedPath").toString(),
+               fake_->config.defaultAssignment.lightPath);
+    }
+    fake_->publishMode(QStringLiteral("light"));
+    QTRY_COMPARE_WITH_TIMEOUT(readArray(QStringLiteral("applied.json")).size(),
+                              4, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"),
+                              5000);
+  }
+  void unavailableOverrideUsesAppearanceMatchedDefault() {
+    QVERIFY(makeHelpers());
+    enableOwned();
+    pairDefault();
+    fake_->effectiveMode = QStringLiteral("dark");
+    auto override = fake_->config.defaultAssignment;
+    override.darkPath = QStringLiteral("/synthetic/missing.png");
+    fake_->config.outputs.insert(QStringLiteral("DP-1"), override);
+    startWithHelpers();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("partial"),
+                              5000);
+    const auto applied = readArray(QStringLiteral("applied.json"));
+    QCOMPARE(applied.size(), 2);
+    QCOMPARE(applied[0].toObject().value("path").toString(),
+             fake_->config.defaultAssignment.darkPath);
+    const auto rows =
+        QJsonDocument::fromJson(controller_->snapshotJson().toUtf8())
+            .object()
+            .value("outputs")
+            .toArray();
+    QCOMPARE(rows[0].toObject().value("status").toString(),
+             QStringLiteral("fallback"));
+  }
+  void pairedSourceWatchesTrackOnlyCurrentAppearance() {
+    QVERIFY(makeHelpers());
+    enableOwned();
+    pairDefault();
+    QVERIFY(writeData(QStringLiteral("light-source.png"), "light1"));
+    QVERIFY(writeData(QStringLiteral("dark-source.png"), "dark1"));
+    fake_->config.defaultAssignment.lightPath =
+        directory_.filePath(QStringLiteral("light-source.png"));
+    fake_->config.defaultAssignment.darkPath =
+        directory_.filePath(QStringLiteral("dark-source.png"));
+    startWithHelpers();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"),
+                              5000);
+    QVERIFY(writeData(QStringLiteral("dark-source.png"), "dark2"));
+    QTest::qWait(350);
+    QCOMPARE(readArray(QStringLiteral("applied.json")).size(), 2);
+    QVERIFY(writeData(QStringLiteral("light-source.png"), "light2"));
+    QTRY_COMPARE_WITH_TIMEOUT(readArray(QStringLiteral("applied.json")).size(),
+                              4, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"),
+                              5000);
+    fake_->publishMode(QStringLiteral("dark"));
+    QTRY_COMPARE_WITH_TIMEOUT(readArray(QStringLiteral("applied.json")).size(),
+                              6, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"),
+                              5000);
+    QVERIFY(writeData(QStringLiteral("light-source.png"), "light3"));
+    QTest::qWait(350);
+    QCOMPARE(readArray(QStringLiteral("applied.json")).size(), 6);
+    QVERIFY(writeData(QStringLiteral("dark-source.png"), "dark3"));
+    QTRY_COMPARE_WITH_TIMEOUT(readArray(QStringLiteral("applied.json")).size(),
+                              8, 5000);
+  }
+  void pairTransitionsRespectDisabledAndStoppedStates() {
+    QVERIFY(makeHelpers());
+    enable();
+    pairDefault();
+    startWithHelpers();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_),
+                              QStringLiteral("shell-stopped"), 3000);
+    fake_->publishMode(QStringLiteral("dark"));
+    QTest::qWait(250);
+    QCOMPARE(fake_->starts, 0);
+    QCOMPARE(readArray(QStringLiteral("applied.json")).size(), 0);
+    fake_->config.enabled = false;
+    fake_->publishConfig();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("off"),
+                              3000);
+    fake_->publishMode(QStringLiteral("light"));
+    QTest::qWait(250);
+    QCOMPARE(fake_->starts, 0);
+    QCOMPARE(readArray(QStringLiteral("applied.json")).size(), 0);
+  }
+
+private:
+  void pairDefault() {
+    fake_->config.defaultAssignment.mode = QStringLiteral("appearance");
+    fake_->config.defaultAssignment.fit = QStringLiteral("contain");
+    fake_->config.defaultAssignment.lightPath =
+        QStringLiteral("/synthetic/day, 雪.png");
+    fake_->config.defaultAssignment.darkPath =
+        QStringLiteral("/synthetic/night.jpg");
+    fake_->effectiveMode = QStringLiteral("light");
+  }
+  bool writeData(const QString &name, const QByteArray &data,
+                 bool executable = false) {
+    QFile file(directory_.filePath(name));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+        file.write(data) != data.size())
+      return false;
+    file.close();
+    return !executable ||
+           file.setPermissions(QFileDevice::ReadOwner |
+                               QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+  }
+  QByteArray readBytes(const QString &name) const {
+    QFile file(directory_.filePath(name));
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+  }
+  QJsonArray readArray(const QString &name) const {
+    return QJsonDocument::fromJson(readBytes(name)).array();
+  }
+  bool makeHelpers() {
+    if (directory_.path().contains(QLatin1Char('\'')))
+      return false;
+    const auto preamble =
+        QByteArrayLiteral("#!/usr/bin/python3\nimport "
+                          "json,sys,time,pathlib\nroot=pathlib.Path('") +
+        directory_.path().toUtf8() + QByteArrayLiteral("')\n");
+    const auto ipc = preamble + QByteArrayLiteral(R"PY(
+r=json.load(sys.stdin)
+requests=json.loads((root/'requests.json').read_text())
+requests.append(r)
+(root/'requests.json').write_text(json.dumps(requests))
+active=json.loads((root/'active.json').read_text())
+if r['kind']=='status':
+    time.sleep(.25)
+else:
+    active[r['monitor']]=r['path']
+    (root/'active.json').write_text(json.dumps(active))
+    applied=json.loads((root/'applied.json').read_text())
+    applied.append(r)
+    (root/'applied.json').write_text(json.dumps(applied))
+print(json.dumps({'success':True,'error':'','peerPid':r['pid'],
+    'active':[{'monitor':m,'path':p} for m,p in active.items()]}))
+)PY");
+    const auto media = preamble + QByteArrayLiteral(R"PY(
+p=sys.argv[-1]
+(root/'validating').write_text(p)
+if 'slow' in p: time.sleep(.7)
+valid='missing' not in p and (not p.startswith(str(root)+'/') or pathlib.Path(p).is_file())
+print(json.dumps({'valid':valid,'message':'Synthetic validation result','width':64,'height':64}))
+)PY");
+    const auto discovery =
+        preamble +
+        QByteArrayLiteral("print((root/'displays.json').read_text())\n");
+    QJsonArray displays;
+    for (int index = 1; index <= 2; ++index) {
+      displays.append(
+          QJsonObject{{"id", index},
+                      {"name", QStringLiteral("DP-%1").arg(index)},
+                      {"description", "Synthetic display"},
+                      {"make", "Test"},
+                      {"model", "Test"},
+                      {"serial", ""},
+                      {"colorManagementPreset", "srgb"},
+                      {"currentFormat", "XRGB8888"},
+                      {"width", 1920},
+                      {"height", 1080},
+                      {"physicalWidth", 500},
+                      {"physicalHeight", 300},
+                      {"refreshRate", 60},
+                      {"x", (index - 1) * 1920},
+                      {"y", 0},
+                      {"reserved", QJsonArray{0, 0, 0, 0}},
+                      {"scale", 1},
+                      {"transform", 0},
+                      {"sdrBrightness", 1},
+                      {"sdrSaturation", 1},
+                      {"sdrMinLuminance", 0},
+                      {"sdrMaxLuminance", 200},
+                      {"focused", index == 1},
+                      {"dpmsStatus", true},
+                      {"vrr", false},
+                      {"disabled", false},
+                      {"mirrorOf", "none"},
+                      {"availableModes", QJsonArray{"1920x1080@60.00Hz"}}});
+    }
+    return writeData(QStringLiteral("ipc-worker"), ipc, true) &&
+           writeData(QStringLiteral("image-worker"), media, true) &&
+           writeData(QStringLiteral("display-worker"), discovery, true) &&
+           writeData(QStringLiteral("displays.json"),
+                     QJsonDocument(displays).toJson()) &&
+           writeData(QStringLiteral("requests.json"), "[]") &&
+           writeData(QStringLiteral("applied.json"), "[]") &&
+           writeData(QStringLiteral("active.json"), "{}") &&
+           writeData(QStringLiteral("validating"), "");
+  }
+  void enableOwned() {
+    enable();
+    fake_->target = QStringLiteral("active");
+    fake_->paper = QStringLiteral("active");
+    fake_->pid = 12345;
+  }
+  void startWithHelpers() {
+    controller_ = std::make_unique<WallpaperController>(
+        *clientBus_, nullptr, directory_.filePath(QStringLiteral("ipc-worker")),
+        directory_.filePath(QStringLiteral("image-worker")),
+        directory_.filePath(QStringLiteral("display-worker")));
+    controller_->start();
+  }
+  void enable() {
+    fake_->config.enabled = true;
+    fake_->config.defaultAssignment.path =
+        QStringLiteral("/synthetic/not-read.png");
+  }
+  void start() {
+    controller_ = std::make_unique<WallpaperController>(*clientBus_);
+    controller_->start();
+  }
+  QString socketPath() const {
+    return directory_.filePath(
+        QStringLiteral("hypr/wallpaper_controller_test/.hyprpaper.sock"));
+  }
+  QDBusConnection bus_ = QDBusConnection::sessionBus();
+  std::optional<QDBusConnection> clientBus_;
+  QString clientConnectionName_;
+  QTemporaryDir directory_;
+  QByteArray originalRuntime_;
+  QByteArray originalInstance_;
+  std::unique_ptr<FakeWallpaperServices> fake_;
+  std::unique_ptr<WallpaperController> controller_;
+};
+
+QTEST_GUILESS_MAIN(WallpaperControllerTest)
+#include "wallpaper_controller_test.moc"

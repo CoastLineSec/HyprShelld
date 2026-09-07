@@ -69,6 +69,8 @@ qt_add_qml_module(
         coordinator_client.h
         config_client.cpp
         config_client.h
+        wallpaper_client.cpp
+        wallpaper_client.h
         shell_runtime_status.cpp
         shell_runtime_status.h
         ${HYPRSHELLD_COORDINATOR_CLIENT_PROXY_SOURCES}
@@ -100,6 +102,7 @@ target_link_libraries(
         Qt6::Qml
         hyprshelld-component-core
         hyprshelld-hyprland-core
+        hyprshelld-wallpaper-media
 )
 
 qt_query_qml_module(

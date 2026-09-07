@@ -43,6 +43,7 @@ enum class SettingsRouteDestination : std::uint8_t {
   InputDevices,
   Environment,
   Permissions,
+  Wallpaper,
 };
 
 // Anchors are closed navigation states, not arbitrary scroll identifiers.

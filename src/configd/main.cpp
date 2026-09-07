@@ -6,6 +6,7 @@
 #include "config_store.h"
 #include "geoclue_client.h"
 #include "hyprsunset_controller.h"
+#include "desktop_appearance_observer.h"
 
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -69,6 +70,10 @@ int main(int argc, char *argv[]) {
   // Runtime helpers must outlive ConfigService because the service keeps
   // non-owning pointers to them and reacts to their signals during shutdown.
   HyprShelld::GeoClueClient geoClue;
+  HyprShelld::DesktopAppearanceObserver desktopAppearance(
+      connection, HyprShelld::DesktopAppearanceObserver::sourceForEnvironment(
+          qEnvironmentVariable("QT_QPA_PLATFORMTHEME"),
+          qEnvironmentVariable("XDG_CURRENT_DESKTOP")));
   HyprShelld::HyprsunsetController hyprsunset({
       .hyprsunsetExecutable = QStringLiteral(HYPRSUNSET_EXECUTABLE),
       .hyprctlExecutable = QStringLiteral(HYPRCTL_EXECUTABLE),
@@ -104,6 +109,7 @@ int main(int argc, char *argv[]) {
   // exclusive ownership of Config1. A manually launched duplicate exits
   // without racing the authoritative service for hyprsunset ownership.
   service.attachAppearanceRuntime(&geoClue, &hyprsunset);
+  service.attachDesktopAppearance(&desktopAppearance);
 
   HyprShelld::ComponentCatalogClient catalogClient(connection);
   QObject::connect(&catalogClient,

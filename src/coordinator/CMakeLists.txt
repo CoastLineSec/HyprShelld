@@ -19,12 +19,16 @@ qt_add_library(
         components/component_runtime_health_store.h
         systemd_user_manager.cpp
         systemd_user_manager.h
+        ../wallpaper/wallpaper_controller.cpp
+        ../wallpaper/wallpaper_controller.h
 )
 
 target_include_directories(
     hyprshelld-coordinator-core
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${PROJECT_SOURCE_DIR}/src"
+        "${PROJECT_SOURCE_DIR}/src/wallpaper"
 )
 
 target_link_libraries(
@@ -33,6 +37,9 @@ target_link_libraries(
         Qt6::Core
         Qt6::DBus
         hyprshelld-component-core
+        hyprshelld-wallpaper-ipc
+        hyprshelld-wallpaper-media
+        Qt6::Network
 )
 
 set(HYPRSHELLD_COORDINATOR_ADAPTOR_SOURCES)

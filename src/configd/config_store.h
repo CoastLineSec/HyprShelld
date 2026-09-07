@@ -2,6 +2,7 @@
 
 #include "config/config_values.h"
 #include "config/search_settings.h"
+#include "config/wallpaper_config.h"
 #include "legacy_workspace_settings.h"
 
 #include <QString>
@@ -70,6 +71,7 @@ struct ConfigState final {
   QStringList launcherFavoriteDesktopIds;
   SearchExperienceConfig searchExperience;
   SearchFilesystemConfig searchFilesystem;
+  WallpaperConfig wallpaper;
   quint64 revision = 0;
 
   friend bool operator==(const ConfigState &, const ConfigState &) = default;

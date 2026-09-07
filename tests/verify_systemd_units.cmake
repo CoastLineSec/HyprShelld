@@ -7,6 +7,8 @@ foreach(required IN ITEMS
     COMPONENTD_EXECUTABLE
     COMPOSITORD_EXECUTABLE
     SEARCHD_EXECUTABLE
+    WALLPAPER_IMAGE_EXECUTABLE
+    HYPRPAPER_EXECUTABLE
     QUICKSHELL_EXECUTABLE
     SURFACED_DIRECTORY
 )
@@ -25,6 +27,7 @@ set(units
     hyprshelld-compositord.service
     hyprshelld-searchd.service
     hyprshelld-surfaced.service
+    hyprshelld-hyprpaper.service
 )
 
 file(REMOVE_RECURSE "${VERIFY_DIRECTORY}")
@@ -49,6 +52,8 @@ quoted_systemd_argument(configd "${CONFIGD_EXECUTABLE}")
 quoted_systemd_argument(componentd "${COMPONENTD_EXECUTABLE}")
 quoted_systemd_argument(compositord "${COMPOSITORD_EXECUTABLE}")
 quoted_systemd_argument(searchd "${SEARCHD_EXECUTABLE}")
+quoted_systemd_argument(wallpaper_image "${WALLPAPER_IMAGE_EXECUTABLE}")
+quoted_systemd_argument(hyprpaper "${HYPRPAPER_EXECUTABLE}")
 quoted_systemd_argument(quickshell "${QUICKSHELL_EXECUTABLE}")
 quoted_systemd_argument(surfaced "${SURFACED_DIRECTORY}")
 
@@ -59,6 +64,7 @@ foreach(service IN ITEMS
     hyprshelld-compositord
     hyprshelld-searchd
     hyprshelld-surfaced
+    hyprshelld-hyprpaper
 )
     file(MAKE_DIRECTORY "${VERIFY_DIRECTORY}/${service}.service.d")
 endforeach()
@@ -80,6 +86,9 @@ file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-searchd.service.d/verify.conf"
 )
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-surfaced.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${quickshell} --path ${surfaced}\n"
+)
+file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-hyprpaper.service.d/verify.conf"
+    "[Service]\nExecStartPre=\nExecStartPre=${wallpaper_image} --check-start\nExecStart=\nExecStart=${hyprpaper}\n"
 )
 
 set(unit_paths)

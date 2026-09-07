@@ -3,6 +3,22 @@ qt_add_executable(
     qt_toolchain_test.cpp
 )
 
+qt_add_executable(hyprshelld-wallpaper-image-test wallpaper_image_test.cpp)
+target_link_libraries(hyprshelld-wallpaper-image-test PRIVATE Qt6::Core Qt6::Gui Qt6::Test)
+target_compile_definitions(hyprshelld-wallpaper-image-test PRIVATE
+    WALLPAPER_IMAGE_HELPER="$<TARGET_FILE:hyprshelld-wallpaper-image>")
+add_dependencies(hyprshelld-wallpaper-image-test hyprshelld-wallpaper-image)
+add_test(NAME wallpaper-image COMMAND hyprshelld-wallpaper-image-test)
+set_tests_properties(wallpaper-image PROPERTIES TIMEOUT 30)
+
+qt_add_executable(hyprshelld-hyprpaper-client-test tst_hyprpaper_client.cpp)
+target_link_libraries(hyprshelld-hyprpaper-client-test PRIVATE
+    hyprshelld-wallpaper-ipc hyprshelld-wallpaper-test-protocol Qt6::Test)
+target_compile_definitions(hyprshelld-hyprpaper-client-test PRIVATE
+    WALLPAPER_IPC_WORKER="$<TARGET_FILE:hyprshelld-wallpaper-ipc-worker>")
+add_test(NAME hyprpaper-client COMMAND hyprshelld-hyprpaper-client-test)
+set_tests_properties(hyprpaper-client PROPERTIES TIMEOUT 35)
+
 target_link_libraries(
     hyprshelld-toolchain-test
     PRIVATE
@@ -336,6 +352,7 @@ target_compile_definitions(
     PRIVATE
         HYPRSHELLD_COORDINATOR_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Coordinator1.xml"
         HYPRSHELLD_CONFIG_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Config1.xml"
+        HYPRSHELLD_WALLPAPER_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Wallpaper1.xml"
         HYPRSHELLD_COMPONENT_MANAGER_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ComponentManager1.xml"
         HYPRSHELLD_COMPONENT_CONFIG_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ComponentConfig1.xml"
         HYPRSHELLD_COMPONENT_RUNTIME_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ComponentRuntime1.xml"
@@ -1327,6 +1344,23 @@ find_program(
     REQUIRED
 )
 
+qt_add_executable(hyprshelld-wallpaper-controller-test wallpaper_controller_test.cpp)
+target_link_libraries(hyprshelld-wallpaper-controller-test PRIVATE hyprshelld-coordinator-core Qt6::Test)
+add_test(NAME wallpaper-controller COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-wallpaper-controller-test>")
+set_tests_properties(wallpaper-controller PROPERTIES TIMEOUT 45)
+
+add_executable(hyprshelld-wallpaper-client-test wallpaper_client_test.cpp)
+target_link_libraries(hyprshelld-wallpaper-client-test PRIVATE
+    Qt6::Core Qt6::Gui Qt6::DBus Qt6::Test hyprshelld-client)
+target_compile_definitions(hyprshelld-wallpaper-client-test PRIVATE
+    WALLPAPER_IMAGE_WORKER="$<TARGET_FILE:hyprshelld-wallpaper-image>")
+add_test(NAME wallpaper-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-wallpaper-client-test>")
+set_tests_properties(wallpaper-client PROPERTIES TIMEOUT 30)
+
 qt_add_executable(
     hyprshelld-compositor-shared-visual-dbus-test
     compositor_shared_visual_dbus_test.cpp
@@ -1679,6 +1713,29 @@ add_test(
     NAME appearance-schedule
     COMMAND hyprshelld-appearance-schedule-test
 )
+
+qt_add_executable(hyprshelld-desktop-appearance-test desktop_appearance_test.cpp)
+target_link_libraries(hyprshelld-desktop-appearance-test PRIVATE
+    Qt6::Core Qt6::Gui Qt6::DBus Qt6::Test hyprshelld-configd-core)
+add_test(NAME desktop-appearance COMMAND
+    "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
+    "$<TARGET_FILE:hyprshelld-desktop-appearance-test>")
+set_tests_properties(desktop-appearance PROPERTIES TIMEOUT 30)
+
+add_executable(hyprshelld-shell-theme-authority-test shell_theme_authority_test.cpp)
+target_link_libraries(hyprshelld-shell-theme-authority-test PRIVATE
+    Qt6::Core Qt6::Gui Qt6::DBus Qt6::Qml Qt6::Test
+    hyprshelld-configd-core hyprshelld-client)
+target_compile_definitions(hyprshelld-shell-theme-authority-test PRIVATE
+    HYPRSHELLD_TEST_QML_IMPORT_PATH="${QT_QML_OUTPUT_DIRECTORY}")
+add_test(NAME shell-theme-authority COMMAND
+    "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
+    "${CMAKE_COMMAND}" -E env QT_QPA_PLATFORM=offscreen QT_QPA_PLATFORMTHEME=generic
+    QT_QPA_OFFSCREEN_NO_GLX=1 QT_QUICK_BACKEND=software
+    "$<TARGET_FILE:hyprshelld-shell-theme-authority-test>")
+set_tests_properties(shell-theme-authority PROPERTIES TIMEOUT 30)
 
 qt_add_executable(
     hyprshelld-hyprsunset-controller-test
@@ -2317,6 +2374,10 @@ hyprshelld_add_visual_capture_test(
     tst_launcher_settings_visual_capture.qml
     1.25
 )
+hyprshelld_add_visual_capture_test(wallpaper-settings-visual tst_wallpaper_settings_visual_capture.qml 1)
+hyprshelld_add_visual_capture_test(wallpaper-settings-visual-scale-125 tst_wallpaper_settings_visual_capture.qml 1.25)
+set_tests_properties(wallpaper-settings-visual wallpaper-settings-visual-scale-125
+    PROPERTIES LABELS "wallpaper;visual")
 
 qt_add_executable(
     hyprshelld-settings-smoke-test
@@ -2444,6 +2505,8 @@ add_test(
         "-DCOMPONENTD_EXECUTABLE=$<TARGET_FILE:hyprshelld-componentd>"
         "-DCOMPOSITORD_EXECUTABLE=$<TARGET_FILE:hyprshelld-compositord>"
         "-DSEARCHD_EXECUTABLE=$<TARGET_FILE:hyprshelld-searchd>"
+        "-DWALLPAPER_IMAGE_EXECUTABLE=$<TARGET_FILE:hyprshelld-wallpaper-image>"
+        "-DHYPRPAPER_EXECUTABLE=${HYPRPAPER_EXECUTABLE}"
         "-DQUICKSHELL_EXECUTABLE=${QUICKSHELL_EXECUTABLE}"
         "-DSURFACED_DIRECTORY=${PROJECT_SOURCE_DIR}/src/surfaced"
         -P

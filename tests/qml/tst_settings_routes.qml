@@ -78,6 +78,7 @@ TestCase {
             {tag: "bar", destination: "bar", page: "bar"},
             {tag: "searchd", destination: "searchd", page: "launcher"},
             {tag: "appearance", destination: "appearance", page: "appearance"},
+            {tag: "wallpaper", destination: "wallpaper", page: "wallpaper"},
             {tag: "input", destination: "input", page: "input"},
             {tag: "displays", destination: "displays", page: "displays"},
             {tag: "windows", destination: "windows", page: "windows"},

@@ -163,6 +163,15 @@ private slots:
         {
             QStringLiteral("node=/org/hyprshelld/Config1"),
             QStringLiteral("interface=org.hyprshelld.Config1"),
+            QStringLiteral("property=WallpaperJson:s:read"),
+            QStringLiteral("annotation=property:WallpaperJson:org.freedesktop.DBus.Property.EmitsChangedSignal:true"),
+            QStringLiteral("method=SetWallpaper"),
+            QStringLiteral("arg=method:SetWallpaper:json:s:in"),
+            QStringLiteral("arg=method:SetWallpaper:expectedRevision:t:in"),
+            QStringLiteral("arg=method:SetWallpaper:revision:t:out"),
+            QStringLiteral("method=ResetWallpaper"),
+            QStringLiteral("arg=method:ResetWallpaper:expectedRevision:t:in"),
+            QStringLiteral("arg=method:ResetWallpaper:revision:t:out"),
             QStringLiteral("property=BarHeight:u:read"),
             QStringLiteral("annotation=property:BarHeight:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
@@ -213,6 +222,9 @@ private slots:
                            "freedesktop.DBus.Property.EmitsChangedSignal:true"),
             QStringLiteral("property=AppearanceLongitude:d:read"),
             QStringLiteral("annotation=property:AppearanceLongitude:org."
+                           "freedesktop.DBus.Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=EffectiveAppearanceMode:s:read"),
+            QStringLiteral("annotation=property:EffectiveAppearanceMode:org."
                            "freedesktop.DBus.Property.EmitsChangedSignal:true"),
             QStringLiteral("property=ScheduledAppearanceMode:s:read"),
             QStringLiteral("annotation=property:ScheduledAppearanceMode:org."
@@ -510,6 +522,18 @@ private slots:
             QStringLiteral("method=ResetSearchFilesystem"),
             QStringLiteral("arg=method:ResetSearchFilesystem:revision:t:out"),
         });
+  }
+
+  void wallpaperContract() {
+    compareContract(QStringLiteral(HYPRSHELLD_WALLPAPER_XML), {
+        QStringLiteral("node=/org/hyprshelld/Coordinator1/Wallpaper"),
+        QStringLiteral("interface=org.hyprshelld.Wallpaper1"),
+        QStringLiteral("property=SnapshotJson:s:read"),
+        QStringLiteral("annotation=property:SnapshotJson:org.freedesktop.DBus.Property.EmitsChangedSignal:false"),
+        QStringLiteral("method=Retry"), QStringLiteral("method=RefreshDisplays"),
+        QStringLiteral("signal=SnapshotChanged"),
+        QStringLiteral("arg=signal:SnapshotChanged:json:s:"),
+    });
   }
 
   void componentManagerContract() {

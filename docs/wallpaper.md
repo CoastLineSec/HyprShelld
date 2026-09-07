@@ -1,0 +1,142 @@
+# Wallpaper
+
+[User guide](index.md)
+
+Open **Settings → Wallpaper** to choose local images for the desktop. Hyprpaper
+renders the wallpapers; HyprShelld supplies the settings, per-display choices,
+and runtime controller. Wallpaper management starts **off**.
+
+## Choose a wallpaper
+
+1. Select **All displays · default**, use **Single image**, and choose a local
+   PNG or JPEG image.
+2. Choose **Cover**, **Contain**, or **Tile**.
+3. Turn on **Manage wallpapers with HyprShelld** when you want the shell to own
+   wallpaper rendering. If another desktop manages your wallpaper, turn off
+   that desktop's wallpaper feature first.
+4. Select **Save & apply** when the shell is running, or **Save preferences**
+   while it is stopped.
+
+The preview changes only your draft. Images are checked before saving and again
+before runtime application. Unsupported, corrupt, missing, or oversized images
+produce an error and do not replace the saved preferences. PNG/JPEG files are
+limited to 32 MiB, 32 megapixels, and 16,384 pixels on either axis.
+JPEGs must end with their closing image marker; truncated streams and files
+with data appended after that marker are rejected.
+
+Images remain in their original location. They are not imported, moved, or
+deleted. Moving a source image can make a saved wallpaper unavailable. This
+feature does not scan your home directory, use the Searchd index, download
+images, or index embedded image metadata.
+
+Only selected files and their immediate parent directories are watched for
+source changes; unrelated directory entries are not enumerated. If an entire
+parent directory is moved away and restored, use **Retry saved wallpapers** to
+refresh it. Previews use bounded, in-memory thumbnails from the validated image,
+not a second decode of the original file by the Settings page.
+
+## Switch images with light and dark appearance
+
+1. Select the default assignment or a display override.
+2. Choose **Follow appearance**.
+3. Choose both a **Light image** and a **Dark image**, then select their shared
+   fit mode.
+4. Save the preferences.
+
+The shell's effective appearance selects the image: light uses the light image,
+and dark uses the dark image. Configure the appearance preference and its
+desktop, fixed-time, or sunrise/sunset automation in **Settings → Appearance**.
+Wallpaper uses that same resolved mode; it has no separate appearance schedule
+and does not change Night Light or screen color temperature.
+
+Both images are validated before saving a new pair. The two preview cards let
+you inspect them without switching the actual shell appearance. Choosing
+**Single image** again retains the pair, and choosing **Follow appearance**
+retains the single image. Each display can select its own mode, or inherit the
+complete default assignment. Changes in appearance do not rewrite preferences
+or restart hyprpaper.
+
+Only the currently selected member of a saved pair is watched and prepared for
+runtime use. If it is missing or corrupt at switching time, the error is shown
+and an already-rendered wallpaper is retained where possible. An unavailable
+display override with no existing reported wallpaper may use the default image
+for the same appearance mode. The opposite member of a pair is not silently
+substituted. If the shared appearance authority is unavailable, paired wallpaper
+changes pause rather than guessing a new mode; saving a disabled configuration
+remains possible.
+
+Desktop following depends on the selected Qt platform theme. When it reports
+no qualified light preference, appearance falls back to dark. In particular,
+the supported qt6ct setup does not become light merely because an unrelated
+portal preference is light. Manual light/dark and the existing appearance
+schedules remain available; see [Appearance automation](appearance-automation.md).
+
+## Use different images on different displays
+
+Select a connected display, turn on **Use different wallpapers on this display**,
+and choose its images, mode, and fit. Turning the override off makes that display
+inherit the complete default assignment. The default is also used for newly
+connected displays without an override.
+
+Disconnected assignments remain in the display selector. You can edit or remove
+their overrides without connecting the display. Assignments use connector names
+such as `DP-1`; these identify a port, not an immutable monitor. HyprShelld does
+not guess which other connector should inherit an absent display's assignment.
+
+| Fit | Result |
+| --- | --- |
+| Cover | Fill the output while preserving aspect ratio; crop edges as needed. |
+| Contain | Show the whole image while preserving aspect ratio; unused space is black. |
+| Tile | Repeat the image at its native pixel size. |
+
+The Tile preview illustrates repetition, not exact on-monitor pixel size.
+Stretch is not offered because the supported hyprpaper IPC and renderer do not
+currently agree on its fit token. Wallpaper previews do not prove live output,
+color management, or frame presentation.
+
+## Understand saved and runtime status
+
+Saving writes the complete wallpaper preferences through the settings service.
+If a different Settings window changes the shared revision while you are
+editing, your draft is retained and saving is blocked. **Load current settings**
+explicitly discards that draft and loads the latest saved values.
+
+Runtime status is separate. **Wallpaper requests accepted** means hyprpaper
+accepted the requests; reported image paths appear per display. This is not a
+frame-presented receipt or proof of the fit mode. Displays can update
+independently, and a failed display does not imply every other display failed.
+
+If an image disappears or application fails, choose a valid image and save,
+or use **Retry saved wallpapers** when there are no unsaved changes. A running
+renderer may retain its current image after a failed replacement. That image
+cannot be promised after a renderer restart if its source no longer exists.
+An unavailable override with no reported existing wallpaper may use the valid
+configured default; the display remains marked as using a fallback.
+
+## Service ownership and turning management off
+
+The coordinator controls one fixed `hyprshelld-hyprpaper.service`; systemd
+supervises upstream hyprpaper. There is no separate `wallpaperd` process.
+Image preparation and native IPC use short-lived, time-limited helpers, not
+additional persistent services. The package depends on hyprpaper and Hyprwire.
+Saving from an independent Settings window does not start a stopped shell or
+wallpaper service. Enabled choices are reconciled when the shell is running.
+
+HyprShelld does not edit your personal `hyprpaper.conf`, enable the upstream
+`hyprpaper.service`, or add compositor startup commands. An existing foreign
+hyprpaper instance blocks management and is left untouched; HyprShelld does not
+adopt it or kill it. Other wallpaper renderers cannot all be detected
+automatically, so avoid enabling two desktop wallpaper features together.
+
+Turning off **Manage wallpapers with HyprShelld** and saving stops only the
+owned companion and retains your image choices. **Reset…** is a separate
+confirmed action: it turns management off and clears the default and all display
+assignments without deleting images or personal configuration.
+
+## Development verification
+
+Single-image and appearance-linked wallpaper settings have isolated
+configuration, runtime, and offscreen UI tests. Automated previews and
+fake-service tests do not replace live multi-monitor, hotplug, fitting,
+appearance-transition, or human visual acceptance. Folder cycling is not
+offered by this page.

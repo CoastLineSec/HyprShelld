@@ -14,6 +14,7 @@ namespace HyprShelld {
 
 class GeoClueClient;
 class HyprsunsetController;
+class DesktopAppearanceObserver;
 
 class ConfigService final : public QObject, protected QDBusContext {
   Q_OBJECT
@@ -35,6 +36,7 @@ class ConfigService final : public QObject, protected QDBusContext {
   Q_PROPERTY(double AppearanceLatitude READ appearanceLatitude)
   Q_PROPERTY(double AppearanceLongitude READ appearanceLongitude)
   Q_PROPERTY(QString ScheduledAppearanceMode READ scheduledAppearanceMode)
+  Q_PROPERTY(QString EffectiveAppearanceMode READ effectiveAppearanceMode)
   Q_PROPERTY(QString AppearanceNextTransition READ appearanceNextTransition)
   Q_PROPERTY(QString AppearanceSunrise READ appearanceSunrise)
   Q_PROPERTY(QString AppearanceSunset READ appearanceSunset)
@@ -58,6 +60,7 @@ class ConfigService final : public QObject, protected QDBusContext {
       bool SearchApplicationResultsEnabled READ searchApplicationResultsEnabled)
   Q_PROPERTY(bool SearchWebResultsEnabled READ searchWebResultsEnabled)
   Q_PROPERTY(QString SearchWebEngine READ searchWebEngine)
+  Q_PROPERTY(QString WallpaperJson READ wallpaperJson)
   Q_PROPERTY(bool SearchFilesystemEnabled READ searchFilesystemEnabled)
   Q_PROPERTY(HyprShelld::SearchFilesystemRoots SearchFilesystemRoots READ
                  searchFilesystemRoots)
@@ -120,6 +123,7 @@ public:
   [[nodiscard]] double appearanceLatitude() const;
   [[nodiscard]] double appearanceLongitude() const;
   [[nodiscard]] QString scheduledAppearanceMode() const;
+  [[nodiscard]] QString effectiveAppearanceMode() const;
   [[nodiscard]] QString appearanceNextTransition() const;
   [[nodiscard]] QString appearanceSunrise() const;
   [[nodiscard]] QString appearanceSunset() const;
@@ -141,6 +145,7 @@ public:
   [[nodiscard]] bool searchApplicationResultsEnabled() const;
   [[nodiscard]] bool searchWebResultsEnabled() const;
   [[nodiscard]] QString searchWebEngine() const;
+  [[nodiscard]] QString wallpaperJson() const;
   [[nodiscard]] bool searchFilesystemEnabled() const;
   [[nodiscard]] SearchFilesystemRoots searchFilesystemRoots() const;
   [[nodiscard]] bool searchFilesystemIncludeHidden() const;
@@ -169,6 +174,7 @@ public:
   void authorizeLegacyWorkspaceRetirement();
   void attachAppearanceRuntime(GeoClueClient *geoClue,
                                HyprsunsetController *hyprsunset);
+  void attachDesktopAppearance(DesktopAppearanceObserver *observer);
 
 public slots:
   qulonglong SetBarHeight(uint height);
@@ -216,6 +222,8 @@ public slots:
       bool searchUserExtendedAttributes, uint maximumExtractedInputSizeMiB,
       bool showMatchedExcerpts);
   qulonglong ResetSearchFilesystem();
+  qulonglong SetWallpaper(const QString &json, qulonglong expectedRevision);
+  qulonglong ResetWallpaper(qulonglong expectedRevision);
 
 private:
   qulonglong setBarHeight(uint height);
@@ -235,7 +243,8 @@ private:
                                       QString &message) const;
   void reconcileRuntime();
   [[nodiscard]] bool geoClueNeeded() const;
-  void publishRuntimeChange(const QString &previousScheduledAppearanceMode,
+  void publishRuntimeChange(const QString &previousEffectiveAppearanceMode,
+                            const QString &previousScheduledAppearanceMode,
                             const QString &previousAppearanceNextTransition,
                             const QString &previousAppearanceSunrise,
                             const QString &previousAppearanceSunset,
@@ -261,6 +270,8 @@ private:
   QTimer automationTimer_;
   QPointer<GeoClueClient> geoClue_;
   QPointer<HyprsunsetController> hyprsunset_;
+  QPointer<DesktopAppearanceObserver> desktopAppearance_;
+  QString effectiveAppearanceMode_ = QStringLiteral("dark");
   QString scheduledAppearanceMode_ = QStringLiteral("system");
   QString appearanceNextTransition_;
   QString appearanceSunrise_;

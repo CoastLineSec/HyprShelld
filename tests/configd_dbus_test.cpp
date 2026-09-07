@@ -185,6 +185,139 @@ private slots:
     resetSignalCapture();
   }
 
+  void wallpaperSavesAtomicallyWithCompareAndSwap_data() {
+    QTest::addColumn<bool>("legacy");
+    QTest::addColumn<bool>("paired");
+    QTest::newRow("legacy-static") << true << false;
+    QTest::newRow("static-with-retained-pair") << false << false;
+    QTest::newRow("appearance-with-retained-single") << false << true;
+  }
+
+  void wallpaperSavesAtomicallyWithCompareAndSwap() {
+    QFETCH(bool, legacy);
+    QFETCH(bool, paired);
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QVERIFY(connectPropertiesSignal());
+    OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+    const auto initial = proxy.wallpaperJson();
+    QVERIFY(!QJsonDocument::fromJson(initial.toUtf8()).object()
+                 .value(QStringLiteral("enabled")).toBool());
+    const auto assignment = [legacy, paired](const QString &path,
+                                              const QString &fit) {
+      return QJsonObject{
+          {QStringLiteral("path"), path}, {QStringLiteral("fit"), fit},
+          {QStringLiteral("mode"), paired ? QStringLiteral("appearance")
+                                          : QStringLiteral("static")},
+          {QStringLiteral("lightPath"), legacy ? QString{} : path + QStringLiteral(".day.png")},
+          {QStringLiteral("darkPath"), legacy ? QString{} : path + QStringLiteral(".night.jpg")}};
+    };
+    const auto defaultAssignment = assignment(QStringLiteral("/missing/雪, blue.png"),
+                                               QStringLiteral("contain"));
+    const auto outputAssignment = assignment(QStringLiteral("/offline/image.jpg"),
+                                              QStringLiteral("tile"));
+    const QJsonObject expected{
+        {QStringLiteral("enabled"), true},
+        {QStringLiteral("default"), defaultAssignment},
+        {QStringLiteral("outputs"), QJsonObject{{QStringLiteral("DP-99"), outputAssignment}}}};
+    auto wire = expected;
+    if (legacy) {
+      const auto oldAssignment = [](QJsonObject value) {
+        value.remove(QStringLiteral("mode"));
+        value.remove(QStringLiteral("lightPath"));
+        value.remove(QStringLiteral("darkPath"));
+        return value;
+      };
+      wire.insert(QStringLiteral("default"), oldAssignment(defaultAssignment));
+      wire.insert(QStringLiteral("outputs"),
+                  QJsonObject{{QStringLiteral("DP-99"), oldAssignment(outputAssignment)}});
+    }
+    const auto selected = QString::fromUtf8(QJsonDocument(wire).toJson(QJsonDocument::Compact));
+    auto saved = proxy.SetWallpaper(selected, 0);
+    saved.waitForFinished();
+    QVERIFY2(!saved.isError(), qPrintable(saved.error().message()));
+    QCOMPARE(saved.value(), 1ULL);
+    const auto canonical = proxy.wallpaperJson();
+    QCOMPARE(QJsonDocument::fromJson(canonical.toUtf8()).object(), expected);
+    QTRY_COMPARE_WITH_TIMEOUT(signalCount_, 1, 1000);
+    QCOMPARE(lastChanged_.size(), 2);
+    QCOMPARE(lastChanged_.value(QStringLiteral("WallpaperJson")).toString(), canonical);
+    QCOMPARE(lastChanged_.value(QStringLiteral("Revision")).toULongLong(), 1ULL);
+    QCOMPARE(QJsonDocument::fromJson(bytesSeenAtSignal_).object()
+                 .value(QStringLiteral("wallpaper")).toObject(),
+             expected);
+    const auto before = readFile(activeFile_);
+    auto noOp = proxy.SetWallpaper(selected, 1);
+    noOp.waitForFinished();
+    QVERIFY(!noOp.isError());
+    QCOMPARE(noOp.value(), 1ULL);
+    auto stale = proxy.SetWallpaper(selected, 0);
+    stale.waitForFinished();
+    QVERIFY(stale.isError());
+    QCOMPARE(stale.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.RevisionConflict"));
+    auto staleReset = proxy.ResetWallpaper(0);
+    staleReset.waitForFinished();
+    QVERIFY(staleReset.isError());
+    QCOMPARE(staleReset.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.RevisionConflict"));
+    auto invalid = proxy.SetWallpaper(QStringLiteral("{\"enabled\":true}"), 1);
+    invalid.waitForFinished();
+    QVERIFY(invalid.isError());
+    QCOMPARE(invalid.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidWallpaper"));
+    if (paired) {
+      auto incomplete = expected;
+      auto image = defaultAssignment;
+      image.insert(QStringLiteral("darkPath"), QString());
+      incomplete.insert(QStringLiteral("default"), image);
+      auto incompleteSave = proxy.SetWallpaper(
+          QString::fromUtf8(QJsonDocument(incomplete).toJson(QJsonDocument::Compact)), 1);
+      incompleteSave.waitForFinished();
+      QVERIFY(incompleteSave.isError());
+      QCOMPARE(incompleteSave.error().name(),
+               QStringLiteral("org.hyprshelld.Config1.Error.InvalidWallpaper"));
+    }
+    QTest::qWait(30);
+    QCOMPARE(signalCount_, 1);
+    QCOMPARE(readFile(activeFile_), before);
+    QCOMPARE(proxy.wallpaperJson(), canonical);
+    stopService();
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    OrgHyprshelldConfig1Interface restarted(busName, objectPath, bus_);
+    QCOMPARE(restarted.wallpaperJson(), canonical);
+    QCOMPARE(restarted.revision(), 1ULL);
+    auto reset = restarted.ResetWallpaper(1);
+    reset.waitForFinished();
+    QVERIFY2(!reset.isError(), qPrintable(reset.error().message()));
+    QCOMPARE(reset.value(), 2ULL);
+    QCOMPARE(restarted.wallpaperJson(), initial);
+    QCOMPARE(restarted.barHeight(), 40U);
+    QCOMPARE(restarted.searchDefaultSurfaceMode(), QStringLiteral("full-launcher"));
+    const auto names = bus_.interface()->registeredServiceNames();
+    QVERIFY(names.isValid());
+    QVERIFY(!names.value().contains(QStringLiteral("org.hyprshelld.Coordinator1")));
+    QVERIFY(!process_.readAll().contains("/missing/"));
+  }
+
+  void wallpaperPersistenceFailureRetainsSavedRevision() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QVERIFY(connectPropertiesSignal());
+    OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+    const auto original = proxy.wallpaperJson();
+    QVERIFY(blockDirectory(QFileInfo(activeFile_).absolutePath()));
+    auto failed = proxy.SetWallpaper(QStringLiteral(
+        "{\"enabled\":true,\"default\":{\"path\":\"/missing/single.png\",\"fit\":\"cover\","
+        "\"mode\":\"appearance\",\"lightPath\":\"/missing/day.png\",\"darkPath\":\"/missing/night.jpg\"},\"outputs\":{}}"), 0);
+    failed.waitForFinished();
+    QVERIFY(failed.isError());
+    QCOMPARE(failed.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
+    QCOMPARE(proxy.revision(), 0ULL);
+    QCOMPARE(proxy.wallpaperJson(), original);
+    QCOMPARE(signalCount_, 0);
+    QVERIFY(restoreDirectory(QFileInfo(activeFile_).absolutePath()));
+  }
+
   void duplicateOwnerLeavesSnapshotsUntouched_data() {
     QTest::addColumn<bool>("existingSnapshots");
     QTest::newRow("fresh-storage") << false;
@@ -351,8 +484,8 @@ private slots:
     QVERIFY(!bytesSeenAtSignal_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.size(), 16);
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 9);
+    QCOMPARE(persisted.size(), 17);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 11);
     QCOMPARE(persisted.value(QStringLiteral("barHeight")).toInteger(), 60);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderEnabled")).toBool(),
              true);
@@ -482,7 +615,7 @@ private slots:
     QVERIFY(lastInvalidated_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 9);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 11);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderEnabled")).toBool(),
              false);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderWidth")).toInteger(),
@@ -594,7 +727,7 @@ private slots:
     QVERIFY(lastInvalidated_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 9);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 11);
     QCOMPARE(persisted.value(QStringLiteral("shellInnerSpacing")).toInteger(),
              0);
     QCOMPARE(persisted.value(QStringLiteral("shellOuterSpacing")).toInteger(),
@@ -942,7 +1075,7 @@ private slots:
     QCOMPARE(proxy.searchFilesystemShowMatchedExcerpts(), false);
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 9);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 11);
     QCOMPARE(persisted.value(QStringLiteral("revision")).toString(),
              QStringLiteral("2"));
     QCOMPARE(persisted.value(QStringLiteral("searchExperience"))
@@ -1404,19 +1537,23 @@ private slots:
     light.waitForFinished();
     QVERIFY2(!light.isError(), qPrintable(light.error().message()));
     QCOMPARE(light.value(), 1ULL);
-    QTRY_COMPARE_WITH_TIMEOUT(signalCount_, 1, 1000);
-    QCOMPARE(lastChanged_.size(), 2);
-    QCOMPARE(lastChanged_.value(QStringLiteral("AppearanceMode")).toString(),
-             QStringLiteral("light"));
-    QCOMPARE(lastChanged_.value(QStringLiteral("Revision")).toULongLong(),
-             1ULL);
+    QTRY_COMPARE_WITH_TIMEOUT(signalCount_, 2, 1000);
+    QCOMPARE(changes_.at(0), (QVariantMap{
+        {QStringLiteral("AppearanceMode"), QStringLiteral("light")},
+        {QStringLiteral("Revision"), qulonglong(1)}}));
+    QCOMPARE(changes_.at(1), (QVariantMap{
+        {QStringLiteral("EffectiveAppearanceMode"), QStringLiteral("light")}}));
     QVERIFY(lastInvalidated_.isEmpty());
     QCOMPARE(proxy.appearanceMode(), QStringLiteral("light"));
+    QCOMPARE(proxy.effectiveAppearanceMode(), QStringLiteral("light"));
+    QCOMPARE(proxy.revision(), 1ULL);
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 9);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 11);
     QCOMPARE(persisted.value(QStringLiteral("appearanceMode")).toString(),
              QStringLiteral("light"));
+    QCOMPARE(persisted.value(QStringLiteral("revision")).toString(), QStringLiteral("1"));
+    QVERIFY(!persisted.contains(QStringLiteral("effectiveAppearanceMode")));
 
     const auto lightActive = readFile(activeFile_);
     const auto lightRecovery = readFile(recoveryFile_);
@@ -1431,7 +1568,7 @@ private slots:
     QVERIFY2(!idempotent.isError(), qPrintable(idempotent.error().message()));
     QCOMPARE(idempotent.value(), 1ULL);
     QTest::qWait(50);
-    QCOMPARE(signalCount_, 1);
+    QCOMPARE(signalCount_, 2);
     QCOMPARE(readFile(activeFile_), lightActive);
     QCOMPARE(readFile(recoveryFile_), lightRecovery);
 
@@ -1439,15 +1576,26 @@ private slots:
     automatic.waitForFinished();
     QVERIFY2(!automatic.isError(), qPrintable(automatic.error().message()));
     QCOMPARE(automatic.value(), 2ULL);
-    QTRY_COMPARE_WITH_TIMEOUT(signalCount_, 2, 1000);
+    QTRY_COMPARE_WITH_TIMEOUT(signalCount_, 4, 1000);
+    QCOMPARE(changes_.at(2), (QVariantMap{
+        {QStringLiteral("AppearanceMode"), QStringLiteral("automatic")},
+        {QStringLiteral("Revision"), qulonglong(2)}}));
+    QCOMPARE(changes_.at(3), (QVariantMap{
+        {QStringLiteral("EffectiveAppearanceMode"), QStringLiteral("dark")}}));
     QCOMPARE(proxy.appearanceMode(), QStringLiteral("automatic"));
+    QCOMPARE(proxy.effectiveAppearanceMode(), QStringLiteral("dark"));
+    QCOMPARE(proxy.revision(), 2ULL);
 
     auto reset = proxy.ResetAppearanceMode();
     reset.waitForFinished();
     QVERIFY2(!reset.isError(), qPrintable(reset.error().message()));
     QCOMPARE(reset.value(), 3ULL);
-    QTRY_COMPARE_WITH_TIMEOUT(signalCount_, 3, 1000);
+    QTRY_COMPARE_WITH_TIMEOUT(signalCount_, 5, 1000);
+    QCOMPARE(changes_.at(4), (QVariantMap{
+        {QStringLiteral("AppearanceMode"), QStringLiteral("dark")},
+        {QStringLiteral("Revision"), qulonglong(3)}}));
     QCOMPARE(proxy.appearanceMode(), QStringLiteral("dark"));
+    QCOMPARE(proxy.effectiveAppearanceMode(), QStringLiteral("dark"));
 
     const auto resetActive = readFile(activeFile_);
     const auto resetRecovery = readFile(recoveryFile_);
@@ -1461,7 +1609,7 @@ private slots:
              qPrintable(repeatedReset.error().message()));
     QCOMPARE(repeatedReset.value(), 3ULL);
     QTest::qWait(50);
-    QCOMPARE(signalCount_, 3);
+    QCOMPARE(signalCount_, 5);
     QCOMPARE(readFile(activeFile_), resetActive);
     QCOMPARE(readFile(recoveryFile_), resetRecovery);
   }
@@ -1781,7 +1929,7 @@ private slots:
     QCOMPARE(readFile(activeFile_), readFile(recoveryFile_));
     const auto migrated =
         QJsonDocument::fromJson(readFile(activeFile_)).object();
-    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 9);
+    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 11);
     QCOMPARE(proxy.launcherFavoriteDesktopIds(), QStringList());
     QCOMPARE(migrated.value(QStringLiteral("revision")).toString(),
              QStringLiteral("9"));

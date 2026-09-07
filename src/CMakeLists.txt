@@ -1,5 +1,6 @@
 add_subdirectory(component)
 add_subdirectory(hyprland)
+add_subdirectory(wallpaper)
 add_subdirectory(searchd)
 add_subdirectory(compositord)
 add_subdirectory(component-inspector)
