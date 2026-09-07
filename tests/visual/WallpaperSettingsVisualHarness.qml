@@ -15,6 +15,7 @@ Window {
     property alias page: page
     property alias fixtureConfig: config
     property alias fixtureRuntime: runtime
+    property alias fixtureLibrary: library
     property bool dayReady: false
     property bool nightReady: false
     readonly property bool fixtureReady: dayReady && nightReady
@@ -188,11 +189,85 @@ Window {
         function refreshDisplays() {
         }
     }
+    QtObject {
+        id: library
+        property bool active: false
+        property string folder: ""
+        property var entries: []
+        property bool busy: false
+        property string errorMessage: ""
+        property string notice: ""
+        property int page: 0
+        property int pageCount: 0
+        property int totalCount: 0
+        property string generationToken: "1"
+        function refresh() {
+        }
+        function previousPage() {
+            --library.page;
+        }
+        function nextPage() {
+            ++library.page;
+        }
+        function localFolderPath(url) {
+            return url.toString().substring(7);
+        }
+    }
+    function populateLibrary() {
+        page.acceptFolder("file:///Pictures/Wallpapers", page.folderContext());
+        library.entries = [
+            {
+                path: "/Pictures/Wallpapers/coast.png",
+                fileName: "coast.png",
+                thumbnail: illustration.toDataURL("image/png"),
+                status: "ready",
+                message: ""
+            },
+            {
+                path: "/Pictures/Wallpapers/coast-night.jpg",
+                fileName: "coast-night.jpg",
+                thumbnail: nightIllustration.toDataURL("image/png"),
+                status: "ready",
+                message: ""
+            },
+            {
+                path: "/Pictures/Wallpapers/<long summer filename> 漢字.png",
+                fileName: "<long summer filename> 漢字.png",
+                thumbnail: illustration.toDataURL("image/png"),
+                status: "ready",
+                message: ""
+            },
+            {
+                path: "/Pictures/Wallpapers/missing.jpg",
+                fileName: "missing.jpg",
+                thumbnail: "",
+                status: "error",
+                message: "This image could not be decoded."
+            },
+            {
+                path: "/Pictures/Wallpapers/valley.png",
+                fileName: "valley.png",
+                thumbnail: "",
+                status: "loading",
+                message: ""
+            },
+            {
+                path: "/Pictures/Wallpapers/evening.jpg",
+                fileName: "evening.jpg",
+                thumbnail: nightIllustration.toDataURL("image/png"),
+                status: "ready",
+                message: ""
+            }
+        ];
+        library.totalCount = 30;
+        library.pageCount = 2;
+    }
     Settings.WallpaperPage {
         id: page
         anchors.fill: parent
         configuration: config
         runtime: runtime
+        library: library
         active: root.fixtureReady
         layoutDirection: root.pageLayoutDirection
     }

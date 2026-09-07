@@ -48,7 +48,6 @@ private:
   QString socketPath() const;
   QDBusConnection connection_;
   WallpaperConfig config_;
-  QString configJson_;
   QString effectiveAppearanceMode_;
   QString revision_;
   bool configAvailable_ = false;
@@ -58,6 +57,7 @@ private:
   bool reconcileAgain_ = false;
   bool explicitRetry_ = false;
   bool forceApply_ = true;
+  bool appearanceRefreshPending_ = false;
   bool startupTimedOut_ = false;
   bool currentFallback_ = false;
   QString status_ = QStringLiteral("unavailable");

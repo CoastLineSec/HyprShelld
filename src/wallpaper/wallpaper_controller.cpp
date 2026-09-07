@@ -26,6 +26,14 @@ const QString targetPath =
     QStringLiteral("/org/freedesktop/systemd1/unit/hyprshelld_2etarget");
 const QString configService = QStringLiteral("org.hyprshelld.Config1");
 const QString configPath = QStringLiteral("/org/hyprshelld/Config1");
+bool sameRuntimePreferences(const WallpaperConfig &left,
+                            const WallpaperConfig &right) {
+  // The folder library belongs to Settings. Saving its list must not retry a
+  // failed renderer or interrupt/reapply otherwise unchanged assignments.
+  return left.enabled == right.enabled &&
+         left.defaultAssignment == right.defaultAssignment &&
+         left.outputs == right.outputs;
+}
 void call(QObject *context, const QDBusConnection &bus, const QString &service,
           const QString &path, const QString &interface, const QString &method,
           const QVariantList &arguments,
@@ -352,6 +360,15 @@ void WallpaperController::configChanged(const QString &interface,
     return;
   const bool wallpaperChanged = changed.contains("WallpaperJson") ||
                                 invalidated.contains("WallpaperJson");
+  bool runtimeChanged = wallpaperChanged;
+  if (configAvailable_ && !invalidated.contains("WallpaperJson") &&
+      changed.value("WallpaperJson").metaType().id() == QMetaType::QString) {
+    QString error;
+    const auto candidate = wallpaperConfigFromJson(
+        changed.value("WallpaperJson").toString(), error);
+    if (candidate && sameRuntimePreferences(config_, *candidate))
+      runtimeChanged = false;
+  }
   const bool appearanceChanged =
       invalidated.contains("EffectiveAppearanceMode") ||
       (changed.contains("EffectiveAppearanceMode") &&
@@ -359,7 +376,7 @@ void WallpaperController::configChanged(const QString &interface,
             QMetaType::QString ||
         changed.value("EffectiveAppearanceMode").toString() !=
             effectiveAppearanceMode_));
-  if (wallpaperChanged) {
+  if (runtimeChanged) {
     invalidatePlan();
     configAvailable_ = false;
     ++generation_;
@@ -368,6 +385,7 @@ void WallpaperController::configChanged(const QString &interface,
     // The renderer itself stays running with its previously accepted image.
     invalidatePlan();
     effectiveAppearanceMode_.clear();
+    appearanceRefreshPending_ = true;
     ++generation_;
   }
   if (wallpaperChanged || appearanceChanged || changed.contains("Revision") ||
@@ -415,7 +433,8 @@ void WallpaperController::fetchConfig() {
                    QStringLiteral("Saved wallpaper settings are unavailable."));
            return;
          }
-         const bool changed = !configAvailable_ || json != configJson_;
+         const bool changed = !configAvailable_ ||
+                              !sameRuntimePreferences(config_, *parsed);
          const auto modeValue = values.value("EffectiveAppearanceMode");
          const auto mode = modeValue.metaType().id() == QMetaType::QString &&
                                    (modeValue.toString() == "light" ||
@@ -423,12 +442,17 @@ void WallpaperController::fetchConfig() {
                                ? modeValue.toString()
                                : QString{};
          const bool appearanceChanged = mode != effectiveAppearanceMode_;
+         // Invalidating the shared mode clears it before this read. Even an
+         // unavailable result must settle that invalidation, but unrelated
+         // folder/revision saves must not retry pending or failed renderer IPC.
+         const bool appearanceRefreshPending = appearanceRefreshPending_;
+         appearanceRefreshPending_ = false;
          configAvailable_ = true;
          config_ = *parsed;
-         configJson_ = json;
          effectiveAppearanceMode_ = mode;
          revision_ = QString::number(values.value("Revision").toULongLong());
-         if (changed || (usesAppearance() && (appearanceChanged || forceApply_))) {
+         if (changed || (usesAppearance() &&
+                         (appearanceChanged || appearanceRefreshPending))) {
            invalidatePlan();
            if (changed) {
              explicitRetry_ = true;

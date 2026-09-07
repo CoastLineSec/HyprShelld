@@ -3,11 +3,14 @@
 #include "component/strict_json.h"
 
 #include <QDir>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMap>
 #include <QRegularExpression>
+#include <QSet>
 #include <QString>
+#include <QStringList>
 
 #include <optional>
 
@@ -28,6 +31,7 @@ struct WallpaperConfig final {
   bool enabled = false;
   WallpaperAssignment defaultAssignment;
   QMap<QString, WallpaperAssignment> outputs;
+  QStringList folders;
 
   friend bool operator==(const WallpaperConfig &,
                          const WallpaperConfig &) = default;
@@ -35,9 +39,10 @@ struct WallpaperConfig final {
 
 namespace WallpaperSettings {
 inline constexpr qsizetype maximumOutputs = 32;
+inline constexpr qsizetype maximumFolders = 16;
 inline constexpr qsizetype maximumPathBytes = 4096;
-// Thirty-three assignments can each retain three 4096-byte paths. JSON may
-// double those bytes when escaping quotes and backslashes.
+// Thirty-three assignments retain three paths each, alongside sixteen folder
+// paths, all bounded to 4096 bytes. JSON escaping can double their size.
 inline constexpr qsizetype maximumJsonBytes = 1024 * 1024;
 
 inline bool isValidPath(const QString &path, const bool allowEmpty) {
@@ -75,6 +80,24 @@ inline bool isValidAssignment(const WallpaperAssignment &assignment,
          (assignment.fit == QStringLiteral("cover") ||
           assignment.fit == QStringLiteral("contain") ||
           assignment.fit == QStringLiteral("tile"));
+}
+
+inline bool isValidFolder(const QString &path) {
+  // Reject rather than rewrite dot segments: cleaning a path containing a
+  // symlink followed by ".." can select a different filesystem directory.
+  return isValidPath(path, false) && QDir::cleanPath(path) == path;
+}
+
+inline bool isValidFolders(const QStringList &folders) {
+  if (folders.size() > maximumFolders)
+    return false;
+  QSet<QString> seen;
+  for (const auto &folder : folders) {
+    if (!isValidFolder(folder) || seen.contains(folder))
+      return false;
+    seen.insert(folder);
+  }
+  return true;
 }
 
 inline bool isValidConnector(const QString &connector) {
@@ -118,7 +141,8 @@ inline QJsonObject wallpaperConfigToObject(const WallpaperConfig &config) {
   return {{QStringLiteral("enabled"), config.enabled},
           {QStringLiteral("default"),
            WallpaperSettings::assignmentToObject(config.defaultAssignment)},
-          {QStringLiteral("outputs"), outputs}};
+          {QStringLiteral("outputs"), outputs},
+          {QStringLiteral("folders"), QJsonArray::fromStringList(config.folders)}};
 }
 
 inline QString wallpaperConfigToJson(const WallpaperConfig &config) {
@@ -130,6 +154,7 @@ inline QString wallpaperConfigToJson(const WallpaperConfig &config) {
 // editable, and disabling management never depends on a file still existing.
 inline bool isValidWallpaperConfig(const WallpaperConfig &config) {
   if (config.outputs.size() > WallpaperSettings::maximumOutputs ||
+      !WallpaperSettings::isValidFolders(config.folders) ||
       !WallpaperSettings::isValidAssignment(config.defaultAssignment,
                                             !config.enabled)) {
     return false;
@@ -165,11 +190,15 @@ wallpaperConfigFromJson(const QString &json, QString &error) {
     return std::nullopt;
   }
   const auto &object = *parsed.value;
-  if (object.size() != 3 || !object.value(QStringLiteral("enabled")).isBool() ||
+  const bool legacy = object.size() == 3;
+  if ((!legacy && object.size() != 4) ||
+      !object.value(QStringLiteral("enabled")).isBool() ||
       !object.value(QStringLiteral("default")).isObject() ||
-      !object.value(QStringLiteral("outputs")).isObject()) {
+      !object.value(QStringLiteral("outputs")).isObject() ||
+      (!legacy && !object.value(QStringLiteral("folders")).isArray())) {
     error = QStringLiteral("Wallpaper settings require enabled, default, and "
-                           "outputs fields with their expected types");
+                           "outputs fields and an optional folders array with "
+                           "their expected types");
     return std::nullopt;
   }
   const auto assignmentFromValue =
@@ -209,6 +238,26 @@ wallpaperConfigFromJson(const QString &json, QString &error) {
   WallpaperConfig config{.enabled =
                              object.value(QStringLiteral("enabled")).toBool(),
                          .defaultAssignment = *defaultAssignment};
+  if (!legacy) {
+    const auto folders = object.value(QStringLiteral("folders")).toArray();
+    if (folders.size() > WallpaperSettings::maximumFolders) {
+      error = QStringLiteral("Choose at most 16 wallpaper folders");
+      return std::nullopt;
+    }
+    for (const auto &folder : folders) {
+      if (!folder.isString()) {
+        error = QStringLiteral("Wallpaper folders must be absolute path strings");
+        return std::nullopt;
+      }
+      config.folders.append(folder.toString());
+    }
+    if (!WallpaperSettings::isValidFolders(config.folders)) {
+      error = QStringLiteral("Wallpaper folders must be unique, normalized "
+                             "absolute paths without dot segments or trailing "
+                             "slashes, each at most 4096 UTF-8 bytes");
+      return std::nullopt;
+    }
+  }
   for (auto it = outputs.begin(); it != outputs.end(); ++it) {
     const auto assignment = assignmentFromValue(it.value());
     if (!assignment) {

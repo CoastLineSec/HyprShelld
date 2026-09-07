@@ -220,9 +220,11 @@ private slots:
     const QJsonObject expected{
         {QStringLiteral("enabled"), true},
         {QStringLiteral("default"), defaultAssignment},
-        {QStringLiteral("outputs"), QJsonObject{{QStringLiteral("DP-99"), outputAssignment}}}};
+        {QStringLiteral("outputs"), QJsonObject{{QStringLiteral("DP-99"), outputAssignment}}},
+        {QStringLiteral("folders"), QJsonArray{}}};
     auto wire = expected;
     if (legacy) {
+      wire.remove(QStringLiteral("folders"));
       const auto oldAssignment = [](QJsonObject value) {
         value.remove(QStringLiteral("mode"));
         value.remove(QStringLiteral("lightPath"));
@@ -308,7 +310,8 @@ private slots:
     QVERIFY(blockDirectory(QFileInfo(activeFile_).absolutePath()));
     auto failed = proxy.SetWallpaper(QStringLiteral(
         "{\"enabled\":true,\"default\":{\"path\":\"/missing/single.png\",\"fit\":\"cover\","
-        "\"mode\":\"appearance\",\"lightPath\":\"/missing/day.png\",\"darkPath\":\"/missing/night.jpg\"},\"outputs\":{}}"), 0);
+        "\"mode\":\"appearance\",\"lightPath\":\"/missing/day.png\",\"darkPath\":\"/missing/night.jpg\"},"
+        "\"outputs\":{},\"folders\":[\"/missing/pictures\"]}"), 0);
     failed.waitForFinished();
     QVERIFY(failed.isError());
     QCOMPARE(failed.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
@@ -316,6 +319,74 @@ private slots:
     QCOMPARE(proxy.wallpaperJson(), original);
     QCOMPARE(signalCount_, 0);
     QVERIFY(restoreDirectory(QFileInfo(activeFile_).absolutePath()));
+  }
+
+  void wallpaperFoldersPersistThroughOtherWritesRemovalAndReset() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QVERIFY(connectPropertiesSignal());
+    OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+    const auto initial = proxy.wallpaperJson();
+    const auto asJson = [](const QJsonObject &object) {
+      return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+    };
+    auto selected = QJsonDocument::fromJson(initial.toUtf8()).object();
+    const QJsonArray folders{QStringLiteral("/missing/雪, pictures"),
+                             QStringLiteral("/missing/second")};
+    selected.insert(QStringLiteral("folders"), folders);
+    auto assignment = selected.value(QStringLiteral("default")).toObject();
+    assignment.insert(QStringLiteral("path"), QStringLiteral("/missing/雪, pictures/keep.png"));
+    selected.insert(QStringLiteral("default"), assignment);
+    auto saved = proxy.SetWallpaper(asJson(selected), 0);
+    saved.waitForFinished();
+    QVERIFY2(!saved.isError(), qPrintable(saved.error().message()));
+    QCOMPARE(saved.value(), 1ULL);
+    QTRY_COMPARE_WITH_TIMEOUT(signalCount_, 1, 1000);
+    QCOMPARE(QJsonDocument::fromJson(bytesSeenAtSignal_).object()
+                 .value(QStringLiteral("wallpaper")).toObject(), selected);
+    QCOMPARE(QJsonDocument::fromJson(proxy.wallpaperJson().toUtf8()).object(), selected);
+    auto unrelated = proxy.SetBarHeight(61);
+    unrelated.waitForFinished();
+    QVERIFY(!unrelated.isError());
+    QCOMPARE(proxy.revision(), 2ULL);
+    QCOMPARE(QJsonDocument::fromJson(proxy.wallpaperJson().toUtf8()).object(), selected);
+    auto unchanged = proxy.SetWallpaper(asJson(selected), 2);
+    unchanged.waitForFinished();
+    QVERIFY(!unchanged.isError());
+    QCOMPARE(unchanged.value(), 2ULL);
+    auto stale = proxy.SetWallpaper(asJson(selected), 1);
+    stale.waitForFinished();
+    QVERIFY(stale.isError());
+    QCOMPARE(stale.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.RevisionConflict"));
+    auto invalid = selected;
+    invalid.insert(QStringLiteral("folders"), QJsonArray{folders.first(), folders.first()});
+    const auto before = readFile(activeFile_);
+    auto rejected = proxy.SetWallpaper(asJson(invalid), 2);
+    rejected.waitForFinished();
+    QVERIFY(rejected.isError());
+    QCOMPARE(rejected.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidWallpaper"));
+    QCOMPARE(readFile(activeFile_), before);
+    stopService();
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    OrgHyprshelldConfig1Interface restarted(busName, objectPath, bus_);
+    QCOMPARE(restarted.revision(), 2ULL);
+    QCOMPARE(QJsonDocument::fromJson(restarted.wallpaperJson().toUtf8()).object(), selected);
+    auto removed = selected;
+    removed.insert(QStringLiteral("folders"), QJsonArray{});
+    auto remove = restarted.SetWallpaper(asJson(removed), 2);
+    remove.waitForFinished();
+    QVERIFY(!remove.isError());
+    QCOMPARE(remove.value(), 3ULL);
+    QCOMPARE(QJsonDocument::fromJson(restarted.wallpaperJson().toUtf8()).object(), removed);
+    QCOMPARE(removed.value(QStringLiteral("default")), selected.value(QStringLiteral("default")));
+    auto reset = restarted.ResetWallpaper(3);
+    reset.waitForFinished();
+    QVERIFY(!reset.isError());
+    QCOMPARE(reset.value(), 4ULL);
+    QCOMPARE(restarted.wallpaperJson(), initial);
+    QCOMPARE(restarted.barHeight(), 61U);
+    QVERIFY(!process_.readAll().contains("/missing/"));
   }
 
   void duplicateOwnerLeavesSnapshotsUntouched_data() {
@@ -485,7 +556,7 @@ private slots:
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
     QCOMPARE(persisted.size(), 17);
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 11);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 12);
     QCOMPARE(persisted.value(QStringLiteral("barHeight")).toInteger(), 60);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderEnabled")).toBool(),
              true);
@@ -615,7 +686,7 @@ private slots:
     QVERIFY(lastInvalidated_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 11);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 12);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderEnabled")).toBool(),
              false);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderWidth")).toInteger(),
@@ -727,7 +798,7 @@ private slots:
     QVERIFY(lastInvalidated_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 11);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 12);
     QCOMPARE(persisted.value(QStringLiteral("shellInnerSpacing")).toInteger(),
              0);
     QCOMPARE(persisted.value(QStringLiteral("shellOuterSpacing")).toInteger(),
@@ -1075,7 +1146,7 @@ private slots:
     QCOMPARE(proxy.searchFilesystemShowMatchedExcerpts(), false);
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 11);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 12);
     QCOMPARE(persisted.value(QStringLiteral("revision")).toString(),
              QStringLiteral("2"));
     QCOMPARE(persisted.value(QStringLiteral("searchExperience"))
@@ -1549,7 +1620,7 @@ private slots:
     QCOMPARE(proxy.revision(), 1ULL);
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 11);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 12);
     QCOMPARE(persisted.value(QStringLiteral("appearanceMode")).toString(),
              QStringLiteral("light"));
     QCOMPARE(persisted.value(QStringLiteral("revision")).toString(), QStringLiteral("1"));
@@ -1929,7 +2000,7 @@ private slots:
     QCOMPARE(readFile(activeFile_), readFile(recoveryFile_));
     const auto migrated =
         QJsonDocument::fromJson(readFile(activeFile_)).object();
-    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 11);
+    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 12);
     QCOMPARE(proxy.launcherFavoriteDesktopIds(), QStringList());
     QCOMPARE(migrated.value(QStringLiteral("revision")).toString(),
              QStringLiteral("9"));

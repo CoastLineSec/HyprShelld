@@ -52,6 +52,8 @@ private slots:
     QCOMPARE(defaults.value(QStringLiteral("enabled")).toBool(), false);
     QVariantMap selected = defaults;
     selected.insert(QStringLiteral("enabled"), true);
+    selected.insert(QStringLiteral("folders"), QVariantList{
+        QStringLiteral("/missing/雪, pictures"), QStringLiteral("/missing/second")});
     selected.insert(QStringLiteral("default"), QVariantMap{
         {QStringLiteral("path"), QStringLiteral("/missing/雪, blue.png")},
         {QStringLiteral("fit"), QStringLiteral("contain")},
@@ -83,6 +85,14 @@ private slots:
     QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidRevision"));
     auto invalid = selected;
     invalid.insert(QStringLiteral("enabled"), QStringLiteral("true"));
+    client.setWallpaper(invalid, QStringLiteral("1"));
+    QCOMPARE(finished.count(), 1);
+    QCOMPARE(finished.takeFirst().at(0).toBool(), false);
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidWallpaper"));
+    QCOMPARE(client.wallpaperSettings(), selected);
+    invalid = selected;
+    invalid.insert(QStringLiteral("folders"), QVariantList{
+        QStringLiteral("/same"), QStringLiteral("/same")});
     client.setWallpaper(invalid, QStringLiteral("1"));
     QCOMPARE(finished.count(), 1);
     QCOMPARE(finished.takeFirst().at(0).toBool(), false);

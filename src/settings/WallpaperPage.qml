@@ -11,6 +11,7 @@ Page {
 
     required property var configuration
     required property var runtime
+    required property var library
     property bool active: false
     property int layoutDirection: Application.layoutDirection
     property real contentTopMargin: 28
@@ -23,7 +24,8 @@ Page {
                 lightPath: "",
                 darkPath: ""
             },
-            outputs: {}
+            outputs: {},
+            folders: []
         })
     property var trustedSettings: ({
             enabled: false,
@@ -34,7 +36,8 @@ Page {
                 lightPath: "",
                 darkPath: ""
             },
-            outputs: {}
+            outputs: {},
+            folders: []
         })
     property string draftRevision: ""
     property string selectedMonitor: ""
@@ -51,6 +54,14 @@ Page {
     property var pendingValidationToken: 0
     property var validationPaths: []
     property int validationIndex: 0
+    property string selectedLibraryFolder: ""
+    property string libraryTarget: ""
+    property int editGeneration: 0
+    property string folderPickerContext: ""
+    readonly property string effectiveLibraryTarget: selectedPaired ? libraryTarget : "path"
+    readonly property bool libraryFolderSelected: selectedLibraryFolder.length > 0 && draft.folders.includes(selectedLibraryFolder)
+    readonly property bool librarySelectionEnabled: active && assignmentEditable && libraryFolderSelected && ["path", "lightPath", "darkPath"].includes(effectiveLibraryTarget)
+    readonly property bool assignmentsUnchanged: sameAssignmentSettings(draft, trustedSettings)
 
     readonly property var savedSettings: configuration.wallpaperSettings
     readonly property string savedRevision: configuration.revisionToken
@@ -70,6 +81,8 @@ Page {
     readonly property string previewError: previewRecords[selectedPreviewPath] ? previewRecords[selectedPreviewPath].error : ""
     readonly property bool assignmentEditable: controlsEnabled && (selectedMonitor.length === 0 || selectedOverride)
     readonly property string draftIssue: {
+        if (draft.folders.length > 16)
+            return qsTr("Keep no more than 16 wallpaper folders. Remove a folder before saving.");
         if (Object.keys(draft.outputs).length > 32)
             return qsTr("Keep no more than 32 display overrides. Remove an unused override before saving.");
         if (draft.enabled && !assignmentComplete(draft.default))
@@ -78,7 +91,7 @@ Page {
             if (!assignmentComplete(draft.outputs[name]))
                 return draft.outputs[name].mode === "appearance" ? qsTr("Choose both light and dark images for %1, or turn off its override.").arg(name) : qsTr("Choose an image for %1, or turn off its override.").arg(name);
         }
-        if (draft.enabled && !appearanceSupported && [draft.default].concat(Object.values(draft.outputs)).some(assignment => assignment.mode === "appearance"))
+        if (draft.enabled && !assignmentsUnchanged && !appearanceSupported && [draft.default].concat(Object.values(draft.outputs)).some(assignment => assignment.mode === "appearance"))
             return qsTr("Shared appearance is unavailable. Update or reconnect the settings service before enabling paired wallpapers.");
         return "";
     }
@@ -233,7 +246,8 @@ Page {
                 lightPath: "",
                 darkPath: ""
             },
-            outputs: {}
+            outputs: {},
+            folders: []
         };
     }
     function copy(value) {
@@ -241,6 +255,7 @@ Page {
     }
     function normalized(value) {
         const result = copy(value);
+        result.folders = result.folders || [];
         for (const assignment of [result.default].concat(Object.values(result.outputs))) {
             assignment.mode = assignment.mode || "static";
             assignment.lightPath = assignment.lightPath || "";
@@ -258,6 +273,9 @@ Page {
         return left.path === right.path && left.fit === right.fit && (left.mode || "static") === (right.mode || "static") && (left.lightPath || "") === (right.lightPath || "") && (left.darkPath || "") === (right.darkPath || "");
     }
     function sameSettings(left, right) {
+        return sameAssignmentSettings(left, right) && JSON.stringify(left.folders || []) === JSON.stringify(right.folders || []);
+    }
+    function sameAssignmentSettings(left, right) {
         if (!left || !right || left.enabled !== right.enabled || !sameAssignment(left.default, right.default))
             return false;
         const names = Object.keys(left.outputs).sort();
@@ -314,9 +332,15 @@ Page {
     function loadCurrent() {
         if (!configAvailable || !savedSettings)
             return;
-        cancelValidation();
+        const missingPreview = active && validationPurpose !== "preview" && activePaths(selectedAssignment).some(path => path.length > 0 && !previewRecords[path]);
+        const refreshImagePreview = !initialized || !sameAssignmentSettings(savedSettings, draft) || missingPreview;
+        if (refreshImagePreview || validationPurpose !== "preview")
+            cancelValidation();
+        ++editGeneration;
+        libraryTarget = "";
         trustedSettings = normalized(savedSettings);
         draft = normalized(savedSettings);
+        reconcileLibraryFolder();
         draftRevision = savedRevision;
         initialized = true;
         externalChangeWhileEditing = false;
@@ -325,7 +349,8 @@ Page {
         localError = "";
         if (!displayChoices.some(choice => choice.name === selectedMonitor))
             selectedMonitor = "";
-        requestPreview();
+        if (refreshImagePreview)
+            requestPreview();
     }
     function observeAuthority() {
         if (!configAvailable || !savedSettings)
@@ -345,11 +370,16 @@ Page {
     function edit(changed) {
         if (!controlsEnabled)
             return;
-        cancelValidation();
+        const changedAssignments = !sameAssignmentSettings(changed, draft);
+        if (changedAssignments)
+            cancelValidation();
+        ++editGeneration;
         draft = normalized(changed);
+        reconcileLibraryFolder();
         localError = "";
         saveNotice = "";
-        requestPreview();
+        if (changedAssignments)
+            requestPreview();
     }
     function setManagement(value) {
         const changed = copy(draft);
@@ -357,6 +387,7 @@ Page {
         edit(changed);
     }
     function selectMonitor(name) {
+        libraryTarget = "";
         selectedMonitor = name;
         requestPreview();
     }
@@ -364,6 +395,7 @@ Page {
         if (!controlsEnabled || selectedMonitor.length === 0)
             return;
         const changed = copy(draft);
+        libraryTarget = "";
         if (value)
             changed.outputs[selectedMonitor] = copy(draft.default);
         else
@@ -391,6 +423,7 @@ Page {
         if (!assignmentEditable || (index !== 0 && index !== 1) || (index === 1 && !appearanceSupported))
             return;
         const changed = copy(draft);
+        libraryTarget = "";
         const assignment = selectedMonitor.length > 0 ? changed.outputs[selectedMonitor] : changed.default;
         assignment.mode = index === 1 ? "appearance" : "static";
         edit(changed);
@@ -444,6 +477,19 @@ Page {
     function save() {
         if (!saveEnabled)
             return;
+        if (savedRevision !== draftRevision) {
+            observeAuthority();
+            return;
+        }
+        if (assignmentsUnchanged) {
+            localError = "";
+            saveNotice = "";
+            saving = true;
+            submittedSettings = copy(draft);
+            configuration.setWallpaper(copy(draft), draftRevision);
+            Qt.callLater(settleSave);
+            return;
+        }
         cancelValidation();
         localError = "";
         saveNotice = "";
@@ -538,17 +584,90 @@ Page {
         configuration.resetWallpaper(draftRevision);
         Qt.callLater(settleSave);
     }
+    function reconcileLibraryFolder() {
+        if (!draft.folders.includes(selectedLibraryFolder))
+            selectedLibraryFolder = draft.folders.length > 0 ? draft.folders[0] : "";
+    }
+    function selectLibraryFolder(path) {
+        if (controlsEnabled && draft.folders.includes(path))
+            selectedLibraryFolder = path;
+    }
+    function chooseLibraryTarget(field) {
+        if (assignmentEditable && selectedPaired && ["lightPath", "darkPath"].includes(field))
+            libraryTarget = field;
+    }
+    function libraryContext() {
+        return JSON.stringify([selectedLibraryFolder, selectedMonitor, selectedAssignment.mode, effectiveLibraryTarget, editGeneration, library.generationToken, library.page, configAvailable, active, controlsEnabled]);
+    }
+    function chooseLibraryImage(path, context) {
+        if (!librarySelectionEnabled || context !== libraryContext() || library.folder !== selectedLibraryFolder || !library.active)
+            return;
+        if (!library.entries.some(entry => entry.path === path && entry.status === "ready"))
+            return;
+        choosePath(path, effectiveLibraryTarget);
+    }
+    function folderContext() {
+        return JSON.stringify([editGeneration, savedRevision, configAvailable, active, externalChangeWhileEditing]);
+    }
+    function chooseFolder() {
+        if (!controlsEnabled || !active || draft.folders.length >= 16)
+            return;
+        folderPickerContext = folderContext();
+        folderDialog.open();
+    }
+    function acceptFolder(url, context) {
+        if (!controlsEnabled || !active || context !== folderContext())
+            return;
+        const path = library.localFolderPath(url);
+        if (!path) {
+            localError = qsTr("Choose a local folder with a supported absolute path.");
+            return;
+        }
+        if (draft.folders.includes(path)) {
+            selectedLibraryFolder = path;
+            return;
+        }
+        if (draft.folders.length >= 16) {
+            localError = qsTr("Keep no more than 16 wallpaper folders. Remove one before adding another.");
+            return;
+        }
+        const changed = copy(draft);
+        changed.folders.push(path);
+        edit(changed);
+        selectedLibraryFolder = path;
+    }
+    function removeLibraryFolder() {
+        if (!controlsEnabled || !libraryFolderSelected)
+            return;
+        const changed = copy(draft);
+        changed.folders = changed.folders.filter(path => path !== selectedLibraryFolder);
+        edit(changed);
+    }
+
+    Binding {
+        target: root.library
+        property: "folder"
+        value: root.libraryFolderSelected ? root.selectedLibraryFolder : ""
+    }
+    Binding {
+        target: root.library
+        property: "active"
+        value: root.active && root.configAvailable && root.libraryFolderSelected
+    }
 
     onSavedSettingsChanged: Qt.callLater(observeAuthority)
     onSavedRevisionChanged: Qt.callLater(observeAuthority)
-    onExternalChangeWhileEditingChanged: if (externalChangeWhileEditing)
-        revealAlert()
+    onExternalChangeWhileEditingChanged: if (externalChangeWhileEditing) {
+        ++editGeneration;
+        revealAlert();
+    }
     onLocalErrorChanged: if (localError.length > 0)
         revealAlert()
     onConfigAvailableChanged: {
-        if (!configAvailable)
+        if (!configAvailable) {
+            ++editGeneration;
             cancelValidation();
-        else
+        } else
             Qt.callLater(observeAuthority);
     }
     onDraftValidChanged: {
@@ -560,6 +679,8 @@ Page {
     onOperationBusyChanged: if (!operationBusy)
         Qt.callLater(settleSave)
     onActiveChanged: {
+        if (!active)
+            ++editGeneration;
         if (active && initialized && runtime) {
             runtime.refreshDisplays();
             requestPreview();
@@ -597,6 +718,14 @@ Page {
         }
     }
 
+    FolderDialog {
+        id: folderDialog
+        objectName: "wallpaperFolderDialog"
+        title: qsTr("Add a wallpaper folder")
+        options: FolderDialog.ReadOnly
+        onAccepted: root.acceptFolder(selectedFolder, root.folderPickerContext)
+    }
+
     Dialog {
         id: resetDialog
         objectName: "wallpaperResetDialog"
@@ -615,7 +744,7 @@ Page {
             clip: true
             Label {
                 width: parent.width
-                text: qsTr("Turn off HyprShelld wallpaper management and clear the default and all display assignments. Original image files and personal hyprpaper configuration are not changed.")
+                text: qsTr("Turn off HyprShelld wallpaper management and clear the default, all display assignments, and the folder list. Original folders, image files, and personal hyprpaper configuration are not changed.")
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
             }
@@ -880,6 +1009,11 @@ Page {
                             wrapMode: Text.Wrap
                         }
                     }
+                }
+
+                WallpaperLibraryCard {
+                    Layout.fillWidth: true
+                    editor: root
                 }
 
                 Card {

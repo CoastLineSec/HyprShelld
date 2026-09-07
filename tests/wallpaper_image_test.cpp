@@ -1,6 +1,7 @@
 #include <QFile>
 #include <QImage>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QProcess>
 #include <QTemporaryDir>
@@ -10,12 +11,121 @@
 class WallpaperImageTest final : public QObject {
     Q_OBJECT
     QJsonObject validate(const QString &path) {
+        return run({QStringLiteral("--validate"), path});
+    }
+    QJsonObject run(const QStringList &arguments) {
         QProcess helper;
-        helper.start(QStringLiteral(WALLPAPER_IMAGE_HELPER), {QStringLiteral("--validate"), path});
+        helper.start(QStringLiteral(WALLPAPER_IMAGE_HELPER), arguments);
         if (!helper.waitForFinished(6000)) { helper.kill(); helper.waitForFinished(1000); return {}; }
         return QJsonDocument::fromJson(helper.readAllStandardOutput()).object();
     }
 private slots:
+    void folderInventoryIsImmediateVisibleRegularAndSorted() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QStringList names{"Z.jpeg", "a.PNG", QString::fromUtf8("photo #%, 日.jpg")};
+        for (const auto &name : names) {
+            QFile file(directory.filePath(name)); QVERIFY(file.open(QIODevice::WriteOnly)); file.write("not decoded by listing");
+        }
+        for (const auto &name : {".hidden.png", "other.webp", "ignored.txt"}) {
+            QFile file(directory.filePath(name)); QVERIFY(file.open(QIODevice::WriteOnly));
+        }
+        QVERIFY(QDir(directory.path()).mkdir("nested.png"));
+        QFile nested(directory.filePath("nested.png/nested.jpg")); QVERIFY(nested.open(QIODevice::WriteOnly)); nested.close();
+        QVERIFY(QFile::link(directory.filePath("a.PNG"), directory.filePath("link.png")));
+        QVERIFY(::mkfifo(QFile::encodeName(directory.filePath("pipe.png")).constData(), 0600) == 0);
+        const auto result = run({"--list-folder", directory.path()});
+        QVERIFY(result.value("error").toString().isEmpty());
+        const auto entries = result.value("entries").toArray();
+        QCOMPARE(entries.size(), names.size());
+        for (auto i = 0; i < names.size(); ++i) {
+            QCOMPARE(entries[i].toObject().value("fileName").toString(), names[i]);
+            QCOMPARE(entries[i].toObject().value("path").toString(), directory.filePath(names[i]));
+            QVERIFY(!entries[i].toObject().value("identity").toString().isEmpty());
+        }
+    }
+    void folderErrorsAreNotEmptySuccess() {
+        QTemporaryDir directory;
+        for (const auto &path : {QStringLiteral("relative"), directory.filePath("missing"), directory.path() + "/../bad"}) {
+            const auto result = run({"--list-folder", path});
+            QVERIFY(result.value("entries").toArray().isEmpty());
+            QVERIFY(!result.value("error").toString().isEmpty());
+        }
+        const auto symlink = directory.filePath("link");
+        QVERIFY(QFile::link(directory.path(), symlink));
+        QVERIFY(!run({"--list-folder", symlink}).value("error").toString().isEmpty());
+        QVERIFY(QDir(directory.path()).mkdir("empty"));
+        const auto empty = run({"--list-folder", directory.filePath("empty")});
+        QVERIFY(empty.contains("entries"));
+        QVERIFY(empty.value("entries").toArray().isEmpty());
+        QVERIFY(empty.value("error").toString().isEmpty());
+    }
+    void folderInventoryCountBounds() {
+        QTemporaryDir directory;
+        for (int i = 0; i < 4096; ++i) {
+            QFile file(directory.filePath(QString::number(i) + ".png")); QVERIFY(file.open(QIODevice::WriteOnly));
+        }
+        const auto full = run({"--list-folder", directory.path()});
+        QCOMPARE(full.value("entries").toArray().size(), 4096);
+        QVERIFY(full.value("error").toString().isEmpty());
+        QFile excessive(directory.filePath("excess.png")); QVERIFY(excessive.open(QIODevice::WriteOnly)); excessive.close();
+        const auto tooMany = run({"--list-folder", directory.path()});
+        QVERIFY(tooMany.value("entries").toArray().isEmpty());
+        QVERIFY(tooMany.value("error").toString().contains("4,096"));
+        QTemporaryDir other;
+        for (int i = 0; i < 20001; ++i) {
+            QFile file(other.filePath(QString::number(i) + ".txt")); QVERIFY(file.open(QIODevice::WriteOnly));
+        }
+        const auto scanBound = run({"--list-folder", other.path()});
+        QVERIFY(scanBound.value("entries").toArray().isEmpty());
+        QVERIFY(scanBound.value("error").toString().contains("20,000"));
+    }
+    void folderInventoryByteBound() {
+        QTemporaryDir directory;
+        auto selected = directory.path();
+        for (int i = 0; i < 20; ++i) selected += '/' + QString(100, 'x');
+        QVERIFY(QDir().mkpath(selected));
+        for (int i = 0; i < 1100; ++i) {
+            QFile file(selected + '/' + QString::number(i) + ".png"); QVERIFY(file.open(QIODevice::WriteOnly));
+        }
+        const auto result = run({"--list-folder", selected});
+        QVERIFY(result.value("entries").toArray().isEmpty());
+        QVERIFY(result.value("error").toString().contains("2 MiB"));
+    }
+    void libraryValidationRejectsReplacementAndSymlinks() {
+        QTemporaryDir directory;
+        const auto path = directory.filePath("source.png");
+        QImage image(32, 20, QImage::Format_RGB32); image.fill(Qt::red); QVERIFY(image.save(path));
+        const auto entries = run({"--list-folder", directory.path()}).value("entries").toArray();
+        QCOMPARE(entries.size(), 1);
+        const auto identity = entries.first().toObject().value("identity").toString();
+        QVERIFY(run({"--validate-entry", path, identity}).value("valid").toBool());
+        QVERIFY(!run({"--validate-entry", path, "wrong"}).value("valid").toBool());
+        const auto original = directory.filePath("original");
+        QVERIFY(QFile::rename(path, original));
+        QVERIFY(QFile::link(original, path));
+        QVERIFY(!run({"--validate-entry", path, identity}).value("valid").toBool());
+        // The ordinary explicit-file chooser intentionally retains its existing policy.
+        QVERIFY(validate(path).value("valid").toBool());
+        QVERIFY(QFile::remove(path));
+        image.fill(Qt::blue); QVERIFY(image.save(path));
+        QVERIFY(!run({"--validate-entry", path, identity}).value("valid").toBool());
+        const auto refreshed = run({"--list-folder", directory.path()}).value("entries").toArray().first().toObject();
+        QVERIFY(run({"--validate-entry", path, refreshed.value("identity").toString()}).value("valid").toBool());
+    }
+    void libraryValidationRejectsReplacedContainingFolder() {
+        QTemporaryDir directory;
+        const auto folder = directory.filePath("images");
+        QVERIFY(QDir().mkpath(folder));
+        const auto path = folder + "/source.png";
+        QImage image(32, 20, QImage::Format_RGB32); image.fill(Qt::green); QVERIFY(image.save(path));
+        const auto identity = run({"--list-folder", folder}).value("entries").toArray().first()
+            .toObject().value("identity").toString();
+        const auto moved = directory.filePath("moved");
+        QVERIFY(QDir().rename(folder, moved));
+        QVERIFY(QFile::link(moved, folder));
+        QVERIFY(!run({"--validate-entry", path, identity}).value("valid").toBool());
+    }
     void realFormatsAndUnusualPaths() {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());

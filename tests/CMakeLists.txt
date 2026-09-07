@@ -11,6 +11,15 @@ add_dependencies(hyprshelld-wallpaper-image-test hyprshelld-wallpaper-image)
 add_test(NAME wallpaper-image COMMAND hyprshelld-wallpaper-image-test)
 set_tests_properties(wallpaper-image PROPERTIES TIMEOUT 30)
 
+add_executable(hyprshelld-wallpaper-library-test wallpaper_library_test.cpp)
+target_link_libraries(hyprshelld-wallpaper-library-test PRIVATE hyprshelld-client Qt6::Test)
+target_include_directories(hyprshelld-wallpaper-library-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_compile_definitions(hyprshelld-wallpaper-library-test PRIVATE
+    WALLPAPER_IMAGE_HELPER="$<TARGET_FILE:hyprshelld-wallpaper-image>")
+add_dependencies(hyprshelld-wallpaper-library-test hyprshelld-wallpaper-image)
+add_test(NAME wallpaper-library COMMAND hyprshelld-wallpaper-library-test)
+set_tests_properties(wallpaper-library PROPERTIES TIMEOUT 45)
+
 qt_add_executable(hyprshelld-hyprpaper-client-test tst_hyprpaper_client.cpp)
 target_link_libraries(hyprshelld-hyprpaper-client-test PRIVATE
     hyprshelld-wallpaper-ipc hyprshelld-wallpaper-test-protocol Qt6::Test)

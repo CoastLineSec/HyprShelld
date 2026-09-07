@@ -338,9 +338,10 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
       {"theme", "dark mode", "light mode", "night light", "animations"},
       D::Appearance);
   add("settings.wallpaper", "", "Wallpaper",
-      "Choose local wallpaper images, display overrides, and image fit.",
+      "Browse chosen folders, choose light/dark images, and set display wallpapers.",
       "preferences-desktop-wallpaper",
-      {"background", "hyprpaper", "image", "monitor", "cover", "contain", "tile"},
+      {"background", "hyprpaper", "image", "monitor", "cover", "contain", "tile",
+       "wallpaper folders", "thumbnails", "light dark images"},
       D::Wallpaper);
   add("settings.input", "", "Input & Gestures",
       "Configure global keyboard, pointer, touchpad, tablet, and gestures.",

@@ -20,7 +20,8 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 11;
+constexpr auto formatVersion = 12;
+constexpr auto wallpaperPairsFormatVersion = 11;
 constexpr auto wallpaperFormatVersion = 10;
 constexpr auto mediaSearchFormatVersion = 9;
 constexpr auto advancedSearchFormatVersion = 8;
@@ -563,7 +564,8 @@ ReadResult readSnapshot(const QString &path) {
       version != searchFormatVersion &&
       version != advancedSearchFormatVersion &&
       version != mediaSearchFormatVersion &&
-      version != wallpaperFormatVersion && version != formatVersion) {
+      version != wallpaperFormatVersion &&
+      version != wallpaperPairsFormatVersion && version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),

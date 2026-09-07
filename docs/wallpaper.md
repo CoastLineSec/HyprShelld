@@ -26,14 +26,43 @@ with data appended after that marker are rejected.
 
 Images remain in their original location. They are not imported, moved, or
 deleted. Moving a source image can make a saved wallpaper unavailable. This
-feature does not scan your home directory, use the Searchd index, download
+feature does not automatically scan your home directory, use the Searchd index, download
 images, or index embedded image metadata.
 
 Only selected files and their immediate parent directories are watched for
-source changes; unrelated directory entries are not enumerated. If an entire
+runtime source changes. If an entire
 parent directory is moved away and restored, use **Retry saved wallpapers** to
 refresh it. Previews use bounded, in-memory thumbnails from the validated image,
 not a second decode of the original file by the Settings page.
+
+## Browse chosen folders
+
+Add a local folder in the wallpaper library, then select it to browse its
+PNG/JPEG images. Only the selected folder is read: subfolders, hidden entries,
+and symbolic links are not followed. There is no background library scan or
+Searchd indexing. Use **Refresh** to pick up files added, removed, or replaced
+while the page is open.
+
+Save up to 16 chosen folders. The library shows 24 thumbnails per page in
+stable, case-sensitive filename order. A folder with more than 4,096 image
+candidates, 20,000 directory entries, or a 2 MiB listing is reported as too
+large; its contents are not silently cut off. Choose a smaller folder instead.
+Unavailable or corrupt images show an error instead of a selectable thumbnail.
+Folder enumeration and image decoding use bounded, short-lived helpers so
+Settings remains responsive. Thumbnails stay in memory for the current page;
+the original images remain in place.
+
+Choose the default assignment or an editable display override before selecting
+a thumbnail. With **Follow appearance**, explicitly select the light or dark
+image to replace. Selection changes only that draft image: it does not enable
+management, save preferences, or immediately change the desktop.
+
+The chosen-folder list is saved together with the wallpaper preferences.
+Removing a folder only removes it from this list; it does not delete any files
+or clear wallpaper assignments that reference its images. Missing folders
+remain in the saved list until you remove them. Discarding changes restores the
+saved list and image selections. Browsing also works while the shell is stopped.
+Saving only a folder-list change does not reapply wallpapers or retry the renderer.
 
 ## Switch images with light and dark appearance
 
@@ -130,13 +159,14 @@ automatically, so avoid enabling two desktop wallpaper features together.
 
 Turning off **Manage wallpapers with HyprShelld** and saving stops only the
 owned companion and retains your image choices. **Reset…** is a separate
-confirmed action: it turns management off and clears the default and all display
-assignments without deleting images or personal configuration.
+confirmed action: it turns management off and clears the default, all display
+assignments, and the chosen-folder list without deleting images or personal
+configuration.
 
 ## Development verification
 
-Single-image and appearance-linked wallpaper settings have isolated
-configuration, runtime, and offscreen UI tests. Automated previews and
+Single-image, appearance-linked and folder-library wallpaper settings have
+isolated configuration, runtime, and offscreen UI tests. Automated previews and
 fake-service tests do not replace live multi-monitor, hotplug, fitting,
 appearance-transition, or human visual acceptance. Folder cycling is not
 offered by this page.

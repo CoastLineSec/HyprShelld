@@ -22,6 +22,7 @@ TestCase {
             property alias page: page
             property alias config: config
             property alias runtime: runtime
+            property alias library: library
             property alias fixtureImage: fixtureImage
             Canvas {
                 id: fixtureImage
@@ -140,14 +141,52 @@ TestCase {
                     ++refreshCount;
                 }
             }
+            QtObject {
+                id: library
+                property bool active: false
+                property string folder: ""
+                property var entries: []
+                property bool busy: false
+                property string errorMessage: ""
+                property string notice: ""
+                property int page: 0
+                property int pageCount: 0
+                property int totalCount: 0
+                property int refreshCount: 0
+                property int nextCount: 0
+                property int previousCount: 0
+                property string generationToken: "1"
+                function refresh() {
+                    ++refreshCount;
+                    generationToken = String(Number(generationToken) + 1);
+                }
+                function previousPage() {
+                    ++previousCount;
+                    --library.page;
+                    generationToken = String(Number(generationToken) + 1);
+                }
+                function nextPage() {
+                    ++nextCount;
+                    ++library.page;
+                    generationToken = String(Number(generationToken) + 1);
+                }
+                function localFolderPath(url) {
+                    const value = url.toString();
+                    return value.startsWith("file:///") ? decodeURIComponent(value.substring(7)) : "";
+                }
+            }
             Settings.WallpaperPage {
                 id: page
                 anchors.fill: parent
                 configuration: config
                 runtime: runtime
+                library: library
                 active: true
                 function chooseImage(field) {
                     pickerField = field;
+                }
+                function chooseFolder() {
+                    folderPickerContext = folderContext();
                 }
             }
         }
@@ -185,6 +224,407 @@ TestCase {
         compare(item.page.draft.default.mode, "static");
         compare(item.page.draft.default.lightPath, "");
         compare(item.page.draft.default.darkPath, "");
+        compare(item.page.draft.folders, []);
+        compare(item.library.active, false);
+        compare(item.library.folder, "");
+    }
+    function addFolder(item, path = "/tmp/wallpapers") {
+        item.page.acceptFolder("file://" + path, item.page.folderContext());
+        wait(0);
+    }
+    function libraryImages(item) {
+        addFolder(item);
+        item.library.entries = [
+            {
+                path: "/tmp/wallpapers/one.png",
+                fileName: "one.png",
+                thumbnail: "",
+                status: "ready",
+                message: ""
+            },
+            {
+                path: "/tmp/wallpapers/two.jpg",
+                fileName: "two.jpg",
+                thumbnail: "",
+                status: "loading",
+                message: ""
+            }
+        ];
+        item.library.totalCount = 26;
+        item.library.pageCount = 2;
+        tryVerify(() => libraryTile(item, 0) !== null);
+    }
+    function libraryTile(item, index) {
+        // Repeater delegates are visually parented to the grid, not QObject
+        // descendants of the test host. Inspect their actual visual parent.
+        for (const child of findChild(item, "wallpaperLibraryGrid").children) {
+            if (child.objectName === "wallpaperLibraryImage" + index)
+                return child;
+        }
+        return null;
+    }
+    function reveal(item, control) {
+        const flick = findChild(item.page, "wallpaperScrollView").contentItem;
+        flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, control.mapToItem(flick.contentItem, 0, 0).y - 40));
+        wait(20);
+    }
+    function test_folderDraftAddRemoveDiscardDoesNotTouchAssignments() {
+        const item = host();
+        item.page.choosePath("/tmp/retained.png");
+        const before = JSON.stringify(item.page.draft.default);
+        const requests = item.runtime.requests.length;
+        addFolder(item);
+        addFolder(item, "/tmp/second");
+        compare(item.page.draft.folders, ["/tmp/wallpapers", "/tmp/second"]);
+        compare(item.library.folder, "/tmp/second");
+        compare(item.library.active, true);
+        compare(item.runtime.requests.length, requests);
+        item.page.removeLibraryFolder();
+        compare(item.page.draft.folders, ["/tmp/wallpapers"]);
+        compare(item.library.folder, "/tmp/wallpapers");
+        compare(JSON.stringify(item.page.draft.default), before);
+        compare(item.page.draft.enabled, false);
+        compare(item.config.saveCount, 0);
+        item.page.loadCurrent();
+        compare(item.page.draft.folders, []);
+        compare(item.library.active, false);
+        compare(item.library.folder, "");
+    }
+    function test_folderOnlySaveSkipsUnchangedMissingImages() {
+        const item = host();
+        saved(item, {
+            enabled: true,
+            default: {
+                path: "/tmp/missing.png",
+                fit: "cover"
+            },
+            outputs: {}
+        });
+        item.runtime.completeLast(false, "The saved image is missing.");
+        const requests = item.runtime.requests.length;
+        addFolder(item);
+        item.page.save();
+        tryCompare(item.config, "saveCount", 1);
+        tryCompare(item.page, "draftDirty", false);
+        compare(item.runtime.requests.length, requests);
+        compare(item.config.requestedSettings.folders, ["/tmp/wallpapers"]);
+        compare(item.config.requestedRevision, "10");
+        compare(item.config.requestedSettings.default.path, "/tmp/missing.png");
+    }
+    function test_folderOnlySaveKeepsUnsupportedUnchangedPair() {
+        const item = host();
+        saved(item, {
+            enabled: true,
+            default: {
+                path: "",
+                fit: "cover",
+                mode: "appearance",
+                lightPath: "/tmp/day.png",
+                darkPath: "/tmp/night.png"
+            },
+            outputs: {}
+        });
+        item.config.effectiveAppearanceSupported = false;
+        addFolder(item);
+        compare(item.page.saveEnabled, true);
+        item.page.save();
+        tryCompare(item.page, "draftDirty", false);
+        compare(item.config.saveCount, 1);
+        compare(item.config.requestedSettings.default.mode, "appearance");
+    }
+    function test_folderOnlySavePreservesPendingPreview() {
+        const item = host();
+        saved(item, {
+            enabled: true,
+            default: {
+                path: "/tmp/image.png",
+                fit: "cover"
+            },
+            outputs: {}
+        });
+        const request = item.runtime.requests[item.runtime.requests.length - 1];
+        addFolder(item);
+        item.page.save();
+        tryCompare(item.page, "saving", false);
+        compare(item.config.saveCount, 1);
+        compare(item.page.pendingValidationToken, request.token);
+        item.runtime.completeLast();
+        compare(item.page.validatedPreviewPath, "/tmp/image.png");
+        compare(item.page.draftDirty, false);
+    }
+    function test_pendingPreviewRestartsAfterAuthorityReconnect() {
+        const item = host();
+        saved(item, {
+            enabled: true,
+            default: {
+                path: "/tmp/image.png",
+                fit: "cover"
+            },
+            outputs: {}
+        });
+        const token = item.page.pendingValidationToken;
+        verify(token > 0);
+        item.config.available = false;
+        compare(item.page.pendingValidationToken, 0);
+        item.config.available = true;
+        tryVerify(() => item.page.pendingValidationToken > token);
+        item.runtime.completeLast();
+        compare(item.page.validatedPreviewPath, "/tmp/image.png");
+    }
+    function test_pendingPreviewRestartsAfterConflictLoadCurrent() {
+        const item = host();
+        saved(item, {
+            enabled: true,
+            default: {
+                path: "/tmp/image.png",
+                fit: "cover"
+            },
+            outputs: {}
+        });
+        const token = item.page.pendingValidationToken;
+        addFolder(item);
+        item.config.revisionToken = "11";
+        tryCompare(item.page, "externalChangeWhileEditing", true);
+        compare(item.page.pendingValidationToken, 0);
+        item.page.loadCurrent();
+        verify(item.page.pendingValidationToken > token);
+        item.runtime.completeLast();
+        compare(item.page.validatedPreviewPath, "/tmp/image.png");
+        compare(item.page.draft.folders, []);
+    }
+    function test_folderLimitDuplicateAndInvalidUrl() {
+        const item = host();
+        addFolder(item);
+        addFolder(item);
+        compare(item.page.draft.folders.length, 1);
+        item.page.acceptFolder("https://example.invalid/pictures", item.page.folderContext());
+        compare(item.page.draft.folders.length, 1);
+        verify(item.page.localError.length > 0);
+        for (let index = 1; index < 16; ++index)
+            addFolder(item, "/tmp/folder-" + index);
+        compare(item.page.draft.folders.length, 16);
+        compare(findChild(item, "wallpaperAddFolderButton").enabled, false);
+        addFolder(item, "/tmp/overflow");
+        compare(item.page.draft.folders.length, 16);
+    }
+    function test_folderChooserClickAndStaleAcceptance() {
+        const item = host();
+        const button = findChild(item, "wallpaperAddFolderButton");
+        reveal(item, button);
+        mouseClick(button);
+        compare(item.page.folderPickerContext, item.page.folderContext());
+        const context = item.page.folderPickerContext;
+        item.page.loadCurrent();
+        item.page.acceptFolder("file:///tmp/stale", context);
+        compare(item.page.draft.folders, []);
+        const activeContext = item.page.folderContext();
+        item.page.active = false;
+        item.page.active = true;
+        item.page.acceptFolder("file:///tmp/stale", activeContext);
+        compare(item.page.draft.folders, []);
+    }
+    function test_folderLibrarySuspendsOffPageAndUnavailable() {
+        const item = host();
+        addFolder(item);
+        compare(item.library.active, true);
+        item.page.active = false;
+        compare(item.library.active, false);
+        item.page.active = true;
+        compare(item.library.active, true);
+        item.config.available = false;
+        compare(item.library.active, false);
+        compare(findChild(item, "wallpaperAddFolderButton").enabled, false);
+        item.config.available = true;
+        wait(0);
+        compare(item.library.active, true);
+        item.page.selectedLibraryFolder = "/tmp/not-in-draft";
+        compare(item.library.active, false);
+        compare(item.library.folder, "");
+    }
+    function test_libraryClickEditsDraftOnly() {
+        const item = host();
+        libraryImages(item);
+        const tile = libraryTile(item, 0);
+        reveal(item, tile);
+        mouseClick(tile);
+        compare(item.page.draft.default.path, "/tmp/wallpapers/one.png");
+        compare(tile.selectedImage, true);
+        compare(item.page.draft.enabled, false);
+        compare(item.config.saveCount, 0);
+        compare(item.runtime.retryCount, 0);
+        compare(libraryTile(item, 1).enabled, false);
+        const image = findChild(tile, "wallpaperLibraryThumbnail0");
+        compare(image.cache, false);
+        verify(image.sourceSize.width <= 320);
+    }
+    function test_libraryPairsRequireExplicitTargetAndRetainOtherPaths() {
+        const item = host();
+        pair(item);
+        libraryImages(item);
+        compare(item.page.librarySelectionEnabled, false);
+        const target = findChild(item, "wallpaperLibraryLightTarget");
+        reveal(item, target);
+        mouseClick(target);
+        compare(item.page.libraryTarget, "lightPath");
+        compare(item.page.librarySelectionEnabled, true);
+        const tile = libraryTile(item, 0);
+        reveal(item, tile);
+        mouseClick(tile);
+        compare(item.page.draft.default.lightPath, "/tmp/wallpapers/one.png");
+        compare(item.page.draft.default.darkPath, "/tmp/night.jpg");
+        compare(item.config.effectiveAppearanceMode, "dark");
+        item.page.selectMonitor("DP-1");
+        compare(item.page.libraryTarget, "");
+        compare(item.page.librarySelectionEnabled, false);
+        item.page.setOverride(true);
+        item.page.chooseLibraryTarget("darkPath");
+        item.page.chooseLibraryImage("/tmp/wallpapers/one.png", item.page.libraryContext());
+        compare(item.page.draft.outputs["DP-1"].darkPath, "/tmp/wallpapers/one.png");
+        compare(item.page.draft.default.darkPath, "/tmp/night.jpg");
+        item.page.setMode(0);
+        compare(item.page.libraryTarget, "");
+    }
+    function test_libraryRejectsStaleFolderTargetAndInventoryContexts() {
+        const item = host();
+        libraryImages(item);
+        const context = item.page.libraryContext();
+        item.library.refresh();
+        item.page.chooseLibraryImage("/tmp/wallpapers/one.png", context);
+        compare(item.page.draft.default.path, "");
+        const nextContext = item.page.libraryContext();
+        addFolder(item, "/tmp/other");
+        item.page.chooseLibraryImage("/tmp/wallpapers/one.png", nextContext);
+        compare(item.page.draft.default.path, "");
+        item.page.selectLibraryFolder("/tmp/wallpapers");
+        pair(item);
+        item.page.chooseLibraryTarget("lightPath");
+        const targetContext = item.page.libraryContext();
+        item.page.chooseLibraryTarget("darkPath");
+        item.page.chooseLibraryImage("/tmp/wallpapers/one.png", targetContext);
+        compare(item.page.draft.default.darkPath, "/tmp/night.jpg");
+    }
+    function test_libraryFocusSurvivesThumbnailUpdateAndKeyboardSelects() {
+        const item = host();
+        libraryImages(item);
+        const tile = libraryTile(item, 0);
+        reveal(item, tile);
+        tile.forceActiveFocus();
+        verify(tile.activeFocus);
+        const entries = item.library.entries.slice();
+        entries[1] = {
+            path: "/tmp/wallpapers/two.jpg",
+            fileName: "two.jpg",
+            thumbnail: "",
+            status: "ready",
+            message: ""
+        };
+        item.library.entries = entries;
+        wait(0);
+        compare(libraryTile(item, 0), tile);
+        verify(tile.activeFocus);
+        keyClick(Qt.Key_Return);
+        compare(item.page.draft.default.path, "/tmp/wallpapers/one.png");
+        compare(item.config.saveCount, 0);
+    }
+    function test_libraryReadyPressSurvivesOtherThumbnailButNotRefresh() {
+        const item = host();
+        libraryImages(item);
+        const tile = libraryTile(item, 0);
+        reveal(item, tile);
+        mousePress(tile);
+        const entries = item.library.entries.slice();
+        entries[1] = {
+            path: "/tmp/wallpapers/two.jpg",
+            fileName: "two.jpg",
+            thumbnail: "",
+            status: "ready",
+            message: ""
+        };
+        item.library.entries = entries;
+        mouseRelease(tile);
+        compare(item.page.draft.default.path, "/tmp/wallpapers/one.png");
+        item.page.choosePath("/tmp/retained.png");
+        mousePress(tile);
+        item.library.refresh();
+        mouseRelease(tile);
+        compare(item.page.draft.default.path, "/tmp/retained.png");
+    }
+    function test_libraryPagingRefreshAndErrorStates() {
+        const item = host();
+        libraryImages(item);
+        const next = findChild(item, "wallpaperLibraryNextPage");
+        const previous = findChild(item, "wallpaperLibraryPreviousPage");
+        compare(previous.enabled, false);
+        compare(next.enabled, true);
+        reveal(item, next);
+        mouseClick(next);
+        compare(item.library.page, 1);
+        compare(next.enabled, false);
+        mouseClick(previous);
+        compare(item.library.page, 0);
+        item.library.busy = true;
+        compare(next.enabled, true);
+        compare(findChild(item, "wallpaperRefreshFolderButton").enabled, true);
+        item.library.busy = false;
+        const refresh = findChild(item, "wallpaperRefreshFolderButton");
+        reveal(item, refresh);
+        mouseClick(refresh);
+        compare(item.library.refreshCount, 1);
+        item.library.entries = [];
+        item.library.errorMessage = "Folder is not accessible.";
+        compare(findChild(item, "wallpaperLibraryStateMessage").text, "Folder is not accessible.");
+        compare(item.config.saveCount, 0);
+    }
+    function test_folderConflictAndResetUseWholeWallpaperTransaction() {
+        const item = host();
+        addFolder(item);
+        item.config.revisionToken = "10";
+        tryCompare(item.page, "externalChangeWhileEditing", true);
+        compare(item.page.draft.folders, ["/tmp/wallpapers"]);
+        compare(item.page.saveEnabled, false);
+        compare(findChild(item, "wallpaperRemoveFolderButton").enabled, false);
+        item.page.loadCurrent();
+        addFolder(item);
+        item.page.save();
+        tryCompare(item.page, "draftDirty", false);
+        compare(item.config.wallpaperSettings.folders, ["/tmp/wallpapers"]);
+        item.page.reset();
+        tryCompare(item.page, "draftDirty", false);
+        tryCompare(item.page, "saving", false);
+        compare(item.page.draft.folders, []);
+        compare(item.config.resetCount, 1);
+    }
+    function test_libraryCompactRtlGeometry_data() {
+        return test_compactDarkLightRtlGeometry_data();
+    }
+    function test_libraryCompactRtlGeometry(data) {
+        ShellTheme.previewMode = data.theme;
+        const item = host();
+        item.width = 423;
+        item.height = 480;
+        item.page.layoutDirection = data.direction;
+        libraryImages(item);
+        pair(item);
+        item.page.chooseLibraryTarget("darkPath");
+        wait(30);
+        const scroll = findChild(item, "wallpaperScrollView");
+        verify(scroll.contentWidth <= scroll.width);
+        const first = libraryTile(item, 0);
+        const second = libraryTile(item, 1);
+        for (const name of ["wallpaperAddFolderButton", "wallpaperRemoveFolderButton", "wallpaperRefreshFolderButton", "wallpaperLibraryLightTarget", "wallpaperLibraryDarkTarget", "wallpaperLibraryImage0", "wallpaperLibraryImage1", "wallpaperLibraryNextPage"]) {
+            const control = name === "wallpaperLibraryImage0" ? first : name === "wallpaperLibraryImage1" ? second : findChild(item, name);
+            verify(control.height >= 44, name);
+            const position = control.mapToItem(item.page, 0, 0);
+            verify(position.x >= 0 && position.x + control.width <= item.width, name);
+        }
+        compare(findChild(item, "wallpaperLibraryGrid").columns, 2);
+        if (data.direction === Qt.RightToLeft)
+            verify(first.x > second.x);
+        else
+            verify(first.x < second.x);
+        reveal(item, first);
+        mouseClick(first);
+        compare(item.page.draft.default.darkPath, "/tmp/wallpapers/one.png");
     }
     function pair(item, light = "/tmp/day.png", dark = "/tmp/night.jpg") {
         item.page.setMode(1);

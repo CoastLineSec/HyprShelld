@@ -3058,6 +3058,7 @@ ApplicationWindow {
                     id: wallpaperPage
                     configuration: ConfigClient
                     runtime: WallpaperClient
+                    library: WallpaperLibrary {}
                     active: root.currentPage === "wallpaper"
                     contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
                 }

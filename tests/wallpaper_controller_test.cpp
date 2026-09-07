@@ -327,6 +327,79 @@ private slots:
     QTest::qWait(200);
     QCOMPARE(readArray(QStringLiteral("applied.json")).size(), 2);
   }
+  void folderOnlySaveDoesNotReapplyOrControlTheRenderer_data() {
+    QTest::addColumn<bool>("paired");
+    QTest::newRow("static-ready") << false;
+    QTest::newRow("paired-ready") << true;
+  }
+  void folderOnlySaveDoesNotReapplyOrControlTheRenderer() {
+    QFETCH(bool, paired);
+    QVERIFY(makeHelpers());
+    enableOwned();
+    if (paired)
+      pairDefault();
+    startWithHelpers();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"),
+                              5000);
+    const auto applied = readArray(QStringLiteral("applied.json"));
+    const auto requests = readArray(QStringLiteral("requests.json"));
+    const auto starts = fake_->starts;
+    const auto stops = fake_->stops;
+    fake_->config.folders = {QStringLiteral("/offline/wallpapers")};
+    fake_->publishConfig();
+    QTRY_COMPARE(QJsonDocument::fromJson(controller_->snapshotJson().toUtf8())
+                     .object().value(QStringLiteral("revision")).toString(),
+                 QStringLiteral("1"));
+    QTest::qWait(150);
+    QCOMPARE(status(*controller_), QStringLiteral("ready"));
+    QCOMPARE(readArray(QStringLiteral("applied.json")), applied);
+    QCOMPARE(readArray(QStringLiteral("requests.json")), requests);
+    QCOMPARE(fake_->starts, starts);
+    QCOMPARE(fake_->stops, stops);
+  }
+  void pairedFolderOnlySaveDoesNotRetryFailedConnection() {
+    QVERIFY(makeHelpers());
+    auto ipc = readBytes(QStringLiteral("ipc-worker"));
+    ipc.replace("active=json.loads",
+                "if r['kind']=='status':\n"
+                "    print(json.dumps({'success':False,'error':"
+                "'Synthetic connection failure'}))\n"
+                "    sys.exit(0)\n"
+                "active=json.loads");
+    QVERIFY(writeData(QStringLiteral("ipc-worker"), ipc, true));
+    enableOwned();
+    pairDefault();
+    startWithHelpers();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("failed"),
+                              5000);
+    // Initial display discovery may invalidate the startup plan once. Let
+    // that settle before measuring whether the unrelated save retries it.
+    QTest::qWait(300);
+    QCOMPARE(status(*controller_), QStringLiteral("failed"));
+    const auto requests = readArray(QStringLiteral("requests.json"));
+    QVERIFY(!requests.isEmpty());
+    const auto starts = fake_->starts;
+    const auto stops = fake_->stops;
+    fake_->config.folders = {QStringLiteral("/offline/wallpapers")};
+    fake_->publishConfig();
+    QTRY_COMPARE(QJsonDocument::fromJson(controller_->snapshotJson().toUtf8())
+                     .object().value(QStringLiteral("revision")).toString(),
+                 QStringLiteral("1"));
+    QTest::qWait(250);
+    QCOMPARE(status(*controller_), QStringLiteral("failed"));
+    QCOMPARE(readArray(QStringLiteral("requests.json")), requests);
+    QVERIFY(readArray(QStringLiteral("applied.json")).isEmpty());
+    QCOMPARE(fake_->starts, starts);
+    QCOMPARE(fake_->stops, stops);
+
+    controller_->Retry();
+    QTRY_VERIFY_WITH_TIMEOUT(
+        readArray(QStringLiteral("requests.json")).size() > requests.size(),
+        3000);
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("failed"),
+                              3000);
+    QVERIFY(readArray(QStringLiteral("applied.json")).isEmpty());
+  }
   void rotatedOutputPreviewUsesTransformedDimensions() {
     QVERIFY(makeHelpers());
     enableOwned();

@@ -11,12 +11,16 @@ class WallpaperMediaProbe final : public QObject {
 public:
     explicit WallpaperMediaProbe(QObject *parent = nullptr, const QString &helperExecutable = {});
     ~WallpaperMediaProbe() override;
+    static QString imageHelperExecutable();
     uint validate(const QString &path);
+    uint validateLibraryEntry(const QString &path, const QString &identity);
     void cancel();
+    void discardPreview();
     QUrl previewUrl(const QString &path) const;
 signals:
     void finished(uint token, const QString &path, bool valid, const QString &message);
 private:
+    uint startValidation(const QString &path, const QStringList &arguments);
     void finish(bool valid, const QString &message);
     QProcess process_;
     QTimer timer_;

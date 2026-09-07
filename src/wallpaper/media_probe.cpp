@@ -83,7 +83,14 @@ WallpaperMediaProbe::WallpaperMediaProbe(QObject *parent, const QString &helperE
     });
 }
 WallpaperMediaProbe::~WallpaperMediaProbe() { cancel(); }
+QString WallpaperMediaProbe::imageHelperExecutable() { return imageHelper(); }
 uint WallpaperMediaProbe::validate(const QString &path) {
+    return startValidation(path, {QStringLiteral("--validate"), path});
+}
+uint WallpaperMediaProbe::validateLibraryEntry(const QString &path, const QString &identity) {
+    return startValidation(path, {QStringLiteral("--validate-entry"), path, identity});
+}
+uint WallpaperMediaProbe::startValidation(const QString &path, const QStringList &arguments) {
     cancel();
     previewPath_.clear(); preview_ = QUrl{};
     if (++token_ == 0) ++token_;
@@ -91,7 +98,7 @@ uint WallpaperMediaProbe::validate(const QString &path) {
     pending_ = true;
     response_.clear();
     process_.setProgram(helperExecutable_);
-    process_.setArguments({QStringLiteral("--validate"), path});
+    process_.setArguments(arguments);
     process_.setStandardErrorFile(QProcess::nullDevice());
     QProcessEnvironment environment;
     environment.insert(QStringLiteral("LANG"), QStringLiteral("C.UTF-8"));
@@ -104,6 +111,7 @@ uint WallpaperMediaProbe::validate(const QString &path) {
 QUrl WallpaperMediaProbe::previewUrl(const QString &path) const {
     return path == previewPath_ ? preview_ : QUrl{};
 }
+void WallpaperMediaProbe::discardPreview() { previewPath_.clear(); preview_ = QUrl{}; }
 void WallpaperMediaProbe::cancel() {
     pending_ = false;
     timer_.stop();

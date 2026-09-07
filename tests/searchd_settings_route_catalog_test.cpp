@@ -344,6 +344,16 @@ private slots:
     QCOMPARE(result.matches.first().matchClass,
              SettingsRouteMatchClass::ExactTitle);
 
+    result = catalog.query(QStringLiteral("wallpaper folders"), 10);
+    QVERIFY(!result.matches.isEmpty());
+    QCOMPARE(result.matches.first().route.routeId,
+             QStringLiteral("settings.wallpaper"));
+
+    result = catalog.query(QStringLiteral("thumbnails"), 10);
+    QVERIFY(!result.matches.isEmpty());
+    QCOMPARE(result.matches.first().route.routeId,
+             QStringLiteral("settings.wallpaper"));
+
     result = catalog.query(QStringLiteral("hotkeys"), 10);
     QVERIFY(result.matches.size() >= 2);
     QCOMPARE(result.matches.first().route.routeId,

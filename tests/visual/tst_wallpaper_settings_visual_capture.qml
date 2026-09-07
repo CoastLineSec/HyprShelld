@@ -35,6 +35,14 @@ TestCase {
                         height: compact ? 480 : 900,
                         scene: "pair"
                     });
+                    rows.push({
+                        tag: theme + "-library-pair-" + (direction === Qt.RightToLeft ? "rtl" : "ltr") + "-" + (compact ? "compact" : "wide"),
+                        theme: theme,
+                        direction: direction,
+                        width: compact ? 423 : 850,
+                        height: compact ? 480 : 900,
+                        scene: "library-pair"
+                    });
                 }
             }
             rows.push({
@@ -45,6 +53,17 @@ TestCase {
                 height: 900,
                 scene: "portrait"
             });
+            for (const scene of ["library-single", "library-portrait", "library-no-folders", "library-empty", "library-loading", "library-error"]) {
+                const compact = !["library-single", "library-portrait"].includes(scene);
+                rows.push({
+                    tag: theme + "-" + scene,
+                    theme: theme,
+                    direction: compact ? Qt.RightToLeft : Qt.LeftToRight,
+                    width: compact ? 423 : 850,
+                    height: compact ? 480 : 900,
+                    scene: scene
+                });
+            }
             rows.push({
                 tag: theme + "-pair-portrait",
                 theme: theme,
@@ -133,8 +152,8 @@ TestCase {
         } else if (data.scene === "reset") {
             findChild(window.page, "wallpaperResetDialog").open();
         }
-        if (data.scene.startsWith("pair")) {
-            if (data.scene === "pair-portrait")
+        if (data.scene.startsWith("pair") || data.scene === "library-pair" || data.scene === "library-portrait") {
+            if (data.scene === "pair-portrait" || data.scene === "library-portrait")
                 window.page.selectMonitor("HDMI-A-1");
             window.page.setMode(1);
             window.page.choosePath("/Pictures/Wallpapers/coast-day.png", "lightPath");
@@ -146,11 +165,27 @@ TestCase {
                 window.fixtureRuntime.message = "Shared appearance is unavailable. Existing wallpaper is retained while paired switching is paused.";
             }
         }
+        if (data.scene.startsWith("library") && data.scene !== "library-no-folders") {
+            window.populateLibrary();
+            if (window.page.selectedPaired)
+                window.page.chooseLibraryTarget("darkPath");
+            if (["library-empty", "library-loading", "library-error"].includes(data.scene)) {
+                window.fixtureLibrary.entries = [];
+                window.fixtureLibrary.totalCount = 0;
+                window.fixtureLibrary.pageCount = 0;
+                window.fixtureLibrary.busy = data.scene === "library-loading";
+                window.fixtureLibrary.errorMessage = data.scene === "library-error" ? "This folder is not accessible. Check its permissions or choose a different folder, then refresh." : "";
+            }
+        }
         wait(60);
         const scroll = findChild(window.page, "wallpaperScrollView");
         const flick = scroll.contentItem;
         if (data.scene === "external-owner")
             flick.contentY = flick.contentHeight - flick.height;
+        if (data.scene.startsWith("library")) {
+            const library = findChild(window.page, "wallpaperLibraryCard");
+            flick.contentY = library.mapToItem(flick.contentItem, 0, 0).y - 18;
+        }
         const scale = window.devicePixelRatio;
         const base = "/tmp/hyprshelld-wallpaper-" + data.tag + "-scale-" + scale;
         capture(window.contentItem, base + ".png");
@@ -167,6 +202,11 @@ TestCase {
                 flick.contentY = dark.mapToItem(flick.contentItem, 0, 0).y - 18;
                 capture(window.contentItem, base + "-dark-image.png");
             }
+        }
+        if (data.scene.startsWith("library") && window.fixtureLibrary.entries.length > 0) {
+            const grid = findChild(window.page, "wallpaperLibraryGrid");
+            flick.contentY = grid.mapToItem(flick.contentItem, 0, 0).y - 70;
+            capture(window.contentItem, base + "-thumbnails.png");
         }
         window.destroy();
     }

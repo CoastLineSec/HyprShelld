@@ -71,6 +71,8 @@ qt_add_qml_module(
         config_client.h
         wallpaper_client.cpp
         wallpaper_client.h
+        wallpaper_library.cpp
+        wallpaper_library.h
         shell_runtime_status.cpp
         shell_runtime_status.h
         ${HYPRSHELLD_COORDINATOR_CLIENT_PROXY_SOURCES}
