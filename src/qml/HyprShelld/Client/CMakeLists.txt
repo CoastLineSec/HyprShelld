@@ -96,11 +96,18 @@ target_include_directories(
         "${PROJECT_SOURCE_DIR}/src"
 )
 
+file(RELATIVE_PATH builtin_wallpaper_relative_directory
+    "${CMAKE_INSTALL_FULL_LIBDIR}"
+    "${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/wallpaper/backgrounds")
+
 target_compile_definitions(
     hyprshelld-client
     PRIVATE
         HYPRCTL_EXECUTABLE="${HYPRCTL_EXECUTABLE}"
         HYPRSHELLD_HYPRPICKER_EXECUTABLE="${HYPRPICKER_EXECUTABLE}"
+        HYPRSHELLD_CLIENT_BUILD_DIRECTORY="$<TARGET_FILE_DIR:hyprshelld-client>"
+        HYPRSHELLD_BUILTIN_WALLPAPER_SOURCE_DIRECTORY="${PROJECT_SOURCE_DIR}/data/wallpaper/backgrounds"
+        HYPRSHELLD_BUILTIN_WALLPAPER_RELATIVE_DIRECTORY="${builtin_wallpaper_relative_directory}"
 )
 
 target_link_libraries(
@@ -114,6 +121,8 @@ target_link_libraries(
         hyprshelld-color-core
         hyprshelld-hyprland-core
         hyprshelld-wallpaper-media
+    PRIVATE
+        ${CMAKE_DL_LIBS}
 )
 
 qt_query_qml_module(

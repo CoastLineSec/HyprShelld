@@ -94,6 +94,8 @@ TestCase {
                 property string status: "shell-stopped"
                 property string message: ""
                 property string transitionMessage: ""
+                property string builtInLightPath: ""
+                property string builtInDarkPath: ""
                 property var displays: [
                     {
                         name: "DP-1",
@@ -750,6 +752,211 @@ TestCase {
         item.page.setMode(1);
         item.page.choosePath(light, "lightPath");
         item.page.choosePath(dark, "darkPath");
+    }
+    function builtInPaths(item) {
+        item.runtime.builtInLightPath = "/usr/share/hyprshelld/wallpaper/backgrounds/quiet-peaks-light.png";
+        item.runtime.builtInDarkPath = "/usr/share/hyprshelld/wallpaper/backgrounds/quiet-peaks-dark.png";
+        item.page.requestPreview();
+    }
+    function test_builtInCatalogPreviewsDoNotSelectOrPersist() {
+        const item = host();
+        const before = JSON.stringify(item.page.draft);
+        builtInPaths(item);
+        compare(item.page.validationPaths, [item.runtime.builtInLightPath, item.runtime.builtInDarkPath]);
+        compare(item.page.previewSource(item.runtime.builtInLightPath).toString(), "");
+        compare(item.page.previewSource(item.runtime.builtInDarkPath).toString(), "");
+        const day = item.fixtureImage.imageData("#eeeeee");
+        const night = item.fixtureImage.imageData("#222222");
+        item.runtime.previewImageSource = day;
+        item.runtime.completeLast();
+        compare(item.page.previewSource(item.runtime.builtInLightPath).toString(), day);
+        compare(item.page.previewSource(item.runtime.builtInDarkPath).toString(), "");
+        item.runtime.previewImageSource = night;
+        item.runtime.completeLast();
+        compare(item.page.previewSource(item.runtime.builtInDarkPath).toString(), night);
+        compare(item.page.validationPurpose, "");
+        compare(JSON.stringify(item.page.draft), before);
+        compare(item.page.draftDirty, false);
+        compare(item.config.saveCount, 0);
+        compare(item.runtime.retryCount, 0);
+        compare(item.runtime.available, false);
+    }
+    function test_builtInPairChangesOnlySelectedAssignment_data() {
+        const rows = [];
+        for (const monitor of ["", "DP-1"])
+            for (const enabled of [false, true])
+                rows.push({ tag: (monitor || "default") + "-" + enabled, monitor: monitor, enabled: enabled });
+        return rows;
+    }
+    function test_builtInPairChangesOnlySelectedAssignment(data) {
+        const item = host();
+        builtInPaths(item);
+        saved(item, {
+            enabled: data.enabled,
+            default: { path: "/tmp/retained-single.png", fit: "tile" },
+            outputs: {
+                "DP-1": { path: "/tmp/portrait.jpg", fit: "contain" },
+                "DP-9": { path: "/offline/retained.png", fit: "cover" }
+            },
+            folders: ["/tmp/first-folder", "/tmp/second-folder"],
+            transition: { effect: "wipe", durationMs: 1275, direction: "down" }
+        });
+        item.page.selectMonitor(data.monitor);
+        const expected = item.page.copy(item.page.draft);
+        const selected = data.monitor.length > 0 ? expected.outputs[data.monitor] : expected.default;
+        selected.mode = "appearance";
+        selected.lightPath = item.runtime.builtInLightPath;
+        selected.darkPath = item.runtime.builtInDarkPath;
+        const savedBefore = JSON.stringify(item.config.wallpaperSettings);
+        item.page.useBuiltInPair();
+        compare(item.page.draft, expected);
+        compare(item.page.draftDirty, true);
+        compare(item.page.validationPaths, [item.runtime.builtInLightPath, item.runtime.builtInDarkPath]);
+        compare(JSON.stringify(item.config.wallpaperSettings), savedBefore);
+        compare(item.config.saveCount, 0);
+        compare(item.runtime.retryCount, 0);
+    }
+    function test_builtInPairSaveRevalidatesBothWhileManagementStaysOff() {
+        const item = host();
+        item.page.choosePath("/tmp/missing-inactive-single.png");
+        item.page.setFit(2);
+        builtInPaths(item);
+        item.page.useBuiltInPair();
+        item.runtime.completeLast();
+        item.runtime.completeLast();
+        compare(item.page.validationPurpose, "");
+        const before = item.runtime.requests.length;
+        item.page.save();
+        compare(item.page.validationPurpose, "save");
+        compare(item.runtime.requests[before].path, item.runtime.builtInLightPath);
+        item.runtime.completeLast();
+        compare(item.config.saveCount, 0);
+        compare(item.runtime.requests[before + 1].path, item.runtime.builtInDarkPath);
+        item.runtime.completeLast();
+        tryCompare(item.config, "saveCount", 1);
+        tryCompare(item.page, "draftDirty", false);
+        compare(item.config.requestedRevision, "9");
+        compare(item.config.wallpaperSettings.enabled, false);
+        compare(item.config.wallpaperSettings.default, {
+            path: "/tmp/missing-inactive-single.png", fit: "tile", mode: "appearance",
+            lightPath: item.runtime.builtInLightPath, darkPath: item.runtime.builtInDarkPath
+        });
+        compare(item.runtime.requests.length, before + 2);
+        compare(item.runtime.retryCount, 0);
+    }
+    function test_builtInInvalidImageCannotPreviewOrSave_data() {
+        return [{ tag: "day", invalidIndex: 0 }, { tag: "night", invalidIndex: 1 }];
+    }
+    function test_builtInInvalidImageCannotPreviewOrSave(data) {
+        const item = host();
+        builtInPaths(item);
+        const paths = [item.runtime.builtInLightPath, item.runtime.builtInDarkPath];
+        for (let index = 0; index < paths.length; ++index)
+            item.runtime.completeLast(index !== data.invalidIndex, index === data.invalidIndex ? "Bundled image cannot be decoded." : "");
+        compare(item.page.previewSource(paths[data.invalidIndex]).toString(), "");
+        compare(item.page.previewRecords[paths[data.invalidIndex]].valid, false);
+        item.page.useBuiltInPair();
+        item.page.save();
+        if (data.invalidIndex === 1)
+            item.runtime.completeLast();
+        item.runtime.completeLast(false, "Bundled image cannot be decoded.");
+        compare(item.config.saveCount, 0);
+        compare(item.page.localError, "Bundled image cannot be decoded.");
+        compare(item.page.draftDirty, true);
+        compare(item.page.controlsEnabled, true);
+        compare(item.runtime.retryCount, 0);
+    }
+    function test_builtInSelectionGuards_data() {
+        return ["config-unavailable", "wallpaper-unsupported", "appearance-unsupported", "busy", "saving", "validating-save", "conflict", "inactive", "inherited", "missing-light", "missing-dark"].map(state => ({ tag: state, state: state }));
+    }
+    function test_builtInSelectionGuards(data) {
+        const item = host();
+        builtInPaths(item);
+        switch (data.state) {
+        case "config-unavailable": item.config.available = false; break;
+        case "wallpaper-unsupported": item.config.wallpaperSupported = false; break;
+        case "appearance-unsupported": item.config.effectiveAppearanceSupported = false; break;
+        case "busy": item.config.busy = true; break;
+        case "saving": item.page.saving = true; break;
+        case "validating-save": item.page.validationPurpose = "save"; break;
+        case "conflict":
+            item.page.setFit(1);
+            item.config.revisionToken = "10";
+            tryCompare(item.page, "externalChangeWhileEditing", true);
+            break;
+        case "inactive": item.page.active = false; break;
+        case "inherited": item.page.selectMonitor("DP-1"); break;
+        case "missing-light": item.runtime.builtInLightPath = ""; break;
+        case "missing-dark": item.runtime.builtInDarkPath = ""; break;
+        }
+        const before = JSON.stringify(item.page.draft);
+        const requests = item.runtime.requests.length;
+        compare(item.page.builtInPairEnabled, false);
+        compare(findChild(item, "wallpaperUseBuiltInPairButton").enabled, false);
+        item.page.useBuiltInPair();
+        compare(JSON.stringify(item.page.draft), before);
+        compare(item.runtime.requests.length, requests);
+        compare(item.config.saveCount, 0);
+        compare(item.runtime.retryCount, 0);
+    }
+    function test_builtInPairDiscardResetAndInheritanceRemainExplicit() {
+        const item = host();
+        builtInPaths(item);
+        saved(item, { enabled: true, default: { path: "/tmp/original.png", fit: "contain" }, outputs: {} });
+        item.page.useBuiltInPair();
+        item.page.selectMonitor("DP-1");
+        compare(item.page.selectedAssignment.lightPath, item.runtime.builtInLightPath);
+        compare(item.page.selectedOverride, false);
+        item.page.setOverride(true);
+        item.page.choosePath("/tmp/override-dark.png", "darkPath");
+        item.page.setOverride(false);
+        compare(item.page.draft.outputs, {});
+        compare(item.page.selectedAssignment.darkPath, item.runtime.builtInDarkPath);
+        item.page.loadCurrent();
+        compare(item.page.draftDirty, false);
+        compare(item.page.draft.default.path, "/tmp/original.png");
+        compare(item.page.draft.default.mode, "static");
+        compare(item.config.saveCount, 0);
+        item.page.selectMonitor("");
+        item.page.useBuiltInPair();
+        item.page.reset();
+        tryCompare(item.page, "draftDirty", false);
+        compare(item.config.resetCount, 1);
+        compare(item.page.draft, item.page.defaults());
+        compare(item.runtime.builtInLightPath.length > 0, true);
+        compare(item.runtime.retryCount, 0);
+    }
+    function test_builtInPairCompactKeyboardAndRtl_data() {
+        return test_compactDarkLightRtlGeometry_data();
+    }
+    function test_builtInPairCompactKeyboardAndRtl(data) {
+        ShellTheme.previewMode = data.theme;
+        const item = host();
+        item.width = 423;
+        item.height = 480;
+        item.page.layoutDirection = data.direction;
+        builtInPaths(item);
+        const button = findChild(item, "wallpaperUseBuiltInPairButton");
+        const card = findChild(item, "wallpaperBuiltInCard");
+        const grid = findChild(item, "wallpaperBuiltInGrid");
+        wait(30);
+        compare(grid.columns, 1);
+        verify(button.height >= 44);
+        const position = card.mapToItem(item.page, 0, 0);
+        verify(position.x >= 0 && position.x + card.width <= item.width);
+        reveal(item, button);
+        const buttonPosition = button.mapToItem(item.page, 0, 0);
+        verify(buttonPosition.y >= 0 && buttonPosition.y + button.height <= item.height);
+        button.forceActiveFocus(Qt.TabFocusReason);
+        tryCompare(button, "activeFocus", true);
+        keyClick(Qt.Key_Space);
+        compare(item.page.draft.default.mode, "appearance");
+        compare(item.page.draft.default.lightPath, item.runtime.builtInLightPath);
+        compare(item.page.draft.default.darkPath, item.runtime.builtInDarkPath);
+        compare(item.page.draft.enabled, false);
+        compare(item.config.saveCount, 0);
+        keyClick(Qt.Key_Tab);
+        verify(!button.activeFocus);
     }
     function test_pairChoiceRetainsSingleAndInactivePairValues() {
         const item = host();

@@ -17,6 +17,8 @@ class WallpaperClient final : public QObject {
     Q_PROPERTY(QString transitionMessage READ transitionMessage NOTIFY changed)
     Q_PROPERTY(QVariantList displays READ displays NOTIFY changed)
     Q_PROPERTY(QVariantList outputs READ outputs NOTIFY changed)
+    Q_PROPERTY(QString builtInLightPath READ builtInLightPath CONSTANT)
+    Q_PROPERTY(QString builtInDarkPath READ builtInDarkPath CONSTANT)
 public:
     explicit WallpaperClient(QObject *parent = nullptr);
     WallpaperClient(QDBusConnection connection, QObject *parent);
@@ -28,6 +30,8 @@ public:
     QString transitionMessage() const { return transitionMessage_; }
     QVariantList displays() const { return displays_; }
     QVariantList outputs() const { return outputs_; }
+    QString builtInLightPath() const { return builtInLightPath_; }
+    QString builtInDarkPath() const { return builtInDarkPath_; }
     Q_INVOKABLE void retry();
     Q_INVOKABLE void refreshDisplays();
     Q_INVOKABLE uint validateImage(const QString &path);
@@ -43,6 +47,8 @@ private:
     void refresh();
     void invoke(const QString &method);
     QDBusConnection connection_;
+    const QString builtInLightPath_;
+    const QString builtInDarkPath_;
     WallpaperMediaProbe media_;
     WallpaperDisplayDiscovery discovery_;
     quint64 generation_ = 0;

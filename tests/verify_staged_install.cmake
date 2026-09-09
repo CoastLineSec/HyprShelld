@@ -84,6 +84,8 @@ set(required_files
     "${bin_root}/hyprshelld-wallpaper-image"
     "${libexec_root}/hyprshelld/hyprshelld-wallpaper-ipc-worker"
     "${data_root}/hyprshelld/wallpaper/hyprpaper.conf"
+    "${data_root}/hyprshelld/wallpaper/backgrounds/quiet-peaks-light.png"
+    "${data_root}/hyprshelld/wallpaper/backgrounds/quiet-peaks-dark.png"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Wallpaper1.xml"
     "${data_root}/licenses/hyprshelld/hyprpaper_core.xml"
     "${libexec_root}/hyprshelld/hyprshelld-component-inspector"
@@ -185,6 +187,19 @@ set(required_files
 foreach(path IN LISTS required_files)
     if(NOT EXISTS "${path}")
         message(FATAL_ERROR "Staged installation is missing: ${path}")
+    endif()
+endforeach()
+
+foreach(appearance IN ITEMS light dark)
+    set(wallpaper_name "quiet-peaks-${appearance}.png")
+    file(SHA256
+        "${PROJECT_SOURCE_DIRECTORY}/data/wallpaper/backgrounds/${wallpaper_name}"
+        source_wallpaper_hash)
+    file(SHA256
+        "${data_root}/hyprshelld/wallpaper/backgrounds/${wallpaper_name}"
+        installed_wallpaper_hash)
+    if(NOT installed_wallpaper_hash STREQUAL source_wallpaper_hash)
+        message(FATAL_ERROR "Staged built-in wallpaper differs from source: ${wallpaper_name}")
     endif()
 endforeach()
 

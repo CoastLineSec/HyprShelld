@@ -82,6 +82,7 @@ qt_add_qml_module(
         ThemeAutomationCard.qml
         ThemeModeSelector.qml
         WallpaperPage.qml
+        WallpaperBuiltInCard.qml
         WallpaperLibraryCard.qml
         WallpaperPreview.qml
         WallpaperTransitionCard.qml

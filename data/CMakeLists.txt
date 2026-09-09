@@ -36,6 +36,10 @@ set(
 set(hyprshelld_systemd_units)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/wallpaper/hyprpaper.conf"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/wallpaper")
+install(FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/wallpaper/backgrounds/quiet-peaks-light.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/wallpaper/backgrounds/quiet-peaks-dark.png"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/wallpaper/backgrounds")
 install(FILES "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Wallpaper1.xml"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/dbus")
 

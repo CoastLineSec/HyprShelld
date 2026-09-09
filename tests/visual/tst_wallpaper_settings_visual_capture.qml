@@ -28,6 +28,14 @@ TestCase {
                         scene: "default"
                     });
                     rows.push({
+                        tag: theme + "-built-in-" + (direction === Qt.RightToLeft ? "rtl" : "ltr") + "-" + (compact ? "compact" : "wide"),
+                        theme: theme,
+                        direction: direction,
+                        width: compact ? 423 : 850,
+                        height: compact ? 480 : 900,
+                        scene: "built-in"
+                    });
+                    rows.push({
                         tag: theme + "-pair-" + (direction === Qt.RightToLeft ? "rtl" : "ltr") + "-" + (compact ? "compact" : "wide"),
                         theme: theme,
                         direction: direction,
@@ -205,6 +213,30 @@ TestCase {
                 window.fixtureRuntime.transitionMessage = "Wallpaper changes without animation because the managed wallpaper layer rules are unavailable.";
             tryCompare(findChild(window.page, "wallpaperTransitionPreview"), "ready", true);
         }
+        if (data.scene === "built-in") {
+            window.fixtureRuntime.builtInLightPath = "/usr/share/hyprshelld/wallpaper/backgrounds/quiet-peaks-light.png";
+            window.fixtureRuntime.builtInDarkPath = "/usr/share/hyprshelld/wallpaper/backgrounds/quiet-peaks-dark.png";
+            window.page.requestPreview();
+            tryCompare(window.page, "validationPurpose", "");
+            window.page.useBuiltInPair();
+            tryCompare(window.page, "validationPurpose", "");
+            const grid = findChild(window.page, "wallpaperBuiltInGrid");
+            const readyPreviews = [];
+            for (const variant of grid.children) {
+                for (const name of ["wallpaperBuiltInLightPreview", "wallpaperBuiltInDarkPreview"]) {
+                    const preview = findChild(variant, name);
+                    if (preview) {
+                        tryCompare(preview, "imageStatus", Image.Ready);
+                        readyPreviews.push(name);
+                    }
+                }
+            }
+            compare(readyPreviews.sort(), ["wallpaperBuiltInDarkPreview", "wallpaperBuiltInLightPreview"]);
+            compare(window.page.draft.default.mode, "appearance");
+            compare(window.page.draft.default.lightPath, window.fixtureRuntime.builtInLightPath);
+            compare(window.page.draft.default.darkPath, window.fixtureRuntime.builtInDarkPath);
+            compare(window.fixtureConfig.wallpaperSettings.default.path, "/Pictures/Wallpapers/coast.png");
+        }
         wait(60);
         const scroll = findChild(window.page, "wallpaperScrollView");
         const flick = scroll.contentItem;
@@ -214,6 +246,10 @@ TestCase {
             const library = findChild(window.page, "wallpaperLibraryCard");
             flick.contentY = library.mapToItem(flick.contentItem, 0, 0).y - 18;
         }
+        if (data.scene === "built-in") {
+            const card = findChild(window.page, "wallpaperBuiltInCard");
+            flick.contentY = card.mapToItem(flick.contentItem, 0, 0).y - 18;
+        }
         const scale = window.devicePixelRatio;
         if (data.scene.startsWith("transitions")) {
             const card = findChild(window.page, "wallpaperTransitionCard");
@@ -221,6 +257,11 @@ TestCase {
         }
         const base = "/tmp/hyprshelld-wallpaper-" + data.tag + "-scale-" + scale;
         capture(window.contentItem, base + ".png");
+        if (data.scene === "built-in" && data.width < 680) {
+            const button = findChild(window.page, "wallpaperUseBuiltInPairButton");
+            flick.contentY = Math.max(0, button.mapToItem(flick.contentItem, 0, 0).y - flick.height + 120);
+            capture(window.contentItem, base + "-pair-action.png");
+        }
         if (data.scene.startsWith("transitions")) {
             const effect = findChild(window.page, "wallpaperTransitionEffectSelector");
             flick.contentY = effect.mapToItem(flick.contentItem, 0, 0).y - 18;

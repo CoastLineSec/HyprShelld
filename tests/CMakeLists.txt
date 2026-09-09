@@ -1416,7 +1416,11 @@ add_executable(hyprshelld-wallpaper-client-test wallpaper_client_test.cpp)
 target_link_libraries(hyprshelld-wallpaper-client-test PRIVATE
     Qt6::Core Qt6::Gui Qt6::DBus Qt6::Test hyprshelld-client)
 target_compile_definitions(hyprshelld-wallpaper-client-test PRIVATE
-    WALLPAPER_IMAGE_WORKER="$<TARGET_FILE:hyprshelld-wallpaper-image>")
+    WALLPAPER_IMAGE_WORKER="$<TARGET_FILE:hyprshelld-wallpaper-image>"
+    WALLPAPER_CLIENT_LIBRARY="$<TARGET_FILE:hyprshelld-client>"
+    WALLPAPER_SOURCE_DIRECTORY="${PROJECT_SOURCE_DIR}/data/wallpaper/backgrounds"
+    WALLPAPER_INSTALL_LIBDIR="${CMAKE_INSTALL_FULL_LIBDIR}"
+    WALLPAPER_INSTALL_DATADIR="${CMAKE_INSTALL_FULL_DATADIR}")
 add_test(NAME wallpaper-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
     -- "$<TARGET_FILE:hyprshelld-wallpaper-client-test>")

@@ -3,11 +3,16 @@
 
 #include <QCoreApplication>
 #include <QDBusConnectionInterface>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMetaProperty>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -40,6 +45,63 @@ private slots:
         const auto names = bus.interface()->activatableServiceNames();
         QVERIFY(names.isValid());
         QCOMPARE(names.value(), QStringList{QStringLiteral("org.freedesktop.DBus")});
+    }
+
+    void builtInPairIsAvailableOfflineAndUsesImageValidation() {
+        WallpaperClient client(QDBusConnection::sessionBus(), nullptr);
+        QVERIFY(!client.available());
+        QCOMPARE(client.builtInLightPath(), QFileInfo(QStringLiteral(WALLPAPER_SOURCE_DIRECTORY "/quiet-peaks-light.png")).canonicalFilePath());
+        QCOMPARE(client.builtInDarkPath(), QFileInfo(QStringLiteral(WALLPAPER_SOURCE_DIRECTORY "/quiet-peaks-dark.png")).canonicalFilePath());
+        for (const auto *name : {"builtInLightPath", "builtInDarkPath"}) {
+            const auto property = client.metaObject()->property(client.metaObject()->indexOfProperty(name));
+            QVERIFY(property.isConstant());
+            QVERIFY(!property.isWritable());
+        }
+        WallpaperMediaProbe probe(nullptr, QStringLiteral(WALLPAPER_IMAGE_WORKER));
+        QSignalSpy finished(&probe, &WallpaperMediaProbe::finished);
+        for (const auto &path : {client.builtInLightPath(), client.builtInDarkPath()}) {
+            QVERIFY(!path.isEmpty());
+            probe.validate(path);
+            QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 5000);
+            QVERIFY2(finished.front()[2].toBool(), qPrintable(finished.front()[3].toString()));
+            QCOMPARE(probe.previewUrl(path).scheme(), QStringLiteral("data"));
+            finished.clear();
+        }
+        QVERIFY(!client.available());
+    }
+
+    void relocatedModuleUsesOnlyItsPackagedPair() {
+        QTemporaryDir stage;
+        QVERIFY(stage.isValid());
+        const auto libraryRoot = stage.path() + QStringLiteral(WALLPAPER_INSTALL_LIBDIR);
+        const auto wallpaperRoot = stage.path() + QStringLiteral(WALLPAPER_INSTALL_DATADIR "/hyprshelld/wallpaper/backgrounds");
+        QVERIFY(QDir().mkpath(libraryRoot));
+        QVERIFY(QDir().mkpath(wallpaperRoot));
+        QVERIFY(QFile::copy(QStringLiteral(WALLPAPER_CLIENT_LIBRARY),
+            QDir(libraryRoot).filePath(QFileInfo(QStringLiteral(WALLPAPER_CLIENT_LIBRARY)).fileName())));
+        const auto light = QDir(wallpaperRoot).filePath("quiet-peaks-light.png");
+        const auto dark = QDir(wallpaperRoot).filePath("quiet-peaks-dark.png");
+        QVERIFY(QFile::copy(QStringLiteral(WALLPAPER_SOURCE_DIRECTORY "/quiet-peaks-light.png"), light));
+        QVERIFY(QFile::copy(QStringLiteral(WALLPAPER_SOURCE_DIRECTORY "/quiet-peaks-dark.png"), dark));
+        QProcessEnvironment environment;
+        environment.insert("LANG", "C.UTF-8");
+        environment.insert("LD_LIBRARY_PATH", libraryRoot);
+        environment.insert("DBUS_SESSION_BUS_ADDRESS", qEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS"));
+        auto inspect = [&]() {
+            QProcess process;
+            process.setProcessEnvironment(environment);
+            process.setWorkingDirectory(stage.path());
+            process.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--built-in-paths")});
+            if (!process.waitForFinished(5000) || process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
+                return QJsonObject{};
+            return QJsonDocument::fromJson(process.readAllStandardOutput()).object();
+        };
+        QCOMPARE(inspect(), (QJsonObject{{"light", QFileInfo(light).canonicalFilePath()}, {"dark", QFileInfo(dark).canonicalFilePath()}}));
+        QVERIFY(QFile::remove(light));
+        QCOMPARE(inspect(), (QJsonObject{{"light", ""}, {"dark", QFileInfo(dark).canonicalFilePath()}}));
+        QVERIFY(QFile::remove(dark));
+        QVERIFY(QDir().mkpath(light));
+        QCOMPARE(inspect(), (QJsonObject{{"light", ""}, {"dark", ""}}));
     }
 
     void validSnapshotAndMalformedReplacement() {
@@ -221,6 +283,15 @@ private slots:
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
+    if (app.arguments().size() == 2 && app.arguments()[1] == "--built-in-paths") {
+        WallpaperClient client(QDBusConnection::sessionBus(), nullptr);
+        QFile output;
+        if (!output.open(STDOUT_FILENO, QIODevice::WriteOnly)) return 2;
+        output.write(QJsonDocument(QJsonObject{{"light", client.builtInLightPath()},
+            {"dark", client.builtInDarkPath()}}).toJson(QJsonDocument::Compact));
+        output.flush();
+        return 0;
+    }
     if (app.arguments().size() == 3 && app.arguments()[1] == "--validate") {
         const auto mode = app.arguments()[2];
         if (mode == "/fake-slow") QThread::msleep(2000);

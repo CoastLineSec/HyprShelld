@@ -100,6 +100,35 @@ the supported qt6ct setup does not become light merely because an unrelated
 portal preference is light. Manual light/dark and the existing appearance
 schedules remain available; see [Appearance automation](appearance-automation.md).
 
+## Use the built-in Quiet Peaks pair
+
+The package includes **Quiet Peaks**, a coordinated mountain wallpaper pair.
+Select **All displays · default** or an editable display override, then choose
+**Use day/night pair** in **Quiet Peaks · built in**. This selects
+**Follow appearance** and fills both image choices for that assignment.
+The day/night previews let you inspect the artwork without changing the desktop.
+
+Selection changes only your draft. It preserves the assignment's fit and single
+image, other displays, chosen folders, transitions, and management's current
+on/off state. Select **Save & apply** or **Save preferences** to save the pair;
+if management is off, turn it on explicitly when you want wallpaper rendering.
+**Discard changes** restores the previous saved choices. Installing or upgrading
+HyprShelld does not automatically select this pair or change saved assignments.
+
+The original [light](../data/wallpaper/backgrounds/quiet-peaks-light.png) and
+[dark](../data/wallpaper/backgrounds/quiet-peaks-dark.png) PNGs are bundled under
+`share/hyprshelld/wallpaper/backgrounds` in the installation prefix. Their native
+sizes are 1671 × 941 and 1672 × 941 respectively; Cover and Contain scale them
+for the display. Both include a faint bottom-left Manrope HyprShelld watermark
+and a terrain-embedded Hyprland emblem with fixed blue/turquoise brand colors.
+Colord can extract shell colors from these originals but does not recolor them.
+
+If either bundled file is missing or unreadable when Settings opens, the pair
+cannot be selected. Repair or reinstall the package, then reopen Settings, or
+choose your own valid PNG/JPEG images. A failed image check shows a warning;
+the files are checked again on Save, and invalid images cannot replace the saved
+preferences.
+
 ## Animate wallpaper changes
 
 The **Wallpaper transitions** card selects one style for all displays and for

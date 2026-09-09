@@ -83,6 +83,10 @@ Page {
     readonly property url validatedPreviewSource: previewSource(selectedPreviewPath)
     readonly property string previewError: previewRecords[selectedPreviewPath] ? previewRecords[selectedPreviewPath].error : ""
     readonly property bool assignmentEditable: controlsEnabled && (selectedMonitor.length === 0 || selectedOverride)
+    readonly property string builtInLightPath: runtime.builtInLightPath || ""
+    readonly property string builtInDarkPath: runtime.builtInDarkPath || ""
+    readonly property bool builtInPairAvailable: builtInLightPath.length > 0 && builtInDarkPath.length > 0
+    readonly property bool builtInPairEnabled: active && assignmentEditable && appearanceSupported && builtInPairAvailable
     readonly property string draftIssue: {
         if (!transitionValid(draft.transition))
             return qsTr("Choose a supported transition, a duration from 100 to 2000 ms, and a direction.");
@@ -450,6 +454,17 @@ Page {
         pickerMonitor = selectedMonitor;
         imageDialog.open();
     }
+    function useBuiltInPair() {
+        if (!builtInPairEnabled)
+            return;
+        const changed = copy(draft);
+        const assignment = selectedMonitor.length > 0 ? changed.outputs[selectedMonitor] : changed.default;
+        assignment.mode = "appearance";
+        assignment.lightPath = builtInLightPath;
+        assignment.darkPath = builtInDarkPath;
+        libraryTarget = "";
+        edit(changed);
+    }
     function setMode(index) {
         if (!assignmentEditable || (index !== 0 && index !== 1) || (index === 1 && !appearanceSupported))
             return;
@@ -474,7 +489,7 @@ Page {
         previewRecords = {};
         if (!runtime || !active || !initialized)
             return;
-        validationPaths = activePaths(selectedAssignment).filter((path, index, paths) => path.length > 0 && paths.indexOf(path) === index);
+        validationPaths = activePaths(selectedAssignment).concat([builtInLightPath, builtInDarkPath]).filter((path, index, paths) => path.length > 0 && paths.indexOf(path) === index);
         if (validationPaths.length === 0)
             return;
         validationPurpose = "preview";
@@ -1040,6 +1055,11 @@ Page {
                             wrapMode: Text.Wrap
                         }
                     }
+                }
+
+                WallpaperBuiltInCard {
+                    Layout.fillWidth: true
+                    editor: root
                 }
 
                 WallpaperLibraryCard {

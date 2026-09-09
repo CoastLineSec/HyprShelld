@@ -148,6 +148,8 @@ Window {
         property string status: "ready"
         property string message: "Saved wallpaper requests were accepted by hyprpaper."
         property string transitionMessage: ""
+        property string builtInLightPath: ""
+        property string builtInDarkPath: ""
         property var displays: [
             {
                 name: "DP-1",
@@ -180,6 +182,10 @@ Window {
             return current;
         }
         function previewUrl(path) {
+            if (path.length > 0 && path === builtInLightPath)
+                return Qt.resolvedUrl("../../data/wallpaper/backgrounds/quiet-peaks-light.png");
+            if (path.length > 0 && path === builtInDarkPath)
+                return Qt.resolvedUrl("../../data/wallpaper/backgrounds/quiet-peaks-dark.png");
             return path.includes("night") ? nightIllustration.toDataURL("image/png") : illustration.toDataURL("image/png");
         }
         function localFilePath(url) {

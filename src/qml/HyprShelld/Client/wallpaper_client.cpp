@@ -3,16 +3,38 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusServiceWatcher>
 #include <QDBusVariant>
+#include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSet>
+#include <dlfcn.h>
 
 namespace HyprShelld {
 namespace {
 const QString service = QStringLiteral("org.hyprshelld.Coordinator1");
 const QString path = QStringLiteral("/org/hyprshelld/Coordinator1/Wallpaper");
 const QString interface = QStringLiteral("org.hyprshelld.Wallpaper1");
+QString builtInWallpaperDirectory() {
+    // Resolve beside the loaded module so a staged/relocated install never
+    // borrows wallpapers from another install or from the development tree.
+    Dl_info module{};
+    if (!::dladdr(reinterpret_cast<const void *>(&builtInWallpaperDirectory), &module)
+        || !module.dli_fname) return {};
+    const auto library = QFileInfo(QString::fromLocal8Bit(module.dli_fname)).canonicalFilePath();
+    if (library.isEmpty()) return {};
+    const auto directory = QFileInfo(library).absolutePath();
+    if (directory == QFileInfo(QStringLiteral(HYPRSHELLD_CLIENT_BUILD_DIRECTORY)).canonicalFilePath())
+        return QStringLiteral(HYPRSHELLD_BUILTIN_WALLPAPER_SOURCE_DIRECTORY);
+    return QDir(directory).absoluteFilePath(QStringLiteral(HYPRSHELLD_BUILTIN_WALLPAPER_RELATIVE_DIRECTORY));
+}
+QString builtInWallpaperPath(const QString &name) {
+    const auto directory = builtInWallpaperDirectory();
+    if (directory.isEmpty()) return {};
+    const QFileInfo file(QDir(directory).filePath(name));
+    return file.isFile() && file.isReadable() ? file.canonicalFilePath() : QString{};
+}
 bool text(const QJsonValue &value, qsizetype maximum, bool empty = true) {
     if (!value.isString()) return false;
     const auto string = value.toString();
@@ -60,7 +82,9 @@ bool validSnapshot(const QJsonObject &object) {
 }
 WallpaperClient::WallpaperClient(QObject *parent) : WallpaperClient(QDBusConnection::sessionBus(), parent) {}
 WallpaperClient::WallpaperClient(QDBusConnection connection, QObject *parent)
-    : QObject(parent), connection_(std::move(connection)) {
+    : QObject(parent), connection_(std::move(connection)),
+      builtInLightPath_(builtInWallpaperPath(QStringLiteral("quiet-peaks-light.png"))),
+      builtInDarkPath_(builtInWallpaperPath(QStringLiteral("quiet-peaks-dark.png"))) {
     connect(&media_, &WallpaperMediaProbe::finished, this, &WallpaperClient::validationFinished);
     connect(&discovery_, &WallpaperDisplayDiscovery::finished, this, [this](const QVariantList &displays, const QString &error) {
         if (!available_) { displays_ = displays; if (!error.isEmpty()) message_ = error; emit changed(); }
