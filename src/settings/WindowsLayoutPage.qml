@@ -1661,6 +1661,7 @@ Page {
                     AppearancePreview {
                         objectName: "windowsLayoutPreview"
                         Layout.fillWidth: true
+                        compact: root.compactPreview
                         borderSize: 1
                         rounding: 10
                         blurEnabled: true

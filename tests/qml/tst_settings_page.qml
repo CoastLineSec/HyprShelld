@@ -11728,7 +11728,44 @@ TestCase {
         verify(contentAfter.y < contentBefore.y);
     }
 
-    function test_appearanceActionsReachableAtMinimumWindow() {
+    function verifyCompactPreviewBounds(preview, frame, motion) {
+        const stage = findChild(preview, "appearancePreviewStage");
+        const summary = findChild(preview, "appearancePreviewSummary");
+        verify(stage !== null);
+        verify(summary !== null);
+        compare(preview.compact, true);
+        verify(stage.width > 0 && stage.height >= 160);
+        verify(motion.width > 0 && motion.height >= 44);
+        for (const item of [stage, summary, motion]) {
+            const position = item.mapToItem(preview, 0, 0);
+            verify(position.x >= -0.01 && position.y >= -0.01,
+                   item.objectName + " starts outside compact preview");
+            verify(position.x + item.width <= preview.width + 0.01,
+                   item.objectName + " overflows compact preview width");
+            verify(position.y + item.height <= preview.height + 0.01,
+                   item.objectName + " overflows compact preview height");
+        }
+        const summaryPosition = summary.mapToItem(preview, 0, 0);
+        const stagePosition = stage.mapToItem(preview, 0, 0);
+        verify(summaryPosition.y >= stagePosition.y + stage.height + 9.99,
+               "Compact summary must retain its gap below the stage");
+        const previewPosition = preview.mapToItem(frame, 0, 0);
+        verify(previewPosition.x >= frame.leftPadding - 0.01);
+        verify(previewPosition.y >= frame.topPadding - 0.01);
+        verify(previewPosition.x + preview.width
+               <= frame.width - frame.rightPadding + 0.01);
+        verify(previewPosition.y + preview.height
+               <= frame.height - frame.bottomPadding + 0.01);
+    }
+
+    function test_appearanceActionsReachableAtMinimumWindow_data() {
+        return [
+            { tag: "ltr", rtl: false },
+            { tag: "rtl", rtl: true }
+        ];
+    }
+
+    function test_appearanceActionsReachableAtMinimumWindow(data) {
         const testWindow = createTemporaryObject(
             appearancePageComponent,
             this,
@@ -11736,6 +11773,8 @@ TestCase {
         );
         verify(testWindow !== null);
         const page = testWindow.page;
+        page.LayoutMirroring.enabled = data.rtl;
+        page.LayoutMirroring.childrenInherit = true;
         const compactAuthority = appearanceDefaults();
         compactAuthority[page.blurBrightnessId] = Number.MIN_VALUE;
         compactAuthority[page.roundingPowerId] = 2.573;
@@ -11755,6 +11794,8 @@ TestCase {
         const content = findChild(page, "appearanceOptionsContent");
         const save = findChild(page, "saveAppearanceButton");
         const preview = findChild(page, "appearancePreview");
+        verify(scroll.height >= 100,
+               "Appearance options viewport height: " + scroll.height);
         const refresh = findChild(page, "refreshAppearanceButton");
         const source = findChild(page, "windowBorderSourceButton");
         const roundingPower = findChild(
@@ -12294,6 +12335,9 @@ TestCase {
             "source bottom " + (sourcePosition.y + source.height)
                 + " exceeds scroll bottom "
                 + (scrollPosition.y + scroll.height));
+        verifyCompactPreviewBounds(
+            preview, sticky, findChild(page, "toggleAppearanceMotionButton")
+        );
 
         scroll.contentItem.contentY = maximumContentY;
         tryCompare(scroll.contentItem, "contentY", maximumContentY);
@@ -17663,7 +17707,14 @@ TestCase {
         compare(page.draftValue(page.followMouseThresholdId), 0.625);
     }
 
-    function test_windowsActionsReachableAtMinimumWindow() {
+    function test_windowsActionsReachableAtMinimumWindow_data() {
+        return [
+            { tag: "ltr", rtl: false },
+            { tag: "rtl", rtl: true }
+        ];
+    }
+
+    function test_windowsActionsReachableAtMinimumWindow(data) {
         const testWindow = createTemporaryObject(
             windowsLayoutPageComponent,
             this,
@@ -17671,6 +17722,8 @@ TestCase {
         );
         verify(testWindow !== null);
         const page = testWindow.page;
+        page.LayoutMirroring.enabled = data.rtl;
+        page.LayoutMirroring.childrenInherit = true;
         configureWindowsPage(page);
         page.setDraftValue(page.layoutId, "master");
         page.setExactDecimalDraftValue(
@@ -17725,6 +17778,7 @@ TestCase {
         for (const card of cards)
             verify(card !== null);
         compare(page.compactPreview, true);
+        verifyCompactPreviewBounds(preview, sticky, motion);
         verify(String(disclaimer.text).includes("group bars"));
         verify(String(disclaimer.text).includes("fullscreen"));
         verify(String(disclaimer.text).includes("swallowing"));

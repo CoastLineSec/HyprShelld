@@ -2418,6 +2418,43 @@ set_tests_properties(
         TIMEOUT 120
 )
 
+# Pin the generic platform theme as well as the scale: the host's desktop
+# theme can hide minimum-window layout failures with smaller font metrics.
+foreach(scale IN ITEMS 1 1.25)
+    foreach(area IN ITEMS search-result settings-compact)
+        if(area STREQUAL "search-result")
+            set(input_file tst_search_result_geometry.qml)
+            set(selectors)
+        else()
+            set(input_file tst_settings_page.qml)
+            set(selectors
+                BarSettingsPage::test_appearanceActionsReachableAtMinimumWindow
+                BarSettingsPage::test_windowsActionsReachableAtMinimumWindow
+            )
+        endif()
+        add_test(
+            NAME "${area}-generic-scale-${scale}"
+            COMMAND
+                "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+                "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+                -- "${CMAKE_COMMAND}" -E env
+                "QT_QPA_PLATFORM=offscreen"
+                "QT_QPA_PLATFORMTHEME=generic"
+                "QT_QUICK_BACKEND=software"
+                "QSG_RENDER_LOOP=basic"
+                "QT_SCALE_FACTOR_ROUNDING_POLICY=PassThrough"
+                "QT_SCALE_FACTOR=${scale}"
+                "QML_DISABLE_DISK_CACHE=1"
+                "$<TARGET_FILE:Qt6::qmltestrunner>"
+                -import "${QT_QML_OUTPUT_DIRECTORY}"
+                -input "${CMAKE_CURRENT_SOURCE_DIR}/qml/${input_file}"
+                ${selectors}
+        )
+        set_tests_properties("${area}-generic-scale-${scale}"
+            PROPERTIES TIMEOUT 60 LABELS "qml;layout")
+    endforeach()
+endforeach()
+
 function(hyprshelld_add_visual_capture_test test_name input_file scale_factor)
     add_test(
         NAME "${test_name}"
@@ -2474,6 +2511,10 @@ hyprshelld_add_visual_capture_test(wallpaper-settings-visual tst_wallpaper_setti
 hyprshelld_add_visual_capture_test(wallpaper-settings-visual-scale-125 tst_wallpaper_settings_visual_capture.qml 1.25)
 set_tests_properties(wallpaper-settings-visual wallpaper-settings-visual-scale-125
     PROPERTIES LABELS "wallpaper;visual")
+hyprshelld_add_visual_capture_test(settings-compact-visual tst_settings_compact_visual_capture.qml 1)
+hyprshelld_add_visual_capture_test(settings-compact-visual-scale-125 tst_settings_compact_visual_capture.qml 1.25)
+set_tests_properties(settings-compact-visual settings-compact-visual-scale-125
+    PROPERTIES LABELS "settings;visual" ENVIRONMENT "QT_QPA_PLATFORMTHEME=generic;QML_XHR_ALLOW_FILE_READ=1")
 
 qt_add_executable(
     hyprshelld-settings-smoke-test

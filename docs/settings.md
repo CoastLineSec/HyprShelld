@@ -14,6 +14,12 @@ Open **HyprShelld Settings** from your application launcher. You can also run
 services are stopped, so you can inspect their state and reach recovery
 information without the bar running.
 
+At narrow window sizes, Appearance and Windows & Layout use a compact preview
+so their settings remain reachable in the scrolling area below. Controls keep
+their normal padding and interaction targets. Search result rows also reserve
+separate space for secondary actions in both left-to-right and right-to-left
+layouts.
+
 Select **Bar** in the left sidebar to see a desktop preview and change the bar
 height, shared spacing, shared shell border, or workspace switcher. The shared
 border controls its visibility and line width across the Bar and Launcher, uses

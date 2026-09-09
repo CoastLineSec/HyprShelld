@@ -46,8 +46,9 @@ AbstractButton {
     objectName: "searchResult-" + resultKind + "-" + resultId
     implicitWidth: 520
     implicitHeight: excerptText.length > 0 && !busy ? 88 : 64
-    leftPadding: 10
-    rightPadding: secondaryActionId.length > 0 ? 54 : 12
+    // Control padding is physical; reserve the mirrored action's side too.
+    leftPadding: mirrored ? (secondaryActionId.length > 0 ? 54 : 12) : 10
+    rightPadding: mirrored ? 10 : (secondaryActionId.length > 0 ? 54 : 12)
     topPadding: 7
     bottomPadding: 7
     hoverEnabled: true

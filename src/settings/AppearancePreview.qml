@@ -49,6 +49,7 @@ Control {
     property string layoutMode: "dwindle"
     property bool resizeOnBorder: false
     property bool snapEnabled: false
+    property bool compact: false
     property string summaryMode: "appearance"
     property string motionButtonObjectName: "toggleAppearanceMotionButton"
     property bool motionPaused: false
@@ -95,7 +96,7 @@ Control {
         return qsTr("Illustrative preview in a representative Dwindle layout. Border thickness %1. Corner radius %2. Window corner power %3. Blur %4. Shadows %5. Shadow range %6. Soft-shadow falloff power %7. Sharp shadow edges %8. Shadow scale %9. Horizontal shadow offset %10. Vertical shadow offset %11. Visible borders included in window-shadow bounds %12. Inactive-window dimming %13. Dimming strength %14. Active-window opacity %15. Inactive-window opacity %16. True-fullscreen opacity %17. Modal-parent dimming %18. Special-workspace dimming %19. Dim-around strength %20. Blur size %21. Blur passes %22. Blur ignores opacity %23. Optimized blur path %24. X-ray blur %25. Blur brightness %26. Blur contrast %27. Blur noise %28. Blur vibrancy %29. Dark-area vibrancy %30. Special-workspace blur %31. Popup blur %32. Popup ignore-alpha threshold %33. Input-method blur %34. Input-method ignore-alpha threshold %35. Animations %36. Motion %37. Inner window glow %38. Glow range %39. Glow falloff power %40.").arg(root.borderSize).arg(root.rounding).arg(root.exactSummaryValue(root.roundingPower)).arg(root.blurEnabled ? qsTr("on") : qsTr("off")).arg(root.shadowEnabled ? qsTr("on") : qsTr("off")).arg(root.shadowRange).arg(root.shadowRenderPower).arg(root.shadowSharp ? qsTr("on") : qsTr("off")).arg(root.exactSummaryValue(root.shadowScale)).arg(root.exactSummaryValue(root.shadowOffsetX)).arg(root.exactSummaryValue(root.shadowOffsetY)).arg(root.borderPartOfWindow ? qsTr("on") : qsTr("off")).arg(root.dimInactive ? qsTr("on") : qsTr("off")).arg(root.effectiveDimStrength.toFixed(2)).arg(root.effectiveActiveOpacity.toFixed(2)).arg(root.effectiveInactiveOpacity.toFixed(2)).arg(root.effectiveFullscreenOpacity.toFixed(2)).arg(root.dimModal ? qsTr("on") : qsTr("off")).arg(root.effectiveDimSpecial.toFixed(2)).arg(root.effectiveDimAround.toFixed(2)).arg(root.blurSize).arg(root.blurPasses).arg(root.blurIgnoreOpacity ? qsTr("on") : qsTr("off")).arg(root.blurOptimizations ? qsTr("on") : qsTr("off")).arg(root.blurXray ? qsTr("on") : qsTr("off")).arg(root.exactSummaryValue(root.blurBrightness)).arg(root.exactSummaryValue(root.blurContrast)).arg(root.exactSummaryValue(root.blurNoise)).arg(root.exactSummaryValue(root.blurVibrancy)).arg(root.exactSummaryValue(root.blurVibrancyDarkness)).arg(root.blurSpecial ? qsTr("on") : qsTr("off")).arg(root.blurPopups ? qsTr("on") : qsTr("off")).arg(root.effectiveBlurPopupsIgnoreAlpha.toFixed(2)).arg(root.blurInputMethods ? qsTr("on") : qsTr("off")).arg(root.effectiveBlurInputMethodsIgnoreAlpha.toFixed(2)).arg(root.animationsEnabled ? qsTr("on") : qsTr("off")).arg(root.motionStatus).arg(root.glowEnabled ? qsTr("on") : qsTr("off")).arg(root.glowRange).arg(root.glowRenderPower);
     }
 
-    implicitHeight: 330
+    implicitHeight: compact ? 250 : 330
 
     function boundedUnitValue(value) {
         return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
@@ -228,7 +229,7 @@ Control {
 
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.minimumHeight: 240
+            Layout.minimumHeight: root.compact ? 160 : 240
             radius: 14
             color: "#111722"
             border.color: root.palette.mid

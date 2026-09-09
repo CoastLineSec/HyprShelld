@@ -2272,6 +2272,7 @@ Page {
                     AppearancePreview {
                         objectName: "appearancePreview"
                         Layout.fillWidth: true
+                        compact: root.compactPreview
                         borderSize: Number(
                             root.draftValue(root.borderSizeId)
                         ) || 0
