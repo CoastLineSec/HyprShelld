@@ -72,6 +72,8 @@ anchorToken(const Searchd::SettingsRouteAnchor anchor) {
     return QStringLiteral("visuals");
   case Anchor::AppearanceAnimations:
     return QStringLiteral("animations");
+  case Anchor::AppearanceColors:
+    return QStringLiteral("colors");
   case Anchor::InputGlobal:
     return QStringLiteral("global");
   case Anchor::InputDevices:

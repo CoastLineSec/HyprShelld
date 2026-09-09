@@ -138,8 +138,12 @@ WallpaperDisplayDiscovery::WallpaperDisplayDiscovery(QObject *parent, const QStr
     });
 }
 WallpaperDisplayDiscovery::~WallpaperDisplayDiscovery() { pending_ = false; stop(process_); }
+QVariantMap WallpaperDisplayDiscovery::geometryForOutput(const QString &name) const {
+    return geometries_.value(name);
+}
 void WallpaperDisplayDiscovery::refresh() {
     if (pending_) return;
+    geometries_.clear();
     if (qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE")) {
         emit finished({}, QStringLiteral("No Hyprland session is available."));
         return;
@@ -160,14 +164,22 @@ void WallpaperDisplayDiscovery::finish(const QString &error) {
     response_ += process_.readAllStandardOutput();
     stop(process_);
     QVariantList displays;
+    geometries_.clear();
     QString message = error;
     if (message.isEmpty() && response_.size() <= 512 * 1024) {
         const auto parsed = Hyprland::parseConnectedDisplayTopology(response_);
         if (!parsed) message = QStringLiteral("Hyprland returned an unsupported display inventory.");
-        else for (const auto &display : parsed.value->outputs)
-            if (display.enabled) displays.append(QVariantMap{{"name", display.selector}, {"description", display.description},
-                {"width", display.transform % 2 ? display.height : display.width},
-                {"height", display.transform % 2 ? display.width : display.height}});
+        else for (const auto &display : parsed.value->outputs) {
+            if (!display.enabled) continue;
+            const auto width = display.transform % 2 ? display.height : display.width;
+            const auto height = display.transform % 2 ? display.width : display.height;
+            displays.append(QVariantMap{{"name", display.selector}, {"description", display.description},
+                {"width", width}, {"height", height}});
+            // QScreen may expose an integer backing scale even when Hyprland
+            // renders at a fractional scale. Keep native geometry internally;
+            // the existing four-field Settings display projection is unchanged.
+            geometries_.insert(display.selector, QVariantMap{{"width", width}, {"height", height}, {"scale", display.scale}});
+        }
     } else if (message.isEmpty()) message = QStringLiteral("Display discovery exceeded its limit.");
     emit finished(displays, message);
 }

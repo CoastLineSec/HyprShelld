@@ -244,17 +244,33 @@ AbstractButton {
     }
 
     HoverHandler {
+        property point lastScenePosition
+        property bool positionKnown: false
         blocking: false
 
         onHoveredChanged: {
             if (hovered) {
+                lastScenePosition = point.scenePosition;
+                positionKnown = true;
                 root.pointerMoved();
                 if (!root.selected)
                     root.selectionRequested();
+            } else {
+                positionKnown = false;
             }
         }
         onPointChanged: {
-            if (hovered && !root.selected) {
+            if (!hovered)
+                return;
+            // Point updates also occur with a stationary cursor. Those must
+            // not replace a selection the user just moved with the keyboard.
+            const position = point.scenePosition;
+            const moved = !positionKnown
+                || position.x !== lastScenePosition.x
+                || position.y !== lastScenePosition.y;
+            lastScenePosition = position;
+            positionKnown = true;
+            if (moved && !root.selected) {
                 root.pointerMoved();
                 root.selectionRequested();
             }

@@ -75,6 +75,24 @@ private slots:
         QCOMPARE(client.status(), QStringLiteral("unavailable"));
     }
 
+    void animationFallbackIsSeparateFromSuccessfulWallpaperStatus() {
+        WallpaperClient client(QDBusConnection::sessionBus(), nullptr);
+        auto object = QJsonDocument::fromJson(snapshot().toUtf8()).object();
+        object.insert("transitionStatus", "static");
+        object.insert("transitionMessage", "Animation surface unavailable; using hyprpaper.");
+        QVERIFY(receive(client, QString::fromUtf8(QJsonDocument(object).toJson())));
+        QCOMPARE(client.status(), QStringLiteral("ready"));
+        QCOMPARE(client.transitionStatus(), QStringLiteral("static"));
+        QVERIFY(!client.transitionMessage().isEmpty());
+        object.insert("transitionStatus", "invented");
+        QVERIFY(receive(client, QString::fromUtf8(QJsonDocument(object).toJson())));
+        QCOMPARE(client.status(), QStringLiteral("unavailable"));
+        QVERIFY(client.transitionMessage().isEmpty());
+        QVERIFY(receive(client, snapshot()));
+        QCOMPARE(client.status(), QStringLiteral("ready"));
+        QCOMPARE(client.transitionStatus(), QStringLiteral("idle"));
+    }
+
     void fileUrlsPreserveLiteralCharacters() {
         WallpaperClient client(QDBusConnection::sessionBus(), nullptr);
         const auto path = QString::fromUtf8("/tmp/雪, blue #1%.png");

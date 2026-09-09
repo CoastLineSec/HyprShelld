@@ -80,6 +80,196 @@ class ConfigStoreTest final : public QObject {
   Q_OBJECT
 
 private slots:
+  void colorSettingsMigrateFormatThirteenWithoutChangingRevision_data() {
+    QTest::addColumn<bool>("recover");
+    QTest::newRow("active") << false;
+    QTest::newRow("recovery") << true;
+  }
+
+  void colorSettingsMigrateFormatThirteenWithoutChangingRevision() {
+    QFETCH(bool, recover);
+    using namespace HyprShelld;
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    const auto initial = store.load();
+    QVERIFY(initial.success);
+    auto previous = initial.state;
+    previous.revision = 9007199254740993ULL;
+    previous.barHeight = 57;
+    previous.appearanceMode = QStringLiteral("dark");
+    previous.wallpaper.defaultAssignment = {.path = QStringLiteral("/missing/single.png"),
+        .fit = QStringLiteral("contain"), .mode = QStringLiteral("appearance"),
+        .lightPath = QStringLiteral("/missing/light.png"), .darkPath = QStringLiteral("/missing/dark.jpg")};
+    previous.wallpaper.transition = {QStringLiteral("circle"), 1357, QStringLiteral("down")};
+    previous.wallpaper.folders = {QStringLiteral("/missing/retained")};
+    previous.searchExperience.webEngine = QStringLiteral("mojeek");
+    QString error;
+    QVERIFY2(store.persist(initial.state, previous, std::nullopt, error), qPrintable(error));
+    auto object = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    object.insert(QStringLiteral("formatVersion"), 13);
+    object.remove(QStringLiteral("colors"));
+    object.remove(QStringLiteral("recentColors"));
+    const auto bytes = QJsonDocument(object).toJson();
+    QVERIFY(writeFile(paths.activeFile, recover ? QByteArrayLiteral("damaged") : bytes));
+    QVERIFY(writeFile(paths.recoveryFile, bytes));
+    const auto loaded = store.load();
+    QVERIFY2(loaded.success, qPrintable(loaded.error));
+    QCOMPARE(loaded.state, previous);
+    QCOMPARE(loaded.recoveryState, recover ? ConfigRecoveryState::Recovered : ConfigRecoveryState::Normal);
+    QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+    const auto migrated = readFile(paths.activeFile);
+    QCOMPARE(QJsonDocument::fromJson(migrated).object().value(QStringLiteral("formatVersion")).toInt(), 14);
+    QCOMPARE(store.load().state, previous);
+    QCOMPARE(readFile(paths.activeFile), migrated);
+  }
+
+  void colorsAndRecentsPersistRecoverAndRejectInvalidInputs() {
+    using namespace HyprShelld;
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    const auto loaded = store.load();
+    QVERIFY(loaded.success);
+    auto changed = loaded.state;
+    changed.revision = 1;
+    changed.colors.source = QStringLiteral("wallpaper");
+    changed.colors.wallpaper = {QStringLiteral("images"), QStringLiteral("DP-7"),
+                                QStringLiteral("/missing/day.png"), QStringLiteral("/missing/night.jpg")};
+    changed.colors.preset = QStringLiteral("purple");
+    auto override = *Colors::parseHex(QStringLiteral("#123456"));
+    override.alpha = 0.375;
+    changed.colors.darkOverrides.insert(QStringLiteral("outline"), override);
+    changed.recentColors.append(override);
+    QString error;
+    QVERIFY2(store.persist(loaded.state, changed, std::nullopt, error), qPrintable(error));
+    QCOMPARE(store.load().state, changed);
+    const auto saved = readFile(paths.activeFile);
+    auto invalid = changed;
+    invalid.revision = 2;
+    invalid.colors.darkOverrides.insert(QStringLiteral("arbitrary"), override);
+    QVERIFY(!store.persist(changed, invalid, std::nullopt, error));
+    QCOMPARE(readFile(paths.activeFile), saved);
+    invalid = changed;
+    invalid.recentColors.append(override);
+    QVERIFY(!store.persist(changed, invalid, std::nullopt, error));
+    QCOMPARE(readFile(paths.activeFile), saved);
+    auto duplicate = saved;
+    duplicate.replace("\"colors\":{", "\"colors\":{\"source\":\"custom\",");
+    QVERIFY(duplicate != saved);
+    QVERIFY(writeFile(paths.activeFile, duplicate));
+    const auto recovered = store.load();
+    QVERIFY(recovered.success);
+    QCOMPARE(recovered.recoveryState, ConfigRecoveryState::Recovered);
+    QCOMPARE(recovered.state, changed);
+  }
+
+  void wallpaperTransitionPresetsRoundTripWithoutFilesystemAccess() {
+    using namespace HyprShelld;
+    WallpaperConfig config;
+    QCOMPARE(config.transition.effect, QStringLiteral("crossfade"));
+    QCOMPARE(config.transition.durationMs, 500);
+    QCOMPARE(config.transition.direction, QStringLiteral("left"));
+    QString error;
+    for (const auto &effect : {"none", "crossfade", "slide", "wipe", "zoom", "circle"}) {
+      for (const auto &direction : {"left", "right", "up", "down"}) {
+        for (const auto duration : {100, 501, 2000}) {
+          config.transition = {QString::fromLatin1(effect), duration, QString::fromLatin1(direction)};
+          QVERIFY(isValidWallpaperConfig(config));
+          const auto parsed = wallpaperConfigFromJson(wallpaperConfigToJson(config), error);
+          QVERIFY2(parsed.has_value(), qPrintable(error));
+          QCOMPARE(*parsed, config);
+        }
+      }
+    }
+  }
+
+  void rejectsMalformedWallpaperTransitions_data() {
+    QTest::addColumn<QJsonValue>("transition");
+    const auto valid = HyprShelld::WallpaperSettings::transitionToObject({});
+    QTest::newRow("null") << QJsonValue(QJsonValue::Null);
+    QTest::newRow("array") << QJsonValue(QJsonArray{});
+    QTest::newRow("string") << QJsonValue(QStringLiteral("crossfade"));
+    for (const auto &field : {QStringLiteral("effect"), QStringLiteral("durationMs"), QStringLiteral("direction")}) {
+      auto missing = valid;
+      missing.remove(field);
+      QTest::newRow(qPrintable(QStringLiteral("missing-") + field)) << QJsonValue(missing);
+    }
+    auto extra = valid;
+    extra.insert(QStringLiteral("shader"), QStringLiteral("anything"));
+    QTest::newRow("extra") << QJsonValue(extra);
+    for (const auto &value : {QJsonValue(99), QJsonValue(2001), QJsonValue(500.5),
+                              QJsonValue(true), QJsonValue(QStringLiteral("500"))}) {
+      auto changed = valid;
+      changed.insert(QStringLiteral("durationMs"), value);
+      QTest::newRow(qPrintable(QStringLiteral("duration-%1").arg(QString::fromUtf8(QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact))))) << QJsonValue(changed);
+    }
+    auto effect = valid;
+    effect.insert(QStringLiteral("effect"), QStringLiteral("random"));
+    QTest::newRow("unknown-effect") << QJsonValue(effect);
+    auto direction = valid;
+    direction.insert(QStringLiteral("direction"), QStringLiteral("diagonal"));
+    QTest::newRow("unknown-direction") << QJsonValue(direction);
+  }
+
+  void rejectsMalformedWallpaperTransitions() {
+    QFETCH(QJsonValue, transition);
+    auto object = HyprShelld::wallpaperConfigToObject({});
+    object.insert(QStringLiteral("transition"), transition);
+    QString error;
+    QVERIFY(!HyprShelld::wallpaperConfigFromJson(QString::fromUtf8(QJsonDocument(object).toJson()), error));
+    QVERIFY(!error.isEmpty());
+  }
+
+  void migratesFormatTwelveTransitionsWithoutAdvancingRevision_data() {
+    QTest::addColumn<bool>("recover");
+    QTest::newRow("active") << false;
+    QTest::newRow("last-good") << true;
+  }
+
+  void migratesFormatTwelveTransitionsWithoutAdvancingRevision() {
+    QFETCH(bool, recover);
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    const auto initial = store.load();
+    QVERIFY(initial.success);
+    auto previous = initial.state;
+    previous.barHeight = 53;
+    previous.appearanceMode = QStringLiteral("light");
+    previous.searchExperience.webEngine = QStringLiteral("qwant");
+    previous.wallpaper.defaultAssignment.path = QStringLiteral("/missing/kept.png");
+    previous.wallpaper.folders = {QStringLiteral("/missing/selected")};
+    previous.revision = 9007199254740993ULL;
+    QString error;
+    QVERIFY(store.persist(initial.state, previous, std::nullopt, error));
+    auto object = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    object.insert(QStringLiteral("formatVersion"), 12);
+    auto wallpaper = object.value(QStringLiteral("wallpaper")).toObject();
+    wallpaper.remove(QStringLiteral("transition"));
+    object.insert(QStringLiteral("wallpaper"), wallpaper);
+    const auto bytes = QJsonDocument(object).toJson();
+    QVERIFY(writeFile(paths.activeFile, recover ? QByteArrayLiteral("damaged") : bytes));
+    QVERIFY(writeFile(paths.recoveryFile, bytes));
+    const auto migrated = store.load();
+    QVERIFY2(migrated.success, qPrintable(migrated.error));
+    QCOMPARE(migrated.state, previous);
+    QCOMPARE(migrated.recoveryState, recover ? ConfigRecoveryState::Recovered : ConfigRecoveryState::Normal);
+    QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+    const auto migratedBytes = readFile(paths.activeFile);
+    QCOMPARE(QJsonDocument::fromJson(migratedBytes).object().value(QStringLiteral("formatVersion")).toInteger(), 14);
+    QCOMPARE(store.load().state, previous);
+    QCOMPARE(readFile(paths.activeFile), migratedBytes);
+    auto changed = previous;
+    changed.wallpaper.transition = {QStringLiteral("wipe"), 1375, QStringLiteral("up")};
+    ++changed.revision;
+    QVERIFY(store.persist(previous, changed, std::nullopt, error));
+    QCOMPARE(store.load().state, changed);
+  }
+
   void wallpaperGrammarPreservesPathsAndRejectsAmbiguity() {
     using namespace HyprShelld;
     WallpaperConfig config{
@@ -220,10 +410,11 @@ private slots:
     QVERIFY(!isValidWallpaperConfig(config));
     auto legacy = wallpaperConfigToObject(WallpaperConfig{});
     legacy.remove(QStringLiteral("folders"));
+    legacy.remove(QStringLiteral("transition"));
     parsed = wallpaperConfigFromJson(QString::fromUtf8(QJsonDocument(legacy).toJson()), error);
     QVERIFY2(parsed.has_value(), qPrintable(error));
     QVERIFY(parsed->folders.isEmpty());
-    QCOMPARE(wallpaperConfigToObject(*parsed).size(), 4);
+    QCOMPARE(wallpaperConfigToObject(*parsed).size(), 5);
     auto duplicate = wallpaperConfigToJson(WallpaperConfig{});
     duplicate.replace(QStringLiteral("\"folders\":[]"),
                       QStringLiteral("\"folders\":[],\"f\\u006flders\":[]"));
@@ -348,6 +539,7 @@ private slots:
     object.insert(QStringLiteral("formatVersion"), 11);
     auto wallpaper = object.value(QStringLiteral("wallpaper")).toObject();
     wallpaper.remove(QStringLiteral("folders"));
+    wallpaper.remove(QStringLiteral("transition"));
     object.insert(QStringLiteral("wallpaper"), wallpaper);
     const auto oldBytes = QJsonDocument(object).toJson();
     QVERIFY(writeFile(paths.activeFile, recover ? QByteArrayLiteral("damaged") : oldBytes));
@@ -358,7 +550,7 @@ private slots:
     QCOMPARE(migrated.recoveryState, recover ? ConfigRecoveryState::Recovered : ConfigRecoveryState::Normal);
     const auto stored = readFile(paths.activeFile);
     QCOMPARE(stored, readFile(paths.recoveryFile));
-    QCOMPARE(QJsonDocument::fromJson(stored).object().value(QStringLiteral("formatVersion")).toInteger(), 12);
+    QCOMPARE(QJsonDocument::fromJson(stored).object().value(QStringLiteral("formatVersion")).toInteger(), 14);
     QCOMPARE(QJsonDocument::fromJson(stored).object().value(QStringLiteral("wallpaper"))
                  .toObject().value(QStringLiteral("folders")), QJsonValue(QJsonArray{}));
     QCOMPARE(store.load().state, previous);
@@ -557,6 +749,7 @@ private slots:
     snapshot.insert(QStringLiteral("formatVersion"), 10);
     auto wallpaper = wallpaperConfigToObject(previous.wallpaper);
     wallpaper.remove(QStringLiteral("folders"));
+    wallpaper.remove(QStringLiteral("transition"));
     const auto legacyAssignment = [](QJsonObject assignment) {
       assignment.remove(QStringLiteral("mode"));
       assignment.remove(QStringLiteral("lightPath"));
@@ -580,7 +773,7 @@ private slots:
     const auto stored = readFile(paths.activeFile);
     QCOMPARE(stored, readFile(paths.recoveryFile));
     const auto object = QJsonDocument::fromJson(stored).object();
-    QCOMPARE(object.value(QStringLiteral("formatVersion")).toInteger(), 12);
+    QCOMPARE(object.value(QStringLiteral("formatVersion")).toInteger(), 14);
     QCOMPARE(object.value(QStringLiteral("wallpaper")).toObject(),
              wallpaperConfigToObject(previous.wallpaper));
     QCOMPARE(store.load().state, previous);
@@ -611,7 +804,7 @@ private slots:
     QCOMPARE(migrated.state.wallpaper, HyprShelld::WallpaperConfig());
     QCOMPARE(migrated.recoveryState, ConfigRecoveryState::Normal);
     QCOMPARE(QJsonDocument::fromJson(readFile(paths.activeFile)).object()
-                 .value(QStringLiteral("formatVersion")).toInteger(), 12);
+                 .value(QStringLiteral("formatVersion")).toInteger(), 14);
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
   }
 
@@ -647,8 +840,8 @@ private slots:
 
     const auto object =
         QJsonDocument::fromJson(readFile(paths.activeFile)).object();
-    QCOMPARE(object.size(), 17);
-    QCOMPARE(object.value(QStringLiteral("formatVersion")).toInteger(), 12);
+    QCOMPARE(object.size(), 19);
+    QCOMPARE(object.value(QStringLiteral("formatVersion")).toInteger(), 14);
     QCOMPARE(object.value(QStringLiteral("wallpaper")).toObject(),
              HyprShelld::wallpaperConfigToObject(HyprShelld::WallpaperConfig()));
     QCOMPARE(object.value(QStringLiteral("revision")).toString(),
@@ -1150,7 +1343,7 @@ private slots:
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
     const auto migrated =
         QJsonDocument::fromJson(readFile(paths.activeFile)).object();
-    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 12);
+    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 14);
     QCOMPARE(migrated.value(QStringLiteral("revision")).toString(),
              QStringLiteral("7"));
     QCOMPARE(migrated.value(QStringLiteral("barHeight")).toInteger(), height);
@@ -1202,7 +1395,7 @@ private slots:
 
     const auto migratedBytes = readFile(paths.activeFile);
     const auto migrated = QJsonDocument::fromJson(migratedBytes).object();
-    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 12);
+    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 14);
     QCOMPARE(migrated.value(QStringLiteral("revision")).toString(),
              QStringLiteral("9"));
     QCOMPARE(migrated.value(QStringLiteral("shellInnerSpacing")).toInteger(),
@@ -1287,7 +1480,7 @@ private slots:
     QCOMPARE(readFile(paths.recoveryFile), activeBytes);
     for (const auto &path : {paths.activeFile, paths.recoveryFile}) {
       const auto migrated = QJsonDocument::fromJson(readFile(path)).object();
-      QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 12);
+      QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 14);
       QCOMPARE(migrated.value(QStringLiteral("revision")).toString(),
                QStringLiteral("23"));
       QCOMPARE(migrated.value(QStringLiteral("appearanceMode")).toString(),
@@ -1326,7 +1519,7 @@ private slots:
 
     const auto migratedBytes = readFile(paths.activeFile);
     const auto migrated = QJsonDocument::fromJson(migratedBytes).object();
-    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 12);
+    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 14);
     QCOMPARE(migrated.value(QStringLiteral("revision")).toString(),
              QStringLiteral("29"));
     QCOMPARE(
@@ -1396,7 +1589,7 @@ private slots:
     const auto migratedBytes = readFile(paths.activeFile);
     const auto migratedObject = QJsonDocument::fromJson(migratedBytes).object();
     QCOMPARE(migratedObject.value(QStringLiteral("formatVersion")).toInteger(),
-             12);
+             14);
     QCOMPARE(migratedObject.value(QStringLiteral("revision")).toString(),
              QStringLiteral("44"));
     QCOMPARE(migratedObject.value(QStringLiteral("launcherFavoriteDesktopIds"))
@@ -1478,7 +1671,7 @@ private slots:
                  .object()
         .value(QStringLiteral("formatVersion"))
                  .toInteger(),
-             12);
+             14);
   }
 
   void migratesFormatEightMediaSearchDefaultsWithoutAdvancingRevision() {
@@ -1530,7 +1723,7 @@ private slots:
                  .object()
         .value(QStringLiteral("formatVersion"))
                  .toInteger(),
-             12);
+             14);
   }
 
   void recoversAndMigratesFormatTwoSpacingWithoutAdvancingRevision() {
@@ -1557,7 +1750,7 @@ private slots:
                  .object()
         .value(QStringLiteral("formatVersion"))
                  .toInteger(),
-             12);
+             14);
   }
 
   void extractsExactLegacyWorkspaceSettingsAndIgnoresRetiredPadding() {
@@ -1589,7 +1782,7 @@ private slots:
                  .object()
         .value(QStringLiteral("formatVersion"))
                  .toInteger(),
-             12);
+             14);
 
     const auto repairedRecovery =
         QJsonDocument::fromJson(readFile(paths.recoveryFile)).object();
@@ -2108,7 +2301,7 @@ private slots:
     QVERIFY(ConfigStore(paths).load().success);
 
     const QByteArray future(
-        "{\"formatVersion\":13,\"revision\":\"9\",\"barHeight\":80}\n");
+        "{\"formatVersion\":15,\"revision\":\"9\",\"barHeight\":80}\n");
     QVERIFY(writeFile(paths.activeFile, future));
 
     const auto loaded = ConfigStore(paths).load();
@@ -2126,7 +2319,7 @@ private slots:
 
     const auto active = readFile(paths.activeFile);
     const QByteArray future(
-        "{\"formatVersion\":13,\"revision\":\"9\",\"barHeight\":80}\n");
+        "{\"formatVersion\":15,\"revision\":\"9\",\"barHeight\":80}\n");
     QVERIFY(writeFile(paths.recoveryFile, future));
 
     const auto loaded = ConfigStore(paths).load();
@@ -2162,7 +2355,7 @@ private slots:
                  .object()
         .value(QStringLiteral("formatVersion"))
                  .toInteger(),
-             12);
+             14);
   }
 
   void defaultsSemanticallyDamagedCoreState_data() {

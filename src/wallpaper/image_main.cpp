@@ -1,4 +1,7 @@
 #include <QCoreApplication>
+#include "color/color_core.h"
+#include <QColorSpace>
+#include <QCryptographicHash>
 #include <QBuffer>
 #include <QDir>
 #include <QFile>
@@ -6,9 +9,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPainter>
 #include <QRegularExpression>
 #include <cerrno>
 #include <csignal>
+#include <cmath>
 #include <algorithm>
 #include <dirent.h>
 #include <fcntl.h>
@@ -22,6 +27,8 @@ namespace {
 constexpr qsizetype maximumFolderResponseBytes = 2 * 1024 * 1024;
 constexpr qsizetype maximumFolderCandidates = 4096;
 constexpr qsizetype maximumDirectoryEntries = 20000;
+constexpr qint64 maximumTransitionPixels = 8 * 1024 * 1024;
+constexpr qsizetype maximumTransitionPngBytes = 32 * 1024 * 1024;
 
 bool validLocalPath(const QString &path) {
     if (!path.startsWith('/') || path.toUtf8().size() > 4096 || QDir::cleanPath(path) != path
@@ -37,6 +44,11 @@ bool imageFileName(const QString &name) {
 QString sourceIdentity(const struct stat &directory, const struct stat &file) {
     return QStringList{QString::number(directory.st_dev), QString::number(directory.st_ino),
         QString::number(file.st_dev), QString::number(file.st_ino), QString::number(file.st_size),
+        QString::number(file.st_mtim.tv_sec), QString::number(file.st_mtim.tv_nsec),
+        QString::number(file.st_ctim.tv_sec), QString::number(file.st_ctim.tv_nsec)}.join(':');
+}
+QString imageIdentity(const struct stat &file) {
+    return QStringList{QString::number(file.st_dev), QString::number(file.st_ino), QString::number(file.st_size),
         QString::number(file.st_mtim.tv_sec), QString::number(file.st_mtim.tv_nsec),
         QString::number(file.st_ctim.tv_sec), QString::number(file.st_ctim.tv_nsec)}.join(':');
 }
@@ -105,14 +117,46 @@ int listFolder(const QString &path) {
     for (const auto &candidate : candidates) entries.append(candidate);
     return folderResult(entries);
 }
-int result(bool valid, const QString &message, QSize size = {}, const QByteArray &preview = {}) {
+int result(bool valid, const QString &message, QSize size = {}, const QByteArray &preview = {}, const QString &identity = {}) {
     QFile output;
     if (!output.open(STDOUT_FILENO, QIODevice::WriteOnly)) return 1;
-    const auto bytes = QJsonDocument(QJsonObject{{"valid", valid}, {"message", message},
+    QJsonObject object{{"valid", valid}, {"message", message},
         {"width", size.width()}, {"height", size.height()},
-        {"preview", QString::fromLatin1(preview.toBase64())}}).toJson(QJsonDocument::Compact);
+        {"preview", QString::fromLatin1(preview.toBase64())}};
+    if (!identity.isEmpty()) object.insert("identity", identity);
+    const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
     if (output.write(bytes) != bytes.size() || !output.flush()) return 1;
     return valid ? 0 : 1;
+}
+QImage prepareImage(const QImage &image, const QSize &size, const QString &fit, double scale) {
+    QImage output(size, QImage::Format_RGB32);
+    if (output.isNull()) return {};
+    output.fill(Qt::black);
+    QPainter painter(&output);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    if (fit == "tile") {
+        // Hyprpaper repeats source pixels in logical, not physical, units.
+        QBrush brush(image);
+        brush.setTransform(QTransform::fromScale(scale, scale));
+        painter.fillRect(output.rect(), brush);
+    } else if (fit == "contain") {
+        const double ratio = std::min(double(size.width()) / image.width(), double(size.height()) / image.height());
+        const double width = image.width() * ratio;
+        const double height = image.height() * ratio;
+        const double x = (size.width() - width) / 2;
+        const double y = (size.height() - height) / 2;
+        // Hyprtoolkit rounds each physical edge, then derives the extent.
+        // Rounding width independently can shift the far edge by one pixel.
+        const QRect target(qRound(x), qRound(y), qRound(x + width) - qRound(x), qRound(y + height) - qRound(y));
+        painter.drawImage(target, image);
+    } else {
+        const double ratio = std::max(double(size.width()) / image.width(), double(size.height()) / image.height());
+        const double width = size.width() / ratio;
+        const double height = size.height() / ratio;
+        painter.drawImage(QRectF(output.rect()), image,
+            QRectF((image.width() - width) / 2, (image.height() - height) / 2, width, height));
+    }
+    return output;
 }
 bool limits() {
     const rlimit memory{512ULL * 1024 * 1024, 512ULL * 1024 * 1024};
@@ -146,8 +190,24 @@ int main(int argc, char **argv) {
         return listFolder(args[2]);
     }
     const bool libraryEntry = args.size() == 4 && args[1] == "--validate-entry";
-    if ((!libraryEntry && (args.size() != 3 || args[1] != "--validate")) || !args[2].startsWith('/') || !limits())
+    const bool preparation = args.size() == 7 && args[1] == "--prepare";
+    const bool extraction = args.size() == 3 && args[1] == "--colors";
+    if ((!preparation && !libraryEntry && !extraction && (args.size() != 3 || args[1] != "--validate"))
+        || !args[2].startsWith('/') || !limits())
         return result(false, QStringLiteral("Wallpaper validation is unavailable."));
+    QSize preparationSize;
+    double preparationScale = 1;
+    if (preparation) {
+        bool widthValid = false, heightValid = false, scaleValid = false;
+        preparationSize = QSize(args[3].toInt(&widthValid), args[4].toInt(&heightValid));
+        preparationScale = args[6].toDouble(&scaleValid);
+        if (!validLocalPath(args[2]) || !widthValid || !heightValid || preparationSize.width() < 1
+            || preparationSize.height() < 1 || preparationSize.width() > 4096 || preparationSize.height() > 4096
+            || qint64(preparationSize.width()) * preparationSize.height() > maximumTransitionPixels
+            || !scaleValid || !std::isfinite(preparationScale) || preparationScale < 0.1 || preparationScale > 10
+            || (args[5] != "cover" && args[5] != "contain" && args[5] != "tile"))
+            return result(false, QStringLiteral("Transition images require Cover, Contain or Tile and an output up to 4096 pixels per side and 8 megapixels."));
+    }
     int directoryDescriptor = -1;
     struct stat directoryInfo{};
     QByteArray leaf;
@@ -200,17 +260,19 @@ int main(int argc, char **argv) {
             || !file.seek(position))
             return result(false, QStringLiteral("The JPEG is incomplete or has an unsupported ending."));
     }
-    const auto image = reader.read();
+    auto image = reader.read();
     if (image.isNull()) return result(false, QStringLiteral("The image is corrupt or exceeds decoding limits."));
     struct stat after{}, current{};
     if (fstat(descriptor, &after) != 0 || info.st_size != after.st_size
         || info.st_mtim.tv_sec != after.st_mtim.tv_sec || info.st_mtim.tv_nsec != after.st_mtim.tv_nsec
+        || info.st_ctim.tv_sec != after.st_ctim.tv_sec || info.st_ctim.tv_nsec != after.st_ctim.tv_nsec
         || (libraryEntry ? fstatat(directoryDescriptor, leaf.constData(), &current, AT_SYMLINK_NOFOLLOW)
                          : stat(QFile::encodeName(args[2]).constData(), &current)) != 0
         || !S_ISREG(current.st_mode)
         || info.st_dev != current.st_dev || info.st_ino != current.st_ino
         || info.st_size != current.st_size || info.st_mtim.tv_sec != current.st_mtim.tv_sec
-        || info.st_mtim.tv_nsec != current.st_mtim.tv_nsec)
+        || info.st_mtim.tv_nsec != current.st_mtim.tv_nsec || info.st_ctim.tv_sec != current.st_ctim.tv_sec
+        || info.st_ctim.tv_nsec != current.st_ctim.tv_nsec)
         return result(false, QStringLiteral("The image changed during validation. Try again."));
     if (libraryEntry) {
         struct stat currentDirectory{};
@@ -220,6 +282,53 @@ int main(int argc, char **argv) {
             || sourceIdentity(directoryInfo, after) != args[3])
             return result(false, QStringLiteral("The library image or folder changed. Refresh the folder."));
         close(directoryDescriptor);
+    }
+    if (extraction) {
+        if (image.colorSpace().isValid()) {
+            image = image.convertedToColorSpace(QColorSpace::SRgb);
+            if (image.isNull()) return result(false, QStringLiteral("The image color profile cannot be converted to sRGB."));
+        }
+        const auto sample = image.scaled(QSize(150, 150), Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                                .convertToFormat(QImage::Format_RGBA8888);
+        QVector<HyprShelld::Colors::HistogramColor> pixels;
+        pixels.reserve(sample.width() * sample.height());
+        for (int y = 0; y < sample.height(); ++y) {
+            const auto *row = sample.constScanLine(y);
+            for (int x = 0; x < sample.width(); ++x) {
+                const auto *p = row + x * 4;
+                pixels.append({{p[0] / 255.0, p[1] / 255.0, p[2] / 255.0, p[3] / 255.0}, 1});
+            }
+        }
+        const auto histogram = HyprShelld::Colors::quantize(pixels);
+        if (histogram.isEmpty()) return result(false, QStringLiteral("The image has no visible pixels to sample."));
+        QJsonArray swatches;
+        for (const auto &entry : histogram)
+            swatches.append(QJsonObject{{"color", HyprShelld::Colors::colorToJson(entry.color)}, {"population", entry.population}});
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        if (!file.seek(0) || !hash.addData(&file))
+            return result(false, QStringLiteral("The image could not be read completely."));
+        if (fstat(descriptor, &after) != 0 || stat(QFile::encodeName(args[2]).constData(), &current) != 0
+            || imageIdentity(info) != imageIdentity(after) || imageIdentity(info) != imageIdentity(current))
+            return result(false, QStringLiteral("The image changed during color extraction. Try again."));
+        const auto bytes = QJsonDocument(QJsonObject{{"valid", true}, {"identity", imageIdentity(info)},
+            {"sha256", QString::fromLatin1(hash.result().toHex())}, {"swatches", swatches},
+            {"algorithmVersion", HyprShelld::Colors::AlgorithmVersion}}).toJson(QJsonDocument::Compact);
+        QFile output;
+        return output.open(STDOUT_FILENO, QIODevice::WriteOnly) && output.write(bytes) == bytes.size() && output.flush() ? 0 : 1;
+    }
+    if (preparation) {
+        const auto prepared = prepareImage(image, preparationSize, args[5], preparationScale);
+        image = {};
+        if (prepared.isNull()) return result(false, QStringLiteral("The transition image exceeds preparation limits."));
+        QByteArray png;
+        QBuffer buffer(&png);
+        if (!buffer.open(QIODevice::WriteOnly) || !prepared.save(&buffer, "PNG") || png.size() > maximumTransitionPngBytes)
+            return result(false, QStringLiteral("A bounded transition image could not be created."));
+        // Encoding may take time; do not publish stale source identity after it.
+        if (fstat(descriptor, &after) != 0 || stat(QFile::encodeName(args[2]).constData(), &current) != 0
+            || imageIdentity(info) != imageIdentity(after) || imageIdentity(info) != imageIdentity(current))
+            return result(false, QStringLiteral("The image changed during preparation. Try again."));
+        return result(true, QStringLiteral("Transition image prepared."), preparationSize, png, imageIdentity(info));
     }
     const auto thumbnail = image.scaled(QSize(512, 512), Qt::KeepAspectRatio, Qt::SmoothTransformation);
     QByteArray preview;

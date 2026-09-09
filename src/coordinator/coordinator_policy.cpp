@@ -9,6 +9,7 @@ const QStringList &CoordinatorPolicy::allowedUnits()
         QStringLiteral("hyprshelld-componentd.service"),
         QStringLiteral("hyprshelld-compositord.service"),
         QStringLiteral("hyprshelld-searchd.service"),
+        QStringLiteral("hyprshelld-colord.service"),
         QStringLiteral("hyprshelld-surfaced.service"),
     };
     return units;

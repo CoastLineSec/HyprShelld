@@ -1,4 +1,5 @@
 #include "renderer.h"
+#include "wallpaper/transition_policy.h"
 
 #include "hyprland/default_keybindings.h"
 #include "hyprland/json_support.h"
@@ -925,6 +926,7 @@ struct SemanticLuaPayload final {
         appendStatement(rules, QByteArrayLiteral("hl.layer_rule(")
             + luaObject(object) + QByteArrayLiteral(")"));
     }
+    if (activeGeneration) rules.append(HyprShelld::wallpaperTransitionLayerRules);
     if (!state.windowRules.isEmpty()) includeSurfaceRequirement(required, catalog, QStringLiteral("windowRules"));
     if (!state.layerRules.isEmpty()) includeSurfaceRequirement(required, catalog, QStringLiteral("layerRules"));
 

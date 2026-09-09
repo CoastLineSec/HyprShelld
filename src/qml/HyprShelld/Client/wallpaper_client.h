@@ -13,6 +13,8 @@ class WallpaperClient final : public QObject {
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(QString status READ status NOTIFY changed)
     Q_PROPERTY(QString message READ message NOTIFY changed)
+    Q_PROPERTY(QString transitionStatus READ transitionStatus NOTIFY changed)
+    Q_PROPERTY(QString transitionMessage READ transitionMessage NOTIFY changed)
     Q_PROPERTY(QVariantList displays READ displays NOTIFY changed)
     Q_PROPERTY(QVariantList outputs READ outputs NOTIFY changed)
 public:
@@ -22,6 +24,8 @@ public:
     bool busy() const { return status_ == "starting" || status_ == "applying"; }
     QString status() const { return status_; }
     QString message() const { return message_; }
+    QString transitionStatus() const { return transitionStatus_; }
+    QString transitionMessage() const { return transitionMessage_; }
     QVariantList displays() const { return displays_; }
     QVariantList outputs() const { return outputs_; }
     Q_INVOKABLE void retry();
@@ -48,5 +52,7 @@ private:
     QString message_ = QStringLiteral("The shell is stopped. Choices can be saved without starting wallpaper.");
     QVariantList displays_;
     QVariantList outputs_;
+    QString transitionStatus_ = QStringLiteral("idle");
+    QString transitionMessage_;
 };
 }

@@ -124,6 +124,7 @@ Page {
 
     signal refreshRequested()
     signal shellAppearanceModeRequested(string mode)
+    signal colorsRequested()
     signal retryLocationRequested()
     signal shellAppearanceAutomationRequested(
         string source,
@@ -2586,6 +2587,15 @@ Page {
 
                     onModeRequested: mode =>
                         root.shellAppearanceModeRequested(mode)
+                }
+
+                Button {
+                    objectName: "appearanceColorsButton"
+                    Layout.fillWidth: true
+                    implicitHeight: 48
+                    text: qsTr("Colors — palettes, wallpaper colors and color picker")
+                    Accessible.name: qsTr("Open Colors settings")
+                    onClicked: root.colorsRequested()
                 }
 
                 ThemeAutomationCard {

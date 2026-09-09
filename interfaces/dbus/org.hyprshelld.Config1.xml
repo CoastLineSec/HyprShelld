@@ -4,6 +4,35 @@
   "https://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
 <node name="/org/hyprshelld/Config1">
   <interface name="org.hyprshelld.Config1">
+    <!-- Canonical color inputs, independent of theme selection and runtime
+         extraction. All values retain inactive choices; no filesystem access
+         occurs during validation or saving. -->
+    <property name="ColorsJson" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <!-- At most five deduplicated sRGB values, newest first. Each value has
+         exactly rgb:#RRGGBB and opacity:0..1. Not palette input. -->
+    <property name="RecentColorsJson" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <!-- Strict closed ColorConfig JSON; all mutations require an exact
+         revision, including no-ops. Reset changes colors only, not recents,
+         appearance mode, themes or wallpapers. Errors: InvalidColors,
+         RevisionConflict, PersistenceFailed in org.hyprshelld.Config1.Error. -->
+    <method name="SetColors">
+      <arg name="json" type="s" direction="in"/>
+      <arg name="expectedRevision" type="t" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ResetColors">
+      <arg name="expectedRevision" type="t" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="RecordRecentColor">
+      <arg name="valueJson" type="s" direction="in"/>
+      <arg name="expectedRevision" type="t" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
     <!-- Canonical wallpaper preferences. No runtime or filesystem access is
          implied by reading or saving this property. -->
     <property name="WallpaperJson" type="s" access="read">

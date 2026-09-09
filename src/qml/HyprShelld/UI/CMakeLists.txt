@@ -7,8 +7,14 @@ qt_add_qml_module(
     hyprshelld-ui
     SHARED
     URI HyprShelld.UI
+    SOURCES
+        color_picker_model.cpp
+        color_picker_model.h
+        color_palette.cpp
+        color_palette.h
     QML_FILES
         ShellTheme.qml
+        ColorPicker.qml
         Bar.qml
         BarHeightControl.qml
         LauncherButton.qml
@@ -23,6 +29,13 @@ qt_add_qml_module(
         SearchResultSection.qml
         SearchSourcePicker.qml
         WorkspaceSwitcher.qml
+        WallpaperTransition.qml
+)
+
+find_package(Qt6 6.8 REQUIRED COMPONENTS ShaderTools)
+qt_add_shaders(hyprshelld-ui wallpaper-transition-shaders
+    PREFIX "/qt/qml/HyprShelld/UI"
+    FILES shaders/wallpaper-reveal.frag
 )
 
 target_link_libraries(
@@ -31,7 +44,10 @@ target_link_libraries(
         Qt6::Qml
         Qt6::Quick
         Qt6::QuickControls2
+        hyprshelld-color-core
+        hyprshelld-component-core
 )
+target_include_directories(hyprshelld-ui PRIVATE "${PROJECT_SOURCE_DIR}/src")
 
 qt_query_qml_module(
     hyprshelld-ui

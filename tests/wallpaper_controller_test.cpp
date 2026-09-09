@@ -3,6 +3,8 @@
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
 #include <QDBusVirtualObject>
+#include <QDBusVariant>
+#include "wallpaper/transition_policy.h"
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -39,12 +41,37 @@ public:
   QStringList controlledUnits;
   bool holdTarget = false;
   bool stopStalls = false;
+  bool transitionRules = true;
+  bool holdPresentation = false;
+  bool rejectPresentation = false;
+  int prepareCount = 0;
+  int beginCount = 0;
+  int cancelCount = 0;
+  QJsonObject presentation;
   std::optional<QDBusMessage> heldTarget;
   QDBusConnection bus = QDBusConnection::sessionBus();
 
   QString introspect(const QString &) const override { return {}; }
   bool handleMessage(const QDBusMessage &message,
                      const QDBusConnection &connection) override {
+    if (message.member() == "Get" && message.path() == "/org/hyprshelld/Compositor1") {
+      connection.send(message.createReply(QVariantList{QVariant::fromValue(QDBusVariant(transitionRules))}));
+      return true;
+    }
+    if (message.path() == wallpaperPresentationPath) {
+      if (message.member() == "Prepare") {
+        ++prepareCount;
+        presentation = QJsonDocument::fromJson(message.arguments().first().toString().toUtf8()).object();
+        connection.send(message.createReply(QVariantList{true}));
+        if (!holdPresentation) presentationSignal("Ready", !rejectPresentation);
+      } else if (message.member() == "Begin") {
+        ++beginCount; connection.send(message.createReply(QVariantList{true}));
+        presentationSignal("Finished", true);
+      } else if (message.member() == "Cancel") {
+        ++cancelCount; connection.send(message.createReply());
+      } else return false;
+      return true;
+    }
     if (message.member() == QStringLiteral("GetAll")) {
       QVariantMap values;
       if (message.path() == configPath) {
@@ -91,6 +118,12 @@ public:
       return true;
     }
     return false;
+  }
+  void presentationSignal(const QString &signalName, bool success, const QString &token = {}) {
+    auto signal = QDBusMessage::createSignal(wallpaperPresentationPath, wallpaperPresentationService, signalName);
+    signal.setArguments({token.isEmpty() ? presentation.value("token").toString() : token,
+        success, success ? QString{} : QStringLiteral("Synthetic presentation rejected")});
+    bus.send(signal);
   }
   void publishConfig() {
     auto signal = QDBusMessage::createSignal(
@@ -177,6 +210,10 @@ private slots:
     bus_.unregisterObject(managerPath, QDBusConnection::UnregisterTree);
     bus_.unregisterService(configName);
     bus_.unregisterService(systemdName);
+    bus_.unregisterObject(wallpaperPresentationPath);
+    bus_.unregisterObject("/org/hyprshelld/Compositor1");
+    bus_.unregisterService(wallpaperPresentationService);
+    bus_.unregisterService("org.hyprshelld.Compositor1");
     fake_.reset();
     QFile::remove(socketPath());
   }
@@ -786,7 +823,99 @@ private slots:
     QCOMPARE(readArray(QStringLiteral("applied.json")).size(), 0);
   }
 
+  void transitionUsesSavedEffectAndSerialHandoff() {
+    QVERIFY(startTransitionBaseline());
+    fake_->config.transition = {.effect = "slide", .durationMs = 700, .direction = "down"};
+    fake_->config.defaultAssignment.path = directory_.filePath("transition-new.png");
+    fake_->publishConfig();
+    QTRY_COMPARE_WITH_TIMEOUT(fake_->beginCount, 2, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"), 5000);
+    QCOMPARE(fake_->prepareCount, 2);
+    QCOMPARE(fake_->presentation.value("effect").toString(), QStringLiteral("slide"));
+    QCOMPARE(fake_->presentation.value("durationMs").toInt(), 700);
+    QCOMPARE(fake_->presentation.value("direction").toString(), QStringLiteral("down"));
+    QCOMPARE(fake_->presentation.value("width").toInt(), 1920);
+    QCOMPARE(fake_->presentation.value("height").toInt(), 1080);
+    QCOMPARE(fake_->presentation.value("scale").toDouble(), 1.0);
+    QCOMPARE(readArray("applied.json").size(), 4);
+    QCOMPARE(QJsonDocument::fromJson(controller_->snapshotJson().toUtf8()).object().value("transitionStatus").toString(), QStringLiteral("complete"));
+  }
+  void absentManagedRulesAndRejectedPresentationFallBack() {
+    QVERIFY(startTransitionBaseline());
+    fake_->transitionRules = false;
+    fake_->config.defaultAssignment.path = directory_.filePath("transition-new.png");
+    fake_->publishConfig();
+    QTRY_COMPARE_WITH_TIMEOUT(readArray("applied.json").size(), 4, 5000);
+    QCOMPARE(fake_->prepareCount, 0);
+    fake_->transitionRules = true; fake_->rejectPresentation = true;
+    fake_->config.defaultAssignment.path = directory_.filePath("transition-old.png");
+    fake_->publishConfig();
+    QTRY_COMPARE_WITH_TIMEOUT(readArray("applied.json").size(), 6, 5000);
+    QCOMPARE(fake_->prepareCount, 2); QCOMPARE(fake_->beginCount, 0);
+  }
+  void transitionOnlySaveDoesNotReapplyAndNoneIsImmediate() {
+    QVERIFY(startTransitionBaseline());
+    fake_->config.transition = {.effect = "none", .durationMs = 1200, .direction = "right"};
+    fake_->publishConfig(); QTest::qWait(300);
+    QCOMPARE(readArray("applied.json").size(), 2);
+    fake_->config.defaultAssignment.path = directory_.filePath("transition-new.png");
+    fake_->publishConfig();
+    QTRY_COMPARE_WITH_TIMEOUT(readArray("applied.json").size(), 4, 5000);
+    QCOMPARE(fake_->prepareCount, 0);
+  }
+  void staleReadyCannotApplySupersededChoice() {
+    QVERIFY(startTransitionBaseline());
+    fake_->holdPresentation = true;
+    fake_->config.defaultAssignment.path = directory_.filePath("transition-new.png");
+    fake_->publishConfig();
+    QTRY_COMPARE_WITH_TIMEOUT(fake_->prepareCount, 1, 5000);
+    const auto stale = fake_->presentation.value("token").toString();
+    QCOMPARE(readArray("applied.json").size(), 2);
+    fake_->config.transition.effect = "none";
+    fake_->config.defaultAssignment.path = directory_.filePath("transition-old.png");
+    fake_->publishConfig();
+    QTRY_COMPARE_WITH_TIMEOUT(readArray("applied.json").size(), 4, 5000);
+    fake_->presentationSignal("Ready", true, stale); QTest::qWait(200);
+    QCOMPARE(readArray("applied.json").size(), 4);
+    QVERIFY(fake_->cancelCount > 0);
+    QCOMPARE(fake_->beginCount, 0);
+  }
+  void scaleOnlyRefreshReplacesPreparedGeometry() {
+    QVERIFY(startTransitionBaseline());
+    fake_->holdPresentation = true;
+    fake_->config.defaultAssignment.path = directory_.filePath("transition-new.png");
+    fake_->publishConfig();
+    QTRY_COMPARE_WITH_TIMEOUT(fake_->prepareCount, 1, 5000);
+    const auto oldToken = fake_->presentation.value("token").toString();
+    auto displays = readArray("displays.json");
+    auto first = displays[0].toObject(); first.insert("scale", 1.25); displays[0] = first;
+    QVERIFY(writeData("displays.json", QJsonDocument(displays).toJson()));
+    controller_->RefreshDisplays();
+    QTRY_COMPARE_WITH_TIMEOUT(fake_->prepareCount, 2, 5000);
+    QCOMPARE(fake_->presentation.value("scale").toDouble(), 1.25);
+    QVERIFY(fake_->presentation.value("token").toString() != oldToken);
+    fake_->presentationSignal("Ready", true, oldToken); QTest::qWait(100);
+    QCOMPARE(readArray("applied.json").size(), 2);
+    fake_->holdPresentation = false;
+    fake_->presentationSignal("Ready", true);
+    QTRY_COMPARE_WITH_TIMEOUT(readArray("applied.json").size(), 4, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"), 5000);
+  }
+
 private:
+  bool startTransitionBaseline() {
+    if (!makeHelpers() || !writeData("transition-old.png", "old synthetic bytes")
+        || !writeData("transition-new.png", "new synthetic bytes")
+        || !bus_.registerService(wallpaperPresentationService)
+        || !bus_.registerService("org.hyprshelld.Compositor1")
+        || !bus_.registerVirtualObject(wallpaperPresentationPath, fake_.get())
+        || !bus_.registerVirtualObject("/org/hyprshelld/Compositor1", fake_.get())) return false;
+    enableOwned(); fake_->config.defaultAssignment.path = directory_.filePath("transition-old.png");
+    startWithHelpers();
+    QElapsedTimer wait; wait.start();
+    while (status(*controller_) != "ready" && wait.elapsed() < 5000) QTest::qWait(20);
+    return status(*controller_) == "ready" && readArray("applied.json").size() == 2;
+  }
   void pairDefault() {
     fake_->config.defaultAssignment.mode = QStringLiteral("appearance");
     fake_->config.defaultAssignment.fit = QStringLiteral("contain");

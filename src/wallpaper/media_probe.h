@@ -1,8 +1,10 @@
 #pragma once
 #include <QObject>
 #include <QProcess>
+#include <QMap>
 #include <QTimer>
 #include <QVariantList>
+#include <QVariantMap>
 #include <QUrl>
 
 namespace HyprShelld {
@@ -39,6 +41,7 @@ public:
     explicit WallpaperDisplayDiscovery(QObject *parent = nullptr, const QString &executable = {});
     ~WallpaperDisplayDiscovery() override;
     void refresh();
+    QVariantMap geometryForOutput(const QString &name) const;
 signals:
     void finished(const QVariantList &displays, const QString &message);
 private:
@@ -47,6 +50,7 @@ private:
     QProcess process_;
     QTimer timer_;
     QByteArray response_;
+    QMap<QString, QVariantMap> geometries_;
     bool pending_ = false;
 };
 }

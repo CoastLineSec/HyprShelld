@@ -36,6 +36,87 @@ private slots:
 
   void cleanup() { stopService(); }
 
+  void colorsAndRecentsProjectIndependentCasChanges() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QSignalSpy saved(&client, &HyprShelld::ConfigClient::colorsMutationFinished);
+    QSignalSpy recorded(&client, &HyprShelld::ConfigClient::recentColorMutationFinished);
+    client.resetColors(QStringLiteral("0"));
+    QCOMPARE(saved.takeFirst().at(0).toBool(), false);
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QVERIFY(client.colorsSupported());
+    const auto defaults = client.colorsSettings();
+    auto changed = defaults;
+    changed.insert(QStringLiteral("preset"), QStringLiteral("purple"));
+    QSignalSpy changedSignal(&client, &HyprShelld::ConfigClient::colorsSettingsChanged);
+    client.setColors(changed, client.revisionToken());
+    QTRY_COMPARE_WITH_TIMEOUT(saved.count(), 1, 3000);
+    QCOMPARE(saved.takeFirst(), (QList<QVariant>{true, QStringLiteral("1")}));
+    QCOMPARE(client.colorsSettings(), changed);
+    QCOMPARE(changedSignal.count(), 1);
+    client.setColors(changed, QStringLiteral("1"));
+    QTRY_COMPARE_WITH_TIMEOUT(saved.count(), 1, 3000);
+    QCOMPARE(saved.takeFirst(), (QList<QVariant>{true, QStringLiteral("1")}));
+    client.resetColors(QStringLiteral("0"));
+    QTRY_COMPARE_WITH_TIMEOUT(saved.count(), 1, 3000);
+    QCOMPARE(saved.takeFirst().at(0).toBool(), false);
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("colors"));
+    client.resetColors(QStringLiteral("01"));
+    QCOMPARE(saved.takeFirst().at(0).toBool(), false);
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidRevision"));
+    const QVariantMap recent{{QStringLiteral("rgb"), QStringLiteral("#abcdef")},
+                             {QStringLiteral("opacity"), 0.5}};
+    client.recordRecentColor(recent, QStringLiteral("1"));
+    QTRY_COMPARE_WITH_TIMEOUT(recorded.count(), 1, 3000);
+    QCOMPARE(recorded.takeFirst(), (QList<QVariant>{true, QStringLiteral("2")}));
+    QCOMPARE(client.recentColors(), (QVariantList{recent}));
+    QCOMPARE(client.colorsSettings(), changed);
+    QCOMPARE(changedSignal.count(), 1);
+    client.resetColors(QStringLiteral("2"));
+    QTRY_COMPARE_WITH_TIMEOUT(saved.count(), 1, 3000);
+    QCOMPARE(saved.takeFirst(), (QList<QVariant>{true, QStringLiteral("3")}));
+    QCOMPARE(client.colorsSettings(), defaults);
+    QCOMPARE(client.recentColors(), (QVariantList{recent}));
+    stopService();
+    QTRY_VERIFY_WITH_TIMEOUT(!client.available(), 3000);
+    client.setColors(changed, QStringLiteral("3"));
+    QCOMPARE(saved.takeFirst().at(0).toBool(), false);
+    QCOMPARE(client.colorsSettings(), defaults);
+  }
+
+  void recentColorsQueueWhileSavingAndRetainTheLastFive() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    auto changed = client.colorsSettings();
+    changed.insert(QStringLiteral("preset"), QStringLiteral("purple"));
+    QSignalSpy colorChanges(&client, &HyprShelld::ConfigClient::colorsSettingsChanged);
+    client.setColors(changed, client.revisionToken());
+    QVERIFY(client.busy());
+    for (int index = 0; index < 9; ++index) {
+      client.rememberColor({{QStringLiteral("rgb"), QStringLiteral("#%1").arg(index, 6, 16, u'0')},
+                            {QStringLiteral("opacity"), 0.5}});
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(client.recentColors().size(), 5, 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    for (int index = 0; index < 5; ++index) {
+      QCOMPARE(client.recentColors().at(index).toMap().value(QStringLiteral("rgb")).toString(),
+               QStringLiteral("#%1").arg(8 - index, 6, 16, u'0'));
+      QCOMPARE(client.recentColors().at(index).toMap().value(QStringLiteral("opacity")).toDouble(), 0.5);
+    }
+    QCOMPARE(client.colorsSettings(), changed);
+    QCOMPARE(colorChanges.count(), 1);
+    const auto revision = client.revisionToken();
+    client.rememberColor(client.recentColors().first().toMap());
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QCOMPARE(client.revisionToken(), revision);
+    QVERIFY(client.lastErrorName().isEmpty());
+  }
+
   void wallpaperTracksSavedStateAndReportsCasCompletion() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());

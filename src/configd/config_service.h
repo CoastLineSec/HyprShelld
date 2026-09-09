@@ -61,6 +61,8 @@ class ConfigService final : public QObject, protected QDBusContext {
   Q_PROPERTY(bool SearchWebResultsEnabled READ searchWebResultsEnabled)
   Q_PROPERTY(QString SearchWebEngine READ searchWebEngine)
   Q_PROPERTY(QString WallpaperJson READ wallpaperJson)
+  Q_PROPERTY(QString ColorsJson READ colorsJson)
+  Q_PROPERTY(QString RecentColorsJson READ recentColorsJson)
   Q_PROPERTY(bool SearchFilesystemEnabled READ searchFilesystemEnabled)
   Q_PROPERTY(HyprShelld::SearchFilesystemRoots SearchFilesystemRoots READ
                  searchFilesystemRoots)
@@ -146,6 +148,8 @@ public:
   [[nodiscard]] bool searchWebResultsEnabled() const;
   [[nodiscard]] QString searchWebEngine() const;
   [[nodiscard]] QString wallpaperJson() const;
+  [[nodiscard]] QString colorsJson() const;
+  [[nodiscard]] QString recentColorsJson() const;
   [[nodiscard]] bool searchFilesystemEnabled() const;
   [[nodiscard]] SearchFilesystemRoots searchFilesystemRoots() const;
   [[nodiscard]] bool searchFilesystemIncludeHidden() const;
@@ -224,6 +228,10 @@ public slots:
   qulonglong ResetSearchFilesystem();
   qulonglong SetWallpaper(const QString &json, qulonglong expectedRevision);
   qulonglong ResetWallpaper(qulonglong expectedRevision);
+  qulonglong SetColors(const QString &json, qulonglong expectedRevision);
+  qulonglong ResetColors(qulonglong expectedRevision);
+  qulonglong RecordRecentColor(const QString &valueJson,
+                               qulonglong expectedRevision);
 
 private:
   qulonglong setBarHeight(uint height);

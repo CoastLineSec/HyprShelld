@@ -1,9 +1,9 @@
 pkg_check_modules(Hyprwire REQUIRED IMPORTED_TARGET hyprwire>=0.3.1)
 qt_add_executable(hyprshelld-wallpaper-image image_main.cpp)
-target_link_libraries(hyprshelld-wallpaper-image PRIVATE Qt6::Core Qt6::Gui)
+target_link_libraries(hyprshelld-wallpaper-image PRIVATE Qt6::Core Qt6::Gui hyprshelld-color-core)
 install(TARGETS hyprshelld-wallpaper-image RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 
-qt_add_library(hyprshelld-wallpaper-media STATIC media_probe.cpp media_probe.h)
+qt_add_library(hyprshelld-wallpaper-media STATIC media_probe.cpp media_probe.h transition_images.cpp transition_images.h)
 set_target_properties(hyprshelld-wallpaper-media PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hyprshelld-wallpaper-media PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-wallpaper-media PUBLIC Qt6::Core hyprshelld-hyprland-core)

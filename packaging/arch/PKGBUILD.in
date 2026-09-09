@@ -13,9 +13,9 @@ depends=(
   'double-conversion' 'libzip' 'sqlite' 'poppler>=26.08' 'exiv2>=0.28'
   'taglib>=2.0' 'attr>=2.5' 'libxkbcommon' 're2' 'glib2>=2.80'
   'hyprland=0.56.2' 'hyprsunset=0.4.0' 'procps-ng'
-  'hyprpaper>=0.8.4' 'hyprwire>=0.3.1'
+  'hyprpaper>=0.8.4' 'hyprwire>=0.3.1' 'hyprpicker>=0.4.7'
 )
-makedepends=('cmake>=3.24' 'ninja' 'gcc' 'pkgconf')
+makedepends=('cmake>=3.24' 'ninja' 'gcc' 'pkgconf' 'qt6-shadertools>=6.8')
 checkdepends=('python-jsonschema' 'nodejs' 'lua' 'desktop-file-utils')
 optdepends=('geoclue: permission-aware automatic location for solar schedules')
 source=('hyprshelld-source.tar.gz')
@@ -37,7 +37,7 @@ check() {
   # user service enablement. This is not the full release-qualification suite.
   QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
     ctest --test-dir "$srcdir/build" --output-on-failure \
-    -R '^(config-store|searchd-core|searchd-extraction-process|dbus-contract|systemd-unit-contract|systemd-unit-syntax|hyprland-contract-schema|hyprland-settings-coverage|arch-package-contract|staged-install)$'
+    -R '^(config-store|color-core|color-config|color-picker|color-service|color-client|colord-dbus|colors-cli|searchd-core|searchd-extraction-process|dbus-contract|systemd-unit-contract|systemd-unit-syntax|hyprland-contract-schema|hyprland-settings-coverage|arch-package-contract|staged-install)$'
 }
 
 package() {

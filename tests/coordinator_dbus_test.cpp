@@ -40,6 +40,7 @@ const QString configdUnit = QStringLiteral("hyprshelld-configd.service");
 const QString componentdUnit = QStringLiteral("hyprshelld-componentd.service");
 const QString compositordUnit = QStringLiteral("hyprshelld-compositord.service");
 const QString searchdUnit = QStringLiteral("hyprshelld-searchd.service");
+const QString colordUnit = QStringLiteral("hyprshelld-colord.service");
 const QString surfacedUnit = QStringLiteral("hyprshelld-surfaced.service");
 
 const QString unknownComponentError = QStringLiteral(
@@ -135,6 +136,9 @@ QString unitPathForName(const QString &unitName)
             "/org/freedesktop/systemd1/unit/hyprshelld_2dsearchd_2eservice"
         );
     }
+
+    if (unitName == colordUnit)
+        return QStringLiteral("/org/freedesktop/systemd1/unit/hyprshelld_2dcolord_2eservice");
 
     return QStringLiteral("/org/freedesktop/systemd1/unit/not_2dfound");
 }
@@ -288,6 +292,7 @@ public:
         activeStates_.insert(componentdUnit, QStringLiteral("active"));
         activeStates_.insert(compositordUnit, QStringLiteral("active"));
         activeStates_.insert(searchdUnit, QStringLiteral("active"));
+        activeStates_.insert(colordUnit, QStringLiteral("active"));
         activeStates_.insert(surfacedUnit, QStringLiteral("active"));
         listRequests_.clear();
         callLog_.clear();
@@ -630,6 +635,7 @@ private slots:
             componentdUnit,
             compositordUnit,
             searchdUnit,
+            colordUnit,
             surfacedUnit,
         });
         for (auto request : fakeSystemd_.listRequests()) {

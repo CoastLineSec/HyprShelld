@@ -108,6 +108,9 @@ The guides below describe behavior available in the current development build.
   desktop, fixed-time, solar, or Night Light-driven shell colors; configure
   permission-aware location and `hyprsunset` temperature schedules; and
   understand runtime ownership and privacy.
+- [Colors and color picker](colors.md) — generate paired palettes from presets,
+  custom colors or original wallpapers, edit named roles, and use the shared
+  picker without changing theme ownership or appearance scheduling.
 - [Wallpaper](wallpaper.md) — browse chosen folders, choose local PNG/JPEG
   images and light/dark pairs, default and per-display assignments, supported
   fitting, draft previews, and opt-in

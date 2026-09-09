@@ -785,6 +785,36 @@ TestCase {
         compare(grid.keyboardNavigationActive, true);
     }
 
+    function test_stationaryHoverPreservesKeyboardSelection() {
+        const window = makeWindow();
+        const panel = window.panel;
+        const grid = findChild(panel, "launcherApplicationGrid");
+        const browser = findChild(
+            panel,
+            "launcherApplication-org.example.Browser.desktop"
+        );
+        const pointerX = browser.width / 2;
+        const pointerY = browser.height / 2;
+
+        panel.focusApplications();
+        mouseMove(browser, pointerX, pointerY);
+        tryCompare(panel, "selectedApplicationIndex", 2);
+        keyClick(Qt.Key_Right);
+        tryCompare(panel, "selectedApplicationIndex", 3);
+
+        selectionSpy.clear();
+        mouseMove(browser, pointerX, pointerY);
+        compare(panel.selectedApplicationIndex, 3);
+        compare(grid.keyboardNavigationActive, true);
+        compare(selectionSpy.count, 0);
+
+        // A real move within the still-hovered tile returns to pointer input.
+        mouseMove(browser, pointerX + 1, pointerY);
+        tryCompare(panel, "selectedApplicationIndex", 2);
+        compare(grid.keyboardNavigationActive, false);
+        compare(lastArgument(selectionSpy), "org.example.Browser.desktop");
+    }
+
     function test_queryPendingSuppressesGridActivation() {
         const window = makeWindow();
         const panel = window.panel;

@@ -23,6 +23,7 @@ const QString configurationUnit = QStringLiteral("hyprshelld-configd.service");
 const QString componentUnit = QStringLiteral("hyprshelld-componentd.service");
 const QString compositorUnit = QStringLiteral("hyprshelld-compositord.service");
 const QString searchUnit = QStringLiteral("hyprshelld-searchd.service");
+const QString colorUnit = QStringLiteral("hyprshelld-colord.service");
 const QString surfaceUnit = QStringLiteral("hyprshelld-surfaced.service");
 
 const QStringList expectedUnits {
@@ -32,6 +33,7 @@ const QStringList expectedUnits {
     componentUnit,
     compositorUnit,
     searchUnit,
+    colorUnit,
     surfaceUnit,
 };
 
@@ -123,6 +125,7 @@ TestSystemdUnitRecords completeSnapshot()
         unitRecord(componentUnit, QStringLiteral("active")),
         unitRecord(compositorUnit, QStringLiteral("active")),
         unitRecord(searchUnit, QStringLiteral("active")),
+        unitRecord(colorUnit, QStringLiteral("active")),
         unitRecord(surfaceUnit, QStringLiteral("failed")),
     };
 }
@@ -256,6 +259,7 @@ private slots:
         QCOMPARE(status.componentManagerState(), QStringLiteral("unknown"));
         QCOMPARE(status.compositorState(), QStringLiteral("unknown"));
         QCOMPARE(status.searchState(), QStringLiteral("unknown"));
+        QCOMPARE(status.colorState(), QStringLiteral("unknown"));
         QCOMPARE(status.surfaceState(), QStringLiteral("unknown"));
         QVERIFY(status.lastErrorName().isEmpty());
         QCOMPARE(manager_.requests().size(), 0);
@@ -294,7 +298,8 @@ private slots:
         updated[3].activeState = QStringLiteral("failed");
         updated[4].activeState = QStringLiteral("failed");
         updated[5].activeState = QStringLiteral("failed");
-        updated[6].activeState = QStringLiteral("active");
+        updated[6].activeState = QStringLiteral("failed");
+        updated[7].activeState = QStringLiteral("active");
         manager_.setRecords(std::move(updated));
         QTRY_VERIFY_WITH_TIMEOUT(
             manager_.requests().size() > initialRequests,
@@ -348,6 +353,8 @@ private slots:
         records[5].activeState = QStringLiteral("inactive");
         records[6].loadState = QStringLiteral("masked");
         records[6].activeState = QStringLiteral("inactive");
+        records[7].loadState = QStringLiteral("masked");
+        records[7].activeState = QStringLiteral("inactive");
         manager_.setRecords(std::move(records));
 
         HyprShelld::ShellRuntimeStatus status(bus_, nullptr);

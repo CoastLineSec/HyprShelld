@@ -4037,7 +4037,10 @@ assert(merged.persistent == true and merged.default == true)
         QVERIFY(windowSecond < layerFirst);
         QVERIFY(layerFirst < layerSecond);
         QCOMPARE(occurrences(rules, "hl.window_rule("), qsizetype(2));
-        QCOMPARE(occurrences(rules, "hl.layer_rule("), qsizetype(2));
+        QCOMPARE(occurrences(rules, "hl.layer_rule("), qsizetype(4));
+        QVERIFY(rules.contains("namespace = \"hyprshelld:wallpaper-transition\" }, no_anim = true, order = 100"));
+        QVERIFY(rules.contains("namespace = \"hyprpaper\" }, no_anim = true"));
+        QVERIFY(rules.indexOf("hyprshelld-wallpaper-presentation") > layerSecond);
         QCOMPARE(occurrences(rules, "enabled = false"), qsizetype(2));
         QVERIFY(!rules.contains("window-first-id"));
         QVERIFY(!rules.contains("window-second-id"));
@@ -4592,6 +4595,13 @@ assert(merged.persistent == true and merged.default == true)
         const auto workspacePath = QStringLiteral("modules/42-workspaces.lua");
         const auto activeWorkspaces = activeFiles.take(workspacePath);
         const auto dormantWorkspaces = dormantFiles.take(workspacePath);
+        const auto rulesPath = QStringLiteral("modules/60-rules.lua");
+        const auto activeRules = activeFiles.take(rulesPath);
+        const auto dormantRules = dormantFiles.take(rulesPath);
+        // Wallpaper presentation policy belongs to the active product only;
+        // the archived dormant payload remains byte-for-byte unchanged.
+        QVERIFY(activeRules.contents.contains("-- HyprShelld wallpaper presentation policy v1"));
+        QVERIFY(!dormantRules.contents.contains("-- HyprShelld wallpaper presentation policy v1"));
         QVERIFY(activeFiles == dormantFiles);
         // Active workspace inheritance is corrected without rewriting the
         // immutable dormant renderer's previously qualified payload.

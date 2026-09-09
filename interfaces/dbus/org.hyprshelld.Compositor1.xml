@@ -142,6 +142,10 @@
     <property name="SessionConfigurationState" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
+    <!-- Read-only capability of the active managed generation, not a live frame receipt. -->
+    <property name="WallpaperTransitionRulesReady" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="false"/>
+    </property>
 
     <!--
       One of idle, awaiting-confirmation, reverting, committing, or failed. A

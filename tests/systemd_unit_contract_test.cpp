@@ -155,6 +155,9 @@ private slots:
         searchd_ = std::make_unique<IniFile>(
             unitDirectory + QStringLiteral("/hyprshelld-searchd.service")
         );
+        colord_ = std::make_unique<IniFile>(
+            unitDirectory + QStringLiteral("/hyprshelld-colord.service")
+        );
         surfaced_ = std::make_unique<IniFile>(
             unitDirectory + QStringLiteral("/hyprshelld-surfaced.service")
         );
@@ -170,6 +173,9 @@ private slots:
         searchActivation_ = std::make_unique<IniFile>(
             QStringLiteral(HYPRSHELLD_SEARCH1_ACTIVATION_FILE)
         );
+        colorActivation_ = std::make_unique<IniFile>(
+            QStringLiteral(HYPRSHELLD_COLOR1_ACTIVATION_FILE)
+        );
 
         for (const auto *file : {
                  target_.get(),
@@ -180,11 +186,13 @@ private slots:
                  componentd_.get(),
                  compositord_.get(),
                  searchd_.get(),
+                 colord_.get(),
                  surfaced_.get(),
                  activation_.get(),
                  componentActivation_.get(),
                  compositorActivation_.get(),
                  searchActivation_.get(),
+                 colorActivation_.get(),
              }) {
             QVERIFY2(file->error().isEmpty(), qPrintable(file->error()));
         }
@@ -200,6 +208,7 @@ private slots:
                 QStringLiteral("hyprshelld-componentd.service"),
                 QStringLiteral("hyprshelld-compositord.service"),
                 QStringLiteral("hyprshelld-searchd.service"),
+                QStringLiteral("hyprshelld-colord.service"),
                 QStringLiteral("hyprshelld-surfaced.service"),
             })
         );
@@ -254,6 +263,7 @@ private slots:
                  componentd_.get(),
                  compositord_.get(),
                  searchd_.get(),
+                 colord_.get(),
                  surfaced_.get(),
              }) {
             QCOMPARE(
@@ -440,6 +450,19 @@ private slots:
         );
 
         QCOMPARE(
+            colord_->values(QStringLiteral("Service"), QStringLiteral("Type")),
+            QStringList{QStringLiteral("dbus")}
+        );
+        QCOMPARE(
+            colord_->values(QStringLiteral("Service"), QStringLiteral("BusName")),
+            QStringList{QStringLiteral("org.hyprshelld.Color1")}
+        );
+        QCOMPARE(
+            colord_->words(QStringLiteral("Service"), QStringLiteral("ExecStart")),
+            QStringList{QStringLiteral(HYPRSHELLD_INSTALL_COLORD)}
+        );
+
+        QCOMPARE(
             surfaced_->values(QStringLiteral("Service"), QStringLiteral("Type")),
             QStringList{QStringLiteral("exec")}
         );
@@ -585,6 +608,31 @@ private slots:
         ).isEmpty());
     }
 
+    void colorActivationMatchesIndependentServiceUnit()
+    {
+        QVERIFY(colorActivation_->hasSection(QStringLiteral("D-BUS Service")));
+        QCOMPARE(
+            colorActivation_->values("D-BUS Service", "Name"),
+            colord_->values("Service", "BusName")
+        );
+        QCOMPARE(
+            colorActivation_->values("D-BUS Service", "SystemdService"),
+            QStringList{QStringLiteral("hyprshelld-colord.service")}
+        );
+        QCOMPARE(
+            colorActivation_->words("D-BUS Service", "Exec"),
+            colord_->words("Service", "ExecStart")
+        );
+        QVERIFY(colorActivation_->values("D-BUS Service", "User").isEmpty());
+
+        // Reading colors independently must not pull in the shell, surfaced,
+        // the wallpaper process, or a coordinator restart dependency.
+        for (const auto *relation : {"Wants", "Requires", "Requisite", "BindsTo", "Upholds"})
+            QVERIFY2(colord_->values("Unit", QString::fromLatin1(relation)).isEmpty(), relation);
+        QVERIFY(!colord_->words("Unit", "PartOf").contains("hyprshelld.service"));
+        QVERIFY(!colord_->hasSection("Install"));
+    }
+
 private:
     std::unique_ptr<IniFile> target_;
     std::unique_ptr<IniFile> slice_;
@@ -594,11 +642,13 @@ private:
     std::unique_ptr<IniFile> componentd_;
     std::unique_ptr<IniFile> compositord_;
     std::unique_ptr<IniFile> searchd_;
+    std::unique_ptr<IniFile> colord_;
     std::unique_ptr<IniFile> surfaced_;
     std::unique_ptr<IniFile> activation_;
     std::unique_ptr<IniFile> componentActivation_;
     std::unique_ptr<IniFile> compositorActivation_;
     std::unique_ptr<IniFile> searchActivation_;
+    std::unique_ptr<IniFile> colorActivation_;
 };
 
 QTEST_GUILESS_MAIN(SystemdUnitContractTest)

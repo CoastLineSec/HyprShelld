@@ -15,6 +15,7 @@ Page {
     property bool active: false
     property int layoutDirection: Application.layoutDirection
     property real contentTopMargin: 28
+    property bool animationsEnabled: true
     property var draft: ({
             enabled: false,
             default: {
@@ -25,7 +26,8 @@ Page {
                 darkPath: ""
             },
             outputs: {},
-            folders: []
+            folders: [],
+            transition: { effect: "crossfade", durationMs: 500, direction: "left" }
         })
     property var trustedSettings: ({
             enabled: false,
@@ -37,7 +39,8 @@ Page {
                 darkPath: ""
             },
             outputs: {},
-            folders: []
+            folders: [],
+            transition: { effect: "crossfade", durationMs: 500, direction: "left" }
         })
     property string draftRevision: ""
     property string selectedMonitor: ""
@@ -81,6 +84,8 @@ Page {
     readonly property string previewError: previewRecords[selectedPreviewPath] ? previewRecords[selectedPreviewPath].error : ""
     readonly property bool assignmentEditable: controlsEnabled && (selectedMonitor.length === 0 || selectedOverride)
     readonly property string draftIssue: {
+        if (!transitionValid(draft.transition))
+            return qsTr("Choose a supported transition, a duration from 100 to 2000 ms, and a direction.");
         if (draft.folders.length > 16)
             return qsTr("Keep no more than 16 wallpaper folders. Remove a folder before saving.");
         if (Object.keys(draft.outputs).length > 32)
@@ -247,7 +252,8 @@ Page {
                 darkPath: ""
             },
             outputs: {},
-            folders: []
+            folders: [],
+            transition: transitionDefaults()
         };
     }
     function copy(value) {
@@ -256,6 +262,7 @@ Page {
     function normalized(value) {
         const result = copy(value);
         result.folders = result.folders || [];
+        result.transition = result.transition || transitionDefaults();
         for (const assignment of [result.default].concat(Object.values(result.outputs))) {
             assignment.mode = assignment.mode || "static";
             assignment.lightPath = assignment.lightPath || "";
@@ -273,7 +280,31 @@ Page {
         return left.path === right.path && left.fit === right.fit && (left.mode || "static") === (right.mode || "static") && (left.lightPath || "") === (right.lightPath || "") && (left.darkPath || "") === (right.darkPath || "");
     }
     function sameSettings(left, right) {
-        return sameAssignmentSettings(left, right) && JSON.stringify(left.folders || []) === JSON.stringify(right.folders || []);
+        return sameAssignmentSettings(left, right) && JSON.stringify(left.folders || []) === JSON.stringify(right.folders || []) && sameTransition(left.transition, right.transition);
+    }
+    function transitionDefaults() {
+        return { effect: "crossfade", durationMs: 500, direction: "left" };
+    }
+    function sameTransition(left, right) {
+        left = left || transitionDefaults();
+        right = right || transitionDefaults();
+        return left.effect === right.effect && left.durationMs === right.durationMs && left.direction === right.direction;
+    }
+    function transitionValid(value) {
+        return value && ["none", "crossfade", "slide", "wipe", "zoom", "circle"].includes(value.effect) && Number.isInteger(value.durationMs) && value.durationMs >= 100 && value.durationMs <= 2000 && ["left", "right", "up", "down"].includes(value.direction);
+    }
+    function setTransition(field, value) {
+        if (!controlsEnabled || !["effect", "durationMs", "direction"].includes(field))
+            return;
+        const changed = copy(draft);
+        changed.transition[field] = value;
+        if (transitionValid(changed.transition))
+            edit(changed);
+    }
+    function resetTransition() {
+        const changed = copy(draft);
+        changed.transition = transitionDefaults();
+        edit(changed);
     }
     function sameAssignmentSettings(left, right) {
         if (!left || !right || left.enabled !== right.enabled || !sameAssignment(left.default, right.default))
@@ -744,7 +775,7 @@ Page {
             clip: true
             Label {
                 width: parent.width
-                text: qsTr("Turn off HyprShelld wallpaper management and clear the default, all display assignments, and the folder list. Original folders, image files, and personal hyprpaper configuration are not changed.")
+                text: qsTr("Turn off HyprShelld wallpaper management, clear all image assignments and folders, and restore transition defaults. Original folders, image files, and personal hyprpaper configuration are not changed.")
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
             }
@@ -1012,6 +1043,11 @@ Page {
                 }
 
                 WallpaperLibraryCard {
+                    Layout.fillWidth: true
+                    editor: root
+                }
+
+                WallpaperTransitionCard {
                     Layout.fillWidth: true
                     editor: root
                 }

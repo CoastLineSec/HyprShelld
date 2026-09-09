@@ -2,6 +2,7 @@
 #include "compositord/compositor_service.h"
 #include "compositord/shared_border_reconciler.h"
 #include "compositord/shared_spacing_reconciler.h"
+#include "wallpaper/transition_policy.h"
 
 #include "hyprland/catalog.h"
 #include "hyprland/action_catalog.h"
@@ -450,6 +451,7 @@ public:
     mutable int filesystemContextCalls = 0;
     bool filesystemContextSuccess = true;
     QString filesystemContextError;
+    std::function<FilesystemContextResult()> filesystemContextFactory;
     QStringList *startupTrace = nullptr;
     std::function<void()> abortHook;
     std::function<AuthorityResult(quint64, const QByteArray &)> replaceHook;
@@ -485,6 +487,7 @@ public:
     FilesystemContextResult duplicateActivationFilesystemContext() const override
     {
         ++filesystemContextCalls;
+        if (filesystemContextFactory) return filesystemContextFactory();
         if (startupTrace) {
             startupTrace->append(QStringLiteral("authority-context"));
         }
@@ -967,6 +970,48 @@ class CompositorServiceTest final : public QObject
     Q_OBJECT
 
 private slots:
+    void wallpaperRulesCapabilityRequiresCurrentOwnedGenerationBytes()
+    {
+        auto initial = dirtySnapshot();
+        initial.sessionConfigurationState = "verified-reload";
+        auto management = managedStatus();
+        management.managedNonce = activationNonce;
+        ServiceHarness harness(initial, management);
+        QVERIFY(!harness.service->wallpaperTransitionRulesReady());
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto modules = directory.filePath(QString(activationNonce) + "/modules");
+        QVERIFY(QDir().mkpath(modules));
+        harness.authority->filesystemContextFactory = [&directory] {
+            ActivationFilesystemContext context;
+            const auto path = QFile::encodeName(directory.path());
+            context.stateDirectoryFd = ::open(path.constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+            context.configDirectoryFd = ::dup(context.stateDirectoryFd);
+            context.managedDirectoryFd = ::dup(context.stateDirectoryFd);
+            context.generationsDirectoryFd = ::dup(context.stateDirectoryFd);
+            context.stateRoot = context.configRoot = context.managedConfigRoot = directory.path();
+            context.stableEntrypoint = directory.filePath("hyprland.lua");
+            return FilesystemContextResult{.success = true, .context = std::move(context)};
+        };
+        const auto path = modules + "/60-rules.lua";
+        QVERIFY(writeFile(path, "-- Old generation without wallpaper rules\n"));
+        QVERIFY(!harness.service->wallpaperTransitionRulesReady());
+        QVERIFY(QFile::remove(path));
+        QVERIFY(writeFile(path, HyprShelld::wallpaperTransitionLayerRules));
+        QVERIFY(harness.service->wallpaperTransitionRulesReady());
+        QCOMPARE(harness.backend->activateCalls, 0);
+        QCOMPARE(harness.backend->adoptCalls, 0);
+        harness.backend->statusValue.managedGeneration = "different";
+        QVERIFY(!harness.service->wallpaperTransitionRulesReady());
+        harness.backend->statusValue = management;
+        harness.backend->statusValue.state = ManagementState::Unmanaged;
+        QVERIFY(!harness.service->wallpaperTransitionRulesReady());
+        harness.backend->statusValue = management;
+        QVERIFY(QFile::remove(path));
+        QVERIFY(QFile::link(directory.filePath("other.lua"), path));
+        QVERIFY(!harness.service->wallpaperTransitionRulesReady());
+    }
+
     void sharedSpacingEditorOwnsExactDerivedGapsAndProtectedRule()
     {
         const auto catalog = protectedCatalog();

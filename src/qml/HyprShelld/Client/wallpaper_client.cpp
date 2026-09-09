@@ -23,11 +23,13 @@ bool validSnapshot(const QJsonObject &object) {
     static const QStringList states{QStringLiteral("off"), QStringLiteral("shell-stopped"), QStringLiteral("starting"),
         QStringLiteral("ready"), QStringLiteral("applying"), QStringLiteral("partial"), QStringLiteral("missing-image"),
         QStringLiteral("external-owner"), QStringLiteral("failed"), QStringLiteral("unavailable")};
-    if (object.size() != 5 || !states.contains(object.value("status").toString())
+    if ((object.size() != 5 && object.size() != 7) || !states.contains(object.value("status").toString())
         || !text(object.value("message"), 4096) || !text(object.value("revision"), 20)
         || !object.value("displays").isArray() || !object.value("outputs").isArray()
         || object.value("displays").toArray().size() > 128 || object.value("outputs").toArray().size() > 128)
         return false;
+    if (object.size() == 7 && (!QStringList{"idle", "static", "preparing", "running", "complete"}.contains(object.value("transitionStatus").toString())
+        || !text(object.value("transitionMessage"), 4096))) return false;
     const auto revision = object.value("revision").toString();
     bool revisionValid = false;
     const auto number = revision.toULongLong(&revisionValid);
@@ -67,6 +69,7 @@ WallpaperClient::WallpaperClient(QDBusConnection connection, QObject *parent)
     connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString &, const QString &, const QString &owner) {
         ++generation_; ++refreshSerial_;
         available_ = false; outputs_.clear(); displays_.clear();
+        transitionStatus_ = QStringLiteral("idle"); transitionMessage_.clear();
         status_ = QStringLiteral("shell-stopped");
         message_ = QStringLiteral("The shell is stopped. Choices can be saved without starting wallpaper.");
         emit changed();
@@ -106,11 +109,14 @@ void WallpaperClient::snapshotChanged(const QString &json) {
         status_ = QStringLiteral("unavailable");
         message_ = QStringLiteral("Wallpaper runtime status is unavailable. Retry to refresh the saved plan.");
         displays_.clear(); outputs_.clear();
+        transitionStatus_ = QStringLiteral("idle"); transitionMessage_.clear();
         emit changed();
         return;
     }
     available_ = true;
     status_ = object.value("status").toString(); message_ = object.value("message").toString();
+    transitionStatus_ = object.value("transitionStatus").toString("idle");
+    transitionMessage_ = object.value("transitionMessage").toString();
     displays_ = object.value("displays").toArray().toVariantList(); outputs_ = object.value("outputs").toArray().toVariantList();
     emit changed();
 }

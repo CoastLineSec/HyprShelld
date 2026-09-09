@@ -32,6 +32,8 @@ private slots:
   void unitChanged(const QString &, const QVariantMap &, const QStringList &);
   void jobRemoved(uint, const QDBusObjectPath &, const QString &,
                   const QString &);
+  void presentationReady(const QString &token, bool success, const QString &message);
+  void presentationFinished(const QString &token, bool success, const QString &message);
 
 private:
   void fetchConfig();
@@ -43,6 +45,10 @@ private:
   void checkUnit(quint64 generation, bool targetActive);
   void applyPlan();
   void nextImage();
+  void startImage(const QString &path, const QString &fit);
+  void applyCurrentImage();
+  void cancelPresentation();
+  void finishImage();
   void publish(const QString &status = {}, const QString &message = {});
   void controlUnit(bool start);
   QString socketPath() const;
@@ -83,5 +89,17 @@ private:
   QFileSystemWatcher sourceWatcher_;
   QTimer sourceTimer_;
   QMap<QString, QByteArray> sourceIdentities_;
+  QMap<QString, WallpaperAssignment> acceptedAssignments_;
+  QMap<QString, QByteArray> acceptedIdentities_;
+  QString currentPath_;
+  QString currentFit_;
+  QString presentationToken_;
+  QString presentationPhase_;
+  QString transitionStatus_ = QStringLiteral("idle");
+  QString transitionMessage_;
+  QTimer presentationTimer_;
+  QByteArray currentIdentity_;
+  QByteArray displayGeometry_;
+  bool displayRefreshPending_ = false;
 };
 } // namespace HyprShelld

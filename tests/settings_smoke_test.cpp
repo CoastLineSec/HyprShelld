@@ -8,6 +8,7 @@ class SettingsSmokeTest final : public QObject {
 
 private slots:
     void startsWithoutConfigService();
+    void startsAtValidatedRouteWithoutConfigService_data();
     void startsAtValidatedRouteWithoutConfigService();
     void rejectsInvalidRouteBeforeQmlLoad_data();
     void rejectsInvalidRouteBeforeQmlLoad();
@@ -60,8 +61,18 @@ void SettingsSmokeTest::startsWithoutConfigService()
     }
 }
 
+void SettingsSmokeTest::startsAtValidatedRouteWithoutConfigService_data()
+{
+    QTest::addColumn<QString>("route");
+    QTest::addColumn<QString>("anchor");
+    QTest::newRow("search-files") << QString("settings.searchd.files-and-folders") << QString("files-and-folders");
+    QTest::newRow("colors") << QString("settings.appearance.colors") << QString("colors");
+}
+
 void SettingsSmokeTest::startsAtValidatedRouteWithoutConfigService()
 {
+    QFETCH(QString, route);
+    QFETCH(QString, anchor);
     const auto executable = qEnvironmentVariable("HYPRSHELLD_SETTINGS_EXECUTABLE");
     QVERIFY2(!executable.isEmpty(), "HYPRSHELLD_SETTINGS_EXECUTABLE is not set");
 
@@ -74,8 +85,7 @@ void SettingsSmokeTest::startsAtValidatedRouteWithoutConfigService()
     process.start(
         executable,
         {QStringLiteral("--route"),
-         QStringLiteral("settings.searchd.files-and-folders"),
-         QStringLiteral("--anchor"), QStringLiteral("files-and-folders")});
+         route, QStringLiteral("--anchor"), anchor});
 
     QVERIFY2(process.waitForStarted(), qPrintable(process.errorString()));
     QTest::qWait(750);

@@ -1,4 +1,6 @@
 add_subdirectory(component)
+add_subdirectory(color)
+add_subdirectory(colord)
 add_subdirectory(hyprland)
 add_subdirectory(wallpaper)
 add_subdirectory(searchd)

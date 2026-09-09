@@ -606,6 +606,83 @@ qulonglong ConfigService::ResetWallpaper(const qulonglong expectedRevision) {
   return SetWallpaper(wallpaperConfigToJson(WallpaperConfig()), expectedRevision);
 }
 
+QString ConfigService::colorsJson() const {
+  return colorConfigToJson(state_.colors);
+}
+
+QString ConfigService::recentColorsJson() const {
+  return recentColorsToJson(state_.recentColors);
+}
+
+qulonglong ConfigService::SetColors(const QString &json,
+                                   const qulonglong expectedRevision) {
+  QString error;
+  const auto colors = colorConfigFromJson(json, error);
+  if (!colors) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidColors"), error);
+    return state_.revision;
+  }
+  if (expectedRevision != state_.revision) {
+    reportError(revisionConflictError,
+                QStringLiteral("Settings changed. Load the saved settings before retrying"));
+    return state_.revision;
+  }
+  if (*colors == state_.colors)
+    return state_.revision;
+  if (state_.revision == std::numeric_limits<quint64>::max()) {
+    reportError(persistenceError, QStringLiteral("Configuration revision is exhausted"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.colors = *colors;
+  next.revision = state_.revision + 1;
+  if (!store_.persist(state_, next, legacyWorkspaceSettings_, error)) {
+    reportError(persistenceError, error);
+    return state_.revision;
+  }
+  const auto previous = state_;
+  state_ = std::move(next);
+  publishChange(previous);
+  return state_.revision;
+}
+
+qulonglong ConfigService::ResetColors(const qulonglong expectedRevision) {
+  return SetColors(colorConfigToJson(ColorConfig()), expectedRevision);
+}
+
+qulonglong ConfigService::RecordRecentColor(const QString &valueJson,
+                                           const qulonglong expectedRevision) {
+  QString error;
+  const auto color = colorValueFromJson(valueJson, error);
+  if (!color) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidColors"), error);
+    return state_.revision;
+  }
+  if (expectedRevision != state_.revision) {
+    reportError(revisionConflictError,
+                QStringLiteral("Settings changed. Load the saved settings before retrying"));
+    return state_.revision;
+  }
+  const auto recents = withRecentColor(state_.recentColors, *color);
+  if (recents == state_.recentColors)
+    return state_.revision;
+  if (state_.revision == std::numeric_limits<quint64>::max()) {
+    reportError(persistenceError, QStringLiteral("Configuration revision is exhausted"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.recentColors = recents;
+  next.revision = state_.revision + 1;
+  if (!store_.persist(state_, next, legacyWorkspaceSettings_, error)) {
+    reportError(persistenceError, error);
+    return state_.revision;
+  }
+  const auto previous = state_;
+  state_ = std::move(next);
+  publishChange(previous);
+  return state_.revision;
+}
+
 qulonglong ConfigService::setBarHeight(uint height) {
   if (height < ConfigValues::minimumBarHeight ||
       height > ConfigValues::maximumBarHeight) {
@@ -1365,6 +1442,10 @@ void ConfigService::reportError(const QString &name,
 
 void ConfigService::publishChange(const ConfigState &previous) const {
   QVariantMap changed;
+  if (state_.colors != previous.colors)
+    changed.insert(QStringLiteral("ColorsJson"), colorsJson());
+  if (state_.recentColors != previous.recentColors)
+    changed.insert(QStringLiteral("RecentColorsJson"), recentColorsJson());
   if (state_.wallpaper != previous.wallpaper) {
     changed.insert(QStringLiteral("WallpaperJson"), wallpaperJson());
   }

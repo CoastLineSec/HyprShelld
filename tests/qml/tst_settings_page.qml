@@ -20451,7 +20451,7 @@ TestCase {
         compare(application.appearanceDraftNavigationState, "conflict");
         compare(appearanceBadge.text, "Review");
         verify(String(appearanceNavigation.Accessible.description)
-            .includes("conflicts with a newer compositor revision"));
+            .includes("conflicts with newer saved settings"));
         appearanceNavigation.clicked();
         compare(application.currentPage, "appearance");
         const loadAppearance = findChild(

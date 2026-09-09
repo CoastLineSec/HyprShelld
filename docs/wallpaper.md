@@ -100,6 +100,58 @@ the supported qt6ct setup does not become light merely because an unrelated
 portal preference is light. Manual light/dark and the existing appearance
 schedules remain available; see [Appearance automation](appearance-automation.md).
 
+## Animate wallpaper changes
+
+The **Wallpaper transitions** card selects one style for all displays and for
+both manual changes and appearance-linked changes:
+
+- **None** switches immediately.
+- **Crossfade** blends between images (the default).
+- **Slide** pushes the old image aside.
+- **Soft wipe** reveals the new image along a soft edge.
+- **Zoom fade** adds a subtle zoom to the blend.
+- **Circle reveal** opens outward from the center.
+
+Duration is 100–2000 ms, initially 500 ms. Slide and Soft wipe also offer Left,
+Right, Up and Down, initially Left. Unused timing and direction choices are
+retained. **Play preview** uses two built-in landscapes inside Settings only;
+it neither saves nor changes the desktop. **Reset transitions** restores the
+default draft; save to persist it. Saving only transition preferences does not
+reapply unchanged wallpapers. Disabling animations in Appearance suppresses
+wallpaper motion without erasing the selected effect.
+
+Hyprpaper remains the permanent renderer. The existing shell surface process
+briefly draws an input-transparent transition behind normal windows and
+default-order Bottom controls, without taking keyboard focus or reserving
+space. Its two images are prepared by the existing constrained image helper;
+original files are never changed. Cover, Contain and Tile retain their chosen
+fit. At most one display transitions at a time; multi-display changes are not
+frame-atomic. Idle wallpapers do not run a continuous animation.
+
+Animated presentation needs the running shell and an applied managed Hyprland
+generation containing the wallpaper layer rules. The generated rules disable
+Hyprland's own layer animation for `hyprpaper` and
+`hyprshelld:wallpaper-transition`, and place the latter behind ordinary Bottom
+controls. Upgrading the application alone does not rewrite or reload personal
+compositor configuration. User-custom rules are loaded last and can override
+this policy; arbitrary third-party layer ordering is not guaranteed.
+The generated namespace rules remain part of the managed configuration when
+wallpaper management is off; the `hyprpaper` rule also matches another instance
+using that same namespace. No other wallpaper process is stopped or replaced.
+
+Initial images, unavailable old images, disabled motion, missing layer rules,
+unavailable surfaces and outputs above 4096 pixels on either axis or 8,388,608
+pixels total use static changes. Unsupported graphics backends also use a
+static change for shader-based effects. Settings reports animation fallback
+separately from a failed wallpaper assignment. Source changes during
+preparation are checked again; cancelled or superseded work cannot apply an
+older queued request. A lost output or service releases its temporary images.
+
+The selected duration controls the visual effect. Its final image is held for
+an additional 500 ms before retiring the temporary surface, as a practical
+settling allowance. Neither that allowance, an animation endpoint, nor
+hyprpaper's accepted-path response proves physical frame presentation.
+
 ## Use different images on different displays
 
 Select a connected display, turn on **Use different wallpapers on this display**,
@@ -160,13 +212,13 @@ automatically, so avoid enabling two desktop wallpaper features together.
 Turning off **Manage wallpapers with HyprShelld** and saving stops only the
 owned companion and retains your image choices. **Reset…** is a separate
 confirmed action: it turns management off and clears the default, all display
-assignments, and the chosen-folder list without deleting images or personal
-configuration.
+assignments, and the chosen-folder list, and restores transition defaults,
+without deleting images or personal configuration.
 
 ## Development verification
 
-Single-image, appearance-linked and folder-library wallpaper settings have
-isolated configuration, runtime, and offscreen UI tests. Automated previews and
-fake-service tests do not replace live multi-monitor, hotplug, fitting,
-appearance-transition, or human visual acceptance. Folder cycling is not
-offered by this page.
+Single-image, appearance-linked, transition and folder-library wallpaper
+settings have isolated configuration, runtime and QML tests. Transition effects
+also have synthetic nested GPU tests. These do not replace live multi-monitor,
+physical display or human visual acceptance. Folder cycling is not offered by
+this page.

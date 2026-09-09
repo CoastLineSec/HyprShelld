@@ -9,6 +9,9 @@ import HyprShelld.UI
 ApplicationWindow {
     id: root
 
+    Binding { target: ShellTheme; property: "appearanceProvider"; value: ConfigClient }
+    Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
+
     width: 1080
     height: 720
     minimumWidth: 620
@@ -32,7 +35,7 @@ ApplicationWindow {
     property string shellAppearanceRequestError: ""
     readonly property string launcherDraftNavigationState: root.launcherSettingsPage.externalChangeWhileEditing ? "conflict" : root.launcherSettingsPage.draftDirty ? "dirty" : "clean"
     readonly property string wallpaperDraftNavigationState: wallpaperPage.externalChangeWhileEditing ? "conflict" : wallpaperPage.draftDirty ? "dirty" : "clean"
-    readonly property string appearanceDraftNavigationState: appearancePage.externalChangeWhileEditing ? "conflict" : appearancePage.draftDirty ? "dirty" : "clean"
+    readonly property string appearanceDraftNavigationState: appearancePage.externalChangeWhileEditing || colorsPage.externalChangeWhileEditing ? "conflict" : appearancePage.draftDirty || colorsPage.draftDirty ? "dirty" : "clean"
     readonly property string inputDraftNavigationState: inputPage.externalChangeWhileEditing ? "conflict" : inputPage.draftDirty ? "dirty" : "clean"
     readonly property string windowsDraftNavigationState: windowsLayoutPage.externalChangeWhileEditing ? "conflict" : windowsLayoutPage.draftDirty ? "dirty" : "clean"
     readonly property string workspacesDraftNavigationState: workspacesPage.externalChangeWhileEditing ? "conflict" : workspacesPage.draftDirty ? "dirty" : "clean"
@@ -305,8 +308,12 @@ ApplicationWindow {
             return true;
         }
         case "appearance":
-            if (!["", "visuals", "animations"].includes(anchor))
+            if (!["", "visuals", "animations", "colors"].includes(anchor))
                 return false;
+            if (anchor === "colors") {
+                root.currentPage = "colors";
+                return true;
+            }
             root.currentPage = "appearance";
             if (anchor.length > 0
                     && !appearancePage.revealRouteTab(
@@ -1137,7 +1144,7 @@ ApplicationWindow {
                             Layout.preferredHeight: 44
                             Layout.minimumHeight: 44
                             checkable: true
-                            checked: root.currentPage === "appearance"
+                            checked: root.currentPage === "appearance" || root.currentPage === "colors"
                             autoExclusive: true
                             focusPolicy: Qt.StrongFocus
                             leftPadding: 18
@@ -1146,7 +1153,7 @@ ApplicationWindow {
                             bottomPadding: 8
                             Accessible.role: Accessible.PageTab
                             Accessible.name: qsTr("Appearance settings")
-                            Accessible.description: root.appearanceDraftNavigationState === "conflict" ? qsTr("Window visuals and animations have a preserved draft that conflicts with a newer compositor revision.") : root.appearanceDraftNavigationState === "dirty" ? qsTr("Window visuals and animations have unsaved changes.") : ""
+                            Accessible.description: root.appearanceDraftNavigationState === "conflict" ? qsTr("Appearance has a preserved draft that conflicts with newer saved settings.") : root.appearanceDraftNavigationState === "dirty" ? qsTr("Appearance has unsaved changes to colors, window visuals or animations.") : ""
                             Accessible.checked: checked
 
                             onClicked: root.currentPage = "appearance"
@@ -2139,6 +2146,7 @@ ApplicationWindow {
                     componentManagerState: shellRuntimeStatus.componentManagerState
                     compositorState: shellRuntimeStatus.compositorState
                     searchState: shellRuntimeStatus.searchState
+                    colorState: shellRuntimeStatus.colorState
                     surfaceState: shellRuntimeStatus.surfaceState
 
                     onRestartRequested: unitName => {
@@ -2150,7 +2158,7 @@ ApplicationWindow {
             StackLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : 0
+                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : 0
 
                 BarSettingsPage {
                     id: barPage
@@ -2375,6 +2383,8 @@ ApplicationWindow {
 
                 AppearancePage {
                     id: appearancePage
+
+                    onColorsRequested: root.currentPage = "colors"
 
                     objectName: "appearancePage"
                     shellAppearanceMode: ConfigClient.appearanceMode
@@ -3060,7 +3070,17 @@ ApplicationWindow {
                     runtime: WallpaperClient
                     library: WallpaperLibrary {}
                     active: root.currentPage === "wallpaper"
+                    animationsEnabled: !appearancePage.projectionInitialized || appearancePage.draftValue(appearancePage.animationsId) === true
                     contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                }
+
+                ColorsPage {
+                    id: colorsPage
+                    configuration: ConfigClient
+                    runtime: ColorClient
+                    screenPicker: ScreenColorPicker {}
+                    active: root.currentPage === "colors"
+                    onBackRequested: root.currentPage = "appearance"
                 }
             }
         }

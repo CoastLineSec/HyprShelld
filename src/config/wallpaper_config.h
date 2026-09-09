@@ -28,10 +28,19 @@ struct WallpaperAssignment final {
 };
 
 struct WallpaperConfig final {
+  struct Transition final {
+    QString effect = QStringLiteral("crossfade");
+    int durationMs = 500;
+    QString direction = QStringLiteral("left");
+
+    friend bool operator==(const Transition &, const Transition &) = default;
+  };
+
   bool enabled = false;
   WallpaperAssignment defaultAssignment;
   QMap<QString, WallpaperAssignment> outputs;
   QStringList folders;
+  Transition transition;
 
   friend bool operator==(const WallpaperConfig &,
                          const WallpaperConfig &) = default;
@@ -44,6 +53,23 @@ inline constexpr qsizetype maximumPathBytes = 4096;
 // Thirty-three assignments retain three paths each, alongside sixteen folder
 // paths, all bounded to 4096 bytes. JSON escaping can double their size.
 inline constexpr qsizetype maximumJsonBytes = 1024 * 1024;
+
+inline bool isValidTransition(const WallpaperConfig::Transition &transition) {
+  return QStringList{QStringLiteral("none"), QStringLiteral("crossfade"),
+                     QStringLiteral("slide"), QStringLiteral("wipe"),
+                     QStringLiteral("zoom"), QStringLiteral("circle")}
+             .contains(transition.effect) &&
+         transition.durationMs >= 100 && transition.durationMs <= 2000 &&
+         QStringList{QStringLiteral("left"), QStringLiteral("right"),
+                     QStringLiteral("up"), QStringLiteral("down")}
+             .contains(transition.direction);
+}
+
+inline QJsonObject transitionToObject(const WallpaperConfig::Transition &transition) {
+  return {{QStringLiteral("effect"), transition.effect},
+          {QStringLiteral("durationMs"), transition.durationMs},
+          {QStringLiteral("direction"), transition.direction}};
+}
 
 inline bool isValidPath(const QString &path, const bool allowEmpty) {
   if (path.isEmpty()) {
@@ -142,7 +168,9 @@ inline QJsonObject wallpaperConfigToObject(const WallpaperConfig &config) {
           {QStringLiteral("default"),
            WallpaperSettings::assignmentToObject(config.defaultAssignment)},
           {QStringLiteral("outputs"), outputs},
-          {QStringLiteral("folders"), QJsonArray::fromStringList(config.folders)}};
+          {QStringLiteral("folders"), QJsonArray::fromStringList(config.folders)},
+          {QStringLiteral("transition"),
+           WallpaperSettings::transitionToObject(config.transition)}};
 }
 
 inline QString wallpaperConfigToJson(const WallpaperConfig &config) {
@@ -154,6 +182,7 @@ inline QString wallpaperConfigToJson(const WallpaperConfig &config) {
 // editable, and disabling management never depends on a file still existing.
 inline bool isValidWallpaperConfig(const WallpaperConfig &config) {
   if (config.outputs.size() > WallpaperSettings::maximumOutputs ||
+      !WallpaperSettings::isValidTransition(config.transition) ||
       !WallpaperSettings::isValidFolders(config.folders) ||
       !WallpaperSettings::isValidAssignment(config.defaultAssignment,
                                             !config.enabled)) {
@@ -190,14 +219,17 @@ wallpaperConfigFromJson(const QString &json, QString &error) {
     return std::nullopt;
   }
   const auto &object = *parsed.value;
-  const bool legacy = object.size() == 3;
-  if ((!legacy && object.size() != 4) ||
+  const bool hasFolders = object.contains(QStringLiteral("folders"));
+  const bool hasTransition = object.contains(QStringLiteral("transition"));
+  if (object.size() != 3 + int(hasFolders) + int(hasTransition) ||
+      (hasTransition && !hasFolders) ||
       !object.value(QStringLiteral("enabled")).isBool() ||
       !object.value(QStringLiteral("default")).isObject() ||
       !object.value(QStringLiteral("outputs")).isObject() ||
-      (!legacy && !object.value(QStringLiteral("folders")).isArray())) {
+      (hasFolders && !object.value(QStringLiteral("folders")).isArray()) ||
+      (hasTransition && !object.value(QStringLiteral("transition")).isObject())) {
     error = QStringLiteral("Wallpaper settings require enabled, default, and "
-                           "outputs fields and an optional folders array with "
+                           "outputs fields, optional folders and transition with "
                            "their expected types");
     return std::nullopt;
   }
@@ -238,7 +270,28 @@ wallpaperConfigFromJson(const QString &json, QString &error) {
   WallpaperConfig config{.enabled =
                              object.value(QStringLiteral("enabled")).toBool(),
                          .defaultAssignment = *defaultAssignment};
-  if (!legacy) {
+  if (hasTransition) {
+    const auto transition = object.value(QStringLiteral("transition")).toObject();
+    const auto duration = transition.value(QStringLiteral("durationMs"));
+    if (transition.size() != 3 ||
+        !transition.value(QStringLiteral("effect")).isString() ||
+        !transition.value(QStringLiteral("direction")).isString() ||
+        !duration.isDouble() || duration.toInteger(-1) < 100 ||
+        duration.toInteger(-1) > 2000) {
+      error = QStringLiteral("Wallpaper transitions require an effect, direction "
+                             "and an integer duration from 100 through 2000 ms");
+      return std::nullopt;
+    }
+    config.transition = {
+        .effect = transition.value(QStringLiteral("effect")).toString(),
+        .durationMs = int(duration.toInteger()),
+        .direction = transition.value(QStringLiteral("direction")).toString()};
+    if (!WallpaperSettings::isValidTransition(config.transition)) {
+      error = QStringLiteral("Wallpaper transition effect or direction is unsupported");
+      return std::nullopt;
+    }
+  }
+  if (hasFolders) {
     const auto folders = object.value(QStringLiteral("folders")).toArray();
     if (folders.size() > WallpaperSettings::maximumFolders) {
       error = QStringLiteral("Choose at most 16 wallpaper folders");

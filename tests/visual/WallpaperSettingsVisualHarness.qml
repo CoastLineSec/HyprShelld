@@ -147,6 +147,7 @@ Window {
         property bool busy: false
         property string status: "ready"
         property string message: "Saved wallpaper requests were accepted by hyprpaper."
+        property string transitionMessage: ""
         property var displays: [
             {
                 name: "DP-1",

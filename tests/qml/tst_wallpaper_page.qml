@@ -93,6 +93,7 @@ TestCase {
                 property bool busy: false
                 property string status: "shell-stopped"
                 property string message: ""
+                property string transitionMessage: ""
                 property var displays: [
                     {
                         name: "DP-1",
@@ -225,8 +226,127 @@ TestCase {
         compare(item.page.draft.default.lightPath, "");
         compare(item.page.draft.default.darkPath, "");
         compare(item.page.draft.folders, []);
+        compare(item.page.draft.transition, { effect: "crossfade", durationMs: 500, direction: "left" });
         compare(item.library.active, false);
         compare(item.library.folder, "");
+    }
+    function test_transitionPreferencesSaveWithoutRecheckingRetainedImage() {
+        const item = host();
+        saved(item, { enabled: true, default: { path: "/offline/image.png", fit: "cover" }, outputs: {}, folders: ["/offline"] });
+        item.runtime.completeLast(false, "Image unavailable");
+        const requests = item.runtime.requests.length;
+        item.page.setTransition("effect", "wipe");
+        item.page.setTransition("direction", "up");
+        item.page.setTransition("durationMs", 1375);
+        verify(item.page.saveEnabled);
+        compare(item.page.assignmentsUnchanged, true);
+        compare(item.runtime.requests.length, requests);
+        item.page.save();
+        tryCompare(item.page, "draftDirty", false);
+        compare(item.config.saveCount, 1);
+        compare(item.config.requestedRevision, "10");
+        compare(item.config.wallpaperSettings.transition, { effect: "wipe", durationMs: 1375, direction: "up" });
+        compare(item.config.wallpaperSettings.default.path, "/offline/image.png");
+        compare(item.config.wallpaperSettings.folders, ["/offline"]);
+        compare(item.runtime.requests.length, requests);
+        compare(item.runtime.retryCount, 0);
+    }
+    function test_transitionControlsRetainDormantValuesAndResetOnlyTransition() {
+        const item = host();
+        addFolder(item);
+        item.page.setTransition("effect", "slide");
+        item.page.setTransition("direction", "down");
+        item.page.setTransition("durationMs", 875);
+        const direction = findChild(item, "wallpaperTransitionDirectionSelector");
+        const duration = findChild(item, "wallpaperTransitionDurationSpinBox");
+        compare(direction.visible, true);
+        item.page.setTransition("effect", "none");
+        compare(direction.visible, false);
+        compare(duration.enabled, false);
+        compare(item.page.draft.transition.direction, "down");
+        compare(item.page.draft.transition.durationMs, 875);
+        item.page.setTransition("effect", "circle");
+        compare(duration.enabled, true);
+        item.page.resetTransition();
+        compare(item.page.draft.transition, item.page.transitionDefaults());
+        compare(item.page.draft.folders, ["/tmp/wallpapers"]);
+        compare(item.config.saveCount, 0);
+    }
+    function test_transitionValidationAndConflictKeepDraft() {
+        const item = host();
+        for (const effect of ["none", "crossfade", "slide", "wipe", "zoom", "circle"]) {
+            item.page.setTransition("effect", effect);
+            compare(item.page.draft.transition.effect, effect);
+        }
+        for (const duration of [99, 2001, 500.5, "500", NaN])
+            item.page.setTransition("durationMs", duration);
+        compare(item.page.draft.transition.durationMs, 500);
+        item.page.setTransition("effect", "unknown");
+        item.page.setTransition("direction", "diagonal");
+        compare(item.page.draft.transition.effect, "circle");
+        compare(item.page.draft.transition.direction, "left");
+        item.config.revisionToken = "11";
+        tryCompare(item.page, "externalChangeWhileEditing", true);
+        item.page.setTransition("effect", "slide");
+        compare(item.page.draft.transition.effect, "circle");
+        compare(findChild(item, "wallpaperTransitionEffectSelector").enabled, false);
+        item.page.save();
+        compare(item.config.saveCount, 0);
+        item.page.loadCurrent();
+        compare(item.page.draft.transition, item.page.transitionDefaults());
+    }
+    function test_transitionPreviewIsManualLocalAndStopsWhenHidden() {
+        const item = host();
+        const preview = findChild(item, "wallpaperTransitionPreview");
+        tryCompare(preview, "ready", true);
+        compare(preview.playing, false);
+        compare(preview.sequence, 0);
+        item.page.setTransition("durationMs", 2000);
+        preview.play();
+        tryCompare(preview.presentation, "running", true);
+        item.page.active = false;
+        compare(preview.playing, false);
+        compare(preview.presentation.running, false);
+        compare(item.runtime.requests.length, 0);
+        compare(item.config.saveCount, 0);
+        compare(item.runtime.retryCount, 0);
+    }
+    function test_transitionPreviewHonorsDisabledAnimationsWithoutChangingPreferences() {
+        const item = host();
+        const preview = findChild(item, "wallpaperTransitionPreview");
+        tryCompare(preview, "ready", true);
+        item.page.animationsEnabled = false;
+        preview.play();
+        tryCompare(preview, "showingNight", true);
+        compare(preview.presentation.running, false);
+        compare(item.page.draft.transition.effect, "crossfade");
+        compare(item.page.draftDirty, false);
+        compare(item.config.saveCount, 0);
+    }
+    function test_transitionPreviewButtonKeyboardAndCompactLayout() {
+        const item = host();
+        item.width = 423;
+        item.height = 480;
+        item.page.layoutDirection = Qt.RightToLeft;
+        const preview = findChild(item, "wallpaperTransitionPreview");
+        const play = findChild(item, "wallpaperTransitionPlayButton");
+        const effect = findChild(item, "wallpaperTransitionEffectSelector");
+        const duration = findChild(item, "wallpaperTransitionDurationSpinBox");
+        tryCompare(preview, "ready", true);
+        reveal(item, play);
+        play.forceActiveFocus();
+        keyClick(Qt.Key_Space);
+        tryCompare(preview, "sequence", 1);
+        compare(item.config.saveCount, 0);
+        compare(item.runtime.retryCount, 0);
+        for (const control of [play, effect, duration]) {
+            reveal(item, control);
+            const point = control.mapToItem(item.page, 0, 0);
+            verify(point.x >= 0);
+            verify(point.x + control.width <= item.page.width + 1);
+            verify(point.y >= 0 && point.y + control.height <= item.page.height);
+            verify(control.height >= 44);
+        }
     }
     function addFolder(item, path = "/tmp/wallpapers") {
         item.page.acceptFolder("file://" + path, item.page.folderContext());

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config/config_values.h"
+#include "config/color_config.h"
 #include "config/search_settings.h"
 #include "config/wallpaper_config.h"
 #include "legacy_workspace_settings.h"
@@ -72,6 +73,8 @@ struct ConfigState final {
   SearchExperienceConfig searchExperience;
   SearchFilesystemConfig searchFilesystem;
   WallpaperConfig wallpaper;
+  ColorConfig colors;
+  RecentColors recentColors;
   quint64 revision = 0;
 
   friend bool operator==(const ConfigState &, const ConfigState &) = default;

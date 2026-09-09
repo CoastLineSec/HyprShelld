@@ -55,6 +55,7 @@ find_program(HYPRSUNSET_EXECUTABLE NAMES hyprsunset REQUIRED)
 find_program(HYPRCTL_EXECUTABLE NAMES hyprctl REQUIRED)
 find_program(PGREP_EXECUTABLE NAMES pgrep REQUIRED)
 find_program(HYPRPAPER_EXECUTABLE NAMES hyprpaper REQUIRED)
+find_program(HYPRPICKER_EXECUTABLE NAMES hyprpicker REQUIRED)
 
 include(CTest)
 

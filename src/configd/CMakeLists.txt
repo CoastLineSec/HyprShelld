@@ -35,6 +35,7 @@ target_link_libraries(
         Qt6::Core
         Qt6::DBus
         hyprshelld-component-core
+        hyprshelld-color-core
 )
 
 set(HYPRSHELLD_CONFIGD_ADAPTOR_SOURCES)

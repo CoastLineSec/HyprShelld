@@ -38,7 +38,12 @@ qt_add_qml_module(
     hyprshelld-client
     SHARED
     URI HyprShelld.Client
+    DEPENDENCIES QtQuick
     SOURCES
+        color_client.cpp
+        color_client.h
+        screen_color_picker.cpp
+        screen_color_picker.h
         component_config_client.cpp
         component_config_client.h
         component_manager_client.cpp
@@ -71,6 +76,8 @@ qt_add_qml_module(
         config_client.h
         wallpaper_client.cpp
         wallpaper_client.h
+        wallpaper_presentation_client.cpp
+        wallpaper_presentation_client.h
         wallpaper_library.cpp
         wallpaper_library.h
         shell_runtime_status.cpp
@@ -93,6 +100,7 @@ target_compile_definitions(
     hyprshelld-client
     PRIVATE
         HYPRCTL_EXECUTABLE="${HYPRCTL_EXECUTABLE}"
+        HYPRSHELLD_HYPRPICKER_EXECUTABLE="${HYPRPICKER_EXECUTABLE}"
 )
 
 target_link_libraries(
@@ -103,6 +111,7 @@ target_link_libraries(
         Qt6::Gui
         Qt6::Qml
         hyprshelld-component-core
+        hyprshelld-color-core
         hyprshelld-hyprland-core
         hyprshelld-wallpaper-media
 )

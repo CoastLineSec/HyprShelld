@@ -2,21 +2,25 @@ pragma Singleton
 
 import QtQuick
 import QtQuick.Controls
-import HyprShelld.Client
 
 QtObject {
     id: root
 
-    readonly property string preference: ConfigClient.appearanceMode
+    // Production roots inject their clients; fixtures and independent users
+    // retain the same complete native default palette without transport.
+    property var appearanceProvider: null
+    property var paletteProvider: null
+    readonly property string preference: appearanceProvider
+        ? appearanceProvider.appearanceMode : "dark"
     // Non-persistent fixture/preview hook. Production surfaces leave this
     // empty and always resolve from the Config1 preference.
     property string previewMode: ""
     readonly property string systemMode:
         Application.styleHints.colorScheme === Qt.Light ? "light" : "dark"
     readonly property string automaticSource:
-        ConfigClient.appearanceAutomationSource
+        appearanceProvider ? appearanceProvider.appearanceAutomationSource : "desktop"
     readonly property string scheduledMode:
-        ConfigClient.scheduledAppearanceMode
+        appearanceProvider ? appearanceProvider.scheduledAppearanceMode : ""
     readonly property string automaticMode:
         automaticSource === "desktop" ? systemMode
             : scheduledMode === "light" || scheduledMode === "dark"
@@ -24,8 +28,9 @@ QtObject {
     readonly property string effectiveMode:
         previewMode === "light" || previewMode === "dark"
             ? previewMode
-            : ConfigClient.available && ConfigClient.effectiveAppearanceSupported
-                ? ConfigClient.effectiveAppearanceMode
+            : appearanceProvider && appearanceProvider.available
+                && appearanceProvider.effectiveAppearanceSupported
+                ? appearanceProvider.effectiveAppearanceMode
                 : fallbackMode
     // Compatibility while Config1 is absent or predates shared mode authority.
     readonly property string fallbackMode:
@@ -60,6 +65,16 @@ QtObject {
 
     readonly property color primary:
         root.colorFor(root.effectiveMode, "primary")
+    readonly property color companion:
+        root.colorFor(root.effectiveMode, "companion")
+    readonly property color secondary:
+        root.colorFor(root.effectiveMode, "secondary")
+    readonly property color tertiary:
+        root.colorFor(root.effectiveMode, "tertiary")
+    readonly property color surfaceTint:
+        root.colorFor(root.effectiveMode, "surfaceTint")
+    readonly property color accentText:
+        root.colorFor(root.effectiveMode, "accentText")
     readonly property color primaryForeground:
         root.colorFor(root.effectiveMode, "onPrimary")
     readonly property color primaryContainer:
@@ -129,71 +144,13 @@ QtObject {
 
     function colorFor(mode, role) {
         const light = root.normalizedMode(mode) === "light";
-        const colors = light ? {
-            well: "#d0d0d0",
-            canvas: "#d0d0d0",
-            card: "#e0e0e0",
-            floating: "#f0f0f0",
-            track: "#b0b0b0",
-            onSurface: "#1a1a1a",
-            onSurfaceMuted: "#5a5a5a",
-            onSurfaceDisabled: "#777777",
-            outline: "#767676",
-            outlineStrong: "#535353",
-            shadow: "#50000000",
-            primary: "#394fb3",
-            onPrimary: "#f7f8ff",
-            primaryContainer: "#cbd3ff",
-            onPrimaryContainer: "#182765",
-            success: "#23643b",
-            successContainer: "#c4e8cf",
-            onSuccessContainer: "#163e27",
-            successOutline: "#397a50",
-            warning: "#7a4600",
-            warningContainer: "#f0d3a8",
-            onWarningContainer: "#482800",
-            warningOutline: "#8a5311",
-            error: "#9b2439",
-            errorContainer: "#efc7ce",
-            onErrorContainer: "#5b1422",
-            errorOutline: "#a93a4e",
-            info: "#175f84",
-            infoContainer: "#c5e4f2",
-            onInfoContainer: "#123d54",
-            infoOutline: "#347594"
-        } : {
-            well: "#141414",
-            canvas: "#141414",
-            card: "#242424",
-            floating: "#343434",
-            track: "#444444",
-            onSurface: "#ececec",
-            onSurfaceMuted: "#a8a8a8",
-            onSurfaceDisabled: "#777777",
-            outline: "#5d5d5d",
-            outlineStrong: "#8a8a8a",
-            shadow: "#a0000000",
-            primary: "#91a4ff",
-            onPrimary: "#11162d",
-            primaryContainer: "#29396f",
-            onPrimaryContainer: "#dbe1ff",
-            success: "#68d391",
-            successContainer: "#193224",
-            onSuccessContainer: "#a9e6bc",
-            successOutline: "#568f69",
-            warning: "#f6ad55",
-            warningContainer: "#33251a",
-            onWarningContainer: "#ffd5a1",
-            warningOutline: "#8b6b43",
-            error: "#fb7185",
-            errorContainer: "#382125",
-            onErrorContainer: "#ffb8c3",
-            errorOutline: "#9b5360",
-            info: "#8fd4ff",
-            infoContainer: "#192d39",
-            onInfoContainer: "#b9e7ff",
-            infoOutline: "#4b7890"
-        };
-        return colors[role] !== undefined ? colors[role] : colors.onSurface;
+        const defaults = ColorPalette.defaultPalettes;
+        const palettes = root.paletteProvider && root.paletteProvider.palettes
+            ? root.paletteProvider.palettes : defaults;
+        const colors = light ? palettes.light : palettes.dark;
+        const fallback = light ? defaults.light : defaults.dark;
+        if (colors && colors[role] !== undefined)
+            return Qt.color(colors[role]);
+        return Qt.color(fallback[role] !== undefined ? fallback[role] : fallback.onSurface);
     }
 }

@@ -42,6 +42,7 @@ qt_add_qml_module(
         ComponentPill.qml
         ComponentReviewDialog.qml
         ComponentsPage.qml
+        ColorsPage.qml
         DisplayAdoptionDialog.qml
         DisplaysPage.qml
         DisplaySettingsCard.qml
@@ -83,6 +84,8 @@ qt_add_qml_module(
         WallpaperPage.qml
         WallpaperLibraryCard.qml
         WallpaperPreview.qml
+        WallpaperTransitionCard.qml
+        WallpaperTransitionPreview.qml
         WorkspaceSwitcherSettings.qml
         WorkspaceRuleEditor.qml
         WorkspaceRuleSummaryList.qml

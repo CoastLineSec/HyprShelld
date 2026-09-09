@@ -43,6 +43,14 @@ TestCase {
                         height: compact ? 480 : 900,
                         scene: "library-pair"
                     });
+                    rows.push({
+                        tag: theme + "-transitions-" + (direction === Qt.RightToLeft ? "rtl" : "ltr") + "-" + (compact ? "compact" : "wide"),
+                        theme: theme,
+                        direction: direction,
+                        width: compact ? 423 : 850,
+                        height: compact ? 480 : 900,
+                        scene: "transitions"
+                    });
                 }
             }
             rows.push({
@@ -53,6 +61,16 @@ TestCase {
                 height: 900,
                 scene: "portrait"
             });
+            for (const scene of ["transitions-none", "transitions-disabled", "transitions-fallback"]) {
+                rows.push({
+                    tag: theme + "-" + scene,
+                    theme: theme,
+                    direction: Qt.RightToLeft,
+                    width: 423,
+                    height: 480,
+                    scene: scene
+                });
+            }
             for (const scene of ["library-single", "library-portrait", "library-no-folders", "library-empty", "library-loading", "library-error"]) {
                 const compact = !["library-single", "library-portrait"].includes(scene);
                 rows.push({
@@ -177,6 +195,16 @@ TestCase {
                 window.fixtureLibrary.errorMessage = data.scene === "library-error" ? "This folder is not accessible. Check its permissions or choose a different folder, then refresh." : "";
             }
         }
+        if (data.scene.startsWith("transitions")) {
+            window.page.setTransition("effect", data.scene === "transitions-none" ? "none" : "slide");
+            window.page.setTransition("direction", "right");
+            window.page.setTransition("durationMs", 750);
+            if (data.scene === "transitions-disabled")
+                window.page.animationsEnabled = false;
+            if (data.scene === "transitions-fallback")
+                window.fixtureRuntime.transitionMessage = "Wallpaper changes without animation because the managed wallpaper layer rules are unavailable.";
+            tryCompare(findChild(window.page, "wallpaperTransitionPreview"), "ready", true);
+        }
         wait(60);
         const scroll = findChild(window.page, "wallpaperScrollView");
         const flick = scroll.contentItem;
@@ -187,8 +215,17 @@ TestCase {
             flick.contentY = library.mapToItem(flick.contentItem, 0, 0).y - 18;
         }
         const scale = window.devicePixelRatio;
+        if (data.scene.startsWith("transitions")) {
+            const card = findChild(window.page, "wallpaperTransitionCard");
+            flick.contentY = card.mapToItem(flick.contentItem, 0, 0).y - 18;
+        }
         const base = "/tmp/hyprshelld-wallpaper-" + data.tag + "-scale-" + scale;
         capture(window.contentItem, base + ".png");
+        if (data.scene.startsWith("transitions")) {
+            const effect = findChild(window.page, "wallpaperTransitionEffectSelector");
+            flick.contentY = effect.mapToItem(flick.contentItem, 0, 0).y - 18;
+            capture(window.contentItem, base + "-transition-controls.png");
+        }
         if (data.scene !== "reset" && data.scene !== "external-owner") {
             flick.contentY = Math.max(0, flick.contentHeight - flick.height);
             capture(window.contentItem, base + "-controls.png");

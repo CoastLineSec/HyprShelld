@@ -4,7 +4,8 @@
 <node name="/org/hyprshelld/Coordinator1/Wallpaper">
   <interface name="org.hyprshelld.Wallpaper1">
     <!-- Existing Coordinator1 bus owner; no D-Bus activation or daemon. -->
-    <!-- Bounded snapshot: status/message/revision strings, displays array
+    <!-- Bounded snapshot: status/message/revision and optional
+         transitionStatus/transitionMessage strings, displays array
          {name,description,width,height}, outputs array
          {name,path,fit,reportedPath,status,message}. No paths enter journals.
          SnapshotChanged publishes a whole replacement, not PropertiesChanged. -->

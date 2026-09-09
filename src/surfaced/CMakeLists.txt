@@ -1,9 +1,13 @@
 install(
     FILES
         shell.qml
+        WallpaperTransitionRouter.qml
+        WallpaperTransitionRouting.js
+        WallpaperTransitionSurface.qml
         BarSurface.qml
         LauncherSurface.qml
         LauncherSurfaceRouter.qml
+        ColorPickerSurface.qml
         HyprlandWorkspaceSource.qml
         HyprlandSocketRequest.qml
         HyprlandEventStream.qml

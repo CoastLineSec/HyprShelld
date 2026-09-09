@@ -12,11 +12,40 @@ import QtQuick
 import Quickshell
 import Quickshell.Hyprland
 import HyprShelld.Client
+import HyprShelld.UI
 
 ShellRoot {
     id: root
 
+    Binding { target: ShellTheme; property: "appearanceProvider"; value: ConfigClient }
+    Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
+
+    property string colorPickerOutput: ""
+    readonly property var colorPickerScreen: Quickshell.screens.find(screen => screen.name === root.colorPickerOutput) || null
+    onColorPickerScreenChanged: {
+        if (!root.colorPickerScreen)
+            root.colorPickerOutput = "";
+    }
+    function toggleColorPicker() {
+        if (root.colorPickerOutput.length > 0) {
+            root.colorPickerOutput = "";
+            return;
+        }
+        if (root.availableOutputNames.includes(root.focusedOutputName))
+            root.colorPickerOutput = root.focusedOutputName;
+    }
+    Loader {
+        active: root.colorPickerScreen !== null
+        sourceComponent: ColorPickerSurface {
+            id: standalonePicker
+            modelData: root.colorPickerScreen
+            onDismissed: root.colorPickerOutput = ""
+            Component.onCompleted: standalonePicker.begin()
+        }
+    }
+
     property date currentTime: new Date()
+    WallpaperTransitionRouter {}
     property bool failureNoticeVisible: false
     property string failureNoticeScreenName: ""
     property string failureNoticeText: ""
@@ -202,6 +231,12 @@ ShellRoot {
     // Quickshell exports this through Quickshell.Hyprland at runtime, but its
     // 0.3 tooling metadata does not resolve the re-export for qmllint.
     // qmllint disable unresolved-type
+    GlobalShortcut {
+        appid: "hyprshelld"
+        name: "color-picker"
+        description: qsTr("Open the color picker")
+        onPressed: root.toggleColorPicker()
+    }
     GlobalShortcut {
         appid: "hyprshelld"
         name: "launcher"

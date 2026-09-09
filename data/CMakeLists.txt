@@ -28,6 +28,7 @@ set(
     hyprshelld-componentd.service.in
     hyprshelld-compositord.service.in
     hyprshelld-searchd.service.in
+    hyprshelld-colord.service.in
     hyprshelld-surfaced.service.in
     hyprshelld-hyprpaper.service.in
 )
@@ -68,6 +69,12 @@ set(hyprshelld_dbus_binary_dir "${CMAKE_CURRENT_BINARY_DIR}/dbus")
 file(MAKE_DIRECTORY "${hyprshelld_dbus_binary_dir}")
 
 configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.hyprshelld.Color1.service.in"
+    "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Color1.service"
+    @ONLY
+)
+
+configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.hyprshelld.Config1.service.in"
     "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Config1.service"
     @ONLY
@@ -97,6 +104,7 @@ install(
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.ComponentManager1.service"
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Compositor1.service"
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Search1.service"
+        "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Color1.service"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/dbus-1/services"
 )
 
@@ -159,6 +167,7 @@ install(
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Compositor2.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ComponentRuntime1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Search1.xml"
+        "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Color1.xml"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/dbus"
 )
 

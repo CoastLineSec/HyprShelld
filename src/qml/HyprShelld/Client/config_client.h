@@ -22,6 +22,9 @@ class ConfigClient final : public QObject {
   Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
   Q_PROPERTY(QVariantMap wallpaperSettings READ wallpaperSettings NOTIFY wallpaperSettingsChanged)
   Q_PROPERTY(bool wallpaperSupported READ wallpaperSupported NOTIFY wallpaperSettingsChanged)
+  Q_PROPERTY(QVariantMap colorsSettings READ colorsSettings NOTIFY colorsSettingsChanged)
+  Q_PROPERTY(bool colorsSupported READ colorsSupported NOTIFY colorsSettingsChanged)
+  Q_PROPERTY(QVariantList recentColors READ recentColors NOTIFY recentColorsChanged)
   Q_PROPERTY(uint barHeight READ barHeight NOTIFY barHeightChanged)
   Q_PROPERTY(bool shellBorderEnabled READ shellBorderEnabled NOTIFY
                  sharedBorderChanged)
@@ -240,6 +243,9 @@ public:
   [[nodiscard]] QString searchWebEngine() const;
   [[nodiscard]] QVariantMap wallpaperSettings() const;
   [[nodiscard]] bool wallpaperSupported() const;
+  [[nodiscard]] QVariantMap colorsSettings() const;
+  [[nodiscard]] bool colorsSupported() const;
+  [[nodiscard]] QVariantList recentColors() const;
   [[nodiscard]] bool searchFilesystemEnabled() const;
   [[nodiscard]] QVariantList searchFilesystemRoots() const;
   [[nodiscard]] bool searchFilesystemIncludeHidden() const;
@@ -332,6 +338,10 @@ public:
   Q_INVOKABLE void resetSearchFilesystem();
   Q_INVOKABLE void setWallpaper(const QVariantMap &settings, const QString &expectedRevision);
   Q_INVOKABLE void resetWallpaper(const QString &expectedRevision);
+  Q_INVOKABLE void setColors(const QVariantMap &settings, const QString &expectedRevision);
+  Q_INVOKABLE void resetColors(const QString &expectedRevision);
+  Q_INVOKABLE void recordRecentColor(const QVariantMap &value, const QString &expectedRevision);
+  Q_INVOKABLE void rememberColor(const QVariantMap &value);
   Q_INVOKABLE void clearError();
 
 signals:
@@ -350,6 +360,10 @@ signals:
   void searchFilesystemChanged();
   void wallpaperSettingsChanged();
   void wallpaperMutationFinished(bool success, const QString &revisionToken);
+  void colorsSettingsChanged();
+  void colorsMutationFinished(bool success, const QString &revisionToken);
+  void recentColorsChanged();
+  void recentColorMutationFinished(bool success, const QString &revisionToken);
   void nightLightRuntimeChanged();
   void revisionChanged();
   void recoveryStateChanged();
@@ -368,8 +382,12 @@ private:
   [[nodiscard]] bool applyProperties(const QVariantMap &properties,
                                      bool requireComplete);
   void beginMutation(const QDBusPendingCall &call, const QString &operation);
+  void drainRememberedColors();
   [[nodiscard]] bool wallpaperMutationAllowed(const QString &expectedRevision,
                                              quint64 &revision);
+  [[nodiscard]] bool colorMutationAllowed(const QString &expectedRevision,
+                                         quint64 &revision,
+                                         const QString &operation);
   void setAvailable(bool available);
   void setError(const QString &name, const QString &message,
                 const QString &operation);
@@ -384,6 +402,13 @@ private:
   bool projectionEstablished_ = false;
   QVariantMap wallpaperSettings_;
   bool wallpaperSupported_ = false;
+  QVariantMap colorsSettings_;
+  bool colorsSupported_ = false;
+  QVariantList recentColors_;
+  QVariantList rememberedColors_;
+  QVariantMap activeRememberedColor_;
+  int recentConflictRetries_ = 0;
+  bool recentRefreshPending_ = false;
   uint barHeight_ = 0;
   bool shellBorderEnabled_ = true;
   uint shellBorderWidth_ = 0;

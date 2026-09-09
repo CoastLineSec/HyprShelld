@@ -20,7 +20,9 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 12;
+constexpr auto formatVersion = 14;
+constexpr auto wallpaperTransitionsFormatVersion = 13;
+constexpr auto wallpaperFoldersFormatVersion = 12;
 constexpr auto wallpaperPairsFormatVersion = 11;
 constexpr auto wallpaperFormatVersion = 10;
 constexpr auto mediaSearchFormatVersion = 9;
@@ -138,6 +140,8 @@ QByteArray serialize(
   QJsonObject object;
   object.insert(QStringLiteral("formatVersion"), formatVersion);
   object.insert(QStringLiteral("wallpaper"), wallpaperConfigToObject(state.wallpaper));
+  object.insert(QStringLiteral("colors"), colorConfigToObject(state.colors));
+  object.insert(QStringLiteral("recentColors"), recentColorsToArray(state.recentColors));
   object.insert(QStringLiteral("revision"), QString::number(state.revision));
   object.insert(QStringLiteral("barHeight"),
                 static_cast<qint64>(state.barHeight));
@@ -565,7 +569,9 @@ ReadResult readSnapshot(const QString &path) {
       version != advancedSearchFormatVersion &&
       version != mediaSearchFormatVersion &&
       version != wallpaperFormatVersion &&
-      version != wallpaperPairsFormatVersion && version != formatVersion) {
+      version != wallpaperPairsFormatVersion &&
+      version != wallpaperFoldersFormatVersion &&
+      version != wallpaperTransitionsFormatVersion && version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -795,6 +801,23 @@ ReadResult readSnapshot(const QString &path) {
     }
     state.wallpaper = *wallpaper;
   }
+  if (version >= formatVersion) {
+    QString error;
+    const auto colors = object.value(QStringLiteral("colors"));
+    const auto recents = object.value(QStringLiteral("recentColors"));
+    if (!colors.isObject() || !recents.isArray())
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Missing color settings in %1").arg(path)};
+    const auto parsedColors = colorConfigFromJson(QString::fromUtf8(
+        QJsonDocument(colors.toObject()).toJson(QJsonDocument::Compact)), error);
+    const auto parsedRecents = recentColorsFromJson(QString::fromUtf8(
+        QJsonDocument(recents.toArray()).toJson(QJsonDocument::Compact)), error);
+    if (!parsedColors || !parsedRecents)
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid color settings in %1").arg(path)};
+    state.colors = *parsedColors;
+    state.recentColors = *parsedRecents;
+  }
   state.revision = revision;
 
   return {
@@ -965,6 +988,11 @@ bool ConfigStore::persist(
     const ConfigState &current, const ConfigState &next,
     const std::optional<LegacyWorkspaceSettings> &legacyWorkspaceSettings,
     QString &error) const {
+  if (!isValidColorConfig(current.colors) || !isValidColorConfig(next.colors) ||
+      !isValidRecentColors(current.recentColors) || !isValidRecentColors(next.recentColors)) {
+    error = QStringLiteral("Invalid color settings");
+    return false;
+  }
   if (!isValidWallpaperConfig(current.wallpaper) ||
       !isValidWallpaperConfig(next.wallpaper)) {
     error = QStringLiteral("Invalid wallpaper settings");
@@ -1010,6 +1038,10 @@ bool ConfigStore::persist(
 
 bool ConfigStore::retireLegacyWorkspaceSettings(const ConfigState &state,
                                                 QString &error) const {
+  if (!isValidColorConfig(state.colors) || !isValidRecentColors(state.recentColors)) {
+    error = QStringLiteral("Invalid color settings");
+    return false;
+  }
   if (!isValidWallpaperConfig(state.wallpaper)) {
     error = QStringLiteral("Invalid wallpaper settings");
     return false;

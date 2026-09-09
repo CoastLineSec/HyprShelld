@@ -3,13 +3,42 @@ qt_add_executable(
     qt_toolchain_test.cpp
 )
 
+qt_add_executable(hyprshelld-color-config-test color_config_test.cpp)
+target_link_libraries(hyprshelld-color-config-test PRIVATE hyprshelld-configd-core Qt6::Test)
+add_test(NAME color-config COMMAND hyprshelld-color-config-test)
+
+qt_add_executable(hyprshelld-color-core-test color_core_test.cpp)
+target_link_libraries(hyprshelld-color-core-test PRIVATE hyprshelld-color-core Qt6::Test)
+add_test(NAME color-core COMMAND hyprshelld-color-core-test)
+
+qt_add_executable(hyprshelld-colors-cli-test colors_cli_test.cpp)
+target_link_libraries(hyprshelld-colors-cli-test PRIVATE hyprshelld-color-core Qt6::Test)
+target_compile_definitions(hyprshelld-colors-cli-test PRIVATE
+    HYPRSHELLD_COLORS_EXECUTABLE="$<TARGET_FILE:hyprshelld-colors>")
+add_dependencies(hyprshelld-colors-cli-test hyprshelld-colors)
+add_test(NAME colors-cli COMMAND hyprshelld-colors-cli-test)
+set_tests_properties(colors-cli PROPERTIES TIMEOUT 30)
+
+qt_add_executable(hyprshelld-color-picker-test color_picker_test.cpp)
+target_link_libraries(hyprshelld-color-picker-test PRIVATE hyprshelld-ui hyprshelld-client Qt6::Test)
+target_include_directories(hyprshelld-color-picker-test PRIVATE "${PROJECT_SOURCE_DIR}/src/qml/HyprShelld/UI" "${PROJECT_SOURCE_DIR}/src")
+add_test(NAME color-picker COMMAND hyprshelld-color-picker-test)
+set_tests_properties(color-picker PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+
+qt_add_executable(hyprshelld-color-service-test color_service_test.cpp)
+target_link_libraries(hyprshelld-color-service-test PRIVATE hyprshelld-colord-core Qt6::Gui Qt6::Test)
+target_compile_definitions(hyprshelld-color-service-test PRIVATE WALLPAPER_IMAGE_HELPER="$<TARGET_FILE:hyprshelld-wallpaper-image>")
+add_dependencies(hyprshelld-color-service-test hyprshelld-wallpaper-image)
+add_test(NAME color-service COMMAND hyprshelld-color-service-test)
+set_tests_properties(color-service PROPERTIES TIMEOUT 60)
+
 qt_add_executable(hyprshelld-wallpaper-image-test wallpaper_image_test.cpp)
-target_link_libraries(hyprshelld-wallpaper-image-test PRIVATE Qt6::Core Qt6::Gui Qt6::Test)
+target_link_libraries(hyprshelld-wallpaper-image-test PRIVATE Qt6::Core Qt6::Gui Qt6::Test hyprshelld-wallpaper-media)
 target_compile_definitions(hyprshelld-wallpaper-image-test PRIVATE
     WALLPAPER_IMAGE_HELPER="$<TARGET_FILE:hyprshelld-wallpaper-image>")
 add_dependencies(hyprshelld-wallpaper-image-test hyprshelld-wallpaper-image)
 add_test(NAME wallpaper-image COMMAND hyprshelld-wallpaper-image-test)
-set_tests_properties(wallpaper-image PROPERTIES TIMEOUT 30)
+set_tests_properties(wallpaper-image PROPERTIES TIMEOUT 60)
 
 add_executable(hyprshelld-wallpaper-library-test wallpaper_library_test.cpp)
 target_link_libraries(hyprshelld-wallpaper-library-test PRIVATE hyprshelld-client Qt6::Test)
@@ -191,6 +220,7 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SearchResultSection.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SearchSourcePicker.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ShellTheme.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ColorPicker.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/WorkspaceSwitcher.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/Main.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/AppearancePage.qml"
@@ -203,6 +233,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/ComponentPill.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/ComponentReviewDialog.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/ComponentsPage.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/ColorsPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/DisplayAdoptionDialog.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/DisplaysPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/DisplaySettingsCard.qml"
@@ -260,6 +291,10 @@ add_test(
         -I
         "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}"
         "${PROJECT_SOURCE_DIR}/src/surfaced/shell.qml"
+        "${PROJECT_SOURCE_DIR}/src/surfaced/ColorPickerSurface.qml"
+        "${PROJECT_SOURCE_DIR}/src/surfaced/WallpaperTransitionRouter.qml"
+        "${PROJECT_SOURCE_DIR}/src/surfaced/WallpaperTransitionRouting.js"
+        "${PROJECT_SOURCE_DIR}/src/surfaced/WallpaperTransitionSurface.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/BarSurface.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/LauncherSurface.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/LauncherSurfaceRouter.qml"
@@ -1353,12 +1388,29 @@ find_program(
     REQUIRED
 )
 
+qt_add_executable(hyprshelld-color-client-test color_client_test.cpp)
+target_link_libraries(hyprshelld-color-client-test PRIVATE hyprshelld-client Qt6::Test)
+target_include_directories(hyprshelld-color-client-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+add_test(NAME color-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-color-client-test>")
+set_tests_properties(color-client PROPERTIES TIMEOUT 35)
+
+qt_add_executable(hyprshelld-colord-dbus-test colord_dbus_test.cpp)
+target_link_libraries(hyprshelld-colord-dbus-test PRIVATE hyprshelld-colord-core Qt6::Test)
+target_compile_definitions(hyprshelld-colord-dbus-test PRIVATE COLORD_EXECUTABLE="$<TARGET_FILE:hyprshelld-colord>")
+add_dependencies(hyprshelld-colord-dbus-test hyprshelld-colord)
+add_test(NAME colord-dbus COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-colord-dbus-test>")
+set_tests_properties(colord-dbus PROPERTIES TIMEOUT 35)
+
 qt_add_executable(hyprshelld-wallpaper-controller-test wallpaper_controller_test.cpp)
 target_link_libraries(hyprshelld-wallpaper-controller-test PRIVATE hyprshelld-coordinator-core Qt6::Test)
 add_test(NAME wallpaper-controller COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
     -- "$<TARGET_FILE:hyprshelld-wallpaper-controller-test>")
-set_tests_properties(wallpaper-controller PROPERTIES TIMEOUT 45)
+set_tests_properties(wallpaper-controller PROPERTIES TIMEOUT 75)
 
 add_executable(hyprshelld-wallpaper-client-test wallpaper_client_test.cpp)
 target_link_libraries(hyprshelld-wallpaper-client-test PRIVATE
@@ -1369,6 +1421,16 @@ add_test(NAME wallpaper-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
     -- "$<TARGET_FILE:hyprshelld-wallpaper-client-test>")
 set_tests_properties(wallpaper-client PROPERTIES TIMEOUT 30)
+
+add_executable(hyprshelld-wallpaper-presentation-test wallpaper_presentation_test.cpp)
+target_link_libraries(hyprshelld-wallpaper-presentation-test PRIVATE
+    Qt6::Core Qt6::Gui Qt6::DBus Qt6::Test hyprshelld-client)
+target_compile_definitions(hyprshelld-wallpaper-presentation-test PRIVATE
+    WALLPAPER_IMAGE_WORKER="$<TARGET_FILE:hyprshelld-wallpaper-image>")
+add_test(NAME wallpaper-presentation COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-wallpaper-presentation-test>")
+set_tests_properties(wallpaper-presentation PROPERTIES TIMEOUT 45)
 
 qt_add_executable(
     hyprshelld-compositor-shared-visual-dbus-test
@@ -2101,6 +2163,7 @@ target_link_libraries(
         Qt6::Core
         Qt6::DBus
         Qt6::Test
+        hyprshelld-color-core
 )
 
 add_test(
@@ -2439,6 +2502,10 @@ set(
     HYPRSHELLD_GENERATED_SEARCH1_ACTIVATION_FILE
     "${PROJECT_BINARY_DIR}/data/dbus/org.hyprshelld.Search1.service"
 )
+set(
+    HYPRSHELLD_GENERATED_COLOR1_ACTIVATION_FILE
+    "${PROJECT_BINARY_DIR}/data/dbus/org.hyprshelld.Color1.service"
+)
 
 if(IS_ABSOLUTE "${QT6_INSTALL_QML}")
     set(HYPRSHELLD_INSTALL_QML_DIRECTORY "${QT6_INSTALL_QML}")
@@ -2474,11 +2541,13 @@ target_compile_definitions(
         HYPRSHELLD_COMPONENT_MANAGER1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_COMPONENT_MANAGER1_ACTIVATION_FILE}"
         HYPRSHELLD_COMPOSITOR1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_COMPOSITOR1_ACTIVATION_FILE}"
         HYPRSHELLD_SEARCH1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_SEARCH1_ACTIVATION_FILE}"
+        HYPRSHELLD_COLOR1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_COLOR1_ACTIVATION_FILE}"
         HYPRSHELLD_INSTALL_COORDINATOR="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld"
         HYPRSHELLD_INSTALL_CONFIGD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-configd"
         HYPRSHELLD_INSTALL_COMPONENTD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-componentd"
         HYPRSHELLD_INSTALL_COMPOSITORD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-compositord"
         HYPRSHELLD_INSTALL_SEARCHD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-searchd"
+        HYPRSHELLD_INSTALL_COLORD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-colord"
         HYPRSHELLD_INSTALL_SURFACED="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/surfaced"
         HYPRSHELLD_INSTALL_QML="${HYPRSHELLD_INSTALL_QML_DIRECTORY}"
         HYPRSHELLD_QUICKSHELL_EXECUTABLE="${QUICKSHELL_EXECUTABLE}"
@@ -2514,6 +2583,7 @@ add_test(
         "-DCOMPONENTD_EXECUTABLE=$<TARGET_FILE:hyprshelld-componentd>"
         "-DCOMPOSITORD_EXECUTABLE=$<TARGET_FILE:hyprshelld-compositord>"
         "-DSEARCHD_EXECUTABLE=$<TARGET_FILE:hyprshelld-searchd>"
+        "-DCOLORD_EXECUTABLE=$<TARGET_FILE:hyprshelld-colord>"
         "-DWALLPAPER_IMAGE_EXECUTABLE=$<TARGET_FILE:hyprshelld-wallpaper-image>"
         "-DHYPRPAPER_EXECUTABLE=${HYPRPAPER_EXECUTABLE}"
         "-DQUICKSHELL_EXECUTABLE=${QUICKSHELL_EXECUTABLE}"

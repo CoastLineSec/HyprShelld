@@ -1,15 +1,18 @@
 #include "wallpaper_controller.h"
+#include "transition_policy.h"
 #include <QDBusArgument>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
+#include <QDBusVariant>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QUuid>
 #include <functional>
 #include <sys/stat.h>
 
@@ -78,6 +81,11 @@ WallpaperController::WallpaperController(QDBusConnection connection,
     : QObject(parent), connection_(std::move(connection)),
       paper_(nullptr, ipcHelper), media_(nullptr, imageHelper),
       discovery_(nullptr, displayExecutable) {
+  presentationTimer_.setSingleShot(true);
+  connect(&presentationTimer_, &QTimer::timeout, this, [this] {
+    presentationFinished(presentationToken_, false,
+        QStringLiteral("Animation timed out. The static wallpaper path remains available."));
+  });
   startupTimer_.setSingleShot(true);
   sourceTimer_.setSingleShot(true);
   sourceTimer_.setInterval(150);
@@ -98,6 +106,7 @@ WallpaperController::WallpaperController(QDBusConnection connection,
   });
   connect(&paper_, &HyprpaperClient::connectionFailed, this,
           [this](const QString &reason) {
+            cancelPresentation();
             queue_.clear();
             media_.cancel();
             publish(
@@ -141,8 +150,28 @@ WallpaperController::WallpaperController(QDBusConnection connection,
                       : reason;
               value = row;
             }
-            currentOutput_.clear();
-            nextImage();
+            if (success) {
+              acceptedAssignments_[currentOutput_] = {.path = currentPath_, .fit = currentFit_};
+              acceptedIdentities_[currentOutput_] = currentIdentity_;
+            }
+            if (success && !presentationToken_.isEmpty()) {
+              const auto token = presentationToken_;
+              presentationPhase_ = QStringLiteral("running");
+              transitionStatus_ = QStringLiteral("running");
+              transitionMessage_ = QStringLiteral("Animating the wallpaper change.");
+              publish();
+              call(this, connection_, wallpaperPresentationService, wallpaperPresentationPath,
+                  wallpaperPresentationService, "Begin", {token}, [this, token](const QDBusMessage &reply) {
+                    if (token != presentationToken_) return;
+                    if (reply.type() == QDBusMessage::ErrorMessage || reply.arguments().size() != 1
+                        || reply.arguments().first().metaType().id() != QMetaType::Bool
+                        || !reply.arguments().first().toBool())
+                      presentationFinished(token, false, QStringLiteral("Animation surface unavailable; hyprpaper accepted the static change."));
+                  });
+            } else {
+              cancelPresentation();
+              finishImage();
+            }
           });
   connect(&media_, &WallpaperMediaProbe::finished, this,
           [this](uint token, const QString &path, bool valid,
@@ -156,12 +185,7 @@ WallpaperController::WallpaperController(QDBusConnection connection,
                       ? config_.defaultAssignment
                       : config_.outputs.value(currentOutput_,
                                               config_.defaultAssignment);
-              const auto fit = assignment.fit == "contain"
-                                   ? HyprpaperClient::FitMode::Contain
-                               : assignment.fit == "tile"
-                                   ? HyprpaperClient::FitMode::Tile
-                                   : HyprpaperClient::FitMode::Cover;
-              paper_.apply(++applyToken_, currentOutput_, path, fit);
+              startImage(path, assignment.fit);
             } else {
               const auto fallbackPath = wallpaperPathForAppearance(
                   config_.defaultAssignment, effectiveAppearanceMode_);
@@ -187,13 +211,22 @@ WallpaperController::WallpaperController(QDBusConnection connection,
           });
   connect(&discovery_, &WallpaperDisplayDiscovery::finished, this,
           [this](const QVariantList &displays, const QString &error) {
+            displayRefreshPending_ = false;
             if (!error.isEmpty()) {
+              invalidatePlan();
               if (configAvailable_ && config_.enabled &&
                   status_ != "shell-stopped")
                 publish(QStringLiteral("unavailable"), error);
               return;
             }
-            const bool changed = displays_ != displays;
+            QJsonObject geometry;
+            for (const auto &display : displays) {
+              const auto name = display.toMap().value("name").toString();
+              geometry.insert(name, QJsonObject::fromVariantMap(discovery_.geometryForOutput(name)));
+            }
+            const auto geometryBytes = QJsonDocument(geometry).toJson(QJsonDocument::Compact);
+            const bool changed = displays_ != displays || displayGeometry_ != geometryBytes;
+            displayGeometry_ = geometryBytes;
             displays_ = displays;
             publish();
             if (configAvailable_ && config_.enabled && changed) {
@@ -207,7 +240,7 @@ WallpaperController::WallpaperController(QDBusConnection connection,
     eventBytes_ += events_.readAll();
     if (eventBytes_.size() > 64 * 1024) {
       eventBytes_.clear();
-      discovery_.refresh();
+      RefreshDisplays();
       return;
     }
     bool changed = false;
@@ -221,7 +254,7 @@ WallpaperController::WallpaperController(QDBusConnection connection,
                  line.startsWith("monitorremovedv2>>");
     }
     if (changed)
-      discovery_.refresh();
+      RefreshDisplays();
   });
   connect(&events_, &QLocalSocket::disconnected, this, [this] {
     if (configAvailable_ && config_.enabled)
@@ -234,6 +267,17 @@ void WallpaperController::start() {
   if (started_)
     return;
   started_ = true;
+  connection_.connect(wallpaperPresentationService, wallpaperPresentationPath,
+      wallpaperPresentationService, "Ready", this, SLOT(presentationReady(QString,bool,QString)));
+  connection_.connect(wallpaperPresentationService, wallpaperPresentationPath,
+      wallpaperPresentationService, "Finished", this, SLOT(presentationFinished(QString,bool,QString)));
+  auto *presenterWatcher = new QDBusServiceWatcher(wallpaperPresentationService, connection_,
+      QDBusServiceWatcher::WatchForOwnerChange, this);
+  connect(presenterWatcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
+      [this](const QString &, const QString &, const QString &) {
+        if (!presentationToken_.isEmpty()) presentationFinished(presentationToken_, false,
+            QStringLiteral("The wallpaper animation surface stopped. Using the static renderer."));
+      });
   connection_.connect(configService, configPath, properties,
                       QStringLiteral("PropertiesChanged"), this,
                       SLOT(configChanged(QString, QVariantMap, QStringList)));
@@ -271,6 +315,8 @@ QString WallpaperController::snapshotJson() const {
           QJsonObject{{"status", status_},
                       {"message", message_},
                       {"revision", revision_},
+                      {"transitionStatus", transitionStatus_},
+                      {"transitionMessage", transitionMessage_},
                       {"displays", QJsonArray::fromVariantList(displays_)},
                       {"outputs", QJsonArray::fromVariantList(outputs_)}})
           .toJson(QJsonDocument::Compact));
@@ -292,6 +338,7 @@ QString WallpaperController::socketPath() const {
   return runtime + "/hypr/" + instance + "/.hyprpaper.sock";
 }
 void WallpaperController::invalidatePlan() {
+  cancelPresentation();
   ++applyToken_;
   ++validationToken_;
   currentOutput_.clear();
@@ -477,9 +524,9 @@ void WallpaperController::Retry() {
   invalidatePlan();
   fetchConfig();
   reconcile();
-  discovery_.refresh();
+  RefreshDisplays();
 }
-void WallpaperController::RefreshDisplays() { discovery_.refresh(); }
+void WallpaperController::RefreshDisplays() { displayRefreshPending_ = true; discovery_.refresh(); }
 void WallpaperController::reconcile() {
   if (!configAvailable_)
     return;
@@ -539,8 +586,10 @@ void WallpaperController::checkUnit(quint64 generation, bool targetActive) {
                const auto pid =
                    mapReply(serviceReply).value("MainPID").toLongLong();
                const bool changed = ownedPid_ != pid || unitState_ != state;
-               if (ownedPid_ != pid)
+               if (ownedPid_ != pid) {
                  reported_.clear();
+                 acceptedAssignments_.clear(); acceptedIdentities_.clear();
+               }
                ownedPid_ = pid;
                unitState_ = state;
                if (!config_.enabled || !targetActive) {
@@ -600,6 +649,7 @@ void WallpaperController::checkUnit(quint64 generation, bool targetActive) {
                    publish(QStringLiteral("starting"),
                            QStringLiteral(
                                "Connecting to the owned hyprpaper process."));
+                   displayRefreshPending_ = true;
                    paper_.connectToServer(socketPath(), pid);
                    discovery_.refresh();
                  }
@@ -664,7 +714,7 @@ void WallpaperController::controlUnit(bool start) {
 }
 void WallpaperController::applyPlan() {
   if (!configAvailable_ || !config_.enabled || !paper_.isReady() ||
-      !forceApply_ || (usesAppearance() && effectiveAppearanceMode_.isEmpty()))
+      !forceApply_ || displayRefreshPending_ || (usesAppearance() && effectiveAppearanceMode_.isEmpty()))
     return;
   forceApply_ = false;
   ++applyToken_;
@@ -721,12 +771,111 @@ void WallpaperController::nextImage() {
   publish(QStringLiteral("applying"),
           QStringLiteral("Validating and applying saved wallpaper choices."));
   if (validated_.contains(path)) {
-    const auto fit =
-        assignment.fit == "contain" ? HyprpaperClient::FitMode::Contain
-        : assignment.fit == "tile"  ? HyprpaperClient::FitMode::Tile
-                                    : HyprpaperClient::FitMode::Cover;
-    paper_.apply(++applyToken_, currentOutput_, path, fit);
+    startImage(path, assignment.fit);
   } else
     validationToken_ = media_.validate(path);
+}
+
+void WallpaperController::startImage(const QString &path, const QString &fit) {
+  currentPath_ = path; currentFit_ = fit; currentIdentity_ = imageIdentity(path);
+  const auto old = acceptedAssignments_.value(currentOutput_);
+  transitionStatus_ = QStringLiteral("static"); transitionMessage_.clear();
+  if (config_.transition.effect == "none" || old.path.isEmpty()
+      || reported_.value(currentOutput_) != old.path || imageIdentity(old.path).isEmpty()
+      || imageIdentity(old.path) != acceptedIdentities_.value(currentOutput_)
+      || (old.path == path && old.fit == fit)) {
+    transitionMessage_ = config_.transition.effect == "none"
+        ? QStringLiteral("Immediate wallpaper changes are selected.")
+        : QStringLiteral("An initial, unchanged or externally modified image uses a static change.");
+    applyCurrentImage(); return;
+  }
+  presentationToken_ = QUuid::createUuid().toString(QUuid::Id128);
+  const auto token = presentationToken_;
+  presentationPhase_ = QStringLiteral("preparing");
+  transitionStatus_ = QStringLiteral("preparing");
+  presentationTimer_.start(20000);
+  publish();
+  call(this, connection_, "org.hyprshelld.Compositor1", "/org/hyprshelld/Compositor1", properties,
+      "Get", {QStringLiteral("org.hyprshelld.Compositor1"), QStringLiteral("WallpaperTransitionRulesReady")},
+      [this, token, old](const QDBusMessage &reply) {
+        if (token != presentationToken_) return;
+        const auto ready = reply.arguments().size() == 1
+            ? qvariant_cast<QDBusVariant>(reply.arguments().first()).variant() : QVariant{};
+        if (reply.type() == QDBusMessage::ErrorMessage || ready.metaType().id() != QMetaType::Bool || !ready.toBool()) {
+          presentationReady(token, false, QStringLiteral("Static change: apply a current managed Hyprland configuration to enable wallpaper layer rules."));
+          return;
+        }
+        const auto geometry = discovery_.geometryForOutput(currentOutput_);
+        if (geometry.isEmpty()) {
+          presentationReady(token, false, QStringLiteral("Native output geometry is unavailable. Using a static wallpaper change."));
+          return;
+        }
+        const auto request = QString::fromUtf8(QJsonDocument(QJsonObject{
+            {"token", token}, {"output", currentOutput_}, {"oldPath", old.path}, {"oldFit", old.fit},
+            {"newPath", currentPath_}, {"newFit", currentFit_}, {"effect", config_.transition.effect},
+            {"durationMs", config_.transition.durationMs}, {"direction", config_.transition.direction},
+            {"width", geometry.value("width").toInt()}, {"height", geometry.value("height").toInt()},
+            {"scale", geometry.value("scale").toDouble()}}).toJson(QJsonDocument::Compact));
+        call(this, connection_, wallpaperPresentationService, wallpaperPresentationPath, wallpaperPresentationService,
+            "Prepare", {request}, [this, token](const QDBusMessage &reply) {
+              if (token != presentationToken_ || presentationPhase_ != "preparing") return;
+              if (reply.type() == QDBusMessage::ErrorMessage || reply.arguments().size() != 1
+                  || reply.arguments().first().metaType().id() != QMetaType::Bool || !reply.arguments().first().toBool())
+                presentationReady(token, false, QStringLiteral("The animation surface is unavailable. Using a static wallpaper change."));
+            });
+      });
+}
+void WallpaperController::applyCurrentImage() {
+  if (currentOutput_.isEmpty() || !configAvailable_ || !config_.enabled || !paper_.isReady()) return;
+  if (!currentIdentity_.isEmpty() && imageIdentity(currentPath_) != currentIdentity_) {
+    cancelPresentation(); validated_.remove(currentPath_);
+    transitionStatus_ = QStringLiteral("static");
+    transitionMessage_ = QStringLiteral("The image changed during preparation. Revalidating before any wallpaper request.");
+    validationToken_ = media_.validate(currentPath_);
+    return;
+  }
+  if (!presentationToken_.isEmpty()) presentationPhase_ = QStringLiteral("applying");
+  const auto fit = currentFit_ == "contain" ? HyprpaperClient::FitMode::Contain
+      : currentFit_ == "tile" ? HyprpaperClient::FitMode::Tile : HyprpaperClient::FitMode::Cover;
+  paper_.apply(++applyToken_, currentOutput_, currentPath_, fit);
+}
+void WallpaperController::presentationReady(const QString &token, bool success, const QString &message) {
+  if (token.isEmpty() || token != presentationToken_ || presentationPhase_ != "preparing") return;
+  presentationTimer_.start(10000);
+  const auto old = acceptedAssignments_.value(currentOutput_);
+  if (!success || imageIdentity(currentPath_) != currentIdentity_
+      || imageIdentity(old.path) != acceptedIdentities_.value(currentOutput_)) {
+    cancelPresentation();
+    transitionStatus_ = QStringLiteral("static");
+    transitionMessage_ = message.isEmpty() ? QStringLiteral("The image changed during animation preparation. Using a static change.") : message;
+  }
+  applyCurrentImage(); publish();
+}
+void WallpaperController::presentationFinished(const QString &token, bool success, const QString &message) {
+  if (token.isEmpty() || token != presentationToken_) return;
+  if (presentationPhase_ == "preparing") { presentationReady(token, false, message); return; }
+  const bool applyPending = presentationPhase_ == "applying";
+  cancelPresentation();
+  transitionStatus_ = success ? QStringLiteral("complete") : QStringLiteral("static");
+  transitionMessage_ = success ? QStringLiteral("Animation completed; hyprpaper remains the permanent renderer.") : message;
+  if (!applyPending) finishImage();
+  else publish();
+}
+void WallpaperController::cancelPresentation() {
+  presentationTimer_.stop();
+  if (transitionStatus_ == "preparing" || transitionStatus_ == "running") {
+    transitionStatus_ = QStringLiteral("idle"); transitionMessage_.clear();
+  }
+  if (!presentationToken_.isEmpty()) {
+    auto message = QDBusMessage::createMethodCall(wallpaperPresentationService, wallpaperPresentationPath,
+        wallpaperPresentationService, "Cancel");
+    message.setAutoStartService(false); message.setArguments({presentationToken_});
+    connection_.asyncCall(message, 1000);
+  }
+  presentationToken_.clear(); presentationPhase_.clear();
+}
+void WallpaperController::finishImage() {
+  currentOutput_.clear(); currentPath_.clear(); currentFit_.clear();
+  nextImage();
 }
 } // namespace HyprShelld

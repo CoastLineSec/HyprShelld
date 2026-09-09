@@ -40,6 +40,7 @@ class CompositorService final : public QObject, protected QDBusContext {
     Q_PROPERTY(qulonglong StagedRevision READ stagedRevision)
     Q_PROPERTY(QString StagedGenerationDigest READ stagedGenerationDigest)
     Q_PROPERTY(QString SessionConfigurationState READ sessionConfigurationState)
+    Q_PROPERTY(bool WallpaperTransitionRulesReady READ wallpaperTransitionRulesReady)
     Q_PROPERTY(QString DisplayConfirmationState READ displayConfirmationState)
     Q_PROPERTY(qulonglong DisplayConfirmationRevision READ displayConfirmationRevision)
     Q_PROPERTY(qulonglong DisplayConfirmationDeadlineMs READ displayConfirmationDeadlineMs)
@@ -91,6 +92,7 @@ public:
     [[nodiscard]] qulonglong stagedRevision() const;
     [[nodiscard]] QString stagedGenerationDigest() const;
     [[nodiscard]] QString sessionConfigurationState() const;
+    [[nodiscard]] bool wallpaperTransitionRulesReady() const;
     [[nodiscard]] QString displayConfirmationState() const;
     [[nodiscard]] qulonglong displayConfirmationRevision() const;
     [[nodiscard]] qulonglong displayConfirmationDeadlineMs() const;

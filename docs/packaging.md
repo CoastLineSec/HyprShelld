@@ -1,8 +1,10 @@
 # Local Arch development package
 
 The source tree includes a local-snapshot Arch recipe. It declares the Hypr
-ecosystem dependencies (`hyprland`, `hyprsunset`, and Quickshell), native search
-libraries, Qt Wayland support, and optional GeoClue location provider. The
+ecosystem dependencies (`hyprland`, `hyprsunset`, `hyprpaper`, `hyprwire`,
+`hyprpicker`, and Quickshell), native search
+libraries, Qt Wayland support, Qt ShaderTools for the build, and optional
+GeoClue location provider. The
 Hyprland, hyprsunset, and Quickshell versions are pinned to the current tested
 command contracts; do not remove the pins to bypass compatibility review.
 

@@ -79,7 +79,8 @@ private slots:
       import QtQuick
       import HyprShelld.UI
       import HyprShelld.Client
-      QtObject {
+      Item {
+        Binding { target: ShellTheme; property: "appearanceProvider"; value: ConfigClient }
         readonly property string mode: ShellTheme.effectiveMode
         readonly property string fallback: ShellTheme.fallbackMode
         readonly property bool available: ConfigClient.available

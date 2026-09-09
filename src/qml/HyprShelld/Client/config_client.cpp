@@ -1,6 +1,7 @@
 #include "config_client.h"
 
 #include "config/config_values.h"
+#include "config/color_config.h"
 #include "config/launcher_favorites.h"
 #include "config/search_settings.h"
 #include "config/wallpaper_config.h"
@@ -130,6 +131,11 @@ ConfigClient::ConfigClient(QDBusConnection connection, QObject *parent)
       nightLightRuntimeState_(QStringLiteral("disabled")),
       nightLightStatus_(QStringLiteral("disabled")) {
   wallpaperSettings_ = wallpaperConfigToObject(WallpaperConfig()).toVariantMap();
+  colorsSettings_ = colorConfigToObject(ColorConfig()).toVariantMap();
+  connect(this, &ConfigClient::busyChanged, this, &ConfigClient::drainRememberedColors,
+          Qt::QueuedConnection);
+  connect(this, &ConfigClient::availableChanged, this, &ConfigClient::drainRememberedColors,
+          Qt::QueuedConnection);
   qDBusRegisterMetaType<SearchFilesystemRoot>();
   qDBusRegisterMetaType<SearchFilesystemRoots>();
   interface_ = new OrgHyprshelldConfig1Interface(serviceName, objectPath,
@@ -155,6 +161,12 @@ bool ConfigClient::busy() const { return pendingOperations_ > 0; }
 QVariantMap ConfigClient::wallpaperSettings() const { return wallpaperSettings_; }
 
 bool ConfigClient::wallpaperSupported() const { return wallpaperSupported_; }
+
+QVariantMap ConfigClient::colorsSettings() const { return colorsSettings_; }
+
+bool ConfigClient::colorsSupported() const { return colorsSupported_; }
+
+QVariantList ConfigClient::recentColors() const { return recentColors_; }
 
 uint ConfigClient::barHeight() const { return barHeight_; }
 
@@ -673,6 +685,142 @@ void ConfigClient::resetWallpaper(const QString &expectedRevision) {
   beginMutation(interface_->ResetWallpaper(revision), QStringLiteral("wallpaper"));
 }
 
+bool ConfigClient::colorMutationAllowed(const QString &expectedRevision,
+                                        quint64 &revision,
+                                        const QString &operation) {
+  QString name;
+  QString message;
+  bool converted = false;
+  revision = expectedRevision.toULongLong(&converted);
+  if (!available_ || !colorsSupported_) {
+    name = QStringLiteral("org.hyprshelld.Config1.Error.Unavailable");
+    message = QStringLiteral("Color settings are unavailable");
+  } else if (busy()) {
+    name = QStringLiteral("org.hyprshelld.Config1.Error.Busy");
+    message = QStringLiteral("Wait for the current settings operation to finish");
+  } else if (!converted || expectedRevision != QString::number(revision)) {
+    name = QStringLiteral("org.hyprshelld.Config1.Error.InvalidRevision");
+    message = QStringLiteral("The color settings revision is invalid");
+  }
+  if (name.isEmpty())
+    return true;
+  setError(name, message, operation);
+  if (operation == QStringLiteral("colors"))
+    emit colorsMutationFinished(false, revisionToken());
+  else
+    emit recentColorMutationFinished(false, revisionToken());
+  return false;
+}
+
+void ConfigClient::setColors(const QVariantMap &settings,
+                             const QString &expectedRevision) {
+  quint64 revision = 0;
+  if (!colorMutationAllowed(expectedRevision, revision, QStringLiteral("colors")))
+    return;
+  QString error;
+  const auto config = colorConfigFromJson(QString::fromUtf8(
+      QJsonDocument(QJsonObject::fromVariantMap(settings)).toJson(QJsonDocument::Compact)), error);
+  if (!config) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidColors"), error,
+             QStringLiteral("colors"));
+    emit colorsMutationFinished(false, revisionToken());
+    return;
+  }
+  beginMutation(interface_->SetColors(colorConfigToJson(*config), revision),
+                QStringLiteral("colors"));
+}
+
+void ConfigClient::resetColors(const QString &expectedRevision) {
+  quint64 revision = 0;
+  if (colorMutationAllowed(expectedRevision, revision, QStringLiteral("colors")))
+    beginMutation(interface_->ResetColors(revision), QStringLiteral("colors"));
+}
+
+void ConfigClient::recordRecentColor(const QVariantMap &value,
+                                     const QString &expectedRevision) {
+  quint64 revision = 0;
+  if (!colorMutationAllowed(expectedRevision, revision, QStringLiteral("recent-colors")))
+    return;
+  QString error;
+  const auto color = colorValueFromJson(QString::fromUtf8(
+      QJsonDocument(QJsonObject::fromVariantMap(value)).toJson(QJsonDocument::Compact)), error);
+  if (!color) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidColors"), error,
+             QStringLiteral("recent-colors"));
+    emit recentColorMutationFinished(false, revisionToken());
+    return;
+  }
+  beginMutation(interface_->RecordRecentColor(QString::fromUtf8(
+      QJsonDocument(Colors::colorToJson(*color)).toJson(QJsonDocument::Compact)), revision),
+      QStringLiteral("recent-colors"));
+}
+
+void ConfigClient::rememberColor(const QVariantMap &value) {
+  QString error;
+  const auto parsed = colorValueFromJson(QString::fromUtf8(
+      QJsonDocument(QJsonObject::fromVariantMap(value)).toJson(QJsonDocument::Compact)), error);
+  if (!available_ || !colorsSupported_ || !parsed) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidColors"),
+             parsed ? QStringLiteral("Recent colors cannot be saved while configuration is unavailable") : error,
+             QStringLiteral("recent-colors"));
+    emit recentColorMutationFinished(false, revisionToken());
+    return;
+  }
+  const auto canonical = Colors::colorToJson(*parsed).toVariantMap();
+  rememberedColors_.removeAll(canonical);
+  rememberedColors_.append(canonical);
+  while (rememberedColors_.size() > ColorSettings::maximumRecentColors)
+    rememberedColors_.removeFirst();
+  drainRememberedColors();
+}
+
+void ConfigClient::drainRememberedColors() {
+  if (!available_ || !colorsSupported_ || busy() || recentRefreshPending_)
+    return;
+  if (activeRememberedColor_.isEmpty()) {
+    if (rememberedColors_.isEmpty())
+      return;
+    activeRememberedColor_ = rememberedColors_.takeFirst().toMap();
+    recentConflictRetries_ = 0;
+  }
+  clearError();
+  ++pendingOperations_;
+  emit busyChanged();
+  const auto ownerGeneration = ownerGeneration_;
+  const auto json = QString::fromUtf8(QJsonDocument(
+      QJsonObject::fromVariantMap(activeRememberedColor_)).toJson(QJsonDocument::Compact));
+  auto *watcher = new QDBusPendingCallWatcher(interface_->RecordRecentColor(json, revision_), this);
+  connect(watcher, &QDBusPendingCallWatcher::finished, this,
+          [this, watcher, ownerGeneration] {
+    const QDBusPendingReply<qulonglong> reply = *watcher;
+    watcher->deleteLater();
+    const bool sameOwner = ownerGeneration == ownerGeneration_;
+    const bool retryConflict = sameOwner && reply.isError() &&
+        reply.error().name() == QStringLiteral("org.hyprshelld.Config1.Error.RevisionConflict") &&
+        recentConflictRetries_ == 0;
+    if (retryConflict) {
+      // Appending a recent color is independent of palette inputs. Refresh
+      // once before retrying; ordinary Colors saves never take this path.
+      ++recentConflictRetries_;
+      recentRefreshPending_ = true;
+      refresh();
+    } else {
+      activeRememberedColor_.clear();
+      if (!sameOwner)
+        setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+                 QStringLiteral("Configuration changed while saving a recent color"),
+                 QStringLiteral("recent-colors"));
+      else if (reply.isError())
+        setError(reply.error().name(), reply.error().message(), QStringLiteral("recent-colors"));
+      emit recentColorMutationFinished(sameOwner && !reply.isError(),
+          sameOwner && !reply.isError() ? QString::number(reply.value()) : revisionToken());
+    }
+    --pendingOperations_;
+    if (!busy())
+      emit busyChanged();
+  });
+}
+
 void ConfigClient::clearError() {
   if (lastErrorName_.isEmpty() && lastErrorOperation_.isEmpty() &&
       lastErrorMessage_.isEmpty()) {
@@ -709,6 +857,8 @@ void ConfigClient::propertiesChanged(const QString &changedInterface,
   }
 
   setAvailable(true);
+  if (recentRefreshPending_)
+    refresh();
 }
 
 void ConfigClient::serviceOwnerChanged(const QString &name,
@@ -719,6 +869,14 @@ void ConfigClient::serviceOwnerChanged(const QString &name,
 
   ++ownerGeneration_;
   setAvailable(false);
+  if (recentRefreshPending_) {
+    recentRefreshPending_ = false;
+    activeRememberedColor_.clear();
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Configuration changed while refreshing recent colors"),
+             QStringLiteral("recent-colors"));
+    emit recentColorMutationFinished(false, revisionToken());
+  }
 
   if (!newOwner.isEmpty()) {
     refresh();
@@ -745,14 +903,30 @@ void ConfigClient::refresh() {
 
             if (reply.isError()) {
               setAvailable(false);
+              if (recentRefreshPending_) {
+                recentRefreshPending_ = false;
+                activeRememberedColor_.clear();
+                setError(reply.error().name(), reply.error().message(), QStringLiteral("recent-colors"));
+                emit recentColorMutationFinished(false, revisionToken());
+              }
               return;
             }
 
             if (!applyProperties(reply.value(), true)) {
               setAvailable(false);
+              if (recentRefreshPending_) {
+                recentRefreshPending_ = false;
+                activeRememberedColor_.clear();
+                setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+                         QStringLiteral("Recent colors could not be saved from invalid configuration data"),
+                         QStringLiteral("recent-colors"));
+                emit recentColorMutationFinished(false, revisionToken());
+              }
               return;
             }
             setAvailable(true);
+            recentRefreshPending_ = false;
+            drainRememberedColors();
           });
 }
 
@@ -946,12 +1120,44 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
        *appearanceAutomationSupplied || *nightLightSupplied ||
        properties.contains(QStringLiteral("LauncherFavoriteDesktopIds")) ||
        properties.contains(QStringLiteral("WallpaperJson")) ||
+       properties.contains(QStringLiteral("ColorsJson")) ||
+       properties.contains(QStringLiteral("RecentColorsJson")) ||
        *searchExperienceSupplied || *searchFilesystemSupplied) &&
       !properties.contains(QStringLiteral("Revision"))) {
     return false;
   }
 
   auto nextBarHeight = barHeight_;
+  auto nextColorsSettings = colorsSettings_;
+  auto nextColorsSupported = colorsSupported_;
+  auto nextRecentColors = recentColors_;
+  const auto colors = properties.constFind(QStringLiteral("ColorsJson"));
+  const auto recentColors = properties.constFind(QStringLiteral("RecentColorsJson"));
+  if (requireComplete && (colors != properties.cend()) !=
+                             (recentColors != properties.cend()))
+    return false;
+  if (colors != properties.cend()) {
+    if (colors->metaType().id() != QMetaType::QString)
+      return false;
+    QString error;
+    const auto parsed = colorConfigFromJson(colors->toString(), error);
+    if (!parsed)
+      return false;
+    nextColorsSettings = colorConfigToObject(*parsed).toVariantMap();
+    nextColorsSupported = true;
+  } else if (requireComplete) {
+    nextColorsSupported = false;
+    nextRecentColors.clear();
+  }
+  if (recentColors != properties.cend()) {
+    if (recentColors->metaType().id() != QMetaType::QString)
+      return false;
+    QString error;
+    const auto parsed = recentColorsFromJson(recentColors->toString(), error);
+    if (!parsed)
+      return false;
+    nextRecentColors = recentColorsToArray(*parsed).toVariantList();
+  }
   auto nextWallpaperSettings = wallpaperSettings_;
   auto nextWallpaperSupported = wallpaperSupported_;
   const auto wallpaper = properties.constFind(QStringLiteral("WallpaperJson"));
@@ -1437,6 +1643,9 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
 
   const auto barHeightChanged = nextBarHeight != barHeight_;
   const auto wallpaperValueChanged = nextWallpaperSettings != wallpaperSettings_;
+  const auto colorsValueChanged = nextColorsSettings != colorsSettings_;
+  const auto colorsChanged = colorsValueChanged || nextColorsSupported != colorsSupported_;
+  const auto recentColorsChanged = nextRecentColors != recentColors_;
   const auto wallpaperChanged = wallpaperValueChanged ||
                                nextWallpaperSupported != wallpaperSupported_;
   const auto sharedBorderChanged =
@@ -1530,11 +1739,15 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
          appearanceModeChanged || appearanceAutomationChanged ||
          nightLightChanged || launcherFavoritesChanged ||
          searchExperienceChanged || searchFilesystemChanged ||
-         (wallpaperSupported_ && wallpaperValueChanged))))) {
+         (wallpaperSupported_ && wallpaperValueChanged) ||
+         (colorsSupported_ && (colorsValueChanged || recentColorsChanged)))))) {
     return false;
   }
 
   barHeight_ = nextBarHeight;
+  colorsSettings_ = nextColorsSettings;
+  colorsSupported_ = nextColorsSupported;
+  recentColors_ = nextRecentColors;
   wallpaperSettings_ = nextWallpaperSettings;
   wallpaperSupported_ = nextWallpaperSupported;
   shellBorderEnabled_ = nextShellBorderEnabled;
@@ -1619,6 +1832,10 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if (wallpaperChanged) {
     emit wallpaperSettingsChanged();
   }
+  if (colorsChanged)
+    emit colorsSettingsChanged();
+  if (recentColorsChanged)
+    emit this->recentColorsChanged();
   if (sharedBorderChanged) {
     emit this->sharedBorderChanged();
   }
@@ -1678,7 +1895,9 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
             watcher->deleteLater();
 
             const auto wallpaperMutation = operation == QStringLiteral("wallpaper");
-            const auto ownerChanged = wallpaperMutation &&
+            const auto colorsMutation = operation == QStringLiteral("colors");
+            const auto recentMutation = operation == QStringLiteral("recent-colors");
+            const auto ownerChanged = (wallpaperMutation || colorsMutation || recentMutation) &&
                                       ownerGeneration != ownerGeneration_;
             if (ownerChanged) {
               setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
@@ -1705,6 +1924,14 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
                   !ownerChanged && !reply.isError()
                       ? QString::number(reply.value()) : revisionToken());
             }
+            if (colorsMutation)
+              emit colorsMutationFinished(!ownerChanged && !reply.isError(),
+                  !ownerChanged && !reply.isError()
+                      ? QString::number(reply.value()) : revisionToken());
+            if (recentMutation)
+              emit recentColorMutationFinished(!ownerChanged && !reply.isError(),
+                  !ownerChanged && !reply.isError()
+                      ? QString::number(reply.value()) : revisionToken());
           });
 }
 

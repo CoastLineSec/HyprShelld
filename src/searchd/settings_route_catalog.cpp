@@ -159,6 +159,8 @@ struct Candidate final {
     return u"visuals";
   case SettingsRouteAnchor::AppearanceAnimations:
     return u"animations";
+  case SettingsRouteAnchor::AppearanceColors:
+    return u"colors";
   case SettingsRouteAnchor::InputGlobal:
     return u"global";
   case SettingsRouteAnchor::InputDevices:
@@ -249,7 +251,7 @@ struct Candidate final {
            anchor <= SettingsRouteAnchor::SearchdWeb;
   case SettingsRouteDestination::Appearance:
     return anchor >= SettingsRouteAnchor::AppearanceVisuals &&
-           anchor <= SettingsRouteAnchor::AppearanceAnimations;
+           anchor <= SettingsRouteAnchor::AppearanceColors;
   case SettingsRouteDestination::Input:
     return anchor >= SettingsRouteAnchor::InputGlobal &&
            anchor <= SettingsRouteAnchor::InputGestures;
@@ -303,7 +305,7 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
   using D = SettingsRouteDestination;
   using A = SettingsRouteAnchor;
   QVector<SettingsRouteEntry> result;
-  result.reserve(62);
+  result.reserve(63);
 
   const auto add = [&result](const char *routeId, const char *anchorId,
                              const char *title, const char *subtitle,
@@ -447,6 +449,10 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
       "preferences-desktop-effects",
       {"motion", "curves", "bezier", "animation rules"}, D::Appearance,
       A::AppearanceAnimations);
+  add("settings.appearance.colors", "colors", "Colors",
+      "Generate light and dark palettes from wallpapers, presets or custom colors.",
+      "preferences-desktop-color", {"palette", "colord", "color picker", "companion", "accent", "eyedropper"},
+      D::Appearance, A::AppearanceColors);
   add("settings.input.global", "global", "Global Input",
       "Configure global keyboard, pointer, touchpad, touch, and tablet "
       "defaults.",

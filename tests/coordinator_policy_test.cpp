@@ -11,6 +11,7 @@ const QString configUnit = QStringLiteral("hyprshelld-configd.service");
 const QString componentUnit = QStringLiteral("hyprshelld-componentd.service");
 const QString compositorUnit = QStringLiteral("hyprshelld-compositord.service");
 const QString searchUnit = QStringLiteral("hyprshelld-searchd.service");
+const QString colorUnit = QStringLiteral("hyprshelld-colord.service");
 const QString surfaceUnit = QStringLiteral("hyprshelld-surfaced.service");
 
 } // namespace
@@ -28,6 +29,7 @@ private slots:
                 componentUnit,
                 compositorUnit,
                 searchUnit,
+                colorUnit,
                 surfaceUnit,
             })
         );
@@ -35,6 +37,7 @@ private slots:
         QVERIFY(CoordinatorPolicy::isKnown(componentUnit));
         QVERIFY(CoordinatorPolicy::isKnown(compositorUnit));
         QVERIFY(CoordinatorPolicy::isKnown(searchUnit));
+        QVERIFY(CoordinatorPolicy::isKnown(colorUnit));
         QVERIFY(CoordinatorPolicy::isKnown(surfaceUnit));
         QVERIFY(!CoordinatorPolicy::isKnown(QStringLiteral("hyprshelld.service")));
         QVERIFY(!CoordinatorPolicy::isKnown(configUnit + QLatin1Char(' ')));
