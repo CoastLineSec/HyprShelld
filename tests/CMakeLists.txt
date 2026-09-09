@@ -49,6 +49,14 @@ add_dependencies(hyprshelld-wallpaper-library-test hyprshelld-wallpaper-image)
 add_test(NAME wallpaper-library COMMAND hyprshelld-wallpaper-library-test)
 set_tests_properties(wallpaper-library PROPERTIES TIMEOUT 45)
 
+qt_add_executable(hyprshelld-wallpaper-rotation-test wallpaper_rotation_test.cpp)
+target_link_libraries(hyprshelld-wallpaper-rotation-test PRIVATE hyprshelld-wallpaper-media Qt6::Gui Qt6::Test)
+target_compile_definitions(hyprshelld-wallpaper-rotation-test PRIVATE
+    WALLPAPER_IMAGE_HELPER="$<TARGET_FILE:hyprshelld-wallpaper-image>")
+add_dependencies(hyprshelld-wallpaper-rotation-test hyprshelld-wallpaper-image)
+add_test(NAME wallpaper-rotation COMMAND hyprshelld-wallpaper-rotation-test)
+set_tests_properties(wallpaper-rotation PROPERTIES TIMEOUT 45)
+
 qt_add_executable(hyprshelld-hyprpaper-client-test tst_hyprpaper_client.cpp)
 target_link_libraries(hyprshelld-hyprpaper-client-test PRIVATE
     hyprshelld-wallpaper-ipc hyprshelld-wallpaper-test-protocol Qt6::Test)
@@ -1405,8 +1413,20 @@ add_test(NAME colord-dbus COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     -- "$<TARGET_FILE:hyprshelld-colord-dbus-test>")
 set_tests_properties(colord-dbus PROPERTIES TIMEOUT 35)
 
+qt_add_executable(hyprshelld-colord-wallpaper-test colord_wallpaper_test.cpp)
+target_link_libraries(hyprshelld-colord-wallpaper-test PRIVATE hyprshelld-colord-core Qt6::Gui Qt6::Test)
+target_compile_definitions(hyprshelld-colord-wallpaper-test PRIVATE
+    WALLPAPER_IMAGE_HELPER="$<TARGET_FILE:hyprshelld-wallpaper-image>")
+add_dependencies(hyprshelld-colord-wallpaper-test hyprshelld-wallpaper-image)
+add_test(NAME colord-wallpaper COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-colord-wallpaper-test>")
+set_tests_properties(colord-wallpaper PROPERTIES TIMEOUT 75)
+
 qt_add_executable(hyprshelld-wallpaper-controller-test wallpaper_controller_test.cpp)
-target_link_libraries(hyprshelld-wallpaper-controller-test PRIVATE hyprshelld-coordinator-core Qt6::Test)
+target_link_libraries(hyprshelld-wallpaper-controller-test PRIVATE hyprshelld-coordinator-core Qt6::Gui Qt6::Test)
+target_compile_definitions(hyprshelld-wallpaper-controller-test PRIVATE
+    WALLPAPER_IMAGE_HELPER="$<TARGET_FILE:hyprshelld-wallpaper-image>")
 add_test(NAME wallpaper-controller COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
     -- "$<TARGET_FILE:hyprshelld-wallpaper-controller-test>")

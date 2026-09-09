@@ -29,13 +29,24 @@ const QString targetPath =
     QStringLiteral("/org/freedesktop/systemd1/unit/hyprshelld_2etarget");
 const QString configService = QStringLiteral("org.hyprshelld.Config1");
 const QString configPath = QStringLiteral("/org/hyprshelld/Config1");
+bool sameRuntimeAssignment(WallpaperAssignment left, WallpaperAssignment right) {
+  // Scheduling and pause change future selection, not the image currently
+  // submitted to hyprpaper. Keep inactive automation preferences as data.
+  left.rotation.schedule = right.rotation.schedule;
+  left.rotation.intervalMinutes = right.rotation.intervalMinutes;
+  left.rotation.dailyTime = right.rotation.dailyTime;
+  left.rotation.paused = right.rotation.paused;
+  return left == right;
+}
 bool sameRuntimePreferences(const WallpaperConfig &left,
                             const WallpaperConfig &right) {
   // The folder library belongs to Settings. Saving its list must not retry a
   // failed renderer or interrupt/reapply otherwise unchanged assignments.
-  return left.enabled == right.enabled &&
-         left.defaultAssignment == right.defaultAssignment &&
-         left.outputs == right.outputs;
+  if (left.enabled != right.enabled || !sameRuntimeAssignment(left.defaultAssignment, right.defaultAssignment)
+      || left.outputs.keys() != right.outputs.keys()) return false;
+  for (auto it = left.outputs.cbegin(); it != left.outputs.cend(); ++it)
+    if (!sameRuntimeAssignment(it.value(), right.outputs.value(it.key()))) return false;
+  return true;
 }
 void call(QObject *context, const QDBusConnection &bus, const QString &service,
           const QString &path, const QString &interface, const QString &method,
@@ -77,10 +88,19 @@ WallpaperController::WallpaperController(QDBusConnection connection,
                                          QObject *parent,
                                          const QString &ipcHelper,
                                          const QString &imageHelper,
-                                         const QString &displayExecutable)
+                                         const QString &displayExecutable,
+                                         WallpaperRotationController::Clock clock)
     : QObject(parent), connection_(std::move(connection)),
       paper_(nullptr, ipcHelper), media_(nullptr, imageHelper),
-      discovery_(nullptr, displayExecutable) {
+      discovery_(nullptr, displayExecutable), rotations_(this, imageHelper, std::move(clock)) {
+  connect(&rotations_, &WallpaperRotationController::changed, this, [this] { publish(); });
+  connect(&rotations_, &WallpaperRotationController::selectionChanged, this, [this] {
+    forceApply_ = true;
+    pendingRotationApply_ = true;
+    configureSourceWatches(rotationRuntimeActive_);
+    applyPlan();
+  });
+  connect(&rotations_, &WallpaperRotationController::settled, this, &WallpaperController::applyPlan);
   presentationTimer_.setSingleShot(true);
   connect(&presentationTimer_, &QTimer::timeout, this, [this] {
     presentationFinished(presentationToken_, false,
@@ -101,14 +121,18 @@ WallpaperController::WallpaperController(QDBusConnection connection,
     reconcile();
   });
   connect(&paper_, &HyprpaperClient::readyChanged, this, [this](bool ready) {
-    if (ready && configAvailable_ && config_.enabled)
+    if (ready && configAvailable_ && config_.enabled) {
+      configureRotations(!displayRefreshPending_);
       applyPlan();
+    }
   });
   connect(&paper_, &HyprpaperClient::connectionFailed, this,
           [this](const QString &reason) {
             cancelPresentation();
             queue_.clear();
             media_.cancel();
+            rotations_.suspend();
+            rotationRuntimeActive_ = false;
             publish(
                 QStringLiteral("failed"),
                 QStringLiteral("Cannot reach the owned hyprpaper process: %1")
@@ -117,6 +141,7 @@ WallpaperController::WallpaperController(QDBusConnection connection,
   connect(&paper_, &HyprpaperClient::activeWallpaper, this,
           [this](const QString &monitor, const QString &path) {
             reported_[monitor] = path;
+            if (rotationRuntimeActive_) configureRotations(true);
             for (auto &value : outputs_) {
               auto row = value.toMap();
               if (row.value("name").toString() == monitor) {
@@ -153,6 +178,9 @@ WallpaperController::WallpaperController(QDBusConnection connection,
             if (success) {
               acceptedAssignments_[currentOutput_] = {.path = currentPath_, .fit = currentFit_};
               acceptedIdentities_[currentOutput_] = currentIdentity_;
+              rotations_.accepted(assignmentKey(currentOutput_, currentFallback_), currentPath_);
+            } else {
+              rotations_.rejected(assignmentKey(currentOutput_, currentFallback_), currentPath_, reason);
             }
             if (success && !presentationToken_.isEmpty()) {
               const auto token = presentationToken_;
@@ -187,14 +215,14 @@ WallpaperController::WallpaperController(QDBusConnection connection,
                                               config_.defaultAssignment);
               startImage(path, assignment.fit);
             } else {
-              const auto fallbackPath = wallpaperPathForAppearance(
-                  config_.defaultAssignment, effectiveAppearanceMode_);
+              rotations_.rejected(assignmentKey(currentOutput_, currentFallback_), path, message);
+              const auto fallbackPath = assignmentPath({});
               if (!currentFallback_ &&
                   config_.outputs.contains(currentOutput_) &&
                   reported_.value(currentOutput_).isEmpty() &&
                   !fallbackPath.isEmpty() && fallbackPath != path) {
                 currentFallback_ = true;
-                validationToken_ = media_.validate(fallbackPath);
+                validationToken_ = validatePath(fallbackPath);
                 return;
               }
               for (auto &value : outputs_) {
@@ -233,6 +261,7 @@ WallpaperController::WallpaperController(QDBusConnection connection,
               invalidatePlan();
               reconcile();
             } else if (forceApply_ && paper_.isReady()) {
+              configureRotations(true);
               applyPlan();
             }
           });
@@ -317,6 +346,7 @@ QString WallpaperController::snapshotJson() const {
                       {"revision", revision_},
                       {"transitionStatus", transitionStatus_},
                       {"transitionMessage", transitionMessage_},
+                      {"rotations", rotations_.snapshot()},
                       {"displays", QJsonArray::fromVariantList(displays_)},
                       {"outputs", QJsonArray::fromVariantList(outputs_)}})
           .toJson(QJsonDocument::Compact));
@@ -338,6 +368,11 @@ QString WallpaperController::socketPath() const {
   return runtime + "/hypr/" + instance + "/.hyprpaper.sock";
 }
 void WallpaperController::invalidatePlan() {
+  pendingRotationApply_ = false;
+  rotationOnlyApply_ = false;
+  rotations_.suspend();
+  rotations_.setApplying(false);
+  rotationRuntimeActive_ = false;
   cancelPresentation();
   ++applyToken_;
   ++validationToken_;
@@ -351,11 +386,9 @@ void WallpaperController::invalidatePlan() {
 void WallpaperController::configureSourceWatches(bool enabled) {
   QStringList paths;
   if (enabled) {
-    paths.append(wallpaperPathForAppearance(config_.defaultAssignment,
-                                            effectiveAppearanceMode_));
-    for (const auto &assignment : config_.outputs)
-      paths.append(
-          wallpaperPathForAppearance(assignment, effectiveAppearanceMode_));
+    paths.append(assignmentPath({}));
+    for (auto it = config_.outputs.cbegin(); it != config_.outputs.cend(); ++it)
+      paths.append(assignmentPath(it.key()));
     paths.removeAll(QString{});
     paths.removeDuplicates();
     paths.sort();
@@ -381,6 +414,47 @@ void WallpaperController::configureSourceWatches(bool enabled) {
         !sourceWatcher_.directories().contains(parent))
       sourceWatcher_.addPath(parent);
   }
+}
+QString WallpaperController::assignmentKey(const QString &output, bool fallback) const {
+  return !fallback && config_.outputs.contains(output) ? output : QString{};
+}
+QString WallpaperController::assignmentPath(const QString &key) const {
+  const auto assignment = key.isEmpty() ? config_.defaultAssignment : config_.outputs.value(key);
+  return assignment.mode == "rotation" ? rotations_.selectedPath(key)
+      : wallpaperPathForAppearance(assignment, effectiveAppearanceMode_);
+}
+uint WallpaperController::validatePath(const QString &path) {
+  const auto key = assignmentKey(currentOutput_, currentFallback_);
+  const auto assignment = key.isEmpty() ? config_.defaultAssignment : config_.outputs.value(key);
+  return assignment.mode == "rotation"
+      ? media_.validateLibraryEntry(path, rotations_.sourceIdentity(key)) : media_.validate(path);
+}
+void WallpaperController::configureRotations(bool active) {
+  rotationRuntimeActive_ = active && configAvailable_ && config_.enabled && paper_.isReady()
+      && !displayRefreshPending_ && !(usesAppearance() && effectiveAppearanceMode_.isEmpty());
+  QMap<QString, WallpaperAssignment> assignments;
+  if (config_.defaultAssignment.mode == "rotation") assignments.insert({}, config_.defaultAssignment);
+  for (auto it = config_.outputs.cbegin(); it != config_.outputs.cend(); ++it)
+    if (it->mode == "rotation") assignments.insert(it.key(), it.value());
+  QSet<QString> eligible;
+  QMap<QString, QString> reported;
+  if (rotationRuntimeActive_) {
+    for (const auto &display : displays_) {
+      const auto output = display.toMap().value("name").toString();
+      if (assignments.contains(output)) eligible.insert(output);
+      const auto key = assignmentKey(output);
+      if (assignments.contains(key) && !reported_.value(output).isEmpty() && !reported.contains(key))
+        reported.insert(key, reported_.value(output));
+    }
+    if (!displays_.isEmpty() && assignments.contains(QString{})) eligible.insert({});
+  }
+  rotations_.configure(assignments, eligible, reported);
+}
+bool WallpaperController::StepRotation(const QString &assignment, int direction, const QString &expectedRevision) {
+  if (!configAvailable_ || !config_.enabled || !rotationRuntimeActive_ || expectedRevision != revision_
+      || revision_.isEmpty() || !paper_.isReady() || displayRefreshPending_ || reconciling_
+      || unitOperation_ || !currentOutput_.isEmpty() || !queue_.isEmpty()) return false;
+  return rotations_.step(assignment, direction);
 }
 void WallpaperController::refreshSources() {
   if (!configAvailable_ || !config_.enabled || status_ == "shell-stopped")
@@ -498,6 +572,7 @@ void WallpaperController::fetchConfig() {
          config_ = *parsed;
          effectiveAppearanceMode_ = mode;
          revision_ = QString::number(values.value("Revision").toULongLong());
+         configureRotations(rotationRuntimeActive_);
          if (changed || (usesAppearance() &&
                          (appearanceChanged || appearanceRefreshPending))) {
            invalidatePlan();
@@ -522,6 +597,7 @@ void WallpaperController::Retry() {
   explicitRetry_ = true;
   startupTimedOut_ = false;
   invalidatePlan();
+  rotations_.retry();
   fetchConfig();
   reconcile();
   RefreshDisplays();
@@ -714,8 +790,12 @@ void WallpaperController::controlUnit(bool start) {
 }
 void WallpaperController::applyPlan() {
   if (!configAvailable_ || !config_.enabled || !paper_.isReady() ||
-      !forceApply_ || displayRefreshPending_ || (usesAppearance() && effectiveAppearanceMode_.isEmpty()))
+      !forceApply_ || !currentOutput_.isEmpty() || rotations_.busy() || displayRefreshPending_
+      || (usesAppearance() && effectiveAppearanceMode_.isEmpty()))
     return;
+  rotations_.setApplying(true);
+  rotationOnlyApply_ = pendingRotationApply_;
+  pendingRotationApply_ = false;
   forceApply_ = false;
   ++applyToken_;
   media_.cancel();
@@ -730,7 +810,7 @@ void WallpaperController::applyPlan() {
     outputs_.append(QVariantMap{
         {"name", name},
         {"path",
-         wallpaperPathForAppearance(assignment, effectiveAppearanceMode_)},
+         assignmentPath(assignmentKey(name))},
         {"fit", assignment.fit},
         {"reportedPath", reported_.value(name)},
         {"status", QStringLiteral("pending")},
@@ -744,6 +824,7 @@ void WallpaperController::nextImage() {
       (usesAppearance() && effectiveAppearanceMode_.isEmpty()))
     return;
   if (queue_.isEmpty()) {
+    rotations_.setApplying(false);
     bool failed = false;
     for (const auto &value : outputs_)
       failed |= value.toMap().value("status").toString() != "accepted";
@@ -760,25 +841,39 @@ void WallpaperController::nextImage() {
             : QStringLiteral(
                   "Wallpaper requests accepted by hyprpaper. Reported paths do "
                   "not verify fit or frame presentation."));
+    if (forceApply_) QTimer::singleShot(0, this, &WallpaperController::applyPlan);
     return;
   }
   currentOutput_ = queue_.takeFirst();
   currentFallback_ = false;
   const auto assignment =
       config_.outputs.value(currentOutput_, config_.defaultAssignment);
-  const auto path =
-      wallpaperPathForAppearance(assignment, effectiveAppearanceMode_);
+  const auto path = assignmentPath(assignmentKey(currentOutput_));
   publish(QStringLiteral("applying"),
           QStringLiteral("Validating and applying saved wallpaper choices."));
   if (validated_.contains(path)) {
     startImage(path, assignment.fit);
   } else
-    validationToken_ = media_.validate(path);
+    validationToken_ = validatePath(path);
 }
 
 void WallpaperController::startImage(const QString &path, const QString &fit) {
   currentPath_ = path; currentFit_ = fit; currentIdentity_ = imageIdentity(path);
   const auto old = acceptedAssignments_.value(currentOutput_);
+  if (rotationOnlyApply_ && old.path == path && old.fit == fit
+      && reported_.value(currentOutput_) == path
+      && acceptedIdentities_.value(currentOutput_) == currentIdentity_) {
+    for (auto &value : outputs_) {
+      auto row = value.toMap();
+      if (row.value("name").toString() != currentOutput_) continue;
+      row["status"] = QStringLiteral("accepted");
+      row["message"] = QStringLiteral("The unchanged wallpaper was already accepted by hyprpaper.");
+      value = row;
+    }
+    rotations_.accepted(assignmentKey(currentOutput_, currentFallback_), path);
+    finishImage();
+    return;
+  }
   transitionStatus_ = QStringLiteral("static"); transitionMessage_.clear();
   if (config_.transition.effect == "none" || old.path.isEmpty()
       || reported_.value(currentOutput_) != old.path || imageIdentity(old.path).isEmpty()
@@ -831,7 +926,7 @@ void WallpaperController::applyCurrentImage() {
     cancelPresentation(); validated_.remove(currentPath_);
     transitionStatus_ = QStringLiteral("static");
     transitionMessage_ = QStringLiteral("The image changed during preparation. Revalidating before any wallpaper request.");
-    validationToken_ = media_.validate(currentPath_);
+    validationToken_ = validatePath(currentPath_);
     return;
   }
   if (!presentationToken_.isEmpty()) presentationPhase_ = QStringLiteral("applying");

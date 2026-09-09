@@ -161,6 +161,7 @@ bool ConfigClient::busy() const { return pendingOperations_ > 0; }
 QVariantMap ConfigClient::wallpaperSettings() const { return wallpaperSettings_; }
 
 bool ConfigClient::wallpaperSupported() const { return wallpaperSupported_; }
+bool ConfigClient::wallpaperRotationSupported() const { return wallpaperRotationSupported_; }
 
 QVariantMap ConfigClient::colorsSettings() const { return colorsSettings_; }
 
@@ -673,7 +674,35 @@ void ConfigClient::setWallpaper(const QVariantMap &settings,
     emit wallpaperMutationFinished(false, revisionToken());
     return;
   }
-  beginMutation(interface_->SetWallpaper(wallpaperConfigToJson(*config), revision),
+  auto wire = wallpaperConfigToObject(*config);
+  if (!wallpaperRotationSupported_) {
+    const auto compatible = [](const WallpaperAssignment &assignment) {
+      return assignment.mode != QStringLiteral("rotation") &&
+             assignment.rotation == WallpaperAssignment::Rotation{};
+    };
+    bool supported = compatible(config->defaultAssignment);
+    for (const auto &assignment : config->outputs)
+      supported = supported && compatible(assignment);
+    if (!supported) {
+      setError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidWallpaper"),
+               QStringLiteral("Update or reconnect the settings service before saving wallpaper rotation preferences"),
+               QStringLiteral("wallpaper"));
+      emit wallpaperMutationFinished(false, revisionToken());
+      return;
+    }
+    auto assignment = wire.value(QStringLiteral("default")).toObject();
+    assignment.remove(QStringLiteral("rotation"));
+    wire.insert(QStringLiteral("default"), assignment);
+    auto outputs = wire.value(QStringLiteral("outputs")).toObject();
+    for (auto it = outputs.begin(); it != outputs.end(); ++it) {
+      auto output = it.value().toObject();
+      output.remove(QStringLiteral("rotation"));
+      it.value() = output;
+    }
+    wire.insert(QStringLiteral("outputs"), outputs);
+  }
+  beginMutation(interface_->SetWallpaper(QString::fromUtf8(
+                    QJsonDocument(wire).toJson(QJsonDocument::Compact)), revision),
                 QStringLiteral("wallpaper"));
 }
 
@@ -1160,6 +1189,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   }
   auto nextWallpaperSettings = wallpaperSettings_;
   auto nextWallpaperSupported = wallpaperSupported_;
+  auto nextWallpaperRotationSupported = wallpaperRotationSupported_;
   const auto wallpaper = properties.constFind(QStringLiteral("WallpaperJson"));
   if (wallpaper != properties.cend()) {
     if (wallpaper->metaType().id() != QMetaType::QString) {
@@ -1172,8 +1202,12 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
     }
     nextWallpaperSettings = wallpaperConfigToObject(*parsed).toVariantMap();
     nextWallpaperSupported = true;
+    const auto raw = QJsonDocument::fromJson(wallpaper->toString().toUtf8()).object();
+    nextWallpaperRotationSupported = raw.value(QStringLiteral("default")).toObject()
+                                         .value(QStringLiteral("rotation")).isObject();
   } else if (requireComplete) {
     nextWallpaperSupported = false;
+    nextWallpaperRotationSupported = false;
   }
   auto nextShellBorderEnabled = shellBorderEnabled_;
   auto nextShellBorderWidth = shellBorderWidth_;
@@ -1647,7 +1681,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   const auto colorsChanged = colorsValueChanged || nextColorsSupported != colorsSupported_;
   const auto recentColorsChanged = nextRecentColors != recentColors_;
   const auto wallpaperChanged = wallpaperValueChanged ||
-                               nextWallpaperSupported != wallpaperSupported_;
+                               nextWallpaperSupported != wallpaperSupported_ ||
+                               nextWallpaperRotationSupported != wallpaperRotationSupported_;
   const auto sharedBorderChanged =
       nextShellBorderEnabled != shellBorderEnabled_ ||
       nextShellBorderWidth != shellBorderWidth_ ||
@@ -1750,6 +1785,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   recentColors_ = nextRecentColors;
   wallpaperSettings_ = nextWallpaperSettings;
   wallpaperSupported_ = nextWallpaperSupported;
+  wallpaperRotationSupported_ = nextWallpaperRotationSupported;
   shellBorderEnabled_ = nextShellBorderEnabled;
   shellBorderWidth_ = nextShellBorderWidth;
   shellBorderRadius_ = nextShellBorderRadius;
@@ -1936,6 +1972,10 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
 }
 
 void ConfigClient::setAvailable(bool available) {
+  if (!available && wallpaperRotationSupported_) {
+    wallpaperRotationSupported_ = false;
+    emit wallpaperSettingsChanged();
+  }
   if (!available && !effectiveAppearanceMode_.isEmpty()) {
     effectiveAppearanceMode_.clear();
     emit effectiveAppearanceModeChanged();

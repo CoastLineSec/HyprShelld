@@ -64,6 +64,51 @@ remain in the saved list until you remove them. Discarding changes restores the
 saved list and image selections. Browsing also works while the shell is stopped.
 Saving only a folder-list change does not reapply wallpapers or retry the renderer.
 
+## Rotate a folder
+
+1. Select the default assignment or an editable display override.
+2. Choose **Folder rotation**, then choose a folder from the saved list or use
+   **Choose another folder…**.
+3. Choose **At an interval** (1–1440 minutes; default 5) or **Daily**, with a
+   24-hour local time such as `09:00`.
+4. Save. Rotation runs only while wallpaper management and the shell are on.
+
+Images follow the same stable, case-sensitive filename order and folder limits
+as the browser above. Previous and Next wrap at either end. Each rotation step
+reads a fresh bounded listing, so added and removed files are picked up without
+a permanent index. At most 32 candidates are validated in a step, with a
+15-second preparation limit. Missing, empty, oversized or unusable folders
+report an error and retain the last working wallpaper where possible. Use
+**Retry saved wallpapers** after repairing the folder.
+
+**Pause automatic changes** is a draft setting saved with the assignment.
+With no unsaved edits, the **Pause/Resume** action saves just that preference;
+**Previous/Next** changes the running selection immediately, including while
+paused, without changing saved preferences or unpausing. Runtime actions are
+disabled while applying, for stopped/inactive assignments, or when the saved
+revision has changed. An inherited display uses the default rotation: select
+**All displays · default** to control it, or enable a separate display override.
+
+Schedules use the computer's clock. Sleep and forward clock jumps combine
+missed changes into one, never a burst. A backward clock correction restarts an
+interval; daily rotation does not repeat an already-consumed local date. Daily
+times in a daylight-saving gap move forward by the gap, and repeated times use
+the first occurrence. Changing timezones schedules the next local daily time.
+Manual navigation restarts the interval or selects the next daily occurrence.
+Changing only the schedule or pause preference retains the selected image.
+
+Rotation, Single image and Follow appearance retain each other's inactive
+choices. Removing a folder from the browser list does not clear a rotation
+assignment. The selected image is runtime state, not a rewritten preference:
+after a restart HyprShelld tries an already-reported image in the folder, then
+the first valid filename. The preview shows the accepted original image for
+the saved assignment; an unsaved different folder is not previewed as active.
+Browsing thumbnails while in rotation mode does not select a single wallpaper.
+
+Colord can follow this accepted original image when its source is the default
+wallpaper or this display's assignment. It does not extract from the folder,
+preview, crop or transition frame; see [Colors](colors.md).
+
 ## Switch images with light and dark appearance
 
 1. Select the default assignment or a display override.
@@ -241,13 +286,14 @@ automatically, so avoid enabling two desktop wallpaper features together.
 Turning off **Manage wallpapers with HyprShelld** and saving stops only the
 owned companion and retains your image choices. **Reset…** is a separate
 confirmed action: it turns management off and clears the default, all display
-assignments, and the chosen-folder list, and restores transition defaults,
+assignments, and the chosen-folder list, and restores rotation and transition defaults,
 without deleting images or personal configuration.
 
 ## Development verification
 
-Single-image, appearance-linked, transition and folder-library wallpaper
-settings have isolated configuration, runtime and QML tests. Transition effects
+Single-image, appearance-linked, rotation, transition and folder-library wallpaper
+settings have isolated configuration, runtime and QML tests. Rotation also has
+injected-clock interval/DST checks and private-bus colord integration tests.
+Transition effects
 also have synthetic nested GPU tests. These do not replace live multi-monitor,
-physical display or human visual acceptance. Folder cycling is not offered by
-this page.
+physical display or human visual acceptance.

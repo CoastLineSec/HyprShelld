@@ -17,6 +17,9 @@ class WallpaperClient final : public QObject {
     Q_PROPERTY(QString transitionMessage READ transitionMessage NOTIFY changed)
     Q_PROPERTY(QVariantList displays READ displays NOTIFY changed)
     Q_PROPERTY(QVariantList outputs READ outputs NOTIFY changed)
+    Q_PROPERTY(QVariantList rotations READ rotations NOTIFY changed)
+    Q_PROPERTY(bool rotationSupported READ rotationSupported NOTIFY changed)
+    Q_PROPERTY(QString revisionToken READ revisionToken NOTIFY changed)
     Q_PROPERTY(QString builtInLightPath READ builtInLightPath CONSTANT)
     Q_PROPERTY(QString builtInDarkPath READ builtInDarkPath CONSTANT)
 public:
@@ -30,10 +33,14 @@ public:
     QString transitionMessage() const { return transitionMessage_; }
     QVariantList displays() const { return displays_; }
     QVariantList outputs() const { return outputs_; }
+    QVariantList rotations() const { return rotations_; }
+    bool rotationSupported() const { return rotationSupported_; }
+    QString revisionToken() const { return revision_; }
     QString builtInLightPath() const { return builtInLightPath_; }
     QString builtInDarkPath() const { return builtInDarkPath_; }
     Q_INVOKABLE void retry();
     Q_INVOKABLE void refreshDisplays();
+    Q_INVOKABLE void stepRotation(const QString &assignment, int direction, const QString &expectedRevision);
     Q_INVOKABLE uint validateImage(const QString &path);
     Q_INVOKABLE QUrl fileUrl(const QString &path) const;
     Q_INVOKABLE QUrl previewUrl(const QString &path) const;
@@ -58,6 +65,9 @@ private:
     QString message_ = QStringLiteral("The shell is stopped. Choices can be saved without starting wallpaper.");
     QVariantList displays_;
     QVariantList outputs_;
+    QVariantList rotations_;
+    bool rotationSupported_ = false;
+    QString revision_;
     QString transitionStatus_ = QStringLiteral("idle");
     QString transitionMessage_;
 };

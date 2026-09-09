@@ -355,6 +355,14 @@ private slots:
     QCOMPARE(result.matches.first().route.routeId,
              QStringLiteral("settings.wallpaper"));
 
+    for (const auto &keyword : {"wallpaper rotation", "daily wallpaper",
+                                "wallpaper interval", "pause wallpaper"}) {
+      result = catalog.query(QString::fromLatin1(keyword), 10);
+      QVERIFY(!result.matches.isEmpty());
+      QCOMPARE(result.matches.first().route.routeId,
+               QStringLiteral("settings.wallpaper"));
+    }
+
     result = catalog.query(QStringLiteral("hotkeys"), 10);
     QVERIFY(result.matches.size() >= 2);
     QCOMPARE(result.matches.first().route.routeId,

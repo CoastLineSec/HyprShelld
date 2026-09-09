@@ -59,6 +59,16 @@ TestCase {
                         height: compact ? 480 : 900,
                         scene: "transitions"
                     });
+                    for (const scene of ["rotation-interval", "rotation-daily"]) {
+                        rows.push({
+                            tag: theme + "-" + scene + "-" + (direction === Qt.RightToLeft ? "rtl" : "ltr") + "-" + (compact ? "compact" : "wide"),
+                            theme: theme,
+                            direction: direction,
+                            width: compact ? 423 : 850,
+                            height: compact ? 480 : 900,
+                            scene: scene
+                        });
+                    }
                 }
             }
             rows.push({
@@ -70,6 +80,16 @@ TestCase {
                 scene: "portrait"
             });
             for (const scene of ["transitions-none", "transitions-disabled", "transitions-fallback"]) {
+                rows.push({
+                    tag: theme + "-" + scene,
+                    theme: theme,
+                    direction: Qt.RightToLeft,
+                    width: 423,
+                    height: 480,
+                    scene: scene
+                });
+            }
+            for (const scene of ["rotation-paused", "rotation-stopped", "rotation-failed", "rotation-empty"]) {
                 rows.push({
                     tag: theme + "-" + scene,
                     theme: theme,
@@ -213,6 +233,42 @@ TestCase {
                 window.fixtureRuntime.transitionMessage = "Wallpaper changes without animation because the managed wallpaper layer rules are unavailable.";
             tryCompare(findChild(window.page, "wallpaperTransitionPreview"), "ready", true);
         }
+        if (data.scene.startsWith("rotation-")) {
+            const settings = JSON.parse(JSON.stringify(window.fixtureConfig.wallpaperSettings));
+            const paused = data.scene === "rotation-paused";
+            const stopped = data.scene === "rotation-stopped";
+            const failed = data.scene === "rotation-failed";
+            const empty = data.scene === "rotation-empty";
+            const daily = data.scene === "rotation-daily";
+            settings.folders = ["/Pictures/Wallpapers", "/Pictures/Quiet places 漢字"];
+            settings.default.mode = "rotation";
+            settings.default.rotation = {
+                folder: "/Pictures/Wallpapers",
+                schedule: daily ? "daily" : "interval",
+                intervalMinutes: 5,
+                dailyTime: "09:00",
+                paused: paused
+            };
+            window.fixtureRuntime.available = !stopped;
+            window.fixtureRuntime.rotations = stopped ? [] : [{
+                name: "",
+                path: "/Pictures/Wallpapers/coast.png",
+                paused: paused,
+                status: paused ? "paused" : failed ? "failed" : empty ? "empty" : "ready",
+                message: failed ? "This folder is not accessible. The existing wallpaper is retained; reconnect it and Retry." : empty ? "No visible PNG/JPEG files were found. The existing wallpaper is retained." : "",
+                nextChange: paused || failed || empty ? "" : "2026-09-10T09:00:00-04:00"
+            }];
+            window.fixtureRuntime.status = stopped ? "shell-stopped" : failed || empty ? "partial" : "ready";
+            window.fixtureRuntime.message = stopped ? "The shell is stopped. Choices can be saved without starting wallpaper." : "Saved wallpaper requests were accepted by hyprpaper.";
+            window.fixtureConfig.wallpaperSettings = settings;
+            window.page.loadCurrent();
+            tryCompare(window.page, "selectedRotating", true);
+            tryCompare(window.page, "draftDirty", false);
+            tryCompare(window.page, "validationPurpose", "");
+            const previous = findChild(window.page, "wallpaperRotationPreviousButton");
+            compare(previous.enabled, !stopped && !failed && !empty);
+            compare(findChild(window.page, "wallpaperRotationPauseButton").text, paused ? "Resume" : "Pause");
+        }
         if (data.scene === "built-in") {
             window.fixtureRuntime.builtInLightPath = "/usr/share/hyprshelld/wallpaper/backgrounds/quiet-peaks-light.png";
             window.fixtureRuntime.builtInDarkPath = "/usr/share/hyprshelld/wallpaper/backgrounds/quiet-peaks-dark.png";
@@ -250,6 +306,11 @@ TestCase {
             const card = findChild(window.page, "wallpaperBuiltInCard");
             flick.contentY = card.mapToItem(flick.contentItem, 0, 0).y - 18;
         }
+        if (data.scene.startsWith("rotation-")) {
+            const card = findChild(window.page, "wallpaperRotationCard");
+            verify(card.visible);
+            flick.contentY = card.mapToItem(flick.contentItem, 0, 0).y - 18;
+        }
         const scale = window.devicePixelRatio;
         if (data.scene.startsWith("transitions")) {
             const card = findChild(window.page, "wallpaperTransitionCard");
@@ -257,6 +318,14 @@ TestCase {
         }
         const base = "/tmp/hyprshelld-wallpaper-" + data.tag + "-scale-" + scale;
         capture(window.contentItem, base + ".png");
+        if (data.scene.startsWith("rotation-")) {
+            const schedule = findChild(window.page, "wallpaperRotationScheduleSelector");
+            flick.contentY = Math.max(0, schedule.mapToItem(flick.contentItem, 0, 0).y - 100);
+            capture(window.contentItem, base + "-schedule.png");
+            const status = findChild(window.page, "wallpaperRotationStatus");
+            flick.contentY = Math.max(0, status.mapToItem(flick.contentItem, 0, 0).y - 18);
+            capture(window.contentItem, base + "-rotation-actions.png");
+        }
         if (data.scene === "built-in" && data.width < 680) {
             const button = findChild(window.page, "wallpaperUseBuiltInPairButton");
             flick.contentY = Math.max(0, button.mapToItem(flick.contentItem, 0, 0).y - flick.height + 120);

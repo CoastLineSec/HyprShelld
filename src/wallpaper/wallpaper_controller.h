@@ -2,6 +2,7 @@
 #include "config/wallpaper_config.h"
 #include "hyprpaper_client.h"
 #include "media_probe.h"
+#include "rotation.h"
 #include <QDBusConnection>
 #include <QDBusObjectPath>
 #include <QFileSystemWatcher>
@@ -19,12 +20,14 @@ public:
                                QObject *parent = nullptr,
                                const QString &ipcHelper = {},
                                const QString &imageHelper = {},
-                               const QString &displayExecutable = {});
+                               const QString &displayExecutable = {},
+                               WallpaperRotationController::Clock clock = {});
   void start();
   QString snapshotJson() const;
 public slots:
   Q_SCRIPTABLE void Retry();
   Q_SCRIPTABLE void RefreshDisplays();
+  Q_SCRIPTABLE bool StepRotation(const QString &assignment, int direction, const QString &expectedRevision);
 signals:
   Q_SCRIPTABLE void SnapshotChanged(const QString &json);
 private slots:
@@ -40,6 +43,10 @@ private:
   bool usesAppearance() const;
   void invalidatePlan();
   void configureSourceWatches(bool enabled);
+  void configureRotations(bool active);
+  QString assignmentKey(const QString &output, bool fallback = false) const;
+  QString assignmentPath(const QString &key) const;
+  uint validatePath(const QString &path);
   void refreshSources();
   void reconcile();
   void checkUnit(quint64 generation, bool targetActive);
@@ -83,6 +90,10 @@ private:
   HyprpaperClient paper_;
   WallpaperMediaProbe media_;
   WallpaperDisplayDiscovery discovery_;
+  WallpaperRotationController rotations_;
+  bool rotationRuntimeActive_ = false;
+  bool rotationOnlyApply_ = false;
+  bool pendingRotationApply_ = false;
   QLocalSocket events_;
   QByteArray eventBytes_;
   QTimer startupTimer_;

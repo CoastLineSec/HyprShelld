@@ -17,11 +17,22 @@
 namespace HyprShelld {
 
 struct WallpaperAssignment final {
+  struct Rotation final {
+    QString folder;
+    QString schedule = QStringLiteral("interval");
+    int intervalMinutes = 5;
+    QString dailyTime = QStringLiteral("09:00");
+    bool paused = false;
+
+    friend bool operator==(const Rotation &, const Rotation &) = default;
+  };
+
   QString path;
   QString fit = QStringLiteral("cover");
   QString mode = QStringLiteral("static");
   QString lightPath;
   QString darkPath;
+  Rotation rotation;
 
   friend bool operator==(const WallpaperAssignment &,
                          const WallpaperAssignment &) = default;
@@ -50,9 +61,9 @@ namespace WallpaperSettings {
 inline constexpr qsizetype maximumOutputs = 32;
 inline constexpr qsizetype maximumFolders = 16;
 inline constexpr qsizetype maximumPathBytes = 4096;
-// Thirty-three assignments retain three paths each, alongside sixteen folder
+// Thirty-three assignments retain four paths each, alongside sixteen folder
 // paths, all bounded to 4096 bytes. JSON escaping can double their size.
-inline constexpr qsizetype maximumJsonBytes = 1024 * 1024;
+inline constexpr qsizetype maximumJsonBytes = 2 * 1024 * 1024;
 
 inline bool isValidTransition(const WallpaperConfig::Transition &transition) {
   return QStringList{QStringLiteral("none"), QStringLiteral("crossfade"),
@@ -95,23 +106,44 @@ inline bool isValidPath(const QString &path, const bool allowEmpty) {
   return true;
 }
 
-inline bool isValidAssignment(const WallpaperAssignment &assignment,
-                              const bool allowEmpty) {
-  const auto single = assignment.mode == QStringLiteral("static");
-  const auto paired = assignment.mode == QStringLiteral("appearance");
-  return (single || paired) &&
-         isValidPath(assignment.path, allowEmpty || !single) &&
-         isValidPath(assignment.lightPath, allowEmpty || !paired) &&
-         isValidPath(assignment.darkPath, allowEmpty || !paired) &&
-         (assignment.fit == QStringLiteral("cover") ||
-          assignment.fit == QStringLiteral("contain") ||
-          assignment.fit == QStringLiteral("tile"));
-}
-
 inline bool isValidFolder(const QString &path) {
   // Reject rather than rewrite dot segments: cleaning a path containing a
   // symlink followed by ".." can select a different filesystem directory.
   return isValidPath(path, false) && QDir::cleanPath(path) == path;
+}
+
+inline bool isValidRotation(const WallpaperAssignment::Rotation &rotation,
+                            const bool allowEmpty) {
+  static const QRegularExpression timePattern(
+      QStringLiteral("\\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\\z"));
+  return ((allowEmpty && rotation.folder.isEmpty()) || isValidFolder(rotation.folder)) &&
+         (rotation.schedule == QStringLiteral("interval") ||
+          rotation.schedule == QStringLiteral("daily")) &&
+         rotation.intervalMinutes >= 1 && rotation.intervalMinutes <= 1440 &&
+         timePattern.match(rotation.dailyTime).hasMatch();
+}
+
+inline QJsonObject rotationToObject(const WallpaperAssignment::Rotation &rotation) {
+  return {{QStringLiteral("folder"), rotation.folder},
+          {QStringLiteral("schedule"), rotation.schedule},
+          {QStringLiteral("intervalMinutes"), rotation.intervalMinutes},
+          {QStringLiteral("dailyTime"), rotation.dailyTime},
+          {QStringLiteral("paused"), rotation.paused}};
+}
+
+inline bool isValidAssignment(const WallpaperAssignment &assignment,
+                              const bool allowEmpty) {
+  const auto single = assignment.mode == QStringLiteral("static");
+  const auto paired = assignment.mode == QStringLiteral("appearance");
+  const auto rotating = assignment.mode == QStringLiteral("rotation");
+  return (single || paired || rotating) &&
+         isValidPath(assignment.path, allowEmpty || !single) &&
+         isValidPath(assignment.lightPath, allowEmpty || !paired) &&
+         isValidPath(assignment.darkPath, allowEmpty || !paired) &&
+         isValidRotation(assignment.rotation, allowEmpty || !rotating) &&
+         (assignment.fit == QStringLiteral("cover") ||
+          assignment.fit == QStringLiteral("contain") ||
+          assignment.fit == QStringLiteral("tile"));
 }
 
 inline bool isValidFolders(const QStringList &folders) {
@@ -137,7 +169,8 @@ inline QJsonObject assignmentToObject(const WallpaperAssignment &assignment) {
           {QStringLiteral("fit"), assignment.fit},
           {QStringLiteral("mode"), assignment.mode},
           {QStringLiteral("lightPath"), assignment.lightPath},
-          {QStringLiteral("darkPath"), assignment.darkPath}};
+          {QStringLiteral("darkPath"), assignment.darkPath},
+          {QStringLiteral("rotation"), rotationToObject(assignment.rotation)}};
 }
 } // namespace WallpaperSettings
 
@@ -212,7 +245,7 @@ wallpaperConfigFromJson(const QString &json, QString &error) {
   }
   const auto parsed = Components::parseStrictJsonObject(
       bytes,
-      {.maximumBytes = WallpaperSettings::maximumJsonBytes, .maximumDepth = 4});
+      {.maximumBytes = WallpaperSettings::maximumJsonBytes, .maximumDepth = 5});
   if (!parsed) {
     error = QStringLiteral("Wallpaper settings must be a valid JSON object "
                            "without duplicate fields");
@@ -240,7 +273,8 @@ wallpaperConfigFromJson(const QString &json, QString &error) {
     }
     const auto object = value.toObject();
     const auto legacy = object.size() == 2;
-    if ((!legacy && object.size() != 5) ||
+    const auto hasRotation = object.contains(QStringLiteral("rotation"));
+    if ((!legacy && object.size() != 5 + int(hasRotation)) ||
         !object.value(QStringLiteral("path")).isString() ||
         !object.value(QStringLiteral("fit")).isString() ||
         (!legacy && (!object.value(QStringLiteral("mode")).isString() ||
@@ -255,6 +289,30 @@ wallpaperConfigFromJson(const QString &json, QString &error) {
       assignment.mode = object.value(QStringLiteral("mode")).toString();
       assignment.lightPath = object.value(QStringLiteral("lightPath")).toString();
       assignment.darkPath = object.value(QStringLiteral("darkPath")).toString();
+    }
+    if (hasRotation) {
+      const auto value = object.value(QStringLiteral("rotation"));
+      if (!value.isObject())
+        return std::nullopt;
+      const auto rotation = value.toObject();
+      const auto interval = rotation.value(QStringLiteral("intervalMinutes"));
+      const auto minutes = interval.toInteger(-1);
+      if (rotation.size() != 5 ||
+          !rotation.value(QStringLiteral("folder")).isString() ||
+          !rotation.value(QStringLiteral("schedule")).isString() ||
+          !rotation.value(QStringLiteral("dailyTime")).isString() ||
+          !rotation.value(QStringLiteral("paused")).isBool() ||
+          !interval.isDouble() || interval.toDouble() != minutes ||
+          minutes < 1 || minutes > 1440)
+        return std::nullopt;
+      assignment.rotation = {
+          .folder = rotation.value(QStringLiteral("folder")).toString(),
+          .schedule = rotation.value(QStringLiteral("schedule")).toString(),
+          .intervalMinutes = int(minutes),
+          .dailyTime = rotation.value(QStringLiteral("dailyTime")).toString(),
+          .paused = rotation.value(QStringLiteral("paused")).toBool()};
+    } else if (assignment.mode == QStringLiteral("rotation")) {
+      return std::nullopt;
     }
     return assignment;
   };
@@ -322,10 +380,12 @@ wallpaperConfigFromJson(const QString &json, QString &error) {
   }
   if (!isValidWallpaperConfig(config)) {
     error =
-        QStringLiteral("Choose a default image or both light and dark images "
+        QStringLiteral("Choose a default image, both light and dark images, or a rotation folder "
                        "before enabling wallpaper management. Image mode must "
-                       "be static or appearance, paths must be absolute and "
-                       "bounded, and fit must be cover, contain, or tile");
+                       "be static, appearance, or rotation, paths must be absolute and "
+                       "bounded, and fit must be cover, contain, or tile. Rotation folders "
+                       "must be normalized; choose interval or daily, an interval from "
+                       "1 through 1440 minutes, and a daily time in HH:mm format");
     return std::nullopt;
   }
   return config;

@@ -22,6 +22,7 @@ class ConfigClient final : public QObject {
   Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
   Q_PROPERTY(QVariantMap wallpaperSettings READ wallpaperSettings NOTIFY wallpaperSettingsChanged)
   Q_PROPERTY(bool wallpaperSupported READ wallpaperSupported NOTIFY wallpaperSettingsChanged)
+  Q_PROPERTY(bool wallpaperRotationSupported READ wallpaperRotationSupported NOTIFY wallpaperSettingsChanged)
   Q_PROPERTY(QVariantMap colorsSettings READ colorsSettings NOTIFY colorsSettingsChanged)
   Q_PROPERTY(bool colorsSupported READ colorsSupported NOTIFY colorsSettingsChanged)
   Q_PROPERTY(QVariantList recentColors READ recentColors NOTIFY recentColorsChanged)
@@ -243,6 +244,7 @@ public:
   [[nodiscard]] QString searchWebEngine() const;
   [[nodiscard]] QVariantMap wallpaperSettings() const;
   [[nodiscard]] bool wallpaperSupported() const;
+  [[nodiscard]] bool wallpaperRotationSupported() const;
   [[nodiscard]] QVariantMap colorsSettings() const;
   [[nodiscard]] bool colorsSupported() const;
   [[nodiscard]] QVariantList recentColors() const;
@@ -402,6 +404,7 @@ private:
   bool projectionEstablished_ = false;
   QVariantMap wallpaperSettings_;
   bool wallpaperSupported_ = false;
+  bool wallpaperRotationSupported_ = false;
   QVariantMap colorsSettings_;
   bool colorsSupported_ = false;
   QVariantList recentColors_;

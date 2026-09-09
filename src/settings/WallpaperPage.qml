@@ -61,7 +61,8 @@ Page {
     property string libraryTarget: ""
     property int editGeneration: 0
     property string folderPickerContext: ""
-    readonly property string effectiveLibraryTarget: selectedPaired ? libraryTarget : "path"
+    property bool folderPickerForRotation: false
+    readonly property string effectiveLibraryTarget: selectedRotating ? "" : selectedPaired ? libraryTarget : "path"
     readonly property bool libraryFolderSelected: selectedLibraryFolder.length > 0 && draft.folders.includes(selectedLibraryFolder)
     readonly property bool librarySelectionEnabled: active && assignmentEditable && libraryFolderSelected && ["path", "lightPath", "darkPath"].includes(effectiveLibraryTarget)
     readonly property bool assignmentsUnchanged: sameAssignmentSettings(draft, trustedSettings)
@@ -70,6 +71,7 @@ Page {
     readonly property string savedRevision: configuration.revisionToken
     readonly property bool configAvailable: configuration.available && configuration.wallpaperSupported
     readonly property bool appearanceSupported: configuration.available && configuration.effectiveAppearanceSupported === true
+    readonly property bool rotationSupported: configuration.available && configuration.wallpaperRotationSupported === true
     readonly property string effectiveAppearanceMode: appearanceSupported ? configuration.effectiveAppearanceMode : ""
     readonly property bool operationBusy: configuration.busy
     readonly property bool draftDirty: initialized && !sameSettings(draft, trustedSettings)
@@ -78,7 +80,15 @@ Page {
     readonly property bool selectedOverride: selectedMonitor.length > 0 && Object.prototype.hasOwnProperty.call(draft.outputs, selectedMonitor)
     readonly property var selectedAssignment: draft.outputs[selectedMonitor] || draft.default
     readonly property bool selectedPaired: selectedAssignment.mode === "appearance"
-    readonly property string selectedPreviewPath: selectedPaired ? effectiveAppearanceMode === "light" ? selectedAssignment.lightPath : effectiveAppearanceMode === "dark" ? selectedAssignment.darkPath : "" : selectedAssignment.path
+    readonly property bool selectedRotating: selectedAssignment.mode === "rotation"
+    readonly property var modeIds: ["static"].concat(appearanceSupported || selectedPaired ? ["appearance"] : []).concat(rotationSupported || selectedRotating ? ["rotation"] : [])
+    readonly property var savedSelectedAssignment: trustedSettings.outputs[selectedMonitor] || trustedSettings.default
+    readonly property string selectedRotationKey: selectedMonitor.length > 0 && selectedOverride ? selectedMonitor : ""
+    readonly property var selectedRotation: (runtime.available && runtime.revisionToken === savedRevision ? runtime.rotations || [] : []).find(row => row.name === selectedRotationKey) || null
+    readonly property string rotationPreviewPath: selectedRotating && selectedRotation && runtime.revisionToken === savedRevision && savedSelectedAssignment.mode === "rotation" && savedSelectedAssignment.rotation.folder === selectedAssignment.rotation.folder ? selectedRotation.path : ""
+    readonly property bool rotationActionsEnabled: active && assignmentEditable && selectedRotating && !draftDirty && !validating && runtime.available && runtime.rotationSupported === true && savedRevision === draftRevision && runtime.revisionToken === draftRevision && draft.enabled && selectedRotation !== null && ["ready", "paused"].includes(selectedRotation.status) && !["off", "shell-stopped", "unavailable", "external-owner"].includes(runtime.status) && !runtime.busy
+    readonly property bool rotationPauseEnabled: active && assignmentEditable && rotationSupported && selectedRotating && savedRevision === draftRevision && !draftDirty && !validating
+    readonly property string selectedPreviewPath: selectedRotating ? rotationPreviewPath : selectedPaired ? effectiveAppearanceMode === "light" ? selectedAssignment.lightPath : effectiveAppearanceMode === "dark" ? selectedAssignment.darkPath : "" : selectedAssignment.path
     readonly property string validatedPreviewPath: previewRecords[selectedPreviewPath] && previewRecords[selectedPreviewPath].valid ? selectedPreviewPath : ""
     readonly property url validatedPreviewSource: previewSource(selectedPreviewPath)
     readonly property string previewError: previewRecords[selectedPreviewPath] ? previewRecords[selectedPreviewPath].error : ""
@@ -95,10 +105,16 @@ Page {
         if (Object.keys(draft.outputs).length > 32)
             return qsTr("Keep no more than 32 display overrides. Remove an unused override before saving.");
         if (draft.enabled && !assignmentComplete(draft.default))
-            return draft.default.mode === "appearance" ? qsTr("Choose both default light and dark images before enabling wallpaper management.") : qsTr("Choose a default image before enabling wallpaper management.");
+            return draft.default.mode === "rotation" ? qsTr("Choose a default rotation folder before enabling wallpaper management.") : draft.default.mode === "appearance" ? qsTr("Choose both default light and dark images before enabling wallpaper management.") : qsTr("Choose a default image before enabling wallpaper management.");
         for (const name of Object.keys(draft.outputs)) {
             if (!assignmentComplete(draft.outputs[name]))
-                return draft.outputs[name].mode === "appearance" ? qsTr("Choose both light and dark images for %1, or turn off its override.").arg(name) : qsTr("Choose an image for %1, or turn off its override.").arg(name);
+                return draft.outputs[name].mode === "rotation" ? qsTr("Choose a rotation folder for %1, or turn off its override.").arg(name) : draft.outputs[name].mode === "appearance" ? qsTr("Choose both light and dark images for %1, or turn off its override.").arg(name) : qsTr("Choose an image for %1, or turn off its override.").arg(name);
+        }
+        for (const assignment of [draft.default].concat(Object.values(draft.outputs))) {
+            if (!rotationValid(assignment.rotation || rotationDefaults()))
+                return qsTr("Choose an absolute rotation folder, an interval from 1 to 1440 minutes, and a daily time in HH:MM format.");
+            if (assignment.mode === "rotation" && !rotationSupported)
+                return qsTr("Update or reconnect the settings service before saving folder rotation.");
         }
         if (draft.enabled && !assignmentsUnchanged && !appearanceSupported && [draft.default].concat(Object.values(draft.outputs)).some(assignment => assignment.mode === "appearance"))
             return qsTr("Shared appearance is unavailable. Update or reconnect the settings service before enabling paired wallpapers.");
@@ -246,7 +262,7 @@ Page {
     }
 
     function defaults() {
-        return {
+        return normalized({
             enabled: false,
             default: {
                 path: "",
@@ -258,7 +274,7 @@ Page {
             outputs: {},
             folders: [],
             transition: transitionDefaults()
-        };
+        });
     }
     function copy(value) {
         return JSON.parse(JSON.stringify(value));
@@ -271,17 +287,60 @@ Page {
             assignment.mode = assignment.mode || "static";
             assignment.lightPath = assignment.lightPath || "";
             assignment.darkPath = assignment.darkPath || "";
+            assignment.rotation = assignment.rotation || rotationDefaults();
         }
         return result;
     }
     function activePaths(assignment) {
+        if (assignment.mode === "rotation")
+            return [];
         return assignment.mode === "appearance" ? [assignment.lightPath, assignment.darkPath] : [assignment.path];
     }
     function assignmentComplete(assignment) {
+        if (assignment.mode === "rotation")
+            return assignment.rotation.folder.length > 0;
         return activePaths(assignment).every(path => path.length > 0);
     }
     function sameAssignment(left, right) {
-        return left.path === right.path && left.fit === right.fit && (left.mode || "static") === (right.mode || "static") && (left.lightPath || "") === (right.lightPath || "") && (left.darkPath || "") === (right.darkPath || "");
+        return left.path === right.path && left.fit === right.fit && (left.mode || "static") === (right.mode || "static") && (left.lightPath || "") === (right.lightPath || "") && (left.darkPath || "") === (right.darkPath || "") && sameRotation(left.rotation, right.rotation);
+    }
+    function rotationDefaults() {
+        return { folder: "", schedule: "interval", intervalMinutes: 5, dailyTime: "09:00", paused: false };
+    }
+    function sameRotation(left, right) {
+        left = left || rotationDefaults();
+        right = right || rotationDefaults();
+        return left.folder === right.folder && left.schedule === right.schedule && left.intervalMinutes === right.intervalMinutes && left.dailyTime === right.dailyTime && left.paused === right.paused;
+    }
+    function sameNonRotationAssignments(left, right) {
+        const first = normalized(left);
+        const second = normalized(right);
+        for (const settings of [first, second]) {
+            for (const assignment of [settings.default].concat(Object.values(settings.outputs)))
+                assignment.rotation = rotationDefaults();
+        }
+        return sameAssignmentSettings(first, second);
+    }
+    function rotationValid(value) {
+        return value && typeof value.folder === "string" && (value.folder === "" || (value.folder.startsWith("/") && !/[\u0000-\u001f\u007f]/.test(value.folder) && !value.folder.split("/").some(part => part === "." || part === "..") && !value.folder.includes("//") && (value.folder === "/" || !value.folder.endsWith("/")))) && ["interval", "daily"].includes(value.schedule) && Number.isInteger(value.intervalMinutes) && value.intervalMinutes >= 1 && value.intervalMinutes <= 1440 && /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value.dailyTime) && typeof value.paused === "boolean";
+    }
+    function setRotation(field, value) {
+        if (!assignmentEditable || !rotationSupported || !["folder", "schedule", "intervalMinutes", "dailyTime", "paused"].includes(field))
+            return;
+        const changed = copy(draft);
+        const assignment = selectedMonitor.length > 0 ? changed.outputs[selectedMonitor] : changed.default;
+        assignment.rotation[field] = value;
+        edit(changed);
+    }
+    function pauseRotation() {
+        if (!rotationPauseEnabled)
+            return;
+        setRotation("paused", !selectedAssignment.rotation.paused);
+        save();
+    }
+    function stepRotation(direction) {
+        if (rotationActionsEnabled && (direction === -1 || direction === 1))
+            runtime.stepRotation(selectedRotationKey, direction, draftRevision);
     }
     function sameSettings(left, right) {
         return sameAssignmentSettings(left, right) && JSON.stringify(left.folders || []) === JSON.stringify(right.folders || []) && sameTransition(left.transition, right.transition);
@@ -466,12 +525,12 @@ Page {
         edit(changed);
     }
     function setMode(index) {
-        if (!assignmentEditable || (index !== 0 && index !== 1) || (index === 1 && !appearanceSupported))
+        if (!assignmentEditable || ![0, 1, 2].includes(index) || (index === 1 && !appearanceSupported) || (index === 2 && !rotationSupported))
             return;
         const changed = copy(draft);
         libraryTarget = "";
         const assignment = selectedMonitor.length > 0 ? changed.outputs[selectedMonitor] : changed.default;
-        assignment.mode = index === 1 ? "appearance" : "static";
+        assignment.mode = ["static", "appearance", "rotation"][index];
         edit(changed);
     }
     function setFit(index) {
@@ -489,7 +548,7 @@ Page {
         previewRecords = {};
         if (!runtime || !active || !initialized)
             return;
-        validationPaths = activePaths(selectedAssignment).concat([builtInLightPath, builtInDarkPath]).filter((path, index, paths) => path.length > 0 && paths.indexOf(path) === index);
+        validationPaths = activePaths(selectedAssignment).concat([rotationPreviewPath, builtInLightPath, builtInDarkPath]).filter((path, index, paths) => path.length > 0 && paths.indexOf(path) === index);
         if (validationPaths.length === 0)
             return;
         validationPurpose = "preview";
@@ -527,7 +586,7 @@ Page {
             observeAuthority();
             return;
         }
-        if (assignmentsUnchanged) {
+        if (assignmentsUnchanged || sameNonRotationAssignments(draft, trustedSettings)) {
             localError = "";
             saveNotice = "";
             saving = true;
@@ -653,11 +712,12 @@ Page {
         choosePath(path, effectiveLibraryTarget);
     }
     function folderContext() {
-        return JSON.stringify([editGeneration, savedRevision, configAvailable, active, externalChangeWhileEditing]);
+        return JSON.stringify([editGeneration, savedRevision, configAvailable, active, externalChangeWhileEditing, folderPickerForRotation ? selectedMonitor : ""]);
     }
-    function chooseFolder() {
-        if (!controlsEnabled || !active || draft.folders.length >= 16)
+    function chooseFolder(forRotation = false) {
+        if (!controlsEnabled || !active || draft.folders.length >= 16 || (forRotation && (!assignmentEditable || !rotationSupported)))
             return;
+        folderPickerForRotation = forRotation;
         folderPickerContext = folderContext();
         folderDialog.open();
     }
@@ -671,6 +731,8 @@ Page {
         }
         if (draft.folders.includes(path)) {
             selectedLibraryFolder = path;
+            if (folderPickerForRotation)
+                setRotation("folder", path);
             return;
         }
         if (draft.folders.length >= 16) {
@@ -681,6 +743,8 @@ Page {
         changed.folders.push(path);
         edit(changed);
         selectedLibraryFolder = path;
+        if (folderPickerForRotation)
+            setRotation("folder", path);
     }
     function removeLibraryFolder() {
         if (!controlsEnabled || !libraryFolderSelected)
@@ -703,6 +767,8 @@ Page {
 
     onSavedSettingsChanged: Qt.callLater(observeAuthority)
     onSavedRevisionChanged: Qt.callLater(observeAuthority)
+    onRotationPreviewPathChanged: if (active && initialized && validationPurpose !== "save")
+        requestPreview()
     onExternalChangeWhileEditingChanged: if (externalChangeWhileEditing) {
         ++editGeneration;
         revealAlert();
@@ -790,7 +856,7 @@ Page {
             clip: true
             Label {
                 width: parent.width
-                text: qsTr("Turn off HyprShelld wallpaper management, clear all image assignments and folders, and restore transition defaults. Original folders, image files, and personal hyprpaper configuration are not changed.")
+                text: qsTr("Turn off HyprShelld wallpaper management, clear all image assignments and folders, and restore rotation and transition defaults. Original folders, image files, and personal hyprpaper configuration are not changed.")
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
             }
@@ -893,7 +959,7 @@ Page {
                 Label {
                     Layout.fillWidth: true
                     visible: !root.selectedPaired
-                    text: root.previewError || (root.selectedAssignment.fit === "tile" ? qsTr("Draft preview · Tile pattern is illustrative; actual tile size follows the image pixels.") : qsTr("Draft preview · Your desktop changes only after saving."))
+                    text: root.previewError || (root.selectedRotating ? qsTr("Reported rotation image · The saved schedule and Previous/Next can change your desktop. Draft edits take effect only after saving.") : root.selectedAssignment.fit === "tile" ? qsTr("Draft preview · Tile pattern is illustrative; actual tile size follows the image pixels.") : qsTr("Draft preview · Your desktop changes only after saving."))
                     color: root.previewError ? ShellTheme.warning : ShellTheme.onSurfaceMuted
                     font.pixelSize: 12
                     horizontalAlignment: Text.AlignHCenter
@@ -964,13 +1030,13 @@ Page {
                         SettingsSelectRow {
                             Layout.fillWidth: true
                             title: qsTr("Wallpaper mode")
-                            description: qsTr("Keep a single image or switch between light and dark images with the shell's shared appearance.")
-                            model: [qsTr("Single image"), qsTr("Follow appearance")]
+                            description: qsTr("Keep one image, follow light/dark appearance, or rotate a folder of images.")
+                            model: root.modeIds.map(mode => mode === "rotation" ? qsTr("Folder rotation") : mode === "appearance" ? qsTr("Follow appearance") : qsTr("Single image"))
                             controlWidth: root.width < 560 ? 168 : 190
-                            currentIndex: root.selectedPaired ? 1 : 0
-                            enabled: root.assignmentEditable && (root.appearanceSupported || root.selectedPaired)
+                            currentIndex: root.modeIds.indexOf(root.selectedAssignment.mode)
+                            enabled: root.assignmentEditable
                             controlObjectName: "wallpaperModeSelector"
-                            onValueModified: index => root.setMode(index)
+                            onValueModified: index => root.setMode(["static", "appearance", "rotation"].indexOf(root.modeIds[index]))
                         }
                         Label {
                             Layout.fillWidth: true
@@ -1013,7 +1079,7 @@ Page {
                         }
                         Label {
                             Layout.fillWidth: true
-                            visible: !root.selectedPaired
+                            visible: !root.selectedPaired && !root.selectedRotating
                             text: root.selectedAssignment.path || qsTr("No image selected")
                             font.weight: Font.Medium
                             color: ShellTheme.onSurface
@@ -1023,7 +1089,7 @@ Page {
                         }
                         Button {
                             objectName: "wallpaperChooseImageButton"
-                            visible: !root.selectedPaired
+                            visible: !root.selectedPaired && !root.selectedRotating
                             text: qsTr("Choose image…")
                             implicitHeight: 44
                             enabled: root.assignmentEditable
@@ -1055,6 +1121,12 @@ Page {
                             wrapMode: Text.Wrap
                         }
                     }
+                }
+
+                WallpaperRotationCard {
+                    Layout.fillWidth: true
+                    visible: root.selectedRotating
+                    editor: root
                 }
 
                 WallpaperBuiltInCard {

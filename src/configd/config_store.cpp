@@ -20,7 +20,8 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 14;
+constexpr auto formatVersion = 15;
+constexpr auto colorsFormatVersion = 14;
 constexpr auto wallpaperTransitionsFormatVersion = 13;
 constexpr auto wallpaperFoldersFormatVersion = 12;
 constexpr auto wallpaperPairsFormatVersion = 11;
@@ -38,8 +39,8 @@ constexpr auto legacyFormatVersion = 1;
 // file bound finite while admitting every combination accepted by the public
 // validators.
 // Leave the existing settings budget available alongside retained wallpaper
-// singles and appearance pairs, including JSON path escaping.
-constexpr qsizetype maximumSnapshotBytes = 2 * 1024 * 1024;
+// singles, appearance pairs and rotation folders, including JSON path escaping.
+constexpr qsizetype maximumSnapshotBytes = 3 * 1024 * 1024;
 
 enum class FileStatus {
   Missing,
@@ -571,7 +572,8 @@ ReadResult readSnapshot(const QString &path) {
       version != wallpaperFormatVersion &&
       version != wallpaperPairsFormatVersion &&
       version != wallpaperFoldersFormatVersion &&
-      version != wallpaperTransitionsFormatVersion && version != formatVersion) {
+      version != wallpaperTransitionsFormatVersion &&
+      version != colorsFormatVersion && version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -801,7 +803,7 @@ ReadResult readSnapshot(const QString &path) {
     }
     state.wallpaper = *wallpaper;
   }
-  if (version >= formatVersion) {
+  if (version >= colorsFormatVersion) {
     QString error;
     const auto colors = object.value(QStringLiteral("colors"));
     const auto recents = object.value(QStringLiteral("recentColors"));

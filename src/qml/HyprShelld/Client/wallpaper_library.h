@@ -1,7 +1,7 @@
 #pragma once
 
 #include "wallpaper/media_probe.h"
-#include <QPointer>
+#include "wallpaper/folder_probe.h"
 #include <QtQml/qqmlregistration.h>
 
 namespace HyprShelld {
@@ -49,21 +49,16 @@ signals:
     void entriesChanged();
 
 private:
-    struct Candidate { QString path; QString fileName; QString identity; };
     static constexpr int pageSize = 24;
     void cancelWork();
     void fail(const QString &message);
-    void readEnumeration(QProcess *process);
-    void acceptEnumeration(QProcess *process, quint64 generation, int code, QProcess::ExitStatus status);
     void showPage(int page);
     void startNextImage(quint64 generation);
 
     QString helperExecutable_;
+    WallpaperFolderProbe enumeration_;
     WallpaperMediaProbe media_;
-    QPointer<QProcess> enumeration_;
-    QTimer timer_;
-    QByteArray response_;
-    QList<Candidate> candidates_;
+    QList<WallpaperFolderEntry> candidates_;
     QVariantList entries_;
     QString folder_;
     QString errorMessage_;
@@ -71,6 +66,7 @@ private:
     quint64 generation_ = 0;
     quint64 imageGeneration_ = 0;
     uint imageToken_ = 0;
+    uint enumerationToken_ = 0;
     int page_ = 0;
     int imageIndex_ = 0;
     bool active_ = false;

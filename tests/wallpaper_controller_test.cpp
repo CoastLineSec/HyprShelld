@@ -7,9 +7,11 @@
 #include "wallpaper/transition_policy.h"
 #include <QDir>
 #include <QFile>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTemporaryDir>
+#include <QTimeZone>
 #include <QUuid>
 #include <QtTest>
 
@@ -823,6 +825,108 @@ private slots:
     QCOMPARE(readArray(QStringLiteral("applied.json")).size(), 0);
   }
 
+  void rotationManualStepsUseRevisionAndRetainStaticOverrides() {
+    QVERIFY(makeHelpers()); enableOwned();
+    QTemporaryDir album;
+    QVERIFY(makeRotationAlbum(album.path()));
+    rotateDefault(album.path());
+    fake_->config.outputs.insert("DP-2", {QStringLiteral("/synthetic/fixed.png"), QStringLiteral("tile")});
+    startWithHelpers();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"), 5000);
+    QCOMPARE(readArray("applied.json").size(), 2);
+    QCOMPARE(rotationRow().value("path").toString(), album.filePath("a.png"));
+    QVERIFY(!controller_->StepRotation({}, 1, "999"));
+    QVERIFY(!controller_->StepRotation({}, 0, "0"));
+    QVERIFY(!controller_->StepRotation("DP-2", 1, "0"));
+    QVERIFY(controller_->StepRotation({}, 1, "0"));
+    QVERIFY(!controller_->StepRotation({}, 1, "0"));
+    QTRY_COMPARE_WITH_TIMEOUT(rotationRow().value("path").toString(), album.filePath("b.png"), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"), 5000);
+    QCOMPARE(readArray("applied.json").size(), 3);
+    QCOMPARE(readArray("applied.json").last().toObject().value("monitor").toString(), QStringLiteral("DP-1"));
+    QVERIFY(controller_->StepRotation({}, -1, "0"));
+    QTRY_COMPARE_WITH_TIMEOUT(rotationRow().value("path").toString(), album.filePath("a.png"), 5000);
+    QCOMPARE(readArray("applied.json").size(), 4);
+    QCOMPARE(fake_->revision, 0); QCOMPARE(fake_->starts, 0); QCOMPARE(fake_->stops, 0);
+  }
+  void rotationPauseScheduleResumeAndStoppedGuards() {
+    QVERIFY(makeHelpers()); enableOwned();
+    QTemporaryDir album;
+    QVERIFY(makeRotationAlbum(album.path())); rotateDefault(album.path());
+    auto now = QDateTime(QDate(2026, 9, 9), QTime(8, 0), QTimeZone::utc());
+    startWithHelpers([&] { return now; });
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"), 5000);
+    const auto requests = readArray("requests.json").size();
+    fake_->config.defaultAssignment.rotation.paused = true;
+    fake_->config.defaultAssignment.rotation.intervalMinutes = 10;
+    fake_->publishConfig();
+    QTRY_VERIFY(rotationRow().value("paused").toBool());
+    QTest::qWait(100);
+    QCOMPARE(readArray("requests.json").size(), requests);
+    QVERIFY(!controller_->StepRotation({}, 1, "0"));
+    QVERIFY(controller_->StepRotation({}, 1, "1"));
+    QTRY_COMPARE_WITH_TIMEOUT(rotationRow().value("path").toString(), album.filePath("b.png"), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"), 5000);
+    auto *rotation = controller_->findChild<WallpaperRotationController *>();
+    QVERIFY(rotation);
+    now = now.addSecs(7200); rotation->checkSchedule();
+    QTest::qWait(100); QCOMPARE(readArray("applied.json").size(), 4);
+    fake_->config.defaultAssignment.rotation.paused = false;
+    fake_->publishConfig();
+    QTRY_COMPARE_WITH_TIMEOUT(rotationRow().value("path").toString(), album.filePath("a.png"), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"), 5000);
+    QCOMPARE(readArray("applied.json").size(), 6);
+    rotation->checkSchedule(); QTest::qWait(100);
+    QCOMPARE(readArray("applied.json").size(), 6);
+    fake_->config.enabled = false; fake_->publishConfig();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("off"), 5000);
+    QVERIFY(!controller_->StepRotation({}, 1, QString::number(fake_->revision)));
+    now = now.addDays(1); rotation->checkSchedule(); QTest::qWait(100);
+    QCOMPARE(readArray("applied.json").size(), 6);
+  }
+  void rotationFolderChangeCancelsStaleEnumeration() {
+    QVERIFY(makeHelpers()); enableOwned();
+    QTemporaryDir slow(QDir::tempPath() + "/hsd-rotation-slow-XXXXXX"), current;
+    QVERIFY(makeRotationAlbum(slow.path())); QVERIFY(makeRotationAlbum(current.path()));
+    rotateDefault(slow.path()); startWithHelpers();
+    QTRY_VERIFY_WITH_TIMEOUT(readBytes("validating").contains(slow.path().toUtf8()), 5000);
+    fake_->config.defaultAssignment.rotation.folder = current.path();
+    fake_->publishConfig();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"), 5000);
+    const auto applied = readArray("applied.json");
+    QCOMPARE(applied.size(), 2);
+    for (const auto &value : applied)
+      QCOMPARE(value.toObject().value("path").toString(), current.filePath("a.png"));
+    QCOMPARE(rotationRow().value("path").toString(), current.filePath("a.png"));
+  }
+  void rotationStartupKeepsAuthenticatedReportedAlbumSelection() {
+    QVERIFY(makeHelpers()); enableOwned();
+    QTemporaryDir album;
+    QVERIFY(makeRotationAlbum(album.path())); rotateDefault(album.path());
+    QVERIFY(writeData("active.json", QJsonDocument(QJsonObject{{"DP-1", album.filePath("b.png")},
+        {"DP-2", album.filePath("b.png")}}).toJson()));
+    startWithHelpers();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("ready"), 5000);
+    QCOMPARE(readArray("applied.json").size(), 2);
+    for (const auto &value : readArray("applied.json"))
+      QCOMPARE(value.toObject().value("path").toString(), album.filePath("b.png"));
+    QCOMPARE(rotationRow().value("path").toString(), album.filePath("b.png"));
+  }
+  void rotationOfflineOverrideAndStoppedTargetDoNotScan() {
+    QVERIFY(makeHelpers()); enable();
+    fake_->config.defaultAssignment.mode = "rotation";
+    fake_->config.defaultAssignment.rotation.folder = "/not-read-while-stopped";
+    auto offline = fake_->config.defaultAssignment;
+    offline.rotation.folder = "/not-read-disconnected";
+    fake_->config.outputs.insert("DP-99", offline);
+    startWithHelpers();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("shell-stopped"), 5000);
+    QVERIFY(readBytes("validating").isEmpty());
+    QVERIFY(!controller_->StepRotation({}, 1, "0"));
+    QVERIFY(!controller_->StepRotation("DP-99", 1, "0"));
+    QCOMPARE(rotationRow("DP-99").value("status").toString(), QStringLiteral("inactive"));
+  }
+
   void transitionUsesSavedEffectAndSerialHandoff() {
     QVERIFY(startTransitionBaseline());
     fake_->config.transition = {.effect = "slide", .durationMs = 700, .direction = "down"};
@@ -903,6 +1007,21 @@ private slots:
   }
 
 private:
+  static bool makeRotationAlbum(const QString &path) {
+    QImage image(64, 48, QImage::Format_RGB32); image.fill(Qt::darkCyan);
+    return !path.isEmpty() && image.save(QDir(path).filePath("a.png"), "PNG")
+        && image.save(QDir(path).filePath("b.png"), "PNG");
+  }
+  void rotateDefault(const QString &folder) {
+    fake_->config.defaultAssignment.mode = "rotation";
+    fake_->config.defaultAssignment.rotation.folder = folder;
+  }
+  QJsonObject rotationRow(const QString &name = {}) const {
+    const auto rows = QJsonDocument::fromJson(controller_->snapshotJson().toUtf8()).object().value("rotations").toArray();
+    for (const auto &value : rows)
+      if (value.toObject().value("name").toString() == name) return value.toObject();
+    return {};
+  }
   bool startTransitionBaseline() {
     if (!makeHelpers() || !writeData("transition-old.png", "old synthetic bytes")
         || !writeData("transition-new.png", "new synthetic bytes")
@@ -967,10 +1086,14 @@ else:
 print(json.dumps({'success':True,'error':'','peerPid':r['pid'],
     'active':[{'monitor':m,'path':p} for m,p in active.items()]}))
 )PY");
-    const auto media = preamble + QByteArrayLiteral(R"PY(
-p=sys.argv[-1]
+    const auto media = preamble + QByteArrayLiteral("import os\nreal_worker=")
+        + QJsonDocument(QJsonArray{QStringLiteral(WALLPAPER_IMAGE_HELPER)}).toJson(QJsonDocument::Compact)
+        + QByteArrayLiteral(R"PY(
+p=sys.argv[2]
 (root/'validating').write_text(p)
 if 'slow' in p: time.sleep(.7)
+if sys.argv[1] in ('--list-folder','--validate-entry'):
+    os.execv(real_worker[0], real_worker+sys.argv[1:])
 valid='missing' not in p and (not p.startswith(str(root)+'/') or pathlib.Path(p).is_file())
 print(json.dumps({'valid':valid,'message':'Synthetic validation result','width':64,'height':64}))
 )PY");
@@ -1025,11 +1148,11 @@ print(json.dumps({'valid':valid,'message':'Synthetic validation result','width':
     fake_->paper = QStringLiteral("active");
     fake_->pid = 12345;
   }
-  void startWithHelpers() {
+  void startWithHelpers(WallpaperRotationController::Clock clock = {}) {
     controller_ = std::make_unique<WallpaperController>(
         *clientBus_, nullptr, directory_.filePath(QStringLiteral("ipc-worker")),
         directory_.filePath(QStringLiteral("image-worker")),
-        directory_.filePath(QStringLiteral("display-worker")));
+        directory_.filePath(QStringLiteral("display-worker")), std::move(clock));
     controller_->start();
   }
   void enable() {

@@ -546,6 +546,11 @@ private slots:
         QStringLiteral("property=SnapshotJson:s:read"),
         QStringLiteral("annotation=property:SnapshotJson:org.freedesktop.DBus.Property.EmitsChangedSignal:false"),
         QStringLiteral("method=Retry"), QStringLiteral("method=RefreshDisplays"),
+        QStringLiteral("method=StepRotation"),
+        QStringLiteral("arg=method:StepRotation:assignment:s:in"),
+        QStringLiteral("arg=method:StepRotation:direction:i:in"),
+        QStringLiteral("arg=method:StepRotation:expectedRevision:s:in"),
+        QStringLiteral("arg=method:StepRotation:accepted:b:out"),
         QStringLiteral("signal=SnapshotChanged"),
         QStringLiteral("arg=signal:SnapshotChanged:json:s:"),
     });

@@ -28,7 +28,7 @@ Frame {
         }
         Label {
             Layout.fillWidth: true
-            text: qsTr("Browse a folder, then choose an image for your draft. Nothing changes on your desktop until you save.")
+            text: root.editor.selectedRotating ? qsTr("Browse your collection here. Choose the rotation folder in the card above; switch to Single image to select an individual wallpaper.") : qsTr("Browse a folder, then choose an image for your draft. Nothing changes on your desktop until you save.")
             wrapMode: Text.Wrap
             color: ShellTheme.onSurfaceMuted
             font.pixelSize: 12
@@ -119,7 +119,7 @@ Frame {
             Label {
                 objectName: "wallpaperLibraryTargetLabel"
                 Layout.fillWidth: true
-                text: !root.editor.assignmentEditable && root.editor.selectedMonitor.length > 0 && !root.editor.selectedOverride ? qsTr("Enable this display's override above to choose an image.") : root.editor.selectedPaired ? root.editor.libraryTarget === "lightPath" ? qsTr("Choose for the light image · %1").arg(root.editor.selectedDisplay.label) : root.editor.libraryTarget === "darkPath" ? qsTr("Choose for the dark image · %1").arg(root.editor.selectedDisplay.label) : qsTr("First choose which image to replace · %1").arg(root.editor.selectedDisplay.label) : qsTr("Choose for the single image · %1").arg(root.editor.selectedDisplay.label)
+                text: root.editor.selectedRotating ? qsTr("Browsing only · folder rotation chooses images automatically") : !root.editor.assignmentEditable && root.editor.selectedMonitor.length > 0 && !root.editor.selectedOverride ? qsTr("Enable this display's override above to choose an image.") : root.editor.selectedPaired ? root.editor.libraryTarget === "lightPath" ? qsTr("Choose for the light image · %1").arg(root.editor.selectedDisplay.label) : root.editor.libraryTarget === "darkPath" ? qsTr("Choose for the dark image · %1").arg(root.editor.selectedDisplay.label) : qsTr("First choose which image to replace · %1").arg(root.editor.selectedDisplay.label) : qsTr("Choose for the single image · %1").arg(root.editor.selectedDisplay.label)
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
                 color: ShellTheme.onSurface

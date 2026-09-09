@@ -1,8 +1,10 @@
 #include "wallpaper_client.h"
+#include "config/wallpaper_config.h"
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusServiceWatcher>
 #include <QDBusVariant>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -41,17 +43,43 @@ bool text(const QJsonValue &value, qsizetype maximum, bool empty = true) {
     return string.size() <= maximum && (empty || !string.isEmpty())
         && !string.contains(QChar::Null) && QString::fromUtf8(string.toUtf8()) == string;
 }
+bool timestamp(const QJsonValue &value) {
+    if (!text(value, 64)) return false;
+    const auto time = value.toString();
+    if (time.isEmpty()) return true;
+    static const QRegularExpression isoPattern(QStringLiteral(
+        "\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
+        "(?:\\.[0-9]{1,3})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])\\z"));
+    return isoPattern.match(time).hasMatch() && QDateTime::fromString(time, Qt::ISODateWithMs).isValid();
+}
 bool validSnapshot(const QJsonObject &object) {
     static const QStringList states{QStringLiteral("off"), QStringLiteral("shell-stopped"), QStringLiteral("starting"),
         QStringLiteral("ready"), QStringLiteral("applying"), QStringLiteral("partial"), QStringLiteral("missing-image"),
         QStringLiteral("external-owner"), QStringLiteral("failed"), QStringLiteral("unavailable")};
-    if ((object.size() != 5 && object.size() != 7) || !states.contains(object.value("status").toString())
+    const bool transitions = object.contains("transitionStatus") || object.contains("transitionMessage");
+    const bool rotations = object.contains("rotations");
+    if (object.size() != 5 + (transitions ? 2 : 0) + (rotations ? 1 : 0) || !states.contains(object.value("status").toString())
         || !text(object.value("message"), 4096) || !text(object.value("revision"), 20)
         || !object.value("displays").isArray() || !object.value("outputs").isArray()
         || object.value("displays").toArray().size() > 128 || object.value("outputs").toArray().size() > 128)
         return false;
-    if (object.size() == 7 && (!QStringList{"idle", "static", "preparing", "running", "complete"}.contains(object.value("transitionStatus").toString())
+    if (transitions && (!QStringList{"idle", "static", "preparing", "running", "complete"}.contains(object.value("transitionStatus").toString())
         || !text(object.value("transitionMessage"), 4096))) return false;
+    if (rotations) {
+        if (!object.value("rotations").isArray() || object.value("rotations").toArray().size() > 33) return false;
+        QSet<QString> assignments;
+        for (const auto &value : object.value("rotations").toArray()) {
+            const auto row = value.toObject();
+            const auto name = row.value("name").toString();
+            if (!value.isObject() || row.size() != 6 || !text(row.value("name"), 128)
+                || (!name.isEmpty() && !WallpaperSettings::isValidConnector(name)) || assignments.contains(name)
+                || !text(row.value("path"), 4096) || !WallpaperSettings::isValidPath(row.value("path").toString(), true)
+                || !row.value("paused").isBool() || !text(row.value("message"), 4096)
+                || !timestamp(row.value("nextChange"))
+                || !QStringList{"inactive", "loading", "ready", "paused", "empty", "failed"}.contains(row.value("status").toString())) return false;
+            assignments.insert(name);
+        }
+    }
     const auto revision = object.value("revision").toString();
     bool revisionValid = false;
     const auto number = revision.toULongLong(&revisionValid);
@@ -92,7 +120,7 @@ WallpaperClient::WallpaperClient(QDBusConnection connection, QObject *parent)
     auto *watcher = new QDBusServiceWatcher(service, connection_, QDBusServiceWatcher::WatchForOwnerChange, this);
     connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString &, const QString &, const QString &owner) {
         ++generation_; ++refreshSerial_;
-        available_ = false; outputs_.clear(); displays_.clear();
+        available_ = false; outputs_.clear(); displays_.clear(); rotations_.clear(); rotationSupported_ = false; revision_.clear();
         transitionStatus_ = QStringLiteral("idle"); transitionMessage_.clear();
         status_ = QStringLiteral("shell-stopped");
         message_ = QStringLiteral("The shell is stopped. Choices can be saved without starting wallpaper.");
@@ -123,16 +151,17 @@ void WallpaperClient::refresh() {
 }
 void WallpaperClient::snapshotChanged(const QString &json) {
     ++refreshSerial_;
-    QJsonParseError parse;
-    // A row contains both desired and reported paths. Retain room for 64
-    // full-length assignments after JSON escaping without unbounded input.
-    const auto document = json.size() <= 2 * 1024 * 1024 ? QJsonDocument::fromJson(json.toUtf8(), &parse) : QJsonDocument{};
-    const auto object = document.object();
-    if (parse.error != QJsonParseError::NoError || !document.isObject() || !validSnapshot(object)) {
+    // Bound the entire wire payload, including escaped paths, before parsing;
+    // reject duplicate object keys instead of letting Qt silently collapse them.
+    const auto bytes = json.size() <= 2 * 1024 * 1024 ? json.toUtf8() : QByteArray{};
+    const auto parsed = Components::parseStrictJsonObject(bytes,
+        {.maximumBytes = 2 * 1024 * 1024, .maximumDepth = 5});
+    const auto object = parsed ? *parsed.value : QJsonObject{};
+    if (QString::fromUtf8(bytes) != json || !parsed || !validSnapshot(object)) {
         available_ = true;
         status_ = QStringLiteral("unavailable");
         message_ = QStringLiteral("Wallpaper runtime status is unavailable. Retry to refresh the saved plan.");
-        displays_.clear(); outputs_.clear();
+        displays_.clear(); outputs_.clear(); rotations_.clear(); rotationSupported_ = false; revision_.clear();
         transitionStatus_ = QStringLiteral("idle"); transitionMessage_.clear();
         emit changed();
         return;
@@ -142,6 +171,9 @@ void WallpaperClient::snapshotChanged(const QString &json) {
     transitionStatus_ = object.value("transitionStatus").toString("idle");
     transitionMessage_ = object.value("transitionMessage").toString();
     displays_ = object.value("displays").toArray().toVariantList(); outputs_ = object.value("outputs").toArray().toVariantList();
+    rotations_ = object.value("rotations").toArray().toVariantList();
+    rotationSupported_ = object.contains("rotations");
+    revision_ = object.value("revision").toString();
     emit changed();
 }
 void WallpaperClient::invoke(const QString &method) {
@@ -161,6 +193,35 @@ void WallpaperClient::invoke(const QString &method) {
 void WallpaperClient::retry() { invoke(QStringLiteral("Retry")); }
 void WallpaperClient::refreshDisplays() {
     if (available_) invoke(QStringLiteral("RefreshDisplays")); else discovery_.refresh();
+}
+void WallpaperClient::stepRotation(const QString &assignment, int direction, const QString &expectedRevision) {
+    if (!available_ || !rotationSupported_ || busy() || expectedRevision.isEmpty() || expectedRevision != revision_
+        || QStringList{"off", "shell-stopped", "unavailable", "external-owner"}.contains(status_)
+        || (direction != -1 && direction != 1) || (!assignment.isEmpty() && !WallpaperSettings::isValidConnector(assignment))) return;
+    bool eligible = false;
+    for (const auto &value : rotations_) {
+        const auto row = value.toMap();
+        if (row.value("name").toString() == assignment &&
+            QStringList{"ready", "paused"}.contains(row.value("status").toString())) {
+            eligible = true;
+            break;
+        }
+    }
+    if (!eligible) return;
+    auto message = QDBusMessage::createMethodCall(service, path, interface, QStringLiteral("StepRotation"));
+    message.setArguments({assignment, direction, expectedRevision});
+    message.setAutoStartService(false);
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(message, 3000), this);
+    const auto generation = generation_;
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, generation] {
+        const auto reply = watcher->reply(); watcher->deleteLater();
+        if (generation != generation_) return;
+        if (reply.type() == QDBusMessage::ErrorMessage || reply.arguments().size() != 1
+            || reply.arguments().first().metaType().id() != QMetaType::Bool || !reply.arguments().first().toBool()) {
+            message_ = QStringLiteral("Rotation could not advance. Refresh the saved runtime status and try again.");
+            emit changed();
+        }
+    });
 }
 uint WallpaperClient::validateImage(const QString &path) { return media_.validate(path); }
 QUrl WallpaperClient::fileUrl(const QString &path) const { return path.startsWith('/') ? QUrl::fromLocalFile(path) : QUrl{}; }

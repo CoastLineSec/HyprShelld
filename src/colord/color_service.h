@@ -41,6 +41,7 @@ private slots:
     void configChanged(const QString &interfaceName, const QVariantMap &properties,
                        const QStringList &invalidated, const QDBusMessage &message);
     void ownerChanged(const QString &name, const QString &oldOwner, const QString &newOwner);
+    void wallpaperChanged(const QString &json, const QDBusMessage &message);
 
 private:
     struct Extraction;
@@ -48,6 +49,11 @@ private:
     struct Job;
     QString caller() const;
     void refreshConfig();
+    void refreshWallpaper();
+    void acceptWallpaper(const QString &json);
+    void invalidateWallpaper();
+    void reconcileWallpaperSources(const QPair<QString, QString> &previous);
+    QPair<QString, QString> sourcePaths(const ColorConfig &config) const;
     void requestSaved();
     void enqueue(const QString &id, const QString &owner, const ColorConfig &config);
     void pump();
@@ -62,6 +68,12 @@ private:
     QDBusConnection connection_;
     QString helperExecutable_;
     QString configOwner_;
+    QString wallpaperOwner_;
+    QString wallpaperRevision_;
+    QMap<QString, QString> rotationPaths_;
+    quint64 wallpaperObservation_ = 0;
+    bool wallpaperReady_ = false;
+    bool configRefreshPending_ = false;
     quint64 observation_ = 0;
     quint64 generation_ = 0;
     quint64 requestSerial_ = 0;

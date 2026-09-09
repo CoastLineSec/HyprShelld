@@ -1,4 +1,5 @@
 #include "config/search_settings.h"
+#include "config/wallpaper_config.h"
 #include "config_client.h"
 
 #include <QDBusConnection>
@@ -123,12 +124,14 @@ private slots:
     HyprShelld::ConfigClient client(bus_, nullptr);
     QSignalSpy finished(&client, &HyprShelld::ConfigClient::wallpaperMutationFinished);
     QCOMPARE(client.wallpaperSupported(), false);
+    QVERIFY(!client.wallpaperRotationSupported());
     client.resetWallpaper(QStringLiteral("0"));
     QCOMPARE(finished.count(), 1);
     QCOMPARE(finished.takeFirst().at(0).toBool(), false);
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
     QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
     QVERIFY(client.wallpaperSupported());
+    QVERIFY(client.wallpaperRotationSupported());
     const auto defaults = client.wallpaperSettings();
     QCOMPARE(defaults.value(QStringLiteral("enabled")).toBool(), false);
     QVariantMap selected = defaults;
@@ -140,7 +143,8 @@ private slots:
         {QStringLiteral("fit"), QStringLiteral("contain")},
         {QStringLiteral("mode"), QStringLiteral("appearance")},
         {QStringLiteral("lightPath"), QStringLiteral("/missing/day.png")},
-        {QStringLiteral("darkPath"), QStringLiteral("/missing/night.jpg")}});
+        {QStringLiteral("darkPath"), QStringLiteral("/missing/night.jpg")},
+        {QStringLiteral("rotation"), HyprShelld::WallpaperSettings::rotationToObject({}).toVariantMap()}});
     QSignalSpy changed(&client, &HyprShelld::ConfigClient::wallpaperSettingsChanged);
     client.setWallpaper(selected, client.revisionToken());
     QVERIFY(client.busy());
@@ -184,6 +188,98 @@ private slots:
     QCOMPARE(finished.takeFirst(), (QList<QVariant>{true, QStringLiteral("2")}));
     QCOMPARE(client.wallpaperSettings(), defaults);
     QCOMPARE(changed.count(), 2);
+  }
+
+  void wallpaperRotationCapabilityUsesRawWireAndGuardsOlderServices() {
+    using namespace HyprShelld;
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    ConfigClient client(bus_, nullptr);
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QVERIFY(client.wallpaperRotationSupported());
+    const auto original = client.wallpaperSettings();
+    auto oldWire = QJsonObject::fromVariantMap(original);
+    auto assignment = oldWire.value(QStringLiteral("default")).toObject();
+    assignment.remove(QStringLiteral("rotation"));
+    oldWire.insert(QStringLiteral("default"), assignment);
+    QSignalSpy changed(&client, &ConfigClient::wallpaperSettingsChanged);
+    const QVariantMap legacy{{QStringLiteral("Revision"), QVariant::fromValue(client.revision())},
+        {QStringLiteral("WallpaperJson"), QString::fromUtf8(QJsonDocument(oldWire).toJson())}};
+    const QStringList invalidated;
+    QVERIFY(QMetaObject::invokeMethod(&client, "propertiesChanged", Qt::DirectConnection,
+        Q_ARG(QString, interfaceName), Q_ARG(QVariantMap, legacy), Q_ARG(QStringList, invalidated)));
+    QVERIFY(client.available());
+    QVERIFY(client.wallpaperSupported());
+    QVERIFY(!client.wallpaperRotationSupported());
+    QCOMPARE(client.wallpaperSettings(), original);
+    QCOMPARE(changed.count(), 1);
+    QSignalSpy finished(&client, &ConfigClient::wallpaperMutationFinished);
+    for (const bool active : {false, true}) {
+      for (const bool output : {false, true}) {
+        auto unsupported = original;
+        auto selected = unsupported.value(QStringLiteral("default")).toMap();
+        selected.insert(QStringLiteral("path"), QStringLiteral("/missing/single.png"));
+        selected.insert(QStringLiteral("mode"), active ? QStringLiteral("rotation") : QStringLiteral("static"));
+        auto rotation = selected.value(QStringLiteral("rotation")).toMap();
+        rotation.insert(QStringLiteral("folder"), QStringLiteral("/missing/album"));
+        selected.insert(QStringLiteral("rotation"), rotation);
+        if (output)
+          unsupported.insert(QStringLiteral("outputs"), QVariantMap{{QStringLiteral("DP-99"), selected}});
+        else
+          unsupported.insert(QStringLiteral("default"), selected);
+        client.setWallpaper(unsupported, client.revisionToken());
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.takeFirst().at(0).toBool(), false);
+        QVERIFY(!client.busy());
+        QVERIFY(client.lastErrorMessage().contains(QStringLiteral("Update or reconnect")));
+        QCOMPARE(client.wallpaperSettings(), original);
+      }
+    }
+    auto compatible = original;
+    auto single = compatible.value(QStringLiteral("default")).toMap();
+    single.insert(QStringLiteral("path"), QStringLiteral("/missing/static.png"));
+    compatible.insert(QStringLiteral("default"), single);
+    compatible.insert(QStringLiteral("outputs"), QVariantMap{{QStringLiteral("DP-99"), single}});
+    client.setWallpaper(compatible, client.revisionToken());
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 3000);
+    QCOMPARE(finished.takeFirst(), (QList<QVariant>{true, QStringLiteral("1")}));
+    QCOMPARE(client.wallpaperSettings(), compatible);
+    QVERIFY(client.wallpaperRotationSupported());
+    stopService();
+    QTRY_VERIFY_WITH_TIMEOUT(!client.available(), 3000);
+    QVERIFY(!client.wallpaperRotationSupported());
+  }
+
+  void wallpaperRotationClientPersistsPausedDailySelection() {
+    using namespace HyprShelld;
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    ConfigClient client(bus_, nullptr);
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    WallpaperConfig config{.enabled = true,
+        .defaultAssignment = {.path = QStringLiteral("/retained/static.png"),
+            .mode = QStringLiteral("rotation"),
+            .rotation = {QStringLiteral("/missing/album"), QStringLiteral("daily"),
+                         123, QStringLiteral("19:30"), true}}};
+    config.outputs.insert(QStringLiteral("DP-99"), config.defaultAssignment);
+    const auto selected = wallpaperConfigToObject(config).toVariantMap();
+    QSignalSpy finished(&client, &ConfigClient::wallpaperMutationFinished);
+    client.setWallpaper(selected, client.revisionToken());
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 3000);
+    QCOMPARE(finished.takeFirst(), (QList<QVariant>{true, QStringLiteral("1")}));
+    QCOMPARE(client.wallpaperSettings(), selected);
+    stopService();
+    QTRY_VERIFY_WITH_TIMEOUT(!client.available(), 3000);
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QVERIFY(client.wallpaperRotationSupported());
+    QCOMPARE(client.wallpaperSettings(), selected);
+    client.resetWallpaper(client.revisionToken());
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 3000);
+    QCOMPARE(finished.takeFirst(), (QList<QVariant>{true, QStringLiteral("2")}));
+    QCOMPARE(client.wallpaperSettings(), wallpaperConfigToObject({}).toVariantMap());
   }
 
   void effectiveAppearanceIsRuntimeOnlyAndClearedOnAuthorityLoss() {

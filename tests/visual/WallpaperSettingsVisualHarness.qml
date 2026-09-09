@@ -113,6 +113,7 @@ Window {
         id: config
         property bool available: true
         property bool wallpaperSupported: true
+        property bool wallpaperRotationSupported: true
         property bool effectiveAppearanceSupported: true
         property string effectiveAppearanceMode: root.themeMode
         property bool busy: false
@@ -150,6 +151,9 @@ Window {
         property string transitionMessage: ""
         property string builtInLightPath: ""
         property string builtInDarkPath: ""
+        property bool rotationSupported: true
+        property string revisionToken: "17"
+        property var rotations: []
         property var displays: [
             {
                 name: "DP-1",
@@ -194,6 +198,8 @@ Window {
         function retry() {
         }
         function refreshDisplays() {
+        }
+        function stepRotation(name, direction, revision) {
         }
     }
     QtObject {

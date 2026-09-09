@@ -24,6 +24,44 @@
 using HyprShelld::WallpaperClient;
 using HyprShelld::WallpaperMediaProbe;
 
+class FakeWallpaperRuntime final : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.Wallpaper1")
+    Q_PROPERTY(QString SnapshotJson READ snapshot)
+public:
+    explicit FakeWallpaperRuntime(QString json) : json_(std::move(json)) {}
+    ~FakeWallpaperRuntime() override { stop(); }
+    bool start() {
+        auto bus = QDBusConnection::sessionBus();
+        if (!bus.registerObject("/org/hyprshelld/Coordinator1/Wallpaper", this,
+                QDBusConnection::ExportAllProperties | QDBusConnection::ExportAllSlots)) return false;
+        if (!bus.registerService("org.hyprshelld.Coordinator1")) {
+            bus.unregisterObject("/org/hyprshelld/Coordinator1/Wallpaper");
+            return false;
+        }
+        started_ = true;
+        return true;
+    }
+    void stop() {
+        if (!started_) return;
+        auto bus = QDBusConnection::sessionBus();
+        bus.unregisterObject("/org/hyprshelld/Coordinator1/Wallpaper");
+        bus.unregisterService("org.hyprshelld.Coordinator1");
+        started_ = false;
+    }
+    QString snapshot() const { return json_; }
+    QList<QVariantList> calls;
+    bool accepted = true;
+public slots:
+    bool StepRotation(const QString &assignment, int direction, const QString &revision) {
+        calls.append({assignment, direction, revision});
+        return accepted;
+    }
+private:
+    QString json_;
+    bool started_ = false;
+};
+
 class WallpaperClientTest final : public QObject {
     Q_OBJECT
 private:
@@ -36,6 +74,18 @@ private:
     }
     static bool receive(WallpaperClient &client, const QString &json) {
         return QMetaObject::invokeMethod(&client, "snapshotChanged", Qt::DirectConnection, Q_ARG(QString, json));
+    }
+    static QJsonObject rotationRow(const QString &name = QString()) {
+        return {{"name", name}, {"path", "/missing/雪, album/image.png"}, {"paused", false},
+            {"message", "Ready"}, {"nextChange", "2026-09-09T09:05:00-04:00"}, {"status", "ready"}};
+    }
+    static QJsonObject rotationSnapshot() {
+        auto object = QJsonDocument::fromJson(snapshot().toUtf8()).object();
+        object.insert("rotations", QJsonArray{rotationRow(), rotationRow("DP-1")});
+        return object;
+    }
+    static QString json(const QJsonObject &object) {
+        return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
     }
 
 private slots:
@@ -135,6 +185,185 @@ private slots:
         object["revision"] = "07";
         QVERIFY(receive(client, QString::fromUtf8(QJsonDocument(object).toJson())));
         QCOMPARE(client.status(), QStringLiteral("unavailable"));
+    }
+
+    void rotationCapabilityIsOptionalAndRetainsExactRevision() {
+        WallpaperClient client(QDBusConnection::sessionBus(), nullptr);
+        QVERIFY(receive(client, snapshot()));
+        QVERIFY(!client.rotationSupported());
+        QVERIFY(client.rotations().isEmpty());
+        QCOMPARE(client.revisionToken(), QStringLiteral("7"));
+        auto object = rotationSnapshot();
+        object.insert("revision", "18446744073709551615");
+        object.insert("rotations", QJsonArray{});
+        QVERIFY(receive(client, json(object)));
+        QVERIFY(client.rotationSupported());
+        QCOMPARE(client.revisionToken(), QStringLiteral("18446744073709551615"));
+        QJsonArray rows{rotationRow()};
+        for (int index = 0; index < 32; ++index)
+            rows.append(rotationRow(QStringLiteral("DP-%1").arg(index)));
+        object.insert("rotations", rows);
+        QVERIFY(receive(client, json(object)));
+        QCOMPARE(client.rotations().size(), 33);
+        for (const auto &status : {"inactive", "loading", "ready", "paused", "empty", "failed"}) {
+            auto row = rotationRow();
+            row.insert("status", status);
+            row.insert("paused", QString(status) == "paused");
+            row.insert("path", "");
+            row.insert("nextChange", "");
+            object.insert("rotations", QJsonArray{row});
+            QVERIFY(receive(client, json(object)));
+            QCOMPARE(client.status(), QStringLiteral("ready"));
+            QCOMPARE(client.rotations().first().toMap().value("status").toString(), QString(status));
+        }
+        for (const auto &time : {"2026-09-09T09:05:00Z", "2026-09-09T09:05:00.123+05:30"}) {
+            auto row = rotationRow();
+            row.insert("nextChange", time);
+            object.insert("rotations", QJsonArray{row});
+            QVERIFY(receive(client, json(object)));
+            QCOMPARE(client.status(), QStringLiteral("ready"));
+        }
+        QVERIFY(receive(client, snapshot()));
+        QVERIFY(!client.rotationSupported());
+        QVERIFY(client.rotations().isEmpty());
+    }
+
+    void malformedRotationSnapshotsAreRejected_data() {
+        QTest::addColumn<QString>("wire");
+        const auto original = rotationSnapshot();
+        const auto rowCase = [&](const char *name, const QString &field, const QJsonValue &value) {
+            auto object = original;
+            auto row = rotationRow();
+            row.insert(field, value);
+            object.insert("rotations", QJsonArray{row});
+            QTest::newRow(name) << json(object);
+        };
+        rowCase("unknown-field", "future", true);
+        rowCase("missing-field", "paused", QJsonValue(QJsonValue::Undefined));
+        rowCase("name-type", "name", 1);
+        rowCase("name-invalid", "name", "desc:Monitor");
+        rowCase("name-overlong", "name", QString(129, u'x'));
+        rowCase("path-type", "path", false);
+        rowCase("path-relative", "path", "relative.png");
+        rowCase("path-control", "path", "/missing\n.png");
+        rowCase("path-overlong", "path", QStringLiteral("/") + QString(4096, u'x'));
+        rowCase("path-utf8-overlong", "path", QStringLiteral("/") + QString(2000, QChar(0x96ea)));
+        rowCase("paused-type", "paused", 1);
+        rowCase("status-unknown", "status", "cycling");
+        rowCase("status-type", "status", false);
+        rowCase("message-type", "message", QJsonArray{});
+        rowCase("message-overlong", "message", QString(4097, u'x'));
+        rowCase("next-change-type", "nextChange", false);
+        rowCase("next-change-text", "nextChange", "tomorrow");
+        rowCase("next-change-date", "nextChange", "2026-02-30T09:05:00Z");
+        rowCase("next-change-local", "nextChange", "2026-09-09T09:05:00");
+        rowCase("next-change-hour", "nextChange", "2026-09-09T24:00:00Z");
+        rowCase("next-change-trailing", "nextChange", "2026-09-09T09:05:00Z\n");
+        for (const auto &revision : {"07", "+7", "-1", "1.5", "18446744073709551616"}) {
+            auto object = original;
+            object.insert("revision", revision);
+            QTest::newRow(qPrintable(QStringLiteral("revision-%1").arg(revision))) << json(object);
+        }
+        auto object = original;
+        object.insert("revision", 7);
+        QTest::newRow("revision-type") << json(object);
+        object = original;
+        object.insert("rotations", QJsonObject{});
+        QTest::newRow("rotations-type") << json(object);
+        object.insert("rotations", QJsonArray{false});
+        QTest::newRow("row-type") << json(object);
+        object.insert("rotations", QJsonArray{rotationRow(), rotationRow()});
+        QTest::newRow("duplicate-assignment") << json(object);
+        QJsonArray rows{rotationRow()};
+        for (int index = 0; index < 33; ++index)
+            rows.append(rotationRow(QStringLiteral("DP-%1").arg(index)));
+        object.insert("rotations", rows);
+        QTest::newRow("row-limit") << json(object);
+        object = original;
+        object.insert("future", false);
+        QTest::newRow("unknown-snapshot-field") << json(object);
+        auto duplicate = json(original);
+        duplicate.replace("\"paused\":false", "\"paused\":true,\"paused\":false");
+        QTest::newRow("duplicate-nested-field") << duplicate;
+        duplicate = json(original);
+        duplicate.replace("\"rotations\":", "\"rotations\":[],\"rotations\":");
+        QTest::newRow("duplicate-rotations-field") << duplicate;
+        auto malformed = json(original);
+        malformed.replace("Ready", QString(QChar(0xd800)));
+        QTest::newRow("malformed-unicode") << malformed;
+        QTest::newRow("snapshot-byte-limit") << QString(2 * 1024 * 1024 + 1, u' ');
+    }
+
+    void malformedRotationSnapshotsAreRejected() {
+        QFETCH(QString, wire);
+        WallpaperClient client(QDBusConnection::sessionBus(), nullptr);
+        QVERIFY(receive(client, json(rotationSnapshot())));
+        QVERIFY(client.rotationSupported());
+        QVERIFY(receive(client, wire));
+        QCOMPARE(client.status(), QStringLiteral("unavailable"));
+        QVERIFY(!client.rotationSupported());
+        QVERIFY(client.rotations().isEmpty());
+        QVERIFY(client.revisionToken().isEmpty());
+        QVERIFY(client.outputs().isEmpty());
+        QVERIFY(client.displays().isEmpty());
+    }
+
+    void rotationStepGuardsAndOwnerLossNeverAutostart() {
+        FakeWallpaperRuntime runtime(json(rotationSnapshot()));
+        QVERIFY(runtime.start());
+        WallpaperClient client(QDBusConnection::sessionBus(), nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(client.rotationSupported(), 3000);
+        client.stepRotation("", 0, "7");
+        client.stepRotation("", 2, "7");
+        client.stepRotation("", 1, "6");
+        client.stepRotation("", 1, "");
+        client.stepRotation("desc:Monitor", 1, "7");
+        client.stepRotation("DP-99", 1, "7");
+        for (const auto &state : {"starting", "applying", "off", "shell-stopped", "unavailable", "external-owner"}) {
+            auto object = rotationSnapshot();
+            object.insert("status", state);
+            QVERIFY(receive(client, json(object)));
+            client.stepRotation("", 1, "7");
+        }
+        for (const auto &state : {"inactive", "loading", "empty", "failed"}) {
+            auto object = rotationSnapshot();
+            auto row = rotationRow();
+            row.insert("status", state);
+            object.insert("rotations", QJsonArray{row});
+            QVERIFY(receive(client, json(object)));
+            client.stepRotation("", 1, "7");
+        }
+        QVERIFY(receive(client, snapshot()));
+        client.stepRotation("", 1, "7");
+        QTest::qWait(40);
+        QVERIFY(runtime.calls.isEmpty());
+        QVERIFY(receive(client, json(rotationSnapshot())));
+        client.stepRotation("", -1, "7");
+        QTRY_COMPARE_WITH_TIMEOUT(runtime.calls.size(), 1, 3000);
+        QCOMPARE(runtime.calls.first(), (QVariantList{QString(), -1, QStringLiteral("7")}));
+        auto object = rotationSnapshot();
+        auto row = rotationRow("DP-1");
+        row.insert("status", "paused");
+        row.insert("paused", true);
+        object.insert("rotations", QJsonArray{row});
+        QVERIFY(receive(client, json(object)));
+        runtime.accepted = false;
+        client.stepRotation("DP-1", 1, "7");
+        QTRY_COMPARE_WITH_TIMEOUT(runtime.calls.size(), 2, 3000);
+        QCOMPARE(runtime.calls.last(), (QVariantList{QStringLiteral("DP-1"), 1, QStringLiteral("7")}));
+        QTRY_VERIFY_WITH_TIMEOUT(client.message().contains("could not advance"), 3000);
+        runtime.stop();
+        QTRY_VERIFY_WITH_TIMEOUT(!client.available(), 3000);
+        QCOMPARE(client.status(), QStringLiteral("shell-stopped"));
+        QVERIFY(!client.rotationSupported());
+        QVERIFY(client.rotations().isEmpty());
+        QVERIFY(client.revisionToken().isEmpty());
+        client.stepRotation("DP-1", 1, "7");
+        QTest::qWait(40);
+        QCOMPARE(runtime.calls.size(), 2);
+        const auto owned = QDBusConnection::sessionBus().interface()->isServiceRegistered("org.hyprshelld.Coordinator1");
+        QVERIFY(owned.isValid());
+        QVERIFY(!owned.value());
     }
 
     void animationFallbackIsSeparateFromSuccessfulWallpaperStatus() {

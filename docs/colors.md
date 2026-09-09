@@ -15,7 +15,17 @@ appearance mode, render a wallpaper, or control Night Light.
 - **Wallpaper:** follow the configured default image, a named display's
   configured assignment (with its normal default fallback), or select original
   light/dark source images. This is one global palette, not a different palette
-  for every monitor. Wallpaper management need not be enabled.
+  for every monitor. Static and light/dark image sources do not require
+  wallpaper management to be enabled.
+
+For **Folder rotation**, colord follows the last original image accepted by the
+running wallpaper controller for that saved assignment. Both palettes derive
+from that original; the current appearance still selects the active palette.
+It never analyzes a folder, thumbnail, crop or transition frame. Colord does
+not start the shell to obtain a selection. Until a matching runtime selection
+is available, it retains the last usable palette and reports the source error.
+Changing the source to a preset, custom color or explicit images is independent
+of rotation and remains available while the shell is stopped.
 
 PNG and JPEG sources use the existing constrained image decoder: at most
 32 MiB, 32 megapixels and 16,384 pixels per axis. Extraction honors orientation,

@@ -1,5 +1,6 @@
 #include "config/search_settings.h"
 #include "config/color_config.h"
+#include "config/wallpaper_config.h"
 #include "config1_interface.h"
 
 #include <QDBusArgument>
@@ -256,14 +257,17 @@ private slots:
   void wallpaperSavesAtomicallyWithCompareAndSwap_data() {
     QTest::addColumn<bool>("legacy");
     QTest::addColumn<bool>("paired");
-    QTest::newRow("legacy-static") << true << false;
-    QTest::newRow("static-with-retained-pair") << false << false;
-    QTest::newRow("appearance-with-retained-single") << false << true;
+    QTest::addColumn<bool>("rotating");
+    QTest::newRow("legacy-static") << true << false << false;
+    QTest::newRow("static-with-retained-pair") << false << false << false;
+    QTest::newRow("appearance-with-retained-single") << false << true << false;
+    QTest::newRow("rotation-with-retained-images") << false << false << true;
   }
 
   void wallpaperSavesAtomicallyWithCompareAndSwap() {
     QFETCH(bool, legacy);
     QFETCH(bool, paired);
+    QFETCH(bool, rotating);
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -272,14 +276,18 @@ private slots:
     const auto initial = proxy.wallpaperJson();
     QVERIFY(!QJsonDocument::fromJson(initial.toUtf8()).object()
                  .value(QStringLiteral("enabled")).toBool());
-    const auto assignment = [legacy, paired](const QString &path,
+    const auto assignment = [legacy, paired, rotating](const QString &path,
                                               const QString &fit) {
       return QJsonObject{
           {QStringLiteral("path"), path}, {QStringLiteral("fit"), fit},
-          {QStringLiteral("mode"), paired ? QStringLiteral("appearance")
+          {QStringLiteral("mode"), rotating ? QStringLiteral("rotation") : paired ? QStringLiteral("appearance")
                                           : QStringLiteral("static")},
           {QStringLiteral("lightPath"), legacy ? QString{} : path + QStringLiteral(".day.png")},
-          {QStringLiteral("darkPath"), legacy ? QString{} : path + QStringLiteral(".night.jpg")}};
+          {QStringLiteral("darkPath"), legacy ? QString{} : path + QStringLiteral(".night.jpg")},
+          {QStringLiteral("rotation"), HyprShelld::WallpaperSettings::rotationToObject(rotating
+              ? HyprShelld::WallpaperAssignment::Rotation{QStringLiteral("/missing/album"),
+                    QStringLiteral("daily"), 27, QStringLiteral("06:35"), true}
+              : HyprShelld::WallpaperAssignment::Rotation{})}};
     };
     const auto defaultAssignment = assignment(QStringLiteral("/missing/雪, blue.png"),
                                                QStringLiteral("contain"));
@@ -302,6 +310,7 @@ private slots:
         value.remove(QStringLiteral("mode"));
         value.remove(QStringLiteral("lightPath"));
         value.remove(QStringLiteral("darkPath"));
+        value.remove(QStringLiteral("rotation"));
         return value;
       };
       wire.insert(QStringLiteral("default"), oldAssignment(defaultAssignment));
@@ -629,7 +638,7 @@ private slots:
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
     QCOMPARE(persisted.size(), 19);
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 14);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 15);
     QCOMPARE(persisted.value(QStringLiteral("barHeight")).toInteger(), 60);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderEnabled")).toBool(),
              true);
@@ -759,7 +768,7 @@ private slots:
     QVERIFY(lastInvalidated_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 14);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 15);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderEnabled")).toBool(),
              false);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderWidth")).toInteger(),
@@ -871,7 +880,7 @@ private slots:
     QVERIFY(lastInvalidated_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 14);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 15);
     QCOMPARE(persisted.value(QStringLiteral("shellInnerSpacing")).toInteger(),
              0);
     QCOMPARE(persisted.value(QStringLiteral("shellOuterSpacing")).toInteger(),
@@ -1219,7 +1228,7 @@ private slots:
     QCOMPARE(proxy.searchFilesystemShowMatchedExcerpts(), false);
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 14);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 15);
     QCOMPARE(persisted.value(QStringLiteral("revision")).toString(),
              QStringLiteral("2"));
     QCOMPARE(persisted.value(QStringLiteral("searchExperience"))
@@ -1693,7 +1702,7 @@ private slots:
     QCOMPARE(proxy.revision(), 1ULL);
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 14);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 15);
     QCOMPARE(persisted.value(QStringLiteral("appearanceMode")).toString(),
              QStringLiteral("light"));
     QCOMPARE(persisted.value(QStringLiteral("revision")).toString(), QStringLiteral("1"));
@@ -2073,7 +2082,7 @@ private slots:
     QCOMPARE(readFile(activeFile_), readFile(recoveryFile_));
     const auto migrated =
         QJsonDocument::fromJson(readFile(activeFile_)).object();
-    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 14);
+    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 15);
     QCOMPARE(proxy.launcherFavoriteDesktopIds(), QStringList());
     QCOMPARE(migrated.value(QStringLiteral("revision")).toString(),
              QStringLiteral("9"));

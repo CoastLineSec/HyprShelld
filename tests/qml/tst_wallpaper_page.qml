@@ -40,6 +40,7 @@ TestCase {
                 id: config
                 property bool available: true
                 property bool wallpaperSupported: true
+                property bool wallpaperRotationSupported: true
                 property bool effectiveAppearanceSupported: true
                 property string effectiveAppearanceMode: "dark"
                 property bool busy: false
@@ -96,6 +97,13 @@ TestCase {
                 property string transitionMessage: ""
                 property string builtInLightPath: ""
                 property string builtInDarkPath: ""
+                property bool rotationSupported: true
+                property string revisionToken: "10"
+                property var rotations: []
+                property var steps: []
+                function stepRotation(assignment, direction, revision) {
+                    steps = steps.concat([{ assignment: assignment, direction: direction, revision: revision }]);
+                }
                 property var displays: [
                     {
                         name: "DP-1",
@@ -188,7 +196,8 @@ TestCase {
                 function chooseImage(field) {
                     pickerField = field;
                 }
-                function chooseFolder() {
+                function chooseFolder(forRotation = false) {
+                    folderPickerForRotation = forRotation;
                     folderPickerContext = folderContext();
                 }
             }
@@ -214,6 +223,247 @@ TestCase {
         ShellTheme.previewMode = "";
     }
 
+    function rotation(item, paused = false) {
+        const settings = item.page.defaults();
+        settings.enabled = true;
+        settings.default.mode = "rotation";
+        settings.default.rotation.folder = "/tmp/wallpapers";
+        settings.default.rotation.paused = paused;
+        settings.folders = ["/tmp/wallpapers"];
+        saved(item, settings);
+        item.runtime.available = true;
+        item.runtime.status = "ready";
+        item.runtime.revisionToken = "10";
+        item.runtime.rotations = [{ name: "", path: "/tmp/wallpapers/one.png", paused: paused,
+            status: paused ? "paused" : "ready", message: "", nextChange: paused ? "" : "2026-09-10T09:00:00-04:00" }];
+        wait(0);
+        while (item.page.validating)
+            item.runtime.completeLast();
+    }
+    function test_rotationDefaultsAndInactiveModeRetention() {
+        const item = host();
+        compare(item.page.draft.default.rotation, item.page.rotationDefaults());
+        item.page.choosePath("/tmp/retained.png");
+        item.page.setMode(2);
+        compare(item.page.selectedRotating, true);
+        item.page.setRotation("folder", "/tmp/collection");
+        item.page.setRotation("intervalMinutes", 17);
+        item.page.setRotation("dailyTime", "21:45");
+        item.page.setRotation("schedule", "daily");
+        item.page.setRotation("paused", true);
+        item.page.setMode(1);
+        compare(item.page.draft.default.rotation.folder, "/tmp/collection");
+        item.page.setMode(0);
+        compare(item.page.draft.default.path, "/tmp/retained.png");
+        item.page.setMode(2);
+        compare(item.page.draft.default.rotation, { folder: "/tmp/collection", schedule: "daily", intervalMinutes: 17, dailyTime: "21:45", paused: true });
+        compare(item.config.saveCount, 0);
+        compare(item.runtime.steps.length, 0);
+    }
+    function test_rotationValidation_data() {
+        return [
+            { tag: "zero", field: "intervalMinutes", value: 0 },
+            { tag: "fraction", field: "intervalMinutes", value: 1.5 },
+            { tag: "too-long", field: "intervalMinutes", value: 1441 },
+            { tag: "hour", field: "dailyTime", value: "24:00" },
+            { tag: "incomplete", field: "dailyTime", value: "9:00" },
+            { tag: "schedule", field: "schedule", value: "weekly" },
+            { tag: "relative", field: "folder", value: "wallpapers" },
+            { tag: "dot-segment", field: "folder", value: "/tmp/../wallpapers" },
+            { tag: "empty-active", field: "folder", value: "" }
+        ];
+    }
+    function test_rotationValidation(data) {
+        const item = host();
+        rotation(item);
+        item.page.setRotation(data.field, data.value);
+        compare(item.page.draftValid, false);
+        compare(item.page.saveEnabled, false);
+        item.page.save();
+        compare(item.config.saveCount, 0);
+    }
+    function test_rotationFolderSaveDoesNotDecodeDirectoryOrEnable() {
+        const item = host();
+        item.page.setMode(2);
+        compare(item.page.draftValid, true);
+        item.page.chooseFolder(true);
+        item.page.acceptFolder("file:///tmp/wallpapers", item.page.folderPickerContext);
+        compare(item.page.draft.default.rotation.folder, "/tmp/wallpapers");
+        compare(item.page.draft.folders, ["/tmp/wallpapers"]);
+        item.page.save();
+        tryCompare(item.page, "draftDirty", false);
+        compare(item.config.saveCount, 1);
+        compare(item.config.wallpaperSettings.enabled, false);
+        compare(item.runtime.requests.length, 0);
+        compare(item.runtime.steps.length, 0);
+        item.page.removeLibraryFolder();
+        compare(item.page.draft.default.rotation.folder, "/tmp/wallpapers");
+        compare(item.page.draft.folders, []);
+    }
+    function test_rotationFolderChooserRejectsChangedAssignment() {
+        const item = host();
+        item.page.setMode(2);
+        item.page.chooseFolder(true);
+        const context = item.page.folderPickerContext;
+        item.page.selectMonitor("DP-1");
+        item.page.acceptFolder("file:///tmp/wallpapers", context);
+        compare(item.page.draft.default.rotation.folder, "");
+        compare(item.page.draft.folders, []);
+    }
+    function test_rotationRuntimePreviewAndLibraryAreSeparate() {
+        const item = host();
+        rotation(item);
+        compare(item.page.selectedPreviewPath, "/tmp/wallpapers/one.png");
+        compare(item.page.validatedPreviewPath, "/tmp/wallpapers/one.png");
+        compare(item.page.librarySelectionEnabled, false);
+        verify(item.runtime.requests.every(request => request.path !== "/tmp/wallpapers"));
+        item.runtime.revisionToken = "9";
+        compare(item.page.selectedPreviewPath, "");
+        item.runtime.revisionToken = "10";
+        item.page.setRotation("folder", "/tmp/another");
+        compare(item.page.selectedPreviewPath, "");
+        compare(item.page.rotationActionsEnabled, false);
+    }
+    function test_rotationSavedStatusWaitsForMatchingRuntime() {
+        const item = host();
+        rotation(item);
+        const nextChange = findChild(item, "wallpaperRotationNextChange");
+        verify(nextChange.visible);
+        item.config.revisionToken = "11";
+        item.page.stepRotation(1);
+        item.page.pauseRotation();
+        compare(item.runtime.steps.length, 0);
+        compare(item.config.saveCount, 0);
+        compare(item.page.selectedRotation, null);
+        compare(nextChange.visible, false);
+        tryCompare(item.page, "draftRevision", "11");
+        compare(item.page.rotationActionsEnabled, false);
+        item.runtime.revisionToken = "11";
+        while (item.page.validating)
+            item.runtime.completeLast();
+        verify(item.page.rotationActionsEnabled);
+        verify(nextChange.visible);
+    }
+    function test_rotationManualPausedNavigationIsRevisionGuarded() {
+        const item = host();
+        rotation(item, true);
+        verify(item.page.rotationActionsEnabled);
+        item.page.stepRotation(-1);
+        item.page.stepRotation(1);
+        item.page.stepRotation(0);
+        compare(item.runtime.steps, [{ assignment: "", direction: -1, revision: "10" }, { assignment: "", direction: 1, revision: "10" }]);
+        compare(item.page.draft.default.rotation.paused, true);
+        compare(item.config.saveCount, 0);
+        item.runtime.revisionToken = "9";
+        item.page.stepRotation(1);
+        compare(item.runtime.steps.length, 2);
+        item.runtime.revisionToken = "10";
+        item.runtime.busy = true;
+        item.page.stepRotation(1);
+        compare(item.runtime.steps.length, 2);
+        item.runtime.busy = false;
+        item.runtime.available = false;
+        item.page.stepRotation(1);
+        compare(item.runtime.steps.length, 2);
+    }
+    function test_rotationPauseOnlySaveWorksWithOfflineOtherImage() {
+        const item = host();
+        rotation(item);
+        const settings = item.page.copy(item.config.wallpaperSettings);
+        settings.outputs["DP-1"] = { path: "/offline/other.png", fit: "cover" };
+        saved(item, settings);
+        while (item.page.validating)
+            item.runtime.completeLast();
+        const requests = item.runtime.requests.length;
+        verify(item.page.rotationPauseEnabled);
+        item.page.pauseRotation();
+        tryCompare(item.page, "draftDirty", false);
+        compare(item.config.saveCount, 1);
+        compare(item.config.requestedRevision, "10");
+        compare(item.config.wallpaperSettings.default.rotation.paused, true);
+        compare(item.config.wallpaperSettings.outputs["DP-1"].path, "/offline/other.png");
+        verify(item.runtime.requests.slice(requests).every(request => request.path !== "/offline/other.png"));
+        compare(item.runtime.steps.length, 0);
+    }
+    function test_rotationDraftPauseCannotApplyUnrelatedDraft() {
+        const item = host();
+        rotation(item);
+        item.page.setRotation("intervalMinutes", 18);
+        item.page.pauseRotation();
+        item.page.stepRotation(1);
+        compare(item.config.saveCount, 0);
+        compare(item.runtime.steps.length, 0);
+        compare(item.page.draft.default.rotation.paused, false);
+        item.page.setRotation("paused", true);
+        item.page.save();
+        tryCompare(item.page, "draftDirty", false);
+        compare(item.config.wallpaperSettings.default.rotation.intervalMinutes, 18);
+        compare(item.config.wallpaperSettings.default.rotation.paused, true);
+    }
+    function test_rotationOutputIsolationAndInheritance() {
+        const item = host();
+        rotation(item);
+        item.page.selectMonitor("DP-1");
+        compare(item.page.selectedRotating, true);
+        compare(item.page.rotationPauseEnabled, false);
+        item.page.stepRotation(1);
+        compare(item.runtime.steps.length, 0);
+        item.page.setOverride(true);
+        item.page.setRotation("folder", "/tmp/portrait");
+        item.page.setRotation("schedule", "daily");
+        compare(item.page.draft.default.rotation.folder, "/tmp/wallpapers");
+        compare(item.page.draft.outputs["DP-1"].rotation.folder, "/tmp/portrait");
+        item.page.setOverride(false);
+        compare(item.page.selectedAssignment.rotation.folder, "/tmp/wallpapers");
+    }
+    function test_rotationUnsupportedAndStoppedRemainPassive() {
+        const item = host();
+        item.config.wallpaperRotationSupported = false;
+        item.page.setMode(2);
+        compare(item.page.selectedRotating, false);
+        compare(item.page.modeIds, ["static", "appearance"]);
+        item.config.wallpaperRotationSupported = true;
+        rotation(item);
+        item.runtime.available = false;
+        compare(item.page.rotationActionsEnabled, false);
+        item.page.pauseRotation();
+        tryCompare(item.config, "saveCount", 1);
+        tryCompare(item.page, "draftDirty", false);
+        compare(item.config.wallpaperSettings.default.rotation.paused, true);
+        compare(item.runtime.steps.length, 0);
+        item.page.reset();
+        tryCompare(item.page, "saving", false);
+        compare(item.page.draft.default.rotation, item.page.rotationDefaults());
+        compare(item.page.draft.enabled, false);
+    }
+    function test_rotationControlsCompactKeyboardAndRtl_data() {
+        return [{ tag: "ltr", direction: Qt.LeftToRight }, { tag: "rtl", direction: Qt.RightToLeft }];
+    }
+    function test_rotationControlsCompactKeyboardAndRtl(data) {
+        const item = host();
+        item.width = 423;
+        item.height = 480;
+        item.page.layoutDirection = data.direction;
+        rotation(item, true);
+        const next = findChild(item, "wallpaperRotationNextButton");
+        reveal(item, next);
+        next.forceActiveFocus();
+        keyClick(Qt.Key_Space);
+        compare(item.runtime.steps.length, 1);
+        item.page.setRotation("schedule", "daily");
+        const time = findChild(item, "wallpaperRotationDailyTime");
+        for (const control of [time, findChild(item, "wallpaperRotationFolderSelector"), next]) {
+            reveal(item, control);
+            const position = control.mapToItem(item.page, 0, 0);
+            verify(position.x >= 0 && position.x + control.width <= item.width);
+            verify(control.height >= 44);
+        }
+        time.forceActiveFocus();
+        keyClick(Qt.Key_A, Qt.ControlModifier);
+        keyClick(Qt.Key_2); keyClick(Qt.Key_2); keyClick(Qt.Key_Colon); keyClick(Qt.Key_3); keyClick(Qt.Key_0);
+        compare(item.page.draft.default.rotation.dailyTime, "22:30");
+        compare(item.config.saveCount, 0);
+    }
     function test_defaultsNeverActivateOrReadImages() {
         const item = host();
         compare(item.page.draft.enabled, false);
@@ -839,7 +1089,8 @@ TestCase {
         compare(item.config.wallpaperSettings.enabled, false);
         compare(item.config.wallpaperSettings.default, {
             path: "/tmp/missing-inactive-single.png", fit: "tile", mode: "appearance",
-            lightPath: item.runtime.builtInLightPath, darkPath: item.runtime.builtInDarkPath
+            lightPath: item.runtime.builtInLightPath, darkPath: item.runtime.builtInDarkPath,
+            rotation: item.page.rotationDefaults()
         });
         compare(item.runtime.requests.length, before + 2);
         compare(item.runtime.retryCount, 0);
@@ -1196,7 +1447,8 @@ TestCase {
         compare(item.page.draft.default.lightPath, "/tmp/day.png");
         compare(item.page.draft.default.darkPath, "/tmp/night.jpg");
         compare(item.page.saveEnabled, true);
-        compare(findChild(item, "wallpaperModeSelector").enabled, false);
+        compare(findChild(item, "wallpaperModeSelector").enabled, true);
+        compare(item.page.modeIds, ["static", "rotation"]);
         item.page.setMode(1);
         compare(item.page.draft.default.mode, "static");
     }

@@ -3,6 +3,7 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
+#include <QDBusVariant>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -19,6 +20,9 @@ const QString configPath = QStringLiteral("/org/hyprshelld/Config1");
 const QString colorPath = QStringLiteral("/org/hyprshelld/Color1");
 const QString colorInterface = QStringLiteral("org.hyprshelld.Color1");
 const QString savedId = QStringLiteral("saved");
+const QString wallpaperName = QStringLiteral("org.hyprshelld.Coordinator1");
+const QString wallpaperPath = QStringLiteral("/org/hyprshelld/Coordinator1/Wallpaper");
+const QString wallpaperInterface = QStringLiteral("org.hyprshelld.Wallpaper1");
 QString compact(const QJsonObject &object) { return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)); }
 QString identity(const QString &path) {
     struct stat info{};
@@ -27,13 +31,18 @@ QString identity(const QString &path) {
         QString::number(info.st_mtim.tv_sec), QString::number(info.st_mtim.tv_nsec),
         QString::number(info.st_ctim.tv_sec), QString::number(info.st_ctim.tv_nsec)}.join(':');
 }
-QPair<QString, QString> pathsFor(const ColorConfig &config, const WallpaperConfig &wallpaper) {
-    if (config.source != "wallpaper") return {};
-    if (config.wallpaper.source == "images") return {config.wallpaper.lightPath, config.wallpaper.darkPath};
-    const auto assignment = config.wallpaper.source == "connector"
-        ? wallpaper.outputs.value(config.wallpaper.connector, wallpaper.defaultAssignment) : wallpaper.defaultAssignment;
-    return {wallpaperPathForAppearance(assignment, QStringLiteral("light")),
-            wallpaperPathForAppearance(assignment, QStringLiteral("dark"))};
+QString assignmentKey(const ColorConfig &config, const WallpaperConfig &wallpaper) {
+    return config.wallpaper.source == "connector" && wallpaper.outputs.contains(config.wallpaper.connector)
+        ? config.wallpaper.connector : QString{};
+}
+WallpaperAssignment selectedAssignment(const ColorConfig &config, const WallpaperConfig &wallpaper) {
+    return wallpaper.outputs.value(assignmentKey(config, wallpaper), wallpaper.defaultAssignment);
+}
+bool followsWallpaper(const ColorConfig &config) {
+    return config.source == "wallpaper" && config.wallpaper.source != "images";
+}
+bool followsRotation(const ColorConfig &config, const WallpaperConfig &wallpaper) {
+    return followsWallpaper(config) && selectedAssignment(config, wallpaper).mode == "rotation";
 }
 }
 
@@ -48,6 +57,7 @@ struct ColorService::Request {
     ColorConfig config;
     QString lightPath;
     QString darkPath;
+    bool rotation = false;
     QMap<QString, QString> identities;
     QMap<QString, std::shared_ptr<Extraction>> results;
     QString error;
@@ -70,7 +80,7 @@ ColorService::ColorService(QDBusConnection connection, QString helperExecutable,
     fileDebounce_.setInterval(200);
     connect(&fileDebounce_, &QTimer::timeout, this, [this] {
         if (!inputsReady_) return;
-        const auto paths = pathsFor(config_, wallpaper_);
+        const auto paths = sourcePaths(config_);
         if (identity(paths.first) != sources_.value("light").toObject().value("identity").toString()
             || identity(paths.second) != sources_.value("dark").toObject().value("identity").toString()) requestSaved();
         else watchSources();
@@ -79,6 +89,7 @@ ColorService::ColorService(QDBusConnection connection, QString helperExecutable,
     connect(&files_, &QFileSystemWatcher::directoryChanged, this, [this] { fileDebounce_.start(); });
     auto *watcher = new QDBusServiceWatcher({}, connection_, QDBusServiceWatcher::WatchForOwnerChange, this);
     watcher->addWatchedService(configName);
+    watcher->addWatchedService(wallpaperName);
     connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, &ColorService::ownerChanged);
     // Preview owners are added to this watcher on admission.
     watcher->setObjectName(QStringLiteral("owners"));
@@ -106,9 +117,19 @@ void ColorService::start() {
     connection_.connect(configName, configPath, QStringLiteral("org.freedesktop.DBus.Properties"),
         QStringLiteral("PropertiesChanged"), this, SLOT(configChanged(QString,QVariantMap,QStringList,QDBusMessage)));
     refreshConfig();
+    connection_.connect(wallpaperName, wallpaperPath, wallpaperInterface, QStringLiteral("SnapshotChanged"),
+        this, SLOT(wallpaperChanged(QString,QDBusMessage)));
+    refreshWallpaper();
 }
 
 void ColorService::ownerChanged(const QString &name, const QString &, const QString &owner) {
+    if (name == wallpaperName) {
+        ++wallpaperObservation_;
+        wallpaperOwner_ = owner;
+        invalidateWallpaper();
+        if (!owner.isEmpty()) refreshWallpaper();
+        return;
+    }
     if (name != configName) {
         if (owner.isEmpty()) {
             const auto ids = requests_.keys();
@@ -126,7 +147,138 @@ void ColorService::ownerChanged(const QString &name, const QString &, const QStr
 void ColorService::configChanged(const QString &interfaceName, const QVariantMap &, const QStringList &, const QDBusMessage &message) {
     if (interfaceName != configName || (!configOwner_.isEmpty() && message.service() != configOwner_)) return;
     ++observation_;
+    const auto previous = sourcePaths(config_);
+    configRefreshPending_ = true;
+    reconcileWallpaperSources(previous);
     configDebounce_.start(0);
+}
+
+QPair<QString, QString> ColorService::sourcePaths(const ColorConfig &config) const {
+    if (config.source != "wallpaper") return {};
+    if (config.wallpaper.source == "images") return {config.wallpaper.lightPath, config.wallpaper.darkPath};
+    const auto assignment = selectedAssignment(config, wallpaper_);
+    if (assignment.mode != "rotation")
+        return {wallpaperPathForAppearance(assignment, QStringLiteral("light")),
+                wallpaperPathForAppearance(assignment, QStringLiteral("dark"))};
+    if (!wallpaperReady_ || configRefreshPending_ || wallpaperRevision_ != revision_) return {};
+    const auto path = rotationPaths_.value(assignmentKey(config, wallpaper_));
+    // Runtime publishes an accepted ORIGINAL, never a folder or render-sized
+    // transition image. Do not decode a path outside the configured album.
+    if (!WallpaperSettings::isValidPath(path, false) || QDir::cleanPath(path) != path
+        || !WallpaperSettings::isValidFolder(assignment.rotation.folder)
+        || QFileInfo(path).absolutePath() != assignment.rotation.folder || QFileInfo(path).isSymLink()) return {};
+    return {path, path};
+}
+
+void ColorService::reconcileWallpaperSources(const QPair<QString, QString> &previous) {
+    const auto ids = requests_.keys();
+    for (const auto &id : ids) {
+        const auto request = requests_.value(id);
+        if (!request->rotation || id == savedId) continue;
+        if (sourcePaths(request->config) == QPair(request->lightPath, request->darkPath)) continue;
+        cancelRequest(id);
+        emit previewFinished(request->owner, id, compact(snapshot(palettes_, {}, QStringLiteral("unavailable"),
+            QStringLiteral("The rotating wallpaper source changed. Preview its colors again."))));
+    }
+    if (inputsReady_ && followsRotation(config_, wallpaper_) && previous != sourcePaths(config_)) requestSaved();
+}
+
+void ColorService::invalidateWallpaper() {
+    const auto previous = sourcePaths(config_);
+    wallpaperReady_ = false;
+    wallpaperRevision_.clear();
+    rotationPaths_.clear();
+    reconcileWallpaperSources(previous);
+}
+
+void ColorService::wallpaperChanged(const QString &json, const QDBusMessage &message) {
+    if (wallpaperOwner_.isEmpty() || message.service() != wallpaperOwner_) return;
+    ++wallpaperObservation_;
+    acceptWallpaper(json);
+}
+
+void ColorService::refreshWallpaper() {
+    const auto serial = ++wallpaperObservation_;
+    if (wallpaperOwner_.isEmpty()) {
+        auto request = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"),
+            QStringLiteral("/org/freedesktop/DBus"), QStringLiteral("org.freedesktop.DBus"), QStringLiteral("GetNameOwner"));
+        request.setArguments({wallpaperName});
+        request.setAutoStartService(false);
+        auto *pending = new QDBusPendingCallWatcher(connection_.asyncCall(request, 3000), this);
+        connect(pending, &QDBusPendingCallWatcher::finished, this, [this, serial](QDBusPendingCallWatcher *call) {
+            const QDBusPendingReply<QString> reply = *call;
+            call->deleteLater();
+            if (serial != wallpaperObservation_) return;
+            if (reply.isError() || !reply.value().startsWith(':')) { invalidateWallpaper(); return; }
+            wallpaperOwner_ = reply.value();
+            refreshWallpaper();
+        });
+        return;
+    }
+    const auto owner = wallpaperOwner_;
+    auto request = QDBusMessage::createMethodCall(owner, wallpaperPath,
+        QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
+    request.setArguments({wallpaperInterface, QStringLiteral("SnapshotJson")});
+    request.setAutoStartService(false);
+    auto *pending = new QDBusPendingCallWatcher(connection_.asyncCall(request, 3000), this);
+    connect(pending, &QDBusPendingCallWatcher::finished, this, [this, serial, owner](QDBusPendingCallWatcher *call) {
+        const QDBusPendingReply<QDBusVariant> reply = *call;
+        call->deleteLater();
+        if (serial != wallpaperObservation_ || owner != wallpaperOwner_) return;
+        // The unique-destination request and observation bind this reply to
+        // its owner. Qt omits the sender for optimized same-process replies.
+        const auto sender = reply.reply().service();
+        if (reply.isError() || (!sender.isEmpty() && sender != owner)
+            || reply.value().variant().metaType().id() != QMetaType::QString) {
+            invalidateWallpaper(); return;
+        }
+        acceptWallpaper(reply.value().variant().toString());
+    });
+}
+
+void ColorService::acceptWallpaper(const QString &json) {
+    if (json.size() > 2 * 1024 * 1024) { invalidateWallpaper(); return; }
+    const auto bytes = json.toUtf8();
+    if (QString::fromUtf8(bytes) != json) { invalidateWallpaper(); return; }
+    const auto parsed = Components::parseStrictJsonObject(bytes, {.maximumBytes = 2 * 1024 * 1024, .maximumDepth = 8});
+    if (!parsed) { invalidateWallpaper(); return; }
+    const auto object = *parsed.value;
+    const auto revision = object.value("revision").toString();
+    const bool transitions = object.contains("transitionStatus") || object.contains("transitionMessage");
+    bool validRevision = false;
+    const auto number = revision.toULongLong(&validRevision);
+    if (object.size() != 5 + (transitions ? 2 : 0) + (object.contains("rotations") ? 1 : 0)
+        || !object.value("message").isString() || object.value("message").toString().size() > 4096
+        || !object.value("displays").isArray() || object.value("displays").toArray().size() > 128
+        || !object.value("outputs").isArray() || object.value("outputs").toArray().size() > 128
+        || (transitions && (!QStringList{"idle", "static", "preparing", "running", "complete"}.contains(object.value("transitionStatus").toString())
+            || !object.value("transitionMessage").isString() || object.value("transitionMessage").toString().size() > 4096))
+        || !validRevision || QString::number(number) != revision
+        || !QStringList{"off", "starting", "ready", "applying", "partial", "missing-image", "external-owner", "failed"}
+                .contains(object.value("status").toString())
+        || (object.contains("rotations") && !object.value("rotations").isArray())) { invalidateWallpaper(); return; }
+    const auto rows = object.value("rotations").toArray();
+    if (rows.size() > WallpaperSettings::maximumOutputs + 1) { invalidateWallpaper(); return; }
+    QMap<QString, QString> paths;
+    for (const auto &entry : rows) {
+        const auto row = entry.toObject();
+        const auto name = row.value("name").toString();
+        const auto path = row.value("path").toString();
+        if (!entry.isObject() || row.size() != 6 || !row.value("name").isString()
+            || (!name.isEmpty() && !WallpaperSettings::isValidConnector(name)) || paths.contains(name)
+            || !row.value("path").isString() || !WallpaperSettings::isValidPath(path, true)
+            || !row.value("paused").isBool() || !row.value("message").isString() || row.value("message").toString().size() > 4096
+            || !row.value("nextChange").isString() || row.value("nextChange").toString().size() > 128
+            || !QStringList{"inactive", "loading", "ready", "paused", "empty", "failed"}.contains(row.value("status").toString())) {
+            invalidateWallpaper(); return;
+        }
+        paths.insert(name, path);
+    }
+    const auto previous = sourcePaths(config_);
+    wallpaperReady_ = true;
+    wallpaperRevision_ = revision;
+    rotationPaths_ = paths;
+    reconcileWallpaperSources(previous);
 }
 
 void ColorService::refreshConfig() {
@@ -154,15 +306,29 @@ void ColorService::refreshConfig() {
 }
 
 void ColorService::setInputs(const ColorConfig &config, const WallpaperConfig &wallpaper, const QString &revision, const QString &mode) {
-    const bool changed = !inputsReady_ || config_ != config || pathsFor(config_, wallpaper_) != pathsFor(config, wallpaper);
+    const auto previous = sourcePaths(config_);
+    const bool changed = !inputsReady_ || config_ != config;
     const bool modeChanged = mode_ != mode;
+    const bool revisionChanged = revision_ != revision;
+    if (wallpaper_ != wallpaper || revisionChanged) {
+        const auto ids = requests_.keys();
+        for (const auto &id : ids) {
+            const auto request = requests_.value(id);
+            if (id == savedId || !followsWallpaper(request->config)
+                || (wallpaper_ == wallpaper && !request->rotation)) continue;
+            cancelRequest(id);
+            emit previewFinished(request->owner, id, compact(snapshot(palettes_, {}, QStringLiteral("unavailable"),
+                QStringLiteral("Wallpaper preferences changed. Preview its colors again."))));
+        }
+    }
     config_ = config;
     wallpaper_ = wallpaper;
     revision_ = revision;
     mode_ = mode == "light" ? QStringLiteral("light") : QStringLiteral("dark");
     inputsReady_ = true;
-    if (changed) requestSaved();
-    else if (modeChanged) {
+    configRefreshPending_ = false;
+    if (changed || previous != sourcePaths(config_)) requestSaved();
+    else if (modeChanged || revisionChanged) {
         const auto current = QJsonDocument::fromJson(snapshot_.toUtf8()).object();
         publish(current.value("status").toString(), current.value("error").toString());
     }
@@ -213,6 +379,7 @@ bool ColorService::Cancel(const QString &id) {
 void ColorService::RetrySavedSource() {
     if (!inputsReady_) { refreshConfig(); return; }
     cache_.clear(); cacheOrder_.clear();
+    if (followsRotation(config_, wallpaper_)) refreshWallpaper();
     requestSaved();
 }
 
@@ -227,7 +394,7 @@ void ColorService::requestSaved() {
 void ColorService::watchSources() {
     if (!files_.files().isEmpty()) files_.removePaths(files_.files());
     if (!files_.directories().isEmpty()) files_.removePaths(files_.directories());
-    const auto paths = pathsFor(config_, wallpaper_);
+    const auto paths = sourcePaths(config_);
     QSet<QString> selected{paths.first, paths.second}; selected.remove({});
     QSet<QString> parents;
     for (const auto &path : selected) {
@@ -241,13 +408,16 @@ void ColorService::enqueue(const QString &id, const QString &owner, const ColorC
     auto request = std::make_shared<Request>();
     request->owner = owner;
     request->config = config;
-    const auto paths = pathsFor(config, wallpaper_);
+    const auto paths = sourcePaths(config);
     request->lightPath = paths.first;
     request->darkPath = paths.second;
+    request->rotation = followsRotation(config, wallpaper_);
     request->identities.insert(paths.first, identity(paths.first));
     request->identities.insert(paths.second, identity(paths.second));
     if (config.source == "wallpaper" && (paths.first.isEmpty() || paths.second.isEmpty()))
-        request->error = QStringLiteral("Choose an original image for both light and dark colors.");
+        request->error = request->rotation
+            ? QStringLiteral("Waiting for the saved rotation's accepted wallpaper; keeping the last palette.")
+            : QStringLiteral("Choose an original image for both light and dark colors.");
     requests_.insert(id, request);
     QTimer::singleShot(0, this, &ColorService::pump);
 }
