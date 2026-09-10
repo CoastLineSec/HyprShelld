@@ -1617,6 +1617,11 @@ add_test(
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(
+    NAME manual-install
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/manual_install_test.py"
+)
+set_tests_properties(manual-install PROPERTIES TIMEOUT 60)
+add_test(
     NAME arch-package-contract
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/arch_package_contract_test.py"
 )

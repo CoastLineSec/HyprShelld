@@ -260,7 +260,8 @@ sixteen defaults without saving immediately:
 If the compositor revision changes while the draft is open, Settings preserves
 the draft and marks **Advanced** with **Review**. It does not silently combine
 the draft with the newer revision. Select **Load current settings** to discard
-the preserved draft and start from the current verified values.
+the preserved draft and start from the current saved values. Loading them does
+not apply pending changes or confirm that they are active in the session.
 
 Advanced requires the managed compositor takeover described in the
 [Displays guide](displays.md). The page can take you to Displays to review that

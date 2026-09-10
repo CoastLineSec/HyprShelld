@@ -1,5 +1,7 @@
 # Colors and color picker
 
+[User guide](index.md) · [Settings basics](settings.md)
+
 Make HyprShelld your own with a preset, a wallpaper-derived palette or exact
 colors. Open **Settings → Appearance → Colors**, or choose **Colors** in
 Searchd's **Settings** category.

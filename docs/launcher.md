@@ -1,5 +1,7 @@
 # Searchd launcher and Search bar
 
+[User guide](index.md) · [Settings basics](settings.md)
+
 Searchd opens applications, finds selected files and folders, takes you to
 Settings, and sends a deliberate Web search to your browser. Choose a spacious
 **Full launcher** or a compact **Search bar**. Both use the same preferences;
@@ -249,12 +251,21 @@ when the bar is stopped; use the saved off switch when you want indexing off.
 
 ### Delete the stored index
 
+The database is stored at
+`$XDG_CACHE_HOME/hyprshelld/searchd/filesystem.sqlite3`, normally
+`~/.cache/hyprshelld/searchd/filesystem.sqlite3`. Treat it as private: it can
+contain names, paths, and any content or metadata you enabled. Do not share
+the database as a routine diagnostic attachment.
+
 Select **Delete stored index**, read the confirmation, then confirm. This
 removes Searchd's database and companion files, **not your source files or
 folders**. Saved folders and privacy choices remain. If indexing is still
 enabled, a later **Retry**, **Rescan now**, **Rebuild index**, or saved indexing
 configuration change can build a new index. To keep indexing off, save the off
 switch before deleting.
+
+Use this action instead of manually deleting files while the search service
+is running.
 
 Deletion is not forensic erasure: copies may remain in backups, filesystem
 snapshots, or storage-device history. Turning off a sensitive source removes

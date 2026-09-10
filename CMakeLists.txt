@@ -62,6 +62,8 @@ include(CTest)
 add_subdirectory(src)
 add_subdirectory(data)
 
+include(tools/install_manual.cmake)
+
 if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()

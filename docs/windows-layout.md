@@ -163,6 +163,12 @@ actions. Add a gesture on [Input](input.md), or configure its action in
 [Hyprland's Scrolling guide](https://wiki.hypr.land/configuring/layouts/scrolling-layout/)
 for the layout concept and version-specific details.
 
+The separate `scrolling:explicit_column_widths` list is visible but read-only
+under **Hyprland → Windows & Layouts**. It supplies the preset widths used by
+column-resize actions, not the **Default column width** above. Settings does
+not provide an editor for that list; changing it requires deliberate
+[custom Lua](custom-lua.md), outside the managed editor's validation.
+
 ## Control window groups
 
 The **Window groups** card controls future grouping actions. Create or switch

@@ -37,12 +37,9 @@ check() {
   # user service enablement. This is not the full release-qualification suite.
   QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
     ctest --test-dir "$srcdir/build" --output-on-failure \
-    -R '^(config-store|color-core|color-config|color-picker|color-service|color-client|colord-dbus|colors-cli|searchd-core|searchd-extraction-process|dbus-contract|systemd-unit-contract|systemd-unit-syntax|hyprland-contract-schema|hyprland-settings-coverage|arch-package-contract|staged-install)$'
+    -R '^(config-store|color-core|color-config|color-picker|color-service|color-client|colord-dbus|colors-cli|searchd-core|searchd-extraction-process|dbus-contract|systemd-unit-contract|systemd-unit-syntax|hyprland-contract-schema|hyprland-settings-coverage|arch-package-contract|manual-install|staged-install)$'
 }
 
 package() {
   DESTDIR="$pkgdir" cmake --install "$srcdir/build"
-  install -Dm644 "$srcdir/hyprshelld-source/README.md" \
-    "$pkgdir/usr/share/doc/hyprshelld/README.md"
-  cp -a "$srcdir/hyprshelld-source/docs" "$pkgdir/usr/share/doc/hyprshelld/guide"
 }

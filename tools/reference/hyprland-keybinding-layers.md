@@ -8,8 +8,10 @@ default Searchd interface; it does not execute a process or retain the Legacy
 IPC command. The baseline contains no shell command or active-layout-specific
 message.
 
-The immutable Legacy receipt remains
-[`keyboard-shortcuts-reference-v1.json`](../../src/hyprland/resources/keyboard-shortcuts-reference-v1.json).
+The immutable Legacy receipt remains an embedded provenance artifact, not a
+standalone installed file. To inspect it, use
+`src/hyprland/resources/keyboard-shortcuts-reference-v1.json` in the matching
+source checkout.
 The compiled managed baseline is
 [`default_keybindings.cpp`](../../src/hyprland/default_keybindings.cpp). The
 Legacy receipt is provenance, not an editable or active configuration file.

@@ -23,9 +23,9 @@ The target should be active, and the manager's environment should identify
 your current `WAYLAND_DISPLAY` and `HYPRLAND_INSTANCE_SIGNATURE`. Do not
 publish the complete environment; it may contain private values. The filter
 uses `rg` from Arch's `ripgrep` package (or use `grep -E` with the same pattern).
-If these are
-missing or belong to an older session, correct your session's systemd
-integration before starting. Do not copy another session's values.
+If these values are missing or belong to an older session, correct your
+session's systemd integration before starting. Do not copy another session's
+values.
 
 Then start the shell:
 

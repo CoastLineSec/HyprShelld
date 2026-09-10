@@ -8,11 +8,15 @@ tree. The package's complete clean-machine install, upgrade, and removal cycle
 has not been qualified. Use the steps below for a deliberate development
 installation, with backups and an existing working desktop.
 
-The complete linked manual is `docs/index.md` in the matching source checkout.
-The package also carries a convenience copy under
-`/usr/share/doc/hyprshelld/guide`; links from that copy to source files,
-branding assets, or contributor references require the source checkout.
-It is not a self-contained offline manual.
+The manual starts at `docs/index.md` in the matching source checkout, or
+`/usr/share/doc/hyprshelld/docs/index.md` after package installation. Open it in
+a Markdown viewer. User guides, screenshots, branding, and wallpaper examples
+are included for offline reading, with the same relative layout as the source.
+Contributor references include their linked source files for offline reading
+from the same snapshot. These reference files are not a complete buildable
+checkout: instructions that build from source still require the matching
+source checkout, not just the installed manual. Links to upstream websites
+require an Internet connection.
 
 ## Requirements
 

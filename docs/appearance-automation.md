@@ -1,5 +1,7 @@
 # Appearance automation and Night Light
 
+[User guide](index.md) · [Settings basics](settings.md)
+
 Open **Settings → Appearance** to choose light or dark mode, switch it on a
 schedule, or warm the display after dark. These controls work independently:
 

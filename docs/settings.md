@@ -49,7 +49,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | Images, folders, rotation, transitions, per-display wallpaper | **Wallpaper** |
 | Light/dark mode, schedules, Night Light, window visuals and animations | **Appearance** |
 | Palette source, role overrides, color picker | **Appearance → Colors** |
-| Global input behavior and device diagnostics | **Input** |
+| Global input behavior, gestures, and device diagnostics | **Input** |
 | Output arrangement, scale, orientation | **Displays** |
 | Tiling, focus, groups, resizing | **Windows & Layout** |
 | Workspace behavior and workspace rules | **Workspaces** |

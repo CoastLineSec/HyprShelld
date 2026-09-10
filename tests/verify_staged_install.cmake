@@ -73,6 +73,16 @@ set(qml_root "${STAGE_DIRECTORY}${INSTALL_QMLDIR}")
 set(systemd_root "${STAGE_DIRECTORY}${INSTALL_SYSTEMD_UNIT_DIR}")
 
 set(required_files
+    "${data_root}/doc/hyprshelld/README.md"
+    "${data_root}/doc/hyprshelld/docs/index.md"
+    "${data_root}/doc/hyprshelld/docs/assets/showcase/hero.png"
+    "${data_root}/doc/hyprshelld/docs/assets/guides/README.md"
+    "${data_root}/doc/hyprshelld/data/branding/hyprshelld-logo.png"
+    "${data_root}/doc/hyprshelld/data/branding/OFL-Manrope.txt"
+    "${data_root}/doc/hyprshelld/data/wallpaper/backgrounds/quiet-peaks-light.png"
+    "${data_root}/doc/hyprshelld/data/wallpaper/backgrounds/quiet-peaks-dark.png"
+    "${data_root}/doc/hyprshelld/tools/reference/README.md"
+    "${data_root}/doc/hyprshelld/packaging/arch/PKGBUILD.in"
     "${bin_root}/hyprshelld"
     "${bin_root}/hyprshelld-configd"
     "${bin_root}/hyprshelld-componentd"

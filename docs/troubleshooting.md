@@ -46,9 +46,10 @@ The sidebar distinguishes **Desktop ready**, a failed-component count,
 **Desktop services stopped**, **Health service unavailable**, and **Status
 unavailable**. An unavailable status is not an all-clear.
 
-When a service fails persistently, select **Restart** beside that affected
-part. **Restarting…** means the request is being submitted. The warning stays
-until the service is confirmed running; accepting a request is not recovery.
+When a service fails persistently, use **Restart** beside that affected part
+if the action is available. **Restarting…** means the request is being submitted.
+The warning stays until the service is confirmed running; accepting a request
+is not recovery.
 This does not restart Hyprland.
 
 If the health service is unavailable, Settings can read systemd state directly,
@@ -69,6 +70,29 @@ colors, or `hyprshelld-surfaced.service` for the bar and search surfaces.
 For a single third-party widget's **Try Again** or safe-mode message, use the
 [Components guide](components.md#if-a-component-cannot-run), not a repeated
 whole-shell restart.
+
+### Searchd or Colors fails but Restart is unavailable
+
+A Searchd or Colors service failure can leave Settings showing read-only
+systemd status without a usable **Restart** action. Waiting for that action
+alone may not restore the service.
+
+Inspect the affected service's log first. After addressing its reported cause,
+you can deliberately retry Searchd from a terminal in your desktop session:
+
+```sh
+systemctl --user reset-failed hyprshelld-searchd.service
+systemctl --user restart hyprshelld-searchd.service
+systemctl --user status hyprshelld-searchd.service
+```
+
+For Colors, replace `hyprshelld-searchd.service` with
+`hyprshelld-colord.service` in all three commands. These commands clear that
+service's failure/start-limit counters and start it again; they do not reset
+preferences or restart Hyprland. Previously enabled indexing resumes when
+Searchd starts. If the service fails again, preserve the new log and seek help
+instead of repeatedly clearing the failure. See `man systemctl` for command
+details.
 
 ## When settings cannot be saved
 

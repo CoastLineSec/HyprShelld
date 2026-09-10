@@ -167,6 +167,12 @@ folder list does not reapply wallpapers or retry a failed renderer.
 
 5. Save. Rotation runs only while management and the shell are on.
 
+**Choose another folder…** also adds that folder to the draft **Wallpaper
+folders** library. The shared 16-folder limit applies: if the button is
+unavailable because the list is full, select an existing folder or remove an
+unneeded library entry first. Removing a library entry does not clear a rotation
+assignment that already uses it.
+
 The running wallpaper and **Next automatic change** appear with the rotation
 status. The preview shows the accepted image for the saved folder; it does not
 pretend an unsaved different folder is already active. Folder availability and
