@@ -5850,26 +5850,38 @@ TestCase {
         compare(warning.visible, false);
     }
 
-    function test_coordinatorFailureOffersOneRestart() {
+    function test_coordinatorFailureOffersOneRestart_data() {
+        return [
+            { tag: "config", unit: "hyprshelld-configd.service", label: "Settings service" },
+            { tag: "components", unit: "hyprshelld-componentd.service", label: "Component manager" },
+            { tag: "compositor", unit: "hyprshelld-compositord.service", label: "Compositor settings" },
+            { tag: "search", unit: "hyprshelld-searchd.service", label: "Searchd" },
+            { tag: "colors", unit: "hyprshelld-colord.service", label: "Colors" },
+            { tag: "surface", unit: "hyprshelld-surfaced.service", label: "Desktop shell" }
+        ];
+    }
+
+    function test_coordinatorFailureOffersOneRestart(data) {
         const testWindow = createTemporaryObject(healthWarningComponent, this);
         verify(testWindow !== null);
         const warning = testWindow.warning;
         verify(warning !== null);
         warning.coordinatorHealthy = false;
-        warning.coordinatorFailedUnits = ["hyprshelld-configd.service"];
+        warning.coordinatorFailedUnits = [data.unit];
         waitForRendering(warning);
         compare(warning.warningVisible, true);
         compare(warning.failedComponentCount, 1);
-        compare(warning.friendlyName("hyprshelld-configd.service"), "Settings service");
-        verify(!warning.friendlyName("hyprshelld-configd.service").includes(".service"));
+        compare(warning.friendlyName(data.unit), data.label);
+        verify(!warning.friendlyName(data.unit).includes(".service"));
 
         const restartButton = findChild(
             warning,
-            "restartButton-hyprshelld-configd.service"
+            "restartButton-" + data.unit
         );
         verify(restartButton !== null);
         compare(restartButton.visible, true);
         compare(restartButton.enabled, true);
+        compare(restartButton.Accessible.name, "Restart " + data.label);
 
         let requestedUnit = "";
         let requestCount = 0;
@@ -5878,23 +5890,32 @@ TestCase {
             ++requestCount;
         });
         restartButton.clicked();
-        compare(requestedUnit, "hyprshelld-configd.service");
+        compare(requestedUnit, data.unit);
         compare(requestCount, 1);
 
         warning.restartBusy = true;
-        warning.restartingUnit = "hyprshelld-configd.service";
+        warning.restartingUnit = data.unit;
         compare(restartButton.enabled, false);
         compare(restartButton.text, "Restarting…");
 
-        warning.restartErrorUnit = "hyprshelld-configd.service";
+        warning.restartBusy = false;
+        warning.restartingUnit = "";
+        compare(warning.warningVisible, true);
+        compare(warning.failedComponentCount, 1);
+        compare(restartButton.enabled, true);
+        compare(restartButton.text, "Restart");
+
+        warning.restartErrorUnit = data.unit;
         warning.restartError = "The restart request was rejected.";
         const error = findChild(warning, "restartError");
         verify(error !== null);
         compare(error.visible, true);
-        verify(error.text.includes("Settings service"));
+        verify(error.text.includes(data.label));
 
-        warning.coordinatorFailedUnits = ["hyprshelld-surfaced.service"];
+        warning.coordinatorFailedUnits = [];
+        warning.coordinatorHealthy = true;
         compare(error.visible, false);
+        compare(warning.warningVisible, false);
     }
 
     function test_coordinatorRestartAcceptsEnterKeys() {
@@ -6014,10 +6035,11 @@ TestCase {
         warning.componentManagerState = "failed";
         warning.compositorState = "failed";
         warning.searchState = "failed";
+        warning.colorState = "failed";
         warning.surfaceState = "active";
         waitForRendering(warning);
         compare(warning.warningVisible, true);
-        compare(warning.failedComponentCount, 4);
+        compare(warning.failedComponentCount, 5);
         compare(warning.friendlyName("hyprshelld.service"), "Shell health");
         compare(
             warning.friendlyName("hyprshelld-componentd.service"),
@@ -6056,6 +6078,13 @@ TestCase {
         );
         verify(launcherRestartButton !== null);
         compare(launcherRestartButton.visible, false);
+        const colorRestartButton = findChild(
+            warning,
+            "restartButton-hyprshelld-colord.service"
+        );
+        verify(colorRestartButton !== null);
+        compare(colorRestartButton.visible, false);
+        compare(warning.friendlyName("hyprshelld-colord.service"), "Colors");
         verify(warning.warningDescription.includes("directly from systemd"));
     }
 

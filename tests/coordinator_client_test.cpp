@@ -1,4 +1,5 @@
 #include "coordinator_client.h"
+#include "coordinator_policy.h"
 
 #include <QDBusConnection>
 #include <QDBusContext>
@@ -19,6 +20,8 @@ const QString propertiesInterface = QStringLiteral(
 const QString configUnit = QStringLiteral("hyprshelld-configd.service");
 const QString componentUnit = QStringLiteral("hyprshelld-componentd.service");
 const QString compositorUnit = QStringLiteral("hyprshelld-compositord.service");
+const QString searchUnit = QStringLiteral("hyprshelld-searchd.service");
+const QString colorUnit = QStringLiteral("hyprshelld-colord.service");
 const QString surfacedUnit = QStringLiteral("hyprshelld-surfaced.service");
 
 class FakeCoordinator final : public QObject, protected QDBusContext {
@@ -157,10 +160,7 @@ public:
 public slots:
     void RestartComponent(const QString &unitName)
     {
-        if (unitName != configUnit
-            && unitName != componentUnit
-            && unitName != compositorUnit
-            && unitName != surfacedUnit) {
+        if (!HyprShelld::CoordinatorPolicy::isKnown(unitName)) {
             sendErrorReply(
                 QStringLiteral(
                     "org.hyprshelld.Coordinator1.Error.UnknownComponent"
@@ -295,11 +295,12 @@ private slots:
         QVERIFY(addedSpy.isValid());
 
         const auto initialSummary = QStringLiteral(
-            "Configuration, component manager, compositor authority, and desktop shell need attention"
+            "6 HyprShelld components need attention."
         );
         service_.setState(
             false,
-            {surfacedUnit, componentUnit, compositorUnit, configUnit},
+            {surfacedUnit, searchUnit, componentUnit, colorUnit,
+             compositorUnit, configUnit},
             initialSummary,
             false
         );
@@ -310,9 +311,11 @@ private slots:
         QCOMPARE(
             client.failedUnits(),
             QStringList({
+                colorUnit,
                 componentUnit,
                 compositorUnit,
                 configUnit,
+                searchUnit,
                 surfacedUnit,
             })
         );
@@ -322,30 +325,34 @@ private slots:
         QCOMPARE(
             addedSpy.at(0).at(1).toStringList(),
             QStringList({
+                colorUnit,
                 componentUnit,
                 compositorUnit,
                 configUnit,
+                searchUnit,
                 surfacedUnit,
             })
         );
 
         service_.setState(
             false,
-            {surfacedUnit, componentUnit, compositorUnit},
+            {surfacedUnit, searchUnit, componentUnit, colorUnit, compositorUnit},
             QStringLiteral(
-                "Component manager, compositor authority, and desktop shell need attention"
+                "5 HyprShelld components need attention."
             )
         );
         QTRY_COMPARE_WITH_TIMEOUT(
             client.failedUnits(),
-            QStringList({componentUnit, compositorUnit, surfacedUnit}),
+            QStringList({colorUnit, componentUnit, compositorUnit,
+                         searchUnit, surfacedUnit}),
             3000
         );
         QCOMPARE(addedSpy.count(), 1);
 
         service_.setState(
             false,
-            {surfacedUnit, componentUnit, compositorUnit, configUnit},
+            {surfacedUnit, searchUnit, componentUnit, colorUnit,
+             compositorUnit, configUnit},
             initialSummary
         );
         QTRY_COMPARE_WITH_TIMEOUT(addedSpy.count(), 2, 3000);
@@ -401,6 +408,18 @@ private slots:
         QTest::newRow("unknown-unit")
             << false
             << QStringList({QStringLiteral("unrelated.service")})
+            << QStringLiteral("A component needs attention");
+        QTest::newRow("known-and-unknown-units")
+            << false
+            << QStringList({searchUnit, colorUnit, QStringLiteral("unrelated.service")})
+            << QStringLiteral("Components need attention");
+        QTest::newRow("duplicate-search-unit")
+            << false
+            << QStringList({searchUnit, searchUnit})
+            << QStringLiteral("A component needs attention");
+        QTest::newRow("duplicate-color-unit")
+            << false
+            << QStringList({colorUnit, colorUnit})
             << QStringLiteral("A component needs attention");
         QTest::newRow("healthy-with-failure")
             << true
@@ -537,31 +556,88 @@ private slots:
         QCOMPARE(addedSpy.count(), 1);
     }
 
+    void acceptsEverySupervisedUnit_data()
+    {
+        QTest::addColumn<QString>("unit");
+        QTest::addColumn<bool>("initialSnapshot");
+        for (const auto &unit : HyprShelld::CoordinatorPolicy::allowedUnits()) {
+            QTest::newRow(qPrintable(unit + QStringLiteral("-snapshot")))
+                << unit << true;
+            QTest::newRow(qPrintable(unit + QStringLiteral("-change")))
+                << unit << false;
+        }
+    }
+
+    void acceptsEverySupervisedUnit()
+    {
+        QFETCH(QString, unit);
+        QFETCH(bool, initialSnapshot);
+        const auto summary = QStringLiteral("A HyprShelld component needs attention.");
+        if (initialSnapshot)
+            service_.setState(false, {unit}, summary, false);
+        QVERIFY(service_.start());
+
+        HyprShelld::CoordinatorClient client(bus_, nullptr);
+        QSignalSpy availabilitySpy(&client, &HyprShelld::CoordinatorClient::availableChanged);
+        QSignalSpy addedSpy(&client, &HyprShelld::CoordinatorClient::persistentFailureAdded);
+        QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+        availabilitySpy.clear();
+        if (!initialSnapshot)
+            service_.setState(false, {unit}, summary);
+
+        QTRY_COMPARE_WITH_TIMEOUT(client.failedUnits(), QStringList({unit}), 3000);
+        QVERIFY(client.available());
+        QVERIFY(!client.healthy());
+        QCOMPARE(client.failureSummary(), summary);
+        QCOMPARE(addedSpy.count(), 1);
+        QCOMPARE(addedSpy.at(0).at(1).toStringList(), QStringList({unit}));
+        // A legitimate failure update must never trigger read-only fallback.
+        QCOMPARE(availabilitySpy.count(), 0);
+
+        service_.setState(true, {}, {});
+        QTRY_VERIFY_WITH_TIMEOUT(client.healthy(), 3000);
+        QVERIFY(client.failedUnits().isEmpty());
+        QVERIFY(client.failureSummary().isEmpty());
+        QVERIFY(client.available());
+        QCOMPARE(availabilitySpy.count(), 0);
+    }
+
+    void restartsThroughCoordinatorAndPreservesTypedErrors_data()
+    {
+        QTest::addColumn<QString>("unit");
+        for (const auto &unit : HyprShelld::CoordinatorPolicy::allowedUnits())
+            QTest::newRow(qPrintable(unit)) << unit;
+    }
+
     void restartsThroughCoordinatorAndPreservesTypedErrors()
     {
+        QFETCH(QString, unit);
         service_.setState(
             false,
-            {configUnit},
-            QStringLiteral("Configuration needs attention"),
+            {unit},
+            QStringLiteral("A HyprShelld component needs attention."),
             false
         );
         QVERIFY(service_.start());
 
         HyprShelld::CoordinatorClient client(bus_, nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
-        QCOMPARE(client.failedUnits(), QStringList({configUnit}));
+        QCOMPARE(client.failedUnits(), QStringList({unit}));
 
-        client.restartComponent(configUnit);
+        client.restartComponent(unit);
         QVERIFY(client.busy());
-        QCOMPARE(client.restartingUnit(), configUnit);
+        QCOMPARE(client.restartingUnit(), unit);
         QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
         QVERIFY(client.restartingUnit().isEmpty());
         QCOMPARE(service_.restartCount(), 1);
-        QCOMPARE(client.failedUnits(), QStringList({configUnit}));
+        QCOMPARE(client.failedUnits(), QStringList({unit}));
+        QVERIFY(client.available());
+        QVERIFY(!client.healthy());
         QVERIFY(client.lastErrorName().isEmpty());
         QVERIFY(client.lastErrorUnit().isEmpty());
 
-        client.restartComponent(compositorUnit);
+        const auto healthyUnit = unit == compositorUnit ? configUnit : compositorUnit;
+        client.restartComponent(healthyUnit);
         QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
         QCOMPARE(
             client.lastErrorName(),
@@ -569,7 +645,7 @@ private slots:
                 "org.hyprshelld.Coordinator1.Error.ComponentNotFailed"
             )
         );
-        QCOMPARE(client.lastErrorUnit(), compositorUnit);
+        QCOMPARE(client.lastErrorUnit(), healthyUnit);
         QVERIFY(!client.lastErrorMessage().isEmpty());
 
         client.clearError();
@@ -588,7 +664,7 @@ private slots:
         QCOMPARE(client.lastErrorUnit(), QStringLiteral("example.service"));
 
         service_.setRestartFailure(true);
-        client.restartComponent(configUnit);
+        client.restartComponent(unit);
         QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
         QCOMPARE(
             client.lastErrorName(),
@@ -596,8 +672,8 @@ private slots:
                 "org.hyprshelld.Coordinator1.Error.RestartFailed"
             )
         );
-        QCOMPARE(client.lastErrorUnit(), configUnit);
-        QCOMPARE(client.failedUnits(), QStringList({configUnit}));
+        QCOMPARE(client.lastErrorUnit(), unit);
+        QCOMPARE(client.failedUnits(), QStringList({unit}));
 
         service_.setState(true, {}, {});
         QTRY_VERIFY_WITH_TIMEOUT(client.lastErrorUnit().isEmpty(), 3000);
@@ -606,17 +682,17 @@ private slots:
 
         service_.setState(
             false,
-            {configUnit},
+            {unit},
             QStringLiteral("A HyprShelld component needs attention.")
         );
         QTRY_COMPARE_WITH_TIMEOUT(
             client.failedUnits(),
-            QStringList({configUnit}),
+            QStringList({unit}),
             3000
         );
         service_.setRestartFailure(true);
-        client.restartComponent(configUnit);
-        QTRY_COMPARE_WITH_TIMEOUT(client.lastErrorUnit(), configUnit, 3000);
+        client.restartComponent(unit);
+        QTRY_COMPARE_WITH_TIMEOUT(client.lastErrorUnit(), unit, 3000);
         service_.stop();
         QTRY_VERIFY_WITH_TIMEOUT(!client.available(), 3000);
         QVERIFY(client.lastErrorUnit().isEmpty());
@@ -660,11 +736,25 @@ private slots:
         QCOMPARE(client.failedUnits(), QStringList{});
     }
 
+    void doesNotRetainRestartErrorAfterAuthoritativeRecovery_data()
+    {
+        QTest::addColumn<QString>("unit");
+        QTest::addColumn<bool>("failsAgain");
+        for (const auto &unit : HyprShelld::CoordinatorPolicy::allowedUnits()) {
+            QTest::newRow(qPrintable(unit + QStringLiteral("-recovered")))
+                << unit << false;
+            QTest::newRow(qPrintable(unit + QStringLiteral("-new-failure")))
+                << unit << true;
+        }
+    }
+
     void doesNotRetainRestartErrorAfterAuthoritativeRecovery()
     {
+        QFETCH(QString, unit);
+        QFETCH(bool, failsAgain);
         service_.setState(
             false,
-            {configUnit},
+            {unit},
             QStringLiteral("A HyprShelld component needs attention."),
             false
         );
@@ -672,20 +762,28 @@ private slots:
 
         HyprShelld::CoordinatorClient client(bus_, nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
-        QCOMPARE(client.failedUnits(), QStringList({configUnit}));
+        QCOMPARE(client.failedUnits(), QStringList({unit}));
 
         QSignalSpy operationFailedSpy(
             &client,
             &HyprShelld::CoordinatorClient::operationFailed
         );
         service_.holdNextRestart();
-        client.restartComponent(configUnit);
+        client.restartComponent(unit);
         QVERIFY(client.busy());
         QTRY_VERIFY_WITH_TIMEOUT(service_.hasHeldRestart(), 3000);
 
         service_.setState(true, {}, {});
         QTRY_VERIFY_WITH_TIMEOUT(client.healthy(), 3000);
         QCOMPARE(client.failedUnits(), QStringList{});
+
+        if (failsAgain) {
+            service_.setState(
+                false, {unit},
+                QStringLiteral("A HyprShelld component needs attention.")
+            );
+            QTRY_COMPARE_WITH_TIMEOUT(client.failedUnits(), QStringList({unit}), 3000);
+        }
 
         QVERIFY(service_.finishHeldRestartWithError(
             QStringLiteral(
@@ -701,12 +799,12 @@ private slots:
 
         service_.setState(
             false,
-            {configUnit},
+            {unit},
             QStringLiteral("A HyprShelld component needs attention.")
         );
         QTRY_COMPARE_WITH_TIMEOUT(
             client.failedUnits(),
-            QStringList({configUnit}),
+            QStringList({unit}),
             3000
         );
         QVERIFY(client.lastErrorUnit().isEmpty());

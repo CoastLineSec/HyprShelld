@@ -766,8 +766,17 @@ private slots:
         QCOMPARE(proxy.failureSummary(), QString());
     }
 
-    void compositorAuthorityFailureIsRestartable()
+    void supervisedFailureIsRestartable_data()
     {
+        QTest::addColumn<QString>("unit");
+        for (const auto &unit : {configdUnit, componentdUnit, compositordUnit,
+                                 searchdUnit, colordUnit, surfacedUnit})
+            QTest::newRow(qPrintable(unit)) << unit;
+    }
+
+    void supervisedFailureIsRestartable()
+    {
+        QFETCH(QString, unit);
         QVERIFY2(startCoordinator(), qPrintable(processError_));
         QVERIFY(connectPropertiesSignal());
 
@@ -778,26 +787,39 @@ private slots:
         );
         QVERIFY(proxy.isValid());
 
-        fakeSystemd_.setActiveState(compositordUnit, QStringLiteral("failed"));
+        fakeSystemd_.setActiveState(unit, QStringLiteral("failed"));
         QTRY_COMPARE_WITH_TIMEOUT(changedHistory_.size(), 1, 1000);
-        QCOMPARE(proxy.failedUnits(), QStringList({compositordUnit}));
+        QCOMPARE(proxy.failedUnits(), QStringList({unit}));
         fakeSystemd_.clearCallLog();
 
-        auto restarted = proxy.RestartComponent(compositordUnit);
+        auto restarted = proxy.RestartComponent(unit);
         QTRY_VERIFY_WITH_TIMEOUT(restarted.isFinished(), 2000);
         QVERIFY2(!restarted.isError(), qPrintable(restarted.error().message()));
         QCOMPARE(
             fakeSystemd_.callLog(),
             QStringList({
-                QStringLiteral("reset:%1").arg(compositordUnit),
-                QStringLiteral("restart:%1:replace").arg(compositordUnit),
+                QStringLiteral("reset:%1").arg(unit),
+                QStringLiteral("restart:%1:replace").arg(unit),
             })
         );
-        QCOMPARE(proxy.failedUnits(), QStringList({compositordUnit}));
+        QCOMPARE(proxy.failedUnits(), QStringList({unit}));
 
-        fakeSystemd_.setActiveState(compositordUnit, QStringLiteral("active"));
+        for (const auto &state : {QStringLiteral("inactive"),
+                                  QStringLiteral("activating"),
+                                  QStringLiteral("deactivating")}) {
+            const auto beforeLists = fakeSystemd_.listCallCount();
+            fakeSystemd_.setActiveState(unit, state);
+            QTRY_VERIFY_WITH_TIMEOUT(fakeSystemd_.listCallCount() > beforeLists, 1000);
+            QTest::qWait(30);
+            QCOMPARE(proxy.failedUnits(), QStringList({unit}));
+            QVERIFY(!proxy.healthy());
+            QCOMPARE(changedHistory_.size(), 1);
+        }
+
+        fakeSystemd_.setActiveState(unit, QStringLiteral("active"));
         QTRY_COMPARE_WITH_TIMEOUT(changedHistory_.size(), 2, 1000);
         QVERIFY(proxy.healthy());
+        QVERIFY(proxy.failedUnits().isEmpty());
     }
 
     void boundsRestartRequestsAndMapsSystemdErrors()

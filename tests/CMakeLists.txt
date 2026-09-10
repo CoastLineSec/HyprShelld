@@ -2327,12 +2327,14 @@ target_link_libraries(
         Qt6::DBus
         Qt6::Test
         hyprshelld-client
+        hyprshelld-coordinator-core
 )
 
 add_test(
     NAME coordinator-client
     COMMAND
         "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
         --
         "$<TARGET_FILE:hyprshelld-coordinator-client-test>"
 )

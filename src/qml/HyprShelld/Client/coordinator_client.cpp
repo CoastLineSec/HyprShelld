@@ -24,6 +24,8 @@ const QString propertiesInterface = QStringLiteral(
 const QString configUnit = QStringLiteral("hyprshelld-configd.service");
 const QString componentUnit = QStringLiteral("hyprshelld-componentd.service");
 const QString compositorUnit = QStringLiteral("hyprshelld-compositord.service");
+const QString searchUnit = QStringLiteral("hyprshelld-searchd.service");
+const QString colorUnit = QStringLiteral("hyprshelld-colord.service");
 const QString surfacedUnit = QStringLiteral("hyprshelld-surfaced.service");
 
 const QStringList &allowedUnits()
@@ -32,6 +34,8 @@ const QStringList &allowedUnits()
         configUnit,
         componentUnit,
         compositorUnit,
+        searchUnit,
+        colorUnit,
         surfacedUnit,
     };
     return units;

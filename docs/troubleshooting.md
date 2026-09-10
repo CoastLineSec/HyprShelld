@@ -47,7 +47,8 @@ The sidebar distinguishes **Desktop ready**, a failed-component count,
 unavailable**. An unavailable status is not an all-clear.
 
 When a service fails persistently, use **Restart** beside that affected part
-if the action is available. **Restarting…** means the request is being submitted.
+if the action is available. This includes Searchd and Colors, even when more
+than one service has failed. **Restarting…** means the request is being submitted.
 The warning stays until the service is confirmed running; accepting a request
 is not recovery.
 This does not restart Hyprland.
@@ -73,9 +74,9 @@ whole-shell restart.
 
 ### Searchd or Colors fails but Restart is unavailable
 
-A Searchd or Colors service failure can leave Settings showing read-only
-systemd status without a usable **Restart** action. Waiting for that action
-alone may not restore the service.
+Searchd and Colors have their own **Restart** actions when the health service
+is connected. If that service is unavailable, Settings instead shows read-only
+systemd status. You can use the terminal while recovery controls are unavailable.
 
 Inspect the affected service's log first. After addressing its reported cause,
 you can deliberately retry Searchd from a terminal in your desktop session:
