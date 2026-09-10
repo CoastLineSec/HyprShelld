@@ -25,6 +25,10 @@ visible with its values, but its controls and Reset are unavailable.
    and content digest.
 3. Install only a package whose contents and origin you trust.
 
+Choose **Install component** to confirm, or **Cancel** to leave it unchanged.
+For a package already installed, the confirmation instead says **Install
+update**, **Reinstall**, or **Install older version** as appropriate.
+
 Inspection checks structure and integrity; it is not a security audit or
 project endorsement. HyprShelld has no online component store or background
 package updater. A newly installed package is disabled and is not placed,
@@ -39,8 +43,9 @@ Unsupported requests leave a package installed but disabled.
 ## Add a compatible widget to the bar
 
 Choose **Add to Bar** on a compatible, unplaced data-only widget. This adopts
-its installed digest and default settings, creates an enabled instance, and
-appends it to the main bar. Repeating the action does not create a duplicate.
+its installed version, uses default settings for a newly configured widget,
+creates an enabled instance, and appends it to the main bar. Existing matching
+shared preferences are kept. Repeating the action does not create a duplicate.
 Once placed, use the enable switch to hide or show it without losing its
 position.
 
@@ -67,18 +72,36 @@ reinstalling if you do not want that behavior.
 
 Where a third-party package supplies a compatible data-only settings schema,
 **Configure** opens trusted Settings controls. Packages cannot insert their
-own QML or JavaScript into Settings. Instance-specific choices belong with
-their placement; shell applications keep application preferences in their own
-interface.
+own QML or JavaScript into Settings.
+
+1. Select **Configure** on that package.
+2. Edit the available shared preferences.
+3. Select **Save** to submit them. The dialog closes; check the component row
+   and page for any reported save error.
+
+**Reset** changes the dialog's draft to the package defaults; select **Save**
+to persist it. Closing without Save leaves those edits unapplied. This differs
+from the Bar's automatically saved Reset controls.
+
+If a package defines instance-specific settings, the dialog shows a notice
+instead of controls for those fields. The currently supported plain-text widget
+has no separate instance-configuration editor; the notice does not provide an
+additional editing action.
 
 Component preferences, including local file and directory choices, are stored
 in owner-only configuration files.
 
 **Remove** uninstalls a third-party package but retains dormant preferences and
 placements for possible reinstallation. It does not delete the original
-archive you selected.
+archive you selected. Read the confirmation and choose **Remove** to proceed
+or **Cancel** to keep it installed.
 
 ## If a component cannot run
+
+If all enable switches are unavailable, read the page warning: the catalog and
+saved settings may be disconnected, disagreeing while loading, or read-only.
+Wait for them to reconnect; reinstalling a widget does not repair a missing
+configuration service. See [service status](managing.md#check-status).
 
 A widget whose activation did not complete can be quarantined. Its row offers
 **Try Again** for that exact version, keeping saved preferences and placement.

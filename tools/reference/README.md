@@ -11,6 +11,8 @@ qualification evidence for contributors. They are separate from the
 - [Searchd performance qualification](launcher-performance-qualification.md)
 - [Searchd visual qualification](launcher-visual-qualification.md)
 - [Local Arch source-package notes](arch-package.md)
+- [Wallpaper integration](wallpaper-integration.md)
+- [Searchd integration](searchd-integration.md)
 
 Recorded test results apply to the source and environment identified in each
 record. They are not a claim that every later build or live configuration has

@@ -1,224 +1,199 @@
 # Bar
 
-HyprShelld places one bar at the top of every active display. In its normal
-floating state, the bar uses the configured outer spacing at the top and side
-edges and the configured inner spacing between the bar and windows. The
-defaults are 12 and 8 logical pixels. This complete margin and Bar-height
-reservation keeps windows from tiling under the bar.
+[User guide](index.md) · [Settings basics](settings.md)
 
-When the covering window on one display's visible workspace is maximized—not
-fullscreen—that display's bar attaches to the top edge. Its margins become
-zero, its top corners become square, and its bottom corners keep the shared
-radius. Once the protected maximize rule has been safely applied, it also lets
-that window fill the usable area immediately below the bar. Restoring or moving
-the verified covering window restores floating
-margins as soon as that output no longer has a covering maximized window. True
-fullscreen remains Hyprland's physical-monitor presentation and does not use
-the attached-bar state.
+The bar gives each active display its own workspace switcher and a quick way
+to open Searchd. Use **Settings → Bar** to adjust its size, spacing, border,
+and workspace indicators. You can save these shell preferences without letting
+HyprShelld manage your Hyprland configuration.
 
-Bar attachment follows Hyprland's visible workspace state directly. The Bar
-can therefore attach while managed spacing is saved or temporarily unavailable;
-gapless window geometry begins after compositor takeover or a safe Apply
-activates the protected maximize rule.
-
-The bar height applies to every display. It can be set from 24 to 96 logical
-pixels and defaults to 40 logical pixels.
-
-The bar also uses HyprShelld's shared border shape. The border line is enabled
-by default with a width of 1 logical pixel and a corner radius of 15 logical
-pixels. Both values can be set from 0 through 20. On a short bar, the rendered
-corner radius is limited to half the bar height so the shape remains valid.
+Changes on this page save automatically; there is no page-wide Save button.
+Each card's **Reset** saves only that card's defaults. The pinned **Desktop
+preview** uses sample workspaces and applications, not your live session.
+Its **Maximized** switch only demonstrates the attached bar.
 
 ## What the bar shows
 
-The current bar shows configuration availability and, when enabled, the
-built-in workspace switcher component for that display on the left. The date
-and time remain in the center, and the display name remains on the right. A
-**!** badge appears beside the HyprShelld name only when a desktop component
-needs attention.
+The bar appears at the top of every active display. It shows configuration
+availability, the enabled **Launcher** button and **Workspace Switcher**,
+the date and time in the center, and the display name on the right. The
+Launcher button opens your preferred [Searchd mode](launcher.md) on that display.
+A **!** badge means a shell component needs attention.
 
-## Switch workspaces
-
-Each bar shows the existing numbered and named workspaces assigned to that
-display. Numbered workspaces appear first in numeric order, followed by named
-workspaces in alphabetical order. This includes empty workspaces that Hyprland
-is configured to keep persistent. Special workspaces are not included, and the
-bar does not add unused workspace places of its own.
-
-By default, the current workspace appears as a filled circle and the others as
-smaller hollow circles. Numbered workspaces place their number inside the
-circle; named workspaces use their initial. A workspace that needs attention
-receives a separate attention marker. Select an inactive workspace to switch to
-it. The live bar does not take keyboard focus, so use the pointer or your normal
-Hyprland shortcuts to change workspaces.
-
-The switcher follows workspaces as they are created, removed, renamed, or moved
-between displays. When an ordinary empty workspace disappears from Hyprland,
-its circle also disappears. A persistent empty workspace remains visible.
-
-If the workspace connection becomes unavailable, the bar marks the switcher as
-unavailable and leaves it inactive until the connection returns.
-
-## Customize the workspace switcher
-
-Open **HyprShelld Settings**, select **Bar**, and use the **Workspaces** card to
-choose how the switcher behaves:
-
-- **Show workspace identifiers** places numbers or named-workspace initials
-  inside the circles. This is on by default.
-- **Show workspace names** appends the full name of each custom or named
-  workspace. Numeric workspaces do not repeat their number as a name.
-- **Show application icons** appends the applications open on each workspace to
-  that workspace's anchor.
-  Repeated applications on an inactive workspace are grouped with a count. On
-  the current workspace, windows remain individually represented and the active
-  one is emphasized. Select a window icon on the current workspace to bring
-  that window forward. Icons on inactive workspaces, including grouped icons,
-  switch to that workspace instead of targeting a hidden window. You can show
-  from one to five icons per workspace; any remaining applications appear as a
-  `+N` summary.
-- **Show occupied only** hides empty workspaces, including persistent empty
-  workspaces, but always keeps the current workspace visible.
-- **Scroll to switch** can be off, normal, or reversed. Scrolling moves only
-  among the real workspaces currently shown on that display and stops at the
-  first or last one instead of wrapping around.
-
-The identifier and name choices are independent. You can show identifiers,
-names, both, or neither without changing the filled-current and hollow-inactive
-circle design.
-
-An older Numbers, Compact, or Names preference is converted to equivalent
-identifier/name switches without changing the other switcher preferences.
-
-Changes are saved automatically as one workspace-switcher update and apply to
-every bar. The Settings preview uses illustrative workspaces and applications;
-it is not a live view of your session. The preview remains at the top of the
-Bar page while the Size, Spacing, Border, and Workspaces settings scroll
-beneath it, so each change stays visible while you configure the bar.
-
-While the switcher preferences are being saved, only the Workspaces card is
-briefly unavailable; core Bar controls remain independent.
-
-Select **Reset** in the Workspaces card to show identifiers, hide full names
-and application icons, show empty persistent workspaces, and turn scrolling
-off. The maximum visible application count returns to three. This reset saves
-immediately for the switcher, not for the rest of the Bar page.
-
-The workspace switcher itself can be disabled from **Settings → Components →
-Bar Widgets**. Disabling it removes the switcher without discarding its saved
-choices. Its natural **Workspaces** settings card remains visible but dimmed
-and read-only until the component is enabled again.
-
-Workspace choices are stored separately from the core Bar settings. If the
-component settings or component catalog is unavailable, Settings keeps the
-workspace preview visible but makes only the **Workspaces** card read-only. You
-can still change the bar height, shared spacing, and shared border when core
-settings are available.
-
-## Component failure notices
-
-When a component cannot restart automatically, one bar temporarily replaces
-its clock with a failure notice. The notice remains for up to six seconds and
-closes sooner if the component recovers. While the failure remains, a **!**
-badge stays on every bar after the notice closes so the problem is not lost.
-
-Open **HyprShelld Settings** to see the affected component. When the shell
-health service is available, Settings also provides a **Restart** action. The
-warning and badges clear only after HyprShelld confirms recovery. If the
-desktop-surface component itself is unavailable, it cannot draw its own notice,
-but the persistent warning remains available in Settings.
+Use **Settings → Components → Bar Widgets** to enable or disable the Launcher
+button or Workspace Switcher. Disabling one keeps its saved preferences and
+placement. The bar itself does not take keyboard focus: use the pointer or
+your configured [Hyprland shortcuts](keyboard-shortcuts.md) for desktop actions.
 
 ## Change the bar height
 
-1. Open **HyprShelld Settings** and select **Bar** in the sidebar.
-2. Drag the **Bar height** slider to the size you want.
-3. Use the pinned desktop preview to see the new height while you drag.
-4. Release the slider to save the change and apply it to every bar.
+1. Open **Settings → Bar → Size**.
+2. Drag **Bar height**, checking the pinned preview as you adjust it.
+3. Release the slider to save and update every bar.
 
-Changes are saved automatically. Select **Reset** to return every bar to the
-default height of 40 logical pixels.
+For keyboard adjustment, Tab to the slider and use the arrow keys. Keyboard
+changes save as you adjust the value. The range is **24–96 logical pixels**;
+the default is **40**. Select **Reset** in Size to restore it.
 
-The size control is briefly unavailable while saving. A failed save shows a
-bar-size warning in the scrolling settings area and keeps the last successfully
-saved height; it does not block unrelated workspace-switcher settings.
-
-If core settings are unavailable, Settings shows a Bar warning and
-disables the height, spacing, and border controls until they reconnect. The
-displayed values may be out of date while that warning is visible. A separate
-workspace warning does not disable the core Bar controls.
+Height describes the content body. A visible border adds its own space above
+and below it: a 40-pixel bar with a 5-pixel border is 50 pixels tall overall.
+The border does not eat into widget padding. On a short or narrow bar, the
+rendered corner radius is limited to keep the shape valid.
 
 ## Customize shared spacing
 
-Open **HyprShelld Settings**, select **Bar**, and use the **Spacing** card:
+1. Open the **Spacing** card.
+2. Set **Inner spacing**, the gap between the floating bar and windows.
+3. Set **Outer spacing**, the clearance at the top and sides of the display.
+4. Choose whether **Sync Hyprland window spacing** should also control the
+   corresponding managed window gaps.
 
-- **Inner spacing** sets the normal gap between the floating bar and windows
-  from 0 through 32 logical pixels.
-- **Outer spacing** sets the normal gap between the floating bar, windows, and
-  monitor edges from 0 through 32 logical pixels.
-- **Sync Hyprland window spacing** makes HyprShelld the authority for normal
-  managed Hyprland inner and outer window gaps. The corresponding Appearance
-  controls remain visible but read-only while synchronization is on.
+Both values accept **0–32 logical pixels**. Each interaction saves both values
+and the synchronization choice together. **Reset** restores inner spacing
+**8**, outer spacing **12**, and synchronization **on**.
 
-Each interaction saves inner spacing, outer spacing, and synchronization as
-one update. New and reset settings use inner spacing 8, outer spacing 12, and
-synchronization on. The pinned preview shows the floating margins and inward
-gap. Select **Maximized** in the preview to see the automatic attached shape
-and gapless usable area; that preview control does not change saved settings or
-the live session.
+The floating bar reserves its complete height and vertical spacing so tiled
+windows do not sit underneath it. With window-spacing synchronization enabled,
+the inner value also supplies the gaps between windows. The outer value
+supplies the right, bottom, and left window gaps; the top window gap is zero
+because the bar's reservation already provides that space.
 
-An older core-settings file that predates shared spacing is upgraded with the
-same 8 and 12 Bar values but synchronization off. This preserves existing
-managed Hyprland gaps until you explicitly choose to synchronize them.
+Synchronization needs a usable [managed Hyprland baseline](getting-started.md#before-managing-hyprland).
+With that baseline, saved shared values can apply automatically through a
+configuration reload; changes that need the next sign-in remain staged. Without
+it, the bar still changes, but the matching window settings wait for explicit
+Apply or compositor takeover. The window-gap controls under **Appearance** are
+read-only while shared spacing controls them.
 
-Saving updates every live Bar through Config1. With synchronization enabled,
-the matching normal gaps reach managed Hyprland automatically only from an
-exact current managed baseline. Otherwise, they remain saved until explicit
-safe Apply or compositor takeover.
+Turn synchronization off to give Hyprland separate window gaps without changing
+the bar. Upgrades from settings that predate shared spacing keep synchronization
+off, preserving prior window gaps until you opt in.
 
-Synchronized normal gaps use the inner value on all four sides between
-windows. Outer gaps use zero at the top and the outer value on the right,
-bottom, and left, because the Bar reservation already supplies the top
-spacing. Turn synchronization off when Hyprland should use an explicit
-normal-gap override without changing the Bar. The Bar attaches in either mode;
-once the protected maximize rule has been safely applied, it keeps the covering
-maximized window gapless.
+### When a window is maximized
+
+A covering maximized window makes that display's bar attach to the top edge:
+the margins disappear, the top corners become square, and the bottom corners
+keep the shared radius. Restoring or moving the window restores floating
+spacing when no covering maximized window remains on that display.
+
+Attachment follows the current workspace even without spacing synchronization.
+The matching gapless maximized-window geometry requires the managed maximize
+rule to have been applied. True fullscreen is separate from maximized mode and
+does not select this attached-bar presentation.
 
 ## Customize the shared border
 
-Open **HyprShelld Settings**, select **Bar**, and use the **Border** card:
+Open **Bar → Shared shell border**:
 
-- **Show border** draws or removes the shared border line on the Bar and
-  Launcher and, while synchronization is on, on Hyprland windows. Hiding the
-  line does not discard its saved width or corner radius.
-- **Border width** sets the Bar and Launcher line from 0 through 20 logical
-  pixels. Launcher keeps the same content padding as the line grows, so a
-  thicker border does not consume the spacing around its controls.
-- **Corner radius** rounds the bar from 0 through 20 logical pixels.
-- **Sync Hyprland window borders** makes HyprShelld the visual authority for
-  the matching managed Hyprland border options. While synchronization is on,
-  those Hyprland controls remain visible but read-only. Turn synchronization
-  off when window borders should use their explicit Hyprland override without
-  changing the bar.
+- **Show border** hides or shows the shared line without forgetting its width
+  or radius.
+- **Border width** accepts **0–20 logical pixels**, default **1**. The line
+  wraps the content body on the bar and both Searchd modes; increasing it keeps
+  their internal padding intact.
+- **Corner radius** accepts **0–20 logical pixels**, default **15**. It shapes
+  the bar and synchronized window corners. Searchd keeps its own panel shape.
+- **Sync Hyprland window borders** shares width and radius with managed
+  Hyprland windows. It does not synchronize window-border colors.
 
-The shared border color follows the current HyprShelld light or dark theme. The
-Launcher uses that semantic theme color rather than storing a separate color or
-creating a second border-style authority. Its responsive panel shape remains
-tailored to Launcher while the shared visibility and line width stay aligned
-with the Bar.
+Each change saves the complete shared-border choice. **Reset** enables the
+line, restores width **1** and radius **15**, and turns window synchronization
+on. With synchronization enabled, hiding the line also sets the managed window
+border width to zero; the saved shell width and radius are retained.
 
-Each interaction automatically saves the complete enabled, width, radius, and
-synchronization choice as one shared-border update. The pinned desktop preview
-renders the real Bar component as an illustration; viewing the preview does not
-itself change the live session. Saving updates every live Bar and Launcher
-surface through Config1.
-With synchronization enabled, the same saved geometry reaches managed Hyprland
-windows automatically only from an exact current managed baseline. That
-verified activation may reload the managed Hyprland configuration. Otherwise,
-the matching geometry remains saved until explicit safe Apply or compositor
-takeover. Select **Reset** to enable the border, restore width 1 and radius 15,
-and synchronize Hyprland window borders again.
+Window synchronization has the same managed-baseline requirement as spacing.
+Use **Appearance → Override window borders** if windows should have their own
+geometry. Other window effects, such as blur and shadows, stay independent.
 
-See [Settings](settings.md) for recovery messages and configuration-file
-locations.
+### Change the border color
 
-Return to the [HyprShelld User Guide](index.md).
+The shell border uses the current palette's **Outline** color:
+
+1. Open [Appearance → Colors](colors.md).
+2. In **Color roles**, select **Light palette** or **Dark palette**.
+3. Under **Text and outlines**, select the **Outline** swatch.
+4. Choose a color, select **Use color**, then **Save colors**.
+
+The bar and both Searchd modes use the same result; they do not have separate
+border-color pickers. An Outline override also affects other controls that use
+that palette role. It does not recolor Hyprland window borders or the artwork
+in your wallpaper.
+
+## Switch workspaces
+
+Select an inactive workspace circle to switch to it. The current workspace is
+a filled circle; other workspaces use smaller hollow circles. Numbers appear
+inside numbered workspaces and initials inside named ones by default. A
+separate attention marker identifies a workspace needing attention.
+
+The switcher shows existing workspaces assigned to that display: numbered
+workspaces in numeric order, then named workspaces alphabetically. Persistent
+empty workspaces are included; special workspaces and invented empty places
+are not. Workspaces appear, disappear, or move as Hyprland's state changes.
+
+To create persistent workspaces or change switching rules rather than their
+bar presentation, use [Workspaces settings](workspaces.md).
+
+## Customize the workspace switcher
+
+Open **Settings → Bar → Workspaces**. Each interaction saves for every bar.
+
+| Control | What it changes | Default |
+| --- | --- | --- |
+| Show workspace identifiers | Numbers or named-workspace initials inside circles | On |
+| Show workspace names | Full custom/named workspace labels beside circles; ordinary numeric labels are not repeated | Off |
+| Show application icons | Applications open on each workspace | Off |
+| Maximum icons | One to five icons per workspace, followed by a `+N` overflow summary | 3 |
+| Show occupied only | Hide empty workspaces, including persistent ones, while keeping the current workspace visible | Off |
+| Scroll to switch | Off, normal, or reversed scrolling over the switcher | Off |
+
+Identifiers and names are independent: show either, both, or neither without
+losing the filled-current/hollow-inactive distinction. Older Numbers, Compact,
+or Names preferences convert to equivalent switches without changing the
+other preferences.
+
+With application icons enabled, the current workspace represents windows
+individually and emphasizes the active one. Select an icon there to bring that
+window forward. On an inactive workspace, repeated applications are grouped
+with a count; selecting any icon switches to that workspace instead of targeting
+a hidden window.
+
+Scrolling moves among the real workspaces currently shown on the display.
+It stops at either end and does not wrap around. **Maximum icons** is available
+when application icons are shown.
+
+The Workspaces card's **Reset** restores all defaults in the table immediately.
+While saving, only this card is briefly unavailable; the core Bar cards remain
+independent. Disabling Workspace Switcher in Components dims this card without
+forgetting its values. Re-enable the component to edit it again.
+
+## Component failure notices
+
+If a component cannot restart automatically, one bar temporarily replaces its
+clock with a failure notice, for up to six seconds or until recovery. The **!**
+badge then remains on every bar while the failure persists.
+
+Open Settings to see which component is affected. If the shell health service
+is available, **Restart** requests recovery; the warning clears only after
+recovery is confirmed. If the desktop surface itself is unavailable, it cannot
+draw a notice, but Settings can still show the persistent warning.
+
+## Troubleshooting
+
+- **The switcher is missing or dimmed.** Check **Components → Bar Widgets**.
+  If enabled, read the workspace connection or configuration warning. A lost
+  workspace connection makes the switcher inactive until it returns.
+- **Only Workspaces is read-only.** Its component catalog, preferences, or
+  placement may be unavailable. Height, spacing, and borders can still work.
+- **Size, spacing, and borders are unavailable.** Core settings are disconnected
+  or busy. Displayed values may be stale. Wait for reconnection and check
+  [service status](managing.md#check-status) if the warning persists.
+- **A height save failed.** The warning appears in the scrolling settings area;
+  the last successfully saved height stays in use. Unrelated workspace choices
+  are not blocked by that failure.
+- **The bar changed but window gaps or borders did not.** Check synchronization
+  and managed Hyprland status. Do not take over an existing configuration merely
+  to dismiss a warning; read the [takeover consequences](getting-started.md#before-managing-hyprland)
+  first.
+
+For restored/defaulted or newer-format settings warnings, see
+[Settings basics](settings.md) and [Troubleshooting](troubleshooting.md).

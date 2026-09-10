@@ -1,205 +1,272 @@
 # Appearance automation and Night Light
 
-The **Appearance** page controls two related but independent systems:
+Open **Settings → Appearance** to choose light or dark mode, switch it on a
+schedule, or warm the display after dark. These controls work independently:
 
-- **Color mode** selects the light or dark HyprShelld palette used by Settings
-  and shell surfaces.
-- **Night Light** changes the display color temperature through the Hypr
-  ecosystem's
-  [hyprsunset](https://wiki.hypr.land/Hypr-Ecosystem/hyprsunset/) daemon.
+| Feature | What it changes |
+| --- | --- |
+| **Color mode** and **Automatic switching** | Which light/dark palette HyprShelld uses, and which image an appearance-following wallpaper selects. |
+| [Colors](colors.md) | The actual colors inside both palettes. |
+| [Wallpaper](wallpaper.md) | Images, display assignments, rotation and transitions. |
+| **Night Light** | Display color temperature through `hyprsunset`. |
 
-They can use separate schedules, or the automatic color mode can follow the
-Night Light schedule. Neither system changes Hyprland window decoration,
-animation, blur, or opacity settings; those remain in the compositor-backed
-Appearance draft described in the main [Appearance guide](appearance.md).
+Scheduling does not change compositor blur, opacity, borders or animation
+settings. You can use a dark shell without a warm display, or have both follow
+one schedule. No compositor takeover is needed for these appearance choices.
+
+Mode and schedule controls save independently of the compositor's Appearance
+draft. You do not use the page's compositor Save button for them. Watch the
+card's status for a save failure; see [Settings basics](settings.md).
 
 ## Choose a color mode
 
-Choose **Light** or **Dark** to keep an explicit palette. The saved automatic
-source and its schedule remain available but dormant while an explicit mode is
-selected.
+In **Color mode**, select **Light** or **Dark** for a fixed appearance. **Dark**
+is the initial setting. Changing mode saves immediately and keeps your automatic
+source and schedule available for later.
 
-Choose **Automatic** to expose one of three sources:
+Select **Automatic** to show **Automatic switching**, then choose:
 
-- **Desktop** follows the qualified Qt desktop color-scheme source described
-  below. This is the default automatic behavior and needs no schedule or location.
-- **Custom schedule** switches independently at fixed local times or at the
-  calculated sunrise and sunset for a location.
-- **Night Light** follows the day/night decision from Night Light's automatic
-  schedule. Turn on **Automatic schedule** in the Night Light card first. The
-  display filter itself may remain off when only the shell palette should
-  follow that schedule.
+- **Desktop** to follow the supported desktop appearance preference. This is
+  the initial automatic source and needs no location or clock schedule.
+- **Custom schedule** to use your own fixed times or local sunrise and sunset.
+- **Night Light** to share Night Light's automatic day/night schedule. Its
+  **Automatic schedule** must be on, but the display-warming switch may stay off.
 
-The effective-mode badge reports the palette in use. Scheduled sources also
-show the next transition and, for a solar schedule, the calculated sunrise and
-sunset. Missing coordinates, location-service failures, and days without a
-solar transition are reported instead of silently guessing.
+Source and schedule-method choices save when selected. **Using Light** or
+**Using Dark** reports the effective mode, not just the requested source.
+Scheduled modes also show the next change and solar times when available.
 
-Config1 resolves one shared effective light/dark mode for Settings, shell
-surfaces, and appearance-following wallpapers. Closing Settings does not stop
-mode changes. A schedule or desktop change does not rewrite preferences or
-advance their revision. Wallpaper following does not enable Night Light.
-
-### Desktop preference compatibility
-
-Qt's desktop preference depends on its selected platform theme, not just the
-desktop portal or the apparent brightness of a custom palette. On the supported
-Hyprland session, Qt 6.11's generic theme and the qualified qt6ct 0.11 package
-report **Unknown**; HyprShelld preserves its existing dark fallback in that case.
-Choosing a light qt6ct palette alone does not select HyprShelld Light mode.
-
-With an explicit `QT_QPA_PLATFORMTHEME=xdgdesktopportal` (`flatpak` and `snap`
-are Qt aliases) and `XDG_CURRENT_DESKTOP=Hyprland`, HyprShelld observes the
-running desktop portal's light/dark preference. No preference, a missing portal,
-or an invalid response resolves to dark. Portal changes and owner replacement
-are observed without idle polling or automatic portal activation.
-
-Other platform-theme selectors, selector lists, and desktop combinations are
-not qualified for shared desktop following and currently use the dark fallback.
-Use explicit Light/Dark or a custom schedule in those configurations. HyprShelld
-does not guess from third-party theme names or substitute an unrelated portal
-preference. When Config1 is unavailable or too old to publish shared mode,
-each visible application retains the earlier local Qt-based fallback; wallpaper
-automation waits for its configuration authority.
-
-These distinctions follow Qt's
-[platform-specific color-scheme contract](https://doc.qt.io/qt-6/qstylehints.html#colorScheme-prop),
-its [generic default](https://github.com/qt/qtbase/blob/v6.11.2/src/gui/kernel/qplatformtheme.cpp),
-and the [portal theme's mapping and fallback](https://github.com/qt/qtbase/blob/v6.11.2/src/plugins/platformthemes/xdgdesktopportal/qxdgdesktopportaltheme.cpp).
+Settings, the shell and appearance-following wallpapers share this mode.
+Scheduled mode changes continue after you close Settings while the background
+configuration service is running. Changing mode does not enable wallpaper
+management or Night Light.
 
 ### Fixed-time schedules
 
-Enter distinct **Dark from** and **Light from** times using a 24-hour clock.
-The intervals may cross midnight. The initial custom appearance schedule
-changes to dark at 18:00 and light at 06:00; changing either value saves both
-as one validated schedule.
+1. Select **Automatic → Custom schedule**.
+2. Under **Custom schedule method**, choose **Time**.
+3. Enter distinct **Dark from** and **Light from** times in `HH:MM` format.
+   For example, use `18:00` and `06:00` for dark evenings and light mornings.
+4. Choose **Apply times** and check the effective-mode badge and next change.
 
-The schedule uses the machine's local date, time zone, and daylight-saving
-rules. The always-running HyprShelld configuration service owns the timer, so
-Settings does not have to remain open for a transition to occur.
+Times use a 24-hour clock from `00:00` through `23:59` and may cross midnight.
+The default custom appearance times are 18:00 and 06:00. Both fields are saved
+together; entering the same time for both is rejected.
+
+Schedules follow the machine's local time zone and daylight-saving rules. A
+time in a skipped spring-forward interval moves forward by that clock gap;
+during a repeated autumn hour, the first occurrence is used. After sleep or a
+clock change, the service reevaluates the current time rather than replaying
+every missed change. It does not need the Settings window to stay open.
 
 ### Sunrise and sunset schedules
 
-Select **Sunrise & sunset**, then choose a location source:
+1. Select **Automatic → Custom schedule → Sunrise & sunset**.
+2. Choose a **Location source**:
 
-- **Current location** requests coordinates from the system
-  [GeoClue](https://gitlab.freedesktop.org/geoclue/geoclue) service. GeoClue may
-  require desktop permission and a working location provider. Settings shows
-  **Finding your location** while a request is running, and distinguishes
-  denied permission, unavailable service, and failed location requests.
-- **Manual coordinates** accepts latitude from -90 through 90 and longitude
-  from -180 through 180. A coordinate pair at 0, 0 is valid; clearing the
-  location is a separate action.
+   - **GeoClue** uses the system location service and may request permission.
+   - **Manual** uses the latitude and longitude you enter. Choose **Apply
+     location** to save the pair.
 
-HyprShelld performs the solar calculation locally. It does not send an IP
-address or coordinates to an IP-geolocation or weather service. Manually
-entered coordinates are part of the locally persisted core settings; a
-GeoClue result is consumed by the local scheduling service rather than copied
-into the manual-coordinate fields.
+3. Check the sunrise, sunset, next change and effective-mode status.
 
-After a location failure, check GeoClue's availability and permission, then
-choose **Retry location** in the affected card. Permission denial and a client
-stopped by the location service do not trigger automatic authorization loops.
-Other request failures retry at most four times before stopping. A deliberate
-retry can recover after permission is restored without restarting HyprShelld
-or toggling Night Light, and does not alter your saved schedule. Retrying while
-a request is already running does not start another request. A completed retry
-updates both schedules that currently use GeoClue; it never copies its
-coordinates into saved manual settings.
+Latitude must be between −90 and 90; longitude between −180 and 180. Use plain
+decimal coordinates such as `40.7128` and `-74.0060`. The pair `0, 0` is a valid
+location, not a way to clear it. **Clear location** removes the saved manual
+location from use; choosing a solar schedule without a usable location shows
+an explanation instead of inventing sunrise and sunset.
 
-At extreme latitudes, a date may have no sunrise or no sunset. HyprShelld
-reports that condition and keeps the appropriate polar-day or polar-night
-state instead of inventing a transition.
+The same solar choices exist in Night Light, with different visible labels:
+**Current location** / **Manual coordinates**, **Use coordinates** and **Clear**.
+The two schedules have separate saved manual coordinates and do not overwrite
+one another.
+
+Solar calculations run locally. Manual coordinates are saved in your local
+HyprShelld preferences; a GeoClue result is used for scheduling without being
+copied into the manual fields. HyprShelld does not make its own IP-geolocation
+or weather requests. Check GeoClue and its configured providers' privacy
+settings separately; a local solar calculation is not a no-network guarantee
+for obtaining a location. Use manual coordinates to avoid that dependency.
+
+At extreme latitudes, there may be no sunrise or sunset on a date. HyprShelld
+reports the missing transition and uses the calculated polar-day or polar-night
+state. It does not invent a daily transition.
+
+### Desktop preference compatibility
+
+If **Automatic → Desktop** stays dark, first try explicit **Light**. A light
+Qt widget palette alone is not a reliable desktop light-mode preference.
+
+The shared desktop observer supports a session environment with
+`XDG_CURRENT_DESKTOP=Hyprland` and an explicit
+`QT_QPA_PLATFORMTHEME=xdgdesktopportal` (`flatpak` and `snap` are accepted
+aliases). It follows the light/dark preference of an already running desktop
+portal, including later preference changes. It does not start that portal.
+
+Generic Qt and the checked qt6ct configuration supply no usable shared
+preference. Other theme selectors, selector lists or desktop combinations
+also use the dark fallback. A missing portal or an unspecified/invalid portal
+preference resolves to dark. Use **Light**, **Dark** or **Custom schedule** in
+those environments rather than changing unrelated Qt styling to force a mode.
+
+When the shared configuration service is unavailable or incompatible, visible
+HyprShelld applications use their local fallback: an available fixed-mode choice
+still wins, otherwise automatic mode uses the local schedule or Qt preference.
+Paired wallpaper automation waits for shared mode information. If a selected
+schedule has no usable result, automatic appearance falls back to the desktop preference, then
+dark; the schedule card still reports the problem.
 
 ## Configure Night Light
 
-Night Light requires `hyprsunset`. Turn it on to warm the display, then choose
-the temperature behavior:
+Night Light warms the display through
+[hyprsunset](https://wiki.hypr.land/Hypr-Ecosystem/hyprsunset/). The required
+software is included in the project's [installation requirements](installation.md).
+Do not run another `hyprsunset` owner alongside this feature.
 
-- With **Automatic schedule** off, the selected filter temperature is applied
-  continuously.
-- With **Automatic schedule** on and **By time** selected, separate night and
-  day temperatures are applied at the saved dark and light times. The initial
-  schedule is 20:00 to 06:00, with 4000 K at night and 6500 K during the day.
-- With **Sunrise & sunset** selected, the same manual-coordinate and GeoClue
-  choices described above determine the solar schedule. **Gradual sunset**
-  blends between the saved night and day temperatures through twilight rather
-  than changing once at the transition.
+1. In the **Night Light** card, turn the switch on.
+2. Leave **Automatic schedule** on for day/night temperatures, or turn it off
+   for a continuous **Filter** temperature.
+3. Adjust the temperature sliders. Lower Kelvin values are warmer.
+4. Check **Status → Filter** for the applied temperature and **State** for an
+   error or pending change.
 
-Lower Kelvin values are warmer. Settings validates the complete temperature
-pair before saving it, including that the night value cannot be cooler than
-the day value. The status panel reports the current applied temperature,
-sunrise, sunset, and next scheduled transition when those values are
-available.
+Temperature sliders save on release or keyboard adjustment. The night/filter
+range is 2500–6000 K; day temperature may range from the selected night value
+up to 10000 K. The sliders move in 100 K steps. Night cannot have a higher
+Kelvin value than day; raising night above the current day value also raises
+day to match.
 
-The Night Light schedule remains saved while the filter is off. This allows
-automatic shell colors to follow it without forcing display warming, and it
-lets the previous filter behavior return when Night Light is enabled again.
-Location failures and **Retry location** remain available for that automatic
-schedule even while the filter is off.
-The custom appearance schedule and Night Light schedule are separate records;
-editing one does not rewrite the other.
+### Schedule warming by time
 
-## Runtime ownership and upstream boundary
+1. Turn on **Automatic schedule** and choose **By time**.
+2. Set **Dark from** and **Light from** using a 24-hour clock.
+3. Finish editing each field by pressing Enter or moving focus away. Each
+   valid changed time saves with the other saved time; there is no **Apply
+   times** button in this card.
+4. Adjust **Night** and **Day** temperatures and review **Next change**.
 
-HyprShelld calculates fixed-time and solar transitions itself, then asks
-`hyprsunset` to apply the target temperature using the official
-`hyprctl hyprsunset` IPC commands. It does not replace or generate
-`~/.config/hypr/hyprsunset.conf`.
+Night Light begins with a 20:00–06:00 schedule, 4000 K at night and 6500 K by
+day. The feature itself starts disabled, even though **Automatic schedule**
+starts on. Fixed-time scheduling works without a location service.
 
-The current command contract targets hyprsunset 0.4.0 with Hyprland 0.56.2. It
-starts the companion with `hyprsunset --temperature <kelvin>` and changes or
-clears the filter with `hyprctl hyprsunset temperature <kelvin>` and
-`hyprctl hyprsunset identity`. CMake verifies executable presence rather than
-the installed command version, so an incompatible command interface can still
-fail at runtime.
+### Schedule warming by the sun
 
-This division is intentional. The current upstream `hyprsunset` interface
-supports temperatures and time-based profiles but does not provide native
-sunrise/sunset scheduling. Upstream solar-schedule work is tracked in
-[hyprsunset pull request #72](https://github.com/hyprwm/hyprsunset/pull/72).
-Keeping solar math in HyprShelld also lets the shell palette and display filter
-share a result without duplicating network lookups or requiring Settings to
-stay open.
+1. Turn on **Automatic schedule** and select **Sunrise & sunset**.
+2. Choose **Current location** for GeoClue, or **Manual coordinates** and
+   enter both values, then choose **Use coordinates**.
+3. Leave **Gradual sunset** on to blend through twilight, or turn it off for
+   an immediate day/night temperature change.
+4. Review **Sunrise**, **Sunset**, **Next change** and the applied filter.
 
-When Night Light is enabled and no `hyprsunset` process is already running,
-HyprShelld starts one and owns that child process. Disabling Night Light first
-requests the identity transform and then stops only the process HyprShelld
-started. If another session already owns a `hyprsunset` process, Settings
-reports **Managed by another hyprsunset session** and does not take it over or
-mutate its temperature. Stop the other owner before asking HyprShelld to
-manage Night Light.
+**Gradual sunset** is initially on but only affects solar scheduling. It does
+not animate the shell palette or a wallpaper transition. Manual coordinates
+and location failures behave as described above.
 
-The Arch `hyprsunset` package also installs a user service. Do not enable that
-service while HyprShelld owns Night Light. If it is already enabled or running,
-stop and disable it before turning on HyprShelld Night Light:
+### Use one schedule without warming the display
+
+Keep Night Light's **Automatic schedule** on, set its times or location, and
+select **Color mode → Automatic → Night Light**. Leave the Night Light switch
+off if you want only the shell and paired wallpapers to change.
+
+Turning the filter off preserves its schedule and temperatures. An automatic
+solar Night Light schedule can still request GeoClue while the filter is off,
+including when color mode is fixed. To stop that location use, change the
+Night Light schedule to **By time** or **Manual coordinates**, or turn off
+**Automatic schedule**; also check whether the custom appearance schedule
+uses GeoClue.
+
+### Stop automatic changes or return to defaults
+
+Choose fixed **Light** or **Dark** to stop automatic mode switching. Turn the
+Night Light switch off to stop display warming. Turning off **Automatic schedule**
+alone does not stop an enabled filter: it makes the night/filter temperature
+continuous.
+
+These cards have no combined reset button. Their starting values are:
+
+- Color mode **Dark**, automatic source **Desktop**, dormant custom **Time**
+  schedule 18:00/06:00.
+- Night Light off, **Automatic schedule** on, **By time** at 20:00/06:00,
+  temperatures 4000 K/6500 K, **Gradual sunset** on.
+- Both schedules use manual location with no saved coordinates.
+
+You can restore individual values through their controls. Select the relevant
+automatic or solar method to reveal its fields, and clear a manual location
+through its card. Temperature controls require Night Light to be enabled;
+enabling it applies the filter, so leave it off afterward if you want the initial
+behavior. The compositor's **Reset to defaults** and **Reset colors…** do not
+reset these schedules.
+
+## Location failures
+
+**Finding your location…** means a request is underway. If the card reports
+permission denied, unavailable service or an unusable result:
+
+1. Check that the optional Arch `geoclue` package and your location provider
+   are available, and allow access if your desktop asks for permission.
+2. Choose **Retry location** in the affected card. This can ask for permission
+   again; a request already underway is not duplicated.
+3. Use manual coordinates or fixed times if you do not want system location.
+
+Permission denial or a request stopped by the location service does not cause
+repeated authorization prompts. Other failures use a bounded four-attempt
+retry sequence. An explicit retry does not change saved schedules and updates
+both schedules currently using GeoClue. It does not copy a result into the
+manual fields.
+
+Without a usable automatic Night Light schedule, the filter is not applied;
+its saved temperatures and enabled choice remain available for repair. Mode
+switching reports its own schedule status separately from a filter failure.
+
+<a id="runtime-ownership-and-upstream-boundary"></a>
+
+## Avoid conflicts with another Night Light app
+
+HyprShelld starts `hyprsunset` only when the filter needs to run and no other
+process with that name is running for the same user. An existing owner produces
+**Managed by another hyprsunset session**; HyprShelld does not take it over,
+stop it or change its temperature. Stop the other owner using whatever started
+it before asking HyprShelld to manage the filter.
+
+If you deliberately want HyprShelld to replace an enabled standalone systemd
+user service, inspect it first:
+
+```sh
+systemctl --user status hyprsunset.service
+```
+
+Only if this is the owner you intend to stop, disable that service:
 
 ```sh
 systemctl --user disable --now hyprsunset.service
 ```
 
-Theme scheduling remains available if display-temperature application fails.
-An unavailable or failed Night Light runtime is reported separately and does
-not rewrite the saved color mode or schedule.
+This command does not stop a copy launched by another shell or a compositor
+startup command. Remove its startup action through the owning configuration
+instead of killing unrelated processes.
+
+Disabling Night Light requests a neutral display transform and stops only the
+process HyprShelld started. HyprShelld calculates its own schedules and does
+not replace `~/.config/hypr/hyprsunset.conf`. Failed temperature application is
+reported separately from mode scheduling; it does not rewrite your saved choices.
+
+Night Light belongs to the independently activatable configuration service.
+Closing Settings does not stop it, and reopening Settings after stopping the
+shell can start that service and resume a previously enabled filter or saved
+GeoClue schedule. If you want those features to remain off, disable them before
+stopping the shell. See [Managing HyprShelld](managing.md).
 
 ## Required software
 
-Source configuration and the installed runtime require:
+The current package targets `hyprsunset` 0.4.0 with Hyprland 0.56.2. It requires
+`hyprsunset`, `hyprctl` from the `hyprland` package, and `pgrep` from `procps-ng`
+to check for an existing owner. An incompatible or unavailable executable can
+still produce a runtime error even if Settings opens.
 
-- [`hyprsunset`](https://github.com/hyprwm/hyprsunset), the display-temperature
-  daemon, supplied by the Arch `hyprsunset` package;
-- `hyprctl`, supplied by the Arch `hyprland` package, for `hyprsunset` IPC; and
-- `pgrep`, supplied by the Arch `procps-ng` package, so HyprShelld can detect
-  an existing daemon before starting its own.
+`geoclue` is optional. Manual coordinates and fixed times work without it.
+Missing `hyprsunset` disables Night Light controls, while independent custom
+appearance scheduling remains available. See [Installation](installation.md)
+for version requirements rather than installing arbitrary replacements.
 
-The Arch `geoclue` package is an optional runtime integration. Fixed-time
-schedules and manual coordinates work without it. If **Current location** is
-selected without a usable GeoClue daemon or permission, the schedule remains
-saved and reports the location failure with an explicit retry action.
-
-The [local Arch development recipe](packaging.md) declares the three hard
-runtime packages above and optional `geoclue`. CMake also checks for the
-executables on the build host. Package installation and live-session
-qualification remain separate from those build checks.
-
-Return to the [HyprShelld User Guide](index.md).
+Return to the [User Guide](index.md), [Appearance](appearance.md),
+[Colors](colors.md) or [Wallpaper](wallpaper.md).

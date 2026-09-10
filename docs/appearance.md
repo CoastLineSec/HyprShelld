@@ -1,24 +1,38 @@
 # Appearance
 
-The **Appearance** page changes a reviewed set of common Hyprland visuals,
-existing custom animation curves, and animation rules through HyprShelld's
-managed compositor configuration. **Visuals** and **Animations** are local tabs
-over one draft: Discard, Reset, Save, conflict handling, and recovery apply to
-the complete Appearance domain. These are desired managed values, not a reading
-of every value effective in the running session. In particular, the user-owned
-`user-custom.lua` is loaded after the managed modules and can override them.
+[User guide](index.md) · [Settings basics](settings.md)
 
-The same page also selects HyprShelld's light, dark, or automatic shell palette
-and configures the `hyprsunset`-backed Night Light. Those core settings are
-independent of this managed Hyprland draft and do not require compositor
-takeover. See [Appearance automation and Night Light](appearance-automation.md)
-for desktop, fixed-time, solar, and shared Night Light scheduling, location
-privacy, and runtime dependencies.
+Open **Settings → Appearance** to personalize the shell or change managed
+window effects. These are separate settings: changing light/dark mode or shell
+colors does not require taking over your Hyprland configuration.
 
-Appearance becomes editable only after HyprShelld manages the Hyprland
-entrypoint and the active desired-state revision is current. If management has
-not started, open **Displays**, read the takeover confirmation, and choose
-whether to allow it. Appearance never starts takeover implicitly.
+## Choose what to personalize
+
+| I want to… | Open |
+| --- | --- |
+| Use light or dark mode, or switch automatically | [Appearance schedules](appearance-automation.md) |
+| Choose an accent, extract wallpaper colors, or use the picker | [Appearance → Colors](colors.md) |
+| Warm the display at night | [Night Light](appearance-automation.md#configure-night-light) |
+| Change shell border geometry or spacing | [Bar](bar.md) |
+| Select pictures, a day/night pair, or a rotating folder | [Wallpaper](wallpaper.md) |
+| Change window blur, opacity, shadows, glow, or animation rules | The managed window controls below |
+
+Light/dark mode selects which palette to use. Colors supplies that palette.
+Wallpaper can follow the same mode or rotate independently. Night Light changes
+display warmth, not the saved palette or wallpaper image.
+
+## Before changing window effects
+
+The **Visuals** and **Animations** tabs share one managed Hyprland draft.
+Discard, Reset, Save, conflict handling, and recovery apply to that whole draft,
+not to the separate shell color and scheduling preferences.
+
+Managed controls require HyprShelld to manage the Hyprland entrypoint and have
+a usable current configuration. If they are unavailable, read
+[Before managing Hyprland](getting-started.md#before-managing-hyprland) before
+deciding whether to take control in **Displays**. Appearance never starts that
+process implicitly. The values shown are managed choices, not a reading of
+every live value; your loaded-last `user-custom.lua` can override them.
 
 ## Visual choices
 

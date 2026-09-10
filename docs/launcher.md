@@ -1,23 +1,423 @@
 # Searchd launcher and Search bar
 
-Searchd provides two interfaces backed by the same native
-`hyprshelld-searchd` service. The **Full launcher** is a category-driven control
-panel; the compact **Search bar** automatically searches enabled sources in
-separate sections. `hyprshelld-surfaced` owns both presentations, their focus,
-and output routing.
+Searchd opens applications, finds selected files and folders, takes you to
+Settings, and sends a deliberate Web search to your browser. Choose a spacious
+**Full launcher** or a compact **Search bar**. Both use the same preferences;
+you do not need to configure two search systems.
 
-The Launcher button and **Super+Space** use the default interface selected in
-**Settings → Searchd**. The `hyprshelld:full-launcher` and
-`hyprshelld:search-bar` global dispatchers remain available for explicit custom
-shortcuts. The **Experience** tab also provides **Open Full launcher** and
-**Open Search bar** actions so either mode can be opened immediately without
-changing the default. Repeating the same action on the same display closes it.
-Searchd reuses one surface window when the requested mode changes, and never
-leaves a second hidden launcher behind. An explicit requested display wins,
-followed by the focused display and then the first available display.
+Applications and the Web result are enabled by default. File and folder search,
+all content and metadata extraction, and broader filesystem access start off.
+Your files are not indexed until you choose folders and save an enabled
+file-search configuration.
 
-On Hyprland 0.56.2 with Lua configuration, the corresponding terminal commands
-use a single Lua dispatcher expression:
+## Open Searchd
+
+Searchd's visible interfaces require a running HyprShelld shell in an active
+Hyprland session. See [Starting and stopping HyprShelld](managing.md) if the
+bar is not running. Opening Settings alone does not open a launcher surface.
+
+- Select the Launcher button on the bar to open your default interface.
+- In **Settings → Searchd → Experience**, select **Open Full launcher** or
+  **Open Search bar** to open either mode on the focused display without
+  changing the default.
+- Use **Super+Space** when the [managed shortcut](#managed-shortcut) is active.
+
+Repeating the same open action on the same display closes Searchd. Requesting
+the other mode switches the existing surface instead of opening a second one.
+Without an explicitly selected display, it uses the focused display, then the
+first available display. Press **Escape** or use the Close button to dismiss it.
+
+<a id="current-development-scope"></a>
+
+## Choose an interface
+
+### Full launcher: select a category first
+
+The Full launcher opens on **Applications**. Select **Files**, **Folders**,
+**Settings**, or **Web** before searching that source. There is no combined
+All-sources search. A Settings result opens the relevant page or control.
+Applications also has its own Favorites and app-category browsing.
+
+![Full launcher with an application grid and visibly selected Applications category.](assets/guides/searchd-full.png)
+
+*Actual interface with sample applications. Select a top-level category to
+change where the query searches.*
+
+### Search bar: type across enabled sources
+
+The Search bar shows separate **Applications → Files → Folders → Web**
+sections. This order stays fixed even if sources finish at different times.
+Settings results are not included.
+
+![Compact Search bar showing separate application, file, folder, and Web results.](assets/guides/searchd-bar.png)
+
+*Actual interface with sample data. File and folder search is enabled for this
+example; it is off by default.*
+
+**Enter in the query field** opens the first available result in section order.
+If an earlier enabled source is still searching, Enter does nothing; it does
+not jump to Web or arrange a delayed launch. Press Enter again after results
+arrive, or deliberately select the Web result. Enter on a focused result
+requests that result regardless of other sources still loading.
+
+## Configure Searchd in Settings
+
+Open **Settings → Searchd**, or use:
+
+```bash
+hyprshelld-settings --route settings.searchd
+```
+
+The page has four tabs:
+
+- **Experience:** select **Full launcher** or **Search bar** under **Default
+  interface**. This choice saves immediately.
+- **Applications:** turn **Application results** on or off and edit Favorites.
+  The switch saves immediately; Favorites use their own Save button.
+- **Files & folders:** use **Save folders** for folder/traversal changes and
+  **Save content indexing** for extracted sources, input size, and excerpts.
+- **Web:** turn **Web search result** on or off and select **Search engine**.
+  Both changes save immediately.
+
+If a save fails, read the warning before continuing; a selected control is not
+proof that it was saved. Conflicting Favorites or file-search changes offer
+**Load newer** or **Keep draft**. Review before keeping a draft against the
+newer saved values; changes are not merged automatically. General
+[Settings guidance](settings.md) explains read-only controls and recovery.
+
+## Browse and filter
+
+In the Full launcher's **Applications** category:
+
+1. Choose **Favorites**, **All**, or Development, Internet, Office, Graphics,
+   Audio & Video, Games, System, Utilities, or Other.
+2. Start typing to filter the selected application category. Search matches
+   names and application-provided descriptive text, including partial names.
+3. Select an app, or move through the grid with arrow keys and press **Enter**
+   to open it.
+
+For an app with additional actions, select its **More actions** button or
+focus its tile and press **Menu** or **Shift+F10**. The drawer lists the actions
+provided by that application, such as opening a new window; it does not invent
+actions for apps that do not provide them. Arrow keys move within the drawer,
+Enter or Space activates an action, and Escape closes the drawer first.
+
+**Ctrl+F** returns focus to the query field. In the top-level source picker,
+arrow keys change categories and **Tab** moves to the query field. **Down**
+from the query enters the results. Result lists support **Home/End** and scroll
+to the selected item.
+
+A successful launch closes Searchd. A rejected request keeps it open with an
+explanation, so you can retry or choose something else. Application visibility
+and available actions follow the installed desktop entries; Searchd is not a
+shell-command runner and does not search clipboard history.
+
+## Favorites
+
+1. Open **Settings → Searchd → Applications**.
+2. Find an installed app in **Add applications** and select it.
+3. Use the up/down buttons to change its position or **×** to remove it.
+4. Select **Save favorites** to save the whole list in that order.
+
+You can keep up to **64 unique applications**. **Restore defaults** immediately
+resets Favorites to an empty list; it does not uninstall applications.
+
+Missing applications stay listed in Settings as **Missing application ·
+desktop ID preserved**. Select **Repair** and choose an installed replacement,
+or remove the missing favorite and save. Searchd omits missing apps from the
+grid without deleting their saved positions. Reinstalling the matching
+application makes its favorite available again. Turning **Application results**
+off also preserves the list.
+
+## Search files and folders
+
+### Choose what may be indexed
+
+1. Open **Settings → Searchd → Files & folders** and select **Add folder**.
+   Choose an existing folder you want to search, such as Documents, rather
+   than your entire home or filesystem.
+2. Add exclusions under **Literal root-relative exclusions**. For a root of
+   Documents, `private` excludes its `private` child and descendants;
+   `projects/private` excludes that specific subtree. Select **Exclude**.
+3. Leave **Traversal and privacy** options off unless you need them.
+4. Turn on **Search files and folders**, then select **Save folders**.
+5. Wait for the index status. Search a filename in **Files**, a directory name
+   in **Folders**, or use the compact Search bar.
+
+The root must be a real directory, not a path through symbolic links. At least
+one folder is required to enable search. Use the up/down and remove buttons to
+organize the saved list. Up to 64 folders and 256 exclusions per folder are
+supported; smaller, non-overlapping selections are easier to maintain.
+
+Exclusions are literal paths relative to one selected root, not glob patterns:
+`*.pdf` does not mean all PDFs. Do not add a leading/trailing slash, `.` or `..`
+path segment. An exclusion on one root does not exclude an independently
+selected overlapping root; review every selection containing private data.
+
+The baseline index stores the basename, relative parent folder, file-or-folder
+kind, size, modification time, and the root identity/exclusion policy needed to
+maintain it. Names and relative parent paths are searchable without reading
+contents. Absolute folder choices remain saved in your settings.
+
+### Open a result
+
+Select a file to open it with the system's associated application, or a folder
+to open it in the file manager. Use **Show in Folder** to locate an item.
+With a result focused, **Menu** or **Shift+F10** requests its secondary action
+when one is available.
+
+Searchd checks that the item is still allowed and present when you open it.
+If it was moved, removed, or excluded since the search, refresh results rather
+than repeatedly activating the old row. A system handler is required; Searchd
+does not provide its own file viewer or file manager.
+
+### Broaden filesystem access only when needed
+
+Every option below defaults off and is saved with **Save folders**:
+
+| Setting | What it allows |
+| --- | --- |
+| Include hidden items | Dot-prefixed files and folders inside selected roots, including hidden configuration and repositories |
+| Follow symbolic links | Links whose resolved targets remain beneath the accepted root; loops and disallowed targets are rejected |
+| Include nested mounted filesystems | Other local filesystems mounted beneath a selected root |
+| Allow remote and network filesystems | Filesystems normally excluded by the remote/virtual-filesystem policy; reading a remote mount can contact its server |
+
+These options are independent. Reaching a remote mount nested inside a root
+may require both mount traversal and remote-filesystem access. Remote access
+can be slow, unavailable, or reveal filenames to the mount's server; a local
+index does not hide network-mounted source data from that server.
+
+### Enable content or metadata search
+
+All extracted sources default off. Scroll below the folder controls, select
+only the sources you need, choose **Maximum extracted input size**, then
+select **Save content indexing**. This is separate from **Save folders**.
+
+- **Text and markup contents**, **Source-code contents**, and **PDF, ODF, and
+  OOXML document contents** read supported file text.
+- **Document title, author, subject, and keywords** reads only those four
+  properties, independently of document text.
+- **Photo, music, and video metadata** reads the descriptive fields listed
+  [below](#media-types-and-fields).
+- **Embedded GPS location** also allows place names and coordinates from
+  supported photos. It requires media metadata and switches off when media
+  metadata is turned off.
+- **Textual user tags and extended attributes** reads bounded textual `user.*`
+  attributes, not system, security, trusted, or non-text values.
+- **Show matched excerpts** displays short matching snippets. It requires at
+  least one extracted source and starts off.
+
+Extraction increases CPU use, storage, and rebuild time. It does not perform
+OCR, execute macros or embedded objects, fetch external XML resources,
+recursively unpack arbitrary archives, enrich results online, or send telemetry.
+Document and media extraction is limited to the
+[listed file types](#file-types-for-content-search); textual user attributes
+are independent.
+
+## Maintain or remove the index
+
+The **Files & folders** status card shows indexed files and folders, files
+with content or metadata, stored size, last successful update, selected-folder
+health, and skipped-item reasons. Content/metadata counts count each file once
+per group, not each extracted field. Folder health may briefly be pending
+after a settings change; retained counts are not reassigned to new folders.
+
+| Status or action | What to do |
+| --- | --- |
+| Building the first index / Updating the index | Wait for completion; larger folders or enabled extraction take longer |
+| Index ready | The current index and automatic watches are available |
+| Changes may be delayed | Automatic watch coverage is incomplete; use **Rescan now** to catch up |
+| Index partially available | Review folder health and skipped reasons; valid indexed items may still be usable |
+| Indexing failed | Correct the reported access, folder, storage, or extraction problem and select **Retry** |
+| Rescan now | Refresh using the saved folders and privacy policy |
+| Rebuild index | Explicitly reprocess every supported field using the saved policy |
+
+Ordinary updates watch selected trees and rebuild after changes. Rescan,
+Rebuild, and safe increases in search scope prepare a replacement index while
+the last usable results remain available; new results appear once it is ready.
+Privacy-tightening saves immediately withhold affected results or fields while
+the replacement is built. Large or unreadable files can be skipped without
+stopping application search. Rebuilding is not secure erasure.
+
+### Stop searching without deleting stored data
+
+Turn **Search files and folders** off and select **Save folders**. This stops
+traversal, watches, and file/folder results, but retains the stored index.
+Changing folders while search is off does not turn it on. Opening Settings can
+activate the search service and resume previously saved, enabled indexing even
+when the bar is stopped; use the saved off switch when you want indexing off.
+
+### Delete the stored index
+
+Select **Delete stored index**, read the confirmation, then confirm. This
+removes Searchd's database and companion files, **not your source files or
+folders**. Saved folders and privacy choices remain. If indexing is still
+enabled, a later **Retry**, **Rescan now**, **Rebuild index**, or saved indexing
+configuration change can build a new index. To keep indexing off, save the off
+switch before deleting.
+
+Deletion is not forensic erasure: copies may remain in backups, filesystem
+snapshots, or storage-device history. Turning off a sensitive source removes
+its derived searchable data through replacement, but is likewise not a promise
+to erase external copies.
+
+### Reset file-search preferences
+
+**Restore all defaults** resets both file-search groups immediately: search
+off, no selected folders, all traversal/content/metadata options off, excerpts
+off, and the **5 MiB** input limit. Resetting preferences is not deleting the
+retained index. Use the separate confirmed deletion action when needed.
+
+## Web search
+
+1. Open **Settings → Searchd → Web**.
+2. Keep or enable **Web search result** and choose **Search engine**.
+3. In the Full launcher select **Web**, type a query, then activate its result.
+   In the Search bar, deliberately select the final Web row to search online.
+
+The engines are **DuckDuckGo** (default), **Google**, **Microsoft Bing**,
+**Brave Search**, **Startpage**, **Ecosia**, **Yahoo**, **Qwant**, **Kagi**, and
+**Mojeek**. Searchd does not silently switch engines if one is unavailable.
+Kagi sign-in or subscription, when required, is handled in your browser;
+Searchd stores no provider credentials.
+
+Typing creates only a local result row: no network suggestions, DNS lookup,
+or browser request occurs. Activating the Web result opens the encoded query
+using your system's default Web handler. That browser and search provider then
+apply their own history, account, and privacy settings. Searchd adds no affiliate
+or browser-attribution parameters. Custom URL templates are not supported.
+
+In **Experience**, **Restore interface and provider defaults** immediately
+restores Full launcher, enabled Applications and Web, and DuckDuckGo. It does
+not reset Favorites or file-search preferences.
+
+## Shared shell border
+
+Both Searchd interfaces follow the Bar's shared border visibility, width, and
+theme color. A thicker border surrounds the content box without consuming its
+padding. In **Settings → Searchd → Experience**, select **Open border settings**
+to edit the shared controls on the [Bar page](bar.md). There is no separate
+Searchd border override. [Colors](colors.md) and [Appearance](appearance.md)
+control the shared palette and light/dark presentation.
+
+## Availability and privacy
+
+Searchd keeps no query, launch, clipboard, or frequency-based usage history.
+Queries, filenames, paths, extracted metadata, and excerpts are not written to
+its journals. Enabled extracted content and metadata are stored in its local
+index; excerpts are generated for results and not persisted. This does not
+suppress history in applications you launch or in your browser.
+
+Application, file/folder, Settings, and Web searches fail independently. If a
+catalog refresh fails, Searchd can show the last usable catalog with a warning.
+Use **Retry** to request a fresh application catalog. If no catalog is available,
+the outage is shown while Settings preserves Favorites. An unavailable
+configuration service makes preferences read-only rather than discarding them.
+
+For a missing app, check the selected category, **Application results** switch,
+and whether its normal desktop entry is installed and visible in your session.
+For missing files, check saved folders, exclusions, off switches, file type/input
+limits, and the status card before broadening access. **Retry** on a query error
+repeats that query without opening a result.
+
+If an app opens behind another window, bring it forward with your normal
+window-switching controls; foreground focus is not guaranteed.
+For general service, save, and recovery errors, see
+[Troubleshooting](troubleshooting.md).
+
+## Terminal entries
+
+Some application entries request a terminal with `Terminal=true`. Their
+terminal is selected by the system's GIO desktop integration, not a Searchd
+terminal preference. If the launcher reports that a terminal is unavailable,
+check that a terminal supported by that system integration is installed.
+
+A terminal can open normally as an application yet not be recognized by your
+desktop integration for other apps' `Terminal=true` requests. Resolution
+depends on the installed desktop libraries and terminal integration; Searchd
+does not guess custom command-line flags to work around that resolver.
+
+## File types for content search
+
+Extensions are matched case-insensitively. Unlisted formats receive no text or
+media extraction; Searchd does not infer a listed type from an unlisted file's
+contents. Names still work, as do independently enabled textual user attributes.
+
+| Source | Exact extensions |
+| --- | --- |
+| Text and markup contents | `.txt`, `.text`, `.md`, `.markdown`, `.csv`, `.tsv`, `.json`, `.xml`, `.html`, `.htm`, `.xhtml` |
+| Document contents and independently selectable properties | `.pdf`, `.odt`, `.ods`, `.odp`, `.docx`, `.xlsx`, `.pptx` |
+
+**Source-code contents** supports `.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hh`,
+`.hpp`, `.hxx`, `.m`, `.mm`, `.cs`, `.java`, `.kt`, `.kts`, `.swift`, `.go`,
+`.rs`, `.zig`, `.py`, `.pyw`, `.rb`, `.php`, `.pl`, `.pm`, `.lua`, `.js`,
+`.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.qml`, `.sh`, `.bash`, `.zsh`, `.fish`,
+`.ps1`, `.css`, `.scss`, `.sass`, `.less`, `.sql`, `.cmake`, `.dart`, `.ex`,
+`.exs`, `.erl`, `.hrl`, `.clj`, `.cljs`, `.scala`, `.r`, `.jl`, `.vim`, `.asm`,
+`.s`, `.v`, `.sv`, `.vhd`, and `.vhdl`. YAML and TOML contents are not indexed.
+
+Document properties contain only **title, author, subject, and keywords**.
+Scanned-image PDFs are not OCRed; encrypted documents are skipped. A supported
+extension does not guarantee every damaged or unusually large document can be
+read.
+
+### Media types and fields
+
+| Family | Exact extensions |
+| --- | --- |
+| Photos | `.jpg`, `.jpeg`, `.tif`, `.tiff`, `.png`, `.webp` |
+| Music | `.mp3`, `.flac`, `.ogg`, `.oga`, `.opus`, `.m4a`, `.wav` |
+| Video | `.mp4`, `.m4v`, `.mov`, `.mkv`, `.webm` |
+
+Descriptive fields are **title, subtitle, description, comment, creator,
+album-artist, album, composer, genre, date, copyright, keywords, camera-make,
+camera-model, and lens**. Not every format supplies every field.
+
+The separate location option permits **location-name, city, state, country,
+gps-latitude, gps-longitude, and gps-altitude**, only for the six photo types.
+It can expose places even when filenames do not; it is not needed for ordinary
+descriptive metadata search.
+
+### Size and extraction limits
+
+**Maximum extracted input size** offers **1, 5, 10, or 25 MiB per file**;
+**5 MiB** is the default. This bounds document and media readers; textual user
+attributes have their own limits below, independent of source-file size.
+Other safety limits are fixed. A code unit below is
+a UTF-16 text unit; some characters use two, so these are not byte limits.
+Files or fields that exceed bounds are truncated or skipped and reported in
+the indexing diagnostics.
+
+The name index is also bounded to two million entries and 128 directory levels.
+If indexing reports a resource or depth limit, select narrower folders rather
+than expecting the whole filesystem to fit in one index.
+
+| Area | Limit |
+| --- | --- |
+| Basename | 4,096 UTF-8 bytes |
+| Extracted document text | 1,048,576 code units |
+| Each document-property value | 4,096 code units |
+| PDF pages | 2,048 |
+| Document archive | 8 MiB per entry; 32 MiB expanded; 4,096 total and 512 relevant entries |
+| Media metadata | 4,096 code units per value; 32,768 per descriptive or location aggregate |
+| Textual user attributes | 64 names; 16 KiB name list; 255 bytes per name; 4 KiB per value; 64 KiB values per file; 65,536 flattened code units |
+| All extraction for one file | Two seconds including helper startup; 512 MiB address space and 8 MiB output |
+| Matched excerpt | 240 code units; not stored |
+
+A parser timeout or failure skips that extraction without stopping Applications.
+These limits contain parser faults and resource use; they are not a guarantee
+that opening an indexed document in another application is safe.
+
+## Managed shortcut
+
+The shipped **Super+Space** binding opens the default interface. It works only
+when that managed binding is part of your active Hyprland configuration: merely
+installing or starting the shell does not attach it to another shell's keymap.
+See [Shortcuts and submaps](keyboard-shortcuts.md) to change, disable, or reset
+it. Managed shortcut changes may require the next normal sign-in to take effect.
+
+You can open an interface without changing bindings. In Hyprland 0.56.2's Lua
+configuration, run the appropriate command:
 
 ```bash
 hyprctl dispatch 'hl.dsp.global("hyprshelld:full-launcher")'
@@ -25,284 +425,10 @@ hyprctl dispatch 'hl.dsp.global("hyprshelld:search-bar")'
 hyprctl dispatch 'hl.dsp.global("hyprshelld:launcher")'
 ```
 
-Settings uses the same fixed expressions after checking the registered global
-shortcuts. The old `dispatch global NAME` syntax is not valid for Lua
-configuration; see the official [hyprctl dispatch documentation](https://wiki.hypr.land/configuring/core/advanced-configuration/using-hyprctl/#dispatch).
+The last command opens the saved default. These actions require the running
+shell's registered global shortcuts; the older `dispatch global NAME` syntax
+is not the Lua form. The same action names can be used for explicit custom
+shortcuts without changing the default interface.
 
-## Current development scope
-
-The compact Search bar runs enabled local providers concurrently and presents
-them in the fixed order **Applications → Files → Folders → Web**. Settings
-results never appear there. Provider-local scores are not blended across
-sections, and a failed or disabled provider cannot reorder the others.
-
-Enter in the query field activates the first available result in that order.
-If an earlier enabled provider is still searching, Enter does nothing: it
-does not skip to Web or queue an activation for later. Press Enter again after
-the local results arrive, or deliberately select the Web row to search there.
-A focused result row always activates that row, even while other providers
-are still searching.
-
-The Full launcher exposes exactly **Applications**, **Files**, **Folders**,
-**Settings**, and **Web** at its top level. The user deliberately selects one
-of them, and every query is restricted to that visible source; there is no
-automatic All-providers mode. Applications remains the initial source and
-retains Favorites and its inner application categories.
-
-Arrow keys in the source picker move between categories without taking focus
-away from it; Tab moves to the query field. Result-list arrows and Home/End
-scroll to the selected result, including rows outside the current viewport.
-Query errors offer Retry without changing the query or opening a result.
-Applications Retry refreshes the actual catalog before repeating the search.
-
-File and folder traversal stays off until informed opt-in and at least one
-selected root. The baseline index stores and searches bounded local names and
-operational fields. Hidden entries, symlink traversal, nested mounts, remote
-filesystems, text/markup content, source-code content, PDF/ODF/OOXML document
-content, document title/author/subject/keywords, media metadata, embedded GPS
-location, textual `user.*` extended attributes, and matched excerpts are
-independent, default-off controls. GPS location requires media metadata and is
-forced off with it. The exact media extension allowlist is `.jpg`, `.jpeg`,
-`.tif`, `.tiff`, `.png`, `.webp`, `.mp3`, `.flac`, `.ogg`, `.oga`, `.opus`,
-`.m4a`, `.wav`, `.mp4`, `.m4v`, `.mov`, `.mkv`, and `.webm`; embedded GPS
-applies only to the six photo extensions. Extended attributes are bounded text from files already
-authorized by the root and traversal policy. Extracted input is bounded to the
-selected 1, 5, 10, or 25 MiB per-file limit, with 5 MiB as the default. Excerpts
-cannot be enabled without an extracted source. Settings lists the exact
-supported extensions and fields rather than implying universal document
-support.
-
-Searchd supervises extraction in short-lived internal helper processes. All
-enabled extractors share one two-second per-file deadline, including helper
-startup; cancellation or expiry stops the helper even inside native parsing.
-Each helper is limited to 512 MiB of address space and 8 MiB of protocol output,
-cannot create network sockets or child processes, and receives only the
-already-authorized file descriptor. A parser crash, timeout, or resource failure
-is reported for that file without stopping Applications or later indexing.
-Native diagnostics and partial failed results are discarded. This is fault and
-resource isolation, not a filesystem security sandbox. Extraction stays off by
-default.
-
-The visible version-1 media field allowlist is `title`, `subtitle`,
-`description`, `comment`, `creator`, `album-artist`, `album`, `composer`,
-`genre`, `date`, `copyright`, `keywords`, `camera-make`, `camera-model`, `lens`,
-`location-name`, `city`, `state`, `country`, `gps-latitude`, `gps-longitude`, and
-`gps-altitude`; the final seven fields require the separate location option.
-Settings also discloses the fixed extractor bounds: a 4,096-byte UTF-8 basename,
-1,048,576-code-unit document text, 4,096-code-unit document-property values,
-2,048 PDF pages, 8 MiB per archive entry, 32 MiB expanded per archive, 4,096
-total and 512 relevant archive entries, 4,096 code units per media value, and
-32,768 code units per media aggregate. User attributes are limited to 64 names,
-a 16 KiB name list, 255 bytes per name, 4 KiB per value, 64 KiB of values per
-file, and 65,536 code units of flattened text. All extractors share a two-second
-per-file budget; optional excerpts are capped at 240 code units and are not
-persisted.
-
-Searchd reports its committed generation, total file/folder counts, distinct
-files-with-content and files-with-metadata counts, per-configured-root health,
-storage size, last update, skipped items, and maintenance state. A file is
-counted once per extracted aggregate even when it contributes several fields.
-Per-folder health is shown only for the exact saved folder configuration;
-while Searchd catches up, Settings explains that updated health is pending.
-Changing folders while indexing is off does not relabel old per-folder counts,
-and the retained index totals remain visible for the separate Delete action.
-Content and properties are extracted locally into the private SQLite index;
-Searchd performs no OCR, executable document content, network enrichment, or
-telemetry. Safe policy broadening and manual Rescan/Rebuild build a replacement
-generation while the last committed results remain searchable; newly eligible
-results appear only after the replacement commits. Privacy-tightening changes
-revoke affected fields immediately while their replacement is built. Searchd installs bounded recursive
-filesystem watches before building the matching generation, then automatically
-rebuilds after a short debounce when a watched tree changes. A completely
-indexed and watched generation reports **Ready**; incomplete watch coverage is
-honestly reported as **Changes may be delayed** so **Rescan now** remains an
-explicit catch-up path.
-
-**Rescan now** is the ordinary catch-up action. **Rebuild index** is a distinct,
-deeper explicit request to reprocess every supported field. Both currently use
-the safe full replacement-generation primitive and leave the lifecycle snapshot
-as the authority for completion. Rebuild is not a secure-erasure action; stored
-index deletion remains separate and confirmation-gated.
-
-Settings search uses a build-checked catalog of authored destinations and
-control anchors. Result rows carry opaque capabilities instead of route IDs,
-QML filenames, or commands. File and folder rows likewise carry no actionable
-path; Open and Show in folder resolve a short-lived, caller-bound capability
-inside Searchd and revalidate the configured root.
-
-The fixed Web list is DuckDuckGo, Google, Microsoft Bing, Brave Search,
-Startpage, Ecosia, Yahoo, Qwant, Kagi, and Mojeek, with DuckDuckGo as the
-default. Typing constructs only a local display row. Searchd opens the encoded
-query in the default browser only after explicit activation. No DMS source,
-schema, controller, service, or implementation is used.
-
-## Configure Searchd in Settings
-
-Open **Settings → Searchd**. **Experience** chooses the default Full launcher
-or Search bar; its two Open buttons let you try either without changing that
-choice. **Applications** can turn application results off without discarding
-your saved Favorites.
-
-Under **Files & folders**, add and order explicit folders. Exclusions are
-literal root-relative prefixes, such as `.git` or `projects/private`, not
-shell glob patterns. Enabling file search requires at least one folder.
-Folders, exclusions, and traversal policy are saved together; content and
-metadata indexing has a separate save action. A conflicting saved change
-requires review, not an automatic merge.
-
-The baseline name index records each basename, root-relative parent folder,
-file-or-directory kind, size, modification time, and the selected-root
-identity and exclusion policy needed to maintain it. Optional extracted
-contents and metadata are separate from these operational fields.
-
-Turning the file-search master off stops traversal, watching, and file/folder
-results but retains the stored index. **Delete stored index** is a separate
-confirmed action, not forensic erasure. **Restore all defaults** resets both
-folder/traversal and extraction preferences: search off, no roots, every
-traversal/content/metadata option off, excerpts off, and a 5 MiB per-file limit.
-Resetting preferences is not deleting the retained index.
-
-The **Web** tab enables the explicit browser result and selects its engine.
-DuckDuckGo is the default; Kagi authentication, if required, stays in the
-browser. No provider is contacted while you type.
-
-## Browse and filter
-
-Choose **Favorites**, **All**, or one of the fixed Development, Internet,
-Office, Graphics, Audio & Video, Games, System, Utilities, and Other categories.
-Typing in the filter performs a bounded query over application names and safe
-Desktop Entry display metadata.
-Exact, prefix, word-prefix, substring, and bounded subsequence matches are
-ranked deterministically by Searchd, not re-sorted in QML.
-
-Keyboard and pointer selection use the same application identity. Arrow keys
-move through the responsive grid, Enter opens the selected application, and
-Escape closes the surface. Applications that declare Desktop Entry actions
-offer those actions in a secondary drawer. A successful activation closes
-the Full launcher; a rejection leaves it open with the selection and a
-structured error visible so it can be retried.
-
-Declared actions use their localized Desktop Entry names. Their icon field is
-intentionally empty in this version: GDesktopAppInfo exposes action IDs and
-localized names but no action-icon accessor, and Searchd does not reparse action
-groups through a second, potentially inconsistent implementation.
-
-Searchd delegates Desktop Entry discovery and activation to the system GIO
-implementation. This preserves standard visibility, localization, working
-directory, field-code, D-Bus activation, terminal, and declared-action
-semantics. The public interface accepts only a catalog desktop ID, an optional
-declared action ID, and an optional bounded Wayland activation token. It never
-exposes or accepts an `Exec` line, arbitrary arguments, a shell command, or a
-Desktop Entry source path.
-
-The current Quickshell 0.3.1 surface host does not expose a compositor-issued XDG
-activation token, so the live surface uses the contract's empty optional-token
-path. Search1 and the GIO adapter already validate and preserve a nonempty
-token end to end for a future host API. Live acceptance must therefore verify
-focus behavior for applications launched through the current empty-token path;
-the UI does not claim token-backed focus activation in this release.
-
-## Terminal entries
-
-Searchd does not invent a terminal command or configurable flag. For a Desktop
-Entry with `Terminal=true`, the pinned GIO implementation owns resolution and
-returns `terminal-unavailable` when it cannot find a supported terminal.
-
-The current Arch qualification uses GLib 2.88.3, Ghostty 1.3.1-2, and Kitty
-0.48.2-1. This system has no `xdg-terminal-exec`. An isolated fake-executable
-test proves that GLib selects Ghostty with its supported `-e` contract and that
-the application arguments and activation token reach the child unchanged. The
-same Kitty-only test fails closed as `terminal-unavailable` because GLib 2.88's
-terminal fallback list does not include Kitty; Searchd deliberately does not
-guess a Kitty adapter behind GIO. This limit affects `Terminal=true` entries,
-not Kitty's ordinary `Terminal=false` application entry. The behavior is pinned
-by `qualifiesCurrentArchGhosttyAndKittyTerminalResolution` in the Searchd GIO
-adapter test and must be requalified when the supported GLib version changes.
-
-## Favorites
-
-Open **Settings → Searchd → Applications** to edit the ordered Favorites
-category. The page uses the live Searchd catalog for its picker but writes only
-through the shared HyprShelld configuration authority. Searchd observes that
-authority; it never writes configuration itself.
-
-You can add, remove, reorder, or replace favorites and save the complete draft
-in one operation. At most 64 unique, valid desktop IDs are accepted. Reset
-restores an empty list. If a saved ID is no longer installed, Settings preserves
-and labels it instead of silently deleting it; replace or remove it explicitly.
-Concurrent external changes are shown as a conflict with separate choices to
-load the current list or keep the local draft.
-
-The live Full launcher omits missing IDs from its grid while retaining their
-positions in saved configuration. Installing the matching Desktop Entry again
-makes it available without recreating the favorite.
-
-## Shared shell border
-
-The Full launcher follows the shared shell border visibility and width used by
-the Bar. Its border uses the same semantic theme color, so light, dark, and
-automatic appearance changes keep both surfaces coordinated. A thicker Launcher
-border does not consume the panel's content padding.
-
-Open **Settings → Searchd → Experience** to see the current shared-border
-status and theme color, then select **Open border settings** to reach the single
-writable control on the Bar page. There is no separate Launcher override or
-custom color value; this keeps one shell-border authority while preserving
-Launcher's responsive panel shape.
-
-## Availability and privacy
-
-`hyprshelld-searchd.service` is a D-Bus-activatable user service and a member of
-the main HyprShelld target. The shell health warning reports it as **Searchd**.
-While Searchd rebuilds its application catalog, the UI shows a
-loading state. If automatic monitoring fails, a retained complete catalog stays
-available in a degraded state with manual refresh. If no safe catalog is
-available, the surface reports the outage and Settings keeps saved favorite IDs
-visible.
-
-Applications, files/folders, Settings routes, and Web have independent bounded
-action queues as well as independent query work. A slow browser or file-manager
-handler cannot consume the application's launch capacity. Saturation is
-reported for the affected provider, and its capacity returns when its pending
-work finishes.
-
-Searchd stores no query history, launch history, or frecency data. Public
-activation accepts typed catalog identities or opaque request-bound result
-capabilities, never arbitrary commands, caller-provided file paths, Settings
-routes, or URL templates. Clipboard and command search are outside the product
-boundary. Local typing performs no network request; Web access occurs only when
-the explicit Web result is activated.
-
-For service or configuration errors, see [Troubleshooting](troubleshooting.md).
-
-## File types for content search
-
-Content indexing is a separate draft and every source defaults off. **Text and
-markup contents** supports exactly `.txt`, `.text`, `.md`, `.markdown`, `.csv`,
-`.tsv`, `.json`, `.xml`, `.html`, `.htm`, and `.xhtml`. **Source-code contents**
-supports exactly `.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hh`, `.hpp`, `.hxx`, `.m`,
-`.mm`, `.cs`, `.java`, `.kt`, `.kts`, `.swift`, `.go`, `.rs`, `.zig`, `.py`,
-`.pyw`, `.rb`, `.php`, `.pl`, `.pm`, `.lua`, `.js`, `.jsx`, `.mjs`, `.cjs`,
-`.ts`, `.tsx`, `.qml`, `.sh`, `.bash`, `.zsh`, `.fish`, `.ps1`, `.css`, `.scss`,
-`.sass`, `.less`, `.sql`, `.cmake`, `.dart`, `.ex`, `.exs`, `.erl`, `.hrl`,
-`.clj`, `.cljs`, `.scala`, `.r`, `.jl`, `.vim`, `.asm`, `.s`, `.v`, `.sv`,
-`.vhd`, and `.vhdl`. Unlisted extensions remain name-only.
-
-**Document contents** extracts text from exactly `.pdf`, `.odt`, `.ods`, `.odp`,
-`.docx`, `.xlsx`, and `.pptx`. **Document properties** independently stores and
-searches only title, author, subject, and keywords from those same seven types.
-Scanned-image PDFs are not OCRed and encrypted documents are skipped. The exact
-per-file input choices are 1, 5, 10, or 25 MiB; 5 MiB is the default. Matched
-excerpts default off and can be enabled only when at least one extracted source
-is selected.
-
-## Managed shortcut
-
-The shipped **Super+Space** record has the stable ID
-`hyprshelld.default.shell.launcher` and renders as the native Hyprland global
-dispatcher `hyprshelld:launcher`, which opens the selected default Searchd
-interface. It participates in the same sparse default,
-override, disable, and reset layers as every other managed shortcut. See
-[Shortcuts and submaps](keyboard-shortcuts.md) to change or reset a binding.
-
-Return to the [User guide](index.md).
+Related: [Bar and workspaces](bar.md) · [Settings](settings.md) ·
+[Troubleshooting](troubleshooting.md) · [User guide](index.md)
