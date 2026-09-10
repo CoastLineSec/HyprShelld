@@ -1,27 +1,52 @@
 # Input
 
-The **Input** page has local **Global**, **Devices**, and **Gestures** tabs.
-Global changes a reviewed set of Hyprland keyboard, virtual keyboard, mouse,
-pointer behavior, cursor visibility and placement, touchpad, touch-device,
-drawing-tablet orientation and mapped-region, and advanced scrolling options
-through HyprShelld's managed compositor configuration.
-Devices provides read-only session diagnostics and shows preserved saved
-per-device records. It does not add, edit, forget, reassign, reset, or test a
-device setting. Gestures authors an ordered collection of touchpad bindings
-from nine fixed actions. The separate **Hyprland > Devices** editor authors the
-complete ordered saved per-device collection with all 39 typed 0.56.2 override
-fields. Input does not expose free-form keyboard maps, key bindings, or custom
-gesture actions.
+[User guide](index.md) · [Configure Hyprland](hyprland.md)
+
+Use **Input** to adjust typing, pointer movement, touchpads, touch screens,
+tablets, cursor behavior, and touchpad gestures. Global settings and gestures
+share one local draft until you select **Save & apply**.
+
+| What you want to change | Where to go |
+| --- | --- |
+| Repeat speed, pointer sensitivity, tapping, cursor visibility | **Input → Global** |
+| Inspect connected-device names and saved-profile matches | **Input → Devices**; read-only diagnostics |
+| Add, edit, or remove one device's overrides | **Hyprland → Per-device Input → Open Device Profiles**, or **Manage device profiles** from diagnostics |
+| Create touchpad actions | **Input → Gestures** |
+| XKB layout, keymap file, physical tablet area, or other editable input options | **Hyprland → Input & Gestures → Explore category** |
+| Change shortcut chords or keyboard modes | [Shortcuts and submaps](keyboard-shortcuts.md) |
+| Tune workspace-swipe behavior | [Workspaces](workspaces.md) |
+
+The guided Global page covers everyday controls; the Hyprland category exposes
+the remaining scalar options from the supported 0.56.2 catalog. Device profiles
+are a separate saved collection, not a fourth Global tab. A control's presence
+does not prove that attached hardware supports it.
 
 Input becomes editable only after HyprShelld manages the Hyprland entrypoint
 and has a current trusted option catalog. If management has not started, open
 **Displays**, review the takeover confirmation, and decide whether to allow it.
 Input never starts takeover implicitly.
 
+## Change a global setting
+
+1. Open **Input → Global** and find the keyboard, mouse, touchpad, or other
+   relevant card below.
+2. Change the value. Disabled dependent controls retain their saved choices;
+   for example, raw cursor movement temporarily disables acceleration controls.
+3. Select **Save & apply** and read the status. Reloadable changes are applied
+   now; any saved startup-only choices are prepared for the next normal sign-in.
+4. Try the setting on your device. Input has no simulated hardware test or
+   automatic Keep/Revert countdown. If the result is unsuitable, change it back
+   and save again.
+
+Use **Discard draft** to abandon edits, or **Reset to defaults** to prepare
+the guided Global defaults **and remove all managed gestures**. Reset is not
+saved until Save & apply. It does not clear saved per-device profiles or all
+other Input-category options.
+
 ## Session device diagnostics
 
-Open **Devices** to inspect the latest authenticated query of the current
-Hyprland session. The observation is a one-time receipt rather than a live
+Open **Input → Devices** to inspect the latest checked query of the current
+Hyprland session. The observation is a snapshot rather than a live
 connection monitor, so Settings uses **Observed** and **Not observed when last
 checked** instead of claiming that a device is continuously connected or
 offline. Select **Refresh** on this tab to perform another query, or **Manage
@@ -47,8 +72,9 @@ a count summary.
 Hyprland device names are session-assigned diagnostic selectors, not stable
 hardware identities. Identical devices can receive numbered names according
 to which devices are attached and their connection order. HyprShelld therefore
-does not guess, repair, or reassign a saved selector. It preserves saved records
-without exposing an editing or Forget action.
+does not guess, repair, or reassign a saved selector. This diagnostic tab has
+no editing or Forget action; use **Manage device profiles** deliberately to
+change the saved records.
 
 Discovery and saved-record verification are independent. If live discovery
 fails, saved records remain visible with connection status unavailable. If a
@@ -63,19 +89,124 @@ a device-support or capability test.
 
 ## Editable per-device profiles
 
-Open **Hyprland > Devices** to create, edit, remove, and reorder saved device
-profiles. Each record uses one exact Hyprland session device name and exposes
-all 39 fields in the pinned `deviceOverride` schema through typed controls.
-Only explicitly enabled overrides are emitted; unchecked fields continue to
-inherit the matching global Input value or Hyprland default.
+Use **Hyprland → Per-device Input → Open Device Profiles**, or **Manage device
+profiles** from Input's Devices tab. Profiles match exact device names, not
+hardware serial numbers. Check the latest diagnostics before selecting a name,
+especially when identical devices have been reconnected.
 
-The editor keeps device discovery and desired configuration separate. Its
-illustration explains selector matching and generated `hl.device` records, but
-it does not claim that a selector is currently present or that hardware
-supports an override. It validates the entire ordered collection, preserves a
-local draft across navigation, detects a newer whole-compositor revision, and
-saves the collection atomically while preserving every unrelated configuration
-surface.
+1. Select **Add device**, or **Edit** on an existing row.
+2. Enter **Hyprland device selector** using the device's exact session name.
+   Replace the new row's `new-device-N` placeholder. Select **Device category**:
+   Keyboard, Pointing device, Touchpad, Touch device, Drawing tablet, Tablet
+   tool, Switch, or Other. The category is a label for the saved record, not
+   hardware detection.
+3. Check **Override** only beside the fields you want to change, then enter
+   their values. Unchecked fields inherit the matching global choice or
+   Hyprland default; a checked value is explicit even if it equals a default.
+4. Select **Done** or **Back to devices**, review the ordered list, and choose
+   **Save device settings**. Neither Done nor leaving the editor saves it.
+5. Wait for successful staging before your next normal sign-in. There is no
+   timed device test or automatic physical-input confirmation.
+
+**Device record enabled** is not the same as excluding a profile. Turning it
+off keeps the record and generates `enabled = false`, which can disable input
+for matching devices where Hyprland supports that field. To stop overriding a
+device and return to inheritance, use **Remove from draft** or **Remove** on the
+list, then save. Do not disable your only usable keyboard or pointer.
+
+The list supports **Move up**, **Move down**, and up to 256 records. Selectors
+must be non-empty, at most 256 characters, and free of control or formatting
+characters. Duplicate selectors are rejected, including spellings that differ
+only by spaces versus hyphens. Record IDs are managed for you. Ordering is
+saved exactly; Settings never silently retargets a profile.
+
+**Reset to defaults** clears the entire device-profile draft, restoring
+inheritance after saving and signing in again. **Discard draft** restores the
+saved list instead. An unchecked override is removed from the draft: checking
+it again starts with the editor's initial value, not the value just removed.
+
+### Choose per-device overrides
+
+All 39 supported fields are grouped below. Every override starts unchecked on
+a new record. Values in the last column are the value inserted when checking
+an absent override, **not a reading of the device or inherited global value**.
+
+| Keyboard and keymap | Accepted value | Initial override |
+| --- | --- | --- |
+| Keymap file | XKB keymap path; empty uses XKB fields | Empty |
+| Keyboard layout | XKB layout names, such as `us` or `us,de` | `us` |
+| Keyboard variant | Variants aligned with the layout list | Empty |
+| Keyboard options | XKB options, such as `caps:escape` | Empty |
+| Keyboard rules / Keyboard model | XKB rules/model name | Empty |
+| Repeat rate | 0–200 repeats/second | 25 |
+| Repeat delay | 0–2000 milliseconds | 600 |
+| Num Lock by default | On/off; Off does not clear an already active lock | Off |
+| Resolve keybinds by symbol | Follow the active layout for symbol bindings | Off |
+
+The six XKB text fields accept up to 256 characters per device. Saving a path
+does not confirm the file exists or that the keymap compiles. A non-empty
+keymap file takes precedence over the ordinary layout fields.
+
+| Pointer, touchpad, and scrolling | Accepted value | Initial override |
+| --- | --- | --- |
+| Pointer sensitivity | −1 through 1 | 0 |
+| Acceleration profile | Device default, Adaptive, Flat | Device default |
+| Device rotation | 0–359° clockwise | 0 |
+| Natural scrolling | On/off | Off |
+| Tap button map | Device default, Left · Right · Middle, Left · Middle · Right | Device default |
+| Disable while typing | On/off | On |
+| Clickfinger behavior | Finger-count physical clicking | Off |
+| Middle-button emulation | Left + right together makes a middle click | Off |
+| Tap to click / Tap and drag | Independent on/off choices | On |
+| Drag lock | Off, On (timed), Sticky | Off |
+| Left-handed buttons | Swap primary/secondary | Off |
+| Scroll method | Device default, Two-finger, Edge, Hold button, No scrolling | Device default |
+| Scroll button | Linux button code 0–300; 0 uses device default | 0 |
+| Scroll-button lock | Keep button scrolling active | Off |
+| Scroll factor | 0–100; the guided Global range is narrower | 1 |
+| Reverse horizontal axis / Reverse vertical axis | Independent axis reversal | Off |
+| Three-finger drag | Off, three-finger drag, four-finger drag; see label note below | Off |
+
+| Touch and tablet mapping | Accepted value | Initial override |
+| --- | --- | --- |
+| Input transform | −1, or transform codes 0–7 | Device default (−1) |
+| Mapped-region position | Two finite coordinates in logical layout units | 0, 0 |
+| Absolute region position | Interpret position as compositor coordinates | Off |
+| Mapped-region size | Two finite logical dimensions | 0, 0 |
+| Relative tablet input | Use deltas instead of absolute placement | Off |
+| Active-area position / Active-area size | Two finite physical tablet dimensions, in millimeters | 0, 0 |
+
+Mapped region chooses where pen motion lands on the desktop; active area
+chooses which physical portion of the tablet is used. The per-device vector
+editor accepts finite signed values without a slider grid; validation is not
+proof that an unusual physical size is sensible. Code 7 is Flipped 270°.
+An explicit −1 transform skips matrix assignment, rather than explicitly
+applying the identity matrix. Use code 0 for Normal.
+
+The managed per-device fields do not include an output selector or tablet-tool
+eraser/pressure fields. Global eraser and pressure settings are editable in the
+Input & Gestures category, but global output bindings are read-only there. An
+output binding or a per-device option outside this list needs deliberate manual
+Lua.
+
+| Virtual input and compatibility | Accepted value | Initial override |
+| --- | --- | --- |
+| Participate in keybinds | Allow this device to trigger bindings | On |
+| Share virtual-keyboard states | Never, Always, or Except input methods; see label note below | Never |
+| Release keys when closed | Release held keys when the virtual keyboard disconnects | On |
+
+Two labels in the per-device editor differ from their Hyprland 0.56.2 meaning:
+**Three-finger drag → On** selects three fingers, while **Locking** selects
+**four fingers**, not a drag lock. For **Share virtual-keyboard states**,
+**Do not share** means Never, **Share lock state** means Always, and **Share all
+state** means Except input methods. The guided Global controls use the clearer
+names. Sharing is chosen when a virtual keyboard connects; release cleanup is
+checked when it closes. Its initial On override differs from the default-off
+global release-cleanup choice.
+
+The editor illustration explains matching and saved overrides; it does not
+show live hardware state. Unsupported capabilities can be ignored by Hyprland
+or libinput even when the profile is valid.
 
 Per-device changes are held for the next normal sign-in because some device
 options cannot safely return to their inherited value during a live reload.
@@ -85,12 +216,30 @@ Input or Appearance changes from applying now, and it never signs you out or
 restarts Hyprland. Saved selectors remain exact; staging does not turn them
 into stable hardware identities.
 
+If another compositor page saves while this draft is open, review the warning
+before **Load current settings** replaces the draft. Failed saves keep the
+draft; a saved but unstaged revision uses **Retry apply** when available. That
+retries the complete saved compositor configuration, not just the profile.
+
 ## Gestures
 
 Open **Gestures** to create, edit, remove, and reorder up to 64 managed
 touchpad gesture bindings. The collection is ordered because an earlier broad
 finger, direction, and modifier match can shadow a later one. Settings allows
 a move only when the complete resulting order remains valid.
+
+For example, to add workspace navigation:
+
+1. Select **Input → Gestures → Add gesture**.
+2. Choose a finger count, **Horizontal swipe**, and **Navigate workspaces**.
+   Leave **Allow while compositor gestures are inhibited** off unless you need
+   to override an application's gesture inhibition.
+3. Select **Done**, review the list, and select **Save & apply**.
+4. Test on the touchpad. Adjust workspace swipe distance and related behavior
+   in [Workspaces](workspaces.md), not by adding a second overlapping gesture.
+
+**Remove** and **Move up/Move down** change only the draft. Global Input edits
+are saved together with these gestures, even while a different tab is visible.
 
 New bindings use the first unused stable name in the `gesture-N` sequence.
 Choose:
@@ -107,7 +256,7 @@ Pinch scale is fixed at 1 and is not shown as an editable field. The inhibit
 override is advanced: it can activate a managed gesture during an interaction
 that expects compositor gestures to remain reserved.
 
-The authored actions are:
+The available actions are:
 
 - **Close**, using **Close timeout** from 10 through 2000 milliseconds
   (default 1000);
@@ -120,8 +269,8 @@ The authored actions are:
 - **Special workspace**, with one exact non-empty special-workspace name; and
 - **Navigate workspaces**.
 
-These are fixed first-party forms, not a command field or a UI generated from
-untrusted action metadata. Changing an action also adjusts an incompatible
+These actions have dedicated controls rather than a command field. Changing
+an action also adjusts an incompatible
 direction safely—for example, choosing Live cursor zoom selects a pinch and
 choosing Move scrolling window replaces a pinch with a swipe.
 
@@ -132,9 +281,8 @@ order during ordinary edits and saves. You can remove it, and you can reorder
 it only when the complete candidate remains valid, but you cannot edit or
 duplicate it or create another compatibility-only row.
 
-The editor validates the managed record and reload transaction; it is not a
-hardware test. This development build has automated structural verification,
-but its physical gesture behavior has not yet been verified on hardware.
+The editor validates the saved configuration; it is not a hardware test.
+Check finger detection, conflicts, and gesture direction on your own touchpad.
 
 ## Keyboard
 
@@ -149,6 +297,32 @@ but its physical gesture behavior has not yet been verified on hardware.
   based shortcuts from each keyboard's active layout instead of the primary
   globally configured layout. Exact saved per-device values win. Keycode-
   based shortcuts are unchanged.
+
+### Change keyboard layout or use an XKB keymap
+
+Open **Hyprland → Input & Gestures → Explore category** and search for
+`input:kb_`. This is the global fallback; a checked per-device keymap or layout
+override still takes precedence.
+
+| Option path | What to enter | Default |
+| --- | --- | --- |
+| `input:kb_layout` | Layout names, for example `us` or `us,de` | `us` |
+| `input:kb_variant` | Variants in the same order as layouts | Empty |
+| `input:kb_options` | XKB options, for example `caps:escape` | Empty |
+| `input:kb_rules` | XKB rules name | Empty |
+| `input:kb_model` | Keyboard model name | Empty |
+| `input:kb_file` | Existing XKB keymap file; empty uses the fields above | Empty |
+
+Each global field accepts up to 4096 characters. Change the related fields
+together, select **Save Category**, and read the apply status. This is text
+entry, not a layout chooser or a keymap recorder. Validation of a text field
+does not prove the layout, variant, or file works on your keyboard. A non-empty
+keymap file takes precedence over the ordinary XKB fields; clear it if you
+want those fields to control the layout again.
+
+Use **Reset** on an option to prepare its default in the category draft,
+then Save Category. Resetting the guided Input page does not reset these six
+additional fields. See [Settings](settings.md) for category drafts and conflicts.
 
 ## Virtual keyboards
 
@@ -250,9 +424,8 @@ The placement controls are independent and remain editable together:
   intentionally bypasses ordinary jump suppression, but the target still
   passes through the current display-layout and hotspot-padding clamp.
 
-These settings control cursor behavior only. Shared cursor appearance, theme,
-size, renderer and backend selection, and synchronization remain outside
-Input.
+These settings control cursor behavior only. Other cursor and rendering
+options are under **Hyprland → Appearance & Motion**, not this guided page.
 
 ## Touchpad
 
@@ -327,12 +500,12 @@ are unavailable but every exact value remains saved for later absolute use.
 
 - **Mapped position X** and **Mapped position Y** accept exact signed decimal
   logical-layout coordinates from -20000 through 20000 and default to `[0,0]`.
-  With a saved per-device output binding, Hyprland treats the pair as an offset
+  With an output binding, Hyprland treats the pair as an offset
   within that output. Without an output binding, it offsets the complete
   monitor layout unless **Exact layout position** is on.
-- **Exact layout position** is off by default. With no saved output binding,
+- **Exact layout position** is off by default. With no output binding,
   turning it on treats the X and Y pair as exact compositor-space coordinates
-  instead of offsets from the complete layout. A saved output binding always
+  instead of offsets from the complete layout. An output binding always
   takes precedence and keeps the pair as an offset.
 - **Mapped width** and **Mapped height** accept exact signed decimal logical-
   layout sizes from -100 through 4000 and default to `[0,0]`. Hyprland replaces
@@ -346,8 +519,9 @@ preserves every finite in-range decimal exactly, shows invalid text until it
 is corrected, and blocks **Save & apply** while any component is invalid.
 Reset restores `[0,0]` and turns **Exact layout position** off; Hyprland
 unconditionally reapplies those global fallbacks during input refresh, so the
-prior mapped region is cleared. This reset symmetry is why these controls are
-authored while the separate `active_area_*` pair remains excluded.
+prior mapped region is cleared. Exact per-device overrides still take
+precedence; this does not clear them. Physical active-area controls are
+separate and are available in the Input & Gestures category and device editor.
 
 Both transform controls use the same exact codes:
 
@@ -390,6 +564,47 @@ actual Hyprland or device behavior. Changing a Global control or gesture
 binding creates only one local aggregate draft until you select
 **Save & apply**.
 
+## Additional input and tablet options
+
+Open **Hyprland → Input & Gestures → Explore category** to search exact option
+paths, then **Save Category** after editing. **Reset** beside a changed option
+changes only that category draft. The guided Input page's Reset does not clear
+these additional options.
+
+| Task | Options and defaults |
+| --- | --- |
+| Limit the physical tablet area | `input:tablet:active_area_position` and `input:tablet:active_area_size`; each pair accepts 0–500 mm per axis, default 0, 0 |
+| Configure tablet erasers | `input:tablettool:eraser_button_mode`, default 0, accepted 0–6; `eraser_button_override`, default 0, accepted 0–767 |
+| Configure pen pressure range | `input:tablettool:pressure_range_min` and `pressure_range_max`; default −1, accepted −1 through 1 |
+
+Output bindings are visible but **read-only** in this category:
+`input:touchdevice:output` defaults to `[[Auto]]`, and `input:tablet:output`
+defaults to an empty value for the full layout. Settings preserves these values
+but cannot edit them. Changing a binding requires deliberate manual Lua using
+the exact output name from [Displays](displays.md), outside the managed editor's
+validation. An output binding takes precedence when interpreting a tablet's
+mapped-region position.
+
+For tablet tools, eraser mode 1 selects button behavior; the other accepted
+mode values use the device's default behavior in Hyprland 0.56.2. A zero button
+override and negative pressure endpoint select the device defaults. These
+options require compatible libinput tablet tools; accepted values alone do not
+prove hardware support.
+
+The global physical active area has a reset limitation: when both size
+components return to zero, Hyprland can retain the previous crop on a device
+already configured in this session. Reconnect the tablet or use a fresh normal
+sign-in to restore the device baseline. Do not interpret successful reload
+status as a physical tablet-mapping test.
+
+Pointer focus policies are explained in [Windows & Layout](windows-layout.md),
+workspace-swipe options in [Workspaces](workspaces.md), and input-capture policy
+in [Advanced settings](advanced.md). They also appear in the matching Hyprland
+catalog category. The custom scroll-acceleration points field
+`input:scroll_points` remains read-only, and the managed acceleration choices
+do not offer a custom curve. Such unsupported syntax requires manual Lua,
+outside the managed editor's validation.
+
 ## Draft, save, and apply
 
 Use:
@@ -406,9 +621,9 @@ every default and explicitly prepares an empty gesture collection. It changes
 only the reviewed Input group and does not edit `user-custom.lua` or any saved
 per-device record.
 
-Save uses one whole-compositor compare-and-swap revision while preserving
-Appearance, Windows & Layout, Displays, custom overrides, and every other
-desired-state field.
+Save checks that the saved configuration has not changed underneath your
+draft. It preserves Appearance, Windows & Layout, Displays, custom overrides,
+and other managed settings outside this draft.
 HyprShelld then applies and verifies the reloadable part of that revision.
 If another page has saved changes that need a new session, those choices are
 preserved in the Lua configuration staged for the next normal sign-in rather
@@ -436,13 +651,32 @@ always describes the whole saved compositor state rather than only Input.
 **Restore last working configuration** opens a cancel-first confirmation. This
 is whole-compositor recovery: it can replace pending Input, Appearance,
 Windows & Layout, Displays, and other managed compositor settings with the last
-verified working snapshot. Confirming records that snapshot as a new monotonic
-revision, reloads Hyprland, and verifies it. Canceling leaves desired files and the
-running compositor unchanged.
+verified working snapshot. Confirmation attempts to restore that snapshot as
+a new saved revision through the shared recovery path. Recovery can be refused
+when it cannot safely restore the running configuration; read the result rather
+than assuming it succeeded. Canceling leaves desired files and the running
+compositor unchanged.
 
 Input uses the same desired-state and last-known-good files as Appearance,
 Windows & Layout, and Displays. On a standard installation they are
 `~/.local/state/hyprshelld/compositor/desired.json` and
 `~/.local/state/hyprshelld/compositor/last-good.json`.
+
+### If a setting does not work
+
+| Symptom | Check |
+| --- | --- |
+| Global setting has no effect on one device | A checked per-device override or later `user-custom.lua` can take precedence |
+| Saved device profile has no effect | Confirm staging and the next sign-in; refresh diagnostics and compare the exact selector, then check hardware support |
+| Sensitivity or acceleration is unavailable | Turn off Raw cursor movement if you want those controls to affect the compositor cursor |
+| Tap mapping, Drag lock, or mapped region is unavailable | Enable its prerequisite; the previous values are retained |
+| Gesture triggers the wrong action | Review earlier broad matches, fingers, direction, modifiers, and application inhibition |
+| Save is locked | Correct the draft and review the warning; missing catalogs, newer saved settings, another operation, or a display test can block it |
+| Device disappears from diagnostics | Refresh; the previous observation was not continuous connection monitoring, and the saved profile is preserved |
+
+For additional upstream gesture concepts, see [Hyprland's Gestures
+guide](https://wiki.hypr.land/Configuring/Advanced-and-Cool/Gestures/). Select
+the matching Hyprland version; its free-form Lua examples can exceed the
+managed controls described here.
 
 Return to [Settings](settings.md) or the [HyprShelld User Guide](index.md).

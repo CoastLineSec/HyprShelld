@@ -13,6 +13,7 @@ qualification evidence for contributors. They are separate from the
 - [Local Arch source-package notes](arch-package.md)
 - [Wallpaper integration](wallpaper-integration.md)
 - [Searchd integration](searchd-integration.md)
+- [Compositor visuals integration](compositor-visuals-integration.md)
 
 Recorded test results apply to the source and environment identified in each
 record. They are not a claim that every later build or live configuration has

@@ -36,447 +36,383 @@ every live value; your loaded-last `user-custom.lua` can override them.
 
 ## Visual choices
 
-Appearance intentionally exposes forty common, safe options. Four
-participate in HyprShelld's shared visual style:
+Use **Visuals** for window geometry and effects; use **Animations** for motion.
+Make a small change, choose **Save & apply**, then check a real window. The
+illustration explains relationships, but is not a test of compositor rendering.
 
-- **Border thickness** sets the managed window border from 0 to 20 layout
-  pixels. By default it follows the shared border configured on **Bar**.
-- **Corner radius** sets rounded corners from 0 to 20 layout pixels. Its
-  synchronized value also follows the shared border configured on **Bar**.
-- **Window corner power** accepts an exact decimal from 2 through 10. The
-  default 2 produces circular corners; higher values make the curve squarer.
-  Hyprland also multiplies the effective radius by half the power, so this is
-  a geometry control rather than only a curve-style choice. It remains a
-  direct compositor value outside the synchronized border width/radius pair.
-- **Inner window gaps** sets the top, right, bottom, and left gaps between
-  neighboring windows. By default all four sides follow shared inner spacing.
-- **Outer window gaps** sets the four monitor-edge gaps. By default the right,
-  bottom, and left sides follow shared outer spacing, while the top remains
-  zero because the Bar reservation already supplies it.
-- **Blur backgrounds** enables or disables Hyprland's configured background
-  blur. It is enabled by default.
-- **Window shadows** enables or disables managed drop shadows. They are enabled
-  by default.
-- **Inner window glow** draws a glow just inside each window edge. It is off by
-  default. Glow colors remain outside the Appearance editor and are reserved
-  for HyprShelld's shared visual style.
-- **Glow range** sets the inner-glow size from 0 through 100 layout pixels and
-  defaults to 10. It remains editable while glow is off. Values from 0 through
-  9 are retained exactly as compatibility values while glow is off, but cannot
-  be enabled.
-- **Glow falloff** selects an integer falloff power from 1 through 4 and
-  defaults to 3. It remains saved but dormant while glow is off.
-- **Include borders in window shadows** sizes each shadow from the outside edge
-  of the window's effective visible border instead of from its main surface.
-  It is enabled by default. The value remains saved while shadows are off, and
-  has no visible effect for a window that does not currently draw a border.
-- **Shadow range** sets how far each shadow extends beyond its window, from 0
-  through 100 layout pixels. Its default is 4. The value remains saved while
-  shadows are off and still controls the extent of sharp shadows.
-- **Soft-shadow falloff** selects an integer falloff power from 1 through 4.
-  Its default is 3; higher values fade more quickly. The value remains saved
-  while shadows are off or sharp edges are enabled.
-- **Sharp shadow edges** draws a solid-edged shadow instead of a soft falloff.
-  It is disabled by default. Shadow range still controls the extent, and the
-  saved soft falloff returns unchanged when sharp edges are disabled.
-- **Shadow scale** accepts an exact decimal from 0 through 1 and scales each
-  expanded shadow around its center. Its default 1 keeps the full size; lower
-  values shrink it, and 0 makes it invisible. The exact value remains saved
-  while shadows are off and applies to both soft and sharp shadows.
-- **Horizontal shadow offset** moves every window shadow from -250 through 250
-  layout pixels. Positive values move right and negative values move left.
-  The default is 0, and the exact saved value remains dormant while shadows
-  are off.
-- **Vertical shadow offset** moves every window shadow from -250 through 250
-  layout pixels. Positive values move down and negative values move up. The
-  default is 0, and the exact saved value remains dormant while shadows are
-  off. Both offset components apply to soft and sharp shadows.
-- **Animations**, on the local **Animations** tab, enables or disables
-  Hyprland's configured animations. It is enabled by default.
-- **Dim inactive windows** darkens unfocused windows while leaving the focused
-  window undimmed. It is disabled by default.
-- **Inactive dimming strength** sets the inactive-window contribution from 0
-  through 1 in 0.05 increments. Its default is 0.50. The slider is available
-  only while **Dim inactive windows** is enabled; turning dimming off preserves
-  the retained strength instead of resetting it.
-- **Active-window opacity** sets the opacity of focused windows from 0 through
-  1. Its default is 1.
-- **Inactive-window opacity** sets the opacity of windows without focus from 0
-  through 1. Its default is 1.
-- **Fullscreen-window opacity** sets the opacity of true fullscreen windows
-  from 0 through 1. Its default is 1. Maximized windows continue to use the
-  focused or unfocused value.
-- **Dim parents of modal dialogs** independently darkens a parent window while
-  one of its modal dialogs is open. It is enabled by default.
-- **Special-workspace dimming** sets how strongly the ordinary workspace is
-  darkened behind an open special workspace, from 0 through 1. Its default is
-  0.20.
-- **Dim-around strength** sets how strongly the rest of the screen is darkened
-  when a Window or Layer Rule enables **Dim around**, from 0 through 1. Its
-  default is 0.40.
-- **Blur size** stores and renders a blur radius from 0 through 100, default 8.
-  Hyprland passes the configured size through to its blur shader.
-- **Blur passes** stores a pass count from 0 through 10, default 1. Hyprland's
-  renderer limits the effective count to the range 1 through 8 without
-  changing the saved value.
-- **Ignore window opacity** keeps window opacity from reducing the configured
-  background blur contribution. It is enabled by default.
-- **Optimized blur rendering** enables Hyprland's optimized blur path. It is
-  enabled by default and is also required for the global X-ray choice to take
-  effect.
-- **X-ray floating windows** makes eligible floating-window blur ignore tiled
-  windows beneath it. It is disabled by default. A matching Window Rule can
-  override an individual window; Layer Rules control layer-surface X-ray
-  separately.
-- **Blur brightness** sets brightness modulation from 0 through 2. Its exact
-  default is 1. Values below 1 dim the finished blurred color and noise;
-  values above 1 brighten the input before the blur passes.
-- **Blur contrast** sets contrast modulation from 0 through 2. Its exact
-  default is 0.8916.
-- **Blur noise** sets the amount of deterministic spatial noise added after
-  blur, from 0 through 1. Its exact default is 0.0117; this is not animated
-  grain.
-- **Blur vibrancy** increases the saturation of blurred colors from 0 through
-  1 during the blur passes. Its exact default is 0.1696.
-- **Dark-area vibrancy** sets how strongly vibrancy handles dark colors, from
-  0 through 1. Its default is 0. The value remains editable and retained when
-  vibrancy is zero even though it then has no independent shader effect.
-- **Blur special workspaces** blurs behind an open special workspace. It is
-  disabled by default and can add rendering cost.
-- **Blur pop-up menus** extends blur to pop-ups such as context menus. It is
-  disabled by default.
-- **Pop-up transparency cutoff** skips pop-up pixels below the selected alpha
-  threshold. Stored values from 0 through 1 are accepted, and live mapped
-  pop-ups use the stored value directly. Pop-up snapshot and fade-out capture
-  use a minimum cutoff of 0.01; on that capture path, an owning layer's Rule
-  `ignorealpha` value can replace the global cutoff. Its default is 0.20 and it
-  is retained while pop-up blur is off.
-- **Blur input methods** extends blur to input-method surfaces such as an
-  on-screen candidate window. It is disabled by default.
-- **Input-method transparency cutoff** skips input-method pixels below the
-  selected alpha threshold. Stored values from 0 through 1 are accepted, and
-  live mapped input-method surfaces use the stored value directly. Its default
-  is 0.20 and it is retained while input-method blur is off.
+The controls below use logical layout pixels rather than physical display
+pixels. Disabled dependent controls keep their saved values.
 
-Every 0-to-1 Appearance slider moves in 0.05 increments and shows two decimal
-places. An existing finite in-range value that is not on that grid remains
-displayed and is preserved exactly until that slider is moved; an edit then
-uses the 0.05 grid. Values for modal, special-workspace, and Dim-around states
-also remain saved while their triggering context is absent. The two blur
-transparency cutoffs follow the same 0.05, two-decimal interaction contract.
+### Match window borders and spacing to the shell
 
-The five blur color-modulation fields use exact decimal entry instead of a
-slider grid. Enter a finite value inside the displayed inclusive range using
-`.` as the decimal separator. Spaces, a plus sign, exponent notation,
-redundant leading zeroes, `.5`, and `1.` are rejected. The editor does not add
-a step or round the exact defaults. A valid authoritative value remains
-unchanged until edited; after an edit, insignificant trailing zeroes are not
-retained. Invalid text remains in the local draft, disables **Save & apply**,
-and is replaced only by correction, **Discard draft**, **Reset to defaults**,
-or explicit **Load current settings**.
+HyprShelld normally synchronizes window border thickness and corner radius
+with **Bar → Shared shell border**, and window gaps with Bar's shared spacing.
+These controls show **Controlled by HyprShelld** while synchronized.
 
-**Window corner power** uses the same exact plain-decimal grammar, with an
-inclusive range of 2 through 10 and no invented slider step. It stays editable
-while shared borders are synchronized and while the global corner radius is
-zero. A matching Window Rule can supply a nonzero radius while inheriting this
-global power, so a zero global radius does not make the saved value universally
-dormant. Reset restores 2.
+1. Change the shared values on [Bar](bar.md) to keep the shell and windows
+   aligned.
+2. To make only window borders different, return to **Appearance → Visuals →
+   Window style** and choose **Override window borders**.
+3. To make only window gaps different, choose **Override window spacing** in
+   **Window spacing**.
+4. Edit the now-unlocked values and choose **Save & apply**.
 
-**Shadow scale** also uses that exact plain-decimal grammar, with an inclusive
-range of 0 through 1 and no invented slider step. Hyprland expands the shadow
-by its range, scales that box around its center, and only then applies the
-horizontal and vertical offsets. Reset restores 1. A value of 0 produces no
-visible shadow, while any saved value remains available after window shadows
-are turned back on.
+Finish or discard any Appearance draft before changing a synchronization
+source. Source buttons are separate saved actions, not changes waiting for
+**Save & apply**. Each **Sync with HyprShelld** button restores only its own
+group; changing the border source does not change the spacing source.
 
-Hyprland renders the radius and power as floating-point corner geometry, but
-its curved-corner pointer and resize hit testing truncates both values to
-integers. With fractional values, the interaction boundary can therefore be a
-coarser approximation of the rendered curve. Hyprland 0.56.1 also snapshots
-the power for a window already closing; that surface may finish its fade with
-the prior value, while later and still-open windows use the reloaded value.
+| Control | Range and default without synchronization |
+| --- | --- |
+| Border thickness | 0–20; default 1 |
+| Corner radius | 0–20; default 0 |
+| Inner window gaps | Separate Top, Right, Bottom and Left integers; default 5 on each side |
+| Outer window gaps | Separate Top, Right, Bottom and Left integers; default 20 on each side |
 
-Turning **Blur backgrounds** off makes every detailed blur choice dormant but
-does not erase it. The pop-up and input-method cutoffs remain dormant while
-their respective parent switches are off. X-ray remains saved but has no
-effect unless both blur and optimized blur rendering are enabled. Larger
-blur sizes and effective pass counts, special-workspace blur, pop-up blur, and
-input-method blur can all increase rendering cost. The five color-modulation
-values also remain saved while blur is off and never disable one another.
-They tune compositor blur rather than HyprShelld theme colors or display color
-calibration; color-managed rendering details can differ between supported
-Hyprland versions.
+New shared shell preferences instead use an enabled 1-pixel border, radius 15,
+inner spacing 8 and outer spacing 12. Synchronized inner gaps use the shared
+value on all four sides; outer gaps use it on the right, bottom and left, with
+top 0 because the Bar reservation already supplies that space. Hiding the
+shared border line makes the window border width 0 without forgetting the
+saved width or radius.
 
-Turning **Window shadows** off makes **Include borders in window shadows**,
-**Shadow range**, **Soft-shadow falloff**, **Sharp shadow edges**, **Shadow
-scale**, and both shadow-offset components dormant but does not erase their
-saved values.
-Turning shadows back on restores every prior choice. Enabling sharp edges makes
-only the soft-shadow falloff control dormant; range, scale, and both offset
-components remain active because they apply to the solid shadow too. Disabling sharp
-edges restores the saved falloff unchanged. **Save & apply** activates these
-values through the same verified Hyprland Reload as the other Appearance
-values.
+The Bar can still attach to a covering maximized window when normal gaps are
+overridden. The managed maximize rule must be active before relying on that
+window being gapless. True fullscreen and maximized windows are different
+states; see [Bar placement](bar.md).
 
-Managed inner glow can be on only when **Glow range** is at least 10. With glow
-off, range remains editable and falloff remains visible but dormant. If a
-previously saved state has glow on below 10, Settings shows that exact state
-without clamping it, turning it off, or replacing its values. The off switch
-and range remain available for repair, while **Save & apply** remains
-unavailable for an unsafe draft. **Retry apply** remains unavailable while the
-exact saved revision is unsafe, even when an unsaved draft would repair it;
-saving the repair creates a safe revision instead. Any whole-compositor
-recovery that would activate the same unsafe combination also fails closed.
-The managed check does not cover user-owned `user-custom.lua`, which loads
-afterward.
+Synchronization applies reloadable values from a usable managed session
+baseline and keeps unrelated next-sign-in changes staged. Without that baseline,
+values may remain saved rather than active. The Bar can keep using its saved
+style even when compositor management is unavailable; it does not take over
+Hyprland. Read the group status and use **Retry synchronization** when offered.
+A failed update keeps the last verified window appearance rather than endlessly
+reloading it in the background.
 
-A matching Window Rule's **Disable dimming** (`no_dim`) effect suppresses the
-inactive-window contribution for that window. It does not rewrite the global
-Appearance values or suppress modal-parent, special-workspace, or Dim-around
-dimming. Those effects are independent and can combine with inactive-window
-dimming. Surface opacity is also independent of the black inactive-dimming
-scrim, so a window can be translucent, dimmed, both, or neither. A matching
-Window Rule can change the resulting per-window opacity.
+### Shape window corners
 
-In Hyprland 0.56.1, an already-open special workspace retains its current
-dimming amount when **Special-workspace dimming** is changed and the
-configuration is reloaded. Close and reopen that special workspace to latch
-the saved value. The same close-and-reopen requirement applies when changing
-**Blur special workspaces** while a special workspace is already open.
-**Dim-around strength** remains dormant unless a matching Window or Layer Rule
-enables **Dim around**; when active, the effect follows the matched window or
-layer through its fade-out.
+**Window corner power** accepts an exact decimal from 2 through 10, default 2.
+At 2 the corner is circular; higher values make it squarer. Hyprland also
+multiplies the radius by half the power, so increasing it changes the effective
+geometry, not just the curve style.
 
-While synchronization is on, window border thickness and corner radius remain
-visible but read-only and are labeled **Controlled by HyprShelld**. Change the
-shared values from **Bar**, or select **Override window borders** when Hyprland
-should use a separate pair. That override affects only these two values; blur,
-shadows, inactive-window dimming, and animation remain independent. **Sync
-with HyprShelld** restores shared authority and reconciles the current shared
-values. HyprShelld uses a known managed session baseline for that reconciliation;
-pending next-sign-in changes remain staged while the reloadable shared values
-apply now. Without a usable managed baseline, the matching values remain saved
-pending an explicit safe apply or compositor takeover. Turning the shared border line
-off sets a synchronized Hyprland border width of zero without discarding the
-saved width or corner radius. Opacity and every dimming control remain
-independent of border synchronization. **Include borders in window shadows**
-also remains a direct compositor choice: synchronizing or overriding border
-thickness and corner radius does not transfer ownership of it. Its effect
-follows the effective visible border each window actually draws, including a
-per-window border-size or decoration Rule.
-**Window corner power** likewise remains a direct compositor choice. Whenever
-ordinary Appearance controls are available, it stays editable while shared
-borders are synchronized or the global radius is zero: it does not join the
-synchronized width/radius pair, and a Window Rule may still combine it with its
-own nonzero radius.
+Power is independent of synchronized borders and stays editable at radius 0.
+A [Window Rule](rules.md) can supply a nonzero radius while inheriting the global
+power. Fractional power is rendered more precisely than Hyprland's integer
+corner hit testing, so the pointer/resize boundary can be a coarser
+approximation of the visible curve.
 
-Window gaps have their own independent **Override window spacing** action.
-While spacing synchronization is on, all four sides of both gap values remain
-visible but read-only and are labeled **Controlled by HyprShelld**. Change the
-shared inner and outer values from **Bar**, or use the override to edit every
-side directly. **Sync with HyprShelld** restores shared spacing authority.
-HyprShelld activates the reconciled gaps automatically only from an exact
-current managed baseline; otherwise they remain saved pending explicit safe
-Apply or compositor takeover. This does not change border synchronization.
-The Bar still attaches from the visible workspace state. Once the protected
-maximize rule has been safely applied, it keeps its covering window gapless
-even when normal gaps are overridden.
+A window already closing can finish its fade from a snapshot captured before
+the change. Judge a new corner setting on a window that is still open.
 
-The Bar can keep using and editing the shared style when compositor management
-is unavailable. HyprShelld preserves the last applied window appearance and
-reports synchronization as unavailable rather than taking over or reloading
-Hyprland. Only the explicit takeover flow in **Displays** can adopt an
-unmanaged compositor entrypoint.
+### Tune shadows
 
-Settings obtains the types, ranges, choices, and defaults from the exact
-catalog advertised by the compositor-settings authority. If that catalog is
-missing, has the wrong digest, or no longer matches this page's reviewed
-contract, every Appearance control fails closed. The rest of Settings remains
-available.
+Turn on **Window shadows** in **Visual effects**, then use **Window shadow
+rendering**. Shadows are on by default.
+
+| Control | Effect and default |
+| --- | --- |
+| Include borders in window shadows | On. Size the shadow from the outside of the effective visible border instead of the main surface |
+| Shadow range | 0–100; default 4. Expand the shadow beyond the window |
+| Soft-shadow falloff | Integer 1–4; default 3. Higher values fade more quickly |
+| Sharp shadow edges | Off. Draw a solid edge instead of soft falloff |
+| Shadow scale | Exact decimal 0–1; default 1. Shrink the expanded shadow around its center; 0 is invisible |
+| Horizontal shadow offset | −250–250; default 0. Positive moves right, negative moves left |
+| Vertical shadow offset | −250–250; default 0. Positive moves down, negative moves up |
+
+Hyprland expands by range, scales around the center, then applies the signed
+offsets. Range, scale and both offsets affect sharp shadows too. Enabling sharp
+edges disables only the soft-falloff control; turning it off restores the
+retained falloff. Turning shadows off disables the detailed controls without
+erasing them.
+
+Border inclusion is independent of shared border synchronization. It follows
+the border each window actually draws, including Window Rules, and makes no
+visible difference on a borderless window.
+
+### Add an inner glow
+
+**Inner window glow**, in **Visual effects**, is off by default. Its controls
+are in **Window inner glow**:
+
+1. Set **Glow range** to at least 10.
+2. Turn on **Inner window glow**.
+3. Adjust **Glow falloff**, then choose **Save & apply**.
+
+Range accepts 0–100 and defaults to 10. Falloff is an integer from 1 through 4,
+default 3; higher values fade more quickly. Glow colors are not edited by these
+controls.
+
+Values 0–9 can be saved only while glow is off. The range remains editable
+while off; falloff is retained but disabled. This minimum protects against an
+invalid rendered range at low output scales.
+
+If an older saved configuration has glow enabled below 10, raise the range or
+turn glow off, then save the repair. Settings shows the original values without
+silently replacing them. **Retry apply** cannot use an unsafe saved revision
+just because an unsaved draft repairs it. Recovery that would activate the
+same unsafe combination is refused too. This protection cannot cover overrides
+written in the loaded-last custom Lua file.
+
+### Blur translucent backgrounds
+
+Turn on **Blur backgrounds** in **Visual effects**, then open the **Blur rendering**
+card. Blur is on by default; it is visible through eligible translucent
+surfaces, not through every opaque application.
+
+| Control | Effect and default |
+| --- | --- |
+| Blur size | 0–100; default 8. Configured blur radius |
+| Blur passes | 0–10; default 1. Hyprland effectively uses 1–8 passes, preserving the saved number |
+| Ignore window opacity | On. Prevent window opacity from reducing the blur contribution |
+| Optimized blur rendering | On. Enable the optimized path required by global X-ray |
+| X-ray floating windows | Off. Let eligible floating-window blur ignore tiled windows beneath it |
+
+Turning blur off retains all its details. X-ray is unavailable unless blur and
+optimized rendering are on. A Window Rule can override X-ray per window;
+Layer Rules control layer-surface X-ray separately. Larger effective sizes and
+pass counts can cost more GPU work.
+
+Use **Blur color modulation** for exact color processing within the blur:
+
+| Control | Range | Default |
+| --- | --- | --- |
+| Blur brightness | 0–2 | 1 |
+| Blur contrast | 0–2 | 0.8916 |
+| Blur noise | 0–1 | 0.0117 |
+| Blur vibrancy | 0–1 | 0.1696 |
+| Dark-area vibrancy | 0–1 | 0 |
+
+Brightness below 1 dims the finished blurred color and noise; above 1 it
+brightens the input before the passes. Noise is a fixed spatial pattern, not
+animated grain. Vibrancy increases saturation; Dark-area vibrancy has no
+independent effect at vibrancy 0, but remains editable. All five choices retain
+their values while blur is off and do not disable one another.
+
+These values tune compositor blur, not the shell palette, wallpaper artwork,
+or display calibration. Use [Colors](colors.md) for shell colors.
+
+### Blur menus, input methods and special workspaces
+
+The **Blur contexts** card extends the effect to other surfaces:
+
+| Control | Default | Notes |
+| --- | --- | --- |
+| Blur special workspaces | Off | Blur behind an open special workspace; can add rendering cost |
+| Blur pop-up menus | Off | Include eligible pop-ups such as context menus |
+| Pop-up transparency cutoff | 0.20 | 0–1; skip pixels below the threshold |
+| Blur input methods | Off | Include eligible input-method surfaces, such as candidate windows |
+| Input-method transparency cutoff | 0.20 | 0–1; skip pixels below the threshold |
+
+Each cutoff is disabled while its parent switch is off, but keeps its value.
+Live mapped pop-ups use the saved cutoff directly. Their snapshot/fade-out
+capture has a minimum 0.01 cutoff, which a layer owner's ignore-alpha Rule can
+replace. Live input-method rendering uses the saved cutoff without that minimum.
+
+With Hyprland 0.56.2, close and reopen an already-open special workspace after
+changing its blur or dimming amount: those values are selected when it opens.
+Enabling pop-up, input-method or special-workspace blur can increase rendering
+cost.
+
+### Adjust opacity and dimming
+
+Use **Window opacity** for transparency and **Visual effects** /
+**Contextual dimming** for darkening. The effects are independent: a window can
+be translucent, dimmed, both, or neither.
+
+| Control | Default | What it changes |
+| --- | --- | --- |
+| Active-window opacity | 1 | Focused windows |
+| Inactive-window opacity | 1 | Unfocused windows |
+| Fullscreen-window opacity | 1 | True fullscreen windows; maximized windows still use focused/unfocused opacity |
+| Dim inactive windows | Off | Darken unfocused windows with a separate black overlay |
+| Inactive-window dimming strength | 0.50 | Strength of that overlay, editable while inactive dimming is on |
+| Dim parents of modal dialogs | On | Independently darken the parent of an open modal dialog |
+| Special-workspace dimming | 0.20 | Darken the ordinary workspace beneath a special workspace |
+| Dim-around strength | 0.40 | Darken surrounding content when a Window or Layer Rule enables Dim around |
+
+All amounts range from 0 through 1. Dimming strengths remain saved when their
+switch or triggering context is absent. **Dim-around strength** does nothing
+without a matching **Dim around** rule; that effect follows the matched window
+or layer through fade-out.
+
+A Window Rule's **Disable dimming** suppresses only the inactive-window
+contribution, not modal-parent, special-workspace or Dim-around effects. A
+Window Rule can also alter the resulting per-window opacity. None of these
+controls is tied to border or spacing synchronization.
+
+### Enter precise values
+
+Opacity, dimming and the two transparency-cutoff sliders move in 0.05 increments
+and show two decimal places. A valid saved value between those increments is
+kept exactly until you move its slider; the edit then uses the slider's grid.
+
+Blur color-modulation values, **Window corner power**, and **Shadow scale**
+instead use exact decimal entry. Use a period, for example `0.8916`, within the
+displayed range. Do not use spaces, a leading plus sign, exponent notation,
+redundant leading zeroes, `.5`, or `1.`. No slider step is imposed, and exact
+saved values are not rounded merely by opening Settings. Insignificant trailing
+zeroes are not retained after editing.
+
+Invalid text stays in the draft and prevents saving. Correct it, choose
+**Discard draft** / **Reset to defaults**, or explicitly **Load current settings**
+after a conflict.
 
 ## Tune curves and animation rules
 
-Open the local **Animations** tab to inspect existing custom curves and author
-ordered animation rules. These collections are saved atomically with the
-forty visual values; switching tabs never creates a second draft or
-writer.
+Open **Appearance → Animations**. Its master **Animations** switch is on by
+default. Turning it off preserves all curves and rules; their details remain
+inspectable, but editing them requires turning animations back on. Whole-draft
+Discard, Reset and Save remain available.
 
-Settings can tune and reorder an existing custom curve, but its name and type
-are read-only. Bezier curves expose the x and y coordinates of two control
-points, each from -1 through 2. Spring curves expose stiffness, dampening, and
-mass; every value must be finite, greater than 0.5, and no greater than
-1,000,000. The internal record ID stays hidden and stable. **Reset to defaults**
-restores the complete curve collection from the synchronized saved baseline,
-including its order, IDs, names, types, and parameters.
+### Change an animation
 
-Adding, removing, or renaming a curve and changing between Bezier and spring
-are not available in the current curve editor. Its controls tune and reorder
-existing curves; next-sign-in staging does not add a new structure editor.
-If the saved configuration already contains a pending curve-structure change,
-its curves and dependent animation rules are kept together for the next sign-in
-so a live reload does not reference a curve that has not been introduced yet.
+1. Choose **Add animation rule**, or **Edit** beside an existing rule.
+2. Choose an unused **Animation leaf**: the event or animation family to
+   control.
+3. Set **Rule enabled**, **Speed**, **Curve**, and a **Leaf-specific style**.
+4. Use the direction and amount controls when the selected style offers them.
+5. Choose **Back to animations**, then **Save & apply**.
 
-The `default` and `linear` names are always available to animation rules. If an
-existing custom curve uses either name, it appears once in the picker as a
-**custom override**, not as a duplicate built-in choice. A managed rule using
-that name resolves to the custom curve's authored type. Hyprland retains the
-opposite-type built-in in its separate runtime map. Other existing custom
-curves appear once by their saved names.
+The new rule initially uses the first unused target, with enabled state on,
+Speed 8, Curve `default` and Default style. Each of the 34 targets can appear
+only once. **Move up**, **Move down** and **Remove** change the local
+ordered draft; disabling a rule preserves its speed, curve, style and position
+but registers that animation as disabled. Removing a rule removes its explicit
+override, allowing the animation tree's inheritance/defaults to apply.
 
-Choose **Add animation rule** to create an override for the first unused leaf
-in Hyprland's fixed animation-tree order. Each leaf can appear only once, so at
-most 34 rules can be authored even though the underlying bounded collection can
-hold up to 256 records. The supported leaves are:
+**Speed** accepts a number greater than 0 through 100. Hyprland expresses
+animation time in deciseconds: for example, 3 is 300 ms, not a frames-per-second
+value. Spring motion also depends on its spring parameters. See the
+[Hyprland 0.56 animation reference](https://wiki.hypr.land/0.56.0/Configuring/Advanced-and-Cool/Animations/)
+for the tree and curve concepts.
 
-`global`, `windows`, `layers`, `fade`, `border`, `borderangle`,
-`shadowangle`, `glowangle`, `workspaces`, `zoomFactor`, `monitorAdded`,
-`layersIn`, `layersOut`, `windowsIn`, `windowsOut`, `windowsMove`, `fadeIn`,
-`fadeOut`, `fadeSwitch`, `fadeShadow`, `fadeGlow`, `fadeDim`, `fadeLayers`,
-`fadeLayersIn`, `fadeLayersOut`, `fadePopups`, `fadePopupsIn`,
-`fadePopupsOut`, `fadeDpms`, `workspacesIn`, `workspacesOut`,
-`specialWorkspace`, `specialWorkspaceIn`, and `specialWorkspaceOut`.
+| Targets | Available styles |
+| --- | --- |
+| windows, windowsIn, windowsOut, windowsMove | Default style; Slide with optional direction; GNOME; GNOME, dynamic; Pop in with optional 0–100% amount |
+| workspaces, workspacesIn, workspacesOut, specialWorkspace, specialWorkspaceIn, specialWorkspaceOut | Default style; Fade; Slide; Vertical slide; Slide and fade; Vertical slide and fade. Slide styles have optional direction and 0–100% amount |
+| borderangle, shadowangle, glowangle | Default style; Loop; Once |
+| layers, layersIn, layersOut | Default style; Fade; Slide with optional direction; Pop in with optional 0–100% amount |
+| Other targets | Default style |
 
-Every rule has a retained enabled state, speed greater than 0 and no greater
-than 100, one available curve, and a leaf-specific style:
+The complete target list is: `global`, `windows`, `layers`, `fade`, `border`,
+`borderangle`, `shadowangle`, `glowangle`, `workspaces`, `zoomFactor`,
+`monitorAdded`, `layersIn`, `layersOut`, `windowsIn`, `windowsOut`, `windowsMove`,
+`fadeIn`, `fadeOut`, `fadeSwitch`, `fadeShadow`, `fadeGlow`, `fadeDim`,
+`fadeLayers`, `fadeLayersIn`, `fadeLayersOut`, `fadePopups`, `fadePopupsIn`,
+`fadePopupsOut`, `fadeDpms`, `workspacesIn`, `workspacesOut`, `specialWorkspace`,
+`specialWorkspaceIn`, and `specialWorkspaceOut`.
 
-- `windows`, `windowsIn`, `windowsOut`, and `windowsMove` offer the default
-  style, Slide with an optional direction, GNOME, GNOME dynamic, and Pop in
-  with an optional 0-100 percent amount.
-- `workspaces`, `workspacesIn`, `workspacesOut`, `specialWorkspace`,
-  `specialWorkspaceIn`, and `specialWorkspaceOut` offer the default style,
-  Fade, Slide, Vertical slide, Slide and fade, and Vertical slide and fade.
-  Each slide style accepts an optional direction and optional 0-100 percent
-  amount.
-- `borderangle`, `shadowangle`, and `glowangle` offer the default style, Loop,
-  and Once.
-- `layers`, `layersIn`, and `layersOut` offer the default style, Fade, Slide
-  with an optional direction, and Pop in with an optional 0-100 percent amount.
-- Every other leaf uses the default style without an extension.
+### Tune an existing custom curve
 
-Rules can be added, removed, enabled, disabled, edited, and reordered. A
-disabled rule remains in the draft with its speed, curve, style, and position.
-Turning the master **Animations** switch off also retains every curve and rule.
-The lists and detail values remain available for inspection, while curve and
-rule mutation controls stay unavailable until the master switch is enabled
-again. The aggregate Discard, Reset, and Save actions remain reachable.
+Under **Custom curves**, choose **Edit** beside a saved curve. For a Bezier
+curve, change **Point 1 x**, **Point 1 y**, **Point 2 x** and **Point 2 y**, each
+from −1 through 2. For a Spring, edit **Stiffness**, **Dampening** and **Mass**;
+each must be greater than 0.5 and no greater than 1,000,000. Use **Back to
+animations** and **Save & apply** when finished.
 
-The window preview is deterministic and illustrative. It uses one stable
-Dwindle arrangement to compare borders, corners, blur, shadows, and animation
-without making Appearance a second layout editor. When animations are enabled,
-it demonstrates one full-width tile dividing into two equal tiles and closing
-again. When inactive dimming is enabled, a scrim builds over the original tile
-in proportion to that opening motion as the illustrative second window takes
-focus, then reverses while it closes. Independently, the original tile moves
-from active-window opacity toward inactive-window opacity while the second
-window opens, and the new focused tile uses active-window opacity. The stable
-one-window preview has no inactive tile and therefore no inactive scrim; its
-single tile uses active-window opacity. Use **Pause motion** or **Play motion**
-to control the demonstration. Turning animations off stops the loop and leaves
-a stable preview. The preview remains at the top of the page while the setting
-cards scroll beneath it. Nothing in the preview changes the live session. It
-does not evaluate Window Rules or simulate true fullscreen, modal-parent,
-special-workspace, or Dim-around states. It also does not simulate blur size,
-effective pass clamping, X-ray eligibility, special-workspace blur, or the
-pop-up and input-method transparency cutoffs. Brightness, contrast, noise,
-vibrancy, and dark-area vibrancy are likewise not rendered by the
-illustration. It also does not simulate whether the visible border is included
-in a window shadow's bounds, how window corner power changes geometry, or the
-shadow range, soft falloff, sharp-edge, horizontal or vertical offset, or
-shadow-scale choices. Its accessible text alternative reports the exact shadow
-range, falloff power, scale, and both offset components, the on/off sharp-edge
-and
-border-in-shadow choices, and each other exact numeric draft value, including
-corner power, or identifies an invalid draft, without pretending to simulate
-those effects. It also reports the exact inner-glow enabled state, range, and
-falloff power. The shadow-rendering and inner-glow summary values do not alter
-preview geometry, position, glow or shadow size, falloff, color, opacity,
-blur, or motion. The four-layout demonstration and layout selector are on
-[Windows & Layout](windows-layout.md). Custom curve
-shapes, animation speeds, styles, and rule order are not simulated in the
-Appearance preview.
+The editor can tune and reorder existing curves, but cannot add, remove,
+rename, or change their type. An empty list is therefore usable with the built-in
+`default` and `linear` choices, not a missing creation button. If a saved
+configuration already has a pending curve-structure change, its curves and
+dependent animation rules stay together for the next sign-in; staging does not
+add structural editing to this page.
+
+The `default` and `linear` names are always offered once. An existing custom
+curve with either name is labeled **custom override**, and managed rules use
+its authored type. Other custom curves appear by saved name.
+
+## Understand the preview
+
+The pinned **Window preview** is illustrative and never changes live windows.
+It uses a fixed Dwindle story: one full-width tile splits into two equal tiles,
+settles, then closes. Use **Pause motion** / **Play motion**. Disabling
+**Animations** leaves a stable image.
+
+The illustration compares basic borders, corners, blur/shadow switches,
+focused/unfocused opacity and inactive dimming. During opening, the original
+tile moves toward inactive opacity and gains the chosen dimming overlay; the
+new tile uses active opacity. The single-window state has no inactive overlay.
+
+It does not evaluate Window Rules or reproduce custom curves, animation speeds,
+styles/order, corner power, precise shadow geometry or inner glow. Blur tuning,
+X-ray, menus/input methods, true fullscreen, modal/special-workspace and
+Dim-around contexts are not simulated either. Its accessible text reports
+detailed values—or an invalid draft—without claiming to render them. Use a real
+window after saving to judge the result. The four-layout demonstration is on
+[Windows & Layout](windows-layout.md).
 
 ## Draft, save, and apply
 
-Changing a control creates a local draft. Use:
+**Visuals** and **Animations** share one draft. Navigation between tabs or
+Settings pages preserves it; it is not saved automatically.
 
-- **Discard draft** to return to the authoritative values without writing;
-- **Reset to defaults** to prepare catalog defaults for direct compositor
-  controls—including inactive dimming off with its retained strength at
-  0.50, all three opacity values at 1, modal-parent dimming on,
-  special-workspace dimming at 0.20, Dim-around strength at 0.40, blur size 8,
-  one blur pass, opacity-ignore and optimized rendering on, X-ray and special-
-  workspace blur off, and both pop-up and input-method blur off with their
-  cutoffs at 0.20, blur brightness 1, contrast 0.8916, noise 0.0117,
-  vibrancy 0.1696, dark-area vibrancy 0, border inclusion in window shadows
-  on, window corner power 2, shadow range 4, soft-shadow falloff power 3,
-  sharp shadow edges off, shadow scale 1, horizontal and vertical shadow
-  offsets 0, inner glow off, glow range 10, and glow falloff power 3—retain
-  synchronized border and spacing values,
-  restore the saved
-  curve collection, and clear every authored animation rule; or
-- **Save & apply** to persist and activate the complete validated draft.
+| Action | Result |
+| --- | --- |
+| Discard draft | Restore the current loaded baseline without writing |
+| Reset to defaults | Prepare defaults for direct visual controls, retain synchronized geometry, restore the saved curve collection, and clear authored animation rules |
+| Save & apply | Save the complete valid Appearance draft, apply reloadable settings, and stage any remaining configuration for the next normal sign-in |
+| Load current settings | Explicitly discard a conflicted draft and load the newer saved configuration |
 
-Resetting to defaults removes redundant managed overrides rather than pinning
-copies of defaults in the desired-state document. It does not edit
-`user-custom.lua`.
+Reset is a draft action: save it to make it persistent. It does not reset shell
+colors or scheduling, turn off synchronization, delete saved curves, or edit
+`user-custom.lua`. Direct defaults are listed with the controls above. Default-valued
+overrides are removed rather than pinned as redundant copies.
 
-**Save & apply** is deliberately a two-stage operation. HyprShelld first uses a
-compare-and-swap replacement to create exactly one desired-state revision while
-preserving every setting outside the forty visual values, custom curves,
-and animation rules owned by Appearance. It then reloads Hyprland and verifies
-the part of that revision that can safely apply in the current session. Any
-pending startup or session-only choices remain in the complete Lua configuration
-staged for your next normal sign-in; they do not block an unrelated border,
-shadow, or blur change. Settings keeps staged, startup-observed, and
-reload-verified state distinct. It does not automatically restart Hyprland or
-sign you out. Display tests and other compositor mutations cannot overlap this
-operation.
+Saving happens before activation. If Apply or staging fails, your choices may
+be saved without being active or ready for the next sign-in. Read the status:
+**Retry apply** retries the exact saved whole-compositor revision, including
+one saved from another page, without saving an unsaved draft or creating a new
+revision.
 
-If another client changes the compositor revision while you are editing,
-Settings preserves the visible draft and refuses to silently rebase or
-overwrite the newer state. Select **Load current settings** when you are ready
-to discard that draft and review the new baseline.
+Successful reloadable changes can take effect now while startup/session-only
+choices remain staged. Staged does not mean active: Settings distinguishes
+that from a configuration later observed at startup and from reload-verified
+state. HyprShelld does not restart the compositor or sign you out.
 
-You can visit another Settings page without discarding the draft. The
-Appearance sidebar item marks unsaved work. If another compositor page saves a
-new whole-snapshot revision while the Appearance draft is preserved, the
-marker changes to **Review** and **Load current settings** remains the explicit
-way to resolve the conflict.
-
-If saving succeeds but activation or staging fails, the desired revision remains
-saved and Settings reports the failure rather than claiming it is ready for
-the next sign-in. **Retry apply** retries the exact saved
-compositor revision when the authority says that is safe, even when another
-compositor page initiated that revision. It does not create another
-desired-state revision.
-
-Shared-border and shared-spacing synchronization follow the same durable
-compositor activation rules as independent authority groups. A successful
-managed update advances the normal last-known-good state. If synchronization
-fails, the Bar still reflects HyprShelld's saved style, Hyprland keeps its last
-verified live state, and Settings offers a retry for the affected group. It
-does not repeatedly reload the same failed tuple in the background.
+The sidebar marks a retained draft **Unsaved**. A newer compositor save changes
+that to **Review**; your draft is kept, not silently merged over the newer
+configuration. Choose **Load current settings** only when ready to discard it.
+Display tests, synchronization changes and other compositor operations can
+temporarily lock editing or saving.
 
 ## Restore the last working configuration
 
-When recovery is available, **Restore last working configuration** opens a
-cancel-first confirmation. This is whole-compositor recovery, not an Appearance
-reset: it can replace every pending compositor setting, including display,
-Input, Windows & Layout, Workspaces, and Rules settings, with the last verified
-working snapshot.
+**Restore last working configuration** opens a confirmation, with Cancel
+available before any change. This restores the last verified
+**whole-compositor** configuration—not just Appearance—and can replace pending
+Displays, Input, Windows & Layout, Workspaces and Rules choices too.
 
-After confirmation, HyprShelld records that snapshot as a new monotonic
-desired-state revision, reloads Hyprland, and verifies it. Canceling does not
-change desired files or the running compositor. An ambiguous recovery response
-is not retried automatically. If window-border or window-spacing
-synchronization remains on, HyprShelld then reasserts each current shared group
-instead of leaving those values under the recovered compositor snapshot.
+A confirmed recovery saves a new revision and applies it when safe. Cancellation
+does nothing; an uncertain recovery response is not automatically retried.
+Current shared border and spacing settings are reasserted if their respective
+synchronization switches remain on.
 
-Appearance uses the same compositor desired-state and last-known-good files as
-Displays. On a standard installation these are
+Managed state normally lives in
 `~/.local/state/hyprshelld/compositor/desired.json` and
-`~/.local/state/hyprshelld/compositor/last-good.json`. See
-[Displays](displays.md) for the managed loader, preserved pre-takeover
-entrypoint, immutable generations, and `user-custom.lua` locations.
+`~/.local/state/hyprshelld/compositor/last-good.json`; XDG overrides may change the base
+directory. Do not edit those files as a normal settings workflow. See
+[Displays](displays.md) for managed file locations and
+[Troubleshooting](troubleshooting.md) for recovery guidance.
 
-Return to [Settings](settings.md) or the [HyprShelld User Guide](index.md).
+## Troubleshooting
+
+- **Controls are unavailable:** read the status at the top. Finish an active
+  display test, resolve a draft conflict, or use **Refresh**. If the page reports
+  an unavailable or incompatible settings catalog, do not force-write files;
+  use matching installed Settings and compositor-service versions. Other
+  Settings pages may remain usable.
+- **A saved effect is not visible:** check the Apply status, its parent switch,
+  the relevant translucent/special/fullscreen context, and any Window/Layer
+  Rules or custom Lua overrides.
+- **The shell and windows differ:** check each synchronization group's status
+  and whether an override is intentional. A shell save can succeed while
+  compositor synchronization remains unavailable.
+- **Save is unavailable:** finish every invalid numeric field, curve and rule
+  on both tabs, repair an enabled glow range below 10, and resolve conflicts or
+  an unsettled synchronization operation.
+- **The preview does not reflect a detailed effect:** it is an illustration;
+  use the scope described above rather than treating it as live confirmation.
+
+Continue with [Windows & Layout](windows-layout.md),
+[Window and Layer Rules](rules.md), or the [user guide](index.md).

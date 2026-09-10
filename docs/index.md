@@ -37,6 +37,8 @@ already installed, open [Settings basics](settings.md) or choose a topic below.
 Read [Before managing Hyprland](getting-started.md#before-managing-hyprland)
 before changing compositor settings.
 
+- [Configure Hyprland](hyprland.md) — choose a category, find an option,
+  understand value formats, and distinguish live changes from next-sign-in changes.
 - [Displays](displays.md) — arrangement, scale, orientation, and timed tests.
 - [Window appearance and animations](appearance.md) — borders, blur, shadows,
   opacity, glow, existing curves, and animation rules.
@@ -49,8 +51,10 @@ before changing compositor settings.
   shell surfaces.
 - [Rendering and compatibility](advanced.md) — display warnings, capture,
   session-lock behavior, and XWayland.
-- [Hyprland hub](settings.md#hyprland-configuration) — categorized options,
-  environment variables, permissions, and per-device editors.
+- [Environment](environment.md) — add and order literal startup variables.
+- [Permissions](permissions.md) — enforcement, matching, and allow/deny/ask rules.
+- [Custom Lua](custom-lua.md) — retain personal configuration outside the editors
+  without editing managed files.
 
 ## Components
 

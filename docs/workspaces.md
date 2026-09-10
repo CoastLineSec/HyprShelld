@@ -1,174 +1,273 @@
 # Workspaces
 
-The **Workspaces** page manages Hyprland workspace behavior, switching history,
-pointer placement, application placement tracking, workspace gestures, and
-ordered Workspace Rules. It is separate from the **Workspaces** card on the Bar
-page: that card controls how the workspace switcher is presented, while this
-page changes compositor behavior.
+[User guide](index.md) · [Settings basics](settings.md)
 
-These are desired managed values. The user-owned `user-custom.lua` loads after
-managed modules and can override them. The page becomes editable only after
-HyprShelld manages the Hyprland entrypoint and has a current verified baseline.
-If it is unmanaged, open **Displays** and review the takeover confirmation.
+Use **Settings → Workspaces** to choose how workspaces switch, where the pointer
+goes, how workspace swipes feel, and which displays and layouts particular
+workspaces use. The **Behavior** and **Workspace Rules** tabs share one draft;
+changing tabs does not save or discard it.
 
-Workspaces has no illustrative preview. A simulation would not verify the
-running compositor's workspaces, devices, gesture bindings, or application
-launch behavior.
+For the workspace switcher's labels, icons, and scrolling behavior, use
+[Bar → Workspaces](bar.md#customize-the-workspace-switcher) instead. To send an
+application to a workspace, create a
+[Window Rule](rules.md#place-an-application-on-a-workspace).
 
-Use the **Behavior** and **Workspace Rules** tabs to move between the two parts
-of the same draft. Changing tabs does not save or discard anything.
+These controls require [managed Hyprland configuration](displays.md). If the
+page is unmanaged, select **Review takeover in Displays** and read the warning
+before proceeding. There is no simulated workspace preview: the result depends
+on your actual windows, outputs, and input devices. Custom
+`user-custom.lua` loads after the managed configuration and can override it.
 
 ## Choose workspace behavior
 
-**Wrap slide direction at the ends** is off by default. It reverses the visual
-direction of slide-style workspace animations when moving between the first
-and last workspace.
+Open **Behavior → Workspace behavior**:
 
-**Close an empty special workspace** is on by default. It closes a special
-workspace after its last window leaves.
+| Setting | Default | What it changes |
+| --- | --- | --- |
+| **Wrap slide direction at the ends** | Off | Reverses the visual slide direction when switching between the first and last workspace. |
+| **Close empty special workspaces** | On | Hides a special workspace after its last window leaves. |
+
+A special workspace is a separate, toggleable workspace often used as a
+scratchpad. These controls do not create shortcuts for opening one; use
+[Shortcuts & Submaps](keyboard-shortcuts.md) for bindings.
 
 ## Control switching and history
 
-**Keep workspace cycle history** is off by default. Turning it on retains each
-previous-workspace link after a workspace cycle, so repeating a cycle can
-continue through recently visited workspaces.
+In **Switching history**, the following controls are off by default:
 
-**Hide special workspace after a change** is off by default. It hides the
-monitor's active special workspace when switching workspaces or moving the
-active workspace to another output.
+- **Keep workspace cycle history** keeps previous-workspace links after a
+  cycle, allowing repeated cycling through recently visited workspaces.
+- **Hide special workspace after a change** hides the monitor's active
+  special workspace when changing workspaces or moving the active workspace
+  to another output.
+- **Switch back from the current workspace** makes a workspace command aimed
+  at the already focused workspace return to the previous workspace instead.
 
-**Switch back from the current workspace** is off by default. When it is on, a
-workspace command that targets the workspace already focused returns to the
-previously focused workspace.
-
-**Cross-output pointer target** chooses the point used when a workspace switch
-moves focus to another output. **Workspace center** targets the center of that
-workspace. **Last active window**, the default, targets its last active window.
+**Cross-output pointer target** applies when a workspace change moves focus
+to another output. Choose **Workspace center** or **Last active window**
+(the default). This is separate from the pointer placement modes below.
 
 ## Place the pointer after workspace changes
 
-**After changing workspace** and **When toggling a special workspace** each
-offer the same three modes:
+In **Pointer placement**, **After changing workspace** and **When toggling a
+special workspace** each offer:
 
-- **Disabled**, the default, leaves this pointer movement off;
-- **Enabled** moves the pointer to the target workspace's last-focused window
-  unless `cursor:no_warps` blocks the warp; and
-- **Force** makes the same move while bypassing `cursor:no_warps`.
+| Mode | Result |
+| --- | --- |
+| **Disabled** (default) | Does not request this additional pointer movement. |
+| **Enabled** | Moves to the workspace's last-focused window unless `cursor:no_warps` blocks the move. |
+| **Force** | Requests the same move while bypassing `cursor:no_warps`. |
 
-The separate `cursor:persistent_warps` value determines whether Hyprland uses a
-remembered position relative to that window or its center. The **Input** page's
-**Cursor placement** card is the sole writable owner of both
-`cursor:no_warps` and `cursor:persistent_warps`; Workspaces does not change
-either value. Changing one pointer-placement mode does not disable, clear, or
-rewrite any of the other values, and the page's non-preview presentation does
-not simulate pointer movement.
+The independent `cursor:persistent_warps` setting decides whether the target
+is the remembered position within that window or its center. Configure both
+cursor settings under **Input → Global → Cursor placement**; Workspaces does
+not change them. Disabling one placement mode does not erase or disable the
+other. An empty workspace has no last-focused window to target.
 
 ## Track an application's initial workspace
 
-**Initial workspace tracking** can be:
+In **Application placement**, **Track launch workspace** controls whether a
+launch associated with a workspace opens there after you switch elsewhere:
 
-- **Disabled**;
-- **First window**, the default, which tracks the first window associated with
-  an application launch; or
-- **Window and children**, which follows the launched window and its children.
+- **Disabled** turns tracking off.
+- **First window** (default) tracks the first window from the launch.
+- **Window and children** extends tracking to its child processes.
 
-**Initial-token timeout** is available in First window mode. It ranges from 1
-through 3600 seconds and defaults to 10. Switching tracking modes preserves the
-timeout value.
+**First-window timeout** is available only in **First window** mode. It
+accepts 1–3600 seconds and defaults to 10. Changing modes retains that value;
+child-process tracking does not use this timeout. This is launch tracking,
+not an application-to-workspace assignment rule for every launch path.
 
 ## Tune workspace swipes
 
-The swipe controls tune Hyprland's response to a configured touchpad workspace
-gesture. They do not create a touchpad gesture binding. The controls are:
+First create a workspace swipe under [Input → Gestures](input.md#gestures).
+The **Workspace swipe** card tunes an existing touchpad gesture; changing
+these values does not create one.
 
-- **Swipe distance**, 0 through 2000 pixels, default 300;
-- **Completion threshold**, 0 through 1, default 0.5, adjusted in 0.05
-  increments;
-- **Allow a new workspace**, on by default;
-- **Lock swipe direction**, on by default;
-- **Direction-lock threshold**, 0 through 200 pixels, default 10;
-- **Continue across workspaces**, off by default;
-- **Invert touchpad direction**, on by default;
-- **Minimum completion speed**, 0 through 200, default 30; and
-- **Use adjacent workspace numbers**, off by default, to move through adjacent
-  valid identifiers instead of cycling only existing workspaces on the monitor.
+| Setting | Default | Range or behavior |
+| --- | --- | --- |
+| **Swipe distance** | 300 pixels | 0–2000 pixels of travel for a complete swipe. |
+| **Completion threshold** | 0.5 | 0–1, in 0.05 steps; the fraction of distance needed to finish. |
+| **Force-change speed** | 30 | 0–200; a faster swipe can complete below the distance threshold. Set 0 to disable speed forcing. |
+| **Create a workspace at the end** | On | A forward swipe beyond the last existing workspace may create the next one. |
+| **Lock swipe direction** | On | Prevents reversal after the direction-lock distance. |
+| **Direction-lock distance** | 10 pixels | 0–200 pixels; editable while direction lock is on. |
+| **Continue across workspaces** | Off | One continuous swipe can cross more than one neighboring workspace. |
+| **Invert touchpad direction** | On | Reverses the touchpad workspace direction. |
+| **Use adjacent workspace numbers** | Off | Uses adjacent valid workspace identifiers instead of only existing workspaces on this monitor. |
 
-The direction-lock threshold is available only while direction lock is on.
-Turning direction lock off preserves the threshold.
+Turning off **Lock swipe direction** retains its distance. If short, fast
+swipes complete unexpectedly, check **Force-change speed** as well as the
+completion threshold; they are independent ways to complete a swipe.
 
-**Enable touchscreen edge swipes** is off by default. Unlike the touchpad
-scalars above, this switch enables Hyprland's own touchscreen workspace-swipe
-path. **Invert touchscreen direction** is available only while touchscreen edge
-swipes are enabled, and is off by default.
+**Touchscreen edge swipe** is different: it enables Hyprland's own touchscreen
+edge-swipe path, without a separate touchpad binding. It defaults off.
+**Invert touchscreen direction** also defaults off and is editable only while
+the touchscreen switch is on; disabling the switch retains the inversion choice.
 
 ## Create a Workspace Rule
 
-Open **Workspace Rules** and select **Add workspace rule**. New rules begin
-disabled and incomplete so they cannot accidentally target a broad set of
-workspaces. Choose one exact target before saving:
+A Workspace Rule gives a workspace its own display assignment, layout, or
+visual preferences. It does not launch an application or move all applications
+there automatically.
 
-- **Numeric** accepts a positive workspace number;
-- **Named** accepts one exact named workspace;
-- **Any special workspace** targets the special-workspace class; or
-- **Named special workspace** accepts one exact special-workspace name.
+1. Open **Workspace Rules → Add workspace rule**.
+2. Choose **Workspace kind**, then enter its number or name where requested.
+3. Configure **Assignment and behavior** and any optional overrides.
+4. Turn on **Rule enabled** when the target is ready.
+5. Select **Done** or **Back to rules**, then **Save & apply**.
 
-Each target can appear only once in the user-rule list. HyprShelld generates a
-stable hidden identity for the record, so renaming its target or moving it does
-not create a different rule.
+**Done** only returns to the list. A new rule starts disabled, with no target,
+output assignment, layout override, persistence, or default-output selection.
+Complete its target even if you intend to save it disabled.
 
-The assignment controls can leave a rule available on any output or bind it to
-one exact output name or description. A rule can keep its workspace persistent,
-make it the default for its assigned output, and select Dwindle, Master,
-Scrolling, or Monocle instead of the global layout. Enable the rule when its
-target and behavior are ready. A disabled rule remains saved in the same
-position.
+### Choose an exact target
+
+| Workspace kind | What to enter | Managed selector |
+| --- | --- | --- |
+| **Numeric** | A number from 1 to 2147483647, such as `3` | `3` |
+| **Named** | A name such as `work` | `name:work` |
+| **Any special workspace** | No name field | `special` |
+| **Named special workspace** | A name such as `scratchpad` | `special:scratchpad` |
+
+Despite the **Any special workspace** label, Hyprland 0.56.2 treats `special`
+as the unnamed special workspace, not a wildcard for every named special
+workspace. Use **Named special workspace** for each named scratchpad.
+
+Enter numeric IDs without leading zeros. Enter names without the `name:` or
+`special:` prefix; the kind selector adds it. Names may contain ASCII letters,
+digits, underscores, dots, and hyphens,
+must start with a letter, digit, or underscore, and may be up to 128 characters.
+Spaces and pattern expressions are not accepted here. **Named** with `3` is
+the named workspace `name:3`, not numeric workspace `3`.
+
+Each exact target can appear only once, including disabled records. The list
+accepts up to 1024 user rules. Changing a target or moving a rule preserves
+its internal identity automatically.
+
+### Assign a display and layout
+
+**Output assignment** offers **Any output**, **Output name**, or **Output
+description**. Enter the actual connector name, such as `DP-1`, or the exact
+description from [Displays](displays.md). Do not paste `desc:` into the
+description field; the editor adds it. An output name is limited to 128
+characters and a description to 256. Relative targets such as `+1` and
+`current` are not supported for Workspace Rule assignments.
+
+- **Persistent workspace** keeps the workspace available when empty.
+- **Default workspace for the assigned output** selects its default output
+  workspace; it needs an output assignment to have an effect.
+- **Workspace layout** can keep **Use global layout**, or select **Dwindle**,
+  **Master**, **Scrolling**, or **Monocle**. The global layout is configured in
+  [Windows & Layout](windows-layout.md).
+
+For example, to keep workspace 3 on a particular display using Master:
+select **Numeric**, enter `3`, select **Output name** and your actual connector,
+enable **Persistent workspace**, select **Master**, then enable and save the
+rule. This assigns the workspace; a separate Window Rule is needed to send
+an application there.
 
 ## Add typed workspace overrides
 
-An override is absent until its checkbox is selected. Removing the checkbox
-removes that override; for a Boolean override, an included **Off** value remains
-an explicit value and is different from removing it. The authored editor
-supports:
+Select an override's checkbox to include it. Clear the checkbox to inherit
+the normal behavior again. For a Boolean override, an included **Value** set
+to Off is explicit `false`, not the same as omitting the override.
 
-- inner, outer, and floating gaps as signed **top, right, bottom, left**
-  values;
-- a signed border size;
-- explicit border, rounding, decoration, and shadow behavior;
-- a default workspace name;
-- Fade, Slide, Vertical slide, Slide and fade, or Vertical slide and fade,
-  with an optional direction and distance percentage for slide styles; and
-- optional Master orientation and Scrolling direction details.
+| Card | Available overrides |
+| --- | --- |
+| **Workspace spacing** | **Inner gaps**, **Outer gaps**, **Floating-window gaps**, **Border size**. |
+| **Workspace appearance** | **Disable borders**, **Disable rounding**, **Decorations**, **Disable shadows**. |
+| **Name, motion, and layout details** | **Default workspace name**, **Workspace animation**, **Layout engine details**. |
 
-Gap and border fields accept the complete lossless JSON safe-integer range.
-Incomplete, fractional, noncanonical, or out-of-range values remain visible
-for correction but disable **Save & apply**. All other typed fields are checked
-against the managed Workspace Rule contract before submission.
+Gaps have four separate signed values in **top, right, bottom, left** order.
+These fields and **Border size** accept whole numbers from
+−9007199254740991 to 9007199254740991. Use ordinary decimal notation, such as
+`0`, `12`, or `-1`, without a plus sign, leading zeros, `-0`, fractions,
+exponents, or surrounding spaces. These are accepted storage bounds, not a
+recommendation to use extreme window geometry.
 
-Use **Move up** and **Move down** to set precedence, or **Remove** to take a
-record out of the draft. The list is user-owned: HyprShelld's protected rule
-for gapless maximized-window integration is never displayed, reordered,
-edited, or removed here. **Reset to defaults** clears the user-rule list while
-leaving that internal integration protected.
+**Default workspace name** sets the name used when the workspace is created;
+it accepts up to 256 characters and may be empty. It is separate from the
+target selector.
+
+**Workspace animation** offers the default style, **Fade**, **Slide**,
+**Vertical slide**, **Slide and fade**, and **Vertical slide and fade**.
+Slide styles can specify a direction and a distance from 0 to 100 percent.
+This selects a style, not a new animation curve or global enablement; see
+[Appearance](appearance.md).
+
+**Layout engine details** optionally sets Master orientation (**Left**,
+**Right**, **Top**, **Bottom**, or **Center**) and Scrolling direction
+(**Left**, **Right**, **Up**, or **Down**). Each has a separate include choice;
+it matters when the workspace uses that layout.
+
+### Edit, disable, reorder, or remove a rule
+
+Use **Edit** to reopen a saved rule, **Move up** or **Move down** to change its
+ordered position, or **Remove** to remove it from the draft. The editor also
+offers **Remove from draft**. Turn **Rule enabled** off to keep a complete
+rule in its saved position without activating its effects.
+
+None of these actions saves immediately. **Discard draft** can restore the
+saved list before you submit. **Reset to defaults** resets the behavior values
+and clears the entire user-rule list, not just the selected rule.
+
+HyprShelld keeps its maximized-window spacing integration separate from user
+rules. It removes outer gaps for the maximized workspace and is not shown,
+editable, reorderable, or removable here. A user-rule reset leaves it intact;
+it does not replace your selected global or workspace layout. See
+[Bar spacing](bar.md#customize-shared-spacing) for the associated shell behavior.
 
 ## Draft, save, and recover
 
-All 21 behavior values and the complete ordered user-rule list form one
-Workspaces draft. **Discard draft** restores both from the current authoritative
-projection without writing. **Reset to defaults** prepares the trusted catalog
-defaults and an empty user-rule list. **Save & apply** validates the complete draft,
-persists one whole desired-state revision while preserving every other
-compositor setting, and reloads and verifies that exact revision.
+**Behavior** and **Workspace Rules** save together. **Save & apply** first
+validates and saves both parts, preserving other compositor settings. It then
+attempts to activate reloadable changes. If other saved changes require a new
+session, it prepares those for the next normal sign-in instead of restarting
+Hyprland. Read the status: a saved or staged configuration is not a claim that
+every setting is already active. [Settings basics](settings.md#save-changes)
+explains verified reload, staging, and startup observation.
 
-Navigation preserves the draft. The Workspaces sidebar item shows **Unsaved**
-while it differs from the current baseline. If another page saves a newer
-whole-compositor revision, it changes to **Review** and keeps the draft intact.
-Select **Load current settings** explicitly when you are ready to discard it.
+**Discard draft** returns both tabs to their saved values without a write.
+**Reset to defaults** only prepares the defaults and empty user-rule list;
+you still need to save. Navigation preserves the draft, but do not rely on it
+surviving closing Settings.
 
-If activation fails after saving, **Retry apply** targets the exact saved
-revision regardless of which compositor page created it. **Restore last
-working configuration** opens a cancel-first confirmation because recovery can
-replace every pending compositor setting, not only Workspaces. Display tests,
-shared visual-source transitions, saves, retries, and recovery lock editing
-until their authoritative state is settled.
+The sidebar shows **Unsaved** for local changes and **Review** if another
+compositor page or Settings window saves a newer configuration. The draft is
+kept for review; **Load current settings** explicitly discards it and loads
+the new saved values. A conflict is not merged automatically.
 
-Return to [Settings](settings.md) or the [HyprShelld User Guide](index.md).
+If saving succeeds but activation fails, **Retry apply** retries the saved
+configuration, including changes from other compositor pages. **Restore last
+working configuration** is broader: its confirmation can replace all pending
+compositor settings, not only Workspaces. Read
+[configuration recovery](troubleshooting.md#configuration-recovery-messages)
+before confirming.
+
+### When the result is not what you expected
+
+- **Save is unavailable:** finish or remove every incomplete rule, check for
+  duplicate targets, and correct marked fields even in disabled records.
+- **The page is read-only:** read its status, finish any display test, and use
+  **Refresh** after a service or configuration error is resolved. Refresh is
+  not permission to overwrite a conflicting draft.
+- **A touchpad swipe does nothing:** create the gesture in Input; swipe tuning
+  alone does not bind it.
+- **A pointer does not move:** check the relevant placement mode, whether the
+  workspace has a last-focused window, and Input's cursor-warp controls.
+- **A rule seems ignored:** check **Rule enabled**, the exact workspace kind
+  and output identity, activation status, and custom Lua overrides. Special
+  workspace names and numeric-looking names are distinct targets.
+
+## Related guides
+
+[Bar](bar.md) · [Input](input.md) · [Windows & Layout](windows-layout.md) ·
+[Window and Layer Rules](rules.md) · [Displays](displays.md)
+
+For additional compositor background, see the official
+[Hyprland Workspace Rules guide](https://wiki.hypr.land/configuring/core/rules/workspace-rules/).
+Its default view tracks latest git; select your Hyprland version before using
+upstream examples. HyprShelld's editor uses a bounded supported subset: it does
+not accept arbitrary workspace-selector expressions, `on_created_empty`
+commands, or plugin-specific layout options.

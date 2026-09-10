@@ -1,50 +1,50 @@
 # Advanced compositor settings
 
-The **Advanced** page contains a small reviewed set of compositor behaviors
-that do not belong to the visual, input, window, workspace, display, or rule
-pages. It appears after **Rules** in the Settings sidebar.
+[User guide](index.md) · [Configure Hyprland](hyprland.md)
 
-These controls change managed Hyprland configuration. They do not expose the
-complete upstream option catalog or a free-form configuration editor.
+Open **Settings → Advanced** for session-lock behavior, rendering, screen
+capture, XWayland filtering, and display warnings. These are compatibility
+choices, not a general performance preset. Keep the defaults unless you have
+a specific problem or behavior to address.
 
-Across the five authored scalar pages, Settings currently exposes 236 values:
-40 in Appearance, 49 in Input, 110 in Windows & Layout, 21 in Workspaces, and
-sixteen in Advanced. Exactly 229 cover the 282 reviewed safe-reload controls,
-leaving 53 safe controls unauthored: ten common and 43 advanced. Three of those
-advanced values have the deliberate preserved-exclusion disposition described
-below, leaving 50 controls: ten common and 40 advanced.
-After also accounting for 25 unauthored safe controls that already have an
-accepted higher-level owner—four common and 21 advanced—25 remain unresolved:
-six common and 19 advanced.
-Advanced includes seven caution controls across six cards. Those cautions
-count toward the 236 authored total but not the 229-of-282 safe-coverage
-figure. Fourteen accepted caution or risk controls remain unauthored.
+For additional options, open **Hyprland → System & Compatibility**. That
+category includes rendering, XWayland, OpenGL, quirks, diagnostics, and
+experimental choices. Use the [catalog workflow](hyprland.md#find-and-edit-an-option)
+and read each option's caution and activation requirement. The deliberate
+crash trigger is not offered in Settings.
+
+## Change one behavior
+
+1. Read the relevant section below and note the existing value.
+2. Change only the choice you want to evaluate.
+3. Select **Save & apply**, then wait for the result. A failed activation is
+   not a successful live change, even if the draft was saved.
+4. Test the affected behavior in its real context: a new capture session, an
+   eligible fullscreen application, or the relevant window type.
+5. If the result is worse, restore your noted value and save again.
+
+These controls require [managed compositor configuration](hyprland.md#before-managing-your-configuration).
+They do not have a simulated preview or the Displays page's timed rollback.
+Do not test lock-screen changes when you cannot recover access to the session.
 
 ## Preserved compatibility values
 
-HyprShelld deliberately provides no Settings control for these three reviewed
-Hyprland values:
+The **System & Compatibility** catalog includes these upstream compatibility
+values, although they do not deliver useful behavior in the supported 0.56.2
+runtime. They are not presented as guided Advanced controls:
 
 - `misc:animate_manual_resizes`, off by default;
 - `misc:animate_mouse_windowdragging`, off by default; and
 - `misc:layers_hog_keyboard_focus`, on by default.
 
-In both pinned Hyprland 0.55.0 and 0.56.1 sources,
-`animate_manual_resizes` is read only by Dwindle's manual-resize path. That
-value is passed into recursive layout updates, but the leaf update does not
-use it and a dragged target then causes every leaf to snap to its target. The
-setting therefore does not change the result in either supported source.
-`animate_mouse_windowdragging` and `layers_hog_keyboard_focus` are registered
-but never read by either pinned runtime, so their values are inert there.
-Settings omits all three instead of presenting switches that do not deliver
-their described behavior.
+In Hyprland 0.56.2, the manual-resize path still snaps resized windows to their
+targets despite the first setting. The other two values are registered but
+unused by that runtime. Do not expect these switches to fix animation or
+layer-focus behavior.
 
-The values remain valid writable managed compatibility settings. An ordinary
-save from any authored Settings page replaces only that page's owned values,
-so an existing explicit nondefault (`true`, `true`, and `false` respectively)
-is preserved. Default values remain omitted from generated configuration;
-explicit nondefaults are still written to the managed `90-advanced.lua`
-module.
+Their explicit values can still be saved through the catalog. An ordinary
+save from a different guided page preserves them; defaults need not appear
+as explicit assignments in generated Lua.
 
 Whole-compositor Recovery follows its last verified working snapshot rather
 than merging with the current draft. It restores whichever values that
@@ -61,11 +61,11 @@ after a lock client crashes, but the admission does not itself prove a crash
 and Hyprland does not launch or restart a client. A client still between its
 request and locked or denied state is not replaced.
 
-Hyprland 0.56.1 has one startup exception: the initial client launched through
+There is one startup exception: the initial client launched through
 Hyprland's start-locked command can be admitted while this setting is off, so
 that client can take over the compositor's startup lock.
 
-**Incomplete lock screen grace period** controls when Hyprland stops rendering
+**Incomplete lock screen grace period (ms)** controls when Hyprland stops rendering
 ordinary workspaces after a lock request if the lock client has not completed.
 The value is measured in milliseconds, defaults to `1000`, and accepts values
 from `0` through `5000`. Rendering stops sooner if the client reaches locked or
@@ -80,14 +80,16 @@ workspaces rendering beneath the lock screen and removes Hyprland's opaque
 black primer. It does not unlock the session, bypass the lock client, or change
 input routing. A lock surface can still cover the composition completely;
 workspace content is visible only where the lock client's surfaces are not
-opaque. This setting exists in both pinned Hyprland 0.55.0 and 0.56.1.
+opaque.
 
 **Blur behind lock surfaces** is off by default and is editable only while
 X-ray is on. Its saved value is retained when X-ray is turned off, so turning
 X-ray back on restores the prior blur choice. Blur is visible only through
-non-opaque lock-surface pixels. Hyprland 0.55.0 has no session-lock blur
-setting; it was introduced in 0.56.0 and is present in the pinned 0.56.1
-runtime.
+non-opaque lock-surface pixels.
+
+If your lock screen is translucent, ordinary workspace content can become
+visible through it. Choose these options with that privacy tradeoff in mind.
+HyprShelld is not providing or testing a lock-screen client here.
 
 ## Background rendering and capture
 
@@ -100,10 +102,10 @@ controlled. This does not hide, replace, or manage a user-configured wallpaper.
 splash text. The two controls are independent: hiding the fallback image does
 not hide the splash, which can still render over Hyprland's compositor
 background color until its own switch is enabled. Hiding the splash neither
-suppresses the fallback image nor changes a user wallpaper. Both settings
-exist in the pinned Hyprland 0.55.0 and 0.56.1 runtimes.
+suppresses the fallback image nor changes a user wallpaper. Use
+[Wallpaper](wallpaper.md) to select and manage your own images.
 
-**Render-unfocused frame callbacks** controls how often Hyprland sends frame
+**Render-unfocused frame callbacks (FPS)** controls how often Hyprland sends frame
 callbacks to windows marked by the `renderunfocused` Window Rule when those
 windows otherwise are not being rendered. It does not add the Rule to any
 window or cap ordinary rendered frames. The value defaults to 15 FPS and
@@ -126,8 +128,8 @@ continue to render. Rendering without an active workspace is unchanged.
 This is a caution setting. It does not stop the skipped layer surfaces or their
 processes, and it does not clear prior buffer pixels. Areas left uncovered by
 the remaining windows and upper layers may therefore contain stale or
-undefined pixels. The same active-workspace boundary applies in both pinned
-Hyprland 0.55.0 and 0.56.1 runtimes.
+undefined pixels. Leave this off for a normal desktop with visible wallpaper
+or bottom-layer surfaces.
 
 ## SDR work-buffer transfer
 
@@ -188,6 +190,12 @@ control does not create, edit, or remove that Rule. It changes surface
 filtering only; it does not change display scale or XWayland coordinate
 scaling.
 
+The separate `xwayland:force_zero_scaling` option is in **Hyprland → System &
+Compatibility**. It forces scale 1 for XWayland windows on scaled displays;
+it is not a sharper version of the filtering switch. Applications can become
+physically smaller. Keep display layout changes in [Displays](displays.md)
+and verify the affected applications after changing compatibility options.
+
 ## Input capture protocol
 
 **Send modifiers to input capture** is off by default. When an authorized
@@ -203,13 +211,13 @@ with a protocol error. Turning the setting off instead logs the invalid request
 and adds the barrier. Existing barriers are not rechecked, repaired, removed,
 or otherwise changed.
 
-These are caution settings introduced in Hyprland 0.56.0 and present in the
-pinned 0.56.1 runtime. They do not grant input-capture permission, create or
+These are caution settings. They do not grant input-capture permission, create or
 enable a capture session, or release an active one. They affect only later
 modifier events and new barrier requests: changing modifier forwarding does
 not synthesize or retract held modifier state, and changing barrier enforcement
 does not retroactively validate existing barriers. The two controls are
-independent.
+independent. Configure request rules separately under
+[Permissions](permissions.md).
 
 ## Display warnings
 
@@ -266,13 +274,6 @@ separate confirmation because recovery replaces every pending compositor
 setting with the last verified working snapshot; it is not limited to the
 Advanced page.
 
-The page has no illustrative preview. These settings affect session-lock
-admission and composition, compositor fallback rendering, Rule-qualified frame
-callbacks, new screen-share sessions, active-workspace underlay construction,
-internal SDR work-buffer transfer, direct output presentation, temporarily
-undersized native Wayland surface mappings, XWayland surface sampling, and
-later input-capture modifier events and new barrier requests, and warning
-presentation, so a simulated picture would not verify their real behavior.
-
-Return to [Settings](settings.md) or the
-[HyprShelld User Guide](index.md).
+For a missing service, read-only state, or conflicting entrypoint, follow
+[Troubleshooting](troubleshooting.md#when-settings-cannot-be-saved). Do not
+change rendering options to work around a configuration ownership warning.

@@ -1,23 +1,28 @@
 # Displays
 
+[User guide](index.md) · [Configure Hyprland](hyprland.md)
+
 The **Displays** page in HyprShelld Settings reads the connected-output
 topology from the running Hyprland session. It lets you arrange those outputs
 and test the complete connected-display layout before saving it.
 
-Display editing is available only when compositor settings are writable,
-HyprShelld owns its managed entrypoint, and the saved and active compositor
-revisions and complete configuration match. This prevents a display test from
-silently applying unrelated pending compositor settings. Unlike ordinary
-Appearance and Input changes, a timed display test still requires a fully
-current baseline. If Settings shows changes saved for next sign-in, finish
-that normal sign-in and let Settings observe the startup configuration before
-testing displays. The display test never stages an unconfirmed monitor layout.
+Start with the **take-control** section if you have not enabled compositor
+management. Otherwise, prepare a layout, choose **Test changes**, and keep it
+only if every display works as expected. You have 15 seconds to confirm.
 
-Takeover, pending-baseline Apply, display editing, and **Test changes** also
-wait while shared border or spacing authority is changing or its exact source
-revision has not been verified. This keeps a display generation from racing a
-shared visual reconciliation. Refresh remains available because it does not
-publish a configuration.
+Make layout changes when you can see and recover the actual displays. The
+timeout is a safety mechanism, not a guarantee that every monitor or driver
+can recover from every failure; remote access alone may not show all outputs.
+
+Display editing requires writable managed settings and a completely current
+saved configuration. If Settings shows changes saved for next sign-in, finish
+that normal sign-in and wait for Settings to observe the startup configuration
+before testing displays. A test does not stage an unconfirmed layout or apply
+unrelated pending preferences.
+
+Editing also waits while shared border or spacing updates are being applied
+and verified. **Refresh** only reads current information; it does not publish
+a configuration.
 
 ## Before the first change: take control
 
@@ -91,9 +96,8 @@ least one enabled output that is not a mirror. Self-mirroring, mirror chains,
 missing or disabled mirror targets, and duplicate outputs are rejected.
 
 **Reset this display** rebuilds only that output's draft from safe values
-derived from the observed display. Every pinned Hyprland 0.56.2 monitor field
-for that connected output is represented in the card; the stable record
-identity is preserved automatically. **Discard draft** returns every connected
+derived from the observed display. The connected-output editor covers the
+supported Hyprland 0.56.2 monitor fields. **Discard draft** returns every connected
 output to the saved baseline. Neither action changes the running compositor
 until a valid draft is tested and kept.
 

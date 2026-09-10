@@ -56,6 +56,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | Managed keyboard bindings and submaps | **Shortcuts & Submaps** |
 | Window and layer rules | **Rules** |
 | Rendering, capture, session-lock and compatibility controls | **Advanced** |
+| Categorized Hyprland options, per-device profiles, environment, permissions | **Hyprland** |
 | Built-in enablement and local widget packages | **Components** |
 
 The Bar's **Workspaces** card changes how the switcher looks and responds.
@@ -64,17 +65,22 @@ The sidebar's **Workspaces** page changes compositor workspace behavior.
 ## Hyprland configuration
 
 **Hyprland** opens a hub for the compositor pages and the categorized option
-catalog. The catalog groups options into **Appearance**, **Input**, **Windows**,
-**Shortcuts**, **System**, and **Session**, with search and module filters.
+catalog. Its categories are **Appearance & Motion**, **Input & Gestures**,
+**Windows & Layouts**, **Shortcuts & Submaps**, **System & Compatibility**, and
+**Session & Security**, with search and module filters. See
+[Configure Hyprland](hyprland.md) for the category map, value formats, limits,
+and save workflow.
 
 The hub also opens three dedicated editors:
 
-- **Per-device Input** opens saved device profiles. **Input → Devices** is instead
+- [Per-device Input](input.md#editable-per-device-profiles) opens saved device profiles. **Input → Devices** is instead
   a read-only observation of devices reported by the current session.
-- **Environment** edits ordered environment records. Existing processes keep
+- [Environment](environment.md) edits ordered environment records. Existing processes keep
   their environment; the UWSM publication target is not available.
-- **Permissions** edits ordered rules for request classes and allow, deny, or
-  ask decisions, matching an application's binary with a regular expression.
+- [Permissions](permissions.md) edits ordered rules for request classes and
+  allow, deny, or ask decisions. Matching uses a regular expression; keyboard
+  names and plugin paths have different meanings from application binaries.
+  Enforcement is a separate setting.
 
 Environment and Permissions provide add, edit, remove, reorder, discard,
 reset, and conflict handling for their ordered records. Review and save the

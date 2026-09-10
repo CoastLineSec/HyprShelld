@@ -1,21 +1,30 @@
 # Windows & Layout
 
-The **Windows & Layout** page manages a reviewed set of Hyprland window
-placement and interaction settings. It owns the default layout, layout-engine
-behavior, floating-window spacing, window grouping, resizing, snapping, and
-focus. It also controls pinned-window fullscreen requests, directional focus
-and tiled-window movement, tiled Window Rule size limits, application
-activation requests, fullscreen-or-maximized focus handoff,
-window swallowing, unresponsive-application dialogs, and group-bar visibility,
-interaction, geometry, and typography. This page does not configure group-bar
-colors. Other visual style remains on **Appearance**, and workspace navigation
-remains on **Workspaces**.
+[User guide](index.md) · [Settings basics](settings.md)
 
-These are desired managed values rather than a reading of every value effective
-in the running session. The user-owned `user-custom.lua` loads after managed
-modules and can override them. The page becomes editable only after HyprShelld
-manages the Hyprland entrypoint and has a current verified baseline. If it is
-unmanaged, open **Displays** and review the takeover confirmation first.
+Open **Settings → Windows & Layout** to choose how windows tile, resize, snap,
+group and receive focus. Use [Appearance](appearance.md) for window effects,
+[Workspaces](workspaces.md) for workspace navigation and layout overrides, and
+[Keyboard Shortcuts](keyboard-shortcuts.md) for the actions that move or group
+windows. Group-bar color choices are separate from this page's geometry and
+typography controls.
+
+## Before you begin
+
+These are managed choices, not a reading of every live value. Your
+`user-custom.lua` loads last and can override them. If editing is unavailable,
+read the status at the top and [Before managing Hyprland](getting-started.md#before-managing-hyprland).
+Only the explicit takeover flow in **Displays** adopts the entrypoint.
+
+1. Choose the layout or behavior below.
+2. Edit its controls. Switching engine tabs only changes which controls you see.
+3. Choose **Save & apply** at the bottom.
+4. Read the status, then try the relevant window action. Many behavior choices
+   affect the next action or new window rather than rearranging existing ones.
+
+The whole page shares one draft; values are not saved automatically.
+A disabled dependent control retains its value. To undo unsaved changes, use
+**Discard draft**; **Reset to defaults** prepares a reset that still needs saving.
 
 ## Choose the default layout
 
@@ -27,12 +36,10 @@ specific workspace rule:
 - **Scrolling** arranges windows in a moving column strip; or
 - **Monocle** gives one tiled window the complete available area.
 
-The pinned preview is illustrative. It reuses one reviewed opening, settling,
-and closing story for each layout, but it does not inspect, move, or resize live
-windows. It also does not simulate detailed engine, spacing, grouping, or
-group-bar values. Use **Pause motion** or **Play motion** to control it. The
-preview does not simulate detailed focus or window-group behavior either.
-It does not simulate fullscreen or window-swallowing behavior.
+The pinned preview tells an illustrative opening, settling and closing story
+for each layout. It does not inspect, move or resize live windows, or simulate
+detailed engine, spacing, group/group-bar, focus, fullscreen or swallowing
+behavior. Use **Pause motion** or **Play motion** to control it.
 Turning **Animations** off on Appearance stops the loop and leaves a stable
 preview.
 
@@ -73,72 +80,94 @@ top, right, bottom, left. Positive values add space and negative values let a
 floating window extend toward an edge. The default is 0 on every edge. The
 fields form one value, so Reset and Save keep their order intact.
 
-**Gap between animated workspaces** ranges from 0 through 100 layout pixels
+**Space between workspace slides** ranges from 0 through 100 layout pixels
 and defaults to 0. It adds separation during workspace transitions and stacks
 with ordinary outer gaps.
 
 ## Tune Dwindle
 
-Open the **Dwindle** tab to configure:
+Open **Layout-specific behavior → Dwindle**. Start with the split ratio and
+orientation if new windows are not landing where you expect.
 
-- the new-window split ratio, 0.1 through 1.9 with an even-split default of 1;
-- pointer-position split selection, off by default;
-- forced split direction, automatic by default;
-- whether the active window is preferred for splits, on by default;
-- whether split-ratio bias follows the split direction or current window;
-- the horizontal-split width threshold, 0.1 through 3 with a default of 1;
-- preserved split orientation and persistent manual preselection, both off;
-- pointer-aware resizing, on by default;
-- precise pointer-based drag placement, off by default; and
-- special-workspace scale, 0 through 1 with a default of 1.
+| Control | Choices or range | Default |
+| --- | --- | --- |
+| New-window split ratio | 0.1–1.9; 1 gives equal halves | 1 |
+| Choose split from pointer position | Use the pointer position inside the target to select direction | Off |
+| Forced split direction | Automatic, Left or top, Right or bottom | Automatic |
+| Split the active window | Prefer the active window over the hovered window | On |
+| Split-ratio bias | Split direction or Current window | Split direction |
+| Horizontal split threshold | 0.1–3; larger values require a wider container for a side-by-side split | 1 |
+| Preserve split orientation | Keep the split direction as windows change | Off |
+| Keep manual preselection | Keep a manually selected direction after the next window opens | Off |
+| Pointer-aware resizing | Choose resize direction from pointer position | On |
+| Precise drag placement | Use the exact drop position for a moved window | Off |
+| Special-workspace scale | 0–1 | 1 |
 
-Choosing splits from the pointer position makes **Forced split direction**
-unavailable without discarding its draft value.
+Choosing splits from pointer position disables **Forced split direction**
+without discarding its value. A preserved orientation and a persistent manual
+preselection solve different problems: one keeps the layout's existing
+divisions, the other retains your next-window direction choice. See
+[Hyprland's Dwindle guide](https://wiki.hypr.land/configuring/layouts/dwindle-layout/)
+for the layout concept; use its version selector for your installed release.
 
 ## Tune Master
 
-Open the **Master** tab to configure:
+Open **Layout-specific behavior → Master**. **Master-area share** controls the
+dominant area; the remaining windows use the stack.
 
-- master position at the left, right, top, bottom, or center; left is default;
-- master-area share from 0 through 1, default 0.55;
-- the new-window role: master, stack (default), or inherit;
-- ordinary placement or insertion before or after the focused stack window;
-- adding new windows at the start of a stack, off by default;
-- pointer-position drop placement, on by default;
-- focusing the master after another window closes, off by default;
-- allowing small multi-master splits, off by default;
-- retaining master position with one tiled window, off by default;
-- pointer-aware resizing, on by default;
-- special-workspace scale from 0 through 1, default 1; and
-- the centered-master stack threshold, fallback side, and reserved-edge rule.
+| Control | Choices or range | Default |
+| --- | --- | --- |
+| Master position | Left, Right, Top, Bottom or Center | Left |
+| Master-area share | 0–1 | 0.55 |
+| New-window role | Master, Stack or Inherit | Stack |
+| Place near focused window | Normal placement, Before focused window or After focused window | Normal placement |
+| Add to top of stack | Used when relative placement does not determine position | Off |
+| Drop moved windows at pointer | Place a dragged window where released | On |
+| Focus master after closing | Focus master after another window closes | Off |
+| Split multiple masters | Allow smaller splits for additional masters | Off |
+| Keep master placement when alone | Retain position and size with one tiled window | Off |
+| Pointer-aware resizing | Choose resize direction from pointer position | On |
+| Special-workspace scale | 0–1 | 1 |
+| Windows before centered master | 0–10 stack windows needed before centering | 2 |
+| Centered-master fallback | Left, Right, Top or Bottom | Left |
+| Ignore reserved side edges | Let a centered layout use side areas reserved by shell surfaces | Off |
 
-The three centered-master controls are available only when **Master position**
-is **Center**. Their values are preserved in every other position. The default
-threshold is 2 stack windows, the fallback is left, and reserved side edges are
-respected.
+The final three controls are available only with **Master position → Center**.
+Other positions preserve their values. **Ignore reserved side edges** being
+off means the centered layout respects those reservations. See
+[Hyprland's Master guide](https://wiki.hypr.land/configuring/layouts/master-layout/)
+for the layout concept; current wiki options may differ from the installed release.
 
 ## Tune Scrolling
 
-Open the **Scrolling** tab to configure:
+Open **Layout-specific behavior → Scrolling**. Choose column size first, then
+how the view follows a focused column.
 
-- whether columns progress left, right (default), up, or down;
-- default column width from 0.1 through 1, default 0.5;
-- filling a workspace that contains one column, on by default;
-- following ordinarily focused columns, on by default;
-- the minimum visible share before following, 0 through 1, default 0.4;
-- centering or fully fitting a newly focused column, with Fit as the default;
-- wrapping focus between the first and last columns, on by default;
-- wrapping columns moved past either end, on by default;
-- settling move gestures on the nearest column grid, on by default; and
-- moving the pointer after a gesture changes focus, on by default.
+| Control | Choices or range | Default |
+| --- | --- | --- |
+| Scroll direction | Left, Right, Up or Down | Right |
+| Default column width | 0.1–1 of the usable area | 0.5 |
+| Fill one-column workspaces | Let a single column fill the area | On |
+| Follow focused columns | Move the view for ordinary focus changes | On |
+| Minimum visible share | 0–1; follow when less than this share is visible | 0.4 |
+| Bring focused columns into view | Center or Fit the whole column | Fit |
+| Wrap column focus | Continue between first and last columns | On |
+| Wrap moved columns | Wrap a column moved beyond either end | On |
+| Snap move gestures to columns | Settle on the nearest column grid | On |
+| Move pointer after gestures | Move to the newly focused window | On |
 
-**Minimum visible share** is available only while focused columns are followed.
-Turning that behavior off preserves the threshold.
+**Minimum visible share** is available only while **Follow focused columns**
+is on; turning it off preserves the threshold. These controls tune existing
+actions. Add a gesture on [Input](input.md), or configure its action in
+[Keyboard Shortcuts](keyboard-shortcuts.md). See
+[Hyprland's Scrolling guide](https://wiki.hypr.land/configuring/layouts/scrolling-layout/)
+for the layout concept and version-specific details.
 
 ## Control window groups
 
-The **Window groups** card controls future grouping actions. Changing its
-values does not rearrange groups that already exist. Window rules and group
+The **Window groups** card controls future grouping actions. Create or switch
+actual groups with your configured shortcuts or Window Rules; changing a
+preference here does not rearrange groups that already exist. Window rules and group
 locks can still prevent an otherwise eligible window from joining a group,
 except where the explicit lock-bypass choice applies.
 
@@ -187,13 +216,12 @@ Group bars are Hyprland window decorations for grouped windows. The **Group
 bars** card provides:
 
 - **Show group bars**, on by default;
-- **Hide one-member group bars**, off by default and available with Hyprland
-  0.56.0 or newer;
+- **Hide one-member group bars**, off by default;
 - **Switch members by scrolling**, on by default; and
 - **Middle-click to close**, on by default.
 
 Window decoration rules can still hide a group bar. Turning **Show group bars**
-off makes the other 26 group-bar controls unavailable without discarding their
+off makes the remaining group-bar controls unavailable without discarding their
 draft values. It also makes the two group-bar-specific drop choices in
 **Window groups** unavailable, while ordinary grouped-window drops and
 **Merge dragged groups** remain editable.
@@ -257,10 +285,9 @@ Background geometry is unavailable until gradient backgrounds are drawn. Its
 power and edge-only choice additionally require a radius above 0, and dormant
 values are preserved. These controls leave group-bar colors unchanged.
 
-The pinned layout preview does not simulate group-bar appearance or
-interaction. Accurate rendering would depend on real group membership and
-order, focus and lock state, per-window decoration rules, monitor scale, live
-window titles, installed fonts, and the configured group-bar colors.
+Use a real group to judge these changes after **Save & apply**. The illustration
+does not render group bars: their appearance depends on membership/order,
+focus/lock state, decoration rules, scale, titles, installed fonts and colors.
 
 ## Resize windows
 
@@ -282,7 +309,9 @@ draft values are preserved.
 
 ## Snap floating windows
 
-**Snap floating windows** is off by default. Turning it on enables:
+To snap windows by dragging, turn on **Snap floating windows** in **Snap**, then
+choose **Save & apply** and move a floating window near a monitor edge or
+another window. Snapping is off by default. Turning it on enables:
 
 - **Overlap adjacent borders**, off by default, to leave only one border width
   between snapped windows;
@@ -300,8 +329,8 @@ The **Focus** card provides:
 
 - **Pointer focus**: Click to focus, Follow pointer (the default), Detached
   pointer focus, or Separate pointer focus.
-- **Follow pointer during drag and drop**, on by default, forces pointer focus
-  mode 1 only while a protocol drag-and-drop operation is active. It does not
+- **Follow pointer during drag and drop**, on by default, uses Follow pointer
+  only while a protocol drag-and-drop operation is active. It does not
   apply to dragging a window. The ordinary follow threshold and per-window
   no-follow behavior still apply. The choice becomes dormant—but remains
   saved—when ordinary Pointer focus already uses Follow pointer mode.
@@ -352,9 +381,12 @@ The **Focus** card provides:
 - **Continue across monitors**, on by default, lets directional focus or
   tiled-window movement continue to the next monitor in that direction when no
   target remains on the current monitor.
-- **Focus through special workspaces**, off by default.
-- **Stop directional focus at the edge**, off by default.
-- **Block modal parent interaction**, on by default.
+- **Focus through special workspaces**, off by default, lets focus pass to the
+  ordinary workspace when the special workspace contains only floating windows.
+- **Stop directional focus at the edge**, off by default, prevents fallback to
+  another window when none lies in the requested direction.
+- **Block modal parent interaction**, on by default, prevents interaction with
+  a parent window while its modal dialog is open.
 
 Changing Pointer focus preserves the refocus and dead-zone values while they
 are unavailable. Reloading a changed movement threshold does not itself focus
@@ -363,16 +395,29 @@ reload remains, and the new threshold is used when a later movement event next
 evaluates a different hovered window; a later event gap of at least 0.5 seconds
 still resets that retained accumulation. These directional choices affect
 later actions; changing them does not move or refocus a window immediately.
-With **Continue across
-monitors** enabled, the next monitor in that direction is tried before
+With **Continue across monitors** enabled, the next monitor in that direction is tried before
 **Stop directional focus at the edge** ends the action.
 
 ## Swallow process-parent windows
 
+Swallowing lets an application launched from a terminal temporarily take its
+place, then brings the terminal back when the application closes. It matches
+process ancestry, not merely similar titles or nearby windows.
+
+1. Open the **Window swallowing** card and turn on **Swallow matching parent windows**.
+2. Set **Parent class pattern** to the terminal's exact window class, or a
+   full-match pattern such as `(kitty|org\.wezfurlong\.wezterm)` if those are the
+   actual classes your terminals report.
+3. Optionally set **Parent title exception** to exclude particular parent titles.
+4. Choose **Save & apply**, then open a new child application from that parent.
+
+Check the actual class with the read-only command `hyprctl clients` before
+writing a pattern. Do not assume an application's display name is its class.
+
 **Swallow matching parent windows** is off by default. When it is enabled, a
 newly mapped window walks up to 25 entries in its process-parent chain and
-considers mapped, input-accepting ancestor windows. **Parent class pattern** is
-a required, nonempty RE2 full-match pattern for those ancestors. An empty
+considers mapped, input-accepting ancestor windows. **Parent class pattern** must be a
+nonempty RE2 full-match pattern for an ancestor to qualify. An empty
 class pattern, the default, deliberately leaves swallowing dormant even when
 the switch is on.
 
@@ -408,24 +453,55 @@ action is chosen.
 
 ## Draft, save, and recover
 
-All 110 values form one Windows & Layout draft. **Discard draft** restores the
-current authoritative projection without writing. **Reset to defaults**
-prepares the trusted catalog defaults and removes redundant overrides when the
-draft is saved. **Save & apply** validates the complete draft, persists one
-whole desired-state revision while preserving every other setting, and then
-reloads and verifies that exact revision.
+Every tab and card on this page shares one Windows & Layout draft.
 
-You can navigate away without losing the draft. The sidebar shows **Unsaved**
-while it differs from the current baseline. If another page saves a newer
-whole-compositor revision, the badge changes to **Review** and the draft stays
-intact. Select **Load current settings** explicitly when you are ready to
-discard it.
+| Action | Result |
+| --- | --- |
+| Discard draft | Restore the current loaded baseline without writing |
+| Reset to defaults | Prepare the catalog defaults for this page; choose Save & apply to persist them |
+| Save & apply | Save the valid draft while preserving settings owned by other pages, then apply reloadable changes and stage the rest |
+| Load current settings | Explicitly discard a conflicted draft and load the newer saved configuration |
 
-If the saved revision cannot be activated, **Retry apply** targets that exact
-revision regardless of which compositor page created it. **Restore last
-working configuration** opens a cancel-first confirmation because recovery can
-replace every pending compositor setting, not only Windows & Layout. Display
-tests, shared visual-source transitions, saves, retries, and recovery lock the
-page until their authoritative state is settled.
+Default-valued overrides are removed when saved rather than redundantly pinned.
+Reset does not edit `user-custom.lua`. Navigating away keeps the local draft;
+the sidebar shows **Unsaved**. If another compositor page or client saves newer
+settings, it changes to **Review** and your draft is preserved until you choose
+**Load current settings**.
 
-Return to [Settings](settings.md) or the [HyprShelld User Guide](index.md).
+Saving and activation are separate. A successful save can remain pending if
+Apply or next-sign-in staging fails. **Retry apply** uses that exact saved
+whole-compositor revision, even if another page created it; it does not save
+a new draft. If Settings reports that reloadable changes are verified and the
+rest is staged for your next sign-in, the latter are not active in this session.
+HyprShelld does not automatically restart Hyprland or sign you out.
+
+**Restore last working configuration** opens a confirmation because it can
+replace every pending compositor setting, not just this page. Cancel leaves
+the configuration unchanged. See [recovery guidance](troubleshooting.md).
+Display tests, synchronization-source changes, saves, retries and recovery
+temporarily lock editing until settled.
+
+## Troubleshooting
+
+- **Choosing an engine tab did not change the layout:** use **Default layout**
+  in the **Layout** card. An explicit Workspace Rule or custom Lua can still
+  select a different layout for a workspace.
+- **Saving did not regroup or swallow existing windows:** grouping choices
+  affect later actions; swallowing applies only to newly mapped windows.
+- **A group bar is missing:** check **Show group bars**, **Hide one-member group
+  bars**, and matching decoration rules. A lone ungrouped window has no group
+  bar to configure.
+- **Titles use a different font:** check the installed font family. An empty
+  family uses Hyprland's global font, not the shell's Manrope typography.
+- **Pointer focus seems delayed:** check **Focus movement threshold**, **Focus
+  dead zone**, the effective pointer mode and any **No follow mouse** rule.
+  The threshold needs strictly greater movement, not equality.
+- **A dependent option is disabled:** check its parent switch, engine position
+  or group-bar visibility. Its value has not been erased.
+- **Save is unavailable:** correct incomplete ratios, invalid numbers or RE2
+  patterns, resolve a **Review** conflict, and finish any active display test.
+  Use **Refresh** after a transient service problem; do not bypass an
+  incompatible-catalog warning by editing managed state files.
+
+Continue with [Workspaces](workspaces.md), [Rules](rules.md),
+[Appearance](appearance.md), or the [user guide](index.md).
