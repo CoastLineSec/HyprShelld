@@ -1,0 +1,132 @@
+# Installation
+
+[User guide](index.md) · [Getting Started](getting-started.md)
+
+HyprShelld is available here as source and an inspectable local Arch package
+recipe. There is no supported desktop release or one-command installer in this
+tree. The package's complete clean-machine install, upgrade, and removal cycle
+has not been qualified. Use the steps below for a deliberate development
+installation, with backups and an existing working desktop.
+
+The complete linked manual is `docs/index.md` in the matching source checkout.
+The package also carries a convenience copy under
+`/usr/share/doc/hyprshelld/guide`; links from that copy to source files,
+branding assets, or contributor references require the source checkout.
+It is not a self-contained offline manual.
+
+## Requirements
+
+Use Arch Linux x86-64 and the dependency versions in the
+[package recipe](../packaging/arch/PKGBUILD.in). Its exact integration pins are:
+
+| Dependency | Version |
+| --- | --- |
+| Hyprland, with Lua configuration | 0.56.2 |
+| Quickshell | 0.3.1 |
+| hyprsunset | 0.4.0 |
+
+The recipe also requires Qt 6.8 or newer with Wayland support, systemd libraries
+257 or newer, hyprpaper 0.8.4 or newer, Hyprwire 0.3.1 or newer, and hyprpicker
+0.4.7 or newer. Native search libraries are required even when file indexing is
+off. Build and check dependencies are listed in the recipe and
+[source build guide](../tools/BUILDING.md#requirements).
+
+GeoClue is optional for permission-aware current-location schedules. Fixed-time
+schedules and manually entered coordinates do not need it.
+
+If your distribution packages do not satisfy the recipe, stop and use a
+compatible environment. Do not remove version pins, skip dependency checks,
+or make a partial Arch downgrade to force installation.
+
+## Build a local package
+
+Use a trusted HyprShelld source checkout. Review its
+[recipe](../packaging/arch/PKGBUILD.in), install the declared build and check
+dependencies using your usual Arch package workflow, and run these commands
+from the source root as your normal user:
+
+```sh
+package_stage=$(mktemp -d /tmp/hyprshelld-arch.XXXXXX)
+bash tools/prepare-arch-package.sh "$package_stage"
+cd "$package_stage"
+makepkg --verifysource
+makepkg
+makepkg --packagelist
+```
+
+Keep the source unchanged until the snapshot is prepared. It includes local
+uncommitted product changes, not only the last commit. The generated
+`PKGBUILD` uses a local archive with a fixed checksum; inspect it before
+running `makepkg`. The commands above do not install HyprShelld or dependencies,
+start services, or change your compositor. Keep package checks enabled.
+
+The last command lists the package filename. Save the package and its source
+snapshot somewhere durable if you want to keep them; the staging directory is
+temporary. See the official [makepkg manual](https://pacman.archlinux.page/makepkg.8.html)
+for the build command's options.
+
+No redistribution license has been selected for the project source. Asset
+credits do not supply a license for the whole project; do not treat a local
+package as a licensed public release.
+
+## Check for an existing installation
+
+Before installing or updating, close Settings and stop any existing HyprShelld
+runtime using [Manage HyprShelld](managing.md). Find existing commands and
+package ownership:
+
+```sh
+type -a hyprshelld-settings
+pacman -Q hyprshelld
+pacman -Qo /usr/bin/hyprshelld-settings
+systemctl --user show hyprshelld-configd.service -p FragmentPath
+```
+
+An absent command, package, or unit is normal on a first installation.
+A manual copy under `~/.local` or `/usr/local`, a user unit, or a service mask
+can take precedence over the package. Resolve that exact earlier installation
+using its saved manifest before mixing prefixes. Do not use broad deletion,
+blind unmasking, or `pacman --overwrite` to hide a conflict.
+
+## Install the package deliberately
+
+This step changes installed files and may install dependencies. Replace the
+example path in both commands with the exact package listed by
+`makepkg --packagelist`; do not use a wildcard matching several builds.
+
+```sh
+pacman -Qip /absolute/path/to/hyprshelld-package.pkg.tar.zst
+sudo pacman -U /absolute/path/to/hyprshelld-package.pkg.tar.zst
+```
+
+Review the package information and proposed transaction before confirming.
+The package installs beneath `/usr`, including its Settings desktop entry,
+systemd user units, and background-service activation files. It has no
+install-time shell-start or Hyprland-reload hook. Package operations are
+described in the official [pacman manual](https://pacman.archlinux.page/pacman.8.html).
+
+Refresh the user manager's unit definitions:
+
+```sh
+systemctl --user daemon-reload
+```
+
+This reloads systemd unit files, not Hyprland configuration. Continue with
+[First launch](getting-started.md#first-launch) inside your Hyprland session.
+
+## Source-only and manual installations
+
+To compile and check without installing, use
+[Building and checking HyprShelld](../tools/BUILDING.md).
+
+Manual CMake installations are not tracked by pacman. Their installation
+prefix, unit location, and QML paths must agree; retain the matching
+`install_manifest.txt` and a backup of any files replaced. Changing the prefix
+only at install time is not a substitute for configuring and building for it.
+There is no generic uninstall script in this tree. Prefer a package-managed
+installation when you need package ownership and removal tracking.
+
+## Next
+
+[First launch](getting-started.md#first-launch) · [Update or remove](managing.md) ·
+[Installation troubleshooting](troubleshooting.md#installation-and-startup)

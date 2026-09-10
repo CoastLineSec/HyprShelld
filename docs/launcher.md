@@ -136,6 +136,36 @@ default. Typing constructs only a local display row. Searchd opens the encoded
 query in the default browser only after explicit activation. No DMS source,
 schema, controller, service, or implementation is used.
 
+## Configure Searchd in Settings
+
+Open **Settings → Searchd**. **Experience** chooses the default Full launcher
+or Search bar; its two Open buttons let you try either without changing that
+choice. **Applications** can turn application results off without discarding
+your saved Favorites.
+
+Under **Files & folders**, add and order explicit folders. Exclusions are
+literal root-relative prefixes, such as `.git` or `projects/private`, not
+shell glob patterns. Enabling file search requires at least one folder.
+Folders, exclusions, and traversal policy are saved together; content and
+metadata indexing has a separate save action. A conflicting saved change
+requires review, not an automatic merge.
+
+The baseline name index records each basename, root-relative parent folder,
+file-or-directory kind, size, modification time, and the selected-root
+identity and exclusion policy needed to maintain it. Optional extracted
+contents and metadata are separate from these operational fields.
+
+Turning the file-search master off stops traversal, watching, and file/folder
+results but retains the stored index. **Delete stored index** is a separate
+confirmed action, not forensic erasure. **Restore all defaults** resets both
+folder/traversal and extraction preferences: search off, no roots, every
+traversal/content/metadata option off, excerpts off, and a 5 MiB per-file limit.
+Resetting preferences is not deleting the retained index.
+
+The **Web** tab enables the explicit browser result and selects its engine.
+DuckDuckGo is the default; Kagi authentication, if required, stays in the
+browser. No provider is contacted while you type.
+
 ## Browse and filter
 
 Choose **Favorites**, **All**, or one of the fixed Development, Internet,
@@ -243,15 +273,28 @@ routes, or URL templates. Clipboard and command search are outside the product
 boundary. Local typing performs no network request; Web access occurs only when
 the explicit Web result is activated.
 
-The 10,000-application warm-query performance gate and reproducible raw result
-are recorded in
-[Searchd application-query performance qualification](launcher-performance-qualification.md).
-The dark/light, responsive, RTL, and failure-state capture matrices—and the
-remaining compositor-host checks—are recorded in
-[Full launcher visual qualification](launcher-visual-qualification.md).
-The exact behaviors retained from, deferred beyond, or rejected from the
-read-only HyprGlassShell reference are recorded in the
-[Launcher legacy behavior disposition](launcher-legacy-behavior.md).
+For service or configuration errors, see [Troubleshooting](troubleshooting.md).
+
+## File types for content search
+
+Content indexing is a separate draft and every source defaults off. **Text and
+markup contents** supports exactly `.txt`, `.text`, `.md`, `.markdown`, `.csv`,
+`.tsv`, `.json`, `.xml`, `.html`, `.htm`, and `.xhtml`. **Source-code contents**
+supports exactly `.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hh`, `.hpp`, `.hxx`, `.m`,
+`.mm`, `.cs`, `.java`, `.kt`, `.kts`, `.swift`, `.go`, `.rs`, `.zig`, `.py`,
+`.pyw`, `.rb`, `.php`, `.pl`, `.pm`, `.lua`, `.js`, `.jsx`, `.mjs`, `.cjs`,
+`.ts`, `.tsx`, `.qml`, `.sh`, `.bash`, `.zsh`, `.fish`, `.ps1`, `.css`, `.scss`,
+`.sass`, `.less`, `.sql`, `.cmake`, `.dart`, `.ex`, `.exs`, `.erl`, `.hrl`,
+`.clj`, `.cljs`, `.scala`, `.r`, `.jl`, `.vim`, `.asm`, `.s`, `.v`, `.sv`,
+`.vhd`, and `.vhdl`. Unlisted extensions remain name-only.
+
+**Document contents** extracts text from exactly `.pdf`, `.odt`, `.ods`, `.odp`,
+`.docx`, `.xlsx`, and `.pptx`. **Document properties** independently stores and
+searches only title, author, subject, and keywords from those same seven types.
+Scanned-image PDFs are not OCRed and encrypted documents are skipped. The exact
+per-file input choices are 1, 5, 10, or 25 MiB; 5 MiB is the default. Matched
+excerpts default off and can be enabled only when at least one extracted source
+is selected.
 
 ## Managed shortcut
 
@@ -260,5 +303,6 @@ The shipped **Super+Space** record has the stable ID
 dispatcher `hyprshelld:launcher`, which opens the selected default Searchd
 interface. It participates in the same sparse default,
 override, disable, and reset layers as every other managed shortcut. See
-[Hyprland keybinding layers](hyprland-keybinding-layers.md) for persistence and
-generated-Lua details.
+[Shortcuts and submaps](keyboard-shortcuts.md) to change or reset a binding.
+
+Return to the [User guide](index.md).

@@ -1,49 +1,9 @@
 # Local Arch development package
 
-The source tree includes a local-snapshot Arch recipe. It declares the Hypr
-ecosystem dependencies (`hyprland`, `hyprsunset`, `hyprpaper`, `hyprwire`,
-`hyprpicker`, and Quickshell), native search
-libraries, Qt Wayland support, Qt ShaderTools for the build, and optional
-GeoClue location provider. The
-Hyprland, hyprsunset, and Quickshell versions are pinned to the current tested
-command contracts; do not remove the pins to bypass compatibility review.
+Use [Installation](installation.md) for requirements, the local package build,
+deliberate installation, and links to startup, update, and removal instructions.
 
-This is **not a supported desktop release**. No redistribution license has
-been selected in this source tree, and clean-machine installation, upgrade,
-removal, and live desktop acceptance are still release requirements. Do not
-publish the package as a licensed release without resolving that decision.
+The [source-package reference](../tools/reference/arch-package.md) retains
+recipe and verification details for packagers.
 
-From the source root, with edits stopped:
-
-```sh
-package_stage=$(mktemp -d /tmp/hyprshelld-arch.XXXXXX)
-bash tools/prepare-arch-package.sh "$package_stage"
-cd "$package_stage"
-makepkg --verifysource
-makepkg
-```
-
-The staging script includes current uncommitted product files, excludes build
-output and Git state, and creates a checksum-pinned local source archive. The
-development version includes its content hash; it is not a release number or
-an assertion that the snapshot is committed. Existing output directories must
-be empty to prevent accidental replacement. No network source is fetched.
-
-Review the generated `PKGBUILD` before building. Install missing build/check
-dependencies separately with your usual package workflow; these commands do
-not install dependencies, install HyprShelld, or enable any services. `makepkg`
-builds all test targets and runs a focused, non-interactive package check set,
-including the staged-install test and extractor isolation checks. It does not
-replace the full regression suite, clean-chroot build, or live-session QA.
-`--nocheck` is not a supported qualification shortcut: this recipe intentionally
-configures the regression targets and requires their check dependencies.
-
-The package owns its binaries, private helpers, QML modules, systemd user units,
-D-Bus activation files, desktop entry, schemas, defaults, and guides beneath
-`/usr`. It has no install-time service-start or compositor-reload hook. User
-configuration and private search indexes are not package payload. A manually
-installed development runtime may already own conflicting paths; resolve its
-exact ownership before any later package installation rather than overwriting
-files blindly.
-
-The recipe follows the [official PKGBUILD format](https://pacman.archlinux.page/PKGBUILD.5.html).
+Return to the [User guide](index.md).

@@ -87,11 +87,22 @@ The identifier and name choices are independent. You can show identifiers,
 names, both, or neither without changing the filled-current and hollow-inactive
 circle design.
 
+An older Numbers, Compact, or Names preference is converted to equivalent
+identifier/name switches without changing the other switcher preferences.
+
 Changes are saved automatically as one workspace-switcher update and apply to
 every bar. The Settings preview uses illustrative workspaces and applications;
 it is not a live view of your session. The preview remains at the top of the
 Bar page while the Size, Spacing, Border, and Workspaces settings scroll
 beneath it, so each change stays visible while you configure the bar.
+
+While the switcher preferences are being saved, only the Workspaces card is
+briefly unavailable; core Bar controls remain independent.
+
+Select **Reset** in the Workspaces card to show identifiers, hide full names
+and application icons, show empty persistent workspaces, and turn scrolling
+off. The maximum visible application count returns to three. This reset saves
+immediately for the switcher, not for the rest of the Bar page.
 
 The workspace switcher itself can be disabled from **Settings → Components →
 Bar Widgets**. Disabling it removes the switcher without discarding its saved
@@ -126,6 +137,10 @@ but the persistent warning remains available in Settings.
 
 Changes are saved automatically. Select **Reset** to return every bar to the
 default height of 40 logical pixels.
+
+The size control is briefly unavailable while saving. A failed save shows a
+bar-size warning in the scrolling settings area and keeps the last successfully
+saved height; it does not block unrelated workspace-switcher settings.
 
 If core settings are unavailable, Settings shows a Bar warning and
 disables the height, spacing, and border controls until they reconnect. The

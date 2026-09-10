@@ -99,10 +99,10 @@ HyprShelld targets Arch Linux and Hyprland's Lua configuration. The source and
 local Arch recipe use Hyprland **0.56.2**, Quickshell **0.3.1**, and hyprsunset
 **0.4.0** as their compatibility baseline.
 
-Use the [source build instructions](tools/BUILDING.md) or the
-[local Arch package workflow](docs/packaging.md). These are source-based
-workflows, not a supported desktop release. The [user guide](docs/index.md)
-covers configuration and everyday use.
+Start with [Getting Started](docs/getting-started.md) and
+[Installation](docs/installation.md). These are source-based workflows, not a
+supported desktop release. The [user guide](docs/index.md) covers configuration
+and everyday use; [build instructions](tools/BUILDING.md) cover source checks.
 
 Running the shell and letting Settings manage Hyprland are separate choices.
 Before taking control, read the [managed configuration guidance](docs/displays.md):
