@@ -1,60 +1,113 @@
-# HyprShelld
+<p align="center">
+  <img src="data/branding/hyprshelld-logo.png" alt="HyprShelld's turquoise-to-blue shell-d on a graphite tile" width="200" height="200">
+</p>
 
-HyprShelld is building a cohesive desktop environment around Hyprland. The
-project combines shell surfaces, configuration, system integration, and
-essential desktop experiences so users do not have to assemble a complete
-desktop from unrelated components.
+<h1 align="center">HyprShelld</h1>
 
-HyprShelld is in early development and does not yet provide a supported complete
-desktop package. The current source includes an installable development runtime,
-a floating bar, Searchd-backed Full launcher and compact Search bar surfaces,
-automatic
-shell colors, `hyprsunset`-backed Night Light, a Settings application for the
-bar, launcher, common window appearance, displays, and shell components, and the
-supporting services. Appearance uses a validated draft and verified compositor reload.
-Display changes use an explicit compositor-takeover step and a timed live test
-before they are saved.
+<p align="center"><strong>Your Hyprland desktop, brought together.</strong></p>
 
-User documentation begins in [docs/index.md](docs/index.md).
+<p align="center">
+  <a href="#get-started">Get started</a> ·
+  <a href="docs/index.md">User guide</a> ·
+  <a href="docs/launcher.md">Meet Searchd</a>
+</p>
 
-## Build checks
+HyprShelld brings a desktop shell, application launcher, local search, and visual
+configuration together around Hyprland. Its bar, launcher, and independent
+Settings application share a design language, with coordinated colors, spacing,
+and controls that make the desktop feel like one place.
 
-The current Arch Linux build checks require CMake 3.24 or newer, Ninja, a C++23
-compiler, Qt 6.8 or newer, Quickshell 0.3.1, `dbus-run-session`, and systemd 257
-or newer with `busctl` and `systemd-analyze`, plus double-conversion, libzip,
-SQLite with FTS5/trigram support, poppler-cpp, Exiv2 0.28 or newer, TagLib 2.x,
-libattr, libxkbcommon, RE2, and GLib/GIO (`glib2` on Arch Linux) development
-packages. On Arch Linux Searchd's private index and bounded document,
-media-metadata, and `user.*` attribute extractors use the `sqlite`, `poppler`,
-`exiv2`, `taglib`, and `attr` packages. Compositor generation checks require
-the pinned Hyprland 0.56.2
-executable and the Lua
-interpreter/compiler (`lua` and `luac`). Night Light additionally requires
-`hyprsunset`, `hyprctl`, and `pgrep`; configure fails if any executable is
-missing. On Arch Linux those commands are supplied by the `hyprsunset`,
-`hyprland`, and `procps-ng` packages. The current command contract targets
-hyprsunset 0.4.0 with Hyprland 0.56.2. The optional `geoclue` package provides
-permission-aware current-location schedules, while fixed times and manual
-coordinates work without it. Canonical-JSON qualification also requires
-Node.js as an independent ECMAScript number-serialization oracle. The build
-checks also use `desktop-file-validate` from `desktop-file-utils` and the Python
-`jsonschema` package for Draft 2020-12 contract validation.
+[![Searchd's full launcher and floating workspace bar over the Quiet Peaks night wallpaper](docs/assets/showcase/hero.png)](docs/assets/showcase/hero.png)
 
-An [Arch development-package workflow](docs/packaging.md) stages the current
-source snapshot into a checksum-pinned `PKGBUILD`, including explicit runtime,
-build, check, and optional GeoClue dependencies. It does not install the shell
-or enable services. Licensing, clean-machine qualification, and live acceptance
-remain release gates; this is not yet a supported desktop package.
+*Product previews use the actual interface with sample data. Select any image
+for a closer look.*
 
-```sh
-cmake --preset dev
-cmake --build --preset dev
-ctest --preset dev
-```
+## Search your way
 
-The Quickshell fixture is a development qualification tool rather than a
-product shell. Run it only from an active Wayland session:
+One Searchd service, two ways to find what you need:
 
-```sh
-qs --no-duplicate -p tests/quickshell/qualification
-```
+- **Full launcher:** browse favorite apps and application categories, or select
+  Applications, Files, Folders, Settings, or Web to search that category.
+- **Search bar:** a compact, keyboard-friendly view that brings enabled sources
+  together in order: applications, files, folders, then web search.
+
+[![Searchd's category-driven Full launcher alongside its compact Search bar with applications, files, folders and web results](docs/assets/showcase/searchd.png)](docs/assets/showcase/searchd.png)
+
+*Files and folders are shown with local indexing enabled.*
+
+File indexing is local and opt-in. You choose the folders; content, metadata,
+location, and other sensitive search options start off. Web search opens your
+default browser only when you select a result—never while you type. Choose from
+ten engines, with DuckDuckGo as the default.
+
+[Explore Searchd](docs/launcher.md)
+
+## Make Hyprland yours
+
+Configure displays, window layouts, input, gestures, shortcuts, animations, and
+rules through organized Settings pages. Visual demonstrations explain layouts
+and appearance, while structured editors handle the details of Hyprland's Lua
+configuration. Display changes use a timed Keep/Revert test, and settings that
+need a new session can be saved for your next sign-in.
+
+Settings opens independently of the running shell, so its configuration and
+diagnostic tools remain within reach when the bar is stopped.
+
+[Explore Settings](docs/settings.md) · [Configure displays](docs/displays.md)
+
+## A consistent look, down to the edges
+
+A floating bar on each display keeps workspaces and their applications close
+at hand. Adjust its size, spacing, and shared border, and synchronize border
+geometry with managed Hyprland windows. Borders wrap the content: increasing
+their thickness preserves the space around your widgets.
+
+[Customize the bar](docs/bar.md) · [Shape your windows](docs/appearance.md)
+
+## Colors with a personal touch
+
+Colord creates coordinated light and dark shell palettes from a preset, your
+own primary colors, or a wallpaper. Refine individual color roles with the
+shared picker, including primary and companion accents. The bar, launcher,
+and Settings use the same palette; exporting color data is available for your
+own integrations, without automatically rewriting other applications' themes.
+
+[![Colors settings with coordinated light and dark palette previews and the shared color picker](docs/assets/showcase/colors.png)](docs/assets/showcase/colors.png)
+
+[Choose your colors](docs/colors.md)
+
+## From daylight to after dark
+
+Choose a wallpaper for each display, browse your own image folders, or use the
+built-in Quiet Peaks day/night pair. Follow light and dark appearance, rotate
+a folder on a schedule, and choose transitions such as crossfade, slide, wipe,
+zoom fade, or circle reveal. Hyprpaper handles the wallpaper rendering.
+
+Switch the shell's light and dark appearance at fixed times or sunrise and
+sunset. Hyprsunset-backed Night Light adds separately controlled screen warmth.
+Link automatic appearance to Night Light's schedule, or give them separate
+schedules.
+
+[![Quiet Peaks in daylight and at night, with the actual built-in wallpaper pair controls in Settings](docs/assets/showcase/wallpaper.png)](docs/assets/showcase/wallpaper.png)
+
+[Choose wallpapers](docs/wallpaper.md) ·
+[Set up appearance schedules and Night Light](docs/appearance-automation.md)
+
+## Get started
+
+HyprShelld targets Arch Linux and Hyprland's Lua configuration. The source and
+local Arch recipe use Hyprland **0.56.2**, Quickshell **0.3.1**, and hyprsunset
+**0.4.0** as their compatibility baseline.
+
+Use the [source build instructions](tools/BUILDING.md) or the
+[local Arch package workflow](docs/packaging.md). These are source-based
+workflows, not a supported desktop release. The [user guide](docs/index.md)
+covers configuration and everyday use.
+
+Running the shell and letting Settings manage Hyprland are separate choices.
+Before taking control, read the [managed configuration guidance](docs/displays.md):
+takeover replaces your Hyprland entrypoint rather than importing it, and retains
+the prior file for recovery. Wallpaper management and file indexing also require
+your explicit opt-in.
+
+[Image credits](docs/assets/showcase/README.md)
