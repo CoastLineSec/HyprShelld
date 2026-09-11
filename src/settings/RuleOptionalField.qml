@@ -47,6 +47,8 @@ Frame {
     }
 
     function editorComponent() {
+        if (root.definition.removalOnly)
+            return preservedValue;
         switch (root.definition.kind) {
         case "boolean": return booleanEditor;
         case "enum": return enumEditor;
@@ -82,7 +84,7 @@ Frame {
             )
             text: root.definition.title || ""
             checked: root.included
-            enabled: root.enabled
+            enabled: root.enabled && (!root.definition.removalOnly || root.included)
             Accessible.name: qsTr("Use %1").arg(text)
 
             onClicked: root.includeModified(checked)
@@ -113,6 +115,19 @@ Frame {
             textFormat: Text.PlainText
             Accessible.role: Accessible.AlertMessage
             Accessible.name: text
+        }
+    }
+
+    Component {
+        id: preservedValue
+
+        TextField {
+            objectName: root.definition.controlObjectName || ""
+            Layout.fillWidth: true
+            implicitHeight: root.minimumTargetSize
+            text: String(root.value)
+            readOnly: true
+            Accessible.name: root.definition.title || ""
         }
     }
 
@@ -1207,7 +1222,8 @@ Frame {
 
             Label {
                 Layout.fillWidth: true
-                text: qsTr("Colors use canonical 0xRRGGBBAA values in gradient order.")
+                objectName: (root.definition.controlObjectName || "") + "ColorFormat"
+                text: qsTr("Colors use 0xAARRGGBB (alpha first) in gradient order. For example, 0xFF00E5CF is opaque turquoise.")
                 color: root.palette.placeholderText
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
@@ -1233,6 +1249,7 @@ Frame {
                         Layout.fillWidth: true
                         implicitHeight: root.minimumTargetSize
                         maximumLength: 10
+                        placeholderText: "0xAARRGGBB"
                         text: String(colorRow.modelData)
                         enabled: root.enabled
                         Accessible.name: qsTr("Gradient color %1").arg(colorRow.index + 1)

@@ -202,15 +202,20 @@ Page {
             return "";
         if (!root.validStableId(record.id))
             return qsTr("The record identity is not a canonical stable ID.");
-        if (!root.validPermissionBinary(record.binary))
-            return qsTr("Enter a non-empty RE2 binary pattern of at most 512 characters without control characters.");
+        if (!root.validPermissionBinary(record.binary)) {
+            if (record.type === "keyboard")
+                return qsTr("Enter a non-empty RE2 keyboard-name pattern of at most 512 characters without control characters.");
+            if (record.type === "plugin")
+                return qsTr("Enter a non-empty RE2 plugin or loader path pattern of at most 512 characters without control characters.");
+            return qsTr("Enter a non-empty RE2 executable-path pattern of at most 512 characters without control characters.");
+        }
         if (!root.permissionTypes.includes(record.type))
             return qsTr("Choose a supported Hyprland permission type.");
         if (!root.permissionModes.includes(record.mode))
             return qsTr("Choose Ask, Allow, or Deny.");
         for (const candidate of root.draftPermissions) {
             if (candidate !== record && candidate && candidate.binary === record.binary && candidate.type === record.type) {
-                return qsTr("Every binary and permission-type pair must be unique.");
+                return qsTr("Every target pattern and capability pair must be unique.");
             }
         }
         return "";
@@ -410,16 +415,40 @@ Page {
         return index >= 0 ? root.permissionModeLabels[index] : String(mode);
     }
 
+    function targetLabel(type) {
+        if (type === "keyboard")
+            return qsTr("Keyboard name pattern (RE2)");
+        if (type === "plugin")
+            return qsTr("Plugin or loader path pattern (RE2)");
+        return qsTr("Executable path pattern (RE2)");
+    }
+
+    function targetHelp(type) {
+        if (type === "keyboard")
+            return qsTr("Match the keyboard name reported by Hyprland, not an application path. Names are not tamper-proof hardware identities. Changing capability keeps your current pattern; review it for the new target.");
+        if (type === "plugin")
+            return qsTr("Match the plugin path or the requesting loader's executable path when Hyprland can resolve it. A loader-path rule can cover multiple plugins. Changing capability keeps your current pattern; review it for the new target.");
+        return qsTr("Match the requesting application's complete executable path, not its display name. Changing capability keeps your current pattern; review it for the new target.");
+    }
+
+    function targetExample(type) {
+        if (type === "keyboard")
+            return "^example-keyboard$";
+        if (type === "plugin")
+            return "^/path/to/example\\.so$";
+        return "^/usr/bin/example$";
+    }
+
     function permissionRisk(record) {
         if (!record)
             return qsTr("Permission policy controls security-sensitive compositor capabilities.");
         if (record.mode === "deny")
-            return qsTr("Deny blocks matching binaries. Keep a deliberate final fallback and check first-match ordering.");
+            return qsTr("Deny blocks this capability for matching targets. Keep a deliberate final fallback and check first-match ordering.");
         if (record.mode === "allow" && ["plugin", "keyboard", "input-capture"].includes(record.type)) {
-            return qsTr("High risk: Allow grants a matching binary a privileged input or code-loading capability without prompting.");
+            return qsTr("High risk: Allow grants matching targets a privileged input or code-loading capability without prompting.");
         }
         if (record.mode === "allow")
-            return qsTr("Allow grants this capability without prompting whenever the binary pattern matches.");
+            return qsTr("Allow grants this capability without prompting whenever the target pattern matches.");
         return qsTr("Ask requires an interactive decision for matching requests.");
     }
 
@@ -500,7 +529,7 @@ Page {
 
                     Label {
                         Layout.fillWidth: true
-                        text: qsTr("Build the ordered Hyprland capability policy evaluated for matching application binaries.")
+                        text: qsTr("Build the ordered Hyprland capability policy for applications, plugins, and keyboards.")
                         color: root.palette.placeholderText
                         font.pixelSize: 13
                         wrapMode: Text.Wrap
@@ -749,7 +778,7 @@ Page {
 
                     Label {
                         Layout.fillWidth: true
-                        text: qsTr("Binary/type pairs are unique. Hyprland uses the first matching rule, so place narrow patterns before broad fallbacks.")
+                        text: qsTr("Target pattern/capability pairs are unique. Hyprland uses the first matching rule, so place narrow patterns before broad fallbacks.")
                         color: root.palette.placeholderText
                         font.pixelSize: 12
                         wrapMode: Text.Wrap
@@ -894,10 +923,12 @@ Page {
                                 spacing: 10
 
                                 Label {
+                                    objectName: "permissionTargetLabel" + permissionCard.index
                                     Layout.fillWidth: true
-                                    text: qsTr("Binary pattern (RE2)")
+                                    text: root.targetLabel(permissionCard.modelData.type)
                                     color: ShellTheme.onSurface
                                     font.weight: Font.Medium
+                                    wrapMode: Text.Wrap
                                     textFormat: Text.PlainText
                                 }
 
@@ -908,10 +939,21 @@ Page {
                                     enabled: root.controlsEnabled
                                     maximumLength: root.maximumBinaryLength
                                     selectByMouse: true
-                                    placeholderText: qsTr("^/usr/bin/xdg-desktop-portal$")
-                                    Accessible.name: qsTr("Permission binary RE2 pattern")
+                                    placeholderText: root.targetExample(permissionCard.modelData.type)
+                                    Accessible.name: root.targetLabel(permissionCard.modelData.type)
+                                    Accessible.description: root.targetHelp(permissionCard.modelData.type)
 
                                     onTextEdited: root.setPermissionField(String(permissionCard.modelData.id), "binary", text)
+                                }
+
+                                Label {
+                                    objectName: "permissionTargetHelp" + permissionCard.index
+                                    Layout.fillWidth: true
+                                    text: root.targetHelp(permissionCard.modelData.type)
+                                    color: ShellTheme.onSurfaceMuted
+                                    font.pixelSize: 12
+                                    wrapMode: Text.Wrap
+                                    textFormat: Text.PlainText
                                 }
 
                                 Label {
@@ -1004,7 +1046,7 @@ Page {
 
                     Label {
                         Layout.fillWidth: true
-                        text: root.draftValid ? qsTr("The complete ordered collection is validated before it replaces desired state.") : qsTr("Finish every rule and remove duplicate binary/type pairs before saving.")
+                        text: root.draftValid ? qsTr("The complete ordered collection is validated before it replaces desired state.") : qsTr("Finish every rule and remove duplicate target pattern/capability pairs before saving.")
                         color: root.draftValid ? root.palette.placeholderText : ShellTheme.errorContainerForeground
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText

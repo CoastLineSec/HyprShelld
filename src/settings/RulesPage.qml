@@ -94,7 +94,7 @@ Page {
         root.field("tag", qsTr("Window tag"), qsTr("Match one exact nonempty window tag."), "text", "tag", "windowMatchTag", "identity", { maximumLength: 256, validation: "nonEmpty" }),
         root.field("content", qsTr("Content type pattern"), qsTr("Match the current content type with an RE2 pattern."), "text", "^$", "windowMatchContent", "identity", { maximumLength: 512, validation: "regex" }),
         root.field("xdg_tag", qsTr("XDG tag pattern"), qsTr("Match the window's XDG tag with an RE2 pattern."), "text", "^$", "windowMatchXdgTag", "identity", { maximumLength: 512, validation: "regex" }),
-        root.field("namespace", qsTr("Namespace pattern"), qsTr("Match the window namespace with an RE2 pattern."), "text", "^$", "windowMatchNamespace", "identity", { maximumLength: 512, validation: "regex" }),
+        root.field("namespace", qsTr("Namespace pattern (unsupported)"), root.windowNamespaceWarning, "text", "^$", "windowMatchNamespace", "identity", { maximumLength: 512, validation: "regex", removalOnly: true }),
         root.field("xwayland", qsTr("XWayland window"), qsTr("Require or reject an XWayland-backed window."), "boolean", true, "windowMatchXwayland", "state"),
         root.field("float", qsTr("Floating state"), qsTr("Require or reject a floating window."), "boolean", true, "windowMatchFloat", "state"),
         root.field("fullscreen", qsTr("Fullscreen state"), qsTr("Require or reject a fullscreen window."), "boolean", true, "windowMatchFullscreen", "state"),
@@ -133,7 +133,7 @@ Page {
         root.field("rounding", qsTr("Corner radius"), qsTr("Set a per-window corner radius from 0 through 20."), "integer", 0, "windowEffectRounding", "appearance", { minimum: 0, maximum: 20 }),
         root.field("border_size", qsTr("Border size"), qsTr("Set a lossless signed safe-integer border size."), "safeInteger", 0, "windowEffectBorderSize", "appearance"),
         root.field("rounding_power", qsTr("Rounding power"), qsTr("Set the corner-curve power from 1 through 10."), "number", 2, "windowEffectRoundingPower", "appearance", { minimum: 1, maximum: 10 }),
-        root.field("border_color", qsTr("Border gradient"), qsTr("Set one to ten canonical RGBA colors and an angle."), "gradient", { colors: ["0xFFFFFFFF"], angle: 0 }, "windowEffectBorderColor", "appearance"),
+        root.field("border_color", qsTr("Border gradient"), qsTr("Set one to ten 0xAARRGGBB colors (alpha first) and an angle."), "gradient", { colors: ["0xFFFFFFFF"], angle: 0 }, "windowEffectBorderColor", "appearance"),
         root.field("opacity", qsTr("Window opacity"), qsTr("Set active, optional inactive and fullscreen opacity with explicit override flags."), "opacity", { active: 1, overrideActive: false, overrideInactive: false, overrideFullscreen: false }, "windowEffectOpacity", "appearance"),
         root.field("decorate", qsTr("Decorations"), qsTr("Set whether Hyprland draws window decorations."), "boolean", true, "windowEffectDecorate", "appearance"),
         root.field("dim_around", qsTr("Dim around window"), qsTr("Set whether surrounding content is dimmed."), "boolean", true, "windowEffectDimAround", "appearance"),
@@ -155,7 +155,7 @@ Page {
         root.field("scroll_touchpad", qsTr("Touchpad scroll factor"), qsTr("Set the window-specific touchpad scroll factor."), "number", 1, "windowEffectScrollTouchpad", "behavior", { minimum: 0.01, maximum: 10 }),
         root.field("animation", qsTr("Animation style"), qsTr("Choose one pinned window-animation form."), "animation", "", "windowEffectAnimation", "behavior", { animationKind: "window" }),
         root.field("idle_inhibit", qsTr("Idle inhibition"), qsTr("Choose when this window inhibits desktop idle."), "enum", "none", "windowEffectIdleInhibit", "behavior", { values: ["none", "always", "focus", "fullscreen"], labels: [qsTr("Never"), qsTr("Always"), qsTr("While focused"), qsTr("While fullscreen")] }),
-        root.field("tag", qsTr("Change window tag"), qsTr("Apply, remove, or replace one canonical tag token."), "text", "tag", "windowEffectTag", "behavior", { maximumLength: 129, validation: "windowTag", placeholder: "+tag, -tag, or tag" }),
+        root.field("tag", qsTr("Change window tag"), qsTr("Use +tag to add, -tag to remove, or a bare tag to toggle it."), "text", "tag", "windowEffectTag", "behavior", { maximumLength: 129, validation: "windowTag", placeholder: "+tag, -tag, or tag" }),
         root.field("max_size", qsTr("Maximum size"), qsTr("Set maximum width and height values."), "vector2", [0, 0], "windowEffectMaxSize", "behavior", { minimum: -1000000, maximum: 1000000 }),
         root.field("min_size", qsTr("Minimum size"), qsTr("Set minimum width and height values."), "vector2", [0, 0], "windowEffectMinSize", "behavior", { minimum: -1000000, maximum: 1000000 }),
         root.field("persistent_size", qsTr("Remember size"), qsTr("Set whether Hyprland remembers this window's size."), "boolean", true, "windowEffectPersistentSize", "behavior"),
@@ -208,6 +208,10 @@ Page {
         root.definitionsValid
         && root.validateRuleCollection(root.draftWindowRules, "window")
         && root.validateRuleCollection(root.draftLayerRules, "layer")
+        && root.draftWindowRules.every(rule => root.windowRuleAuthorable(rule))
+    readonly property string windowNamespaceWarning: qsTr("Hyprland 0.56.2 ignores Namespace for ordinary windows, so this rule can affect more windows than intended. Remove this matcher and choose a supported class or title matcher, or disable the rule. Unchanged saved records are preserved; Layer namespace is supported.")
+    readonly property bool hasWindowNamespace: root.draftWindowRules.some(
+        rule => root.hasNamespace(rule))
     readonly property bool draftDirty:
         root.projectionInitialized
         && (!root.valueEqual(
@@ -254,7 +258,7 @@ Page {
                     section: "match",
                     group: "identity",
                     title: qsTr("Identity matchers"),
-                    description: qsTr("Choose the application, title, tag, content, or namespace that identifies a window.")
+                    description: qsTr("Choose the application, title, tag, or content that identifies a window.")
                 },
                 {
                     section: "match",
@@ -321,6 +325,7 @@ Page {
         || !root.revisionTokenValid
         || !root.definitionsValid
         || !root.trustedValuesValid
+        || root.hasWindowNamespace
         || root.loadState === "recovered"
         || root.loadState === "defaulted"
         || root.loadState === "unsupported"
@@ -345,6 +350,15 @@ Page {
         || (root.rulesProjectionAvailable && !root.trustedValuesValid)
         || root.externalChangeWhileEditing
     readonly property string statusMessage: {
+        const message = root.statusDetailMessage;
+        if (!root.serviceAvailable || !root.rulesProjectionAvailable
+                || !root.trustedValuesValid || !root.hasWindowNamespace)
+            return message;
+        return message.length > 0
+            ? message + "\n\n" + root.windowNamespaceWarning
+            : root.windowNamespaceWarning;
+    }
+    readonly property string statusDetailMessage: {
         const rulesDetail = root.rulesErrorMessage.length > 0
             ? " " + root.rulesErrorMessage : "";
         const sharedDetail = root.sharedErrorMessage.length > 0
@@ -500,7 +514,24 @@ Page {
     }
 
     function definitionsForGroup(definitions, group) {
-        return definitions.filter(item => item.group === group);
+        return definitions.filter(item => item.group === group
+            && (!item.removalOnly || (root.editingRule
+                && Object.prototype.hasOwnProperty.call(
+                    root.editingRule.match, item.key))));
+    }
+
+    function hasNamespace(rule) {
+        return !!rule && !!rule.match
+            && Object.prototype.hasOwnProperty.call(rule.match, "namespace");
+    }
+
+    function windowRuleAuthorable(rule) {
+        if (!root.hasNamespace(rule))
+            return true;
+        const original = root.synchronizedWindowRules.find(item => item.id === rule.id);
+        return root.hasNamespace(original)
+            && rule.match.namespace === original.match.namespace
+            && (!rule.enabled || root.valueEqual(rule, original));
     }
 
     function definitionByKey(kind, section, key) {
@@ -807,6 +838,9 @@ Page {
         const record = root.clone(root.ruleById(kind, id));
         if (!record || (section !== "match" && section !== "effects"))
             return;
+        if (kind === "window" && section === "match"
+                && key === "namespace" && included)
+            return;
         if (included)
             record[section][key] = root.clone(value);
         else
@@ -924,6 +958,8 @@ Page {
                 && item.name === record.name)) {
             return qsTr("Rule names must be unique within this tab.");
         }
+        if (root.editingKind === "window" && root.hasNamespace(record))
+            return root.windowNamespaceWarning;
         if (!record.match || Object.keys(record.match).length < 1)
             return qsTr("Add at least one matcher before saving.");
         if (!root.validateFieldMap(

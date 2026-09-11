@@ -117,8 +117,10 @@ TestCase {
 
     function mapOfDefaults(page, definitions) {
         const result = {};
-        for (const definition of definitions)
-            result[definition.key] = page.clone(definition.defaultValue);
+        for (const definition of definitions) {
+            if (!definition.removalOnly)
+                result[definition.key] = page.clone(definition.defaultValue);
+        }
         return result;
     }
 
@@ -317,6 +319,10 @@ TestCase {
         tryCompare(page, "editorActive", true);
         for (const definition of page.windowMatcherDefinitions
                 .concat(page.windowEffectDefinitions)) {
+            if (definition.removalOnly) {
+                verify(findChild(page, definition.includeObjectName) === null);
+                continue;
+            }
             const include = findChild(page, definition.includeObjectName);
             compareMinimumTarget(include, definition.includeObjectName);
             compare(include.checked, true);
@@ -495,6 +501,159 @@ TestCase {
         layerOrder.parent.synchronizeText();
         compare(layerOrder.parent.value, -9007199254740991);
         compare(layerOrder.text, "-9007199254740991");
+    }
+
+    function test_windowNamespaceCannotBeAddedButLayerNamespaceRemainsEditable() {
+        const window = createTemporaryObject(rulesPageComponent, this);
+        const page = window.page;
+        configureRulesPage(page);
+        page.addRule("window");
+        const id = page.editingRuleId;
+        wait(0);
+        verify(findChild(page, "windowMatchNamespaceInclude") === null);
+        page.setRuleField("window", id, "match", "class", true, "^example$");
+        page.setRuleField("window", id, "effects", "float", true, true);
+        page.setRuleField("window", id, "match", "namespace", true, "^bad$");
+        verify(!page.hasNamespace(page.ruleById("window", id)));
+        compare(page.draftValid, true);
+        const injected = clone(page.draftWindowRules);
+        injected[0].match.namespace = "^bad$";
+        page.draftWindowRules = injected;
+        compare(page.draftValid, false);
+        compare(page.saveEnabled, false);
+        page.setRuleField("window", id, "match", "namespace", false, "");
+        page.addRule("layer");
+        const layerId = page.editingRuleId;
+        page.setRuleField("layer", layerId, "match", "namespace", true, "^panel$");
+        page.setRuleField("layer", layerId, "effects", "blur", true, true);
+        compare(page.ruleById("layer", layerId).match.namespace, "^panel$");
+        compare(page.draftValid, true);
+        page.setRuleField("layer", layerId, "match", "namespace", true, "^changed$");
+        compare(page.ruleById("layer", layerId).match.namespace, "^changed$");
+    }
+
+    function test_legacyWindowNamespaceAuthoring_data() {
+        return [
+            { tag: "preserve-active", enabled: true, edit: "layer", valid: true },
+            { tag: "preserve-disabled", enabled: false, edit: "layer", valid: true },
+            { tag: "disable", enabled: true, edit: "disable", valid: true },
+            { tag: "edit-disabled", enabled: false, edit: "rename", valid: true },
+            { tag: "reject-enable", enabled: false, edit: "enable", valid: false },
+            { tag: "reject-active-edit", enabled: true, edit: "rename", valid: false },
+            { tag: "reject-token-edit", enabled: false, edit: "token", valid: false },
+            { tag: "repair", enabled: true, edit: "repair", valid: true },
+            { tag: "remove", enabled: true, edit: "remove", valid: true }
+        ];
+    }
+
+    function test_legacyWindowNamespaceAuthoring(data) {
+        const window = createTemporaryObject(rulesPageComponent, this);
+        const page = window.page;
+        const legacy = minimalWindowRule("old-window", "Saved rule", data.enabled);
+        legacy.match.namespace = "^saved\\.namespace$";
+        const layer = minimalLayerRule("layer-rule", "Layer rule");
+        configureRulesPage(page, [legacy], [layer]);
+        compare(page.trustedValuesValid, true);
+        compare(page.controlsEnabled, true);
+        compare(page.draftValid, true);
+        compare(page.draftDirty, false);
+        verify(page.statusVisible);
+        verify(page.statusMessage.includes("more windows than intended"));
+        let saved = null;
+        page.saveRequested.connect(function(windows, layers) {
+            saved = { windows: clone(windows), layers: clone(layers) };
+        });
+        page.submitDraft();
+        compare(saved, null);
+        if (data.edit === "layer")
+            page.setRuleProperty("layer", layer.id, "name", "Renamed layer");
+        else if (data.edit === "disable" || data.edit === "enable")
+            page.setRuleProperty("window", legacy.id, "enabled", data.edit === "enable");
+        else if (data.edit === "rename")
+            page.setRuleProperty("window", legacy.id, "name", "Renamed window");
+        else if (data.edit === "token") {
+            const changed = clone(page.draftWindowRules);
+            changed[0].match.namespace = "^changed$";
+            page.draftWindowRules = changed;
+        } else if (data.edit === "repair")
+            page.setRuleField("window", legacy.id, "match", "namespace", false, "");
+        else if (data.edit === "remove")
+            page.removeRule("window", legacy.id);
+        compare(page.draftDirty, true);
+        compare(page.draftValid, data.valid);
+        compare(page.saveEnabled, data.valid);
+        const expected = clone(page.draftWindowRules);
+        page.submitDraft();
+        if (!data.valid) {
+            compare(saved, null);
+            return;
+        }
+        verify(saved !== null);
+        compare(json(saved.windows), json(expected));
+        if (data.edit === "layer")
+            compare(json(saved.windows[0]), json(legacy));
+        // Acknowledgement/reopen must retain exactly what was submitted.
+        page.windowRules = saved.windows;
+        page.layerRules = saved.layers;
+        page.revisionToken = "8";
+        page.reviewProjection();
+        compare(page.saveSubmitted, false);
+        compare(page.draftDirty, false);
+        compare(json(page.draftWindowRules), json(saved.windows));
+        compare(page.draftValid, true);
+    }
+
+    function test_legacyWindowNamespaceIsReadOnlyAndCanBeRemoved() {
+        const window = createTemporaryObject(rulesPageComponent, this);
+        const page = window.page;
+        const legacy = minimalWindowRule("old-window", "Namespace-only rule");
+        legacy.match = { namespace: "^retained$" };
+        configureRulesPage(page, [legacy], []);
+        page.openRule("window", legacy.id);
+        wait(0);
+        const field = findChild(page, "windowMatchNamespace");
+        const include = findChild(page, "windowMatchNamespaceInclude");
+        verify(field !== null);
+        verify(include !== null);
+        compare(field.text, "^retained$");
+        compare(field.readOnly, true);
+        compare(include.checked, true);
+        page.setRuleField("window", legacy.id, "match", "namespace", true, "^changed$");
+        compare(page.draftWindowRules[0].match.namespace, "^retained$");
+        include.checked = false;
+        include.clicked();
+        wait(0);
+        verify(!page.hasNamespace(page.draftWindowRules[0]));
+        verify(findChild(page, "windowMatchNamespaceInclude") === null);
+        compare(page.draftValid, false); // Removal cannot save a match-all rule.
+        page.setRuleField("window", legacy.id, "match", "class", true, "^example$");
+        compare(page.draftValid, true);
+        compare(page.saveEnabled, true);
+    }
+
+    function test_gradientHintUsesAlphaFirstWithoutChangingLiteralValues() {
+        const window = createTemporaryObject(rulesPageComponent, this);
+        const page = window.page;
+        const rule = minimalWindowRule("color-rule", "Gradient rule");
+        rule.effects.border_color = { colors: ["0x80123456"], angle: 37.125 };
+        configureRulesPage(page, [rule], []);
+        page.openRule("window", rule.id);
+        wait(0);
+        const field = findChild(page, "windowEffectBorderColorColor0");
+        const help = findChild(page, "windowEffectBorderColorColorFormat");
+        verify(field !== null);
+        verify(help !== null);
+        compare(field.text, "0x80123456");
+        compare(field.placeholderText, "0xAARRGGBB");
+        verify(help.text.includes("0xAARRGGBB (alpha first)"));
+        verify(help.text.includes("0xFF00E5CF"));
+        verify(page.definitionByKey("window", "effects", "tag").description.includes("toggle"));
+        page.setRuleProperty("window", rule.id, "name", "Renamed gradient");
+        let saved = null;
+        page.saveRequested.connect(function(windows) { saved = clone(windows); });
+        page.submitDraft();
+        verify(saved !== null);
+        compare(json(saved[0].effects.border_color), json(rule.effects.border_color));
     }
 
     function test_localCollectionValidationRejectsDuplicatesEmptyRecordsAnd4097() {
@@ -851,7 +1010,14 @@ TestCase {
         compare(recoveryCalls, 1);
     }
 
-    function test_compactEditorAndListsRemainReachableAt423By480() {
+    function test_compactEditorAndListsRemainReachableAt423By480_data() {
+        return [
+            { tag: "ordinary", namespace: false },
+            { tag: "legacy-namespace-observed", namespace: true }
+        ];
+    }
+
+    function test_compactEditorAndListsRemainReachableAt423By480(data) {
         const testWindow = createTemporaryObject(
             rulesPageComponent, this, { width: 423, height: 480 }
         );
@@ -860,7 +1026,14 @@ TestCase {
         const windowRule = completeWindowRule(
             page, "window-rule-compact", "Compact complete rule"
         );
+        if (data.namespace)
+            windowRule.match.namespace = "^saved$";
         configureRulesPage(page, [windowRule], []);
+        if (data.namespace) {
+            page.sessionConfigurationState = "observed-at-startup";
+            verify(page.statusMessage.includes("observed at compositor startup"));
+            verify(page.statusMessage.includes("more windows than intended"));
+        }
         tryCompare(page, "projectionInitialized", true);
         compare(page.compactPage, true);
         page.openRule("window", windowRule.id);
@@ -876,6 +1049,7 @@ TestCase {
         const remove = findChild(page, "removeEditedRuleButton");
         verify(scroll !== null);
         verify(content !== null);
+        verify(scroll.height >= 44, "The editor must show a complete control.");
         compare(scroll.contentWidth, scroll.availableWidth);
         verify(content.width <= scroll.availableWidth + 0.01);
         verify(scroll.contentItem.contentHeight > scroll.contentItem.height);

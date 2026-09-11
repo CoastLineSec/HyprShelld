@@ -127,12 +127,11 @@ Complete its target even if you intend to save it disabled.
 | --- | --- | --- |
 | **Numeric** | A number from 1 to 2147483647, such as `3` | `3` |
 | **Named** | A name such as `work` | `name:work` |
-| **Any special workspace** | No name field | `special` |
+| **Unnamed special workspace** | No name field | `special` |
 | **Named special workspace** | A name such as `scratchpad` | `special:scratchpad` |
 
-Despite the **Any special workspace** label, Hyprland 0.56.2 treats `special`
-as the unnamed special workspace, not a wildcard for every named special
-workspace. Use **Named special workspace** for each named scratchpad.
+**Unnamed special workspace** selects only `special`, not every named
+special workspace. Use **Named special workspace** for each named scratchpad.
 
 Enter numeric IDs without leading zeros. Enter names without the `name:` or
 `special:` prefix; the kind selector adds it. Names may contain ASCII letters,

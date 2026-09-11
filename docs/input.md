@@ -165,7 +165,7 @@ keymap file takes precedence over the ordinary layout fields.
 | Scroll-button lock | Keep button scrolling active | Off |
 | Scroll factor | 0–100; the guided Global range is narrower | 1 |
 | Reverse horizontal axis / Reverse vertical axis | Independent axis reversal | Off |
-| Three-finger drag | Off, three-finger drag, four-finger drag; see label note below | Off |
+| Multi-finger drag | Off, Three fingers, Four fingers | Off |
 
 | Touch and tablet mapping | Accepted value | Initial override |
 | --- | --- | --- |
@@ -192,17 +192,21 @@ Lua.
 | Virtual input and compatibility | Accepted value | Initial override |
 | --- | --- | --- |
 | Participate in keybinds | Allow this device to trigger bindings | On |
-| Share virtual-keyboard states | Never, Always, or Except input methods; see label note below | Never |
-| Release keys when closed | Release held keys when the virtual keyboard disconnects | On |
+| Share virtual-keyboard states | Never, Always, Except input methods | Never |
+| Release keys when closed | Release held keys when the virtual keyboard disconnects | Off |
 
-Two labels in the per-device editor differ from their Hyprland 0.56.2 meaning:
-**Three-finger drag → On** selects three fingers, while **Locking** selects
-**four fingers**, not a drag lock. For **Share virtual-keyboard states**,
-**Do not share** means Never, **Share lock state** means Always, and **Share all
-state** means Except input methods. The guided Global controls use the clearer
-names. Sharing is chosen when a virtual keyboard connects; release cleanup is
-checked when it closes. Its initial On override differs from the default-off
-global release-cleanup choice.
+**Multi-finger drag** selects the finger count, independently of **Drag lock**.
+**Share virtual-keyboard states** combines pressed keys and modifiers with other
+keyboards: Never disables sharing, Always includes input-method clients, and
+Except input methods excludes those clients. Sharing is chosen when a virtual
+keyboard connects; release cleanup is checked when it closes. These meanings
+match [Hyprland's input options](https://wiki.hypr.land/configuring/core/config-options/#input).
+
+Unchecked virtual-keyboard overrides follow the global settings, whose defaults
+are **Except input methods** for sharing and **Off** for release cleanup.
+Checking an absent override explicitly starts at **Never** and **Off**,
+respectively. Existing saved values are preserved, including an explicit On
+release-cleanup choice saved with an earlier version of Settings.
 
 The editor illustration explains matching and saved overrides; it does not
 show live hardware state. Unsupported capabilities can be ignored by Hyprland

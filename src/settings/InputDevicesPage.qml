@@ -266,10 +266,10 @@ Page {
         },
         {
             key: "drag_3fg", group: "pointer", type: "enum",
-            title: qsTr("Three-finger drag"),
-            description: qsTr("Control the compatible touchpad three-finger drag mode."),
+            title: qsTr("Multi-finger drag"),
+            description: qsTr("Use three or four fingers to press and drag on compatible touchpads, independently of Drag lock."),
             values: [0, 1, 2],
-            labels: [qsTr("Off"), qsTr("On"), qsTr("Locking")],
+            labels: [qsTr("Off"), qsTr("Three fingers"), qsTr("Four fingers")],
             defaultValue: 0
         },
         {
@@ -325,16 +325,16 @@ Page {
         {
             key: "share_states", group: "compatibility", type: "enum",
             title: qsTr("Share virtual-keyboard states"),
-            description: qsTr("Choose whether a virtual keyboard shares lock and modifier state."),
+            description: qsTr("Choose whether this virtual keyboard combines its pressed keys and modifiers with other keyboards. Except input methods excludes input-method clients. The choice takes effect when the virtual keyboard next connects."),
             values: [0, 1, 2],
-            labels: [qsTr("Do not share"), qsTr("Share lock state"), qsTr("Share all state")],
+            labels: [qsTr("Never"), qsTr("Always"), qsTr("Except input methods")],
             defaultValue: 0
         },
         {
             key: "release_pressed_on_close", group: "compatibility",
             type: "boolean", title: qsTr("Release keys when closed"),
-            description: qsTr("Release pressed keys when a virtual keyboard disconnects."),
-            defaultValue: true
+            description: qsTr("Release pressed keys when a virtual keyboard disconnects. Checked at close time. A new override starts Off; existing saved choices are preserved."),
+            defaultValue: false
         }
     ]
     readonly property bool revisionTokenValid:

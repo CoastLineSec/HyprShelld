@@ -15,6 +15,10 @@ Frame {
     property bool controlsEnabled: false
     property real minimumTargetSize: 44
 
+    // Repeater model roles can expose these authored arrays as QML sequences.
+    readonly property var enumValues: Array.from(root.definition.values || [])
+    readonly property var enumLabels: Array.from(root.definition.labels || [])
+
     signal includeModified(bool included)
     signal valueModified(var value)
 
@@ -36,9 +40,7 @@ Frame {
     }
 
     function enumIndex() {
-        if (!root.definition || !Array.isArray(root.definition.values))
-            return -1;
-        return root.definition.values.indexOf(root.value);
+        return root.enumValues.indexOf(root.value);
     }
 
     objectName: "inputDeviceOverrideRow_" + String(root.definition.key)
@@ -132,15 +134,14 @@ Frame {
                 implicitContentHeight + topPadding + bottomPadding
             )
             visible: root.definition.type === "enum" && root.included
-            model: Array.isArray(root.definition.labels)
-                ? root.definition.labels : []
+            model: root.enumLabels
             currentIndex: root.enumIndex()
             enabled: root.controlsEnabled && root.included
             Accessible.name: String(root.definition.title)
 
             onActivated: index => {
-                if (index >= 0 && index < root.definition.values.length)
-                    root.valueModified(root.definition.values[index]);
+                if (index >= 0 && index < root.enumValues.length)
+                    root.valueModified(root.enumValues[index]);
             }
         }
 

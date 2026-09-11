@@ -18223,6 +18223,21 @@ TestCase {
         verify(selector.implicitHeight >= 44);
         compare(validation.visible, true);
 
+        const selectorType = findChild(page, "workspaceRuleSelectorType");
+        verify(selectorType !== null);
+        compare(selectorType.textAt(2), "Unnamed special workspace");
+        compare(selectorType.textAt(3), "Named special workspace");
+        selectorType.currentIndex = 2;
+        selectorType.activated(2);
+        compare(page.draftWorkspaceRules[0].selector, "special");
+        compare(selector.visible, false);
+        selectorType.currentIndex = 3;
+        selectorType.activated(3);
+        compare(page.draftWorkspaceRules[0].selector, "special:");
+        compare(selector.visible, true);
+        verify(findChild(page, "workspaceRuleSaveHelp").text.includes(
+            "all workspace behavior settings"));
+
         page.setWorkspaceRuleProperty(
             "workspace-rule-1", "selector", "special:music"
         );

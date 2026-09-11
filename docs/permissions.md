@@ -29,10 +29,11 @@ or permissions immediately.
 
 1. Select **Add permission**. The new row starts with an example pattern,
    **Screen capture**, and **Ask**; replace the example deliberately.
-2. In **Binary pattern (RE2)**, enter a narrow full-match regular expression
-   for the intended target, such as `^/usr/bin/example$` for a hypothetical
-   application named `example`.
-3. Select **Capability** and **Decision**.
+2. Select **Capability**. The pattern field's label and explanation change to
+   identify the target for that capability.
+3. Enter a narrow full-match regular expression for that target, such as
+   `^/usr/bin/example$` for a hypothetical application named `example`, then
+   select **Decision**.
 4. Select **Done** to close the row editor. Review the full ordered list.
 5. Select **Save permissions**. Wait for successful next-sign-in preparation,
    then sign out and back in normally when your work is saved.
@@ -50,10 +51,20 @@ not a second file you must edit. **Done** changes only the local draft.
 | Plugin loading | The plugin path or the requesting loader's executable path |
 | New keyboards | Hyprland's keyboard name, **not an executable path** |
 
-The field is named **Binary pattern (RE2)** for all five choices, but New
-keyboards is the exception. Use the keyboard name reported by Hyprland;
-an application path does not identify that keyboard. A keyboard name is not
-tamper-proof hardware identity.
+Screen capture, Cursor position and Input capture use **Executable path
+pattern (RE2)**. New keyboards uses **Keyboard name pattern (RE2)**: enter
+the name reported by Hyprland, not an application path. A keyboard name is
+not tamper-proof hardware identity.
+
+Plugin loading uses **Plugin or loader path pattern (RE2)**. A pattern can
+match the plugin path, such as `^/path/to/example\.so$`, or the requesting
+loader's executable path when Hyprland can resolve it. A loader-path rule
+can cover multiple plugins, so prefer a narrow plugin-path rule when that
+is your intention.
+
+Changing capability preserves the pattern you entered; it does not replace it
+with an example or convert it to a different target. Review the pattern for
+the new capability before saving.
 
 Patterns use RE2 full matching. A plain `example` does not match an entire
 `/usr/bin/example` path. Escape a literal dot as `\.` when needed; broad `.*`

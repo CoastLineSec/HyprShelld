@@ -1136,7 +1136,6 @@ namespace {
             {QStringLiteral("workspace"), QStringLiteral("name:web")},
             {QStringLiteral("content"), QStringLiteral("^browser$")},
             {QStringLiteral("xdg_tag"), QStringLiteral("^browser$")},
-            {QStringLiteral("namespace"), QStringLiteral("^firefox$")},
         }},
         {QStringLiteral("effects"), QJsonObject{
             {QStringLiteral("float"), true},
@@ -4039,7 +4038,7 @@ private slots:
         ).toArray().first().toObject();
         const auto allWindow = fullWindowRule();
         const auto allLayer = fullLayerRule();
-        QCOMPARE(allWindow.value(QStringLiteral("match")).toObject().size(), 18);
+        QCOMPARE(allWindow.value(QStringLiteral("match")).toObject().size(), 17);
         QCOMPARE(allWindow.value(QStringLiteral("effects")).toObject().size(), 56);
         QCOMPARE(allLayer.value(QStringLiteral("match")).toObject().size(), 1);
         QCOMPARE(allLayer.value(QStringLiteral("effects")).toObject().size(), 10);
@@ -4136,6 +4135,218 @@ private slots:
                 .first().toObject().value(QStringLiteral("id")).toString(),
             QStringLiteral("window-browser")
         );
+    }
+
+    void preservesButDoesNotAuthorWindowNamespace_data()
+    {
+        QTest::addColumn<QJsonObject>("original");
+        QTest::addColumn<QJsonObject>("next");
+        QTest::addColumn<bool>("accepted");
+
+        auto enabled = snapshotWithValidComplexSurfaces()
+            .value(QStringLiteral("windowRules")).toArray().first().toObject();
+        auto match = enabled.value(QStringLiteral("match")).toObject();
+        match.insert(QStringLiteral("namespace"), QStringLiteral("^legacy$"));
+        enabled.insert(QStringLiteral("match"), match);
+        auto disabled = enabled;
+        disabled.insert(QStringLiteral("enabled"), false);
+
+        QTest::newRow("new-enabled") << QJsonObject{} << enabled << false;
+        QTest::newRow("new-disabled") << QJsonObject{} << disabled << false;
+        QTest::newRow("enabled-no-op") << enabled << enabled << true;
+        QTest::newRow("disabled-no-op") << disabled << disabled << true;
+        QTest::newRow("disable") << enabled << disabled << true;
+        QTest::newRow("do-not-reactivate") << disabled << enabled << false;
+        QTest::newRow("remove-enabled-record") << enabled << QJsonObject{} << true;
+        QTest::newRow("remove-disabled-record") << disabled << QJsonObject{} << true;
+
+        auto changed = enabled;
+        changed.insert(QStringLiteral("name"), QStringLiteral("Edited name"));
+        QTest::newRow("enabled-name-edit") << enabled << changed << false;
+        changed.insert(QStringLiteral("enabled"), false);
+        QTest::newRow("disabled-name-edit") << disabled << changed << true;
+        QTest::newRow("disable-and-edit") << enabled << changed << true;
+
+        changed = enabled;
+        changed.insert(QStringLiteral("effects"), QJsonObject{
+            {QStringLiteral("rounding"), 5},
+        });
+        QTest::newRow("enabled-effect-edit") << enabled << changed << false;
+        changed.insert(QStringLiteral("enabled"), false);
+        QTest::newRow("disabled-effect-edit") << disabled << changed << true;
+
+        changed = enabled;
+        match.insert(QStringLiteral("class"), QStringLiteral("^different$"));
+        changed.insert(QStringLiteral("match"), match);
+        QTest::newRow("enabled-other-matcher-edit") << enabled << changed << false;
+        changed.insert(QStringLiteral("enabled"), false);
+        QTest::newRow("disabled-other-matcher-edit") << disabled << changed << true;
+
+        changed = disabled;
+        match = disabled.value(QStringLiteral("match")).toObject();
+        match.insert(QStringLiteral("namespace"), QStringLiteral("^different$"));
+        changed.insert(QStringLiteral("match"), match);
+        QTest::newRow("disabled-namespace-edit") << disabled << changed << false;
+        changed.insert(QStringLiteral("enabled"), true);
+        QTest::newRow("enabled-namespace-edit") << enabled << changed << false;
+
+        changed = disabled;
+        changed.insert(QStringLiteral("id"), QStringLiteral("different-id"));
+        QTest::newRow("namespace-is-bound-to-record-id") << disabled << changed << false;
+
+        changed = enabled;
+        match = enabled.value(QStringLiteral("match")).toObject();
+        match.remove(QStringLiteral("namespace"));
+        changed.insert(QStringLiteral("match"), match);
+        QTest::newRow("repair-to-class") << enabled << changed << true;
+        QTest::newRow("repair-and-enable") << disabled << changed << true;
+        changed.insert(QStringLiteral("match"), QJsonObject{});
+        QTest::newRow("cannot-remove-last-matcher") << enabled << changed << false;
+        changed.insert(QStringLiteral("enabled"), false);
+        QTest::newRow("disabled-still-needs-matcher") << disabled << changed << false;
+        changed = disabled;
+        changed.insert(QStringLiteral("effects"), QJsonObject{});
+        QTest::newRow("disabled-still-needs-effect") << disabled << changed << false;
+    }
+
+    void preservesButDoesNotAuthorWindowNamespace()
+    {
+        QFETCH(QJsonObject, original);
+        QFETCH(QJsonObject, next);
+        QFETCH(bool, accepted);
+        const auto catalog = trustedCatalog();
+        const auto actions = trustedActionCatalog();
+        auto snapshot = snapshotWithValidComplexSurfaces();
+        snapshot.insert(QStringLiteral("windowRules"), original.isEmpty()
+            ? QJsonArray{} : QJsonArray{original});
+        const auto nextWindows = next.isEmpty()
+            ? QJsonArray{} : QJsonArray{next};
+        const auto layers = snapshot.value(QStringLiteral("layerRules")).toArray();
+        QString error;
+        const auto edit = HyprShelld::CompositorSnapshotEditor::replaceRules(
+            snapshot, 7, catalog.digest(), actions.digest(), catalog, actions,
+            nextWindows.toVariantList(), layers.toVariantList(), error
+        );
+        QCOMPARE(edit.has_value(), accepted);
+        if (!accepted) {
+            QVERIFY(!error.isEmpty());
+            return;
+        }
+        QVERIFY2(edit, qPrintable(error));
+        QCOMPARE(edit->changed, next != original);
+        const auto candidate = QJsonDocument::fromJson(edit->candidate).object();
+        QCOMPARE(candidate.value(QStringLiteral("windowRules")).toArray(), nextWindows);
+        for (const auto &field : snapshot.keys()) {
+            if (field != QStringLiteral("windowRules"))
+                QCOMPARE(candidate.value(field), snapshot.value(field));
+        }
+    }
+
+    void preservesWindowNamespaceAcrossOtherRulesAndScalarEdits()
+    {
+        const auto catalog = trustedCatalog();
+        const auto actions = trustedActionCatalog();
+        auto snapshot = snapshotWithValidComplexSurfaces();
+        auto legacy = snapshot.value(QStringLiteral("windowRules"))
+            .toArray().first().toObject();
+        auto match = legacy.value(QStringLiteral("match")).toObject();
+        match.insert(QStringLiteral("namespace"), QStringLiteral("negative:^legacy$"));
+        legacy.insert(QStringLiteral("match"), match);
+        const auto originalWindows = QJsonArray{legacy};
+        snapshot.insert(QStringLiteral("windowRules"), originalWindows);
+        const auto originalLayers = snapshot.value(QStringLiteral("layerRules")).toArray();
+        const auto newLayer = fullLayerRule();
+        const auto newLayers = QJsonArray{newLayer, originalLayers.first()};
+
+        QString error;
+        const auto layerEdit = HyprShelld::CompositorSnapshotEditor::replaceRules(
+            snapshot, 7, catalog.digest(), actions.digest(), catalog, actions,
+            originalWindows.toVariantList(), newLayers.toVariantList(), error
+        );
+        QVERIFY2(layerEdit, qPrintable(error));
+        QVERIFY(layerEdit->changed);
+        auto candidate = QJsonDocument::fromJson(layerEdit->candidate).object();
+        QCOMPARE(candidate.value(QStringLiteral("windowRules")).toArray(), originalWindows);
+        QCOMPARE(candidate.value(QStringLiteral("layerRules")).toArray(), newLayers);
+
+        const auto authored = fullWindowRule();
+        const auto nextWindows = QJsonArray{authored, legacy};
+        const auto otherWindowEdit = HyprShelld::CompositorSnapshotEditor::replaceRules(
+            candidate, 7, catalog.digest(), actions.digest(), catalog, actions,
+            nextWindows.toVariantList(), newLayers.toVariantList(), error
+        );
+        QVERIFY2(otherWindowEdit, qPrintable(error));
+        candidate = QJsonDocument::fromJson(otherWindowEdit->candidate).object();
+        const auto reorderedWindows = QJsonArray{legacy, authored};
+        const auto reorder = HyprShelld::CompositorSnapshotEditor::replaceRules(
+            candidate, 7, catalog.digest(), actions.digest(), catalog, actions,
+            reorderedWindows.toVariantList(), newLayers.toVariantList(), error
+        );
+        QVERIFY2(reorder, qPrintable(error));
+        QVERIFY(reorder->changed);
+        QCOMPARE(QJsonDocument::fromJson(reorder->candidate).object()
+            .value(QStringLiteral("windowRules")).toArray(), reorderedWindows);
+
+        QList<QByteArray> scalarCandidates;
+        auto appearance = catalog.appearanceValues(snapshot, error);
+        QVERIFY2(appearance, qPrintable(error));
+        appearance->insert(QStringLiteral("hyprland.general.border_size"), 6);
+        const auto appearanceEdit = HyprShelld::CompositorSnapshotEditor::replaceAppearance(
+            snapshot, 7, catalog.digest(), actions.digest(), catalog, actions,
+            *appearance, snapshot.value(QStringLiteral("curves")).toArray().toVariantList(),
+            snapshot.value(QStringLiteral("animations")).toArray().toVariantList(), error
+        );
+        QVERIFY2(appearanceEdit, qPrintable(error));
+        scalarCandidates.append(appearanceEdit->candidate);
+
+        auto input = catalog.inputValues(snapshot, error);
+        QVERIFY2(input, qPrintable(error));
+        input->insert(QStringLiteral("hyprland.input.repeat_rate"), 26);
+        const auto inputEdit = HyprShelld::CompositorSnapshotEditor::replaceInput(
+            snapshot, 7, catalog.digest(), actions.digest(), catalog, actions,
+            *input, snapshotGestures(snapshot), error
+        );
+        QVERIFY2(inputEdit, qPrintable(error));
+        scalarCandidates.append(inputEdit->candidate);
+
+        auto windows = catalog.windowsValues(snapshot, error);
+        QVERIFY2(windows, qPrintable(error));
+        windows->insert(QStringLiteral("hyprland.general.resize_on_border"), true);
+        const auto windowsEdit = HyprShelld::CompositorSnapshotEditor::replaceWindows(
+            snapshot, 7, catalog.digest(), actions.digest(), catalog, actions,
+            *windows, error
+        );
+        QVERIFY2(windowsEdit, qPrintable(error));
+        scalarCandidates.append(windowsEdit->candidate);
+
+        auto workspaces = catalog.workspacesValues(snapshot, error);
+        QVERIFY2(workspaces, qPrintable(error));
+        workspaces->insert(QStringLiteral("hyprland.animations.workspace_wraparound"), true);
+        const auto workspacesEdit = HyprShelld::CompositorSnapshotEditor::replaceWorkspaces(
+            snapshot, 7, catalog.digest(), actions.digest(), catalog, actions,
+            *workspaces, userWorkspaceRules(snapshot), error
+        );
+        QVERIFY2(workspacesEdit, qPrintable(error));
+        scalarCandidates.append(workspacesEdit->candidate);
+
+        auto advanced = catalog.advancedValues(snapshot, error);
+        QVERIFY2(advanced, qPrintable(error));
+        advanced->insert(QStringLiteral("hyprland.misc.allow_session_lock_restore"), true);
+        const auto advancedEdit = HyprShelld::CompositorSnapshotEditor::replaceAdvanced(
+            snapshot, 7, catalog.digest(), actions.digest(), catalog, actions,
+            *advanced, error
+        );
+        QVERIFY2(advancedEdit, qPrintable(error));
+        scalarCandidates.append(advancedEdit->candidate);
+
+        QCOMPARE(scalarCandidates.size(), 5);
+        const auto originalBytes = HyprShelld::Hyprland::JsonSupport::canonicalJson(originalWindows);
+        for (const auto &bytes : scalarCandidates) {
+            const auto edited = QJsonDocument::fromJson(bytes).object();
+            QCOMPARE(HyprShelld::Hyprland::JsonSupport::canonicalJson(
+                edited.value(QStringLiteral("windowRules")).toArray()), originalBytes);
+            QCOMPARE(edited.value(QStringLiteral("layerRules")).toArray(), originalLayers);
+        }
     }
 
     void rejectsInvalidRulesAndEnforcesAuthorityLimitsAndFullStateValidity()

@@ -5,6 +5,7 @@
 #include "hyprland/desired_state.h"
 #include "hyprland/json_support.h"
 
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QMap>
@@ -1190,6 +1191,39 @@ CompositorSnapshotEditor::replaceRules(
     const auto originalLayerRules = snapshot.value(
         QStringLiteral("layerRules")
     ).toArray();
+    QHash<QString, QJsonObject> originalWindowsById;
+    originalWindowsById.reserve(originalWindowRules.size());
+    for (const auto &value : originalWindowRules) {
+        const auto record = value.toObject();
+        originalWindowsById.insert(
+            record.value(QStringLiteral("id")).toString(), record
+        );
+    }
+    for (const auto &value : *nextWindowRules) {
+        const auto record = value.toObject();
+        const auto match = record.value(QStringLiteral("match")).toObject();
+        if (!match.contains(QStringLiteral("namespace")))
+            continue;
+        const auto original = originalWindowsById.constFind(
+            record.value(QStringLiteral("id")).toString()
+        );
+        const auto preserved = original != originalWindowsById.cend()
+            && original->value(QStringLiteral("match")).toObject()
+                .contains(QStringLiteral("namespace"))
+            && original->value(QStringLiteral("match")).toObject()
+                .value(QStringLiteral("namespace"))
+                == match.value(QStringLiteral("namespace"));
+        // Hyprland ignores Namespace for ordinary windows. Retain existing
+        // records for compatibility, but do not author or reactivate them.
+        if (!preserved
+            || (record.value(QStringLiteral("enabled")).toBool(true)
+                && record != *original)) {
+            error = QStringLiteral(
+                "Namespace is unsupported for Window Rules. Keep an existing rule unchanged, disable it without changing its namespace, or remove the namespace matcher."
+            );
+            return std::nullopt;
+        }
+    }
     auto candidateObject = snapshot;
     candidateObject.insert(QStringLiteral("windowRules"), *nextWindowRules);
     candidateObject.insert(QStringLiteral("layerRules"), *nextLayerRules);

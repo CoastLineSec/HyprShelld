@@ -82,11 +82,18 @@ or the application's display name.
 | **Internal fullscreen mode**, **Client fullscreen mode** | **None**, **Maximized**, or **Fullscreen**. Internal state and the state reported to the client are separate. |
 | **Workspace** | An exact selector such as `3`, `name:work`, `special`, or `special:scratchpad`. |
 
-The window editor also displays **Namespace pattern**, but Hyprland 0.56.2
-does not use namespace to filter ordinary windows. Do not use it as the only
-matcher or rely on it to narrow a rule: that can affect more windows than
-intended. Use a class/title matcher for windows and **Layer namespace** for
-layer surfaces.
+New Window Rules cannot use Namespace: Hyprland 0.56.2 ignores it for ordinary
+windows, which can make a rule affect more windows than intended. Use a
+class/title matcher for windows and **Layer namespace** for layer surfaces.
+
+If a saved Window Rule already contains Namespace, Settings shows its exact
+pattern read-only with a warning. Remove that matcher and choose a supported
+matcher, or disable or remove the rule. Saving unrelated changes preserves
+the existing record; it does not repair an enabled rule automatically. An
+enabled rule retaining Namespace cannot be edited while it stays enabled.
+A disabled rule can keep the old pattern while you edit its other fields, but
+cannot be re-enabled until you remove Namespace. The pattern itself cannot be
+changed or added again.
 
 Workspace numbers must be 1–2147483647. Names follow the
 [Workspace Rule name restrictions](workspaces.md#choose-an-exact-target);
@@ -188,9 +195,7 @@ the active numeric value, with its own override choice.
 
 **Border gradient** accepts one to ten colors in order, in uppercase
 `0xAARRGGBB` form, plus an angle from −3600 to 3600 degrees. For example,
-`0xFF00E5CF` is opaque turquoise: the first byte is alpha. The current Rules
-helper text incorrectly says `0xRRGGBBAA`; use alpha first for these literal
-`0x` colors, as Hyprland 0.56.2 expects. Use **Add color**
+`0xFF00E5CF` is opaque turquoise: the first byte is alpha. Use **Add color**
 and each color row's remove action to adjust the list. This is a rule-specific
 literal gradient, not a Colors palette role or a shared shell-border setting.
 

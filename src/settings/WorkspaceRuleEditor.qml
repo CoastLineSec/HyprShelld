@@ -192,10 +192,10 @@ ScrollView {
                 SettingsSelectRow {
                     Layout.fillWidth: true
                     title: qsTr("Workspace kind")
-                    description: qsTr("Choose how this rule identifies its workspace.")
+                    description: qsTr("Choose an exact workspace. Unnamed special workspace does not include named special workspaces.")
                     model: [
                         qsTr("Numeric"), qsTr("Named"),
-                        qsTr("Any special workspace"),
+                        qsTr("Unnamed special workspace"),
                         qsTr("Named special workspace")
                     ]
                     currentIndex: root.selectorType
@@ -538,7 +538,8 @@ ScrollView {
 
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Return to the rule list to save all 16 behavior values and every ordered user Workspace Rule atomically. HyprShelld preserves its internal maximized-window rule separately.")
+                    objectName: "workspaceRuleSaveHelp"
+                    text: qsTr("Return to the rule list to save all workspace behavior settings and every ordered user Workspace Rule together. HyprShelld preserves its internal maximized-window rule separately.")
                     color: root.palette.placeholderText
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
