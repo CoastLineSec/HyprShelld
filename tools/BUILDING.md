@@ -29,10 +29,15 @@ The build and checks require:
   Searchd's bounded document, media-metadata, and user-attribute extractors.
 - libxkbcommon 1.0 or newer, RE2 11.0 or newer, and GLib/GIO 2.80 or newer
   (`libxkbcommon`, `re2`, and `glib2`). GIO includes `gio-2.0` and `gio-unix-2.0`.
-- Hyprland 0.56.2 and its `hyprctl` command, hyprsunset 0.4.0, `pgrep` from
+- Hyprland 0.56.2 and its `hyprctl` command, `hyprland-dialog` from
+  `hyprland-guiutils` 0.2.2 or newer, hyprsunset 0.4.0, `pgrep` from
   `procps-ng`, hyprpaper 0.8.4 or newer, Hyprwire 0.3.1 or newer with
   `hyprwire-scanner`, and hyprpicker 0.4.7 or newer. CMake requires these runtime
   commands while configuring, even if their features are disabled in Settings.
+  Finding `hyprland-dialog` checks only that the executable is available; it
+  does not open or qualify a permission prompt. Read the
+  [permission safety guidance](../docs/permissions.md#before-enabling-enforcement)
+  before enabling enforcement.
 - Python with `jsonschema` (`python-jsonschema`), Node.js (`nodejs`), the Lua
   interpreter/compiler (`lua` and `luac`, from `lua`), and
   `desktop-file-validate` (`desktop-file-utils`). The checks use these for JSON

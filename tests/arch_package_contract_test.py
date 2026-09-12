@@ -45,7 +45,7 @@ class ArchPackageContract(unittest.TestCase):
 
     def test_dependencies_and_no_live_hooks(self):
         recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
-        for dependency in ("hyprland=0.56.2", "hyprsunset=0.4.0", "quickshell=0.3.1",
+        for dependency in ("hyprland=0.56.2", "hyprland-guiutils>=0.2.2", "hyprsunset=0.4.0", "quickshell=0.3.1",
                            "procps-ng", "hyprpaper>=0.8.4", "hyprwire>=0.3.1", "hyprpicker>=0.4.7", "poppler>=26.08", "exiv2>=0.28", "taglib>=2.0",
                            "attr>=2.5", "glib2>=2.80", "qt6-wayland", "qt6-shadertools>=6.8", "python-jsonschema"):
             self.assertIn(f"'{dependency}'", recipe)
@@ -57,6 +57,15 @@ class ArchPackageContract(unittest.TestCase):
         self.assertNotIn("systemctl ", recipe)
         self.assertNotIn("hyprctl ", recipe)
         self.assertNotIn("install=", recipe)
+
+    def test_permission_prompt_dependency_is_required_without_running_it(self):
+        configuration = (ROOT / "CMakeLists.txt").read_text()
+        self.assertIn(
+            "find_program(HYPRLAND_DIALOG_EXECUTABLE NAMES hyprland-dialog REQUIRED)",
+            configuration,
+        )
+        # Discovering the helper must not open a permission prompt while building.
+        self.assertNotIn("COMMAND ${HYPRLAND_DIALOG_EXECUTABLE}", configuration)
 
 
 if __name__ == "__main__":

@@ -449,7 +449,7 @@ Page {
         }
         if (record.mode === "allow")
             return qsTr("Allow grants this capability without prompting whenever the target pattern matches.");
-        return qsTr("Ask requires an interactive decision for matching requests.");
+        return qsTr("Ask depends on Hyprland's hyprland-dialog helper. If the helper is missing or broken, do not assume the request is safely denied; Hyprland 0.56.2 can crash when it is missing.");
     }
 
     function luaQuoted(value) {
@@ -753,6 +753,17 @@ Page {
                         font.pixelSize: 12
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
+                    }
+
+                    Label {
+                        objectName: "permissionPromptSafetyWarning"
+                        Layout.fillWidth: true
+                        text: qsTr("Before enabling enforcement, verify that Hyprland's permission prompt works. hyprland-guiutils provides hyprland-dialog and is a required dependency, but installation alone does not verify a working prompt. Hyprland 0.56.2 can crash if the helper is missing. Ask is not a guaranteed safe denial when prompting fails.")
+                        color: ShellTheme.warningContainerForeground
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        Accessible.name: text
                     }
                 }
             }

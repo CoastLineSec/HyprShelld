@@ -326,6 +326,18 @@ Rectangle {
             }
         }
 
+        Label {
+            objectName: "permissionEnforcementSafetyWarning"
+            Layout.fillWidth: true
+            visible: root.optionId === "hyprland.ecosystem.enforce_permissions"
+            text: qsTr("Before enabling enforcement, verify Hyprland's permission prompt works. The required hyprland-guiutils package supplies hyprland-dialog, but finding the executable does not verify a working prompt. Hyprland 0.56.2 can crash if it is missing; Ask is not a guaranteed safe denial when prompting fails. Changes take effect at the next sign-in after successful preparation.")
+            color: root.palette.text
+            font.pixelSize: 12
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            Accessible.name: text
+        }
+
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: inheritedRow.implicitHeight + 16

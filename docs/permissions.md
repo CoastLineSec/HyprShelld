@@ -15,10 +15,31 @@ The rule editor does not turn permission enforcement on. The separate
 want enforcement. Both this option and the ordered rules must be successfully
 prepared for the next sign-in before relying on the new policy.
 
-Hyprland needs a working permission prompt helper from **hyprland-guiutils**.
-Do not assume **Ask** fails closed when that helper is missing or broken.
-Verify a working prompt before enabling enforcement or relying on an
-interactive policy. The prompt is supplied by Hyprland, not HyprShelld.
+Hyprland needs a working `hyprland-dialog` permission prompt from
+**hyprland-guiutils**. HyprShelld declares this package as a required dependency
+and checks for the executable when configuring a source build. These are
+dependency checks, not a guarantee that a prompt can open in your session.
+
+**Hyprland 0.56.2 can crash when a permission request needs the missing helper.**
+Do not assume **Ask** fails closed when the helper is missing or broken.
+This upstream defect is not patched by HyprShelld. Settings warns beside both
+Ask and the enforcement option; it does not automatically test a prompt or
+change your saved policy.
+
+Before enabling enforcement, check the package and executable without opening
+a prompt:
+
+```sh
+pacman -Q hyprland-guiutils
+command -v hyprland-dialog
+```
+
+These checks must succeed, but do not prove that Hyprland has the same `PATH`,
+that the helper's libraries and graphical environment work, or that a user can
+respond to a prompt. Keep enforcement off until prompt behavior has been
+checked in a disposable session with a safe way to leave it. Do not test the
+known missing-helper failure by removing the helper from a session with
+enforcement on. The prompt is supplied by Hyprland, not HyprShelld.
 
 Review [compositor takeover](displays.md#before-the-first-change-take-control)
 before managing these settings. A rule cannot provide protection while
