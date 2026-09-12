@@ -3569,6 +3569,13 @@ private slots:
             QVERIFY(action.contains(QStringLiteral("risk")));
             QVERIFY(action.contains(QStringLiteral("schemaReference")));
             QVERIFY(action.contains(QStringLiteral("documentation")));
+            const bool runtimeAvailable = type == QStringLiteral("dispatcher")
+                || (type == QStringLiteral("hyprshelld")
+                    && id == QStringLiteral("hyprshelld.launcher"));
+            QCOMPARE(action.value(QStringLiteral("runtimeAvailable")).toBool(),
+                     runtimeAvailable);
+            QCOMPARE(action.value(QStringLiteral("unavailableReason")).toString().isEmpty(),
+                     runtimeAvailable);
             const auto identity = type + QLatin1Char(':') + id;
             QVERIFY(!actionIdentities.contains(identity));
             actionIdentities.insert(identity);

@@ -18,6 +18,7 @@ qt_add_library(
         catalog.h
         action_catalog.cpp
         action_catalog.h
+        binding_action_support.h
         desired_state.cpp
         desired_state.h
         monitor_profile.cpp

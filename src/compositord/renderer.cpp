@@ -2,6 +2,7 @@
 #include "wallpaper/transition_policy.h"
 
 #include "hyprland/default_keybindings.h"
+#include "hyprland/binding_action_support.h"
 #include "hyprland/json_support.h"
 
 #include <QCryptographicHash>
@@ -613,18 +614,29 @@ void normalizeWorkspaceCssGap(QJsonObject &object, const QString &field)
     if (!record.enabled) {
         return {};
     }
-    if (record.actionType != Hyprland::BindingActionType::Dispatcher) {
+    const QStringView semanticType = record.actionType == Hyprland::BindingActionType::DefaultApp
+        ? u"defaultApp" : u"hyprshelld";
+    QByteArray action;
+    if (record.actionType == Hyprland::BindingActionType::Dispatcher) {
+        action = dispatcherExpression(
+            record, catalog, errors, path + QStringLiteral(".action")
+        );
+    } else if (const auto shortcut = Hyprland::bindingActionGlobalShortcut(
+                   semanticType, record.action
+               ); !shortcut.isEmpty()) {
+        action = QByteArrayLiteral("hl.dsp.global(") + luaString(shortcut)
+            + QByteArrayLiteral(")");
+    } else {
         addError(
             errors,
             path + QStringLiteral(".action"),
             QStringLiteral("renderer.broker-unavailable"),
-            QStringLiteral("The fixed typed action broker is not available in this slice.")
+            Hyprland::bindingActionUnavailableReason(
+                semanticType, record.action
+            )
         );
         return {};
     }
-    const auto action = dispatcherExpression(
-        record, catalog, errors, path + QStringLiteral(".action")
-    );
     if (action.isEmpty()) {
         return {};
     }

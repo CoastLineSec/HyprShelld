@@ -1,6 +1,7 @@
 #include "compositor_snapshot_editor.h"
 
 #include "compositor_option_catalog.h"
+#include "hyprland/binding_action_support.h"
 #include "hyprland/catalog.h"
 #include "hyprland/desired_state.h"
 #include "hyprland/json_support.h"
@@ -748,12 +749,33 @@ CompositorSnapshotEditor::replaceBindings(
     QString &error
 )
 {
-    return replaceCollections(
+    auto edit = replaceCollections(
         snapshot, expectedRevision, expectedCatalogDigest,
         expectedActionCatalogDigest, catalog, actionCatalog,
         QStringLiteral("bindings"), bindings,
         QStringLiteral("submaps"), submaps, error
     );
+    if (!edit || !edit->changed) {
+        return edit;
+    }
+    // Validate first, then reject enabled actions the renderer cannot execute.
+    // A no-op or a disabled saved reference is preserved without retargeting.
+    for (const auto &value : bindings) {
+        const auto record = value.toMap();
+        if (!record.value(QStringLiteral("enabled")).toBool()) {
+            continue;
+        }
+        const auto reason = Hyprland::bindingActionUnavailableReason(
+            record.value(QStringLiteral("actionType")).toString(),
+            record.value(QStringLiteral("action")).toString()
+        );
+        if (!reason.isEmpty()) {
+            error = QStringLiteral("%1: %2 Disable this shortcut or choose a supported action before saving.")
+                        .arg(record.value(QStringLiteral("id")).toString(), reason);
+            return std::nullopt;
+        }
+    }
+    return edit;
 }
 
 std::optional<CompositorSnapshotEdit>

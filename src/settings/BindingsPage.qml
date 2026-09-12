@@ -48,6 +48,7 @@ Page {
     property string bindingSearchText: ""
     property int bindingFilterIndex: 0
     property int idCounter: 0
+    property string submapEditError: ""
 
     signal refreshRequested
     signal openDisplaysRequested
@@ -62,6 +63,12 @@ Page {
     readonly property string draftIssue: root.validateDraft()
     readonly property bool controlsEnabled: serviceAvailable && writable && catalogAvailable && bindingsAvailable && bindingsProjectionAvailable && actionCatalogAvailable && revisionTokenValid && !busy && !sharedMutationBusy && sharedApplySafe && !externalChangeWhileEditing && !displayTestActive && managementState === "managed"
     readonly property bool saveEnabled: controlsEnabled && draftDirty && draftIssue.length === 0
+    readonly property bool retryEnabled: retryApplyAvailable && controlsEnabled
+        && !draftDirty && draftIssue.length === 0 && !desiredStaged
+    readonly property bool recoveryEnabled: recoveryAvailable && serviceAvailable
+        && writable && revisionTokenValid && managementState === "managed"
+        && !busy && !sharedMutationBusy && !displayTestActive
+        && !draftDirty && !externalChangeWhileEditing
     readonly property bool compactPage: width < 760
     readonly property var selectedBinding: root.bindingById(selectedBindingId)
     readonly property string selectedBindingOrigin: root.bindingOrigin(root.selectedBinding)
@@ -442,11 +449,18 @@ Page {
     }
 
     function modifySubmap(id, field, value) {
-        if (!root.controlsEnabled)
-            return;
+        if (!root.controlsEnabled || !["name", "reset", "enabled"].includes(field))
+            return false;
         const index = root.submapIndex(id);
         if (index < 0)
-            return;
+            return false;
+        if (field === "name" && (typeof value !== "string" || value.length < 1
+                || value.length > 256 || value === "reset" || value.includes("\0")
+                || root.draftSubmaps.some(record => record.id !== id && record.name === value))) {
+            root.submapEditError = qsTr("The name was not changed. Use a unique submap name of 1–256 characters; reset is reserved for Global.");
+            return false;
+        }
+        root.submapEditError = "";
         const nextSubmaps = root.clone(root.draftSubmaps);
         const previousName = nextSubmaps[index].name;
         nextSubmaps[index][field] = value;
@@ -456,6 +470,12 @@ Page {
             for (const binding of nextBindings) {
                 if (binding.submap === previousName)
                     binding.submap = value;
+                if (root.submapActionTarget(binding) === previousName)
+                    binding.arguments.name = value;
+                if (root.isDefaultBinding(binding)) {
+                    binding._bindingOrigin = root.bindingMatchesDefault(binding)
+                        ? "default" : binding.enabled === false ? "disabled" : "override";
+                }
             }
             for (const submap of nextSubmaps) {
                 if (submap.reset === previousName)
@@ -465,27 +485,38 @@ Page {
         root.draftSubmaps = nextSubmaps;
         if (nextBindings !== root.draftBindings)
             root.draftBindings = nextBindings;
+        return true;
     }
 
     function removeSubmap(id) {
-        if (!root.controlsEnabled)
+        if (!root.controlsEnabled || root.submapRemovalIssue(id).length > 0)
             return;
         const index = root.submapIndex(id);
         if (index < 0)
             return;
         const nextSubmaps = root.clone(root.draftSubmaps);
-        const removed = nextSubmaps.splice(index, 1)[0];
-        for (const submap of nextSubmaps) {
-            if (submap.reset === removed.name)
-                submap.reset = "";
-        }
-        const nextBindings = root.clone(root.draftBindings);
-        for (const binding of nextBindings) {
-            if (binding.submap === removed.name)
-                binding.submap = "";
-        }
+        nextSubmaps.splice(index, 1);
         root.draftSubmaps = nextSubmaps;
-        root.draftBindings = nextBindings;
+    }
+
+    function submapActionTarget(binding) {
+        return binding && binding.actionType === "dispatcher"
+            && binding.action === "submap" && binding.arguments
+            && typeof binding.arguments.name === "string"
+            ? binding.arguments.name : null;
+    }
+
+    function submapRemovalIssue(id) {
+        const index = root.submapIndex(id);
+        if (index < 0)
+            return qsTr("This submap is no longer available.");
+        const name = root.draftSubmaps[index].name;
+        if (root.draftBindings.some(binding => binding.submap === name
+                || root.submapActionTarget(binding) === name)
+                || root.draftSubmaps.some(submap => submap.id !== id && submap.reset === name)) {
+            return qsTr("Before removing this submap, move or remove its shortcuts and update every Submap action and Reset target that names it. Disabled references also count; shortcuts are never moved to Global automatically.");
+        }
+        return "";
     }
 
     function moveSubmap(id, delta) {
@@ -507,6 +538,7 @@ Page {
         if (!nextBindings || !nextSubmaps)
             return;
         if (!root.projectionInitialized || force) {
+            root.submapEditError = "";
             root.synchronizedBindings = root.clone(nextBindings);
             root.synchronizedSubmaps = root.clone(nextSubmaps);
             root.draftBindings = root.clone(nextBindings);
@@ -564,6 +596,11 @@ Page {
         if (!["dispatcher", "defaultApp", "hyprshelld"].includes(record.actionType) || !root.actionExists(record.actionType, record.action)) {
             return qsTr("%1 does not select a reviewed action.").arg(record.id);
         }
+        const selectedAction = root.listValue(root.bindingActions).find(action =>
+            root.actionTypeOf(action) === record.actionType && root.actionIdOf(action) === record.action);
+        if (record.enabled && selectedAction && selectedAction.runtimeAvailable === false) {
+            return qsTr("%1 cannot run this action. %2 Disable the shortcut or choose an available action.").arg(record.id).arg(selectedAction.unavailableReason || qsTr("Its action service is unavailable."));
+        }
         if (!record.arguments || typeof record.arguments !== "object" || Array.isArray(record.arguments) || Object.keys(record.arguments).length > 16) {
             return qsTr("%1 has invalid action arguments.").arg(record.id);
         }
@@ -572,6 +609,20 @@ Page {
         }
         if (typeof record.enabled !== "boolean" || typeof record.submap !== "string" || record.submap.length > 256 || (record.submap.length > 0 && !submapNames.has(record.submap))) {
             return qsTr("%1 references an invalid submap.").arg(record.id);
+        }
+        if (record.enabled && record.submap.length > 0
+                && !root.draftSubmaps.some(submap => submap.name === record.submap && submap.enabled)) {
+            return qsTr("%1 belongs to a disabled submap.").arg(record.id);
+        }
+        if (record.actionType === "dispatcher" && record.action === "submap") {
+            const target = root.submapActionTarget(record);
+            if (target === null || (target !== "reset" && !submapNames.has(target)))
+                return qsTr("%1 needs a Submap action target: a known name or reset for Global.").arg(record.id);
+            if (record.enabled && target !== "reset"
+                    && (!root.draftSubmaps.some(submap => submap.name === target && submap.enabled)
+                        || !root.draftBindings.some(binding => binding.submap === target && binding.enabled))) {
+                return qsTr("%1 enters a disabled or empty submap.").arg(record.id);
+            }
         }
         if (record.key === "catchall" && record.submap.length === 0)
             return qsTr("Catch-all shortcuts must belong to a submap.");
@@ -618,8 +669,8 @@ Page {
                 return qsTr("Submap IDs must be unique stable identifiers.");
             }
             submapIds.add(record.id);
-            if (typeof record.name !== "string" || record.name.length < 1 || record.name.length > 256 || submapNames.has(record.name)) {
-                return qsTr("Submap names must be non-empty and unique.");
+            if (typeof record.name !== "string" || record.name.length < 1 || record.name.length > 256 || record.name === "reset" || record.name.includes("\0") || submapNames.has(record.name)) {
+                return qsTr("Submap names must be non-empty and unique; reset is reserved for Global.");
             }
             submapNames.add(record.name);
             if (typeof record.reset !== "string" || record.reset.length > 256 || typeof record.enabled !== "boolean") {
@@ -627,8 +678,22 @@ Page {
             }
         }
         for (const record of root.draftSubmaps) {
-            if (record.reset.length > 0 && !submapNames.has(record.reset))
+            if (record.reset.length > 0 && record.reset !== "reset" && !submapNames.has(record.reset))
                 return qsTr("Submap %1 has an unknown reset target.").arg(record.name);
+            if (record.enabled && record.reset.length > 0 && record.reset !== "reset"
+                    && !root.draftSubmaps.some(submap => submap.name === record.reset && submap.enabled)) {
+                return qsTr("Submap %1 resets to a disabled submap.").arg(record.name);
+            }
+            const visited = new Set([record.name]);
+            let target = record.reset;
+            while (target.length > 0 && target !== "reset" && submapNames.has(target)) {
+                if (visited.has(target))
+                    return qsTr("Submap reset targets cannot form a cycle.");
+                visited.add(target);
+                target = root.draftSubmaps.find(submap => submap.name === target).reset;
+            }
+            if (record.enabled && !root.draftBindings.some(binding => binding.enabled && binding.submap === record.name))
+                return qsTr("Submap %1 needs at least one enabled shortcut.").arg(record.name);
         }
         const bindingIds = new Set();
         const chords = new Set();
@@ -677,8 +742,14 @@ Page {
             return qsTr("The exact desired-state revision is unavailable.");
         if (root.externalChangeWhileEditing)
             return qsTr("Shortcuts changed outside this draft. Load Current before saving.");
+        if (root.submapEditError.length > 0)
+            return root.submapEditError;
         if (root.busy)
-            return qsTr("Saving and verifying ordered Lua shortcuts…");
+            return root.busyOperation === "recover" ? qsTr("Restoring the last working compositor configuration…")
+                : root.busyOperation.endsWith("apply") ? qsTr("Applying the exact saved compositor revision…")
+                : qsTr("Saving and verifying ordered Lua shortcuts…");
+        if ((root.retryApplyAvailable || root.recoveryAvailable) && root.draftDirty)
+            return qsTr("Save or discard your shortcut draft before retrying apply or restoring the last working configuration.");
         if (root.desiredStaged)
             return qsTr("Reloadable changes are verified. The saved shortcuts are staged for your next sign-in and are not active in this session.");
         if (root.sessionConfigurationState === "observed-at-startup" && root.applyState === "current")
@@ -740,6 +811,7 @@ Page {
 
                 Label {
                     Layout.fillWidth: true
+                    visible: !root.compactPage
                     text: qsTr("Edit ordered keybindings and modal submaps. Changes are staged for the next sign-in after apply succeeds.")
                     color: root.palette.placeholderText
                     font.pixelSize: 13
@@ -810,12 +882,13 @@ Page {
             Layout.fillWidth: true
             implicitHeight: statusRow.implicitHeight + 18
             visible: root.statusMessage().length > 0 || root.draftIssue.length > 0
+                || root.retryApplyAvailable || root.recoveryAvailable
             radius: 12
             color: root.externalChangeWhileEditing || root.draftIssue.length > 0 ? ShellTheme.errorContainer : ShellTheme.warningContainer
             border.width: 1
             border.color: root.externalChangeWhileEditing || root.draftIssue.length > 0 ? ShellTheme.errorOutline : ShellTheme.warningOutline
 
-            RowLayout {
+            ColumnLayout {
                 id: statusRow
                 anchors {
                     fill: parent
@@ -834,16 +907,63 @@ Page {
                     Accessible.name: text
                 }
 
-                Button {
-                    visible: root.externalChangeWhileEditing
-                    text: qsTr("Load Current")
-                    onClicked: root.synchronizeProjection(true)
-                }
+                Flow {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: childrenRect.height
+                    spacing: 8
 
-                Button {
-                    visible: !root.externalChangeWhileEditing && root.statusMessage().length > 0 && !root.busy
-                    text: qsTr("Refresh")
-                    onClicked: root.refreshRequested()
+                    Button {
+                        objectName: "loadCurrentBindingsButton"
+                        implicitHeight: 44
+                        visible: root.externalChangeWhileEditing
+                        enabled: !root.busy && !root.sharedMutationBusy && !root.displayTestActive
+                            && root.bindingsProjectionAvailable
+                        text: qsTr("Load Current")
+                        onClicked: {
+                            if (enabled)
+                                root.synchronizeProjection(true);
+                        }
+                    }
+
+                    Button {
+                        objectName: "refreshBindingsButton"
+                        implicitHeight: 44
+                        visible: !root.externalChangeWhileEditing && root.statusMessage().length > 0
+                        enabled: !root.busy && !root.sharedMutationBusy && !root.displayTestActive
+                        text: qsTr("Refresh")
+                        onClicked: {
+                            if (enabled)
+                                root.refreshRequested();
+                        }
+                    }
+
+                    Button {
+                        objectName: "retryApplyBindingsButton"
+                        implicitHeight: 44
+                        visible: root.retryApplyAvailable
+                        enabled: root.retryEnabled
+                        text: qsTr("Retry apply")
+                        Accessible.name: qsTr("Retry applying the exact saved compositor revision")
+                        onClicked: {
+                            if (root.retryEnabled)
+                                root.retryApplyRequested();
+                        }
+                    }
+
+                    Button {
+                        objectName: "recoverBindingsButton"
+                        implicitHeight: 44
+                        visible: root.recoveryAvailable
+                        enabled: root.recoveryEnabled
+                        text: root.compactPage ? qsTr("Restore…") : qsTr("Restore last working configuration")
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Restore last working configuration")
+                        Accessible.name: qsTr("Restore last working configuration; review whole-compositor recovery")
+                        onClicked: {
+                            if (root.recoveryEnabled)
+                                bindingsRecoveryDialog.open();
+                        }
+                    }
                 }
             }
         }
@@ -1119,35 +1239,8 @@ Page {
                     anchors.fill: parent
                     spacing: 10
 
-                    RowLayout {
-                        Layout.fillWidth: true
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 2
-                            Label {
-                                text: qsTr("Modal shortcut layers")
-                                color: root.palette.text
-                                font.pixelSize: 16
-                                font.weight: Font.DemiBold
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                text: qsTr("A submap activates a named set of shortcuts. Reset returns to global bindings or another reviewed submap.")
-                                color: root.palette.placeholderText
-                                font.pixelSize: 12
-                                wrapMode: Text.Wrap
-                            }
-                        }
-                        Button {
-                            objectName: "addSubmapButton"
-                            implicitHeight: 44
-                            text: qsTr("Add Submap")
-                            enabled: root.controlsEnabled
-                            onClicked: root.addSubmap()
-                        }
-                    }
-
                     ScrollView {
+                        objectName: "submapsScrollView"
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         contentWidth: availableWidth
@@ -1157,6 +1250,34 @@ Page {
                         ColumnLayout {
                             width: parent.width
                             spacing: 10
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    Label {
+                                        text: qsTr("Modal shortcut layers")
+                                        color: root.palette.text
+                                        font.pixelSize: 16
+                                        font.weight: Font.DemiBold
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: qsTr("A submap activates a named set of shortcuts. Stay in submap keeps the mode active; Global or a named Reset target leaves it after an ordinary action. Keep an explicit exit shortcut.")
+                                        color: root.palette.placeholderText
+                                        font.pixelSize: 12
+                                        wrapMode: Text.Wrap
+                                    }
+                                }
+                                Button {
+                                    objectName: "addSubmapButton"
+                                    implicitHeight: 44
+                                    text: qsTr("Add Submap")
+                                    enabled: root.controlsEnabled
+                                    onClicked: root.addSubmap()
+                                }
+                            }
 
                             Label {
                                 Layout.fillWidth: true
@@ -1176,7 +1297,8 @@ Page {
                                     required property int index
                                     required property var modelData
                                     objectName: "submapCard" + submapCard.index
-                                    readonly property var resetNames: [qsTr("Global")].concat(root.draftSubmaps.filter(record => record.id !== submapCard.modelData.id).map(record => record.name))
+                                    readonly property var resetValues: ["", "reset"].concat(root.draftSubmaps.filter(record => record.id !== submapCard.modelData.id).map(record => record.name))
+                                    readonly property var resetNames: [qsTr("Stay in submap"), qsTr("Global")].concat(root.draftSubmaps.filter(record => record.id !== submapCard.modelData.id).map(record => record.name))
 
                                     Layout.fillWidth: true
                                     implicitHeight: submapContent.implicitHeight + 22
@@ -1209,13 +1331,17 @@ Page {
                                                 }
                                             }
                                             TextField {
+                                                objectName: "submapName" + submapCard.index
                                                 Layout.fillWidth: true
                                                 implicitHeight: 44
                                                 text: submapCard.modelData.name
                                                 enabled: root.controlsEnabled
                                                 placeholderText: qsTr("Submap name")
                                                 Accessible.name: qsTr("Submap name")
-                                                onEditingFinished: root.modifySubmap(submapCard.modelData.id, "name", text.trim())
+                                                onEditingFinished: {
+                                                    if (!root.modifySubmap(submapCard.modelData.id, "name", text.trim()))
+                                                        text = submapCard.modelData.name;
+                                                }
                                             }
                                             Switch {
                                                 checked: submapCard.modelData.enabled === true
@@ -1235,33 +1361,59 @@ Page {
                                                 font.weight: Font.Medium
                                             }
                                             ComboBox {
+                                                objectName: "submapResetTarget" + submapCard.index
                                                 Layout.fillWidth: true
                                                 implicitHeight: 44
                                                 model: submapCard.resetNames
                                                 currentIndex: {
-                                                    if (!submapCard.modelData.reset)
-                                                        return 0;
-                                                    const found = submapCard.resetNames.indexOf(submapCard.modelData.reset);
-                                                    return found >= 0 ? found : 0;
+                                                    return submapCard.resetValues.indexOf(submapCard.modelData.reset);
                                                 }
                                                 enabled: root.controlsEnabled
-                                                onActivated: index => root.modifySubmap(submapCard.modelData.id, "reset", index <= 0 ? "" : submapCard.resetNames[index])
+                                                Accessible.name: qsTr("Reset target for %1").arg(submapCard.modelData.name)
+                                                onActivated: index => {
+                                                    if (index >= 0 && index < submapCard.resetValues.length)
+                                                        root.modifySubmap(submapCard.modelData.id, "reset", submapCard.resetValues[index]);
+                                                }
                                             }
+                                        }
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 10
+                                            Item { Layout.fillWidth: true }
                                             ToolButton {
+                                                implicitWidth: 44
+                                                implicitHeight: 44
                                                 text: "↑"
                                                 enabled: root.controlsEnabled && submapCard.index > 0
                                                 onClicked: root.moveSubmap(submapCard.modelData.id, -1)
                                             }
                                             ToolButton {
+                                                implicitWidth: 44
+                                                implicitHeight: 44
                                                 text: "↓"
                                                 enabled: root.controlsEnabled && submapCard.index < root.draftSubmaps.length - 1
                                                 onClicked: root.moveSubmap(submapCard.modelData.id, 1)
                                             }
                                             Button {
+                                                objectName: "removeSubmap" + submapCard.index
+                                                implicitHeight: 44
                                                 text: qsTr("Remove")
-                                                enabled: root.controlsEnabled
+                                                enabled: root.controlsEnabled && root.submapRemovalIssue(submapCard.modelData.id).length === 0
                                                 onClicked: root.removeSubmap(submapCard.modelData.id)
                                             }
+                                        }
+
+                                        Label {
+                                            objectName: "submapRemovalHint" + submapCard.index
+                                            Layout.fillWidth: true
+                                            visible: text.length > 0
+                                            text: root.submapRemovalIssue(submapCard.modelData.id)
+                                            color: root.palette.placeholderText
+                                            font.pixelSize: 12
+                                            wrapMode: Text.Wrap
+                                            textFormat: Text.PlainText
+                                            Accessible.name: text
                                         }
                                     }
                                 }
@@ -1311,9 +1463,28 @@ Page {
                     text: root.busy && root.busyOperation === "bindings-save" ? qsTr("Saving…") : qsTr("Save Shortcuts")
                     highlighted: true
                     enabled: root.saveEnabled
-                    onClicked: root.saveRequested(root.persistedBindings(root.draftBindings), root.clone(root.draftSubmaps))
+                    onClicked: {
+                        if (root.saveEnabled)
+                            root.saveRequested(root.persistedBindings(root.draftBindings), root.clone(root.draftSubmaps));
+                    }
                 }
             }
+        }
+    }
+
+    CompositorRecoveryDialog {
+        id: bindingsRecoveryDialog
+        objectName: "bindingsRecoveryDialog"
+        recoveryAvailable: root.recoveryEnabled
+        operationBusy: root.busy || root.sharedMutationBusy
+        busyOperation: root.busyOperation
+        settingsAreaName: qsTr("Shortcuts")
+        warningObjectName: "bindingsRecoveryWarning"
+        cancelObjectName: "cancelBindingsRecoveryButton"
+        confirmObjectName: "confirmBindingsRecoveryButton"
+        onRecoveryRequested: {
+            if (root.recoveryEnabled)
+                root.recoveryRequested();
         }
     }
 }

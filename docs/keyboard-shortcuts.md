@@ -67,12 +67,16 @@ Super, and Mod5. Symbol-based shortcuts can follow the active keyboard layout
 through [Input](input.md#keyboard); keycode shortcuts remain independent of
 that choice.
 
-There is no arbitrary command field. The **Default application** and
-**HyprShelld action** types are visible, but enabled actions of those types
-cannot currently produce a usable managed configuration: their activation
-broker is unavailable. Use a supported **Hyprland action**, including the
-Searchd **Global** action below. Do not treat a visible action or accepted JSON
-syntax as proof that configuration generation will succeed.
+There is no arbitrary command field. **HyprShelld action → Launcher** opens
+Searchd using its configured default surface through the shell's existing
+global shortcut. The **Global** action below lets you choose either surface
+explicitly. The shell must be running to handle these shortcuts.
+
+Default-application actions and other HyprShelld actions are marked
+**unavailable** because they do not have shortcut handlers. They cannot be
+enabled and saved. You can preserve an existing disabled record, disable an
+unavailable enabled record, or choose a supported action. This does not change
+your saved shortcuts automatically.
 
 ### Defaults, overrides, and Reset
 
@@ -164,7 +168,7 @@ mode are used while it is active. Plan an entry shortcut and an exit shortcut
 before using it.
 
 1. Open **Submaps → Add Submap**. Set **Submap name** to `resize`, leave it
-   enabled, and keep **Reset target** set to **Global**.
+   enabled, and keep **Reset target** set to **Stay in submap**.
 2. Return to **Shortcuts** and create a binding with no modifiers, key
    `Escape`, submap `resize`, and description `Leave resize mode`.
 3. Choose **Hyprland action → Submap**, enter `{"name":"reset"}`, and select
@@ -176,23 +180,27 @@ before using it.
    Activate the saved result at the next normal sign-in.
 
 An enabled submap must contain at least one enabled binding. Entry actions
-cannot point to missing, disabled, or empty submaps. A named **Reset target**
-switches to that map after an ordinary binding runs, if the action has not
-already changed maps; reset targets cannot form a cycle.
+cannot point to missing, disabled, or empty submaps. **Reset target** has three
+choices:
 
-The **Global** reset-target label does not currently add an automatic return
-to the global map: it saves an empty reset target. Use an explicit **Submap**
-action with `{"name":"reset"}` to leave the mode, as in the Escape example.
-Do not rely on the dropdown alone as an exit path.
+- **Stay in submap** keeps the mode active until an explicit action changes it.
+- **Global** returns to the ordinary shortcut map after an ordinary binding runs.
+- A named submap switches to that mode after an ordinary binding runs.
 
-Renaming a submap updates the row membership and reset targets in the draft.
-It does **not** rewrite JSON arguments on your entry/exit actions: update each
-affected `Submap` action's `name` and select **Apply Arguments** again.
+Automatic reset does not override an action that has already changed maps;
+reset targets cannot form a cycle. Keep an explicit **Submap** action with
+`{"name":"reset"}` as an exit path, as in the Escape example. Previously saved
+empty reset targets retain their behavior and appear as **Stay in submap**.
 
-**Remove** on a submap moves its member shortcuts to **Global**; it does not
-delete them. References from other submaps' Reset targets also become Global.
-Review those newly global shortcuts and any action arguments before saving,
-because they can conflict or trigger in a broader context than before.
+Renaming a submap updates its member bindings, other submaps' reset targets,
+and the `name` argument of every **Hyprland action → Submap** entry/exit binding
+in the draft. Other action arguments and shortcut ordering are preserved.
+The name `reset` is reserved for the global map.
+
+**Remove** is unavailable while a shortcut belongs to or enters the submap,
+or another submap names it as a Reset target. Move or remove those bindings
+and update those targets explicitly first. Disabled references also count.
+Removing a submap never makes its shortcuts global or deletes them silently.
 Disabling a submap likewise requires disabling or reassociating its enabled
 member and entry bindings. All changes remain a draft until saved.
 
@@ -208,17 +216,16 @@ draft with the newer saved version.
 **Saved for next sign-in** means a Lua configuration has been prepared, not
 merely that preferences were stored. The current keymap remains active until
 sign-in. If staging fails after saving, the desired revision is still saved
-but is not reported as staged. The shortcut editor does not provide its own
-retry button: open **Input** and use **Retry apply** in its status card when
-offered, without changing any Input values. This retries the complete saved
-compositor revision, not only Input or shortcuts. An observed startup
-configuration is distinguished from a verified live reload.
+but is not reported as staged. Use **Retry apply** in the Shortcuts status card
+when offered. Save or discard your local draft first. This retries the complete
+saved compositor revision, not only shortcuts, and does not save another draft.
+An observed startup configuration is distinguished from a verified live reload.
 
 | Problem | Check |
 | --- | --- |
 | Save is unavailable | Finish invalid fields, Apply Arguments, and review the page warning; a display test, another compositor operation, read-only state, or missing catalog can lock changes |
 | Two shortcuts use one chord | Change or remove the duplicate in that submap; disabled rows can also retain a conflicting chord |
-| Saving rejects an action | Check its exact argument names/types and submap targets; Default application and HyprShelld action types cannot currently generate enabled bindings |
+| Saving rejects an action | Check its exact argument names/types and submap targets; an action marked unavailable must remain disabled. HyprShelld Launcher and reviewed Hyprland actions are supported |
 | A saved key does nothing | Confirm staging succeeded and you signed in afterward; check that the correct submap/device is active and the shell runs for Searchd actions |
 | Behavior differs from Settings | Check application inhibition, keyboard layout, and later manual Lua bindings; Settings does not import other shells' configurations |
 
@@ -228,9 +235,11 @@ rejects unknown actions, invalid key or mouse codes, duplicate identities and
 chords, malformed arguments, and incompatible flags. A structurally valid
 binding still needs the intended key, device, and action to work in Hyprland.
 
-**Restore last working configuration**, available from **Input** when offered,
-is a confirmed whole-compositor operation, not a reset of this page. It may
-replace other pending managed changes; read
+**Restore last working configuration**, available from **Shortcuts** when offered,
+is labeled **Restore…** in narrow windows. It is a confirmed whole-compositor
+operation, not a reset of this page. It may replace other pending managed
+changes. Save or discard your local shortcut draft
+first, then review the confirmation; **Cancel** makes no changes. Read
 [recovery guidance](troubleshooting.md) first.
 
 ## Where your changes are stored

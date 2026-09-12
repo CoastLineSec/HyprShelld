@@ -146,7 +146,13 @@ Frame {
     }
 
     function actionLabelOf(action) {
-        return action && typeof action.label === "string" ? action.label : root.humanize(root.actionIdOf(action));
+        const label = action && typeof action.label === "string" ? action.label : root.humanize(root.actionIdOf(action));
+        return action && action.runtimeAvailable === false ? qsTr("%1 — unavailable").arg(label) : label;
+    }
+
+    function selectedActionUnavailableReason() {
+        const action = root.listValue(root.actions).find(item => root.binding && root.actionTypeOf(item) === root.binding.actionType && root.actionIdOf(item) === root.binding.action);
+        return action && action.runtimeAvailable === false ? (action.unavailableReason || qsTr("This action is not available yet.")) : "";
     }
 
     function actionsForType(type) {
@@ -350,8 +356,9 @@ Frame {
             }
 
             Switch {
+                objectName: "bindingEnabledSwitch"
                 checked: root.binding && root.binding.enabled === true
-                enabled: root.controlsEnabled
+                enabled: root.controlsEnabled && ((root.binding && root.binding.enabled === true) || root.selectedActionUnavailableReason().length === 0)
                 text: checked ? qsTr("Enabled") : qsTr("Disabled")
                 Accessible.name: qsTr("Shortcut enabled")
                 onClicked: root.modify(function (candidate) {
@@ -540,6 +547,7 @@ Frame {
 
                     ComboBox {
                         id: actionControl
+                        objectName: "bindingActionControl"
                         Layout.fillWidth: true
                         implicitHeight: root.minimumTargetSize
                         readonly property var choices: root.actionsForType(root.binding ? root.binding.actionType : "dispatcher")
@@ -566,6 +574,17 @@ Frame {
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    objectName: "bindingActionUnavailableHint"
+                    visible: root.selectedActionUnavailableReason().length > 0
+                    text: root.selectedActionUnavailableReason() + " " + qsTr("Keep this shortcut disabled or choose a supported action before saving.")
+                    color: root.palette.highlight
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    Accessible.name: text
                 }
 
                 Label {

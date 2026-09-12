@@ -2,6 +2,7 @@
 
 #include "compositor_option_catalog.h"
 #include "compositor_snapshot_editor.h"
+#include "hyprland/binding_action_support.h"
 #include "hyprland/default_keybindings.h"
 #include "hyprland/desired_state.h"
 #include "hyprland/json_support.h"
@@ -216,10 +217,17 @@ const QString clientErrorPrefix = QStringLiteral(
             || action.label.isEmpty() || action.description.isEmpty()) {
             return false;
         }
+        const auto unavailableReason = Hyprland::bindingActionUnavailableReason(
+            actionType, action.id
+        );
+        const auto description = action.kind == Hyprland::ActionKind::HyprShelld
+                && action.id == QStringLiteral("hyprshelld.launcher")
+            ? QStringLiteral("Open Searchd using its configured default interface.")
+            : action.description;
         result.append(QVariantMap{
             {QStringLiteral("id"), action.id},
             {QStringLiteral("label"), action.label},
-            {QStringLiteral("description"), action.description},
+            {QStringLiteral("description"), description},
             {QStringLiteral("actionType"), actionType},
             {QStringLiteral("kind"), actionType},
             {QStringLiteral("luaPath"), action.luaPath},
@@ -227,6 +235,8 @@ const QString clientErrorPrefix = QStringLiteral(
             {QStringLiteral("risk"), Hyprland::toString(action.risk)},
             {QStringLiteral("schemaReference"), action.schemaReference},
             {QStringLiteral("documentation"), action.documentation},
+            {QStringLiteral("runtimeAvailable"), unavailableReason.isEmpty()},
+            {QStringLiteral("unavailableReason"), unavailableReason},
         });
         return true;
     };

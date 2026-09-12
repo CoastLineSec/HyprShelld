@@ -4498,6 +4498,43 @@ assert(merged.persistent == true and merged.default == true)
                     .contents.contains("hl.env(\"XDG_CURRENT_DESKTOP\", \"Hyprland\")"));
     }
 
+    void semanticLauncherUsesExistingGlobalShortcut()
+    {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        auto binding = brokerBinding(true);
+        binding.insert(QStringLiteral("actionType"), QStringLiteral("hyprshelld"));
+        binding.insert(QStringLiteral("action"), QStringLiteral("hyprshelld.launcher"));
+        binding.insert(QStringLiteral("key"), QStringLiteral("F35"));
+        auto options = bindingOptions();
+        options.insert(QStringLiteral("release"), true);
+        binding.insert(QStringLiteral("options"), options);
+        auto stateObject = defaults;
+        stateObject.insert(QStringLiteral("bindings"), QJsonArray{binding});
+        auto parsed = parseState(stateObject);
+        QVERIFY2(parsed, qPrintable(describeErrors(parsed.errors)));
+        auto rendered = render(*parsed.value,
+            QDir(temporary.path()).filePath(QString::fromLatin1(nonceA)),
+            QDir(temporary.path()).filePath(QStringLiteral("user-custom.lua")));
+        QVERIFY2(rendered, qPrintable(describeErrors(rendered.errors)));
+        const auto keybinds = rendered.value->files
+            .value(QStringLiteral("modules/70-keybinds.lua")).contents;
+        QVERIFY(keybinds.contains("hl.dsp.global(\"hyprshelld:launcher\")"));
+        QVERIFY(keybinds.contains("F35"));
+        QVERIFY(keybinds.contains("release = true"));
+        QVERIFY(!keybinds.contains("hl.dsp.exec("));
+
+        binding.insert(QStringLiteral("action"), QStringLiteral("hyprshelld.settings"));
+        stateObject.insert(QStringLiteral("bindings"), QJsonArray{binding});
+        parsed = parseState(stateObject);
+        QVERIFY2(parsed, qPrintable(describeErrors(parsed.errors)));
+        rendered = render(*parsed.value,
+            QDir(temporary.path()).filePath(QString::fromLatin1(nonceA)),
+            QDir(temporary.path()).filePath(QStringLiteral("user-custom.lua")));
+        QVERIFY(!rendered);
+        QVERIFY(hasCode(rendered.errors, QStringLiteral("renderer.broker-unavailable")));
+    }
+
     void deferredUwsmAndBrokerActionsFailClosed()
     {
         QTemporaryDir temporary;

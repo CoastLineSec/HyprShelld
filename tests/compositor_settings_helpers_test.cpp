@@ -4025,6 +4025,66 @@ private slots:
         ));
     }
 
+    void rejectsUnavailableEnabledShortcutsBeforeSaving()
+    {
+        const auto catalog = trustedCatalog();
+        const auto actions = trustedActionCatalog();
+        auto snapshot = snapshotWithValidComplexSurfaces();
+        QString error;
+        const auto replace = [&](const QJsonObject &base, const QJsonArray &bindings) {
+            return HyprShelld::CompositorSnapshotEditor::replaceBindings(
+                base, 7, catalog.digest(), actions.digest(), catalog, actions,
+                bindings.toVariantList(),
+                base.value(QStringLiteral("submaps")).toArray().toVariantList(),
+                error
+            );
+        };
+        auto semantic = dispatcherBinding(QStringLiteral("semantic"), QStringLiteral("F35"));
+        semantic.insert(QStringLiteral("arguments"), QJsonObject{});
+        for (const auto &type : {QStringLiteral("defaultApp"), QStringLiteral("hyprshelld")}) {
+            semantic.insert(QStringLiteral("actionType"), type);
+            semantic.insert(QStringLiteral("action"), type == QStringLiteral("defaultApp")
+                ? QStringLiteral("defaultApp.terminal") : QStringLiteral("hyprshelld.settings"));
+            semantic.insert(QStringLiteral("enabled"), true);
+            auto records = snapshot.value(QStringLiteral("bindings")).toArray();
+            records.append(semantic);
+            QVERIFY(!replace(snapshot, records));
+            QVERIFY2(error.contains(QStringLiteral("before saving")), qPrintable(error));
+
+            // Existing unsupported records remain readable; no-op is not a new save.
+            auto existing = snapshot;
+            existing.insert(QStringLiteral("bindings"), records);
+            const auto noOp = replace(existing, records);
+            QVERIFY2(noOp, qPrintable(error));
+            QVERIFY(!noOp->changed);
+
+            semantic.insert(QStringLiteral("enabled"), false);
+            records.replace(records.size() - 1, semantic);
+            const auto disabled = replace(existing, records);
+            QVERIFY2(disabled, qPrintable(error));
+            QVERIFY(disabled->changed);
+            const auto candidate = QJsonDocument::fromJson(disabled->candidate).object();
+            QCOMPARE(candidate.value(QStringLiteral("bindings")).toArray(), records);
+            for (const auto &field : snapshot.keys()) {
+                if (field != QStringLiteral("bindings"))
+                    QCOMPARE(candidate.value(field), snapshot.value(field));
+            }
+        }
+        semantic.insert(QStringLiteral("actionType"), QStringLiteral("hyprshelld"));
+        semantic.insert(QStringLiteral("action"), QStringLiteral("hyprshelld.launcher"));
+        semantic.insert(QStringLiteral("enabled"), true);
+        auto records = snapshot.value(QStringLiteral("bindings")).toArray();
+        records.append(semantic);
+        const auto supported = replace(snapshot, records);
+        QVERIFY2(supported, qPrintable(error));
+        QVERIFY(supported->changed);
+        QCOMPARE(QJsonDocument::fromJson(supported->candidate).object()
+                     .value(QStringLiteral("bindings")).toArray(), records);
+        semantic.insert(QStringLiteral("action"), QStringLiteral("hyprshelld.launcher;exec"));
+        records.replace(records.size() - 1, semantic);
+        QVERIFY(!replace(snapshot, records));
+    }
+
     void atomicallyReplacesOrderedWindowAndLayerRulesAndPreservesEverythingElse()
     {
         const auto catalog = trustedCatalog();
