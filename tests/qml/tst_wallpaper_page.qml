@@ -1680,12 +1680,22 @@ TestCase {
         const dialog = findChild(item, "wallpaperResetDialog");
         verify(dialog !== null);
         dialog.open();
+        tryCompare(dialog, "opened", true);
         dialog.reject();
+        tryCompare(dialog, "visible", false);
         compare(item.config.resetCount, 0);
         compare(item.config.wallpaperSettings.enabled, true);
         dialog.open();
         tryCompare(dialog, "opened", true);
-        mouseClick(findChild(item.page, "wallpaperConfirmResetButton"));
+        const confirm = findChild(item.page, "wallpaperConfirmResetButton");
+        verify(confirm !== null);
+        // Popup.opened can precede the footer's layout polish under Basic.
+        // Deliver the real click only after its final geometry is rendered.
+        verify(waitForPolish(item, 1000));
+        verify(waitForRendering(confirm));
+        verify(confirm.enabled);
+        verify(confirm.width > 0 && confirm.height >= 44);
+        mouseClick(confirm, confirm.width / 2, confirm.height / 2);
         tryCompare(item.config, "busy", false);
         tryCompare(item.page, "draftDirty", false);
         tryCompare(item.config, "resetCount", 1);

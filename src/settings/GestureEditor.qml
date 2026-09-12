@@ -557,14 +557,17 @@ Frame {
             }
 
             TextField {
+                id: specialWorkspaceField
                 objectName: "gestureSpecialWorkspace"
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.maximumWidth: Math.max(0, root.width - root.leftPadding - root.rightPadding)
                 implicitHeight: Math.max(
                     root.minimumTargetSize,
-                    implicitBackgroundHeight,
-                    implicitContentHeight + topPadding + bottomPadding
+                    specialWorkspaceField.implicitBackgroundHeight,
+                    specialWorkspaceField.contentHeight
+                        + specialWorkspaceField.topPadding
+                        + specialWorkspaceField.bottomPadding
                 )
                 text: root.gesture && root.gesture.action
                     ? String(root.gesture.action.workspace) : ""

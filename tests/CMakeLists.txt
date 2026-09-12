@@ -2425,6 +2425,28 @@ set_tests_properties(
         TIMEOUT 120
 )
 
+# Keep the generic Basic style in coverage: its larger controls exposed real
+# minimum-window layout loops and clicks outside the scroll viewport.
+foreach(page IN ITEMS launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page)
+    string(REPLACE "_" "-" test_page "${page}")
+    add_test(
+        NAME "qml-${test_page}-basic"
+        COMMAND
+            "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+            "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+            -- "${CMAKE_COMMAND}" -E env
+            "QT_QPA_PLATFORM=offscreen"
+            "QT_QPA_PLATFORMTHEME=generic"
+            "QT_QUICK_CONTROLS_STYLE=Basic"
+            "QT_FATAL_WARNINGS=1"
+            "QTEST_DISABLE_STACK_DUMP=1"
+            "$<TARGET_FILE:Qt6::qmltestrunner>"
+            -import "${QT_QML_OUTPUT_DIRECTORY}"
+            -input "${CMAKE_CURRENT_SOURCE_DIR}/qml/tst_${page}.qml"
+    )
+    set_tests_properties("qml-${test_page}-basic" PROPERTIES TIMEOUT 60)
+endforeach()
+
 # Pin the generic platform theme as well as the scale: the host's desktop
 # theme can hide minimum-window layout failures with smaller font metrics.
 foreach(scale IN ITEMS 1 1.25)

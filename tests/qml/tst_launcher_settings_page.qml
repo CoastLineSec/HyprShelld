@@ -350,6 +350,31 @@ TestCase {
 
     function clickItem(item) {
         verify(item !== null);
+        // Font/style metrics can place an otherwise visible delegate below the
+        // page viewport. Reveal it before delivering a real pointer event.
+        for (let ancestor = item.parent; ancestor; ancestor = ancestor.parent) {
+            if (typeof ancestor.contentY !== "number"
+                    || typeof ancestor.contentHeight !== "number")
+                continue;
+            const position = item.mapToItem(ancestor, 0, 0);
+            const origin = ancestor.originY || 0;
+            const shift = position.y < 0 ? position.y
+                : Math.max(0, position.y + item.height - ancestor.height);
+            ancestor.contentY = Math.max(origin, Math.min(
+                origin + Math.max(0, ancestor.contentHeight - ancestor.height),
+                ancestor.contentY + shift
+            ));
+            wait(0);
+        }
+        for (let ancestor = item.parent; ancestor; ancestor = ancestor.parent) {
+            if (!ancestor.clip)
+                continue;
+            const center = item.mapToItem(
+                ancestor, item.width / 2, item.height / 2
+            );
+            verify(center.x >= 0 && center.x < ancestor.width);
+            verify(center.y >= 0 && center.y < ancestor.height);
+        }
         mouseClick(item, item.width / 2, item.height / 2);
     }
 
