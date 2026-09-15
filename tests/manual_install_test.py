@@ -85,7 +85,9 @@ class ManualInstall(unittest.TestCase):
                              "data/branding/OFL-Manrope.txt",
                              "data/wallpaper/backgrounds/quiet-peaks-light.png",
                              "data/wallpaper/backgrounds/quiet-peaks-dark.png",
-                             "packaging/arch/PKGBUILD.in"):
+                             "packaging/arch/PKGBUILD.in",
+                             "packaging/native/hyprlogin.LICENSE",
+                             "docs/lock-login.md"):
                 self.assertEqual(hashlib.sha256((ROOT / relative).read_bytes()).digest(),
                                  hashlib.sha256((installed / relative).read_bytes()).digest())
             # Exact referenced files are available even before publication.

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $# == 0 && $EUID == 0 ]]
+/usr/bin/stty -F /dev/tty1 -echo -echonl
+printf '\033[2J\033[H\033[?25l' >/dev/tty1

@@ -14,6 +14,9 @@ namespace HyprShelld::Hyprland {
     if (actionType == u"hyprshelld" && actionId == u"hyprshelld.launcher") {
         return QStringLiteral("hyprshelld:launcher");
     }
+    if (actionType == u"hyprshelld" && actionId == u"hyprshelld.lock") {
+        return QStringLiteral("hyprshelld:lock");
+    }
     return {};
 }
 

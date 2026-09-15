@@ -43,6 +43,21 @@ class ConfigClient final : public QObject {
                  NOTIFY sharedSpacingChanged)
   Q_PROPERTY(
       QString appearanceMode READ appearanceMode NOTIFY appearanceModeChanged)
+  Q_PROPERTY(QString timeHourCycle READ timeHourCycle NOTIFY timePreferencesChanged)
+  Q_PROPERTY(QString timeLocale READ timeLocale NOTIFY timePreferencesChanged)
+  Q_PROPERTY(bool timeLeadingZero READ timeLeadingZero NOTIFY timePreferencesChanged)
+  Q_PROPERTY(bool timeShowPeriod READ timeShowPeriod NOTIFY timePreferencesChanged)
+  Q_PROPERTY(bool timeShowSeconds READ timeShowSeconds NOTIFY timePreferencesChanged)
+  Q_PROPERTY(bool timeShowSecondsSupported READ timeShowSecondsSupported NOTIFY timePreferencesChanged)
+  Q_PROPERTY(QString fontFamily READ fontFamily NOTIFY sharedTypographyChanged)
+  Q_PROPERTY(QString iconTheme READ iconTheme NOTIFY sharedTypographyChanged)
+  Q_PROPERTY(bool sharedTypographySupported READ sharedTypographySupported NOTIFY sharedTypographyChanged)
+  Q_PROPERTY(QVariantMap lockLoginSettings READ lockLoginSettings NOTIFY lockLoginSettingsChanged)
+  Q_PROPERTY(bool lockLoginSettingsSupported READ lockLoginSettingsSupported NOTIFY lockLoginSettingsChanged)
+  Q_PROPERTY(QVariantMap idleLockSettings READ idleLockSettings NOTIFY idleLockSettingsChanged)
+  Q_PROPERTY(bool idleLockSettingsSupported READ idleLockSettingsSupported NOTIFY idleLockSettingsChanged)
+  Q_PROPERTY(bool timePreferencesSupported READ timePreferencesSupported NOTIFY timePreferencesChanged)
+  Q_PROPERTY(bool timePreferencesReady READ timePreferencesReady NOTIFY timePreferencesChanged)
   Q_PROPERTY(QString appearanceAutomationSource READ appearanceAutomationSource
                  NOTIFY appearanceAutomationChanged)
   Q_PROPERTY(QString appearanceScheduleMode READ appearanceScheduleMode NOTIFY
@@ -210,6 +225,22 @@ public:
   [[nodiscard]] uint shellOuterSpacing() const;
   [[nodiscard]] bool syncHyprlandWindowSpacing() const;
   [[nodiscard]] QString appearanceMode() const;
+  [[nodiscard]] QString timeHourCycle() const;
+  // A validated snapshot, including legacy defaults, survives owner loss.
+  [[nodiscard]] bool timePreferencesReady() const { return projectionEstablished_; }
+  [[nodiscard]] QString timeLocale() const;
+  [[nodiscard]] bool timeLeadingZero() const;
+  [[nodiscard]] bool timeShowPeriod() const;
+  [[nodiscard]] bool timeShowSeconds() const;
+  [[nodiscard]] bool timeShowSecondsSupported() const;
+  [[nodiscard]] QString fontFamily() const;
+  [[nodiscard]] QString iconTheme() const;
+  [[nodiscard]] bool sharedTypographySupported() const;
+  [[nodiscard]] QVariantMap lockLoginSettings() const;
+  [[nodiscard]] bool lockLoginSettingsSupported() const;
+  [[nodiscard]] QVariantMap idleLockSettings() const;
+  [[nodiscard]] bool idleLockSettingsSupported() const;
+  [[nodiscard]] bool timePreferencesSupported() const;
   [[nodiscard]] QString appearanceAutomationSource() const;
   [[nodiscard]] QString appearanceScheduleMode() const;
   [[nodiscard]] uint appearanceDarkStartMinute() const;
@@ -304,6 +335,17 @@ public:
   Q_INVOKABLE void resetSharedSpacing();
   Q_INVOKABLE void setAppearanceMode(const QString &mode);
   Q_INVOKABLE void resetAppearanceMode();
+  Q_INVOKABLE void setTimePreferences(const QString &hourCycle, const QString &localeName,
+                                     bool leadingZero, bool showPeriod);
+  Q_INVOKABLE void resetTimePreferences();
+  Q_INVOKABLE void setTimeShowSeconds(bool showSeconds);
+  Q_INVOKABLE void setSharedTypography(const QString &fontFamily, const QString &iconTheme,
+                                       const QString &expectedRevision);
+  Q_INVOKABLE void resetSharedTypography(const QString &expectedRevision);
+  Q_INVOKABLE void setLockLoginSettings(const QVariantMap &settings, const QString &expectedRevision);
+  Q_INVOKABLE void resetLockLoginSettings(const QString &expectedRevision);
+  Q_INVOKABLE void setIdleLockSettings(const QVariantMap &settings, const QString &expectedRevision);
+  Q_INVOKABLE void resetIdleLockSettings(const QString &expectedRevision);
   Q_INVOKABLE void
   setAppearanceAutomation(const QString &source, const QString &scheduleMode,
                           uint darkStartMinute, uint lightStartMinute,
@@ -353,6 +395,13 @@ signals:
   void sharedBorderChanged();
   void sharedSpacingChanged();
   void appearanceModeChanged();
+  void timePreferencesChanged();
+  void sharedTypographyChanged();
+  void sharedTypographyMutationFinished(bool success, const QString &revisionToken);
+  void lockLoginSettingsChanged();
+  void lockLoginMutationFinished(bool success, const QString &revisionToken);
+  void idleLockSettingsChanged();
+  void idleLockMutationFinished(bool success, const QString &revisionToken);
   void appearanceAutomationChanged();
   void appearanceRuntimeChanged();
   void effectiveAppearanceModeChanged();
@@ -385,6 +434,8 @@ private:
                                      bool requireComplete);
   void beginMutation(const QDBusPendingCall &call, const QString &operation);
   void drainRememberedColors();
+  [[nodiscard]] bool sharedPresentationMutationAllowed(const QString &expectedRevision,
+                                                       quint64 &revision, const QString &operation);
   [[nodiscard]] bool wallpaperMutationAllowed(const QString &expectedRevision,
                                              quint64 &revision);
   [[nodiscard]] bool colorMutationAllowed(const QString &expectedRevision,
@@ -421,6 +472,20 @@ private:
   uint shellOuterSpacing_ = 0;
   bool syncHyprlandWindowSpacing_ = true;
   QString appearanceMode_;
+  QString timeHourCycle_ = QStringLiteral("12h");
+  QString timeLocale_;
+  bool timeLeadingZero_ = false;
+  bool timeShowPeriod_ = true;
+  bool timeShowSeconds_ = false;
+  bool timeShowSecondsSupported_ = false;
+  QString fontFamily_;
+  QString iconTheme_;
+  bool sharedTypographySupported_ = false;
+  QVariantMap lockLoginSettings_;
+  bool lockLoginSettingsSupported_ = false;
+  QVariantMap idleLockSettings_;
+  bool idleLockSettingsSupported_ = false;
+  bool timePreferencesSupported_ = false;
   QString appearanceAutomationSource_;
   QString appearanceScheduleMode_;
   uint appearanceDarkStartMinute_ = 0;

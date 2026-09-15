@@ -33,31 +33,8 @@ file(
 )
 
 set(test_config "${TEST_ROOT}/fixture")
-file(MAKE_DIRECTORY
-    "${test_config}/HyprShelld/UI"
-    "${test_config}/surfaced/components"
-)
+file(MAKE_DIRECTORY "${test_config}/surfaced/components")
 configure_file("${TEST_QML}" "${test_config}/shell.qml" COPYONLY)
-configure_file(
-    "${SHARED_UI_SOURCE_DIR}/LauncherButton.qml"
-    "${test_config}/HyprShelld/UI/LauncherButton.qml"
-    COPYONLY
-)
-configure_file(
-    "${SHARED_UI_SOURCE_DIR}/WorkspaceSwitcher.qml"
-    "${test_config}/HyprShelld/UI/WorkspaceSwitcher.qml"
-    COPYONLY
-)
-configure_file(
-    "${SHARED_UI_SOURCE_DIR}/ShellTheme.qml"
-    "${test_config}/HyprShelld/UI/ShellTheme.qml"
-    COPYONLY
-)
-configure_file(
-    "${CMAKE_CURRENT_LIST_DIR}/quickshell/component-hosts/ui.qmldir"
-    "${test_config}/HyprShelld/UI/qmldir"
-    COPYONLY
-)
 configure_file(
     "${SURFACED_SOURCE_DIR}/WorkspaceProjection.js"
     "${test_config}/surfaced/WorkspaceProjection.js"
@@ -69,6 +46,7 @@ foreach(source_file
         BuiltinComponentFactory.qml
         DeclarativeComponentFactory.qml
         LauncherButtonComponent.qml
+        TimeComponent.qml
         WorkspaceSwitcherComponent.qml)
     configure_file(
         "${SURFACED_SOURCE_DIR}/components/${source_file}"

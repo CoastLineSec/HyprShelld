@@ -6,6 +6,7 @@
 #include "components/component_runtime_service.h"
 #include "systemd_user_manager.h"
 #include "wallpaper/wallpaper_controller.h"
+#include "lock_login/idle_controller.h"
 
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -38,6 +39,7 @@ int main(int argc, char *argv[])
     HyprShelld::SystemdUserManager manager(connection);
     HyprShelld::CoordinatorService service(&manager, connection);
     HyprShelld::WallpaperController wallpaper(connection);
+    HyprShelld::IdleLockController idleLock(connection);
     const Coordinator1Adaptor adaptor(&service);
     HyprShelld::ComponentPlanController componentPlanController(
         HyprShelld::ComponentRuntimeHealthPaths::standard()
@@ -65,7 +67,8 @@ int main(int argc, char *argv[])
             &componentRuntimeService,
             &componentPlanController,
             &componentPlanHydrator,
-            &wallpaper
+            &wallpaper,
+            &idleLock
         ]() {
             if (!connection.registerObject(
                     QString::fromLatin1(coordinatorObjectPath),
@@ -117,6 +120,15 @@ int main(int argc, char *argv[])
                 return;
             }
             wallpaper.start();
+            if (!connection.registerObject(
+                    QStringLiteral("/org/hyprshelld/Coordinator1/IdleLock"), &idleLock,
+                    QDBusConnection::ExportAllProperties | QDBusConnection::ExportScriptableSlots
+                        | QDBusConnection::ExportScriptableSignals)) {
+                qCritical() << "Cannot register automatic-locking runtime object";
+                application.exit(EXIT_FAILURE);
+                return;
+            }
+            idleLock.start();
         }
     );
 

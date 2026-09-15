@@ -28,7 +28,6 @@ TestCase {
             shellBorderEnabled: true
             shellBorderWidth: 1
             shellBorderRadius: 15
-            currentTime: new Date(2026, 7, 7, 15, 42)
             screenName: "DP-2"
             configurationAvailable: true
             animationsEnabled: false
@@ -87,7 +86,6 @@ TestCase {
                 shellBorderEnabled: true
                 shellBorderWidth: 1
                 shellBorderRadius: 15
-                currentTime: new Date(2026, 7, 7, 15, 42)
                 screenName: "DP-2"
                 configurationAvailable: true
                 animationsEnabled: false
@@ -284,14 +282,12 @@ TestCase {
         );
         const healthIndicator = findChild(bar, "shellHealthIndicator");
         const failureNotice = findChild(bar, "failureNotice");
-        const clock = findChild(bar, "clockLabel");
 
         verify(borderFrame !== null);
         verify(background !== null);
         verify(configurationIndicator !== null);
         verify(healthIndicator !== null);
         verify(failureNotice !== null);
-        verify(clock !== null);
 
         compare(background.color, ShellTheme.card);
         compare(borderFrame.color, ShellTheme.shellBorder);
@@ -299,7 +295,6 @@ TestCase {
         compare(configurationIndicator.color, ShellTheme.success);
         compare(healthIndicator.color, ShellTheme.errorContainer);
         compare(healthIndicator.border.color, ShellTheme.errorOutline);
-        compare(clock.color, ShellTheme.onSurface);
 
         compare(failureNotice.color, ShellTheme.errorContainer);
         compare(failureNotice.border.color, ShellTheme.errorOutline);
@@ -342,7 +337,7 @@ TestCase {
         compare(bar.height, 42);
     }
 
-    function test_barHostsGenericSlotsWithoutReplacingClock() {
+    function test_barCentersGenericSlotsWithoutFixedClock() {
         const testWindow = createTemporaryObject(barWindowComponent, this);
         verify(testWindow !== null);
         const bar = testWindow.bar;
@@ -352,11 +347,10 @@ TestCase {
         const startSlot = findChild(bar, "barStartComponentSlot");
         const centerSlot = findChild(bar, "barCenterComponentSlot");
         const endSlot = findChild(bar, "barEndComponentSlot");
-        const clock = findChild(bar, "clockLabel");
+        compare(findChild(bar, "clockLabel"), null);
         verify(startSlot !== null);
         verify(centerSlot !== null);
         verify(endSlot !== null);
-        verify(clock !== null);
         tryVerify(function() {
             return findChild(bar, "testStartComponent") !== null
                 && findChild(bar, "testCenterComponent") !== null
@@ -377,16 +371,16 @@ TestCase {
         compare(startItem.height, 40);
         compare(centerItem.height, 40);
         compare(endItem.height, 40);
-        compare(clock.visible, true);
-        verify(centerSlot.x >= clock.x + clock.width);
+        fuzzyCompare(centerSlot.x + centerSlot.width / 2,
+                     (bar.width - 2 * bar.renderedBorderWidth) / 2, 0.01);
+        verify(startSlot.x + startSlot.width <= centerSlot.x);
         verify(centerSlot.x + centerSlot.width <= endSlot.x);
 
         testWindow.width = 320;
         waitForRendering(bar);
-        verify(endSlot.x >= clock.x + clock.width + 9);
-        verify(centerSlot.x >= clock.x + clock.width);
+        verify(endSlot.x >= centerSlot.x + centerSlot.width + 9);
+        verify(startSlot.x + startSlot.width <= centerSlot.x);
         verify(centerSlot.x + centerSlot.width <= endSlot.x);
-        compare(clock.visible, true);
 
         bar.shellBorderWidth = 20;
         compare(bar.height, 80);
@@ -398,32 +392,32 @@ TestCase {
         compare(endItem.height, 40);
     }
 
-    function test_failureNoticeTemporarilyReplacesClock() {
+    function test_failureNoticeTemporarilyHidesWidgetRegions() {
         const testWindow = createTemporaryObject(barWindowComponent, this);
         verify(testWindow !== null);
         const bar = testWindow.bar;
         verify(bar !== null);
         waitForRendering(bar);
 
-        const clock = findChild(bar, "clockLabel");
+        const centerSlot = findChild(bar, "barCenterComponentSlot");
         const notice = findChild(bar, "failureNotice");
         const noticeLabel = findChild(bar, "failureNoticeLabel");
-        verify(clock !== null);
+        verify(centerSlot !== null);
         verify(notice !== null);
         verify(noticeLabel !== null);
         compare(noticeLabel.Accessible.ignored, true);
-        compare(clock.visible, true);
+        compare(centerSlot.visible, true);
         compare(notice.visible, false);
 
         bar.failureNoticeText = "A HyprShelld component needs attention.";
         bar.failureNoticeVisible = true;
-        compare(clock.visible, false);
+        compare(centerSlot.visible, false);
         compare(notice.visible, true);
         verify(noticeLabel.text.includes(bar.failureNoticeText));
         compare(bar.height, 42);
 
         bar.failureNoticeVisible = false;
-        compare(clock.visible, true);
+        compare(centerSlot.visible, true);
         compare(notice.visible, false);
         compare(bar.height, 42);
     }

@@ -7,7 +7,6 @@ Item {
     required property bool shellBorderEnabled
     required property int shellBorderWidth
     required property int shellBorderRadius
-    required property date currentTime
     required property string screenName
     required property bool configurationAvailable
     property Component startComponent
@@ -148,10 +147,7 @@ Item {
                 implicitWidth,
                 Math.max(
                     0,
-                    parent.width / 2
-                        - clockLabel.implicitWidth / 2
-                        - 18
-                        - x
+                    centerComponentLoader.x - 10 - x
                 )
             )
             height: parent.height
@@ -167,17 +163,17 @@ Item {
                 && !root.failureNoticeVisible
             sourceComponent: root.centerComponent
             anchors {
-                left: clockLabel.right
-                leftMargin: 10
+                horizontalCenter: parent.horizontalCenter
                 verticalCenter: parent.verticalCenter
             }
             width: Math.min(
                 implicitWidth,
                 Math.max(
                     0,
-                    (endComponentLoader.visible
-                        ? endComponentLoader.x - 10
-                        : screenLabel.x - 10) - x
+                    2 * Math.min(
+                        parent.width / 2 - startComponentLoader.x - 10,
+                        screenLabel.x - 10 - parent.width / 2
+                    )
                 )
             )
             height: parent.height
@@ -200,13 +196,15 @@ Item {
                 Math.max(
                     0,
                     screenLabel.x - 10
-                        - (clockLabel.x + clockLabel.width + 10)
+                        - (centerComponentLoader.x
+                            + centerComponentLoader.width + 10)
                 )
             )
             height: parent.height
         }
 
         Text {
+            font.family: ShellTheme.fontFamily
             id: brandLabel
 
             anchors {
@@ -273,6 +271,7 @@ Item {
             Accessible.ignored: !visible
 
             Text {
+                font.family: ShellTheme.fontFamily
                 objectName: "shellHealthIndicatorGlyph"
                 anchors.centerIn: parent
                 text: "!"
@@ -288,27 +287,6 @@ Item {
                         duration: ShellTheme.transitionDuration
                         easing.type: Easing.OutCubic
                     }
-                }
-            }
-        }
-
-        Text {
-            id: clockLabel
-
-            objectName: "clockLabel"
-            anchors.centerIn: parent
-            visible: !root.failureNoticeVisible
-            text: Qt.formatDateTime(root.currentTime, "ddd, MMM d  h:mm AP")
-            color: ShellTheme.onSurface
-            font.pixelSize: 14
-            font.weight: Font.Medium
-
-            Behavior on color {
-                enabled: root.animationsEnabled
-
-                ColorAnimation {
-                    duration: ShellTheme.transitionDuration
-                    easing.type: Easing.OutCubic
                 }
             }
         }
@@ -349,6 +327,7 @@ Item {
             Accessible.ignored: !visible
 
             Text {
+                font.family: ShellTheme.fontFamily
                 id: noticeLabel
 
                 objectName: "failureNoticeLabel"
@@ -378,6 +357,7 @@ Item {
         }
 
         Text {
+            font.family: ShellTheme.fontFamily
             id: screenLabel
 
             anchors {

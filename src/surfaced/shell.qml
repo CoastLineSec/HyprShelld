@@ -19,6 +19,7 @@ ShellRoot {
 
     Binding { target: ShellTheme; property: "appearanceProvider"; value: ConfigClient }
     Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
+    Binding { target: ShellTime; property: "preferenceProvider"; value: ConfigClient }
 
     property string colorPickerOutput: ""
     readonly property var colorPickerScreen: Quickshell.screens.find(screen => screen.name === root.colorPickerOutput) || null
@@ -44,7 +45,6 @@ ShellRoot {
         }
     }
 
-    property date currentTime: new Date()
     WallpaperTransitionRouter {}
     property bool failureNoticeVisible: false
     property string failureNoticeScreenName: ""
@@ -233,6 +233,12 @@ ShellRoot {
     // qmllint disable unresolved-type
     GlobalShortcut {
         appid: "hyprshelld"
+        name: "lock"
+        description: qsTr("Lock the session with Hyprlock")
+        onPressed: LockClient.requestLock()
+    }
+    GlobalShortcut {
+        appid: "hyprshelld"
         name: "color-picker"
         description: qsTr("Open the color picker")
         onPressed: root.toggleColorPicker()
@@ -343,13 +349,6 @@ ShellRoot {
         onTriggered: root.dismissFailureNotice()
     }
 
-    Timer {
-        interval: 30000
-        repeat: true
-        running: true
-        onTriggered: root.currentTime = new Date()
-    }
-
     Variants {
         model: Quickshell.screens
 
@@ -357,7 +356,6 @@ ShellRoot {
             workspaceSource: hyprlandWorkspaceSource
             shellInnerSpacing: ConfigClient.shellInnerSpacing
             shellOuterSpacing: ConfigClient.shellOuterSpacing
-            currentTime: root.currentTime
             shellDegraded: root.shellDegraded
             healthSummary: root.healthSummary
             failureNoticeActive: root.failureNoticeVisible
@@ -366,6 +364,9 @@ ShellRoot {
 
             onLauncherRequested: outputName =>
                 launcherSurfaceRouter.toggle(outputName)
+            onTimeSettingsRequested: Quickshell.execDetached([
+                "hyprshelld-settings", "--route", "settings.time"
+            ])
         }
     }
 

@@ -2,6 +2,7 @@
 
 #include "config/launcher_favorites.h"
 #include "config/search_settings.h"
+#include "config/time_preferences.h"
 
 #include <QDebug>
 #include <QDir>
@@ -20,7 +21,10 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 15;
+constexpr auto formatVersion = 18;
+constexpr auto lockLoginFormatVersion = 17;
+constexpr auto timePreferencesFormatVersion = 16;
+constexpr auto wallpaperRotationFormatVersion = 15;
 constexpr auto colorsFormatVersion = 14;
 constexpr auto wallpaperTransitionsFormatVersion = 13;
 constexpr auto wallpaperFoldersFormatVersion = 12;
@@ -56,6 +60,7 @@ struct ReadResult final {
   std::optional<LegacyWorkspaceSettings> legacyWorkspaceSettings;
   bool hadLegacyWorkspaceBlock = false;
   bool requiresMigration = false;
+  bool requiresTimeSecondsPromotion = false;
   QString error;
 };
 
@@ -160,6 +165,15 @@ QByteArray serialize(
   object.insert(QStringLiteral("syncHyprlandWindowSpacing"),
                 state.syncHyprlandWindowSpacing);
   object.insert(QStringLiteral("appearanceMode"), state.appearanceMode);
+  object.insert(QStringLiteral("timeHourCycle"), state.timeHourCycle);
+  object.insert(QStringLiteral("timeLocale"), state.timeLocale);
+  object.insert(QStringLiteral("timeLeadingZero"), state.timeLeadingZero);
+  object.insert(QStringLiteral("timeShowPeriod"), state.timeShowPeriod);
+  object.insert(QStringLiteral("timeShowSeconds"), state.timeShowSeconds);
+  object.insert(QStringLiteral("fontFamily"), state.fontFamily);
+  object.insert(QStringLiteral("iconTheme"), state.iconTheme);
+  object.insert(QStringLiteral("lockLogin"), lockLoginConfigToObject(state.lockLogin));
+  object.insert(QStringLiteral("idleLock"), idleLockConfigToObject(state.idleLock));
   object.insert(QStringLiteral("appearanceAutomation"),
                 QJsonObject{
                     {
@@ -573,7 +587,9 @@ ReadResult readSnapshot(const QString &path) {
       version != wallpaperPairsFormatVersion &&
       version != wallpaperFoldersFormatVersion &&
       version != wallpaperTransitionsFormatVersion &&
-      version != colorsFormatVersion && version != formatVersion) {
+      version != colorsFormatVersion &&
+      version != wallpaperRotationFormatVersion && version != timePreferencesFormatVersion &&
+      version != lockLoginFormatVersion && version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -608,6 +624,50 @@ ReadResult readSnapshot(const QString &path) {
   }
 
   ConfigState state;
+  if (version >= timePreferencesFormatVersion) {
+    const auto hourCycle = object.value(QStringLiteral("timeHourCycle"));
+    const auto locale = object.value(QStringLiteral("timeLocale"));
+    const auto leadingZero = object.value(QStringLiteral("timeLeadingZero"));
+    const auto showPeriod = object.value(QStringLiteral("timeShowPeriod"));
+    if (!hourCycle.isString() || !locale.isString() ||
+        !leadingZero.isBool() || !showPeriod.isBool() ||
+        !TimePreferences::isValidHourCycle(hourCycle.toString()) ||
+        !TimePreferences::isValidLocale(locale.toString())) {
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid time preferences in %1").arg(path)};
+    }
+    state.timeHourCycle = hourCycle.toString();
+    state.timeLocale = locale.toString();
+    state.timeLeadingZero = leadingZero.toBool();
+    state.timeShowPeriod = showPeriod.toBool();
+  }
+  if (version >= lockLoginFormatVersion) {
+    const auto seconds = object.value(QStringLiteral("timeShowSeconds"));
+    const auto font = object.value(QStringLiteral("fontFamily"));
+    const auto icons = object.value(QStringLiteral("iconTheme"));
+    const auto layout = object.value(QStringLiteral("lockLogin"));
+    QString layoutError;
+    const auto parsedLayout = layout.isObject() ? lockLoginConfigFromJson(QString::fromUtf8(
+        QJsonDocument(layout.toObject()).toJson(QJsonDocument::Compact)), layoutError) : std::nullopt;
+    if (!seconds.isBool() || !font.isString() || !icons.isString() ||
+        !isValidSharedTypographyName(font.toString()) || !isValidSharedTypographyName(icons.toString()) || !parsedLayout)
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid shared Lock & Login preferences in %1").arg(path)};
+    state.timeShowSeconds = seconds.toBool();
+    state.fontFamily = font.toString();
+    state.iconTheme = icons.toString();
+    state.lockLogin = *parsedLayout;
+  }
+  if (version >= formatVersion) {
+    const auto idle = object.value(QStringLiteral("idleLock"));
+    QString idleError;
+    const auto parsedIdle = idle.isObject() ? idleLockConfigFromJson(QString::fromUtf8(
+        QJsonDocument(idle.toObject()).toJson(QJsonDocument::Compact)), idleError) : std::nullopt;
+    if (!parsedIdle)
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid automatic locking preferences in %1").arg(path)};
+    state.idleLock = *parsedIdle;
+  }
   state.barHeight = static_cast<quint32>(height);
   if (version == legacyFormatVersion) {
     state.shellBorderEnabled = true;
@@ -833,6 +893,7 @@ ReadResult readSnapshot(const QString &path) {
       .hadLegacyWorkspaceBlock =
           object.contains(QStringLiteral("workspaceSwitcher")),
       .requiresMigration = version != formatVersion,
+      .requiresTimeSecondsPromotion = version < lockLoginFormatVersion,
   };
 }
 
@@ -905,9 +966,9 @@ ConfigPaths ConfigPaths::standard() {
 
 ConfigStore::ConfigStore(ConfigPaths paths) : paths_(std::move(paths)) {}
 
-ConfigLoadResult ConfigStore::load() const {
-  const auto active = readSnapshot(paths_.activeFile);
-  const auto recovery = readSnapshot(paths_.recoveryFile);
+ConfigLoadResult ConfigStore::load(const LegacyTimeSecondsReader &legacyTimeSecondsReader) const {
+  auto active = readSnapshot(paths_.activeFile);
+  auto recovery = readSnapshot(paths_.recoveryFile);
 
   if (active.status == FileStatus::Unsupported) {
     return {.error = active.error};
@@ -920,6 +981,20 @@ ConfigLoadResult ConfigStore::load() const {
   }
   if (recovery.status == FileStatus::Unreadable) {
     return {.error = recovery.error};
+  }
+
+  std::optional<bool> legacyTimeShowSeconds;
+  const bool promoteSeconds = active.status == FileStatus::Valid
+      ? active.requiresTimeSecondsPromotion
+      : recovery.status == FileStatus::Valid ? recovery.requiresTimeSecondsPromotion : true;
+  if (promoteSeconds && legacyTimeSecondsReader) {
+    QString error;
+    legacyTimeShowSeconds = legacyTimeSecondsReader(error);
+    if (!error.isEmpty()) return {.error = error};
+    if (legacyTimeShowSeconds) {
+      if (active.requiresTimeSecondsPromotion) active.state.timeShowSeconds = *legacyTimeShowSeconds;
+      if (recovery.requiresTimeSecondsPromotion) recovery.state.timeShowSeconds = *legacyTimeShowSeconds;
+    }
   }
 
   if (active.status == FileStatus::Valid) {
@@ -970,7 +1045,9 @@ ConfigLoadResult ConfigStore::load() const {
     };
   }
 
-  const ConfigState defaults;
+  ConfigState defaults;
+  defaults.timeHourCycle = TimePreferences::systemHourCycle();
+  defaults.timeShowSeconds = legacyTimeShowSeconds.value_or(false);
   QString error;
   if (!rewriteSnapshots(paths_, defaults, std::nullopt, error)) {
     return {.error = error};
@@ -990,6 +1067,23 @@ bool ConfigStore::persist(
     const ConfigState &current, const ConfigState &next,
     const std::optional<LegacyWorkspaceSettings> &legacyWorkspaceSettings,
     QString &error) const {
+  if (!isValidSharedTypographyName(current.fontFamily) || !isValidSharedTypographyName(next.fontFamily) ||
+      !isValidSharedTypographyName(current.iconTheme) || !isValidSharedTypographyName(next.iconTheme) ||
+      !isValidLockLoginConfig(current.lockLogin) || !isValidLockLoginConfig(next.lockLogin)) {
+    error = QStringLiteral("Invalid shared Lock & Login preferences");
+    return false;
+  }
+  if (!isValidIdleLockConfig(current.idleLock) || !isValidIdleLockConfig(next.idleLock)) {
+    error = QStringLiteral("Invalid automatic locking preferences");
+    return false;
+  }
+  if (!TimePreferences::isValidHourCycle(current.timeHourCycle) ||
+      !TimePreferences::isValidLocale(current.timeLocale) ||
+      !TimePreferences::isValidHourCycle(next.timeHourCycle) ||
+      !TimePreferences::isValidLocale(next.timeLocale)) {
+    error = QStringLiteral("Invalid time preferences");
+    return false;
+  }
   if (!isValidColorConfig(current.colors) || !isValidColorConfig(next.colors) ||
       !isValidRecentColors(current.recentColors) || !isValidRecentColors(next.recentColors)) {
     error = QStringLiteral("Invalid color settings");
@@ -1040,6 +1134,11 @@ bool ConfigStore::persist(
 
 bool ConfigStore::retireLegacyWorkspaceSettings(const ConfigState &state,
                                                 QString &error) const {
+  if (!TimePreferences::isValidHourCycle(state.timeHourCycle) ||
+      !TimePreferences::isValidLocale(state.timeLocale)) {
+    error = QStringLiteral("Invalid time preferences");
+    return false;
+  }
   if (!isValidColorConfig(state.colors) || !isValidRecentColors(state.recentColors)) {
     error = QStringLiteral("Invalid color settings");
     return false;

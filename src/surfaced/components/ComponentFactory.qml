@@ -15,6 +15,7 @@ Item {
     readonly property int stabilizationWindowMs: 2000
 
     signal launcherRequested(string outputName)
+    signal timeSettingsRequested()
 
     readonly property bool digestValid: root.activation
         && /^[0-9a-f]{64}$/.test(
@@ -140,6 +141,7 @@ Item {
             onLauncherRequested: outputName => {
                 root.launcherRequested(outputName);
             }
+            onTimeSettingsRequested: root.timeSettingsRequested()
         }
     }
 

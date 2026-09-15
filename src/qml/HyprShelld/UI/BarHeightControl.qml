@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 Control {
+    font.family: ShellTheme.fontFamily
     id: root
 
     required property int value
@@ -43,6 +44,7 @@ Control {
             Layout.fillWidth: true
 
             Label {
+                font.family: ShellTheme.fontFamily
                 text: qsTr("Bar height")
                 font.bold: true
             }
@@ -52,6 +54,7 @@ Control {
             }
 
             Label {
+                font.family: ShellTheme.fontFamily
                 text: qsTr("%1 px").arg(Math.round(slider.value))
             }
         }
@@ -84,6 +87,7 @@ Control {
             Layout.fillWidth: true
 
             Label {
+                font.family: ShellTheme.fontFamily
                 Layout.fillWidth: true
                 visible: root.errorText.length > 0
                 text: root.errorText
@@ -93,6 +97,7 @@ Control {
             }
 
             Button {
+                font.family: ShellTheme.fontFamily
                 text: qsTr("Reset")
                 enabled: !root.busy && root.value !== root.defaultValue
                 Accessible.name: qsTr("Reset bar height")

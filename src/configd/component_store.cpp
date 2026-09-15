@@ -28,6 +28,10 @@ constexpr auto workspaceSwitcherIdentifierFlagsPackageDigest =
     "4887e8c9e981ce892d39382e696de83d5b2dee4236e83db6da84780064aeaf54";
 constexpr auto launcherInitialPackageDigest =
     "4b1f3e577e3835271ca83c14aeb85a4a200eef3201f6b1a6a19ba7e5bce0128a";
+constexpr auto timeInitialPackageDigest =
+    "b65ea18ba90e590f632c1592e3a6d0666c63cd5eba6d1db5c61fe102e69fb2ad";
+constexpr auto timeSecondsPackageDigest =
+    "2dc29c826dab275d9db8da1f21575a3d5cbef38b0f20d2ba060693f55ef3f86c";
 
 enum class FileStatus {
     Missing,
@@ -116,6 +120,14 @@ bool isExactInteger(
     return integer >= minimum
         && integer <= maximum
         && value.toDouble() == static_cast<double>(integer);
+}
+
+std::optional<bool> previousTimeSeconds(const QJsonObject &settings)
+{
+    if (settings.isEmpty()) return false;
+    if (!hasExactKeys(settings, {QStringLiteral("showSeconds")}) ||
+        !settings.value(QStringLiteral("showSeconds")).isBool()) return std::nullopt;
+    return settings.value(QStringLiteral("showSeconds")).toBool();
 }
 
 std::optional<QJsonObject> migrateWorkspaceSwitcherLabelMode(
@@ -338,12 +350,77 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
     const Components::ConfigurationCatalog &catalog
 )
 {
+    auto next = current;
     if (const auto workspace = workspaceSwitcherMigrationCandidate(
-            current, catalog
+            next, catalog
         )) {
-        return workspace;
+        next = *workspace;
+    } else if (const auto launcher = launcherDefaultMigrationCandidate(
+            next, catalog
+        )) {
+        next = *launcher;
     }
-    return launcherDefaultMigrationCandidate(current, catalog);
+
+    const auto timeId = QString::fromLatin1(Components::timeComponentId);
+    const auto instanceId = QString::fromLatin1(Components::timeDefaultInstanceId);
+    const auto timeCatalog = catalog.entries.constFind(timeId);
+    const auto oldTime = next.components.find(timeId);
+    if (oldTime != next.components.end()
+        && oldTime->packageDigest == QLatin1StringView(timeSecondsPackageDigest)
+        && oldTime->settings.isEmpty() && oldTime->grantedCapabilities.isEmpty()
+        && timeCatalog != catalog.entries.cend()
+        && timeCatalog->packageDigest == QLatin1StringView(timeInitialPackageDigest)
+        && timeCatalog->origin == Components::ComponentOrigin::System
+        && timeCatalog->type == Components::ComponentType::BarWidget
+        && current.revision < std::numeric_limits<quint64>::max()) {
+        bool recognized = true;
+        for (const auto &instance : std::as_const(next.instances)) {
+            if (instance.componentId != timeId) continue;
+            recognized = recognized && previousTimeSeconds(instance.settings).has_value();
+        }
+        if (recognized) {
+            // Config1 has already durably copied the selected legacy precision
+            // before the component catalog is activated by configd's entrypoint.
+            oldTime->packageDigest = timeCatalog->packageDigest;
+            for (auto &instance : next.instances)
+                if (instance.componentId == timeId) instance.settings = {};
+            next.revision = current.revision + 1;
+        }
+    }
+    const auto main = next.bars.find(QString::fromLatin1(
+        Components::defaultBarLayoutId
+    ));
+    // A retained record, including disabled or unplaced state, marks Time as
+    // already introduced. Never overwrite it during a later catalog refresh.
+    // Custom configurations without the default layout remain unchanged: every
+    // visual instance requires a placement, and migration must not invent a bar.
+    if (main != next.bars.end()
+        && !next.components.contains(timeId) && !next.instances.contains(instanceId)
+        && timeCatalog != catalog.entries.cend()
+        && timeCatalog->packageDigest == QLatin1StringView(timeInitialPackageDigest)
+        && timeCatalog->origin == Components::ComponentOrigin::System
+        && timeCatalog->type == Components::ComponentType::BarWidget
+        && current.revision < std::numeric_limits<quint64>::max()) {
+        next.components.insert(timeId, {
+            .packageDigest = timeCatalog->packageDigest,
+            .enabled = true,
+        });
+        next.instances.insert(instanceId, {
+            .componentId = timeId,
+            .enabled = true,
+            .settings = Components::timeDefaultSettings(),
+        });
+        main->center.append(instanceId);
+        next.revision = current.revision + 1;
+    }
+    if (next == current) {
+        return std::nullopt;
+    }
+    const auto validated = Components::parseComponentConfiguration(
+        QByteArrayView(Components::serializeComponentConfiguration(next)), catalog
+    );
+    return validated && *validated.value == next
+        ? std::optional(next) : std::nullopt;
 }
 
 ReadResult readSnapshot(
@@ -492,6 +569,11 @@ bool protectedDefaultMatchesCatalog(
     QString &error
 )
 {
+    const auto timeId = QString::fromLatin1(Components::timeComponentId);
+    const auto timeInstanceId = QString::fromLatin1(Components::timeDefaultInstanceId);
+    const auto timeDesired = state.components.constFind(timeId);
+    const auto timeCatalog = catalog.entries.constFind(timeId);
+    const auto timeInstance = state.instances.constFind(timeInstanceId);
     const auto workspaceComponentId = QString::fromLatin1(
         Components::workspaceSwitcherId
     );
@@ -510,7 +592,10 @@ bool protectedDefaultMatchesCatalog(
     const auto launcherCatalog = catalog.entries.constFind(
         launcherComponentId
     );
-    if (workspaceDesired == state.components.cend()
+    if (timeDesired == state.components.cend()
+        || timeCatalog == catalog.entries.cend()
+        || timeDesired->packageDigest != timeCatalog->packageDigest
+        || workspaceDesired == state.components.cend()
         || launcherDesired == state.components.cend()
         || workspaceCatalog == catalog.entries.cend()
         || launcherCatalog == catalog.entries.cend()
@@ -536,14 +621,21 @@ bool protectedDefaultMatchesCatalog(
     const auto layout = state.bars.constFind(QString::fromLatin1(
         Components::defaultBarLayoutId
     ));
-    if (state.revision != 0 || state.components.size() != 2
+    if (state.revision != 0 || state.components.size() != 3
+        || !timeDesired->enabled
+        || !timeDesired->grantedCapabilities.isEmpty()
+        || !timeDesired->settings.isEmpty()
+        || timeInstance == state.instances.cend()
+        || timeInstance->componentId != timeId
+        || !timeInstance->enabled
+        || timeInstance->settings != Components::timeDefaultSettings()
         || !workspaceDesired->enabled
         || !workspaceDesired->grantedCapabilities.isEmpty()
         || !workspaceDesired->settings.isEmpty()
         || !launcherDesired->enabled
         || !launcherDesired->grantedCapabilities.isEmpty()
         || !launcherDesired->settings.isEmpty()
-        || state.instances.size() != 2
+        || state.instances.size() != 3
         || workspaceInstance == state.instances.cend()
         || workspaceInstance->componentId != workspaceComponentId
         || !workspaceInstance->enabled
@@ -557,7 +649,8 @@ bool protectedDefaultMatchesCatalog(
         || !layout->outputs.names.isEmpty()
         || layout->start
             != QStringList{launcherInstanceId, workspaceInstanceId}
-        || !layout->center.isEmpty() || !layout->end.isEmpty()) {
+        || layout->center != QStringList{timeInstanceId}
+        || !layout->end.isEmpty()) {
         error = QStringLiteral(
             "Protected component defaults do not match the compiled first-run composition"
         );
@@ -627,6 +720,48 @@ ComponentStore::ComponentStore(
     : paths_(std::move(paths))
     , writer_(std::move(writer))
 {
+}
+
+std::optional<bool> ComponentStore::legacyTimeShowSeconds(QString &error) const
+{
+    error.clear();
+    const auto active = readSnapshot(paths_.activeFile, {});
+    const auto recovery = readSnapshot(paths_.recoveryFile, {});
+    for (const auto *snapshot : {&active, &recovery}) {
+        if (snapshot->status == FileStatus::Unreadable || snapshot->status == FileStatus::Unsupported) {
+            error = snapshot->error;
+            return std::nullopt;
+        }
+    }
+    const auto *selected = active.status == FileStatus::Valid ? &active
+        : recovery.status == FileStatus::Valid ? &recovery : nullptr;
+    if (!selected) {
+        if (active.status == FileStatus::Damaged || recovery.status == FileStatus::Damaged)
+            error = QStringLiteral("Repair component settings before upgrading the shared time display");
+        return std::nullopt;
+    }
+    const auto timeId = QString::fromLatin1(Components::timeComponentId);
+    const auto desired = selected->state.components.constFind(timeId);
+    if (desired == selected->state.components.cend() ||
+        desired->packageDigest != QLatin1StringView(timeSecondsPackageDigest)) return std::nullopt;
+    const auto defaultInstance = selected->state.instances.constFind(
+        QString::fromLatin1(Components::timeDefaultInstanceId));
+    if (defaultInstance != selected->state.instances.cend() && defaultInstance->componentId == timeId) {
+        const auto value = previousTimeSeconds(defaultInstance->settings);
+        if (!value) error = QStringLiteral("Repair the Time display settings before upgrading");
+        return value;
+    }
+    std::optional<bool> seconds;
+    for (const auto &instance : selected->state.instances) {
+        if (instance.componentId != timeId) continue;
+        const auto value = previousTimeSeconds(instance.settings);
+        if (!value || (seconds && *seconds != *value)) {
+            error = QStringLiteral("Time instances disagree on seconds; choose one display format before upgrading");
+            return std::nullopt;
+        }
+        seconds = value;
+    }
+    return seconds;
 }
 
 bool ComponentStore::write(

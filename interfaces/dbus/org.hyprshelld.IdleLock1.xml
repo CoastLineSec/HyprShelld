@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<node>
+  <interface name="org.hyprshelld.IdleLock1">
+    <!-- Existing coordinator object /org/hyprshelld/Coordinator1/IdleLock.
+         Snapshot version 1: status, message. No security or inhibitor receipt. -->
+    <property name="SnapshotJson" type="s" access="read"/>
+    <method name="Retry"/>
+    <signal name="SnapshotChanged"><arg name="snapshotJson" type="s"/></signal>
+  </interface>
+</node>

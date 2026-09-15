@@ -1,0 +1,4197 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -92,6 +92,7 @@
+ message(STATUS "Checking deps...")
+ 
+ find_package(Threads REQUIRED)
++find_package(nlohmann_json 3.11 REQUIRED)
+ find_package(PkgConfig REQUIRED)
+ find_package(OpenGL REQUIRED COMPONENTS EGL GLES3)
+ find_package(hyprwayland-scanner 0.4.4 REQUIRED)
+@@ -132,11 +133,28 @@
+ 
+ file(GLOB_RECURSE SRCFILES CONFIGURE_DEPENDS "src/*.cpp")
+ add_executable(hyprlogin ${SRCFILES})
++set(HSD_CONTROL_SOURCE "" CACHE PATH "HyprShelld native controls source directory")
++set(HSD_CONTROL_HELPER "/usr/libexec/hyprshelld/hyprshelld-lock-control" CACHE FILEPATH "Fixed HyprShelld native action helper")
++if(NOT EXISTS "${HSD_CONTROL_SOURCE}/Controls.cpp")
++  message(FATAL_ERROR "The HyprShelld derivative requires HSD_CONTROL_SOURCE")
++endif()
++target_sources(hyprlogin PRIVATE "${HSD_CONTROL_SOURCE}/Controls.cpp")
++target_include_directories(hyprlogin PRIVATE "${HSD_CONTROL_SOURCE}")
++target_compile_definitions(hyprlogin PRIVATE HSD_CONTROL_HELPER="${HSD_CONTROL_HELPER}")
++set_target_properties(hyprlogin PROPERTIES OUTPUT_NAME "hyprshelld-hyprlogin")
+ target_link_libraries(hyprlogin PRIVATE ${PAM_LIB} rt Threads::Threads PkgConfig::deps
+-                                       OpenGL::EGL OpenGL::GLES3)
++                                       OpenGL::EGL OpenGL::GLES3 nlohmann_json::nlohmann_json)
+ target_compile_options(hyprlogin PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-unused-value
+                                           -Wno-missing-field-initializers -Wno-narrowing)
+ 
++set(HSD_STARTUP_STATUS_SOURCE_DIR "" CACHE PATH "Optional HyprShelld login status client source")
++if(HSD_STARTUP_STATUS_SOURCE_DIR)
++  add_library(hsd-startup-status STATIC "${HSD_STARTUP_STATUS_SOURCE_DIR}/startup_status.cpp")
++  target_include_directories(hsd-startup-status PUBLIC "${HSD_STARTUP_STATUS_SOURCE_DIR}")
++  target_compile_definitions(hsd-startup-status PUBLIC HSD_STARTUP_STATUS=1)
++  target_link_libraries(hyprlogin PRIVATE hsd-startup-status)
++endif()
++
+ # protocols
+ pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
+ message(STATUS "Found wayland-protocols at ${WAYLAND_PROTOCOLS_DIR}")
+@@ -188,17 +206,6 @@
+ endif()
+ 
+ # Installation
+-install(TARGETS hyprlogin)
++install(TARGETS hyprlogin RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/hyprshelld")
+ 
+-install(
+-  FILES ${CMAKE_SOURCE_DIR}/assets/example.conf
+-  DESTINATION ${CMAKE_INSTALL_FULL_DATAROOTDIR}/hyprlogin/examples
+-  RENAME hyprlogin.conf)
+-
+-install(
+-  FILES ${CMAKE_SOURCE_DIR}/assets/hyprland-greeter.lua
+-  DESTINATION ${CMAKE_INSTALL_FULL_DATAROOTDIR}/hyprlogin)
+-
+-install(
+-  FILES ${CMAKE_SOURCE_DIR}/assets/greetd-config.toml
+-  DESTINATION ${CMAKE_INSTALL_FULL_DATAROOTDIR}/hyprlogin)
++# The HyprShelld login companion owns its explicit configuration and activation.
+--- a/src/config/ConfigManager.cpp
++++ b/src/config/ConfigManager.cpp
+@@ -235,6 +235,17 @@
+ };
+ 
+ void CConfigManager::init() {
++    m_config.addSpecialCategory("hsd-controls", Hyprlang::SSpecialCategoryOptions{.key = nullptr, .anonymousKeyBased = true});
++    m_config.addSpecialConfigValue("hsd-controls", "monitor", Hyprlang::STRING{""});
++    m_config.addSpecialConfigValue("hsd-controls", "position", LAYOUTCONFIG("0,24"));
++    m_config.addSpecialConfigValue("hsd-controls", "size", LAYOUTCONFIG("384,84"));
++    m_config.addSpecialConfigValue("hsd-controls", "halign", Hyprlang::STRING{"center"});
++    m_config.addSpecialConfigValue("hsd-controls", "valign", Hyprlang::STRING{"bottom"});
++    m_config.addSpecialConfigValue("hsd-controls", "font_family", Hyprlang::STRING{"sans-serif"});
++    m_config.addSpecialConfigValue("hsd-controls", "font_size", Hyprlang::INT{11});
++    m_config.addSpecialConfigValue("hsd-controls", "foreground", Hyprlang::INT{0xffeceff4});
++    m_config.addSpecialConfigValue("hsd-controls", "background", Hyprlang::INT{0xff1d2b38});
++    m_config.addSpecialConfigValue("hsd-controls", "primary", Hyprlang::INT{0xff00cfe6});
+ 
+ #define SHADOWABLE(name)                                                                                                                                                           \
+     m_config.addSpecialConfigValue(name, "shadow_size", Hyprlang::INT{3});                                                                                                         \
+@@ -409,6 +420,20 @@
+ #undef CLICKABLE
+ }
+ 
++std::vector<CConfigManager::SWidgetConfig> CConfigManager::getHsdControls() {
++    std::vector<SWidgetConfig> result;
++    for (const auto& key : m_config.listKeysForSpecialCategory("hsd-controls")) {
++        if (result.size() >= 32) break;
++        SWidgetConfig item;
++        item.type = "hsd-controls";
++        item.monitor = std::any_cast<Hyprlang::STRING>(m_config.getSpecialConfigValue("hsd-controls", "monitor", key.c_str()));
++        for (const char* property : {"position", "size", "halign", "valign", "font_family", "font_size", "foreground", "background", "primary"})
++            item.values.emplace(property, m_config.getSpecialConfigValue("hsd-controls", property, key.c_str()));
++        result.push_back(std::move(item));
++    }
++    return result;
++}
++
+ std::vector<CConfigManager::SWidgetConfig> CConfigManager::getWidgetConfigs() {
+     std::vector<CConfigManager::SWidgetConfig> result;
+ 
+--- a/src/config/ConfigManager.hpp
++++ b/src/config/ConfigManager.hpp
+@@ -30,6 +30,7 @@
+     };
+ 
+     std::vector<SWidgetConfig>                 getWidgetConfigs();
++    std::vector<SWidgetConfig>                 getHsdControls();
+ 
+     std::optional<std::string>                 handleSource(const std::string&, const std::string&);
+     std::optional<std::string>                 handleBezier(const std::string&, const std::string&);
+--- a/src/core/hyprlock.cpp
++++ b/src/core/hyprlock.cpp
+@@ -1,4 +1,5 @@
+ #include "hyprlock.hpp"
++#include "Controls.hpp"
+ #include "../helpers/Log.hpp"
+ #include "../config/ConfigManager.hpp"
+ #include "../renderer/Renderer.hpp"
+@@ -248,7 +249,10 @@
+ 
+     // Failed to lock the session
+     if (!acquireSessionLock()) {
+-        m_sLoopState.timerEvent = true;
++        {
++            std::lock_guard lock(m_sLoopState.timerRequestMutex);
++            m_sLoopState.timerEvent = true;
++        }
+         m_sLoopState.timerCV.notify_all();
+          g_pAuth->terminate();
+          exit(1);
+@@ -319,6 +323,9 @@
+             std::unique_lock lk(m_sLoopState.timerRequestMutex);
+             m_sLoopState.timerCV.wait_for(lk, std::chrono::milliseconds((int)least + 1), [this] { return m_sLoopState.timerEvent; });
+             m_sLoopState.timerEvent = false;
++            // The main event loop may enqueue another timer while holding
++            // eventLoopMutex. Never retain timerRequestMutex while acquiring it.
++            lk.unlock();
+ 
+             // notify main
+             std::lock_guard<std::mutex> lg2(m_sLoopState.eventLoopMutex);
+@@ -361,7 +368,10 @@
+     const auto DPY = m_sWaylandState.display;
+ 
+     // Wake threads so they observe m_bTerminate and exit; pending timers are dropped
+-    m_sLoopState.timerEvent = true;
++    {
++        std::lock_guard lock(m_sLoopState.timerRequestMutex);
++        m_sLoopState.timerEvent = true;
++    }
+     m_sLoopState.timerCV.notify_all();
+ 
+     pthread_kill(pollThr.native_handle(), SIGRTMIN);
+@@ -376,6 +386,7 @@
+     // Now safe to destroy globals — no more timer callbacks can fire
+     m_sWaylandState = {};
+ 
++    HsdControls::clear();
+     m_vOutputs.clear();
+     g_pSeatManager.reset();
+     g_asyncResourceManager.reset();
+@@ -431,7 +442,7 @@
+ void CHyprlock::setGreeterPrompt(const std::string& prompt, bool secretInput) {
+     m_sGreeterState.prompt      = prompt;
+     m_sGreeterState.secretInput = secretInput;
+-    Log::logger->debug("setGreeterPrompt: prompt='{}' secret_input={}", prompt, secretInput);
++    Log::logger->debug("setGreeterPrompt: secret_input={}", secretInput);
+     enqueueForceUpdateTimers();
+     renderAllOutputs();
+ }
+@@ -442,7 +453,7 @@
+ 
+ void CHyprlock::setTargetUsername(const std::string& username) {
+     m_sGreeterState.targetUsername = username;
+-    Log::logger->debug("setTargetUsername: '{}'", username);
++    Log::logger->debug("setTargetUsername: updated");
+     enqueueForceUpdateTimers();
+     renderAllOutputs();
+ }
+@@ -458,17 +469,30 @@
+     return m_sGreeterState.targetUsername;
+ }
+ 
++#ifdef HSD_STARTUP_STATUS
++void CHyprlock::setStartupNotice(const std::string& notice) {
++    m_startupNotice = notice;
++    enqueueForceUpdateTimers();
++    renderAllOutputs();
++}
++const std::string& CHyprlock::getStartupNotice() {
++    return m_startupNotice;
++}
++#endif
++
+ void CHyprlock::setGreeterUIState(const std::string& prompt, bool secretInput, std::string_view username) {
+     m_sGreeterState.prompt         = prompt;
+     m_sGreeterState.secretInput    = secretInput;
+     m_sGreeterState.targetUsername = std::string{username};
+-    Log::logger->debug("setGreeterUIState: prompt='{}' secret_input={} username='{}'", prompt, secretInput, username);
++    Log::logger->debug("setGreeterUIState: secret_input={}", secretInput);
+     enqueueForceUpdateTimers();
+     renderAllOutputs();
+ }
+ 
+ void CHyprlock::cycleSession(int delta) {
+-    if (m_sGreeterState.sessions.empty())
++    // An auth conversation owns its session snapshot; cancel back to username
++    // before choosing another session, so displayed and launched entries agree.
++    if (m_sGreeterState.sessions.empty() || !m_sGreeterState.targetUsername.empty())
+         return;
+ 
+     const auto count = static_cast<int>(m_sGreeterState.sessions.size());
+@@ -553,6 +577,7 @@
+ }
+ 
+ void CHyprlock::repeatKey(xkb_keysym_t sym) {
++    if (HsdControls::key(sym, false)) { renderAllOutputs(); return; }
+     if (m_iKeebRepeatRate <= 0)
+         return;
+ 
+@@ -587,7 +612,16 @@
+         }
+     }
+ 
++    if (!down)
++        HsdControls::release(xkb_state_key_get_one_sym(g_pSeatManager->m_pXKBState, key + 8));
++    if (down && HsdControls::key(xkb_state_key_get_one_sym(g_pSeatManager->m_pXKBState, key + 8),
++        xkb_state_mod_name_is_active(g_pSeatManager->m_pXKBState, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE))) {
++        renderAllOutputs();
++        return;
++    }
+     if (g_pAuth->checkWaiting()) {
++        if (down && xkb_state_key_get_one_sym(g_pSeatManager->m_pXKBState, key + 8) == XKB_KEY_Escape)
++            g_pAuth->cancelGreeterConversation();
+         renderAllOutputs();
+         return;
+     }
+@@ -622,10 +656,15 @@
+ 
+ void CHyprlock::handleKeySym(xkb_keysym_t sym, bool composed) {
+     const auto SYM = sym;
+-    const bool CANBACKTOUSER = !m_sGreeterState.targetUsername.empty() && m_sGreeterState.secretInput && m_sPasswordState.passBuffer.empty();
++    const bool CANBACKTOUSER = !m_sGreeterState.targetUsername.empty() && m_sPasswordState.passBuffer.empty();
++
++    // Repeat callbacks bypass onKey, so they must respect prompt readiness too.
++    if (g_pAuth->checkWaiting() && SYM != XKB_KEY_Escape)
++        return;
+ 
+     if (SYM == XKB_KEY_Escape && CANBACKTOUSER) {
+         Log::logger->log(Log::INFO, "Returning to username input");
++        g_pAuth->cancelGreeterConversation();
+         clearTargetUsername();
+         setGreeterPrompt("Enter username", false);
+         m_sPasswordState.passBuffer = "";
+@@ -642,12 +681,12 @@
+ 
+         static const auto IGNOREEMPTY = g_pConfigManager->getValue<Hyprlang::INT>("general:ignore_empty_input");
+ 
+-        if (m_sPasswordState.passBuffer.empty() && *IGNOREEMPTY) {
++        if (m_sPasswordState.passBuffer.empty() && *IGNOREEMPTY && getGreeterPrompt() != "Press Enter to retry") {
+             Log::logger->log(Log::INFO, "Ignoring empty input");
+             return;
+         }
+ 
+-        Log::logger->debug("submitInput: {} char(s) logged in as '{}'", m_sPasswordState.passBuffer.size(), getTargetUsername());
++        Log::logger->debug("submitInput: dispatching authentication input");
+ 
+         g_pAuth->submitInput(m_sPasswordState.passBuffer);
+     } else if (SYM == XKB_KEY_BackSpace || SYM == XKB_KEY_Delete) {
+@@ -672,6 +711,8 @@
+ }
+ 
+ void CHyprlock::onClick(uint32_t button, bool down, const Vector2D& pos) {
++    if (auto output = m_focusedOutput.lock(); output && output->m_sessionLockSurface &&
++        HsdControls::click(output, button, down, pos * output->m_sessionLockSurface->fractionalScale)) return;
+     if (!down)
+         return;
+ 
+@@ -922,11 +963,19 @@
+ }
+ 
+ ASP<CTimer> CHyprlock::addTimer(const std::chrono::system_clock::duration& timeout, std::function<void(ASP<CTimer> self, void* data)> cb_, void* data, bool force) {
+-    std::lock_guard<std::mutex> lg(m_sLoopState.timersMutex);
+-    const auto                  T = m_vTimers.emplace_back(makeAtomicShared<CTimer>(timeout, cb_, data, force));
+-    m_sLoopState.timerEvent       = true;
++    ASP<CTimer> timer;
++    {
++        std::lock_guard lock(m_sLoopState.timersMutex);
++        timer = m_vTimers.emplace_back(makeAtomicShared<CTimer>(timeout, cb_, data, force));
++    }
++    {
++        // Same mutex as the timerCV predicate: worker-thread UI publication
++        // cannot race the flag or lose its wake between predicate and wait.
++        std::lock_guard lock(m_sLoopState.timerRequestMutex);
++        m_sLoopState.timerEvent = true;
++    }
+     m_sLoopState.timerCV.notify_all();
+-    return T;
++    return timer;
+ }
+ 
+ void CHyprlock::processTimers() {
+@@ -955,6 +1004,7 @@
+ }
+ 
+ std::vector<ASP<CTimer>> CHyprlock::getTimers() {
++    std::lock_guard lock(m_sLoopState.timersMutex);
+     return m_vTimers;
+ }
+ 
+--- a/src/renderer/Renderer.cpp
++++ b/src/renderer/Renderer.cpp
+@@ -1,4 +1,5 @@
+ #include "Renderer.hpp"
++#include "Controls.hpp"
+ #include "Shaders.hpp"
+ #include "../config/ConfigManager.hpp"
+ #include "../core/AnimationManager.hpp"
+@@ -221,6 +222,7 @@
+         feedback.needsFrame = w->draw({opacity->value()}) || feedback.needsFrame;
+     }
+ 
++    feedback.needsFrame = HsdControls::draw(surf.m_outputRef.lock(), {opacity->value()}) || feedback.needsFrame;
+     glDisable(GL_BLEND);
+ 
+     return feedback;
+@@ -588,6 +590,7 @@
+ }
+ 
+ void CRenderer::removeWidgetsFor(OUTPUTID id) {
++    HsdControls::remove(id);
+     widgets.erase(id);
+ }
+ 
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -10,6 +10,7 @@
+ #include <hyprutils/cli/ArgumentParser.hpp>
+ 
+ static void printVersion() {
++    std::println("HyprShelld native controls v1 — based on hyprlogin");
+     constexpr bool ISTAGGEDRELEASE = std::string_view(HYPRLOGIN_COMMIT) == HYPRLOGIN_VERSION_COMMIT;
+     if (ISTAGGEDRELEASE)
+         std::println("Hyprlogin version v{}", HYPRLOGIN_VERSION);
+@@ -18,6 +19,10 @@
+ }
+ 
+ int main(int argc, char** argv, char** envp) {
++    if (argc == 2 && std::string_view(argv[1]) == "--hsd-controls-version") {
++        std::println("hyprshelld-native-controls-v1\n{}", HSD_CONTROL_HELPER);
++        return 0;
++    }
+     // Ignore SIGPIPE so socket writes to closed connections return EPIPE
+     // instead of killing the process. This is critical for the greetd
+     // backend when cancel_session hits a connection that greetd closed.
+--- a/src/auth/Auth.cpp
++++ b/src/auth/Auth.cpp
+@@ -35,7 +35,7 @@
+ }
+ 
+ void CAuth::submitInput(const std::string& input) {
+-    Log::logger->debug("submitInput: {} char(s) to {} implementation(s)", input.size(), m_vImpls.size());
++    Log::logger->debug("submitInput: dispatching authentication input");
+     for (const auto& i : m_vImpls) {
+         i->handleInput(input);
+     }
+@@ -77,6 +77,12 @@
+     }
+ }
+ 
++void CAuth::cancelGreeterConversation() {
++    for (const auto& implementation : m_vImpls)
++        if (implementation->getImplType() == AUTH_IMPL_GREETD)
++            static_cast<CGreetd*>(implementation.get())->cancelConversation();
++}
++
+ static void unlockCallback(ASP<CTimer> self, void* data) {
+     try {
+         Log::logger->log(Log::INFO, "unlockCallback: calling g_pHyprlock->unlock()");
+@@ -116,7 +122,7 @@
+     m_sCurrentFail.failedAttempts++;
+ 
+     Log::logger->log(Log::INFO, "Failed attempts: {}", m_sCurrentFail.failedAttempts);
+-    Log::logger->debug("enqueueFail: '{}' from impl={}", failText, (int)implType);
++    Log::logger->debug("enqueueFail: authentication failed, impl={}", (int)implType);
+ 
+     if (m_resetDisplayFailTimer) {
+         m_resetDisplayFailTimer->cancel();
+--- a/src/auth/Auth.hpp
++++ b/src/auth/Auth.hpp
+@@ -43,6 +43,7 @@
+     size_t                     getFailedAttempts();
+ 
+     void                       terminate();
++    void                       cancelGreeterConversation();
+ 
+     void                       enqueueUnlock();
+     void                       enqueueFail(const std::string& failText, eAuthImplementations implType);
+--- a/src/auth/Greetd.cpp
++++ b/src/auth/Greetd.cpp
+@@ -1,696 +1,593 @@
+ #include "Greetd.hpp"
+-
+-#include "../config/ConfigManager.hpp"
+-#include "../core/hyprlock.hpp"
+ #include "../helpers/Log.hpp"
+ 
+ #include <algorithm>
+ #include <cerrno>
+-#include <cctype>
+ #include <cstring>
+-#include <format>
+-#include <hyprlang.hpp>
++#include <nlohmann/json.hpp>
++#include <poll.h>
++#include <set>
+ #include <sys/socket.h>
+ #include <sys/un.h>
+ #include <unistd.h>
+ 
++namespace {
++    constexpr size_t MAX_FRAME  = 64 * 1024;
++    constexpr auto   IO_TIMEOUT = std::chrono::seconds(30);
++    using Json                  = nlohmann::json;
++}
++
++CGreetd::CGreetd(SGreetdUI ui) : m_ui(std::move(ui)) {}
+ CGreetd::~CGreetd() {
+     terminate();
++#ifdef HSD_STARTUP_STATUS
++    if (m_noticeWorker.joinable())
++        m_noticeWorker.join();
++#endif
+ }
+-
+ eAuthImplementations CGreetd::getImplType() {
+     return AUTH_IMPL_GREETD;
+ }
+ 
+-static const char* responseTypeName(CGreetd::EResponseType type) {
+-    switch (type) {
+-        case CGreetd::EResponseType::SUCCESS: return "success";
+-        case CGreetd::EResponseType::ERROR: return "error";
+-        case CGreetd::EResponseType::AUTH_MESSAGE: return "auth_message";
+-        case CGreetd::EResponseType::INVALID:
+-        default: return "invalid";
+-    }
+-}
+-
+-struct SGreetdFailResetPayload {
+-    std::string prompt;
+-    bool        secretInput = false;
+-    std::string username;
+-    std::string inputBuffer;
+-    std::string failText;
+-};
+-
+-struct SGreetdPromptPayload {
+-    std::string prompt;
+-    bool        secretInput = false;
+-};
+-
+-static void applyGreetdFailResetOnMainThread(ASP<CTimer> self, void* data) {
+-    std::unique_ptr<SGreetdFailResetPayload> payload{static_cast<SGreetdFailResetPayload*>(data)};
+-    if (!payload)
+-        return;
+-
+-    g_pHyprlock->setGreeterUIState(payload->prompt, payload->secretInput, payload->username);
+-    g_pHyprlock->setInputBuffer(payload->inputBuffer);
+-    g_pAuth->enqueueFail(payload->failText, AUTH_IMPL_GREETD);
+-}
+-
+-static void applyGreetdPromptOnMainThread(ASP<CTimer> self, void* data) {
+-    std::unique_ptr<SGreetdPromptPayload> payload{static_cast<SGreetdPromptPayload*>(data)};
+-    if (!payload)
+-        return;
+-
+-    g_pHyprlock->setGreeterPrompt(payload->prompt, payload->secretInput);
+-}
+-
+ void CGreetd::init() {
+-    const auto* sockPath = getenv("GREETD_SOCK");
+-    static const auto DEFAULTUSER = g_pConfigManager->getValue<Hyprlang::STRING>("sessions:default_user");
+-    if (!sockPath || std::string_view(sockPath).empty()) {
++    const char* path = getenv("GREETD_SOCK");
++    if (!path || !*path) {
+         setUnavailable("Run hyprlogin from greetd");
+         Log::logger->log(Log::ERR, "GREETD_SOCK not set");
+         return;
+     }
+-
+-    Log::logger->debug("init: GREETD_SOCK available at '{}'", sockPath);
+-
+-    if (const std::string_view defaultUser = *DEFAULTUSER; !defaultUser.empty()) {
+-        m_username = std::string{defaultUser};
+-        g_pHyprlock->setTargetUsername(m_username);
+-        g_pHyprlock->setInputBuffer("");
+-        Log::logger->debug("init: default user '{}' selected, starting auth conversation", m_username);
++    m_username = m_ui.defaultUser;
++    m_ui.username(m_username);
++    m_ui.clearInput();
++#ifdef HSD_STARTUP_STATUS
++    if (!m_noticeStarted && m_ui.startupStatus) {
++        m_noticeStarted = true;
++        // Independent of username/prompt readiness. Never wait for status IO
++        // on the native event thread or consume a previous result twice.
++        try {
++            m_noticeTaking = true;
++            m_noticeWorker = std::thread([this] { takeStartupNotice(); });
++        } catch (...) {} // No status worker must never prevent authentication.
++    }
++#endif
++    if (m_username.empty())
++        setPrompt("Enter username", false);
++    else
+         startConversation();
+-        return;
+-    }
+-
+-    Log::logger->debug("init: starting at username prompt");
+-    setPrompt("Enter username", false);
+ }
+ 
+ void CGreetd::handleInput(const std::string& input) {
+-    if (g_pHyprlock->getTargetUsername().empty()) {
+-        m_username = input;
+-        g_pHyprlock->setTargetUsername(input);
+-        Log::logger->debug("handleInput: captured username '{}', starting auth conversation", input);
+-        g_pHyprlock->setInputBuffer("");
++    bool active;
++    {
++        std::lock_guard guard(m_stateMutex);
++        if (!m_available || m_terminating || m_waitingForServer)
++            return;
++        active = m_conversationActive;
++        if (active && !m_waitingForUser)
++            return;
++        if (active) {
++            // Key repeats cannot pre-answer a subsequent password/PIN/OTP.
++            m_waitingForUser   = false;
++            m_waitingForServer = true;
++        }
++    }
++    if (!active) {
++        if (m_username.empty()) {
++            if (input.empty())
++                return;
++            m_username = input;
++            m_ui.username(m_username);
++        }
++        m_ui.clearInput();
+         startConversation();
+         return;
+     }
+-
+-    // The user submitted a response to the current auth prompt (e.g. a
+-    // password). Hand it to the waiting conversation, or start a fresh one
+-    // (retry after a failed attempt) that will consume it at the prompt.
+     {
+-        std::lock_guard<std::mutex> lk(m_inputMutex);
++        std::lock_guard guard(m_inputMutex);
+         m_pendingInput = input;
+-        m_inputReady  = true;
++        m_inputReady   = true;
+     }
+     m_inputCV.notify_one();
+-
+-    bool active = false;
+-    {
+-        std::lock_guard<std::mutex> guard(m_stateMutex);
+-        active = m_conversationActive;
+-    }
+-    if (!active)
+-        startConversation();
+ }
+ 
+ bool CGreetd::checkWaiting() {
+-    std::lock_guard<std::mutex> guard(m_stateMutex);
++    std::lock_guard guard(m_stateMutex);
+     return m_waitingForServer;
+ }
+-
+ std::optional<std::string> CGreetd::getLastFailText() {
+-    std::lock_guard<std::mutex> guard(m_stateMutex);
++    std::lock_guard guard(m_stateMutex);
+     return m_lastFail.empty() ? std::nullopt : std::optional(m_lastFail);
+ }
+-
+ std::optional<std::string> CGreetd::getLastPrompt() {
+-    std::lock_guard<std::mutex> guard(m_stateMutex);
++    std::lock_guard guard(m_stateMutex);
+     return m_lastPrompt.empty() ? std::nullopt : std::optional(m_lastPrompt);
+ }
+-
+-void CGreetd::terminate() {
+-    {
+-        std::lock_guard<std::mutex> guard(m_stateMutex);
+-        m_waitingForServer = false;
++void CGreetd::closeConnection() {
++    std::lock_guard guard(m_socketMutex);
++    if (m_fd >= 0) {
++        close(m_fd);
++        m_fd = -1;
+     }
+-
+-    // Wake the worker if it is blocked waiting for user input, so it can exit.
+-    m_terminating.store(true);
++}
++void CGreetd::terminate() {
++    ++*m_promptGeneration;
++    m_terminating = true;
++    m_inputCV.notify_all();
+     {
+-        std::lock_guard<std::mutex> lk(m_inputMutex);
+-        m_inputReady = true;
++        // Worker owns close; serialized shutdown cannot hit a recycled fd.
++        std::lock_guard guard(m_socketMutex);
++        if (m_fd >= 0)
++            shutdown(m_fd, SHUT_RDWR);
+     }
+-    m_inputCV.notify_all();
+-
+     if (m_worker.joinable())
+         m_worker.join();
+-
+-    if (m_fd >= 0) {
+-        close(m_fd);
+-        m_fd = -1;
++#ifdef HSD_STARTUP_STATUS
++    // Initial consumption holds this object; interrupt and join it promptly.
++    // A queued retirement owns its captures and can finish in the background
++    // while Escape restores username entry; the next Arm/destructor joins it.
++    if (m_noticeTaking && m_noticeWorker.joinable())
++        m_noticeWorker.join();
++#endif
++    closeConnection();
++    // greetd keeps a configuring session after a clean socket EOF. Cancel it
++    // explicitly on a fresh connection, bounded to one second, after the worker
++    // has stopped. Never cancel a successfully accepted start_session.
++    if (m_sessionMayExist && !m_sessionStarted) {
++        m_terminating = false;
++        cleanupSession();
++        m_terminating = true;
+     }
++    {
++        std::lock_guard guard(m_inputMutex);
++        std::fill(m_pendingInput.begin(), m_pendingInput.end(), '\0');
++        m_pendingInput.clear();
++        m_inputReady = false;
++    }
++    std::lock_guard guard(m_stateMutex);
++    m_conversationActive = false;
++    m_waitingForServer   = false;
+ }
+-
+-std::string CGreetd::resolvePrompt(const std::string& prompt, bool secret) const {
+-    std::string resolvedPrompt = prompt;
+-    if (resolvedPrompt.empty())
+-        resolvedPrompt = secret ? "Password" : "Username";
+-
+-    if (!secret && (resolvedPrompt == "Username" || resolvedPrompt == "login:"))
+-        resolvedPrompt = "Enter username";
+-
+-    if (secret && (resolvedPrompt == "Password" || resolvedPrompt == "Password:" || resolvedPrompt == "Password for" || resolvedPrompt == "Password: ")) {
+-        if (!m_username.empty())
+-            resolvedPrompt = std::format("Password for {}", m_username);
+-        else
+-            resolvedPrompt = "Enter password";
++void CGreetd::cancelConversation() {
++    {
++        std::lock_guard guard(m_stateMutex);
++        // greetd cannot cancel an already scheduled start_session. Serialize
++        // user cancellation against this commit boundary instead of resetting
++        // the username while a desktop may already be starting.
++        if (m_startingSession) return;
++        m_terminating = true;
+     }
+-
+-    return resolvedPrompt;
++    terminate();
++    m_terminating = false;
++    m_username.clear();
++    m_ui.username("");
++    m_ui.clearInput();
++    setPrompt(m_sessionMayExist ? "Unable to reset greetd. Enter username to retry." : "Enter username", false);
++}
++std::string CGreetd::resolvePrompt(const std::string& prompt, bool secret) const {
++    // Secret input may be a PIN or OTP, not a password. Preserve its meaning.
++    return prompt.empty() ? (secret ? "Password" : "Response") : prompt;
+ }
+-
+ void CGreetd::setPrompt(const std::string& prompt, bool secret) {
+-    const std::string resolvedPrompt = resolvePrompt(prompt, secret);
+-
++    const auto resolved = resolvePrompt(prompt, secret);
+     {
+-        std::lock_guard<std::mutex> guard(m_stateMutex);
++        std::lock_guard guard(m_stateMutex);
+         m_available        = true;
+-        m_lastPrompt       = resolvedPrompt;
++        m_lastPrompt       = resolved;
+         m_waitingForSecret = secret;
++        m_waitingForUser   = false;
++        m_waitingForServer = true;
++    }
++    const auto generation = m_promptGeneration;
++    const auto expected   = ++*generation;
++    m_ui.prompt(resolved, secret, [this, generation, expected] {
++        if (*generation != expected)
++            return;
++        std::lock_guard guard(m_stateMutex);
+         m_waitingForUser   = true;
+         m_waitingForServer = false;
+-    }
+-
+-    g_pHyprlock->setGreeterPrompt(resolvedPrompt, secret);
++    });
+ }
+-
+ void CGreetd::requestPrompt(const std::string& prompt, bool secret) {
+-    const std::string resolvedPrompt = resolvePrompt(prompt, secret);
+-
+-    {
+-        std::lock_guard<std::mutex> guard(m_stateMutex);
+-        m_available        = true;
+-        m_lastPrompt       = resolvedPrompt;
+-        m_waitingForSecret = secret;
+-        m_waitingForUser   = true;
+-        m_waitingForServer = false;
+-    }
+-
+-    dispatchPromptToMainThread(resolvedPrompt, secret);
++    setPrompt(prompt, secret);
+ }
+-
+ void CGreetd::setUnavailable(const std::string& reason) {
+     {
+-        std::lock_guard<std::mutex> guard(m_stateMutex);
+-        m_available        = false;
+-        m_lastFail         = reason;
+-        m_lastPrompt       = reason;
+-        m_waitingForSecret = false;
+-        m_waitingForServer = false;
+-        m_waitingForUser   = false;
+-        m_username.clear();
+-    }
+-
+-    g_pHyprlock->setGreeterPrompt(reason, false);
+-    g_pHyprlock->clearTargetUsername();
++        std::lock_guard guard(m_stateMutex);
++        m_available      = false;
++        m_lastFail       = reason;
++        m_lastPrompt     = reason;
++        m_waitingForUser = m_waitingForServer = false;
++    }
++    ++*m_promptGeneration;
++    // This path also runs on the worker after an unconfirmed handoff. Publish
++    // one coherent main-thread reset; never call native username/input setters
++    // directly from the authentication worker.
++    m_ui.failure(reason, false, "", reason, [] {});
+ }
+-
+ void CGreetd::startConversation() {
++    {
++        std::lock_guard guard(m_stateMutex);
++        if (!m_available || m_conversationActive || m_terminating)
++            return;
++    }
+     if (m_worker.joinable())
+         m_worker.join();
+-
+     {
+-        std::lock_guard<std::mutex> guard(m_stateMutex);
+-        if (!m_available)
+-            return;
+-
++        std::lock_guard guard(m_stateMutex);
+         m_conversationActive = true;
+-        m_waitingForServer  = true;
+-        m_waitingForUser    = false;
+-    }
+-
+-    g_pHyprlock->setGreeterPrompt("Validating...", true);
+-    Log::logger->debug("startConversation: spawning worker for '{}'", g_pHyprlock->getTargetUsername());
+-    m_worker = std::thread([this]() { this->runConversationThread(); });
++        m_waitingForServer   = true;
++        m_waitingForUser     = false;
++        m_lastFail.clear();
++        m_failureApplied = false;
++        m_startingSession = false;
++    }
++    m_ui.prompt("Validating...", true, [] {});
++    // Snapshot the selected session on the UI thread, never read mutable native
++    // selector state from the authentication worker.
++    m_selectedCommand     = m_ui.session();
++    m_selectedEnvironment = m_ui.environment();
++    m_worker              = std::thread([this] { runConversationThread(); });
+ }
+-
+ std::string CGreetd::waitForInput() {
+-    std::unique_lock<std::mutex> lk(m_inputMutex);
+-    m_inputCV.wait(lk, [this] { return m_inputReady || m_terminating.load(); });
++    std::unique_lock guard(m_inputMutex);
++    m_inputCV.wait(guard, [this] { return m_inputReady || m_terminating; });
+     m_inputReady = false;
+-    return m_pendingInput;
++    std::string answer;
++    answer.swap(m_pendingInput);
++    return answer;
+ }
+-
+ void CGreetd::runConversationThread() {
+     try {
+         runConversation();
+-    } catch (const std::exception& e) {
+-        Log::logger->debug("runConversationThread: exception caught");
+-        Log::logger->log(Log::ERR, "Greetd worker thread exception: {}", e.what());
+     } catch (...) {
+-        Log::logger->debug("runConversationThread: unknown exception caught");
+-        Log::logger->log(Log::ERR, "Greetd worker thread unknown exception");
++        // Parser/library exceptions may embed submitted data. Never log what().
++        Log::logger->log(Log::ERR, "Greetd conversation failed internally");
++        if (!m_terminating)
++            failAndReset("Unable to communicate with greetd", false);
+     }
+-
+-    {
+-        std::lock_guard<std::mutex> guard(m_stateMutex);
+-        m_conversationActive = false;
++    closeConnection();
++    std::lock_guard guard(m_stateMutex);
++    m_conversationActive = false;
++    if (!m_lastFail.empty() && m_failureApplied) {
++        m_waitingForServer = false;
++        m_waitingForUser   = true;
+     }
+ }
+-
+ void CGreetd::runConversation() {
+-    const auto finishConversation = [this]() {
+-        if (m_fd >= 0) {
+-            Log::logger->debug("runConversation: closing fd {}", m_fd);
+-            close(m_fd);
+-            m_fd = -1;
++    if (m_sessionMayExist && !m_sessionStarted) {
++        cleanupSession();
++        if (m_sessionMayExist) {
++            failAndReset("Unable to reset greetd. Please retry.", false);
++            return;
+         }
+-    };
+-
+-    Log::logger->debug("runConversation: worker thread started");
+-
++    }
+     if (!connectToServer()) {
+-        failAndReset("Unable to communicate with greetd", false);
++        if (!m_terminating)
++            failAndReset("Unable to communicate with greetd", false);
+         return;
+     }
+-
+-    const auto USERNAME = g_pHyprlock->getTargetUsername();
+-    Log::logger->debug("runConversation: create_session for '{}'", USERNAME);
+-    auto response = createSession(USERNAME);
+-    Log::logger->debug("create_session: type={} auth_type={} error_type='{}' description='{}' auth_message='{}'", responseTypeName(response.type),
+-                       (int)response.authType, response.errorType, response.description, response.authMessage);
+-
+-    // greetd may send several auth_messages before the session succeeds or
+-    // fails (e.g. an info prompt from pam_fprintd before it falls back to a
+-    // password prompt). Loop over the conversation, answering each message.
+-    while (true) {
+-        if (response.type == EResponseType::INVALID) {
+-            finishConversation();
+-            failAndReset("Unable to communicate with greetd", false);
+-            return;
+-        }
+-
++    m_sessionMayExist = true;
++    m_sessionStarted  = false;
++    auto response     = createSession(m_username);
++    while (!m_terminating) {
+         if (response.type == EResponseType::SUCCESS) {
+             handleResponse(response);
+-            finishConversation();
+-            return;
+-        }
+-
+-        if (response.type == EResponseType::ERROR) {
+-            const auto failText = response.description.empty() ? "Authentication failed" : response.description;
+-            cancelSession();
+-            finishConversation();
+-            failAndReset(failText, false, true, isCooldownMessage(failText));
+             return;
+         }
+-
+         if (response.type != EResponseType::AUTH_MESSAGE) {
+-            finishConversation();
+-            failAndReset("Authentication failed", false, true);
++            const bool rejected = response.type == EResponseType::ERROR;
++            if (rejected)
++                cleanupSession();
++            failAndReset(rejected ? "Authentication failed. Try again." : "Unable to communicate with greetd", false);
+             return;
+         }
+-
+         switch (response.authType) {
+             case EAuthMessageType::VISIBLE:
+             case EAuthMessageType::SECRET: {
+-                const bool secret = response.authType == EAuthMessageType::SECRET;
+-                Log::logger->debug("runConversation: {} prompt from greetd, waiting for user input", secret ? "secret" : "visible");
+-                requestPrompt(secret ? "Password" : (response.authMessage.empty() ? "Response" : response.authMessage), secret);
+-                const auto answer = waitForInput();
+-                if (m_terminating.load()) {
+-                    finishConversation();
++                requestPrompt(response.authMessage, response.authType == EAuthMessageType::SECRET);
++                auto answer = waitForInput();
++                if (m_terminating)
+                     return;
+-                }
+-                {
+-                    std::lock_guard<std::mutex> guard(m_stateMutex);
+-                    m_waitingForServer = true;
+-                    m_waitingForUser   = false;
+-                }
+-                dispatchPromptToMainThread("Validating...", true);
++                m_ui.prompt("Validating...", true, [] {});
+                 response = postResponse(answer);
+-                Log::logger->debug("post_auth_message_response: type={} auth_type={} error_type='{}' description='{}' auth_message='{}'",
+-                                   responseTypeName(response.type), (int)response.authType, response.errorType, response.description,
+-                                   response.authMessage);
++                std::fill(answer.begin(), answer.end(), '\0');
+                 break;
+             }
+             case EAuthMessageType::INFO:
+-                // Display the info message (e.g. "Place your finger on the
+-                // fingerprint reader") and continue the conversation so greetd
+-                // can fall through to the next auth message or success. No
+-                // user input is requested for info messages.
+-                dispatchPromptToMainThread(response.authMessage.empty() ? "Authenticate" : response.authMessage, false);
+-                response = postResponse("");
+-                Log::logger->debug("runConversation: info message acknowledged, continuing conversation");
++            case EAuthMessageType::ERROR:
++                // PAM info AND error messages require null, not an empty string.
++                // A PAM error message is not the terminal protocol error type.
++                m_ui.prompt(response.authMessage.empty() ? "Authenticate" : response.authMessage, false, [] {});
++                response = postResponse(std::nullopt);
+                 break;
+-            case EAuthMessageType::ERROR: {
+-                const auto failText = response.authMessage.empty() ? "Authentication failed" : response.authMessage;
+-                cancelSession();
+-                finishConversation();
+-                failAndReset(failText, false, true, isCooldownMessage(failText));
+-                return;
+-            }
+-            case EAuthMessageType::INVALID:
+             default:
+-                cancelSession();
+-                finishConversation();
+-                failAndReset("Authentication failed", false, true);
++                cleanupSession();
++                failAndReset("Unable to communicate with greetd", false);
+                 return;
+         }
+     }
+ }
+-
+ void CGreetd::handleResponse(const SResponse& response) {
+-    Log::logger->debug("handleResponse: type={} auth_type={} error_type='{}' description='{}' auth_message='{}'", responseTypeName(response.type),
+-                       (int)response.authType, response.errorType, response.description, response.authMessage);
+-    switch (response.type) {
+-        case EResponseType::SUCCESS: {
+-            const auto SESSION = g_pHyprlock->getSelectedSessionCommand();
+-            if (SESSION.empty()) {
+-                failAndReset("No session selected", true);
+-                return;
+-            }
+-
+-            {
+-                std::lock_guard<std::mutex> guard(m_stateMutex);
+-                m_lastPrompt = "Starting session";
+-            }
+-
+-            dispatchPromptToMainThread("Starting session", true);
+-            Log::logger->debug("handleResponse: start_session cmd='{}' env_count={}", SESSION, g_pHyprlock->getSelectedSessionEnv().size());
+-            const auto START = startSession(SESSION, g_pHyprlock->getSelectedSessionEnv());
+-            Log::logger->debug("start_session: type={} auth_type={} error_type='{}' description='{}' auth_message='{}'", responseTypeName(START.type),
+-                               (int)START.authType, START.errorType, START.description, START.authMessage);
+-            if (START.type != EResponseType::SUCCESS) {
+-                failAndReset(START.description.empty() ? "Failed to start session" : START.description, true);
+-                return;
+-            }
+-
+-            g_pAuth->enqueueUnlock();
+-            Log::logger->debug("handleResponse: enqueueUnlock called, worker thread exiting normally");
+-            return;
+-        }
+-        case EResponseType::AUTH_MESSAGE: {
+-            const auto failText = response.authMessage.empty() ? "Authentication failed" : response.authMessage;
+-            cancelSession();
+-            failAndReset(failText, false, true, isCooldownMessage(failText));
+-            return;
+-        }
+-        case EResponseType::ERROR: {
+-            const auto failText         = response.description.empty() ? "greetd request failed" : response.description;
+-            const bool repromptUsername = !wasWaitingForSecret() || shouldRepromptUsername(failText);
+-            failAndReset(failText, true, repromptUsername, isCooldownMessage(failText));
++    if (response.type != EResponseType::SUCCESS || m_terminating)
++        return;
++    const auto command = m_selectedCommand;
++    if (command.empty()) {
++        failAndReset("No session selected", true);
++        return;
++    }
++    {
++        std::lock_guard guard(m_stateMutex);
++        if (m_terminating) return;
++        m_startingSession = true;
++    }
++#ifdef HSD_STARTUP_STATUS
++    armStartupStatus();
++    if (m_terminating) {
++        cancelStartupStatus(); // No start request was submitted.
++        return;
++    }
++    // The joined initial notice worker has queued its final presentation.
++    // Keep that history during credential retry, but not beside a new start.
++    try {
++        if (m_ui.startupNotice)
++            m_ui.startupNotice(HsdLogin::Notice::None);
++    } catch (...) {} // Advisory presentation must not prevent a valid start.
++#endif
++    m_ui.prompt("Starting session", true, [] {});
++    const auto start = startSession(command, m_selectedEnvironment);
++    if (start.type != EResponseType::SUCCESS) {
++        if (start.type == EResponseType::INVALID) {
++            // An interrupted ACK does not prove the daemon rejected scheduling.
++            // Do not offer another authentication attempt over an uncertain
++            // handoff; greetd remains responsible for its greeter lifecycle.
++            if (!m_terminating) setUnavailable("Unable to confirm session handoff. Restart the greeter.");
+             return;
+         }
+-        case EResponseType::INVALID:
+-        default: failAndReset("Unable to communicate with greetd", false); return;
++#ifdef HSD_STARTUP_STATUS
++        if (start.type == EResponseType::ERROR)
++            cancelStartupStatus(); // Only an explicit rejection is definitive.
++#endif
++        if (!m_terminating)
++            failAndReset("Failed to start session", true);
++        return;
+     }
+-}
+-
+-bool CGreetd::wasWaitingForSecret() {
+-    std::lock_guard<std::mutex> guard(m_stateMutex);
+-    return m_waitingForSecret;
+-}
+-
+-bool CGreetd::shouldRepromptUsername(const std::string& failText) const {
+-    std::string text = failText;
+-    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+-
+-    return text.contains("user unknown") || text.contains("unknown user") || text.contains("username") || text.contains("not exist");
+-}
+-
+-bool CGreetd::isCooldownMessage(const std::string& failText) const {
+-    std::string text = failText;
+-    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+-
+-    return text.contains("left to unlock") || text.contains("locked") || text.contains("cooldown") || text.contains("wait");
+-}
+-
+-std::string CGreetd::normalizeFailText(const std::string& failText) const {
+-    if (isCooldownMessage(failText))
+-        return failText.empty() ? "Authentication cooldown active. Please wait before retrying." : failText;
+-
+-    return "Invalid username or password. Try again.";
+-}
+-
+-void CGreetd::failAndReset(const std::string& failText, bool cancelSessionRequest, bool repromptUsername, bool cooldown) {
+-    static const auto DEFAULTUSER = g_pConfigManager->getValue<Hyprlang::STRING>("sessions:default_user");
+-    const auto        normalizedFailText = normalizeFailText(failText);
+-    const auto        defaultUser        = std::string{std::string_view{*DEFAULTUSER}};
+-    const auto        preservedUser      = m_username.empty() ? defaultUser : m_username;
+-    const bool        effectiveRepromptUsername = repromptUsername && defaultUser.empty();
+-
+-    // Unknown-user failures can happen before greetd creates a real auth session.
+-    // In that case, cancel_session can block the reprompt path instead of helping it.
+-    if (cancelSessionRequest && !effectiveRepromptUsername)
+-        cancelSession();
+-
+-    Log::logger->debug("failAndReset: fail='{}' reprompt_username={} effective_reprompt_username={} cooldown={} preserved_user='{}' default_user='{}'",
+-                                normalizedFailText, repromptUsername, effectiveRepromptUsername, cooldown, preservedUser, defaultUser);
+-
++    m_sessionStarted  = true;
++    m_sessionMayExist = false;
++    if (!m_terminating)
++        m_ui.unlock();
++}
++void CGreetd::failAndReset(const std::string& reason, bool cancel) {
++    if (cancel)
++        cleanupSession();
++    if (m_terminating)
++        return;
++    cleanupSession();
++    m_username               = m_ui.defaultUser;
++    const std::string prompt = m_username.empty() ? "Enter username" : "Press Enter to retry";
+     {
+-        std::lock_guard<std::mutex> guard(m_stateMutex);
+-        m_lastFail         = normalizedFailText;
+-        m_waitingForServer = false;
+-        m_waitingForUser   = true;
+-        m_waitingForSecret = !effectiveRepromptUsername;
+-        m_lastPrompt       = effectiveRepromptUsername ? std::format("{} Enter username.", normalizedFailText) :
+-                                               (cooldown ? std::format("Authentication cooldown for {}", preservedUser) : std::format("Password for {}", preservedUser));
+-        if (effectiveRepromptUsername)
+-            m_username.clear();
+-    }
+-
+-    if (effectiveRepromptUsername) {
+-        dispatchFailResetToMainThread(std::format("{} Enter username.", normalizedFailText), false, "", defaultUser, normalizedFailText);
+-    } else {
+-        const std::string newPrompt = cooldown ? std::format("Authentication cooldown for {}", preservedUser) : std::format("Password for {}", preservedUser);
+-        dispatchFailResetToMainThread(newPrompt, true, preservedUser, "", normalizedFailText);
++        std::lock_guard guard(m_stateMutex);
++        m_lastFail         = reason;
++        m_lastPrompt       = prompt;
++        m_waitingForUser   = false;
++        m_waitingForServer = true;
++        m_waitingForSecret = false;
++        m_startingSession = false;
+     }
++    const auto generation = m_promptGeneration;
++    const auto expected   = ++*generation;
++    m_ui.failure(prompt, false, m_username, reason, [this, generation, expected] {
++        if (*generation != expected)
++            return;
++        std::lock_guard guard(m_stateMutex);
++        m_failureApplied = true;
++        if (!m_conversationActive) {
++            m_waitingForUser   = true;
++            m_waitingForServer = false;
++        }
++    });
+ }
+-
+-void CGreetd::dispatchFailResetToMainThread(std::string prompt, bool secretInput, std::string username, std::string inputBuffer, std::string failText) {
+-    auto* payload = new SGreetdFailResetPayload{
+-        .prompt      = std::move(prompt),
+-        .secretInput = secretInput,
+-        .username    = std::move(username),
+-        .inputBuffer = std::move(inputBuffer),
+-        .failText    = std::move(failText),
+-    };
+-
+-    Log::logger->debug("dispatchFailResetToMainThread: prompt='{}' secret_input={} username='{}' input_len={} fail='{}'", payload->prompt,
+-                                payload->secretInput, payload->username, payload->inputBuffer.size(), payload->failText);
+-
+-    g_pHyprlock->addTimer(std::chrono::milliseconds(0), applyGreetdFailResetOnMainThread, payload);
+-}
+-
+-void CGreetd::dispatchPromptToMainThread(std::string prompt, bool secretInput) {
+-    auto* payload = new SGreetdPromptPayload{
+-        .prompt      = std::move(prompt),
+-        .secretInput = secretInput,
+-    };
+-
+-    Log::logger->debug("dispatchPromptToMainThread: prompt='{}' secret_input={}", payload->prompt, payload->secretInput);
+-    g_pHyprlock->addTimer(std::chrono::milliseconds(0), applyGreetdPromptOnMainThread, payload);
++void CGreetd::cleanupSession() {
++    if (!m_sessionMayExist || m_sessionStarted)
++        return;
++    m_cleaningUp = true;
++    if (m_fd >= 0 || connectToServer())
++        cancelSession();
++    closeConnection();
++    m_cleaningUp = false;
+ }
+-
+ bool CGreetd::connectToServer() {
+-    if (m_fd >= 0) {
+-        Log::logger->debug("connectToServer: reusing fd {}", m_fd);
+-        return true;
+-    }
+-
+-    const auto* sockPath = getenv("GREETD_SOCK");
+-    if (!sockPath || std::string_view(sockPath).empty()) {
+-        Log::logger->log(Log::ERR, "GREETD_SOCK not set");
+-        return false;
+-    }
+-
+-    m_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+-    if (m_fd < 0) {
+-        Log::logger->log(Log::ERR, "Unable to create greetd socket");
+-        Log::logger->debug("connectToServer: socket() failed errno={} ({})", errno, strerror(errno));
++    const char* path = getenv("GREETD_SOCK");
++    if (!path || !*path || strlen(path) >= sizeof(sockaddr_un::sun_path) || m_terminating)
+         return false;
++    {
++        std::lock_guard guard(m_socketMutex);
++        m_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+     }
+-
+-    sockaddr_un addr = {};
+-    addr.sun_family  = AF_UNIX;
+-    std::strncpy(addr.sun_path, sockPath, sizeof(addr.sun_path) - 1);
+-
+-    if (::connect(m_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == -1) {
+-        Log::logger->log(Log::ERR, "Unable to connect to greetd socket: {}", strerror(errno));
+-        Log::logger->debug("connectToServer: connect() failed on fd {} errno={} ({})", m_fd, errno, strerror(errno));
+-        close(m_fd);
+-        m_fd = -1;
++    if (m_fd < 0)
+         return false;
++    sockaddr_un address{};
++    address.sun_family = AF_UNIX;
++    memcpy(address.sun_path, path, strlen(path) + 1);
++    if (::connect(m_fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0)
++        return true;
++    // Full Unix-socket listen queue yields EAGAIN: fail boundedly, then retry.
++    closeConnection();
++    return false;
++}
++bool CGreetd::transfer(void* bytes, size_t size, bool writing, std::chrono::steady_clock::time_point deadline) {
++    auto* cursor = static_cast<char*>(bytes);
++    while (size && !m_terminating) {
++        if (std::chrono::steady_clock::now() >= deadline)
++            return false;
++        pollfd    ready{m_fd, static_cast<short>(writing ? POLLOUT : POLLIN), 0};
++        const int status = poll(&ready, 1, 100);
++        if (status < 0 && errno == EINTR)
++            continue;
++        if (status < 0 || (ready.revents & POLLNVAL))
++            return false;
++        if (!status)
++            continue;
++        const ssize_t count = writing ? send(m_fd, cursor, size, MSG_NOSIGNAL) : recv(m_fd, cursor, size, 0);
++        if (count < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))
++            continue;
++        if (count <= 0)
++            return false;
++        cursor += count;
++        size -= count;
+     }
+-
+-    Log::logger->debug("connectToServer: connected to GREETD_SOCK on fd {}", m_fd);
+-
+-    return true;
++    return !size && !m_terminating;
+ }
+-
+ CGreetd::SResponse CGreetd::createSession(const std::string& username) {
+-    return roundtrip(std::format(R"({{"type":"create_session","username":"{}"}})", escapeJson(username)));
++    return roundtrip(Json{{"type", "create_session"}, {"username", username}}.dump());
+ }
+-
+-CGreetd::SResponse CGreetd::postResponse(const std::string& response) {
+-    return roundtrip(std::format(R"({{"type":"post_auth_message_response","response":"{}"}})", escapeJson(response)));
++CGreetd::SResponse CGreetd::postResponse(const std::optional<std::string>& response) {
++    return roundtrip(Json{{"type", "post_auth_message_response"}, {"response", response ? Json(*response) : Json(nullptr)}}.dump());
+ }
+-
+ CGreetd::SResponse CGreetd::startSession(const std::string& command, const std::vector<std::string>& env) {
+-    std::string envJson = "[";
+-    for (size_t i = 0; i < env.size(); ++i) {
+-        if (i != 0)
+-            envJson += ",";
+-        envJson += std::format("\"{}\"", escapeJson(env[i]));
+-    }
+-    envJson += "]";
+-
+-    return roundtrip(std::format(R"({{"type":"start_session","cmd":["{}"],"env":{}}})", escapeJson(command), envJson));
++    return roundtrip(Json{{"type", "start_session"}, {"cmd", Json::array({command})}, {"env", env}}.dump());
+ }
+-
+ CGreetd::SResponse CGreetd::cancelSession() {
+-    // Don't attempt to cancel if the socket is already closed.
+-    // greetd often closes the connection on auth failure before we get here.
+-    if (m_fd < 0) {
+-        Log::logger->debug("cancelSession: skipping, fd already closed");
++    if (m_fd < 0 || m_terminating)
+         return {};
++    const auto response = roundtrip(R"({"type":"cancel_session"})");
++    if (response.type == EResponseType::SUCCESS) {
++        m_sessionMayExist = false;
++#ifdef HSD_STARTUP_STATUS
++        cancelStartupStatus();
++#endif
+     }
+-    return roundtrip(R"({"type":"cancel_session"})");
++    return response;
+ }
+-
++#ifdef HSD_STARTUP_STATUS
++void CGreetd::takeStartupNotice() {
++    try {
++        const auto deadline = HsdLogin::Clock::now() + HsdLogin::kClientTimeout;
++        const auto inspected = m_ui.startupStatus({HsdLogin::Op::Inspect}, deadline, &m_terminating);
++        if (inspected.code != HsdLogin::Code::Ok || m_terminating)
++            return;
++        const auto taken = m_ui.startupStatus({HsdLogin::Op::Take, inspected.generation}, deadline, &m_terminating);
++        if (taken.code == HsdLogin::Code::Ok && !m_terminating && m_ui.startupNotice)
++            m_ui.startupNotice(taken.notice);
++    } catch (...) {
++        // Status is advisory; neither failure details nor tokens are logged.
++    }
++}
++void CGreetd::armStartupStatus() {
++    // A delayed initial Take must finish before this instance can Arm.
++    if (m_noticeWorker.joinable())
++        m_noticeWorker.join();
++    m_noticeTaking = false;
++    std::erase_if(m_selectedEnvironment, [](const std::string& value) { return value.starts_with("HSD_LOGIN_ATTEMPT="); });
++    if (m_selectedCommand != "/usr/lib/hyprshelld/login-desktop-session" || !m_ui.startupStatus || m_terminating)
++        return;
++    try {
++        const auto deadline = HsdLogin::Clock::now() + HsdLogin::kClientTimeout;
++        const auto inspected = m_ui.startupStatus({HsdLogin::Op::Inspect}, deadline, &m_terminating);
++        if (inspected.code != HsdLogin::Code::Ok || m_terminating)
++            return;
++        const auto armed = m_ui.startupStatus({HsdLogin::Op::Arm, inspected.generation}, deadline, &m_terminating);
++        if (armed.code != HsdLogin::Code::Ok)
++            return;
++        m_startupAttempt = armed;
++        m_selectedEnvironment.emplace_back("HSD_LOGIN_ATTEMPT=" + std::to_string(armed.generation) + ":" + HsdLogin::tokenHex(armed.token));
++    } catch (...) {
++        cancelStartupStatus();
++    }
++}
++void CGreetd::cancelStartupStatus() {
++    if (!m_startupAttempt)
++        return;
++    const auto attempt = *m_startupAttempt;
++    m_startupAttempt.reset();
++    try {
++        // Cleanup may be called by native Escape after its auth worker exits.
++        // Reuse the now-joined notice worker so cancellation IO never runs on
++        // the UI thread. The next Arm joins this before creating a new attempt.
++        if (m_noticeWorker.joinable()) return;
++        m_noticeWorker = std::thread([exchange = m_ui.startupStatus, attempt] {
++            try {
++                exchange({HsdLogin::Op::Cancel, attempt.generation, attempt.token}, HsdLogin::Clock::now() + HsdLogin::kClientTimeout, nullptr);
++            } catch (...) {}
++        });
++    } catch (...) {}
++}
++#endif
+ CGreetd::SResponse CGreetd::roundtrip(const std::string& payload) {
+-    if (m_fd < 0 && !connectToServer())
++    if (m_fd < 0 || payload.empty() || payload.size() > MAX_FRAME || m_terminating)
+         return {};
+-
+-    Log::logger->debug("roundtrip: request on fd {} payload_bytes={}", m_fd, payload.size());
+-    Log::logger->debug("roundtrip: raw request: {}", payload);
+-
+-    const uint32_t payloadLen = payload.size();
+-    const auto     lenWrite   = write(m_fd, &payloadLen, sizeof(payloadLen));
+-    if (lenWrite != static_cast<ssize_t>(sizeof(payloadLen))) {
+-        Log::logger->debug("roundtrip: failed writing length on fd {} wrote={} errno={} ({})", m_fd, lenWrite, errno, strerror(errno));
++    // No bodies, usernames, prompts, commands, environment or secret lengths.
++    Log::logger->debug("greetd: sending request");
++    uint32_t   length   = payload.size(); // greetd specifies native endian.
++    const auto deadline = std::chrono::steady_clock::now() + (m_cleaningUp ? std::chrono::seconds(1) : IO_TIMEOUT);
++    if (!transfer(&length, sizeof(length), true, deadline) || !transfer(const_cast<char*>(payload.data()), payload.size(), true, deadline) ||
++        !transfer(&length, sizeof(length), false, deadline) || !length || length > MAX_FRAME) {
++        closeConnection();
+         return {};
+     }
+-
+-    const auto payloadWrite = write(m_fd, payload.data(), payload.size());
+-    if (payloadWrite != static_cast<ssize_t>(payload.size())) {
+-        Log::logger->debug("roundtrip: failed writing payload on fd {} wrote={} expected={} errno={} ({})", m_fd, payloadWrite, payload.size(), errno,
+-                                   strerror(errno));
++    std::string response(length, '\0');
++    if (!transfer(response.data(), response.size(), false, deadline)) {
++        closeConnection();
+         return {};
+     }
+-
+-    uint32_t responseLen = 0;
+-    const auto lenRead   = read(m_fd, &responseLen, sizeof(responseLen));
+-    if (lenRead != static_cast<ssize_t>(sizeof(responseLen))) {
+-        Log::logger->debug("roundtrip: failed reading length on fd {} read={} errno={} ({})", m_fd, lenRead, errno, strerror(errno));
++    auto parsed = parseResponse(response);
++    Log::logger->debug("greetd: response type={}", static_cast<int>(parsed.type));
++    if (parsed.type == EResponseType::INVALID)
++        closeConnection();
++    return parsed;
++}
++CGreetd::SResponse CGreetd::parseResponse(const std::string& wire) {
++    // Validate the complete JSON, bounded nesting, and reject duplicate keys.
++    bool                               valid = true;
++    std::vector<std::set<std::string>> keys;
++    auto                               callback = [&](int depth, Json::parse_event_t event, Json& value) {
++        if (depth > 8)
++            valid = false;
++        if (event == Json::parse_event_t::object_start)
++            keys.emplace_back();
++        if (event == Json::parse_event_t::key && !keys.back().insert(value.get<std::string>()).second)
++            valid = false;
++        if (event == Json::parse_event_t::object_end)
++            keys.pop_back();
++        return depth <= 8;
++    };
++    const auto object = Json::parse(wire, callback, false);
++    if (!valid || object.is_discarded() || !object.is_object())
+         return {};
+-    }
+-
+-    Log::logger->debug("roundtrip: response length {} bytes on fd {}", responseLen, m_fd);
+-
+-    std::string response(responseLen, '\0');
+-    const auto responseRead = read(m_fd, response.data(), response.size());
+-    if (responseRead != static_cast<ssize_t>(response.size())) {
+-        Log::logger->debug("roundtrip: failed reading payload on fd {} read={} expected={} errno={} ({})", m_fd, responseRead, response.size(), errno,
+-                                   strerror(errno));
++    const auto string = [&](const char* key) -> std::optional<std::string> {
++        const auto it = object.find(key);
++        if (it == object.end() || !it->is_string())
++            return std::nullopt;
++        return it->get<std::string>();
++    };
++    const auto type = string("type");
++    if (!type)
+         return {};
+-    }
+-
+-    Log::logger->debug("roundtrip: raw response: {}", response);
+-    Log::logger->debug("roundtrip: complete response on fd {}", m_fd);
+-    return parseResponse(response);
+-}
+-
+-std::string CGreetd::escapeJson(const std::string& value) {
+-    std::string escaped;
+-    escaped.reserve(value.size());
+-
+-    for (const auto ch : value) {
+-        switch (ch) {
+-            case '\\': escaped += "\\\\"; break;
+-            case '"': escaped += "\\\""; break;
+-            case '\n': escaped += "\\n"; break;
+-            case '\r': escaped += "\\r"; break;
+-            case '\t': escaped += "\\t"; break;
+-            default: escaped += ch; break;
+-        }
+-    }
+-
+-    return escaped;
+-}
+-
+-std::string CGreetd::extractJsonString(const std::string& json, const std::string& key) {
+-    const auto keyPattern = std::format("\"{}\"", key);
+-    const auto keyPos     = json.find(keyPattern);
+-    if (keyPos == std::string::npos)
+-        return "";
+-
+-    const auto colonPos = json.find(':', keyPos + keyPattern.size());
+-    if (colonPos == std::string::npos)
+-        return "";
+-
+-    const auto firstQuote = json.find('"', colonPos + 1);
+-    if (firstQuote == std::string::npos)
+-        return "";
+-
+-    std::string value;
+-    bool        escaped = false;
+-    for (size_t i = firstQuote + 1; i < json.size(); ++i) {
+-        const auto ch = json[i];
+-        if (escaped) {
+-            switch (ch) {
+-                case 'n': value.push_back('\n'); break;
+-                case 'r': value.push_back('\r'); break;
+-                case 't': value.push_back('\t'); break;
+-                default: value.push_back(ch); break;
+-            }
+-            escaped = false;
+-            continue;
+-        }
+-
+-        if (ch == '\\') {
+-            escaped = true;
+-            continue;
+-        }
+-
+-        if (ch == '"')
+-            break;
+-
+-        value.push_back(ch);
+-    }
+-
+-    return value;
+-}
+-
+-CGreetd::SResponse CGreetd::parseResponse(const std::string& json) {
+     SResponse response;
+-
+-    const auto type = extractJsonString(json, "type");
+-    if (type == "success")
++    if (*type == "success")
+         response.type = EResponseType::SUCCESS;
+-    else if (type == "error")
+-        response.type = EResponseType::ERROR;
+-    else if (type == "auth_message")
+-        response.type = EResponseType::AUTH_MESSAGE;
+-    else
+-        return response;
+-
+-    response.errorType   = extractJsonString(json, "error_type");
+-    response.description = extractJsonString(json, "description");
+-    response.authMessage = extractJsonString(json, "auth_message");
+-
+-    const auto authType = extractJsonString(json, "auth_message_type");
+-    if (authType == "visible")
+-        response.authType = EAuthMessageType::VISIBLE;
+-    else if (authType == "secret")
+-        response.authType = EAuthMessageType::SECRET;
+-    else if (authType == "info")
+-        response.authType = EAuthMessageType::INFO;
+-    else if (authType == "error")
+-        response.authType = EAuthMessageType::ERROR;
+-
++    else if (*type == "error") {
++        const auto error = string("error_type"), description = string("description");
++        if (!error || !description || (*error != "auth_error" && *error != "error"))
++            return {};
++        response.type        = EResponseType::ERROR;
++        response.errorType   = *error;
++        response.description = *description;
++    } else if (*type == "auth_message") {
++        const auto auth = string("auth_message_type"), message = string("auth_message");
++        if (!auth || !message)
++            return {};
++        if (*auth == "visible")
++            response.authType = EAuthMessageType::VISIBLE;
++        else if (*auth == "secret")
++            response.authType = EAuthMessageType::SECRET;
++        else if (*auth == "info")
++            response.authType = EAuthMessageType::INFO;
++        else if (*auth == "error")
++            response.authType = EAuthMessageType::ERROR;
++        else
++            return {};
++        response.type        = EResponseType::AUTH_MESSAGE;
++        response.authMessage = *message;
++    }
+     return response;
+ }
+--- a/src/auth/Greetd.hpp
++++ b/src/auth/Greetd.hpp
+@@ -6,10 +6,32 @@
+ #include <condition_variable>
+ #include <mutex>
+ #include <thread>
++#include <functional>
++#ifdef HSD_STARTUP_STATUS
++#include <startup_status.hpp>
++#endif
++
++// The native UI adapter also gives protocol tests the real conversation worker
++// without constructing a compositor or invoking the host authentication stack.
++struct SGreetdUI {
++    std::string                                                                             defaultUser;
++    std::function<void(std::string, bool, std::function<void()>)>                           prompt;
++    std::function<void(std::string, bool, std::string, std::string, std::function<void()>)> failure;
++    std::function<void(std::string)>                                                        username;
++    std::function<void()>                                                                   clearInput;
++    std::function<std::string()>                                                            session;
++    std::function<std::vector<std::string>()>                                               environment;
++    std::function<void()>                                                                   unlock;
++#ifdef HSD_STARTUP_STATUS
++    std::function<HsdLogin::Reply(const HsdLogin::Request&, HsdLogin::Deadline, const std::atomic_bool*)> startupStatus;
++    std::function<void(HsdLogin::Notice)>                                                   startupNotice;
++#endif
++};
+ 
+ class CGreetd : public IAuthImplementation {
+   public:
+-    CGreetd() = default;
++    CGreetd();
++    explicit CGreetd(SGreetdUI ui);
+     ~CGreetd() override;
+ 
+     eAuthImplementations       getImplType() override;
+@@ -19,6 +41,7 @@
+     std::optional<std::string> getLastFailText() override;
+     std::optional<std::string> getLastPrompt() override;
+     void                       terminate() override;
++    void                       cancelConversation();
+     enum class EResponseType {
+         INVALID = 0,
+         SUCCESS,
+@@ -43,49 +66,63 @@
+     };
+ 
+   private:
+-
+-    void      setPrompt(const std::string& prompt, bool secret);
+-    void      requestPrompt(const std::string& prompt, bool secret);
+-    void      setUnavailable(const std::string& reason);
+-    std::string resolvePrompt(const std::string& prompt, bool secret) const;
+-    void      startConversation();
+-    void      runConversation();
+-    void      runConversationThread();
+-    std::string waitForInput();
+-    void      handleResponse(const SResponse& response);
+-    void      failAndReset(const std::string& failText, bool cancelSession, bool repromptUsername = true, bool cooldown = false);
+-    void      dispatchPromptToMainThread(std::string prompt, bool secretInput);
+-    void      dispatchFailResetToMainThread(std::string prompt, bool secretInput, std::string username, std::string inputBuffer, std::string failText);
+-    bool      wasWaitingForSecret();
+-    bool      shouldRepromptUsername(const std::string& failText) const;
+-    bool      isCooldownMessage(const std::string& failText) const;
+-    std::string normalizeFailText(const std::string& failText) const;
+-
+-    bool      connectToServer();
+-    SResponse createSession(const std::string& username);
+-    SResponse postResponse(const std::string& response);
+-    SResponse startSession(const std::string& command, const std::vector<std::string>& env);
+-    SResponse cancelSession();
+-    SResponse roundtrip(const std::string& payload);
+-
+-    static std::string escapeJson(const std::string& value);
+-    static std::string extractJsonString(const std::string& json, const std::string& key);
+-    static SResponse   parseResponse(const std::string& json);
+-
+-    std::thread m_worker;
+-    std::mutex  m_stateMutex;
+-    std::mutex  m_inputMutex;
+-    std::condition_variable m_inputCV;
+-    std::string m_pendingInput;
+-    bool        m_inputReady         = false;
+-    bool        m_conversationActive = false;
+-    std::atomic_bool m_terminating   = false;
+-    bool        m_waitingForServer = false;
+-    bool        m_waitingForUser   = true;
+-    bool        m_waitingForSecret = false;
+-    bool        m_available        = true;
+-    std::string m_lastFail         = "";
+-    std::string m_lastPrompt       = "Username";
+-    std::string m_username         = "";
+-    int         m_fd               = -1;
++    void                                setPrompt(const std::string& prompt, bool secret);
++    void                                requestPrompt(const std::string& prompt, bool secret);
++    void                                setUnavailable(const std::string& reason);
++    std::string                         resolvePrompt(const std::string& prompt, bool secret) const;
++    void                                startConversation();
++    void                                runConversation();
++    void                                runConversationThread();
++    std::string                         waitForInput();
++    void                                handleResponse(const SResponse& response);
++    void                                failAndReset(const std::string& failText, bool cancelSession);
++
++    bool                                connectToServer();
++    SResponse                           createSession(const std::string& username);
++    SResponse                           postResponse(const std::optional<std::string>& response);
++    SResponse                           startSession(const std::string& command, const std::vector<std::string>& env);
++    SResponse                           cancelSession();
++    SResponse                           roundtrip(const std::string& payload);
++
++    static SResponse                    parseResponse(const std::string& json);
++    void                                closeConnection();
++    bool                                transfer(void* bytes, size_t size, bool writing, std::chrono::steady_clock::time_point deadline);
++
++    SGreetdUI                           m_ui;
++#ifdef HSD_STARTUP_STATUS
++    void                                takeStartupNotice();
++    void                                armStartupStatus();
++    void                                cancelStartupStatus();
++    std::thread                         m_noticeWorker;
++    std::optional<HsdLogin::Reply>       m_startupAttempt;
++    bool                                m_noticeStarted = false;
++    bool                                m_noticeTaking = false;
++#endif
++    std::string                         m_selectedCommand;
++    std::vector<std::string>            m_selectedEnvironment;
++    std::shared_ptr<std::atomic_size_t> m_promptGeneration = std::make_shared<std::atomic_size_t>(0);
++    bool                                m_sessionMayExist  = false;
++    bool                                m_sessionStarted   = false;
++    bool                                m_cleaningUp       = false;
++    bool                                m_failureApplied   = false;
++    bool                                m_startingSession  = false;
++    void                                cleanupSession();
++    std::mutex                          m_socketMutex;
++
++    std::thread                         m_worker;
++    std::mutex                          m_stateMutex;
++    std::mutex                          m_inputMutex;
++    std::condition_variable             m_inputCV;
++    std::string                         m_pendingInput;
++    bool                                m_inputReady         = false;
++    bool                                m_conversationActive = false;
++    std::atomic_bool                    m_terminating        = false;
++    bool                                m_waitingForServer   = false;
++    bool                                m_waitingForUser     = true;
++    bool                                m_waitingForSecret   = false;
++    bool                                m_available          = true;
++    std::string                         m_lastFail           = "";
++    std::string                         m_lastPrompt         = "Username";
++    std::string                         m_username           = "";
++    int                                 m_fd                 = -1;
+ };
+--- a/src/core/Timer.cpp
++++ b/src/core/Timer.cpp
+@@ -18,6 +18,11 @@
+ }
+ 
+ void CTimer::call(ASP<CTimer> self) {
++    if (wasCancelled)
++        return;
++    // Consume before the callback: forced refreshes can retain this timer in
++    // another snapshot while the callback plants its next recurring timer.
++    wasCancelled = true;
+     cb(self, data);
+ }
+ 
+--- a/src/core/hyprlock.hpp
++++ b/src/core/hyprlock.hpp
+@@ -60,6 +60,10 @@
+     void                       setTargetUsername(const std::string& username);
+     void                       clearTargetUsername();
+     const std::string&         getTargetUsername();
++#ifdef HSD_STARTUP_STATUS
++    void                       setStartupNotice(const std::string& notice);
++    const std::string&          getStartupNotice();
++#endif
+     // Batch-update all greeter UI state atomically, then render once.
+     // Prevents partial renders where the prompt shows stale "Validating..."
+     // while the username has already changed.
+@@ -136,6 +140,9 @@
+         std::vector<SGreeterSession> sessions            = {};
+         size_t                      selectedSessionIndex = 0;
+     } m_sGreeterState;
++#ifdef HSD_STARTUP_STATUS
++    std::string m_startupNotice;
++#endif
+ 
+     struct {
+         std::mutex              timersMutex;
+--- a/src/renderer/AsyncResourceManager.cpp
++++ b/src/renderer/AsyncResourceManager.cpp
+@@ -41,14 +41,14 @@
+ ResourceID CAsyncResourceManager::requestText(const CTextResource::STextResourceData& params, const AWP<IWidget>& widget) {
+     const auto RESOURCEID = resourceIDForTextRequest(params);
+     if (request(RESOURCEID, widget)) {
+-        Log::logger->log(Log::TRACE, "Reusing text resource \"{}\" (resourceID: {})", params.text, RESOURCEID);
++        Log::logger->log(Log::TRACE, "Reusing text resource");
+         return RESOURCEID;
+     }
+ 
+     auto                                 resource = makeAtomicShared<CTextResource>(CTextResource::STextResourceData{params});
+     CAtomicSharedPointer<IAsyncResource> resourceGeneric{resource};
+ 
+-    Log::logger->log(Log::TRACE, "Requesting text resource \"{}\" (resourceID: {})", params.text, RESOURCEID);
++    Log::logger->log(Log::TRACE, "Requesting text resource");
+     enqueue(RESOURCEID, resourceGeneric, widget);
+     return RESOURCEID;
+ }
+@@ -56,14 +56,14 @@
+ ResourceID CAsyncResourceManager::requestTextCmd(const CTextResource::STextResourceData& params, size_t revision, const AWP<IWidget>& widget) {
+     const auto RESOURCEID = resourceIDForTextCmdRequest(params, revision);
+     if (request(RESOURCEID, widget)) {
+-        Log::logger->log(Log::TRACE, "Reusing text cmd resource \"{}\" revision {} (resourceID: {})", params.text, revision, RESOURCEID);
++        Log::logger->log(Log::TRACE, "Reusing text command resource");
+         return RESOURCEID;
+     }
+ 
+     auto                                 resource = makeAtomicShared<CTextCmdResource>(CTextResource::STextResourceData{params});
+     CAtomicSharedPointer<IAsyncResource> resourceGeneric{resource};
+ 
+-    Log::logger->log(Log::TRACE, "Requesting text cmd resource \"{}\" revision {} (resourceID: {})", params.text, revision, RESOURCEID);
++    Log::logger->log(Log::TRACE, "Requesting text command resource");
+     enqueue(RESOURCEID, resourceGeneric, widget);
+     return RESOURCEID;
+ }
+@@ -169,7 +169,7 @@
+     preload->second.refs--;
+ 
+     if (preload->second.refs == 0) {
+-        Log::logger->log(Log::TRACE, "Releasing resourceID: {}!", preload->first);
++        Log::logger->log(Log::TRACE, "Releasing resource");
+         m_assets.erase(preload->first);
+     }
+ }
+@@ -196,7 +196,7 @@
+         // Asset currently in-flight. Add the widget reference to in order for the callback to get dispatched later.
+         m_resourcesMutex.lock();
+         if (!m_resources.contains(id)) {
+-            Log::logger->log(Log::ERR, "In-flight resourceID: {} not found! This is a bug.", id);
++            Log::logger->log(Log::ERR, "In-flight resource not found! This is a bug.");
+             m_resourcesMutex.unlock();
+             return true;
+         }
+@@ -208,8 +208,6 @@
+ }
+ 
+ void CAsyncResourceManager::enqueue(ResourceID resourceID, const ASP<IAsyncResource>& resource, const AWP<IWidget>& widget) {
+-    m_gatherer.enqueue(resource);
+-
+     m_resourcesMutex.lock();
+     if (m_resources.contains(resourceID))
+         Log::logger->log(Log::ERR, "Resource already enqueued! This is a bug.");
+@@ -229,6 +227,9 @@
+             },
+             (void*)resourceID);
+     });
++
++    // Publish bookkeeping and the listener before the worker can finish.
++    m_gatherer.enqueue(resource);
+ }
+ 
+ void CAsyncResourceManager::onResourceFinished(ResourceID id) {
+@@ -249,7 +250,7 @@
+     if (!RESOURCE || !RESOURCE->m_asset.cairoSurface)
+         return;
+ 
+-    Log::logger->log(Log::TRACE, "Resource to texture id:{}", id);
++    Log::logger->log(Log::TRACE, "Converting resource to texture");
+ 
+     g_pEGL->makeCurrent(nullptr);
+ 
+@@ -262,7 +263,7 @@
+     const GLint          glType        = CAIROFORMAT == CAIRO_FORMAT_RGB96F ? GL_FLOAT : GL_UNSIGNED_BYTE;
+ 
+     if (SURFACESTATUS != CAIRO_STATUS_SUCCESS) {
+-        Log::logger->log(Log::ERR, "resourceID: {} invalid ({})", id, cairo_status_to_string(SURFACESTATUS));
++        Log::logger->log(Log::ERR, "Invalid resource ({})", cairo_status_to_string(SURFACESTATUS));
+         texture->m_iType = TEXTURE_INVALID;
+     }
+ 
+--- a/src/renderer/widgets/IWidget.cpp
++++ b/src/renderer/widgets/IWidget.cpp
+@@ -182,29 +182,16 @@
+         (HRS < 12 ? " AM" : " PM");
+ }
+ 
++#include "../../auth/AuthPresentation.hpp"
++
+ IWidget::SFormatResult IWidget::formatString(std::string in) {
+-    Log::logger->debug("formatString: input='{}'", in);
++    const bool commandTemplate = AuthPresentation::isCommandTemplate(in);
++    const bool authFields = AuthPresentation::containsAuthField(in);
+ 
+     IWidget::SFormatResult result;
+-    if (in.contains("$GREETD_USER")) {
+-        Log::logger->debug("formatString: found $GREETD_USER, targetUsername='{}'", g_pHyprlock->getTargetUsername());
+-        if (g_pHyprlock->getTargetUsername().empty())
+-            in = "";
+-        else
+-            replaceInString(in, "$GREETD_USER", g_pHyprlock->getTargetUsername());
+-        Log::logger->debug("formatString: $GREETD_USER formatted='{}'", in);
+-        result.allowForceUpdate = true;
+-    }
+-
+-    if (in.contains("$GREETD_PROMPT")) {
+-        replaceInString(in, "$GREETD_PROMPT", g_pHyprlock->getGreeterPrompt());
+-        result.allowForceUpdate = true;
+-    }
+-
+-    if (in.contains("$GREETD_SESSION")) {
+-        replaceInString(in, "$GREETD_SESSION", g_pHyprlock->getSelectedSessionName());
+-        result.allowForceUpdate = true;
+-    }
++    // Auth fields are presentation-only, never shell syntax, even in a trusted
++    // package template. Classify before any substitution can manufacture cmd[].
++    if (commandTemplate && authFields) return result;
+     replaceInString(in, "<br/>", std::string{"\n"});
+ 
+     if (in.contains("$TIME12")) {
+@@ -227,37 +214,7 @@
+         result.allowForceUpdate = true;
+     }
+ 
+-    if (in.contains("$FAIL")) {
+-        const auto FAIL = g_pAuth->getCurrentFailText();
+-        replaceInString(in, "$FAIL", FAIL);
+-        result.allowForceUpdate = true;
+-    }
+-
+-    if (in.contains("$PAMFAIL")) {
+-        const auto FAIL = g_pAuth->getFailText(AUTH_IMPL_PAM);
+-        replaceInString(in, "$PAMFAIL", FAIL.value_or(""));
+-        result.allowForceUpdate = true;
+-    }
+-
+-    if (in.contains("$PAMPROMPT")) {
+-        const auto PROMPT = g_pAuth->getPrompt(AUTH_IMPL_PAM);
+-        replaceInString(in, "$PAMPROMPT", PROMPT.value_or(""));
+-        result.allowForceUpdate = true;
+-    }
+-
+-    if (in.contains("$FPRINTFAIL")) {
+-        const auto FPRINTFAIL = g_pAuth->getFailText(AUTH_IMPL_FINGERPRINT);
+-        replaceInString(in, "$FPRINTFAIL", FPRINTFAIL.value_or(""));
+-        result.allowForceUpdate = true;
+-    }
+-
+-    if (in.contains("$FPRINTPROMPT")) {
+-        const auto FPRINTPROMPT = g_pAuth->getPrompt(AUTH_IMPL_FINGERPRINT);
+-        replaceInString(in, "$FPRINTPROMPT", FPRINTPROMPT.value_or(""));
+-        result.allowForceUpdate = true;
+-    }
+-
+-    if (in.starts_with("cmd[") && in.contains("]")) {
++    if (commandTemplate) {
+         // this is a command
+         CVarList vars(in.substr(4, in.find_first_of(']') - 4), 0, ',', true);
+ 
+@@ -281,6 +238,18 @@
+         result.cmd          = true;
+     }
+ 
++    if (authFields) {
++        const std::array<std::string, AuthPresentation::fields.size()> values{g_pHyprlock->getTargetUsername(), g_pHyprlock->getGreeterPrompt(),
++            g_pHyprlock->getSelectedSessionName(), g_pAuth->getCurrentFailText(), g_pAuth->getFailText(AUTH_IMPL_PAM).value_or(""),
++            g_pAuth->getPrompt(AUTH_IMPL_PAM).value_or(""), g_pAuth->getFailText(AUTH_IMPL_FINGERPRINT).value_or(""),
++            g_pAuth->getPrompt(AUTH_IMPL_FINGERPRINT).value_or("")
++#ifdef HSD_STARTUP_STATUS
++            , g_pHyprlock->getStartupNotice()
++#endif
++        };
++        in = AuthPresentation::expand(in, values);
++        result.allowForceUpdate = true;
++    }
+     result.formatted = in;
+     return result;
+ }
+--- a/src/renderer/widgets/Label.cpp
++++ b/src/renderer/widgets/Label.cpp
+@@ -191,11 +191,11 @@
+ }
+ 
+ void CLabel::onAssetUpdate(ResourceID id, ASP<CTexture> newAsset) {
+-    Log::logger->log(Log::TRACE, "Label update for resourceID {}", id);
++    Log::logger->log(Log::TRACE, "Label resource updated");
+     m_pendingResource = false;
+ 
+     if (!newAsset)
+-        Log::logger->log(Log::ERR, "asset update failed, resourceID: {} not available on update!", id);
++        Log::logger->log(Log::ERR, "Label asset unavailable on update");
+     else if (newAsset->m_iType == TEXTURE_INVALID) {
+         g_asyncResourceManager->unload(newAsset);
+         Log::logger->log(Log::ERR, "New image asset has an invalid texture!");
+--- a/src/renderer/widgets/PasswordInputField.cpp
++++ b/src/renderer/widgets/PasswordInputField.cpp
+@@ -1,4 +1,5 @@
+ #include "PasswordInputField.hpp"
++#include "../../auth/AuthPresentation.hpp"
+ #include "../AsyncResourceManager.hpp"
+ #include "../Renderer.hpp"
+ #include "../../core/hyprlock.hpp"
+@@ -227,8 +228,7 @@
+     const auto currentTargetUsername = g_pHyprlock->getTargetUsername();
+     if (checkWaiting != lastLoggedCheckWaiting || displayFail != lastLoggedDisplayFail || inputHidden != lastLoggedInputHidden ||
+         passwordLength != lastLoggedPasswordLength || currentPrompt != lastLoggedPrompt || currentTargetUsername != lastLoggedTargetUsername) {
+-        logPasswordFieldDebug(std::format("draw state: waiting={} display_fail={} input_hidden={} password_length={} prompt='{}' target_user='{}'", checkWaiting,
+-                                          displayFail, inputHidden, passwordLength, currentPrompt, currentTargetUsername));
++        logPasswordFieldDebug(std::format("draw state: waiting={} display_fail={} input_hidden={}", checkWaiting, displayFail, inputHidden));
+         lastLoggedCheckWaiting   = checkWaiting;
+         lastLoggedDisplayFail    = displayFail;
+         lastLoggedInputHidden    = inputHidden;
+@@ -434,15 +434,14 @@
+     }
+ 
+     const std::string newText = formatString(templateText).formatted;
+-    logPasswordFieldDebug(std::format("updatePlaceholder: display_fail={} waiting={} input_hidden={} template='{}' rendered='{}'", displayFail, checkWaiting, inputHidden,
+-                                      templateText, newText));
++    logPasswordFieldDebug(std::format("updatePlaceholder: display_fail={} waiting={} input_hidden={}", displayFail, checkWaiting, inputHidden));
+ 
+     // if the text is unchanged we don't need to do anything, unless we are swapping font color
+     const auto ALLOWCOLORSWAP = outThick == 0 && colorConfig.swapFont;
+     if (!ALLOWCOLORSWAP && newText == placeholder.currentText)
+         return;
+ 
+-    Log::logger->log(Log::INFO, "Updating placeholder text: {}", newText);
++    Log::logger->log(Log::INFO, "Updating placeholder text");
+     placeholder.currentText = newText;
+     placeholder.asset       = nullptr;
+ 
+@@ -482,7 +481,7 @@
+     inputText.asset       = nullptr;
+ 
+     Hyprgraphics::CTextResource::STextResourceData request;
+-    request.text     = currentInput;
++    request.text     = AuthPresentation::escapeMarkup(currentInput);
+     request.font     = fontFamily;
+     request.color    = colorState.font.asRGB();
+     request.fontSize = (int)size->value().y / 4;
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -25,8 +25,11 @@
+ add_executable(test_MiscFunctions test_MiscFunctions.cpp)
+ target_link_libraries(test_MiscFunctions PRIVATE GTest::GTest GTest::Main)
+ 
+-add_executable(test_Greetd test_Greetd.cpp)
+-target_link_libraries(test_Greetd PRIVATE GTest::GTest GTest::Main)
++add_executable(test_Greetd test_Greetd.cpp ../src/auth/Greetd.cpp)
++target_link_libraries(test_Greetd PRIVATE GTest::GTest GTest::Main PkgConfig::deps Threads::Threads nlohmann_json::nlohmann_json)
++if(TARGET hsd-startup-status)
++  target_link_libraries(test_Greetd PRIVATE hsd-startup-status)
++endif()
+ 
+ add_executable(test_MiscFunctionsExtra test_MiscFunctions_extra.cpp)
+ target_link_libraries(test_MiscFunctionsExtra PRIVATE GTest::GTest GTest::Main)
+@@ -43,6 +46,8 @@
+ add_test(NAME Timer COMMAND test_Timer)
+ add_test(NAME MiscFunctions COMMAND test_MiscFunctions)
+ add_test(NAME Greetd COMMAND test_Greetd)
++set_tests_properties(Greetd PROPERTIES TIMEOUT 60)
++add_test(NAME GreetdNativeSourceGuards COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/auth_source_guards.cmake)
+ add_test(NAME MiscFunctionsExtra COMMAND test_MiscFunctionsExtra)
+ add_test(NAME Log COMMAND test_Log)
+ add_test(NAME StringUtils COMMAND test_StringUtils)
+@@ -50,3 +55,21 @@
+ add_executable(test_LabelFeatures test_LabelFeatures.cpp)
+ target_link_libraries(test_LabelFeatures PRIVATE GTest::GTest GTest::Main PkgConfig::deps)
+ add_test(NAME LabelFeatures COMMAND test_LabelFeatures)
++
++# Exercise the actual enqueue body without initializing EGL, Wayland, or auth.
++# Extract at configure time so the fixture cannot silently diverge from it.
++set(resource_manager_source "${CMAKE_SOURCE_DIR}/src/renderer/AsyncResourceManager.cpp")
++set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${resource_manager_source}")
++file(READ "${resource_manager_source}" resource_manager_contents)
++string(FIND "${resource_manager_contents}" "void CAsyncResourceManager::enqueue(" enqueue_start)
++string(FIND "${resource_manager_contents}" "void CAsyncResourceManager::onResourceFinished(" enqueue_end)
++if(enqueue_start LESS 0 OR enqueue_end LESS enqueue_start)
++  message(FATAL_ERROR "Cannot locate production resource enqueue body for its regression test")
++endif()
++math(EXPR enqueue_length "${enqueue_end} - ${enqueue_start}")
++string(SUBSTRING "${resource_manager_contents}" ${enqueue_start} ${enqueue_length} enqueue_body)
++file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/resource_enqueue_body.inc" CONTENT "${enqueue_body}")
++add_executable(test_AsyncResourceOrder test_AsyncResourceOrder.cpp)
++target_include_directories(test_AsyncResourceOrder PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
++target_link_libraries(test_AsyncResourceOrder PRIVATE GTest::GTest GTest::Main PkgConfig::deps)
++add_test(NAME AsyncResourceOrder COMMAND test_AsyncResourceOrder)
+--- a/tests/test_Greetd.cpp
++++ b/tests/test_Greetd.cpp
+@@ -1,386 +1,1210 @@
++#include "../src/auth/Greetd.hpp"
++#include "../src/auth/AuthPresentation.hpp"
++#include "../src/helpers/Log.hpp"
+ #include <gtest/gtest.h>
+-#include <string>
+-#include <vector>
++#include <nlohmann/json.hpp>
++#include <atomic>
++#include <chrono>
+ #include <cstring>
+-#include <algorithm>
+-#include <cctype>
++#include <filesystem>
++#include <fstream>
++#include <future>
++#include <poll.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <unistd.h>
++#include "StartupStatusFixture.hpp"
++#include "../src/auth/StartupNotice.hpp"
++using Json = nlohmann::json;
++using namespace std::chrono_literals;
+ 
+ namespace {
+-
+-enum class EResponseType {
+-    INVALID = 0,
+-    SUCCESS,
+-    ERROR,
+-    AUTH_MESSAGE,
+-};
+-
+-enum class EAuthMessageType {
+-    INVALID = 0,
+-    VISIBLE,
+-    SECRET,
+-    INFO,
+-    ERROR,
+-};
+-
+-struct SResponse {
+-    EResponseType    type        = EResponseType::INVALID;
+-    EAuthMessageType authType    = EAuthMessageType::INVALID;
+-    std::string      authMessage = "";
+-    std::string      errorType   = "";
+-    std::string      description = "";
+-};
+-
+-std::string escapeJson(const std::string& value) {
+-    std::string escaped;
+-    escaped.reserve(value.size());
+-
+-    for (const auto ch : value) {
+-        switch (ch) {
+-            case '\\': escaped += "\\\\"; break;
+-            case '"': escaped += "\\\""; break;
+-            case '\n': escaped += "\\n"; break;
+-            case '\r': escaped += "\\r"; break;
+-            case '\t': escaped += "\\t"; break;
+-            default: escaped += ch; break;
++    bool eventually(std::function<bool()> condition) {
++        const auto deadline = std::chrono::steady_clock::now() + 3s;
++        while (std::chrono::steady_clock::now() < deadline) {
++            if (condition())
++                return true;
++            std::this_thread::sleep_for(1ms);
+         }
++        return false;
+     }
+-
+-    return escaped;
+-}
+-
+-std::string extractJsonString(const std::string& json, const std::string& key) {
+-    const auto keyPattern = std::format("\"{}\":", key);
+-    const auto keyPos     = json.find(keyPattern);
+-    if (keyPos == std::string::npos)
+-        return "";
+-
+-    const auto colonPos = keyPos + keyPattern.size() - 1;
+-    const auto firstQuote = json.find('"', colonPos + 1);
+-    if (firstQuote == std::string::npos)
+-        return "";
+-
+-    std::string value;
+-    bool        escaped = false;
+-    for (size_t i = firstQuote + 1; i < json.size(); ++i) {
+-        const auto ch = json[i];
+-        if (escaped) {
+-            switch (ch) {
+-                case 'n': value.push_back('\n'); break;
+-                case 'r': value.push_back('\r'); break;
+-                case 't': value.push_back('\t'); break;
+-                default: value.push_back(ch); break;
++    struct Peer {
++        int                 fd;
++        std::optional<Json> buffered;
++        void                exact(void* buffer, size_t length) {
++            char* bytes = static_cast<char*>(buffer);
++            while (length) {
++                auto count = recv(fd, bytes, length, 0);
++                if (count <= 0)
++                    throw std::runtime_error("fake peer read failed");
++                bytes += count;
++                length -= count;
+             }
+-            escaped = false;
+-            continue;
+         }
+-
+-        if (ch == '\\') {
+-            escaped = true;
+-            continue;
++        Json request() {
++            if (buffered) {
++                auto result = *buffered;
++                buffered.reset();
++                return result;
++            }
++            uint32_t size{};
++            exact(&size, sizeof(size));
++            if (size > 65536)
++                throw std::runtime_error("oversize client frame");
++            std::string body(size, '\0');
++            exact(body.data(), body.size());
++            return Json::parse(body);
+         }
++        void bytes(const void* data, size_t count, bool fragment = true) {
++            auto cursor = static_cast<const char*>(data);
++            while (count) {
++                const auto sent = send(fd, cursor, fragment ? 1 : count, MSG_NOSIGNAL);
++                if (sent <= 0)
++                    throw std::runtime_error("fake peer send failed");
++                cursor += sent;
++                count -= sent;
++                if (fragment)
++                    std::this_thread::sleep_for(50us);
++            }
++        }
++        void wire(std::string body) {
++            const uint32_t size = body.size();
++            bytes(&size, sizeof(size));
++            bytes(body.data(), body.size());
++        }
++        void response(Json response) {
++            wire(response.dump());
++        }
++        void message(std::string kind, std::string text) {
++            response({{"type", "auth_message"}, {"auth_message_type", kind}, {"auth_message", text}});
++        }
++        void success() {
++            response({{"type", "success"}});
++        }
++    };
+ 
+-        if (ch == '"')
+-            break;
+-
+-        value.push_back(ch);
++    struct FakeGreetd {
++        std::string                directory, path;
++        std::optional<std::string> previous;
++        int                        listener       = -1;
++        std::atomic_int            peer           = -1;
++        std::atomic_int            cleanupReplies = 0;
++        std::atomic_bool           stopped = false, scriptDone = false;
++        std::atomic_bool           scriptFailed = false;
++        std::function<void()>      onCleanup;
++        std::function<bool(Peer)> customCleanup;
++        std::thread                worker;
++        std::exception_ptr         failure;
++        explicit FakeGreetd(std::function<void(Peer)> script, int connections = 1) {
++            char pattern[] = "/tmp/hyprlogin-fake-XXXXXX";
++            auto root      = mkdtemp(pattern);
++            if (!root)
++                throw std::runtime_error("mkdtemp failed");
++            directory = root;
++            path      = directory + "/ipc";
++            if (const char* old = getenv("GREETD_SOCK"))
++                previous = old;
++            setenv("GREETD_SOCK", path.c_str(), 1);
++            listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
++            sockaddr_un address{};
++            address.sun_family = AF_UNIX;
++            memcpy(address.sun_path, path.c_str(), path.size() + 1);
++            if (bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) || listen(listener, 4))
++                throw std::runtime_error("fake socket setup failed");
++            worker = std::thread([this, script, connections] {
++                try {
++                    int i = 0;
++                    while (!stopped) {
++                        pollfd ready{listener, POLLIN, 0};
++                        if (poll(&ready, 1, 100) <= 0)
++                            continue;
++                        if (stopped)
++                            break;
++                        peer = accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
++                        if (peer < 0)
++                            throw std::runtime_error("fake accept failed");
++                        timeval timeout{3, 0};
++                        setsockopt(peer, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
++                        Peer       connection{peer};
++                        const auto first = connection.request();
++                        if (first["type"] == "cancel_session") {
++                            if (onCleanup)
++                                onCleanup();
++                            ++cleanupReplies;
++                            if (!customCleanup || customCleanup(connection)) connection.success();
++                        } else {
++                            if (i >= connections)
++                                throw std::runtime_error("unexpected extra auth session");
++                            connection.buffered = first;
++                            script(connection);
++                            if (++i == connections)
++                                scriptDone = true;
++                        }
++                        close(peer.exchange(-1));
++                    }
++                } catch (...) {
++                    failure      = std::current_exception();
++                    scriptFailed = true;
++                }
++            });
++        }
++        void join() {
++            EXPECT_TRUE(eventually([&] { return scriptDone.load() || scriptFailed.load(); }));
++            stopped = true;
++            shutdown(listener, SHUT_RDWR);
++            if (worker.joinable())
++                worker.join();
++            if (failure)
++                std::rethrow_exception(failure);
++        }
++        ~FakeGreetd() {
++            stopped = true;
++            shutdown(listener, SHUT_RDWR);
++            if (peer >= 0)
++                shutdown(peer, SHUT_RDWR);
++            if (worker.joinable())
++                worker.join();
++            if (peer >= 0)
++                close(peer);
++            close(listener);
++            unlink(path.c_str());
++            rmdir(directory.c_str());
++            if (previous)
++                setenv("GREETD_SOCK", previous->c_str(), 1);
++            else
++                unsetenv("GREETD_SOCK");
++        }
++    };
++    struct UI {
++        std::mutex                                mutex;
++        std::vector<std::pair<std::string, bool>> prompts;
++        std::atomic_int                           unlocked = 0, failures = 0;
++        std::string                               user;
++        std::string                               command = "/usr/bin/isolated-test-session";
++        std::vector<std::string>                  environment{"SYNTHETIC=1"};
++        SGreetdUI                                 hooks(std::string defaultUser = "") {
++            return {defaultUser,
++                    [this](std::string text, bool secret, std::function<void()> applied) {
++                        std::lock_guard lock(mutex);
++                        prompts.emplace_back(text, secret);
++                        applied();
++                    },
++                    [this](std::string, bool, std::string, std::string, std::function<void()> applied) {
++                        ++failures;
++                        applied();
++                    },
++                    [this](std::string value) { user = value; },
++                    [] {},
++                    [this] { return command; },
++                    [this] { return environment; },
++                    [this] { ++unlocked; }};
++        }
++        bool saw(std::string text, bool secret) {
++            std::lock_guard lock(mutex);
++            return std::ranges::find(prompts, std::pair{text, secret}) != prompts.end();
++        }
++    };
++    void expectStart(Peer peer) {
++        const auto request = peer.request();
++        EXPECT_EQ(request["type"], "start_session");
++        EXPECT_EQ(request["cmd"], Json::array({"/usr/bin/isolated-test-session"}));
++        EXPECT_EQ(request["env"], Json::array({"SYNTHETIC=1"}));
++        peer.success();
+     }
+-
+-    return value;
+ }
+ 
+-SResponse parseResponse(const std::string& json) {
+-    SResponse response;
+-
+-    const auto type = extractJsonString(json, "type");
+-    if (type == "success")
+-        response.type = EResponseType::SUCCESS;
+-    else if (type == "error")
+-        response.type = EResponseType::ERROR;
+-    else if (type == "auth_message")
+-        response.type = EResponseType::AUTH_MESSAGE;
+-    else
+-        return response;
+-
+-    response.errorType   = extractJsonString(json, "error_type");
+-    response.description = extractJsonString(json, "description");
+-    response.authMessage = extractJsonString(json, "auth_message");
+-
+-    const auto authType = extractJsonString(json, "auth_message_type");
+-    if (authType == "visible")
+-        response.authType = EAuthMessageType::VISIBLE;
+-    else if (authType == "secret")
+-        response.authType = EAuthMessageType::SECRET;
+-    else if (authType == "info")
+-        response.authType = EAuthMessageType::INFO;
+-    else if (authType == "error")
+-        response.authType = EAuthMessageType::ERROR;
+-
+-    return response;
+-}
+-
+-static const char* responseTypeName(EResponseType type) {
+-    switch (type) {
+-        case EResponseType::SUCCESS: return "success";
+-        case EResponseType::ERROR: return "error";
+-        case EResponseType::AUTH_MESSAGE: return "auth_message";
+-        case EResponseType::INVALID:
+-        default: return "invalid";
++TEST(GreetdProduction, FragmentedMultiPromptConversationAndAllVerbosityRedaction) {
++    UI                ui;
++    const std::string sentinel = "SYNTHETIC_PRIVATE_DO_NOT_LOG";
++    FakeGreetd        server([&](Peer peer) {
++        EXPECT_EQ(peer.request()["username"], sentinel);
++        peer.message("info", sentinel + " info");
++        EXPECT_TRUE(peer.request()["response"].is_null());
++        peer.message("error", sentinel + " advisory");
++        EXPECT_TRUE(peer.request()["response"].is_null());
++        peer.message("visible", sentinel + " identifier?");
++        EXPECT_EQ(peer.request()["response"], "visible answer");
++        peer.message("secret", sentinel + " PIN?");
++        EXPECT_EQ(peer.request()["response"], "PIN-123");
++        peer.message("secret", sentinel + " OTP?");
++        EXPECT_EQ(peer.request()["response"], "OTP-456");
++        peer.success();
++        expectStart(peer);
++    });
++    const auto        log = server.directory + "/debug.log";
++    Log::logger->setVerbose();
++    Log::logger->setDebugMode(true, log);
++    testing::internal::CaptureStdout();
++    testing::internal::CaptureStderr();
++    CGreetd auth(ui.hooks());
++    auth.init();
++    auth.handleInput(sentinel);
++    EXPECT_TRUE(eventually([&] { return ui.saw(sentinel + " identifier?", false); }));
++    auth.handleInput("visible answer");
++    EXPECT_TRUE(eventually([&] { return ui.saw(sentinel + " PIN?", true); }));
++    auth.handleInput("PIN-123");
++    EXPECT_TRUE(eventually([&] { return ui.saw(sentinel + " OTP?", true); }));
++    auth.handleInput("OTP-456");
++    EXPECT_TRUE(eventually([&] { return ui.unlocked == 1; }));
++    auth.terminate();
++    server.join();
++    std::ifstream     file(log);
++    const std::string disk{std::istreambuf_iterator<char>(file), {}};
++    const auto        output = testing::internal::GetCapturedStdout() + testing::internal::GetCapturedStderr() + disk;
++    EXPECT_EQ(output.find(sentinel), std::string::npos);
++    EXPECT_EQ(output.find("PIN-123"), std::string::npos);
++    EXPECT_EQ(output.find("OTP-456"), std::string::npos);
++    EXPECT_EQ(output.find("visible answer"), std::string::npos);
++    EXPECT_NE(output.find("greetd: response type="), std::string::npos);
++    Log::logger->setDebugMode(false);
++    unlink(log.c_str());
++}
++
++TEST(GreetdProduction, EscCancellationWakesPendingPromptAndAllowsNewUsername) {
++    UI               ui;
++    std::atomic_int  attempt     = 0;
++    std::atomic_bool configuring = false;
++    FakeGreetd       server(
++        [&](Peer peer) {
++            EXPECT_EQ(peer.request()["type"], "create_session");
++            // Actual greetd retains configuring state after clean connection EOF.
++            EXPECT_FALSE(configuring.exchange(true));
++            if (++attempt == 1) {
++                peer.message("secret", "PIN?");
++                char byte;
++                EXPECT_EQ(recv(peer.fd, &byte, 1, 0), 0);
++            } else {
++                peer.success();
++                expectStart(peer);
++            }
++        },
++        2);
++    server.onCleanup = [&] { configuring = false; };
++    CGreetd auth(ui.hooks());
++    auth.init();
++    auth.handleInput("first-user");
++    ASSERT_TRUE(eventually([&] { return ui.saw("PIN?", true); }));
++    auto start = std::chrono::steady_clock::now();
++    auth.cancelConversation();
++    EXPECT_LT(std::chrono::steady_clock::now() - start, 1500ms);
++    EXPECT_EQ(server.cleanupReplies, 1);
++    auth.handleInput("second-user");
++    ASSERT_TRUE(eventually([&] { return ui.unlocked == 1; }));
++    auth.terminate();
++    server.join();
++}
++
++TEST(GreetdProduction, CancellationWakesSilentServerRead) {
++    UI               ui;
++    std::atomic_bool received = false;
++    FakeGreetd       server([&](Peer peer) {
++        peer.request();
++        received = true;
++        char byte;
++        EXPECT_EQ(recv(peer.fd, &byte, 1, 0), 0);
++    });
++    CGreetd          auth(ui.hooks());
++    auth.init();
++    auth.handleInput("fake-user");
++    ASSERT_TRUE(eventually([&] { return received.load(); }));
++    auto start = std::chrono::steady_clock::now();
++    auth.terminate();
++    EXPECT_LT(std::chrono::steady_clock::now() - start, 1500ms);
++    server.join();
++    EXPECT_EQ(server.cleanupReplies, 1);
++    EXPECT_EQ(ui.unlocked, 0);
++}
++
++TEST(GreetdProduction, RejectsMalformedJsonAndInvalidSchemasWithoutStartingSession) {
++    const std::vector<std::string> invalid = {R"({"type":"success")",
++                                              R"({"type":"success"} trailing)",
++                                              R"({"type":"error","type":"success"})",
++                                              R"({"type":"success","t\u0079pe":"success"})",
++                                              R"({"irrelevant":{"type":"success"}})",
++                                              R"({"type":42})",
++                                              R"([{"type":"success"}])",
++                                              R"({"type":"auth_message","auth_message_type":"secret","auth_message":null})",
++                                              R"({"type":"auth_message","auth_message_type":"unknown","auth_message":"x"})",
++                                              R"({"type":"error","error_type":"auth_error"})",
++                                              R"({"type":"success","bad":"\uD800"})",
++                                              R"({"type":"success","deep":[[[[[[[[[[0]]]]]]]]]]})"};
++    for (const auto& response : invalid) {
++        UI         ui;
++        FakeGreetd server([&](Peer peer) {
++            peer.request();
++            peer.wire(response);
++        });
++        CGreetd    auth(ui.hooks());
++        auth.init();
++        auth.handleInput("fake-user");
++        EXPECT_TRUE(eventually([&] { return ui.failures == 1 && !auth.checkWaiting(); }));
++        auth.terminate();
++        server.join();
++        EXPECT_EQ(ui.unlocked, 0);
+     }
+ }
+ 
+-static const char* authMessageTypeName(EAuthMessageType type) {
+-    switch (type) {
+-        case EAuthMessageType::VISIBLE: return "visible";
+-        case EAuthMessageType::SECRET: return "secret";
+-        case EAuthMessageType::INFO: return "info";
+-        case EAuthMessageType::ERROR: return "error";
+-        case EAuthMessageType::INVALID:
+-        default: return "invalid";
++TEST(GreetdProduction, RejectsOversizeZeroAndTruncatedFrames) {
++    for (uint32_t length : {0u, 65537u, 0xffffffffu, 40u}) {
++        UI         ui;
++        FakeGreetd server([&](Peer peer) {
++            peer.request();
++            peer.bytes(&length, sizeof(length));
++            if (length == 40)
++                peer.bytes("{", 1);
++        });
++        CGreetd    auth(ui.hooks());
++        auth.init();
++        auth.handleInput("fake-user");
++        EXPECT_TRUE(eventually([&] { return ui.failures == 1; }));
++        auth.terminate();
++        server.join();
++        EXPECT_EQ(ui.unlocked, 0);
+     }
+ }
+ 
+-bool shouldRepromptUsername(const std::string& failText) {
+-    std::string text = failText;
+-    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+-
+-    return text.contains("user unknown") || text.contains("unknown user") || text.contains("username") || text.contains("not exist");
+-}
+-
+-bool isCooldownMessage(const std::string& failText) {
+-    std::string text = failText;
+-    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+-
+-    return text.contains("left to unlock") || text.contains("locked") || text.contains("cooldown") || text.contains("wait");
+-}
+-
+-std::string normalizeFailText(const std::string& failText) {
+-    if (isCooldownMessage(failText))
+-        return failText.empty() ? "Authentication cooldown active. Please wait before retrying." : failText;
+-
+-    return "Invalid username or password. Try again.";
+-}
+-
+-}
+-
+-TEST(GreetdTest, EscapeJsonBackslash) {
+-    EXPECT_EQ(escapeJson("a\\b"), "a\\\\b");
+-}
+-
+-TEST(GreetdTest, EscapeJsonQuote) {
+-    EXPECT_EQ(escapeJson("a\"b"), "a\\\"b");
+-}
+-
+-TEST(GreetdTest, EscapeJsonNewline) {
+-    EXPECT_EQ(escapeJson("a\nb"), "a\\nb");
+-}
+-
+-TEST(GreetdTest, EscapeJsonCarriageReturn) {
+-    EXPECT_EQ(escapeJson("a\rb"), "a\\rb");
+-}
+-
+-TEST(GreetdTest, EscapeJsonTab) {
+-    EXPECT_EQ(escapeJson("a\tb"), "a\\tb");
+-}
+-
+-TEST(GreetdTest, EscapeJsonAllSpecial) {
+-    EXPECT_EQ(escapeJson("\\\"\n\r\t"), "\\\\\\\"\\n\\r\\t");
+-}
+-
+-TEST(GreetdTest, EscapeJsonPlainText) {
+-    EXPECT_EQ(escapeJson("hello world"), "hello world");
+-}
+-
+-TEST(GreetdTest, EscapeJsonEmpty) {
+-    EXPECT_EQ(escapeJson(""), "");
+-}
+-
+-TEST(GreetdTest, ExtractJsonStringSimple) {
+-    std::string json = R"({"type":"success"})";
+-    EXPECT_EQ(extractJsonString(json, "type"), "success");
+-}
+-
+-TEST(GreetdTest, ExtractJsonStringMissingKey) {
+-    std::string json = R"({"type":"success"})";
+-    EXPECT_EQ(extractJsonString(json, "nonexistent"), "");
+-}
+-
+-TEST(GreetdTest, ExtractJsonStringEmptyValue) {
+-    std::string json = R"({"type":""})";
+-    EXPECT_EQ(extractJsonString(json, "type"), "");
+-}
+-
+-TEST(GreetdTest, ExtractJsonStringMultipleKeys) {
+-    std::string json = R"({"type":"auth_message","description":"failed"})";
+-    EXPECT_EQ(extractJsonString(json, "type"), "auth_message");
+-    EXPECT_EQ(extractJsonString(json, "description"), "failed");
+-}
+-
+-TEST(GreetdTest, ExtractJsonStringEscapedChars) {
+-    std::string json = R"({"description":"line1\nline2"})";
+-    std::string result = extractJsonString(json, "description");
+-    EXPECT_EQ(result, "line1\nline2");
+-}
+-
+-TEST(GreetdTest, ParseResponseSuccess) {
+-    std::string json = R"({"type":"success"})";
+-    auto resp = parseResponse(json);
+-    EXPECT_EQ(resp.type, EResponseType::SUCCESS);
+-}
+-
+-TEST(GreetdTest, ParseResponseError) {
+-    std::string json = R"({"type":"error","error_type":"authentication_error","description":"bad password"})";
+-    auto resp = parseResponse(json);
+-    EXPECT_EQ(resp.type, EResponseType::ERROR);
+-    EXPECT_EQ(resp.errorType, "authentication_error");
+-    EXPECT_EQ(resp.description, "bad password");
+-}
+-
+-TEST(GreetdTest, ParseResponseAuthMessageSecret) {
+-    std::string json = R"({"type":"auth_message","auth_message_type":"secret","auth_message":"Password:"})";
+-    auto resp = parseResponse(json);
+-    EXPECT_EQ(resp.type, EResponseType::AUTH_MESSAGE);
+-    EXPECT_EQ(resp.authType, EAuthMessageType::SECRET);
+-    EXPECT_EQ(resp.authMessage, "Password:");
+-}
+-
+-TEST(GreetdTest, ParseResponseAuthMessageVisible) {
+-    std::string json = R"({"type":"auth_message","auth_message_type":"visible","auth_message":"Username:"})";
+-    auto resp = parseResponse(json);
+-    EXPECT_EQ(resp.type, EResponseType::AUTH_MESSAGE);
+-    EXPECT_EQ(resp.authType, EAuthMessageType::VISIBLE);
+-    EXPECT_EQ(resp.authMessage, "Username:");
+-}
+-
+-TEST(GreetdTest, ParseResponseAuthMessageInfo) {
+-    std::string json = R"({"type":"auth_message","auth_message_type":"info","auth_message":"Logged in"})";
+-    auto resp = parseResponse(json);
+-    EXPECT_EQ(resp.type, EResponseType::AUTH_MESSAGE);
+-    EXPECT_EQ(resp.authType, EAuthMessageType::INFO);
+-}
+-
+-TEST(GreetdTest, ParseResponseAuthMessageError) {
+-    std::string json = R"({"type":"auth_message","auth_message_type":"error","auth_message":"Auth failed"})";
+-    auto resp = parseResponse(json);
+-    EXPECT_EQ(resp.type, EResponseType::AUTH_MESSAGE);
+-    EXPECT_EQ(resp.authType, EAuthMessageType::ERROR);
+-    EXPECT_EQ(resp.authMessage, "Auth failed");
+-}
+-
+-TEST(GreetdTest, ParseResponseUnknownType) {
+-    std::string json = R"({"type":"unknown"})";
+-    auto resp = parseResponse(json);
+-    EXPECT_EQ(resp.type, EResponseType::INVALID);
+-}
+-
+-TEST(GreetdTest, ParseResponseMalformed) {
+-    std::string json = R"(not json)";
+-    auto resp = parseResponse(json);
+-    EXPECT_EQ(resp.type, EResponseType::INVALID);
+-}
+-
+-TEST(GreetdTest, ParseResponseEmptyObject) {
+-    std::string json = R"({})";
+-    auto resp = parseResponse(json);
+-    EXPECT_EQ(resp.type, EResponseType::INVALID);
+-}
+-
+-TEST(GreetdTest, ResponseTypeNameSuccess) {
+-    EXPECT_STREQ(responseTypeName(EResponseType::SUCCESS), "success");
+-}
+-
+-TEST(GreetdTest, ResponseTypeNameError) {
+-    EXPECT_STREQ(responseTypeName(EResponseType::ERROR), "error");
+-}
+-
+-TEST(GreetdTest, ResponseTypeNameAuthMessage) {
+-    EXPECT_STREQ(responseTypeName(EResponseType::AUTH_MESSAGE), "auth_message");
+-}
+-
+-TEST(GreetdTest, ResponseTypeNameInvalid) {
+-    EXPECT_STREQ(responseTypeName(EResponseType::INVALID), "invalid");
+-}
+-
+-TEST(GreetdTest, AuthMessageTypeNameVisible) {
+-    EXPECT_STREQ(authMessageTypeName(EAuthMessageType::VISIBLE), "visible");
+-}
+-
+-TEST(GreetdTest, AuthMessageTypeNameSecret) {
+-    EXPECT_STREQ(authMessageTypeName(EAuthMessageType::SECRET), "secret");
+-}
+-
+-TEST(GreetdTest, AuthMessageTypeNameInfo) {
+-    EXPECT_STREQ(authMessageTypeName(EAuthMessageType::INFO), "info");
+-}
+-
+-TEST(GreetdTest, AuthMessageTypeNameError) {
+-    EXPECT_STREQ(authMessageTypeName(EAuthMessageType::ERROR), "error");
+-}
+-
+-TEST(GreetdTest, AuthMessageTypeNameInvalid) {
+-    EXPECT_STREQ(authMessageTypeName(EAuthMessageType::INVALID), "invalid");
+-}
+-
+-TEST(GreetdTest, ShouldRepromptUsernameUserUnknown) {
+-    EXPECT_TRUE(shouldRepromptUsername("User unknown"));
+-    EXPECT_TRUE(shouldRepromptUsername("user unknown"));
+-    EXPECT_TRUE(shouldRepromptUsername("USER UNKNOWN"));
+-}
+-
+-TEST(GreetdTest, ShouldRepromptUsernameUnknownUser) {
+-    EXPECT_TRUE(shouldRepromptUsername("Unknown user"));
+-}
+-
+-TEST(GreetdTest, ShouldRepromptUsernameContainsUsername) {
+-    EXPECT_TRUE(shouldRepromptUsername("Invalid username"));
+-}
+-
+-TEST(GreetdTest, ShouldRepromptUsernameNotExist) {
+-    EXPECT_TRUE(shouldRepromptUsername("User does not exist"));
+-}
+-
+-TEST(GreetdTest, ShouldRepromptUsernameFalse) {
+-    EXPECT_FALSE(shouldRepromptUsername("Invalid password"));
+-    EXPECT_FALSE(shouldRepromptUsername("Authentication failed"));
+-    EXPECT_FALSE(shouldRepromptUsername(""));
+-}
+-
+-TEST(GreetdTest, IsCooldownMessageLeftToUnlock) {
+-    EXPECT_TRUE(isCooldownMessage("5 minutes left to unlock"));
+-}
+-
+-TEST(GreetdTest, IsCooldownMessageLocked) {
+-    EXPECT_TRUE(isCooldownMessage("Account locked"));
+-}
+-
+-TEST(GreetdTest, IsCooldownMessageCooldown) {
+-    EXPECT_TRUE(isCooldownMessage("Cooldown active"));
++TEST(GreetdProduction, WrongAuthenticationCancelsThenRetriesFreshWithoutReusingInput) {
++    UI              ui;
++    std::atomic_int attempt = 0;
++    FakeGreetd      server(
++        [&](Peer peer) {
++            peer.request();
++            if (++attempt == 1) {
++                peer.message("secret", "Password?");
++                EXPECT_EQ(peer.request()["response"], "wrong");
++                peer.response({{"type", "error"}, {"error_type", "auth_error"}, {"description", "SYNTHETIC server detail"}});
++                EXPECT_EQ(peer.request()["type"], "cancel_session");
++                peer.success();
++            } else {
++                peer.message("secret", "OTP after retry?");
++                EXPECT_EQ(peer.request()["response"], "new OTP");
++                peer.success();
++                expectStart(peer);
++            }
++        },
++        2);
++    CGreetd auth(ui.hooks());
++    auth.init();
++    auth.handleInput("fake-user");
++    ASSERT_TRUE(eventually([&] { return ui.saw("Password?", true); }));
++    auth.handleInput("wrong");
++    ASSERT_TRUE(eventually([&] { return ui.failures == 1 && !auth.checkWaiting(); }));
++    auth.handleInput("fake-user");
++    ASSERT_TRUE(eventually([&] { return ui.saw("OTP after retry?", true); }));
++    EXPECT_EQ(ui.unlocked, 0);
++    auth.handleInput("new OTP");
++    ASSERT_TRUE(eventually([&] { return ui.unlocked == 1; }));
++    auth.terminate();
++    server.join();
++}
++
++TEST(GreetdProduction, UnicodeAndEveryControlByteRoundTripsAsJson) {
++    UI          ui;
++    std::string answer = "é漢字😀\\\"";
++    for (char ch = 0; ch < 32; ++ch)
++        answer += ch;
++    FakeGreetd server([&](Peer peer) {
++        peer.request();
++        peer.wire(R"({"type":"auth_message","auth_message_type":"secret","auth_message":"Code \u00e9 \ud83d\ude00?"})");
++        EXPECT_EQ(peer.request()["response"], answer);
++        peer.success();
++        expectStart(peer);
++    });
++    CGreetd    auth(ui.hooks());
++    auth.init();
++    auth.handleInput("fake-user");
++    ASSERT_TRUE(eventually([&] { return ui.saw("Code é 😀?", true); }));
++    auth.handleInput(answer);
++    ASSERT_TRUE(eventually([&] { return ui.unlocked == 1; }));
++    auth.terminate();
++    server.join();
++}
++
++TEST(GreetdProduction, FailedSessionStartNeverUnlocks) {
++    UI         ui;
++    FakeGreetd server([&](Peer peer) {
++        peer.request();
++        peer.success();
++        EXPECT_EQ(peer.request()["type"], "start_session");
++        peer.response({{"type", "error"}, {"error_type", "error"}, {"description", "failed"}});
++        EXPECT_EQ(peer.request()["type"], "cancel_session");
++        peer.success();
++    });
++    CGreetd    auth(ui.hooks());
++    auth.init();
++    auth.handleInput("fake-user");
++    ASSERT_TRUE(eventually([&] { return ui.failures == 1; }));
++    auth.terminate();
++    server.join();
++    EXPECT_EQ(ui.unlocked, 0);
++}
++
++TEST(GreetdProduction, DeferredNativeMaskMustApplyBeforeAcceptingAnyAnswer) {
++    UI                    ui;
++    std::mutex            pendingMutex;
++    std::function<void()> pending;
++    FakeGreetd            server([&](Peer peer) {
++        peer.request();
++        peer.message("secret", "Delayed PIN?");
++        EXPECT_EQ(peer.request()["response"], "correct-after-mask");
++        peer.success();
++        expectStart(peer);
++    });
++    auto                  hooks    = ui.hooks();
++    auto                  original = hooks.prompt;
++    hooks.prompt                   = [&](std::string text, bool secret, std::function<void()> apply) {
++        if (text == "Delayed PIN?") {
++            std::lock_guard lock(pendingMutex);
++            pending = std::move(apply);
++        } else
++            original(text, secret, std::move(apply));
++    };
++    CGreetd auth(std::move(hooks));
++    auth.init();
++    auth.handleInput("fake-user");
++    ASSERT_TRUE(eventually([&] {
++        std::lock_guard lock(pendingMutex);
++        return bool(pending);
++    }));
++    EXPECT_TRUE(auth.checkWaiting());
++    auth.handleInput("must-not-send-before-native-mask");
++    {
++        std::lock_guard lock(pendingMutex);
++        pending();
++    }
++    EXPECT_FALSE(auth.checkWaiting());
++    auth.handleInput("correct-after-mask");
++    ASSERT_TRUE(eventually([&] { return ui.unlocked == 1; }));
++    auth.terminate();
++    server.join();
++}
++
++TEST(GreetdProduction, LatePromptAcknowledgementCannotReviveCancelledWorker) {
++    UI                    ui;
++    std::mutex            pendingMutex;
++    std::function<void()> pending;
++    FakeGreetd            server([&](Peer peer) {
++        peer.request();
++        peer.message("secret", "Delayed prompt?");
++        char byte;
++        EXPECT_EQ(recv(peer.fd, &byte, 1, 0), 0);
++    });
++    auto                  hooks    = ui.hooks();
++    const auto            original = hooks.prompt;
++    hooks.prompt                   = [&](std::string text, bool secret, std::function<void()> apply) {
++        if (text == "Delayed prompt?") {
++            std::lock_guard lock(pendingMutex);
++            pending = std::move(apply);
++        } else
++            original(text, secret, std::move(apply));
++    };
++    CGreetd auth(std::move(hooks));
++    auth.init();
++    auth.handleInput("fake-user");
++    ASSERT_TRUE(eventually([&] {
++        std::lock_guard lock(pendingMutex);
++        return bool(pending);
++    }));
++    auth.cancelConversation();
++    {
++        std::lock_guard lock(pendingMutex);
++        pending();
++    }
++    EXPECT_EQ(auth.getLastPrompt(), "Enter username");
++    EXPECT_EQ(ui.unlocked, 0);
++    auth.terminate();
++    server.join();
++    EXPECT_EQ(server.cleanupReplies, 1);
++}
++
++TEST(GreetdProduction, DefaultUserRetryDoesNotSubmitOldPasswordToNewChallenge) {
++    UI              ui;
++    std::atomic_int attempt = 0;
++    FakeGreetd      server(
++        [&](Peer peer) {
++            EXPECT_EQ(peer.request()["username"], "default-test-user");
++            if (++attempt == 1) {
++                peer.response({{"type", "error"}, {"error_type", "auth_error"}, {"description", "rejected"}});
++                EXPECT_EQ(peer.request()["type"], "cancel_session");
++                peer.success();
++            } else {
++                peer.success();
++                expectStart(peer);
++            }
++        },
++        2);
++    CGreetd auth(ui.hooks("default-test-user"));
++    auth.init();
++    ASSERT_TRUE(eventually([&] { return ui.failures == 1 && !auth.checkWaiting(); }));
++    EXPECT_EQ(auth.getLastPrompt(), "Press Enter to retry");
++    auth.handleInput("");
++    ASSERT_TRUE(eventually([&] { return ui.unlocked == 1; }));
++    auth.terminate();
++    server.join();
++}
++
++TEST(GreetdPresentation, AuthenticationDataCannotBecomeCommandMarkupOrRecursiveTemplate) {
++    EXPECT_FALSE(AuthPresentation::isCommandTemplate("$GREETD_USER"));
++    const std::array<std::string, 8> values{"cmd[update:1] fake-command $GREETD_PROMPT", "<span size='huge'>OTP & PIN</span>", "session", "", "", "", "", ""};
++    const auto                       expanded = AuthPresentation::expand("$GREETD_USER / $GREETD_PROMPT", values);
++    EXPECT_TRUE(expanded.starts_with("cmd[update:1] fake-command $GREETD_PROMPT / "));
++    EXPECT_NE(expanded.find("&lt;span size=&apos;huge&apos;&gt;OTP &amp; PIN&lt;/span&gt;"), std::string::npos);
++    EXPECT_TRUE(AuthPresentation::isCommandTemplate("cmd[update:1] constant-command"));
++    EXPECT_TRUE(AuthPresentation::containsAuthField("cmd[update:1] command $GREETD_USER"));
++    EXPECT_EQ(AuthPresentation::escapeMarkup("<b>&\"'</b>"), "&lt;b&gt;&amp;&quot;&apos;&lt;/b&gt;");
++}
++
++TEST(GreetdProduction, DeferredFailureDisplayMustApplyBeforeAcceptingRetryUsername) {
++    UI                    ui;
++    std::mutex            pendingMutex;
++    std::function<void()> pending;
++    FakeGreetd            server([&](Peer peer) {
++        peer.request();
++        peer.response({{"type", "error"}, {"error_type", "auth_error"}, {"description", "rejected"}});
++        EXPECT_EQ(peer.request()["type"], "cancel_session");
++        peer.success();
++    });
++    auto                  hooks = ui.hooks();
++    hooks.failure               = [&](std::string, bool, std::string, std::string, std::function<void()> apply) {
++        std::lock_guard lock(pendingMutex);
++        pending = std::move(apply);
++        ++ui.failures;
++    };
++    CGreetd auth(std::move(hooks));
++    auth.init();
++    auth.handleInput("fake-user");
++    ASSERT_TRUE(eventually([&] { return ui.failures == 1; }));
++    std::this_thread::sleep_for(10ms); // Let worker completion exercise the gate.
++    EXPECT_TRUE(auth.checkWaiting());
++    auth.handleInput("must-not-submit-before-native-reset");
++    {
++        std::lock_guard lock(pendingMutex);
++        pending();
++    }
++    EXPECT_TRUE(eventually([&] { return !auth.checkWaiting(); }));
++    auth.terminate();
++    server.join();
++    EXPECT_EQ(ui.unlocked, 0);
++}
++
++TEST(GreetdProduction, UnacknowledgedCleanupCannotStartAnotherAuthenticationSession) {
++    UI ui;
++    FakeGreetd server([&](Peer peer) {
++        peer.request(); peer.message("secret", "Pending PIN?");
++        char byte; EXPECT_EQ(recv(peer.fd, &byte, 1, 0), 0);
++    });
++    server.customCleanup = [](Peer peer) {
++        char byte;
++        EXPECT_EQ(recv(peer.fd, &byte, 1, 0), 0);
++        return false; // Retain configuring state after the clean connection EOF.
++    };
++    CGreetd auth(ui.hooks()); auth.init(); auth.handleInput("fake-user");
++    ASSERT_TRUE(eventually([&] { return ui.saw("Pending PIN?", true); }));
++    const auto started = std::chrono::steady_clock::now();
++    auth.cancelConversation();
++    EXPECT_LT(std::chrono::steady_clock::now() - started, 1500ms);
++    EXPECT_EQ(auth.getLastPrompt(), "Unable to reset greetd. Enter username to retry.");
++    auth.handleInput("retry-user");
++    ASSERT_TRUE(eventually([&] { return ui.failures == 1 && !auth.checkWaiting(); }));
++    EXPECT_EQ(ui.unlocked, 0);
++    EXPECT_FALSE(server.scriptFailed);
++    auth.terminate(); server.join();
++    EXPECT_GE(server.cleanupReplies, 3);
++}
++
++TEST(GreetdProduction, AcceptedHandoffCommitBoundaryWinsOverLateEscape) {
++    UI ui; std::atomic_bool starting = false, allowReply = false;
++    FakeGreetd server([&](Peer peer) {
++        peer.request(); peer.success();
++        EXPECT_EQ(peer.request()["type"], "start_session"); starting = true;
++        EXPECT_TRUE(eventually([&] { return allowReply.load(); })); peer.success();
++    });
++    CGreetd auth(ui.hooks()); auth.init(); auth.handleInput("fake-user");
++    ASSERT_TRUE(eventually([&] { return starting.load(); }));
++    auth.cancelConversation();
++    EXPECT_EQ(ui.user, "fake-user"); EXPECT_EQ(server.cleanupReplies, 0);
++    EXPECT_TRUE(auth.checkWaiting());
++    allowReply = true;
++    ASSERT_TRUE(eventually([&] { return ui.unlocked == 1; })); auth.terminate(); server.join();
++    EXPECT_EQ(ui.unlocked, 1); EXPECT_EQ(server.cleanupReplies, 0);
+ }
+ 
+-TEST(GreetdTest, IsCooldownMessageWait) {
+-    EXPECT_TRUE(isCooldownMessage("Please wait"));
++#ifdef HSD_STARTUP_STATUS
++namespace {
++    constexpr auto HSD_SESSION = "/usr/lib/hyprshelld/login-desktop-session";
++    SGreetdUI statusHooks(UI& ui, FakeStartupStatus& status) {
++        auto hooks = ui.hooks();
++        hooks.startupStatus = status.client();
++        return hooks;
++    }
++    void expectManagedStart(Peer peer, FakeStartupStatus& status, bool token = true) {
++        const auto request = peer.request();
++        EXPECT_EQ(request["type"], "start_session");
++        EXPECT_EQ(request["cmd"], Json::array({HSD_SESSION}));
++        auto expected = Json::array({"SYNTHETIC=1"});
++        if (token) {
++            const auto state = status.snapshot();
++            EXPECT_EQ(state.phase, HsdLogin::Phase::Pending);
++            expected.push_back("HSD_LOGIN_ATTEMPT=" + std::to_string(state.generation) + ":" + HsdLogin::tokenHex(state.token));
++        }
++        EXPECT_EQ(request["env"], expected);
++    }
+ }
+ 
+-TEST(GreetdTest, IsCooldownMessageFalse) {
+-    EXPECT_FALSE(isCooldownMessage("Invalid password"));
+-    EXPECT_FALSE(isCooldownMessage(""));
++TEST(GreetdStartupStatus, PreviousResultIsTakenOnceAndNeverPresentedAsAuthenticationFailure) {
++    for (auto phase : {HsdLogin::Phase::Empty, HsdLogin::Phase::Pending, HsdLogin::Phase::Claimed,
++                       HsdLogin::Phase::Started, HsdLogin::Phase::EndedCleanly, HsdLogin::Phase::Failed}) {
++        FakeStartupStatus status;
++        status.previous(phase);
++        UI ui;
++        FakeGreetd server([](Peer) { ADD_FAILURE() << "Notice must not authenticate"; });
++        std::atomic_int notices = 0;
++        std::atomic<HsdLogin::Notice> seen{HsdLogin::Notice::None};
++        auto hooks = statusHooks(ui, status);
++        hooks.startupNotice = [&](auto notice) { seen = notice; ++notices; };
++        CGreetd auth(std::move(hooks));
++        auth.init();
++        ASSERT_TRUE(eventually([&] { return notices == 1; }));
++        const auto expected = phase == HsdLogin::Phase::Failed ? HsdLogin::Notice::Failed :
++            (phase == HsdLogin::Phase::Pending || phase == HsdLogin::Phase::Claimed) ? HsdLogin::Notice::Unconfirmed : HsdLogin::Notice::None;
++        EXPECT_EQ(seen, expected);
++        EXPECT_EQ(auth.getLastPrompt(), "Enter username");
++        EXPECT_EQ(ui.failures, 0);
++        EXPECT_EQ(ui.unlocked, 0);
++        EXPECT_EQ(status.snapshot().phase, HsdLogin::Phase::Empty);
++        auth.cancelConversation();
++        auth.init();
++        auth.terminate();
++        EXPECT_EQ(status.count(HsdLogin::Op::Take), 1);
++        EXPECT_EQ(notices, 1);
++    }
+ }
+ 
+-TEST(GreetdTest, NormalizeFailTextCooldown) {
+-    std::string result = normalizeFailText("5 minutes left to unlock");
+-    EXPECT_EQ(result, "5 minutes left to unlock");
++TEST(GreetdStartupStatus, AuthenticatedManagedStartCarriesOnlyGenerationCapabilityEnvironmentAndDoesNotLogIt) {
++    FakeStartupStatus status;
++    UI ui;
++    ui.command = HSD_SESSION;
++    ui.environment.push_back("HSD_LOGIN_ATTEMPT=untrusted-stale-value");
++    FakeGreetd server([&](Peer peer) {
++        EXPECT_EQ(peer.request()["type"], "create_session");
++        peer.success();
++        expectManagedStart(peer, status);
++        peer.success();
++    });
++    testing::internal::CaptureStdout();
++    testing::internal::CaptureStderr();
++    CGreetd auth(statusHooks(ui, status));
++    auth.init();
++    auth.handleInput("synthetic-user");
++    EXPECT_TRUE(eventually([&] { return ui.unlocked == 1; }));
++    auth.terminate();
++    server.join();
++    const auto output = testing::internal::GetCapturedStdout() + testing::internal::GetCapturedStderr();
++    EXPECT_EQ(output.find(HsdLogin::tokenHex(status.snapshot().token)), std::string::npos);
++    EXPECT_EQ(output.find("untrusted-stale-value"), std::string::npos);
++    EXPECT_EQ(output.find("HSD_LOGIN_ATTEMPT"), std::string::npos);
++    EXPECT_EQ(status.count(HsdLogin::Op::Inspect), 2);
++    EXPECT_EQ(status.count(HsdLogin::Op::Take), 1);
++    EXPECT_EQ(status.count(HsdLogin::Op::Arm), 1);
++    EXPECT_EQ(status.count(HsdLogin::Op::Cancel), 0);
++}
++
++TEST(GreetdStartupStatus, PriorNoticeSurvivesCredentialRetryAndClearsBeforeNewStartingSession) {
++    for (auto phase : {HsdLogin::Phase::Failed, HsdLogin::Phase::Pending}) {
++        FakeStartupStatus status;
++        status.previous(phase);
++        const auto prior = phase == HsdLogin::Phase::Failed ? HsdLogin::Notice::Failed : HsdLogin::Notice::Unconfirmed;
++        UI ui;
++        ui.command = HSD_SESSION;
++        std::atomic<HsdLogin::Notice> seen{HsdLogin::Notice::None};
++        std::atomic_int notices = 0, starts = 0, conversations = 0;
++        FakeGreetd server([&](Peer peer) {
++            EXPECT_EQ(peer.request()["type"], "create_session");
++            peer.message("secret", "Password?");
++            if (++conversations == 1) {
++                EXPECT_EQ(peer.request()["response"], "wrong");
++                peer.response({{"type", "error"}, {"error_type", "auth_error"}, {"description", "rejected"}});
++                EXPECT_EQ(peer.request()["type"], "cancel_session");
++                peer.success();
++            } else {
++                EXPECT_EQ(peer.request()["response"], "right");
++                peer.success();
++                expectManagedStart(peer, status);
++                peer.success();
++            }
++        }, 2);
++        auto hooks = statusHooks(ui, status);
++        hooks.startupNotice = [&](auto notice) { seen = notice; ++notices; };
++        hooks.prompt = [&, prompt = hooks.prompt](std::string text, bool secret, std::function<void()> applied) {
++            if (text == "Starting session") {
++                EXPECT_EQ(seen, HsdLogin::Notice::None);
++                ++starts;
++            }
++            prompt(std::move(text), secret, std::move(applied));
++        };
++        CGreetd auth(std::move(hooks));
++        auth.init();
++        ASSERT_TRUE(eventually([&] { return notices == 1; }));
++        EXPECT_EQ(seen, prior);
++        auth.handleInput("synthetic-user");
++        ASSERT_TRUE(eventually([&] { return ui.saw("Password?", true) && !auth.checkWaiting(); }));
++        EXPECT_EQ(seen, prior);
++        auth.handleInput("wrong");
++        ASSERT_TRUE(eventually([&] { return ui.failures == 1 && !auth.checkWaiting(); }));
++        EXPECT_EQ(seen, prior);
++        EXPECT_EQ(notices, 1);
++        auth.handleInput("synthetic-user");
++        ASSERT_TRUE(eventually([&] { return conversations == 2 && auth.getLastPrompt() == "Password?" && !auth.checkWaiting(); }));
++        EXPECT_EQ(seen, prior);
++        auth.handleInput("right");
++        ASSERT_TRUE(eventually([&] { return ui.unlocked == 1; }));
++        auth.terminate(); server.join();
++        EXPECT_EQ(seen, HsdLogin::Notice::None);
++        EXPECT_EQ(notices, 2);
++        EXPECT_EQ(starts, 1);
++        EXPECT_EQ(status.count(HsdLogin::Op::Take), 1);
++        EXPECT_EQ(status.count(HsdLogin::Op::Arm), 1);
++    }
+ }
+ 
+-TEST(GreetdTest, NormalizeFailTextRegular) {
+-    std::string result = normalizeFailText("Invalid password");
+-    EXPECT_EQ(result, "Invalid username or password. Try again.");
++TEST(GreetdStartupStatus, DelayedInitialNoticeCompletesBeforeClearAndCannotReappearAfterStarting) {
++    FakeStartupStatus status;
++    status.previous(HsdLogin::Phase::Failed);
++    UI ui;
++    ui.command = HSD_SESSION;
++    std::atomic_bool initialEntered = false, releaseInitial = false, authenticated = false;
++    std::atomic<HsdLogin::Notice> seen{HsdLogin::Notice::None};
++    std::atomic_int notices = 0, starts = 0;
++    FakeGreetd server([&](Peer peer) {
++        peer.request(); peer.success();
++        authenticated = true;
++        expectManagedStart(peer, status);
++        peer.success();
++    });
++    auto hooks = statusHooks(ui, status);
++    hooks.startupNotice = [&](auto notice) {
++        if (notice == HsdLogin::Notice::Failed) {
++            initialEntered = true;
++            EXPECT_TRUE(eventually([&] { return releaseInitial.load(); }));
++        }
++        seen = notice;
++        ++notices;
++    };
++    hooks.prompt = [&, prompt = hooks.prompt](std::string text, bool secret, std::function<void()> applied) {
++        if (text == "Starting session") {
++            EXPECT_EQ(seen, HsdLogin::Notice::None);
++            EXPECT_EQ(notices, 2);
++            ++starts;
++        }
++        prompt(std::move(text), secret, std::move(applied));
++    };
++    CGreetd auth(std::move(hooks));
++    auth.init();
++    ASSERT_TRUE(eventually([&] { return initialEntered.load(); }));
++    auth.handleInput("synthetic-user");
++    ASSERT_TRUE(eventually([&] { return authenticated.load(); }));
++    EXPECT_EQ(starts, 0);
++    releaseInitial = true;
++    ASSERT_TRUE(eventually([&] { return ui.unlocked == 1; }));
++    auth.terminate(); server.join();
++    EXPECT_EQ(seen, HsdLogin::Notice::None);
++    EXPECT_EQ(notices, 2);
++    EXPECT_EQ(starts, 1);
++    EXPECT_EQ(status.count(HsdLogin::Op::Take), 1);
++}
++
++TEST(GreetdStartupStatus, WrongPasswordAndMultiFactorPromptsNeverArmBeforeAuthenticationSucceeds) {
++    FakeStartupStatus status;
++    UI ui;
++    ui.command = HSD_SESSION;
++    std::atomic_int attempt = 0;
++    FakeGreetd server([&](Peer peer) {
++        peer.request();
++        if (++attempt == 1) {
++            peer.message("secret", "Password?");
++            EXPECT_EQ(peer.request()["response"], "wrong");
++            EXPECT_EQ(status.count(HsdLogin::Op::Arm), 0);
++            peer.response({{"type", "error"}, {"error_type", "auth_error"}, {"description", "rejected"}});
++            EXPECT_EQ(peer.request()["type"], "cancel_session");
++            peer.success();
++        } else {
++            peer.message("secret", "PIN?");
++            EXPECT_EQ(peer.request()["response"], "new-pin");
++            EXPECT_EQ(status.count(HsdLogin::Op::Arm), 0);
++            peer.message("secret", "OTP?");
++            EXPECT_EQ(peer.request()["response"], "new-otp");
++            EXPECT_EQ(status.count(HsdLogin::Op::Arm), 0);
++            peer.success();
++            expectManagedStart(peer, status);
++            peer.success();
++        }
++    }, 2);
++    CGreetd auth(statusHooks(ui, status));
++    auth.init(); auth.handleInput("synthetic-user");
++    ASSERT_TRUE(eventually([&] { return ui.saw("Password?", true); }));
++    auth.handleInput("wrong");
++    ASSERT_TRUE(eventually([&] { return ui.failures == 1 && !auth.checkWaiting(); }));
++    EXPECT_EQ(status.count(HsdLogin::Op::Arm), 0);
++    auth.handleInput("synthetic-user");
++    ASSERT_TRUE(eventually([&] { return ui.saw("PIN?", true); }));
++    auth.handleInput("new-pin");
++    ASSERT_TRUE(eventually([&] { return ui.saw("OTP?", true); }));
++    auth.handleInput("new-otp");
++    ASSERT_TRUE(eventually([&] { return ui.unlocked == 1; }));
++    auth.terminate(); server.join();
++    EXPECT_EQ(status.count(HsdLogin::Op::Arm), 1);
++    EXPECT_EQ(status.count(HsdLogin::Op::Cancel), 0);
++}
++
++TEST(GreetdStartupStatus, OtherSessionAndSimilarCommandNeverArmOrReceiveTheCapability) {
++    for (const auto& command : {"/usr/bin/other-desktop", "/usr/lib/hyprshelld/login-desktop-session --extra",
++                                " /usr/lib/hyprshelld/login-desktop-session", "/usr/lib/hyprshelld/login-desktop-session-other"}) {
++        FakeStartupStatus status;
++        UI ui;
++        ui.command = command;
++        ui.environment.push_back("HSD_LOGIN_ATTEMPT=stale");
++        FakeGreetd server([&](Peer peer) {
++            peer.request(); peer.success();
++            const auto request = peer.request();
++            EXPECT_EQ(request["cmd"], Json::array({command}));
++            EXPECT_EQ(request["env"], Json::array({"SYNTHETIC=1"}));
++            peer.success();
++        });
++        CGreetd auth(statusHooks(ui, status));
++        auth.init(); auth.handleInput("synthetic-user");
++        ASSERT_TRUE(eventually([&] { return ui.unlocked == 1; }));
++        auth.terminate(); server.join();
++        EXPECT_EQ(status.count(HsdLogin::Op::Arm), 0);
++        EXPECT_EQ(status.count(HsdLogin::Op::Inspect), 1);
++    }
+ }
+ 
+-TEST(GreetdTest, NormalizeFailTextEmptyNonCooldown) {
+-    std::string result = normalizeFailText("");
+-    EXPECT_EQ(result, "Invalid username or password. Try again.");
++TEST(GreetdStartupStatus, DefinitiveRejectedStartRetiresExactlyItsArmedGeneration) {
++    FakeStartupStatus status;
++    UI ui;
++    ui.command = HSD_SESSION;
++    std::uint64_t armedGeneration = 0;
++    FakeGreetd server([&](Peer peer) {
++        peer.request(); peer.success();
++        expectManagedStart(peer, status);
++        armedGeneration = status.snapshot().generation;
++        peer.response({{"type", "error"}, {"error_type", "error"}, {"description", "rejected"}});
++        EXPECT_EQ(peer.request()["type"], "cancel_session");
++        peer.success();
++    });
++    CGreetd auth(statusHooks(ui, status));
++    auth.init(); auth.handleInput("synthetic-user");
++    ASSERT_TRUE(eventually([&] { return ui.failures == 1 && !auth.checkWaiting(); }));
++    auth.terminate(); server.join();
++    EXPECT_EQ(ui.unlocked, 0);
++    ASSERT_TRUE(eventually([&] { return status.snapshot().phase == HsdLogin::Phase::Empty; }));
++    EXPECT_EQ(status.count(HsdLogin::Op::Cancel), 1);
++    EXPECT_EQ(status.snapshot().phase, HsdLogin::Phase::Empty);
++    EXPECT_EQ(status.snapshot().generation, armedGeneration + 1);
++}
++
++TEST(GreetdStartupStatus, AmbiguousHandoffRemainsPendingUnlessCancellationIsConfirmed) {
++    for (bool cancelled : {false, true}) {
++        FakeStartupStatus status;
++        UI ui;
++        ui.command = HSD_SESSION;
++        FakeGreetd server([&](Peer peer) {
++            peer.request(); peer.success();
++            expectManagedStart(peer, status);
++            // EOF after submission is not evidence that scheduling was rejected.
++        });
++        if (!cancelled) server.customCleanup = [](Peer peer) {
++            peer.response({{"type", "error"}, {"error_type", "error"}, {"description", "already scheduled"}});
++            return false;
++        };
++        CGreetd auth(statusHooks(ui, status));
++        auth.init(); auth.handleInput("synthetic-user");
++        ASSERT_TRUE(eventually([&] { return ui.failures == 1; }));
++        EXPECT_EQ(status.snapshot().phase, HsdLogin::Phase::Pending);
++        EXPECT_EQ(status.count(HsdLogin::Op::Cancel), 0);
++        auth.terminate(); server.join();
++        if (cancelled) ASSERT_TRUE(eventually([&] { return status.snapshot().phase == HsdLogin::Phase::Empty; }));
++        EXPECT_EQ(status.snapshot().phase, cancelled ? HsdLogin::Phase::Empty : HsdLogin::Phase::Pending);
++        EXPECT_EQ(status.count(HsdLogin::Op::Cancel), cancelled ? 1 : 0);
++        EXPECT_EQ(ui.unlocked, 0);
++    }
+ }
+ 
+-TEST(GreetdTest, NormalizeFailTextCooldownEmpty) {
+-    std::string result = normalizeFailText("locked");
+-    EXPECT_EQ(result, "locked");
++TEST(GreetdStartupStatus, EscapeDuringAuthenticationNeverArmsAnAttempt) {
++    FakeStartupStatus status;
++    UI ui;
++    ui.command = HSD_SESSION;
++    FakeGreetd server([&](Peer peer) {
++        peer.request(); peer.message("secret", "Pending PIN?");
++        char byte; EXPECT_EQ(recv(peer.fd, &byte, 1, 0), 0);
++    });
++    CGreetd auth(statusHooks(ui, status));
++    auth.init(); auth.handleInput("synthetic-user");
++    ASSERT_TRUE(eventually([&] { return ui.saw("Pending PIN?", true); }));
++    auth.cancelConversation();
++    EXPECT_EQ(auth.getLastPrompt(), "Enter username");
++    auth.terminate(); server.join();
++    EXPECT_EQ(status.count(HsdLogin::Op::Arm), 0);
++    EXPECT_EQ(status.count(HsdLogin::Op::Cancel), 0);
++}
++
++TEST(GreetdStartupStatus, UnexpectedStartResponseIsNotAConfirmedRejection) {
++    FakeStartupStatus status;
++    UI ui;
++    ui.command = HSD_SESSION;
++    const auto rejectCleanup = [](Peer peer) {
++        peer.response({{"type", "error"}, {"error_type", "error"}, {"description", "not cancelled"}});
++        return false;
++    };
++    FakeGreetd server([&](Peer peer) {
++        peer.request(); peer.success();
++        expectManagedStart(peer, status);
++        peer.message("info", "unexpected start response");
++        EXPECT_EQ(peer.request()["type"], "cancel_session");
++        rejectCleanup(peer);
++    });
++    server.customCleanup = rejectCleanup;
++    CGreetd auth(statusHooks(ui, status));
++    auth.init(); auth.handleInput("synthetic-user");
++    ASSERT_TRUE(eventually([&] { return ui.failures == 1; }));
++    auth.terminate(); server.join();
++    EXPECT_EQ(status.snapshot().phase, HsdLogin::Phase::Pending);
++    EXPECT_EQ(status.count(HsdLogin::Op::Cancel), 0);
++    EXPECT_EQ(ui.unlocked, 0);
++}
++
++TEST(GreetdStartupStatus, SlowUnavailableStatusNeverBlocksNativeInitializationOrSuccessfulSignIn) {
++    FakeStartupStatus status;
++    status.setOverride([](const auto&) -> std::optional<HsdLogin::Reply> {
++        std::this_thread::sleep_for(300ms);
++        return HsdLogin::Reply{};
++    });
++    UI ui;
++    ui.command = HSD_SESSION;
++    FakeGreetd server([&](Peer peer) {
++        peer.request(); peer.success();
++        expectManagedStart(peer, status, false);
++        peer.success();
++    });
++    auto hooks = statusHooks(ui, status);
++    hooks.startupNotice = [](auto) { throw std::runtime_error("synthetic notice unavailable"); };
++    CGreetd auth(std::move(hooks));
++    const auto before = std::chrono::steady_clock::now();
++    auth.init();
++    EXPECT_LT(std::chrono::steady_clock::now() - before, 100ms);
++    EXPECT_FALSE(auth.checkWaiting());
++    auth.handleInput("synthetic-user");
++    ASSERT_TRUE(eventually([&] { return ui.unlocked == 1; }));
++    EXPECT_LT(std::chrono::steady_clock::now() - before, 1500ms);
++    auth.terminate(); server.join();
++    EXPECT_EQ(status.count(HsdLogin::Op::Arm), 0);
++    EXPECT_EQ(ui.failures, 0);
++}
++
++TEST(GreetdStartupStatus, StaleTakeCannotConsumeANewerAttemptOrPublishItsNotice) {
++    FakeStartupStatus status;
++    status.previous(HsdLogin::Phase::Failed);
++    status.setOverride([&](const auto& request) -> std::optional<HsdLogin::Reply> {
++        if (request.op != HsdLogin::Op::Take) return std::nullopt;
++        std::lock_guard guard(status.mutex);
++        ++status.state.generation;
++        status.state.phase = HsdLogin::Phase::Pending;
++        return HsdLogin::Reply{HsdLogin::Code::Stale};
++    });
++    UI ui;
++    std::atomic_int notices = 0;
++    FakeGreetd server([](Peer) { ADD_FAILURE() << "No authentication requested"; });
++    auto hooks = statusHooks(ui, status);
++    hooks.startupNotice = [&](auto) { ++notices; };
++    CGreetd auth(std::move(hooks));
++    auth.init();
++    ASSERT_TRUE(eventually([&] { return status.count(HsdLogin::Op::Take) == 1; }));
++    auth.terminate();
++    EXPECT_EQ(notices, 0);
++    EXPECT_EQ(status.snapshot().phase, HsdLogin::Phase::Pending);
++    EXPECT_EQ(status.snapshot().generation, 8);
++}
++
++TEST(GreetdStartupStatus, LostArmReplyLeavesUnknownAttemptAndDoesNotBlockSignIn) {
++    FakeStartupStatus status;
++    status.setOverride([&](const auto& request) -> std::optional<HsdLogin::Reply> {
++        if (request.op != HsdLogin::Op::Arm) return std::nullopt;
++        EXPECT_EQ(status.apply(request).code, HsdLogin::Code::Ok);
++        return HsdLogin::Reply{}; // Result was committed, but no usable ACK.
++    });
++    UI ui;
++    ui.command = HSD_SESSION;
++    FakeGreetd server([&](Peer peer) {
++        peer.request(); peer.success();
++        expectManagedStart(peer, status, false);
++        peer.success();
++    });
++    CGreetd auth(statusHooks(ui, status));
++    auth.init(); auth.handleInput("synthetic-user");
++    ASSERT_TRUE(eventually([&] { return ui.unlocked == 1; }));
++    auth.terminate(); server.join();
++    EXPECT_EQ(status.snapshot().phase, HsdLogin::Phase::Pending);
++    EXPECT_EQ(status.count(HsdLogin::Op::Cancel), 0);
++    const auto result = status.apply({HsdLogin::Op::Take, status.snapshot().generation});
++    EXPECT_EQ(result.notice, HsdLogin::Notice::Unconfirmed);
++}
++
++TEST(GreetdStartupStatus, ConcurrentArmConflictCannotOverwriteAnotherAttempt) {
++    FakeStartupStatus status;
++    status.setOverride([&](const auto& request) -> std::optional<HsdLogin::Reply> {
++        if (request.op != HsdLogin::Op::Arm) return std::nullopt;
++        EXPECT_EQ(status.apply(request).code, HsdLogin::Code::Ok);
++        return HsdLogin::Reply{HsdLogin::Code::Stale};
++    });
++    UI ui;
++    ui.command = HSD_SESSION;
++    FakeGreetd server([&](Peer peer) {
++        peer.request(); peer.success();
++        expectManagedStart(peer, status, false);
++        peer.success();
++    });
++    CGreetd auth(statusHooks(ui, status));
++    auth.init(); auth.handleInput("synthetic-user");
++    ASSERT_TRUE(eventually([&] { return ui.unlocked == 1; }));
++    auth.terminate(); server.join();
++    EXPECT_EQ(status.snapshot().phase, HsdLogin::Phase::Pending);
++    EXPECT_EQ(status.count(HsdLogin::Op::Arm), 1);
++    EXPECT_EQ(status.count(HsdLogin::Op::Cancel), 0);
++}
++
++TEST(GreetdStartupStatus, TerminationDuringArmAcknowledgementKeepsUnknownAttemptWithoutStartingSession) {
++    FakeStartupStatus status;
++    std::atomic_bool armed = false, release = false;
++    status.setOverride([&](const auto& request) -> std::optional<HsdLogin::Reply> {
++        if (request.op != HsdLogin::Op::Arm) return std::nullopt;
++        const auto reply = status.apply(request);
++        armed = true;
++        EXPECT_TRUE(eventually([&] { return release.load(); }));
++        return reply;
++    });
++    UI ui;
++    ui.command = HSD_SESSION;
++    FakeGreetd server([&](Peer peer) {
++        peer.request(); peer.success();
++        char byte;
++        EXPECT_EQ(recv(peer.fd, &byte, 1, 0), 0); // No start_session bytes.
++    });
++    CGreetd auth(statusHooks(ui, status));
++    auth.init(); auth.handleInput("synthetic-user");
++    ASSERT_TRUE(eventually([&] { return armed.load(); }));
++    auto unblock = std::async(std::launch::async, [&] {
++        std::this_thread::sleep_for(20ms);
++        release = true;
++    });
++    auth.terminate();
++    unblock.get();
++    server.join();
++    EXPECT_EQ(status.snapshot().phase, HsdLogin::Phase::Pending);
++    EXPECT_EQ(status.count(HsdLogin::Op::Arm), 1);
++    EXPECT_EQ(status.count(HsdLogin::Op::Cancel), 0);
++    EXPECT_EQ(ui.unlocked, 0);
++}
++
++TEST(GreetdStartupStatus, ColdActivationFitsOneDeadlinePerInspectAndMutationSequence) {
++    FakeStartupStatus status;
++    status.setOverride([](const auto&) -> std::optional<HsdLogin::Reply> {
++        std::this_thread::sleep_for(400ms);
++        return std::nullopt;
++    });
++    UI ui;
++    ui.command = HSD_SESSION;
++    FakeGreetd server([&](Peer peer) {
++        peer.request(); peer.success();
++        expectManagedStart(peer, status);
++        peer.success();
++    });
++    std::mutex deadlinesMutex;
++    std::vector<HsdLogin::Deadline> deadlines;
++    auto hooks = statusHooks(ui, status);
++    hooks.startupStatus = [&, client = status.client()](const auto& request, auto deadline, const auto* cancelled) {
++        {
++            std::lock_guard guard(deadlinesMutex);
++            deadlines.push_back(deadline);
++        }
++        return client(request, deadline, cancelled);
++    };
++    CGreetd auth(std::move(hooks));
++    const auto before = HsdLogin::Clock::now();
++    auth.init();
++    EXPECT_LT(HsdLogin::Clock::now() - before, 100ms);
++    auth.handleInput("synthetic-user");
++    ASSERT_TRUE(eventually([&] { return ui.unlocked == 1; }));
++    auth.terminate(); server.join();
++    EXPECT_EQ(status.count(HsdLogin::Op::Take), 1);
++    EXPECT_EQ(status.count(HsdLogin::Op::Arm), 1);
++    std::lock_guard guard(deadlinesMutex);
++    ASSERT_EQ(deadlines.size(), 4);
++    EXPECT_EQ(deadlines[0], deadlines[1]);
++    EXPECT_EQ(deadlines[2], deadlines[3]);
++}
++
++TEST(GreetdStartupStatus, EscapeInterruptsColdInitialNoticeWithoutWaitingForClientDeadline) {
++    FakeStartupStatus status;
++    std::atomic_bool inspecting = false;
++    status.setOverride([&](const auto&) -> std::optional<HsdLogin::Reply> {
++        inspecting = true;
++        std::this_thread::sleep_for(600ms);
++        return std::nullopt;
++    });
++    UI ui;
++    FakeGreetd server([](Peer) { ADD_FAILURE() << "No authentication requested"; });
++    CGreetd auth(statusHooks(ui, status));
++    auth.init();
++    ASSERT_TRUE(eventually([&] { return inspecting.load(); }));
++    const auto before = HsdLogin::Clock::now();
++    auth.cancelConversation();
++    EXPECT_LT(HsdLogin::Clock::now() - before, 200ms);
++    EXPECT_EQ(auth.getLastPrompt(), "Enter username");
++    EXPECT_FALSE(auth.checkWaiting());
++    EXPECT_EQ(status.count(HsdLogin::Op::Arm), 0);
++}
++
++TEST(GreetdStartupStatus, EscapeDoesNotWaitForColdRetirementAndItStillCompletes) {
++    FakeStartupStatus status;
++    std::atomic_bool retiring = false;
++    status.setOverride([&](const auto& request) -> std::optional<HsdLogin::Reply> {
++        if (request.op == HsdLogin::Op::Cancel) {
++            retiring = true;
++            std::this_thread::sleep_for(600ms);
++        }
++        return std::nullopt;
++    });
++    UI ui;
++    ui.command = HSD_SESSION;
++    FakeGreetd server([&](Peer peer) {
++        peer.request(); peer.success();
++        expectManagedStart(peer, status);
++        peer.response({{"type", "error"}, {"error_type", "error"}, {"description", "rejected"}});
++        EXPECT_EQ(peer.request()["type"], "cancel_session");
++        peer.success();
++    });
++    CGreetd auth(statusHooks(ui, status));
++    auth.init(); auth.handleInput("synthetic-user");
++    ASSERT_TRUE(eventually([&] { return ui.failures == 1 && retiring.load(); }));
++    const auto before = HsdLogin::Clock::now();
++    auth.cancelConversation();
++    EXPECT_LT(HsdLogin::Clock::now() - before, 200ms);
++    EXPECT_EQ(auth.getLastPrompt(), "Enter username");
++    ASSERT_TRUE(eventually([&] { return status.snapshot().phase == HsdLogin::Phase::Empty; }));
++    auth.terminate(); server.join();
++    EXPECT_EQ(status.count(HsdLogin::Op::Cancel), 1);
++}
++
++TEST(GreetdStartupStatus, StartupNoticeIsStaticLiteralOutsideTheAuthenticationTemplateDomain) {
++    EXPECT_EQ(StartupNotice::text(HsdLogin::Notice::Failed), "The desktop could not start. Please try again.");
++    EXPECT_EQ(StartupNotice::text(HsdLogin::Notice::Unconfirmed), "Desktop startup couldn’t be confirmed. You can sign in again.");
++    EXPECT_EQ(StartupNotice::text(HsdLogin::Notice::None), "");
++    EXPECT_EQ(StartupNotice::text(static_cast<HsdLogin::Notice>(255)), "");
++    EXPECT_TRUE(AuthPresentation::containsAuthField("cmd[update:1] echo $HSD_STARTUP_NOTICE"));
++    std::array<std::string, 9> values{};
++    values[0] = "$HSD_STARTUP_NOTICE";
++    values[8] = StartupNotice::text(HsdLogin::Notice::Failed);
++    EXPECT_EQ(AuthPresentation::expand("$GREETD_USER / $HSD_STARTUP_NOTICE", values),
++              "$HSD_STARTUP_NOTICE / The desktop could not start. Please try again.");
+ }
++#endif
+--- a/tests/test_Timer.cpp
++++ b/tests/test_Timer.cpp
+@@ -1,6 +1,8 @@
+ #include <gtest/gtest.h>
+ #include <chrono>
+ #include <thread>
++#include <algorithm>
++#include <vector>
+ #include "../src/core/Timer.hpp"
+ 
+ static void nullCallback(ASP<CTimer> self, void* data) {}
+@@ -99,3 +101,79 @@
+     EXPECT_TRUE(short_timer.passed());
+     EXPECT_FALSE(long_timer.passed());
+ }
++
++TEST(TimerTest, CancelledCallbackCannotBeRevivedByForceUpdate) {
++    int calls = 0;
++    auto timer = makeAtomicShared<CTimer>(std::chrono::hours(1),
++        [&](auto, auto) { ++calls; }, nullptr, true);
++    timer->cancel();
++    if (timer->canForceUpdate())
++        timer->call(timer);
++    EXPECT_EQ(calls, 0);
++}
++
++TEST(TimerTest, CallbackIsConsumedBeforeReentrantOrRepeatedDispatch) {
++    int calls = 0;
++    auto timer = makeAtomicShared<CTimer>(std::chrono::hours(1),
++        [&](auto self, auto) {
++            ++calls;
++            EXPECT_TRUE(self->cancelled());
++            if (calls == 1)
++                self->call(self);
++        }, nullptr, true);
++    timer->call(timer);
++    timer->call(timer);
++    EXPECT_EQ(calls, 1);
++    EXPECT_TRUE(timer->cancelled());
++}
++
++TEST(TimerTest, ForceBurstsKeepOneReplacementTimerPerRecurringLabel) {
++    for (bool expiredFirst : {false, true}) {
++        SCOPED_TRACE(expiredFirst);
++        std::vector<ASP<CTimer>> timers;
++        int labelUpdates = 0;
++        int ordinaryUpdates = 0;
++        std::function<void()> plantLabel;
++        plantLabel = [&] {
++            timers.push_back(makeAtomicShared<CTimer>(std::chrono::hours(1),
++                [&](auto, auto) { ++labelUpdates; plantLabel(); }, nullptr, true));
++        };
++        plantLabel();
++        auto ordinary = makeAtomicShared<CTimer>(std::chrono::hours(1),
++            [&](auto, auto) { ++ordinaryUpdates; }, nullptr, false);
++        timers.push_back(ordinary);
++
++        // processTimers retains its original snapshot until the end of the
++        // batch. A timed callback may already have run before queued forces.
++        const auto dispatchSnapshot = timers;
++        if (expiredFirst)
++            dispatchSnapshot.front()->call(dispatchSnapshot.front());
++
++        // Match enqueueForceUpdateTimers: each callback takes a new snapshot,
++        // and each live label callback plants its next recurring timer.
++        constexpr int forceCount = 12;
++        for (int i = 0; i < forceCount; ++i) {
++            const auto forceSnapshot = timers;
++            for (const auto& timer : forceSnapshot) {
++                if (timer->canForceUpdate()) {
++                    timer->call(timer);
++                    timer->cancel();
++                }
++            }
++        }
++        EXPECT_EQ(labelUpdates, forceCount + int(expiredFirst));
++        EXPECT_EQ(ordinaryUpdates, 0);
++        std::erase_if(timers, [](const auto& timer) { return timer->cancelled(); });
++        ASSERT_EQ(timers.size(), 2);
++
++        // Old captured references cannot dispatch again after queue removal;
++        // the newly planted label and unrelated timer remain usable.
++        dispatchSnapshot.front()->call(dispatchSnapshot.front());
++        EXPECT_EQ(labelUpdates, forceCount + int(expiredFirst));
++        const auto nextTick = timers;
++        for (const auto& timer : nextTick)
++            timer->call(timer);
++        EXPECT_EQ(labelUpdates, forceCount + int(expiredFirst) + 1);
++        EXPECT_EQ(ordinaryUpdates, 1);
++    }
++}
+--- /dev/null
++++ b/src/auth/AuthPresentation.hpp
+@@ -0,0 +1,55 @@
++#pragma once
++#include <array>
++#include <string>
++#include <string_view>
++#include <utility>
++namespace AuthPresentation {
++#ifdef HSD_STARTUP_STATUS
++    inline constexpr std::array<std::string_view, 9> fields{"$GREETD_USER", "$GREETD_PROMPT", "$GREETD_SESSION", "$FAIL", "$PAMFAIL", "$PAMPROMPT", "$FPRINTFAIL", "$FPRINTPROMPT", "$HSD_STARTUP_NOTICE"};
++#else
++    inline constexpr std::array<std::string_view, 8> fields{"$GREETD_USER", "$GREETD_PROMPT", "$GREETD_SESSION", "$FAIL", "$PAMFAIL", "$PAMPROMPT", "$FPRINTFAIL", "$FPRINTPROMPT"};
++#endif
++    inline bool                                      containsAuthField(std::string_view text) {
++        for (auto field : fields)
++            if (text.contains(field))
++                return true;
++        return false;
++    }
++    inline bool isCommandTemplate(std::string_view text) {
++        return text.starts_with("cmd[") && text.contains(']');
++    }
++    inline std::string escapeMarkup(std::string_view text) {
++        std::string output;
++        for (char ch : text) {
++            switch (ch) {
++                case '&': output += "&amp;"; break;
++                case '<': output += "&lt;"; break;
++                case '>': output += "&gt;"; break;
++                case '\'': output += "&apos;"; break;
++                case '"': output += "&quot;"; break;
++                default: output += ch; break;
++            }
++        }
++        return output;
++    }
++    // A single pass: inserted data is never rescanned as another template variable.
++    template<size_t N>
++    inline std::string expand(std::string_view text, const std::array<std::string, N>& values) {
++        static_assert(N <= fields.size());
++        std::string output;
++        for (size_t pos = 0; pos < text.size();) {
++            bool matched = false;
++            for (size_t i = 0; i < N; ++i) {
++                if (text.substr(pos).starts_with(fields[i])) {
++                    output += escapeMarkup(values[i]);
++                    pos += fields[i].size();
++                    matched = true;
++                    break;
++                }
++            }
++            if (!matched)
++                output += text[pos++];
++        }
++        return output;
++    }
++}
+--- /dev/null
++++ b/src/auth/GreetdUI.cpp
+@@ -0,0 +1,67 @@
++#include "Greetd.hpp"
++#include "StartupNotice.hpp"
++#include "../config/ConfigManager.hpp"
++#include "../core/hyprlock.hpp"
++
++namespace {
++    struct SUpdate {
++        std::shared_ptr<std::atomic_size_t> generation;
++        size_t                              expected;
++        std::function<void()>               apply;
++    };
++    void applyUpdate(ASP<CTimer>, void* data) {
++        std::unique_ptr<SUpdate> update(static_cast<SUpdate*>(data));
++        if (update->generation->load() == update->expected)
++            update->apply();
++    }
++    SGreetdUI nativeUI() {
++        auto generation = std::make_shared<std::atomic_size_t>(0);
++        auto dispatch   = [generation](std::function<void()> apply) {
++            auto update = new SUpdate{generation, generation->load(), std::move(apply)};
++            g_pHyprlock->addTimer(std::chrono::milliseconds(0), applyUpdate, update);
++        };
++        SGreetdUI ui;
++        ui.defaultUser = *g_pConfigManager->getValue<Hyprlang::STRING>("sessions:default_user");
++        ui.prompt      = [dispatch](std::string text, bool secret, std::function<void()> applied) {
++            dispatch([text = std::move(text), secret, applied = std::move(applied)] {
++                // Clear visible input before switching prompt/masking, then permit
++                // new keys only once the native state transition has been applied.
++                g_pHyprlock->setInputBuffer("");
++                g_pHyprlock->setGreeterPrompt(text, secret);
++                applied();
++            });
++        };
++        ui.failure = [dispatch](std::string prompt, bool secret, std::string username, std::string reason, std::function<void()> applied) {
++            dispatch([prompt = std::move(prompt), secret, username = std::move(username), reason = std::move(reason), applied = std::move(applied)] {
++                g_pHyprlock->setInputBuffer("");
++                g_pHyprlock->setGreeterUIState(prompt, secret, username);
++                g_pAuth->enqueueFail(reason, AUTH_IMPL_GREETD);
++                applied();
++            });
++        };
++        ui.username = [generation](std::string username) {
++            ++*generation; // Invalidate delayed UI updates from a cancelled worker.
++            g_pHyprlock->setTargetUsername(username);
++        };
++        ui.clearInput  = [] { g_pHyprlock->setInputBuffer(""); };
++        ui.session     = [] { return g_pHyprlock->getSelectedSessionCommand(); };
++        ui.environment = [] { return g_pHyprlock->getSelectedSessionEnv(); };
++        ui.unlock      = [] { g_pAuth->enqueueUnlock(); };
++#ifdef HSD_STARTUP_STATUS
++        ui.startupStatus = [](const HsdLogin::Request& request, HsdLogin::Deadline deadline, const std::atomic_bool* cancelled) {
++            return HsdLogin::exchange(request, HsdLogin::kDefaultSocket, deadline, cancelled);
++        };
++        auto noticeGeneration = std::make_shared<std::atomic_size_t>(0);
++        ui.startupNotice = [noticeGeneration](HsdLogin::Notice notice) {
++            // This notice is not part of the changing PAM conversation. A
++            // username edit must not discard its queued initial presentation.
++            // A new-start clear does supersede any older queued notice.
++            auto update = new SUpdate{noticeGeneration, ++*noticeGeneration,
++                [text = std::string(StartupNotice::text(notice))] { g_pHyprlock->setStartupNotice(text); }};
++            g_pHyprlock->addTimer(std::chrono::milliseconds(0), applyUpdate, update);
++        };
++#endif
++        return ui;
++    }
++}
++CGreetd::CGreetd() : CGreetd(nativeUI()) {}
+--- /dev/null
++++ b/src/auth/StartupNotice.hpp
+@@ -0,0 +1,16 @@
++#pragma once
++
++#ifdef HSD_STARTUP_STATUS
++#include <startup_status.hpp>
++#include <string_view>
++
++namespace StartupNotice {
++inline std::string_view text(HsdLogin::Notice notice) {
++    switch (notice) {
++        case HsdLogin::Notice::Failed: return "The desktop could not start. Please try again.";
++        case HsdLogin::Notice::Unconfirmed: return "Desktop startup couldn’t be confirmed. You can sign in again.";
++        default: return "";
++    }
++}
++}
++#endif
+--- /dev/null
++++ b/tests/StartupStatusFixture.hpp
+@@ -0,0 +1,110 @@
++#pragma once
++#ifdef HSD_STARTUP_STATUS
++
++#include <startup_status.hpp>
++#include <atomic>
++#include <functional>
++#include <mutex>
++#include <poll.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <thread>
++#include <unistd.h>
++#include <vector>
++
++// Private socket with the actual status codec/client, never the host endpoint.
++struct FakeStartupStatus {
++    std::string directory, path;
++    int listener = -1;
++    std::atomic_int peer = -1;
++    std::atomic_bool stopped = false;
++    std::thread worker;
++    std::mutex mutex;
++    HsdLogin::State state{};
++    std::vector<HsdLogin::Request> requests;
++    std::function<std::optional<HsdLogin::Reply>(const HsdLogin::Request&)> overrideReply;
++
++    FakeStartupStatus() {
++        state.generation = 42;
++        char pattern[] = "/tmp/hsd-notice-test-XXXXXX";
++        auto root = mkdtemp(pattern);
++        if (!root) throw std::runtime_error("status fixture directory failed");
++        directory = root;
++        path = directory + "/ipc";
++        listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
++        sockaddr_un address{};
++        address.sun_family = AF_UNIX;
++        memcpy(address.sun_path, path.c_str(), path.size() + 1);
++        if (listener < 0 || bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) || listen(listener, 4))
++            throw std::runtime_error("status fixture socket failed");
++        worker = std::thread([this] {
++            while (!stopped) {
++                pollfd ready{listener, POLLIN, 0};
++                if (poll(&ready, 1, 50) <= 0 || stopped) continue;
++                const int fd = accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
++                if (fd < 0) continue;
++                peer = fd;
++                timeval timeout{1, 0};
++                setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
++                HsdLogin::Wire wire{};
++                HsdLogin::Request request;
++                if (recv(fd, wire.data(), wire.size(), MSG_WAITALL) == static_cast<ssize_t>(wire.size()) && HsdLogin::decodeRequest(wire, request)) {
++                    HsdLogin::Reply reply;
++                    decltype(overrideReply) callback;
++                    {
++                        std::lock_guard guard(mutex);
++                        requests.push_back(request);
++                        callback = overrideReply;
++                    }
++                    if (callback) {
++                        const auto custom = callback(request);
++                        if (custom) reply = *custom;
++                        else reply = apply(request);
++                    } else reply = apply(request);
++                    wire = HsdLogin::encodeReply(reply);
++                    send(fd, wire.data(), wire.size(), MSG_NOSIGNAL);
++                }
++                close(peer.exchange(-1));
++            }
++        });
++    }
++    HsdLogin::Reply apply(const HsdLogin::Request& request) {
++        std::lock_guard guard(mutex);
++        HsdLogin::Token fresh{};
++        fresh.fill(0x5a);
++        return HsdLogin::transition(state, request, getuid(), getuid(), fresh);
++    }
++    auto client() {
++        return [this](const HsdLogin::Request& request, HsdLogin::Deadline deadline, const std::atomic_bool* cancelled) {
++            return HsdLogin::exchange(request, path, deadline, cancelled);
++        };
++    }
++    void setOverride(decltype(overrideReply) callback) {
++        std::lock_guard guard(mutex);
++        overrideReply = std::move(callback);
++    }
++    int count(HsdLogin::Op op) {
++        std::lock_guard guard(mutex);
++        return std::ranges::count_if(requests, [op](const auto& request) { return request.op == op; });
++    }
++    HsdLogin::State snapshot() {
++        std::lock_guard guard(mutex);
++        return state;
++    }
++    void previous(HsdLogin::Phase phase) {
++        std::lock_guard guard(mutex);
++        state.generation = 7;
++        state.phase = phase;
++        state.token.fill(0x6b);
++    }
++    ~FakeStartupStatus() {
++        stopped = true;
++        shutdown(listener, SHUT_RDWR);
++        if (peer >= 0) shutdown(peer, SHUT_RDWR);
++        if (worker.joinable()) worker.join();
++        close(listener);
++        unlink(path.c_str());
++        rmdir(directory.c_str());
++    }
++};
++#endif
+--- /dev/null
++++ b/tests/auth_source_guards.cmake
+@@ -0,0 +1,25 @@
++# Complement, not replace, the executable production-worker tests: native UI
++# logging has additional sinks outside that headless test executable.
++foreach(relative IN ITEMS src/auth/Greetd.cpp src/auth/Auth.cpp src/core/hyprlock.cpp
++    src/renderer/widgets/PasswordInputField.cpp src/renderer/widgets/IWidget.cpp src/renderer/widgets/Label.cpp src/renderer/AsyncResourceManager.cpp)
++  file(READ "${SOURCE_DIR}/${relative}" source)
++  foreach(forbidden IN ITEMS "raw request:" "raw response:" "prompt='" "target_user='"
++      "targetUsername='" "password_length=" "params.text," "rendered='" "payload_bytes=" "Label update for resourceID")
++    string(FIND "${source}" "${forbidden}" found)
++    if(NOT found EQUAL -1)
++      message(FATAL_ERROR "Sensitive logging regression in ${relative}: ${forbidden}")
++    endif()
++  endforeach()
++endforeach()
++file(READ "${SOURCE_DIR}/src/renderer/widgets/IWidget.cpp" format_source)
++foreach(required IN ITEMS "AuthPresentation::isCommandTemplate(in)" "commandTemplate && authFields" "AuthPresentation::expand(in")
++  string(FIND "${format_source}" "${required}" found)
++  if(found EQUAL -1)
++    message(FATAL_ERROR "Missing native auth-data/template boundary: ${required}")
++  endif()
++endforeach()
++file(READ "${SOURCE_DIR}/src/renderer/widgets/PasswordInputField.cpp" input_source)
++string(FIND "${input_source}" "AuthPresentation::escapeMarkup(currentInput)" escaped)
++if(escaped EQUAL -1)
++  message(FATAL_ERROR "Native visible auth input is not markup-escaped")
++endif()
+--- /dev/null
++++ b/tests/test_AsyncResourceOrder.cpp
+@@ -0,0 +1,147 @@
++#include <gtest/gtest.h>
++#include "../src/defines.hpp"
++#include <hyprgraphics/resource/resources/AsyncResource.hpp>
++#include <chrono>
++#include <functional>
++#include <mutex>
++#include <unordered_map>
++#include <utility>
++#include <vector>
++
++// Only enqueue() is compiled below, directly from its production source. The
++// fixture replaces GPU/event-loop plumbing, not its ordering or signal type.
++class IWidget {};
++namespace Log {
++    constexpr int ERR = 0;
++    struct Logger {
++        template <typename... Args> void log(Args&&...) { ADD_FAILURE() << "Unexpected duplicate resource"; }
++    };
++    inline Logger loggerStorage;
++    inline Logger* logger = &loggerStorage;
++}
++
++struct QueuedMainLoop {
++    std::vector<std::function<void()>> callbacks;
++    template <typename Callback>
++    void addTimer(std::chrono::milliseconds delay, Callback callback, void* data) {
++        EXPECT_EQ(delay, std::chrono::milliseconds(0));
++        callbacks.emplace_back([callback, data] { callback(nullptr, data); });
++    }
++    void drain() {
++        auto pending = std::exchange(callbacks, {});
++        for (const auto& callback : pending)
++            callback();
++    }
++};
++inline QueuedMainLoop* g_pHyprlock = nullptr;
++
++struct EagerGatherer {
++    bool immediate = true;
++    std::function<void(const ASP<IAsyncResource>&)> beforeWork;
++    void enqueue(const ASP<IAsyncResource>& resource) {
++        beforeWork(resource);
++        if (immediate) {
++            resource->render();
++            resource->m_ready = true;
++            resource->m_events.finished.emit();
++        }
++    }
++};
++
++class CAsyncResourceManager {
++  public:
++    std::mutex m_resourcesMutex;
++    std::unordered_map<ResourceID, std::pair<ASP<IAsyncResource>, std::vector<AWP<IWidget>>>> m_resources;
++    EagerGatherer m_gatherer;
++    std::vector<ResourceID> completed;
++    void enqueue(ResourceID, const ASP<IAsyncResource>&, const AWP<IWidget>&);
++    void onResourceFinished(ResourceID id) {
++        std::lock_guard lock(m_resourcesMutex);
++        ASSERT_TRUE(m_resources.contains(id));
++        ASSERT_TRUE(m_resources.at(id).first->m_ready);
++        completed.push_back(id);
++        m_resources.erase(id);
++    }
++};
++inline CAsyncResourceManager* g_asyncResourceManager = nullptr;
++
++#include "resource_enqueue_body.inc"
++
++struct ImmediateResource : IAsyncResource {
++    int renders = 0;
++    void render() override { ++renders; }
++};
++
++class AsyncResourceOrderTest : public ::testing::Test {
++  protected:
++    QueuedMainLoop loop;
++    CAsyncResourceManager manager;
++    void SetUp() override {
++        g_pHyprlock = &loop;
++        g_asyncResourceManager = &manager;
++        manager.m_gatherer.beforeWork = [&](const auto& resource) {
++            // Completion can happen as soon as work starts, including before
++            // enqueue returns. Its record must already exist and be unlocked.
++            ASSERT_TRUE(manager.m_resourcesMutex.try_lock());
++            std::lock_guard lock(manager.m_resourcesMutex, std::adopt_lock);
++            bool recorded = false;
++            for (const auto& [id, pending] : manager.m_resources)
++                recorded = recorded || pending.first == resource;
++            EXPECT_TRUE(recorded);
++        };
++    }
++    void TearDown() override {
++        g_pHyprlock = nullptr;
++        g_asyncResourceManager = nullptr;
++    }
++};
++
++TEST_F(AsyncResourceOrderTest, ImmediateCompletionIsPublishedAndDeliveredOnce) {
++    auto resource = makeAtomicShared<ImmediateResource>();
++    manager.enqueue(11, resource, nullptr);
++    EXPECT_EQ(resource->renders, 1);
++    ASSERT_EQ(loop.callbacks.size(), 1);
++    EXPECT_TRUE(manager.completed.empty());
++    ASSERT_TRUE(manager.m_resources.contains(11));
++    loop.drain();
++    EXPECT_EQ(manager.completed, std::vector<ResourceID>{11});
++    EXPECT_TRUE(manager.m_resources.empty());
++    loop.drain();
++    EXPECT_EQ(manager.completed.size(), 1);
++}
++
++TEST_F(AsyncResourceOrderTest, ImmediateRequestsRetainDistinctPendingRecords) {
++    auto first = makeAtomicShared<ImmediateResource>();
++    auto second = makeAtomicShared<ImmediateResource>();
++    manager.enqueue(11, first, nullptr);
++    manager.enqueue(22, second, nullptr);
++    ASSERT_EQ(loop.callbacks.size(), 2);
++    ASSERT_EQ(manager.m_resources.size(), 2);
++    loop.drain();
++    EXPECT_EQ(manager.completed, (std::vector<ResourceID>{11, 22}));
++    EXPECT_TRUE(manager.m_resources.empty());
++}
++
++TEST_F(AsyncResourceOrderTest, DeferredCompletionKeepsTheSamePublishedContract) {
++    manager.m_gatherer.immediate = false;
++    auto resource = makeAtomicShared<ImmediateResource>();
++    manager.enqueue(33, resource, nullptr);
++    EXPECT_TRUE(loop.callbacks.empty());
++    ASSERT_TRUE(manager.m_resources.contains(33));
++    resource->render();
++    resource->m_ready = true;
++    resource->m_events.finished.emit();
++    ASSERT_EQ(loop.callbacks.size(), 1);
++    loop.drain();
++    EXPECT_EQ(manager.completed, std::vector<ResourceID>{33});
++    EXPECT_TRUE(manager.m_resources.empty());
++}
++
++TEST_F(AsyncResourceOrderTest, AbsentMainLoopDoesNotDispatchCompletion) {
++    g_pHyprlock = nullptr;
++    auto resource = makeAtomicShared<ImmediateResource>();
++    manager.enqueue(44, resource, nullptr);
++    EXPECT_EQ(resource->renders, 1);
++    EXPECT_TRUE(loop.callbacks.empty());
++    EXPECT_TRUE(manager.completed.empty());
++}
+--- a/src/renderer/widgets/Label.cpp
++++ b/src/renderer/widgets/Label.cpp
+@@ -92,6 +92,14 @@
+         request.color    = labelColor.asRGB();
+         m_alpha          = labelColor.a;
+ 
++        // Internal native-controls bounds; ordinary upstream labels retain
++        // their existing unconstrained rendering behavior.
++        if (const auto maximum = props.find("hsd_max_size"); maximum != props.end()) {
++            request.maxSize = std::any_cast<Vector2D>(maximum->second);
++            request.ellipsize = true;
++            request.wrap = true;
++        }
++
+         if (!textAlign.empty())
+             request.align = parseTextAlignment(textAlign);
+ 
+--- a/src/renderer/AsyncResourceManager.cpp
++++ b/src/renderer/AsyncResourceManager.cpp
+@@ -21,13 +21,15 @@
+ }
+ 
+ ResourceID CAsyncResourceManager::resourceIDForTextRequest(const CTextResource::STextResourceData& s) {
+-    // TODO: Currently ignores the font string and resulting distribution is probably not perfect.
+     const auto H1 = std::hash<std::string>{}(s.text);
+     const auto H2 = std::hash<double>{}(s.color.asRgb().r);
+     const auto H3 = std::hash<double>{}(s.color.asRgb().g) + s.fontSize;
+     const auto H4 = std::hash<double>{}(s.color.asRgb().b) + s.align;
+ 
+-    return scopeResourceID(1, H1 ^ (H2 << 1) ^ (H3 << 2) ^ (H4 << 3));
++    const auto H5 = std::hash<std::string>{}(s.font);
++    const auto H6 = s.maxSize ? std::hash<double>{}(s.maxSize->x) ^ (std::hash<double>{}(s.maxSize->y) << 1) : 0;
++    const auto H7 = static_cast<size_t>(s.ellipsize) | (static_cast<size_t>(s.wrap) << 1) | (static_cast<size_t>(s.maxSize.has_value()) << 2);
++    return scopeResourceID(1, H1 ^ (H2 << 1) ^ (H3 << 2) ^ (H4 << 3) ^ (H5 << 4) ^ (H6 << 5) ^ (H7 << 6));
+ }
+ 
+ ResourceID CAsyncResourceManager::resourceIDForTextCmdRequest(const CTextResource::STextResourceData& s, size_t revision) {
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -141,6 +141,27 @@
+ target_sources(hyprlogin PRIVATE "${HSD_CONTROL_SOURCE}/Controls.cpp")
+ target_include_directories(hyprlogin PRIVATE "${HSD_CONTROL_SOURCE}")
+ target_compile_definitions(hyprlogin PRIVATE HSD_CONTROL_HELPER="${HSD_CONTROL_HELPER}")
++include(CTest)
++if(BUILD_TESTING)
++  add_executable(hsd-control-text-bounds "${HSD_CONTROL_SOURCE}/tests/TextBounds.cpp")
++  target_link_libraries(hsd-control-text-bounds PRIVATE PkgConfig::deps)
++  add_test(NAME HsdControlTextBounds COMMAND hsd-control-text-bounds)
++  set(hsd_resource_source "${CMAKE_CURRENT_SOURCE_DIR}/src/renderer/AsyncResourceManager.cpp")
++  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${hsd_resource_source}")
++  file(READ "${hsd_resource_source}" hsd_resource_contents)
++  string(FIND "${hsd_resource_contents}" "void CAsyncResourceManager::enqueue(" hsd_enqueue_start)
++  string(FIND "${hsd_resource_contents}" "void CAsyncResourceManager::onResourceFinished(" hsd_enqueue_end)
++  if(hsd_enqueue_start LESS 0 OR hsd_enqueue_end LESS hsd_enqueue_start)
++    message(FATAL_ERROR "Cannot locate native resource enqueue body")
++  endif()
++  math(EXPR hsd_enqueue_length "${hsd_enqueue_end} - ${hsd_enqueue_start}")
++  string(SUBSTRING "${hsd_resource_contents}" ${hsd_enqueue_start} ${hsd_enqueue_length} hsd_enqueue_body)
++  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/hsd_resource_enqueue_body.inc" "${hsd_enqueue_body}")
++  add_executable(hsd-resource-order "${HSD_CONTROL_SOURCE}/tests/ResourceOrder.cpp")
++  target_include_directories(hsd-resource-order PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
++  target_link_libraries(hsd-resource-order PRIVATE PkgConfig::deps)
++  add_test(NAME HsdResourceOrder COMMAND hsd-resource-order)
++endif()
+ set_target_properties(hyprlogin PROPERTIES OUTPUT_NAME "hyprshelld-hyprlogin")
+ target_link_libraries(hyprlogin PRIVATE ${PAM_LIB} rt Threads::Threads PkgConfig::deps
+                                        OpenGL::EGL OpenGL::GLES3 nlohmann_json::nlohmann_json)

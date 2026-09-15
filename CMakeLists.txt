@@ -56,6 +56,8 @@ find_program(HYPRCTL_EXECUTABLE NAMES hyprctl REQUIRED)
 find_program(PGREP_EXECUTABLE NAMES pgrep REQUIRED)
 find_program(HYPRPAPER_EXECUTABLE NAMES hyprpaper REQUIRED)
 find_program(HYPRPICKER_EXECUTABLE NAMES hyprpicker REQUIRED)
+find_program(HYPRLOCK_EXECUTABLE NAMES hyprlock REQUIRED)
+find_program(HYPRIDLE_EXECUTABLE NAMES hypridle REQUIRED)
 # Hyprland's permission prompts require the upstream GUI helper.
 find_program(HYPRLAND_DIALOG_EXECUTABLE NAMES hyprland-dialog REQUIRED)
 

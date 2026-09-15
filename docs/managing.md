@@ -3,8 +3,8 @@
 [User guide](index.md) · [Installation](installation.md)
 
 The shell runs as systemd **user** services. Use the commands below as the
-logged-in desktop user, without `sudo`. Only the pacman installation/removal
-steps need administrator privileges.
+logged-in desktop user, without `sudo`. Package installation/removal and the
+optional machine-login setup require administrator privileges.
 
 Starting the shell, enabling future startup, and letting Settings manage
 Hyprland configuration are separate choices.
@@ -78,6 +78,14 @@ services; closing Settings alone does not stop them. Turn those features off
 in Settings if that is your intent, or stop the target again after closing it.
 Wallpaper management still requires the active shell.
 
+If you enrolled automatic login-appearance sharing, configd can also publish
+saved appearance changes while the shell is stopped. Manage this separately
+in [Lock & Login](lock-login.md#share-a-saved-appearance). Stopping the shell
+does not stop the system login manager or revoke appearance sharing.
+It stops the shell's automatic idle-locking companion, but does not stop an
+already-running lock screen or disable the independent manual lock command.
+See [Lock & Login](lock-login.md#choose-automatic-locking) for the distinction.
+
 ## Start automatically at login
 
 First confirm that manual startup works and that your session starts and stops
@@ -91,6 +99,11 @@ Enablement applies to future starts of `graphical-session.target`; it does not
 start HyprShelld immediately. It is not restricted to Hyprland by a login-screen
 selector. If you also use other graphical desktops, choose session-specific
 startup instead of enabling it for all graphical sessions.
+
+The optional packaged **HyprShelld** login session starts the shell explicitly;
+it does not need this global user-target enablement. Choosing a display manager
+is a separate administrator action in
+[Lock & Login](lock-login.md#select-login-for-the-next-boot).
 
 To disable automatic startup and stop it now:
 
@@ -120,6 +133,11 @@ Keep the existing startup policy unless you intentionally want to change it.
 Do not run the old processes against replaced libraries or mix files from two
 installation prefixes.
 
+If the optional `hyprshelld-login` companion is installed, update it together
+with the matching base package. Package upgrades do not deliberately restart
+the current login session. Keep recovery access available and test a later
+boot deliberately.
+
 Saved configuration can be upgraded when a newer service first opens it.
 Installing an older binary afterward does not necessarily reverse that format
 change; newer unsupported files are preserved and can become read-only.
@@ -136,6 +154,12 @@ removing files needed by the next session. Do not guess from an internal
 ownership record. See [takeover guidance](displays.md#before-the-first-change-take-control).
 
 For files owned by the local Arch package:
+
+If `hyprshelld-login` is installed, first follow its
+[restoration and removal instructions](lock-login.md#remove-the-companion).
+Remove the inactive companion before the base package; its dependency on the
+matching base prevents accidentally removing the shell underneath it. Do not
+bypass the login package's pre-transaction guard.
 
 1. Close Settings and disable/stop automatic startup:
 

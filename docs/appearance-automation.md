@@ -47,11 +47,11 @@ management or Night Light.
 
 1. Select **Automatic → Custom schedule**.
 2. Under **Custom schedule method**, choose **Time**.
-3. Enter distinct **Dark from** and **Light from** times in `HH:MM` format.
-   For example, use `18:00` and `06:00` for dark evenings and light mornings.
+3. Choose distinct **Dark from** and **Light from** hours and minutes.
+   For example, use 6 PM and 6 AM for dark evenings and light mornings.
 4. Choose **Apply times** and check the effective-mode badge and next change.
 
-Times use a 24-hour clock from `00:00` through `23:59` and may cross midnight.
+Selectors follow your shared [12/24-hour preference](time.md) and may cross midnight.
 The default custom appearance times are 18:00 and 06:00. Both fields are saved
 together; entering the same time for both is rejected.
 
@@ -141,9 +141,9 @@ day to match.
 ### Schedule warming by time
 
 1. Turn on **Automatic schedule** and choose **By time**.
-2. Set **Dark from** and **Light from** using a 24-hour clock.
-3. Finish editing each field by pressing Enter or moving focus away. Each
-   valid changed time saves with the other saved time; there is no **Apply
+2. Select **Dark from** and **Light from** hours and minutes, including AM/PM
+   when using 12-hour time.
+3. Each valid changed selection saves with the other saved time; there is no **Apply
    times** button in this card.
 4. Adjust **Night** and **Day** temperatures and review **Next change**.
 

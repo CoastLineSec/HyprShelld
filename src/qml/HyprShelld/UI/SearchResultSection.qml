@@ -147,6 +147,7 @@ FocusScope {
             height: 28
 
             Text {
+                font.family: ShellTheme.fontFamily
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 text: root.title
@@ -174,6 +175,7 @@ FocusScope {
                 }
 
                 Text {
+                    font.family: ShellTheme.fontFamily
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.stateText
                     color: root.errorText.length > 0
@@ -268,6 +270,7 @@ FocusScope {
                 }
 
                 Text {
+                    font.family: ShellTheme.fontFamily
                     width: Math.max(
                         0,
                         parent.width
@@ -289,6 +292,7 @@ FocusScope {
                 }
 
                 AbstractButton {
+                    font.family: ShellTheme.fontFamily
                     id: retryButton
 
                     objectName: root.objectName + "-retry"
@@ -324,6 +328,7 @@ FocusScope {
                     }
 
                     contentItem: Text {
+                        font.family: ShellTheme.fontFamily
                         text: qsTr("Retry")
                         color: ShellTheme.onSurface
                         font.pixelSize: 11

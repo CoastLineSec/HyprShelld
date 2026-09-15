@@ -2,6 +2,7 @@
 
 #include <QBuffer>
 #include <QCoreApplication>
+#include <QEvent>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QImage>
@@ -65,7 +66,17 @@ QVariantMap actionMap(const LauncherActionItem &row,
 } // namespace
 
 LauncherResultModel::LauncherResultModel(QObject *parent)
-    : QAbstractListModel(parent) {}
+    : QAbstractListModel(parent) {
+  if (qApp) qApp->installEventFilter(this);
+}
+
+bool LauncherResultModel::eventFilter(QObject *watched, QEvent *event) {
+  if (watched == qApp && event->type() == QEvent::ThemeChange) {
+    iconSourceCache_.clear();
+    if (!rows_.isEmpty()) emit dataChanged(index(0), index(rowCount() - 1), {IconSourceRole});
+  }
+  return QAbstractListModel::eventFilter(watched, event);
+}
 
 int LauncherResultModel::rowCount(const QModelIndex &parent) const {
   return parent.isValid() ? 0 : static_cast<int>(rows_.size());
@@ -180,7 +191,17 @@ LauncherCategoryModel::LauncherCategoryModel(QObject *parent)
            QStringLiteral("applications-utilities")},
           {QStringLiteral("other"), tr("Other"),
            QStringLiteral("application-x-executable")},
-      }) {}
+      }) {
+  if (qApp) qApp->installEventFilter(this);
+}
+
+bool LauncherCategoryModel::eventFilter(QObject *watched, QEvent *event) {
+  if (watched == qApp && event->type() == QEvent::ThemeChange) {
+    iconSourceCache_.clear();
+    if (!rows_.isEmpty()) emit dataChanged(index(0), index(rowCount() - 1), {IconSourceRole});
+  }
+  return QAbstractListModel::eventFilter(watched, event);
+}
 
 int LauncherCategoryModel::rowCount(const QModelIndex &parent) const {
   return parent.isValid() ? 0 : static_cast<int>(rows_.size());
@@ -237,7 +258,17 @@ int LauncherCategoryModel::indexOfCategoryId(const QString &categoryId) const {
 }
 
 LauncherActionModel::LauncherActionModel(QObject *parent)
-    : QAbstractListModel(parent) {}
+    : QAbstractListModel(parent) {
+  if (qApp) qApp->installEventFilter(this);
+}
+
+bool LauncherActionModel::eventFilter(QObject *watched, QEvent *event) {
+  if (watched == qApp && event->type() == QEvent::ThemeChange) {
+    iconSourceCache_.clear();
+    if (!rows_.isEmpty()) emit dataChanged(index(0), index(rowCount() - 1), {IconSourceRole});
+  }
+  return QAbstractListModel::eventFilter(watched, event);
+}
 
 int LauncherActionModel::rowCount(const QModelIndex &parent) const {
   return parent.isValid() ? 0 : static_cast<int>(rows_.size());

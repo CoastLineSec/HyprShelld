@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import HyprShelld.UI
 
 ColumnLayout {
     id: root
@@ -122,9 +123,7 @@ ColumnLayout {
     function observationText() {
         if (!root.discoveryAvailable || root.observedAtMs <= 0)
             return qsTr("No current observation receipt");
-        const stamp = Qt.formatDateTime(
-            new Date(root.observedAtMs), "yyyy-MM-dd hh:mm:ss t"
-        );
+        const stamp = ShellTime.formatDateTime(new Date(root.observedAtMs), true, true);
         return qsTr("Observed at %1").arg(stamp);
     }
 

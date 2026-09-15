@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+finish_greeter() {
+    # A missing or failed frontend must not leave a bare greeter compositor.
+    /usr/bin/hyprctl eval 'hl.dispatch(hl.dsp.exit())' || true
+}
+trap finish_greeter EXIT
+exec 9>/run/hyprshelld-login/greeter.lock
+/usr/bin/flock --nonblock 9 || exit 1
+# Preserve stdout for the prepared path; send preparation diagnostics only to
+# the journal even when the compositor discards launched commands' stdio.
+login_config=$(/usr/lib/hyprshelld/hyprshelld-login-prepare 2> >(/usr/bin/systemd-cat -t hyprshelld-login-prepare >/dev/null)) || login_config=
+if [[ $login_config != /run/hyprshelld-login/presentation-*/hyprlogin.conf || ! -f $login_config || -L $login_config ]]; then
+    login_config=/usr/share/hyprshelld/login/hyprlogin-fallback.conf
+fi
+/usr/bin/systemd-cat -t hyprshelld-login /usr/lib/hyprshelld/hyprshelld-hyprlogin --config "$login_config"

@@ -10,6 +10,16 @@ QtObject {
     // retain the same complete native default palette without transport.
     property var appearanceProvider: null
     property var paletteProvider: null
+    readonly property AppearanceIdentity identity: AppearanceIdentity {
+        // Retain the last validated appearance through a service outage.
+        // Availability gates editing, not the font and icons already in use.
+        fontFamily: root.appearanceProvider && typeof root.appearanceProvider.fontFamily === "string"
+            ? root.appearanceProvider.fontFamily : ""
+        iconTheme: root.appearanceProvider && typeof root.appearanceProvider.iconTheme === "string"
+            ? root.appearanceProvider.iconTheme : ""
+    }
+    readonly property string fontFamily: identity.effectiveFontFamily
+    readonly property string iconTheme: identity.effectiveIconTheme
     readonly property string preference: appearanceProvider
         ? appearanceProvider.appearanceMode : "dark"
     // Non-persistent fixture/preview hook. Production surfaces leave this

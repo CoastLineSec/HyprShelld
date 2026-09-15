@@ -29,6 +29,16 @@ bool isExactInteger(const QJsonValue &value, const qint64 minimum, const qint64 
 
 } // namespace
 
+QJsonObject timeDefaultSettings()
+{
+    return {};
+}
+
+bool isValidTimeSettings(const QJsonObject &settings)
+{
+    return settings.isEmpty();
+}
+
 QJsonObject workspaceSwitcherDefaultSettings()
 {
     return {

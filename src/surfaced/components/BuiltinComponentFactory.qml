@@ -13,6 +13,7 @@ Item {
     property bool animationsEnabled: true
 
     signal launcherRequested(string outputName)
+    signal timeSettingsRequested()
 
     readonly property var settings: root.activation
         ? (root.activation.settings || ({}))
@@ -50,6 +51,15 @@ Item {
         && String(root.activation.factory || "") === "launcher"
         && root.authorityValid
         && root.launcherSettingsValid
+    readonly property bool timeFactorySupported:
+        root.activation
+        && String(root.activation.componentId || "")
+            === "io.github.coastlinesec.hyprshelld.time"
+        && String(root.activation.componentType || "") === "bar-widget"
+        && String(root.activation.runtimeKind || "") === "builtin-v1"
+        && String(root.activation.factory || "") === "time"
+        && root.authorityValid
+        && root.hasExactKeys(root.settings, [])
     readonly property Item loadedComponent: componentLoader.item as Item
 
     function hasExactKeys(object, expectedKeys) {
@@ -111,11 +121,23 @@ Item {
         anchors.fill: parent
         active: root.workspaceFactorySupported
             || root.launcherFactorySupported
+            || root.timeFactorySupported
         sourceComponent: root.workspaceFactorySupported
             ? workspaceSwitcherComponent
             : root.launcherFactorySupported
                 ? launcherButtonComponent
-                : null
+                : root.timeFactorySupported ? timeComponent : null
+    }
+
+    Component {
+        id: timeComponent
+        TimeComponent {
+            activation: root.activation
+            interactive: root.interactive
+            keyboardNavigationEnabled: root.keyboardNavigationEnabled
+            animationsEnabled: root.animationsEnabled
+            onRequested: root.timeSettingsRequested()
+        }
     }
 
     Component {

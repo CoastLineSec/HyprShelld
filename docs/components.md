@@ -17,6 +17,11 @@ Switcher** is enabled here, but its labels, icons, and scrolling behavior live
 under **Bar → Workspaces**. When the component is off, that card remains
 visible with its values, but its controls and Reset are unavailable.
 
+Enable the independent **Time** widget in **Bar Widgets**. All its clock display
+controls are together in **Settings → Time**, including **Show seconds** and
+the shared format. Disabling the widget does not disable these shared controls;
+the same choices are used by lock/login appearance. See [Time](time.md).
+
 ## Inspect and install a local package
 
 1. Choose **Install from file…** and select a local

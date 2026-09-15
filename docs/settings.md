@@ -30,6 +30,8 @@ You can open a known destination directly:
 hyprshelld-settings --route settings.searchd
 hyprshelld-settings --route settings.appearance.colors --anchor colors
 hyprshelld-settings --route settings.wallpaper
+hyprshelld-settings --route settings.time
+hyprshelld-settings --route settings.lock-login
 ```
 
 These open Settings; they do not open a launcher, sample a color, or apply a
@@ -45,9 +47,11 @@ Windows & Layout previews become compact so the controls remain reachable.
 | What you want to change | Where to go |
 | --- | --- |
 | Bar size, shared borders, spacing, workspace-switcher labels and icons | **Bar** |
+| Shared 12/24-hour format, region, 12-hour leading zero and AM/PM, and seconds | **Time** |
+| Shared lock/login layout, manual/automatic locking, login appearance sharing and next-boot login selection | **Lock & Login** |
 | Launcher mode, Favorites, file indexing, Web provider | **Searchd** |
 | Images, folders, rotation, transitions, per-display wallpaper | **Wallpaper** |
-| Light/dark mode, schedules, Night Light, window visuals and animations | **Appearance** |
+| Light/dark mode, fonts, icons, schedules, Night Light, window visuals and animations | **Appearance** |
 | Palette source, role overrides, color picker | **Appearance → Colors** |
 | Global input behavior, gestures, and device diagnostics | **Input** |
 | Output arrangement, scale, orientation | **Displays** |
@@ -112,6 +116,7 @@ on the card you are editing:
 | Kind of change | What to expect |
 | --- | --- |
 | Bar height and workspace-switcher preferences | Saved automatically; releasing the height slider submits its value. |
+| Time formatting and **Show seconds** | Saved automatically from the same Time page; each Reset affects only its named preferences. |
 | Preferences with a **Save** action | Remain a local draft until that action succeeds. A preview is not a save. |
 | Managed compositor **Save & apply** | Saves the draft, then attempts to activate reloadable changes and prepare other changes for next sign-in. |
 | **Save Category**, **Save Shortcuts**, and **Save permissions** | Also attempt apply after saving; a failed apply keeps the saved choices available for retry. |
@@ -183,7 +188,7 @@ before using a recovery action.
 
 ## Related guides
 
-[Bar](bar.md) · [Searchd](launcher.md) · [Components](components.md) ·
+[Bar](bar.md) · [Time](time.md) · [Searchd](launcher.md) · [Components](components.md) ·
 [Displays](displays.md) · [Manage HyprShelld](managing.md)
 
 ## Change the bar height

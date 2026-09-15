@@ -75,6 +75,43 @@ class ComponentConfigurationTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void timeSchemaHasNoIndependentDisplayPreferences()
+    {
+        const auto timeId = QString::fromLatin1(Components::timeComponentId);
+        const auto schema = catalog().entries.value(timeId).settingsSchema;
+        QVERIFY(schema.settings.isEmpty());
+
+        const auto defaults = Components::normalizeSettings(
+            schema, Components::SettingScope::Instance, {}
+        );
+        QVERIFY(defaults);
+        QCOMPARE(*defaults.value, Components::timeDefaultSettings());
+        for (const auto seconds : {false, true}) {
+            const QJsonObject values{{QStringLiteral("showSeconds"), seconds}};
+            const auto normalized = Components::normalizeSettings(
+                schema, Components::SettingScope::Instance, values
+            );
+            QVERIFY(!normalized);
+        }
+        for (const auto &key : {QStringLiteral("leadingZero"),
+                               QStringLiteral("showPeriod"),
+                               QStringLiteral("hourCycle")}) {
+            auto values = Components::timeDefaultSettings();
+            values.insert(key, true);
+            QVERIFY(!Components::normalizeSettings(
+                schema, Components::SettingScope::Instance, values
+            ));
+        }
+        QVERIFY(!Components::normalizeSettings(
+            schema, Components::SettingScope::Instance,
+            {{QStringLiteral("showSeconds"), 1}}
+        ));
+        QVERIFY(Components::normalizeSettings(
+            schema, Components::SettingScope::Component,
+            Components::timeDefaultSettings()
+        ));
+    }
+
     void parsesProtectedDefaults()
     {
         const auto parsed = Components::parseComponentConfiguration(
@@ -84,8 +121,14 @@ private slots:
         QVERIFY2(parsed, qPrintable(parsed.errors.isEmpty()
             ? QString() : parsed.errors.front().message));
         QCOMPARE(parsed.value->revision, quint64(0));
-        QCOMPARE(parsed.value->components.size(), 2);
-        QCOMPARE(parsed.value->instances.size(), 2);
+        QCOMPARE(parsed.value->components.size(), 3);
+        QCOMPARE(parsed.value->instances.size(), 3);
+        QCOMPARE(parsed.value->instances.value(QString::fromLatin1(
+            Components::timeDefaultInstanceId)).settings,
+            Components::timeDefaultSettings());
+        QCOMPARE(parsed.value->bars.first().center, QStringList{
+            QString::fromLatin1(Components::timeDefaultInstanceId)
+        });
         QCOMPARE(parsed.value->bars.size(), 1);
         QCOMPARE(
             parsed.value->instances.value(QString::fromLatin1(
@@ -125,6 +168,15 @@ private slots:
             QStringLiteral(HYPRSHELLD_SOURCE_COMPONENT_DIR)
         );
         QVERIFY2(system.ok(), qPrintable(system.error));
+        const auto *timeEntry = system.catalog->find(QString::fromLatin1(
+            Components::timeComponentId
+        ));
+        QVERIFY(timeEntry != nullptr);
+        const auto timeDesired = QJsonDocument::fromJson(defaultsBytes())
+            .object().value(QStringLiteral("components")).toObject()
+            .value(QString::fromLatin1(Components::timeComponentId)).toObject();
+        QCOMPARE(timeDesired.value(QStringLiteral("packageDigest")).toString(),
+            timeEntry->packageDigest);
         const auto *entry = system.catalog->find(QString::fromLatin1(
             Components::workspaceSwitcherId
         ));

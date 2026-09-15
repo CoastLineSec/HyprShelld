@@ -39,6 +39,9 @@ Page {
     property string componentErrorText: ""
     property string componentRecoveryState: ""
     property bool previewAnimationsEnabled: true
+    property bool timeShowSeconds: false
+    property bool timeFeatureAvailable: false
+    property bool timeFeatureEnabled: false
     property real contentTopMargin: 28
     property bool borderDraftEnabled: shellBorderEnabled
     property int borderDraftWidth: shellBorderWidth
@@ -346,6 +349,8 @@ Page {
                     attachedToTopEdge: root.previewAttachedToTopEdge
                     adjusting: heightControl.adjusting
                     configurationAvailable: root.coreServiceAvailable
+                    timeComponentEnabled: root.timeFeatureAvailable && root.timeFeatureEnabled
+                    timeShowSeconds: root.timeShowSeconds
                     animationsEnabled: root.previewAnimationsEnabled
                     workspaceShowIdentifiers:
                         root.workspaceShowIdentifiers
@@ -598,7 +603,7 @@ Page {
                     Label {
                         objectName: "componentConfigurationErrorLabel"
                         anchors.fill: parent
-                        text: qsTr("The workspace settings could not be saved. %1").arg(
+                        text: qsTr("The widget settings could not be saved. %1").arg(
                             root.componentErrorText
                         )
                         color: ShellTheme.errorContainerForeground

@@ -63,6 +63,11 @@ qt_add_qml_module(
         HyprlandOverviewPage.qml
         KeyboardShortcutsPage.qml
         LauncherSettingsPage.qml
+        LockLoginPage.qml
+        LockLoginPreview.qml
+        IdleLockingCard.qml
+        LoginSettingsCard.qml
+        SharedTypographyCard.qml
         NightLightCard.qml
         PermissionsPage.qml
         RuleDecimalField.qml
@@ -81,6 +86,8 @@ qt_add_qml_module(
         ShellHealthWarning.qml
         ThemeAutomationCard.qml
         ThemeModeSelector.qml
+        TimeInput.qml
+        TimePage.qml
         WallpaperPage.qml
         WallpaperBuiltInCard.qml
         WallpaperRotationCard.qml

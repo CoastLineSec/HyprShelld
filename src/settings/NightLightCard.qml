@@ -236,7 +236,7 @@ Frame {
         if (!match) {
             return {
                 valid: false,
-                error: qsTr("Use a 24-hour time such as 18:30.")
+                error: qsTr("Choose a valid hour and minute.")
             };
         }
         const hour = Number(match[1]);
@@ -246,7 +246,7 @@ Frame {
                 || minute < 0 || minute > 59) {
             return {
                 valid: false,
-                error: qsTr("Enter a time from 00:00 through 23:59.")
+                error: qsTr("Choose a valid hour and minute.")
             };
         }
         return {
@@ -391,7 +391,7 @@ Frame {
 
     function validateTimeDraft(darkField) {
         const field = darkField ? darkStartField : lightStartField;
-        const result = root.parseClock(field.text);
+        const result = root.parseClock(field.draftText);
         let error = result.error;
         if (result.valid) {
             const otherValue = darkField
@@ -420,7 +420,8 @@ Frame {
                 ? "darkStartMinute" : "lightStartMinute"] = result.minute;
             root.requestSettings(changes);
         }
-        field.text = root.minuteText(currentValue);
+        field.draftText = root.minuteText(darkField
+            ? root.darkStartMinute : root.lightStartMinute);
     }
 
     function validateLocationDraft() {
@@ -461,7 +462,7 @@ Frame {
             return "";
         const date = new Date(text);
         if (!Number.isNaN(date.getTime()))
-            return date.toLocaleTimeString(Qt.locale(), Locale.ShortFormat);
+            return ShellTime.formatTime(date);
         return text;
     }
 
@@ -471,7 +472,7 @@ Frame {
             return "";
         const date = new Date(text);
         if (!Number.isNaN(date.getTime()))
-            return date.toLocaleString(Qt.locale(), Locale.ShortFormat);
+            return ShellTime.formatDateTime(date, false);
         return text;
     }
 
@@ -546,13 +547,9 @@ Frame {
     }
 
     onDarkStartMinuteChanged: {
-        if (!darkStartField.activeFocus)
-            darkStartField.text = root.minuteText(root.darkStartMinute);
         root.darkTimeErrorText = "";
     }
     onLightStartMinuteChanged: {
-        if (!lightStartField.activeFocus)
-            lightStartField.text = root.minuteText(root.lightStartMinute);
         root.lightTimeErrorText = "";
     }
     onLatitudeChanged: {
@@ -1079,25 +1076,20 @@ Frame {
                             font.weight: Font.Medium
                         }
 
-                        TextField {
+                        TimeInput {
                             id: darkStartField
 
                             objectName: "nightLightDarkStartField"
                             Layout.fillWidth: true
                             implicitHeight: root.minimumTargetSize
                             text: root.minuteText(root.darkStartMinute)
-                            placeholderText: qsTr("18:00")
-                            inputMethodHints: Qt.ImhFormattedNumbersOnly
-                            selectByMouse: true
-                            Accessible.name: qsTr("Dark from")
-                            Accessible.description:
-                                qsTr("24-hour time, for example 18:30.")
+                            accessibleLabel: qsTr("Dark from")
 
                             onTextEdited: root.validateTimeDraft(true)
                             onAccepted: root.commitTime(true)
                             onEditingFinished: root.commitTime(true)
                             Keys.onEscapePressed: event => {
-                                text = root.minuteText(
+                                draftText = root.minuteText(
                                     root.darkStartMinute
                                 );
                                 root.darkTimeErrorText = "";
@@ -1130,25 +1122,20 @@ Frame {
                             font.weight: Font.Medium
                         }
 
-                        TextField {
+                        TimeInput {
                             id: lightStartField
 
                             objectName: "nightLightLightStartField"
                             Layout.fillWidth: true
                             implicitHeight: root.minimumTargetSize
                             text: root.minuteText(root.lightStartMinute)
-                            placeholderText: qsTr("06:00")
-                            inputMethodHints: Qt.ImhFormattedNumbersOnly
-                            selectByMouse: true
-                            Accessible.name: qsTr("Light from")
-                            Accessible.description:
-                                qsTr("24-hour time, for example 06:30.")
+                            accessibleLabel: qsTr("Light from")
 
                             onTextEdited: root.validateTimeDraft(false)
                             onAccepted: root.commitTime(false)
                             onEditingFinished: root.commitTime(false)
                             Keys.onEscapePressed: event => {
-                                text = root.minuteText(
+                                draftText = root.minuteText(
                                     root.lightStartMinute
                                 );
                                 root.lightTimeErrorText = "";

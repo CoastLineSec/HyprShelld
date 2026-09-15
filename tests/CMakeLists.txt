@@ -4,6 +4,45 @@ qt_add_executable(
 )
 
 qt_add_executable(hyprshelld-color-config-test color_config_test.cpp)
+qt_add_executable(hyprshelld-lock-presentation-test lock_presentation_test.cpp)
+pkg_check_modules(Fontconfig REQUIRED IMPORTED_TARGET fontconfig)
+qt_add_executable(hyprshelld-appearance-identity-test
+    appearance_identity_test.cpp
+    ../src/qml/HyprShelld/UI/appearance_identity.cpp
+    ../src/qml/HyprShelld/UI/appearance_identity.h
+    ../src/qml/HyprShelld/Client/launcher_models.cpp
+    ../src/qml/HyprShelld/Client/launcher_models.h
+    ../src/qml/HyprShelld/Client/search_result_model.cpp
+    ../src/qml/HyprShelld/Client/search_result_model.h)
+target_include_directories(hyprshelld-appearance-identity-test PRIVATE
+    "${PROJECT_SOURCE_DIR}/src"
+    "${PROJECT_SOURCE_DIR}/src/qml/HyprShelld/UI"
+    "${PROJECT_SOURCE_DIR}/src/qml/HyprShelld/Client")
+target_link_libraries(hyprshelld-appearance-identity-test PRIVATE
+    Qt6::Core Qt6::Gui Qt6::Qml Qt6::Test PkgConfig::Fontconfig)
+add_test(NAME appearance-identity COMMAND hyprshelld-appearance-identity-test)
+set_tests_properties(appearance-identity PROPERTIES TIMEOUT 30
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FATAL_WARNINGS=1")
+target_link_libraries(hyprshelld-lock-presentation-test PRIVATE hyprshelld-lock-presentation Qt6::Test)
+add_test(NAME lock-presentation COMMAND hyprshelld-lock-presentation-test)
+qt_add_executable(hyprshelld-lock-controls-test lock_controls_test.cpp)
+target_link_libraries(hyprshelld-lock-controls-test PRIVATE hyprshelld-lock-controls Qt6::Test)
+add_test(NAME lock-controls COMMAND hyprshelld-lock-controls-test)
+qt_add_executable(hyprshelld-lock-process-test lock_process_test.cpp)
+target_link_libraries(hyprshelld-lock-process-test PRIVATE hyprshelld-lock-process Qt6::Test)
+add_test(NAME lock-process COMMAND hyprshelld-lock-process-test)
+set_tests_properties(lock-process PROPERTIES TIMEOUT 40)
+qt_add_executable(hyprshelld-login-startup-reporter-test
+    login_startup_reporter_test.cpp
+    ../src/qml/HyprShelld/Client/login_startup_reporter.cpp
+    ../src/qml/HyprShelld/Client/login_startup_reporter.h)
+target_include_directories(hyprshelld-login-startup-reporter-test PRIVATE
+    "${PROJECT_SOURCE_DIR}/src/qml/HyprShelld/Client")
+target_link_libraries(hyprshelld-login-startup-reporter-test PRIVATE
+    Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test)
+add_test(NAME login-startup-reporter COMMAND hyprshelld-login-startup-reporter-test)
+set_tests_properties(login-startup-reporter PROPERTIES TIMEOUT 30
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 target_link_libraries(hyprshelld-color-config-test PRIVATE hyprshelld-configd-core Qt6::Test)
 add_test(NAME color-config COMMAND hyprshelld-color-config-test)
 
@@ -20,6 +59,13 @@ add_test(NAME colors-cli COMMAND hyprshelld-colors-cli-test)
 set_tests_properties(colors-cli PROPERTIES TIMEOUT 30)
 
 qt_add_executable(hyprshelld-color-picker-test color_picker_test.cpp)
+foreach(time_test IN ITEMS formatter clock)
+    qt_add_executable(hyprshelld-time-${time_test}-test time_${time_test}_test.cpp)
+    target_link_libraries(hyprshelld-time-${time_test}-test PRIVATE hyprshelld-ui Qt6::Test)
+    target_include_directories(hyprshelld-time-${time_test}-test PRIVATE "${PROJECT_SOURCE_DIR}/src/qml/HyprShelld/UI" "${PROJECT_SOURCE_DIR}/src")
+    add_test(NAME time-${time_test} COMMAND hyprshelld-time-${time_test}-test)
+    set_tests_properties(time-${time_test} PROPERTIES TIMEOUT 15 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endforeach()
 target_link_libraries(hyprshelld-color-picker-test PRIVATE hyprshelld-ui hyprshelld-client Qt6::Test)
 target_include_directories(hyprshelld-color-picker-test PRIVATE "${PROJECT_SOURCE_DIR}/src/qml/HyprShelld/UI" "${PROJECT_SOURCE_DIR}/src")
 add_test(NAME color-picker COMMAND hyprshelld-color-picker-test)
@@ -262,6 +308,11 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/HyprlandOverviewPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/KeyboardShortcutsPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/LauncherSettingsPage.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/LockLoginPage.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/LockLoginPreview.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/IdleLockingCard.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/LoginSettingsCard.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/SharedTypographyCard.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/NightLightCard.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/PermissionsPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/RuleDecimalField.qml"
@@ -317,6 +368,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/surfaced/components/DeclarativeComponentFactory.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/components/LauncherButtonComponent.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/components/WorkspaceSwitcherComponent.qml"
+        "${PROJECT_SOURCE_DIR}/src/surfaced/components/TimeComponent.qml"
 )
 
 set(HYPRSHELLD_COORDINATOR_PROXY_SOURCES)
@@ -1396,6 +1448,72 @@ find_program(
     REQUIRED
 )
 
+qt_add_executable(hyprshelld-lock-request-test lock_request_test.cpp)
+target_link_libraries(hyprshelld-lock-request-test PRIVATE hyprshelld-lock-runtime Qt6::Test)
+add_test(NAME lock-request COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-lock-request-test>")
+set_tests_properties(lock-request PROPERTIES TIMEOUT 35)
+qt_add_executable(hyprshelld-idle-lock-test idle_lock_test.cpp
+    ../src/qml/HyprShelld/Client/idle_lock_client.cpp
+    ../src/qml/HyprShelld/Client/idle_lock_client.h)
+target_link_libraries(hyprshelld-idle-lock-test PRIVATE hyprshelld-idle-runtime Qt6::Qml Qt6::Test)
+add_test(NAME idle-lock COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-idle-lock-test>")
+set_tests_properties(idle-lock PROPERTIES TIMEOUT 50)
+
+foreach(login_test IN ITEMS system startup-status desktop-session)
+    string(REPLACE "-" "_" login_test_source "${login_test}")
+    qt_add_executable(hyprshelld-login-${login_test}-test login_${login_test_source}_test.cpp)
+    if(login_test STREQUAL "system")
+        target_link_libraries(hyprshelld-login-${login_test}-test PRIVATE hyprshelld-login-system Qt6::Test)
+    else()
+        target_link_libraries(hyprshelld-login-${login_test}-test PRIVATE hyprshelld-login-startup Qt6::Test Threads::Threads)
+    endif()
+    add_test(NAME login-${login_test} COMMAND hyprshelld-login-${login_test}-test)
+    set_tests_properties(login-${login_test} PROPERTIES TIMEOUT 30)
+endforeach()
+qt_add_executable(hyprshelld-login-system-dbus-test login_system_dbus_test.cpp)
+target_link_libraries(hyprshelld-login-system-dbus-test PRIVATE hyprshelld-login-system Qt6::Test)
+add_test(NAME login-system-dbus COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-login-system-dbus-test>")
+set_tests_properties(login-system-dbus PROPERTIES TIMEOUT 40)
+target_compile_definitions(hyprshelld-login-startup-status-test PRIVATE
+    HSD_LOGIN_STATUS_HELPER="$<TARGET_FILE:hyprshelld-login-status>")
+add_dependencies(hyprshelld-login-startup-status-test hyprshelld-login-status)
+
+qt_add_executable(hyprshelld-login-client-test login_client_test.cpp
+    ../src/qml/HyprShelld/Client/login_client.cpp ../src/qml/HyprShelld/Client/login_client.h)
+target_include_directories(hyprshelld-login-client-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-login-client-test PRIVATE hyprshelld-login-profile Qt6::DBus Qt6::Qml Qt6::Test)
+add_test(NAME login-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-login-client-test>")
+set_tests_properties(login-client PROPERTIES TIMEOUT 45)
+
+qt_add_executable(hyprshelld-login-profile-test login_profile_test.cpp)
+target_link_libraries(hyprshelld-login-profile-test PRIVATE Qt6::Gui Qt6::Test hyprshelld-login-profile)
+target_compile_definitions(hyprshelld-login-profile-test PRIVATE
+    LOGIN_IMAGE_WORKER="$<TARGET_FILE:hyprshelld-login-image>"
+    WALLPAPER_IMAGE_WORKER="$<TARGET_FILE:hyprshelld-wallpaper-image>")
+add_dependencies(hyprshelld-login-profile-test hyprshelld-login-image hyprshelld-wallpaper-image)
+add_test(NAME login-profile COMMAND hyprshelld-login-profile-test)
+set_tests_properties(login-profile PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+qt_add_executable(hyprshelld-login-publication-test login_publication_test.cpp)
+target_link_libraries(hyprshelld-login-publication-test PRIVATE Qt6::Gui Qt6::Test hyprshelld-login-publication)
+target_compile_definitions(hyprshelld-login-publication-test PRIVATE
+    WALLPAPER_IMAGE_WORKER="$<TARGET_FILE:hyprshelld-wallpaper-image>"
+    CONFIGD_EXECUTABLE="$<TARGET_FILE:hyprshelld-configd>")
+add_dependencies(hyprshelld-login-publication-test hyprshelld-wallpaper-image hyprshelld-configd)
+add_test(NAME login-publication COMMAND hyprshelld-login-publication-test)
+set_tests_properties(login-publication PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+qt_add_executable(hyprshelld-login-snapshot-test login_snapshot_test.cpp)
+target_link_libraries(hyprshelld-login-snapshot-test PRIVATE hyprshelld-login-snapshot Qt6::Test)
+add_test(NAME login-snapshot COMMAND hyprshelld-login-snapshot-test)
+set_tests_properties(login-snapshot PROPERTIES TIMEOUT 30)
+
 qt_add_executable(hyprshelld-color-client-test color_client_test.cpp)
 target_link_libraries(hyprshelld-color-client-test PRIVATE hyprshelld-client Qt6::Test)
 target_include_directories(hyprshelld-color-client-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
@@ -2178,6 +2296,7 @@ qt_add_executable(
     configd_dbus_test.cpp
     ${HYPRSHELLD_CONFIG_PROXY_SOURCES}
 )
+add_dependencies(hyprshelld-configd-dbus-test hyprshelld-configd)
 
 target_include_directories(
     hyprshelld-configd-dbus-test
@@ -2219,6 +2338,7 @@ add_executable(
     hyprshelld-config-client-test
     config_client_test.cpp
 )
+add_dependencies(hyprshelld-config-client-test hyprshelld-configd)
 
 target_link_libraries(
     hyprshelld-config-client-test
@@ -2427,7 +2547,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page)
+foreach(page IN ITEMS launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -2541,6 +2661,15 @@ hyprshelld_add_visual_capture_test(wallpaper-settings-visual-scale-125 tst_wallp
 set_tests_properties(wallpaper-settings-visual wallpaper-settings-visual-scale-125
     PROPERTIES LABELS "wallpaper;visual")
 hyprshelld_add_visual_capture_test(settings-compact-visual tst_settings_compact_visual_capture.qml 1)
+hyprshelld_add_visual_capture_test(time-settings-visual tst_time_visual_capture.qml 1)
+hyprshelld_add_visual_capture_test(lock-login-settings-visual tst_lock_login_visual.qml 1)
+hyprshelld_add_visual_capture_test(lock-login-settings-visual-scale-125 tst_lock_login_visual.qml 1.25)
+hyprshelld_add_visual_capture_test(lock-login-settings-visual-scale-150 tst_lock_login_visual.qml 1.5)
+hyprshelld_add_visual_capture_test(lock-login-settings-visual-scale-200 tst_lock_login_visual.qml 2)
+set_tests_properties(lock-login-settings-visual lock-login-settings-visual-scale-125
+    lock-login-settings-visual-scale-150 lock-login-settings-visual-scale-200
+    PROPERTIES LABELS "lock-login;visual" ENVIRONMENT "QT_QPA_PLATFORMTHEME=generic;QT_QUICK_CONTROLS_STYLE=Basic")
+set_tests_properties(time-settings-visual PROPERTIES LABELS "time;visual" ENVIRONMENT "QT_QPA_PLATFORMTHEME=generic")
 hyprshelld_add_visual_capture_test(settings-compact-visual-scale-125 tst_settings_compact_visual_capture.qml 1.25)
 set_tests_properties(settings-compact-visual settings-compact-visual-scale-125
     PROPERTIES LABELS "settings;visual" ENVIRONMENT "QT_QPA_PLATFORMTHEME=generic;QML_XHR_ALLOW_FILE_READ=1")
@@ -2679,6 +2808,8 @@ add_test(
         "-DSEARCHD_EXECUTABLE=$<TARGET_FILE:hyprshelld-searchd>"
         "-DCOLORD_EXECUTABLE=$<TARGET_FILE:hyprshelld-colord>"
         "-DWALLPAPER_IMAGE_EXECUTABLE=$<TARGET_FILE:hyprshelld-wallpaper-image>"
+        "-DLOCK_EXECUTABLE=$<TARGET_FILE:hyprshelld-lock>"
+        "-DIDLE_EXECUTABLE=$<TARGET_FILE:hyprshelld-idle>"
         "-DHYPRPAPER_EXECUTABLE=${HYPRPAPER_EXECUTABLE}"
         "-DQUICKSHELL_EXECUTABLE=${QUICKSHELL_EXECUTABLE}"
         "-DSURFACED_DIRECTORY=${PROJECT_SOURCE_DIR}/src/surfaced"
@@ -2782,6 +2913,7 @@ add_test(
         "-DINSTALL_BINDIR=${CMAKE_INSTALL_FULL_BINDIR}"
         "-DINSTALL_LIBDIR=${CMAKE_INSTALL_FULL_LIBDIR}"
         "-DINSTALL_LIBEXECDIR=${CMAKE_INSTALL_FULL_LIBEXECDIR}"
+        "-DNATIVE_HYPRLOCK=${HYPRSHELLD_NATIVE_HYPRLOCK}"
         "-DINSTALL_DATADIR=${CMAKE_INSTALL_FULL_DATADIR}"
         "-DINSTALL_QMLDIR=${HYPRSHELLD_INSTALL_QML_DIRECTORY}"
         "-DINSTALL_SYSTEMD_UNIT_DIR=${HYPRSHELLD_INSTALL_SYSTEMD_UNIT_DIRECTORY}"

@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Remove
+Type = Package
+Target = hyprshelld-login
+
+[Action]
+Description = Restore the previous login selection before removing HyprShelld Login
+When = PreTransaction
+Exec = /usr/lib/hyprshelld/hyprshelld-login-system-helper --prepare-removal
+AbortOnFail

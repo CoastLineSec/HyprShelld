@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.hyprshelld.Login1
+Exec=@CMAKE_INSTALL_FULL_LIBEXECDIR@/hyprshelld/hyprshelld-login-system-helper
+User=root
+SystemdService=hyprshelld-login-system.service

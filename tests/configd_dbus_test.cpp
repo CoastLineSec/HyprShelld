@@ -1,4 +1,7 @@
 #include "config/search_settings.h"
+#include "config/time_preferences.h"
+#include "config/lock_login_config.h"
+#include "config/idle_lock_config.h"
 #include "config/color_config.h"
 #include "config/wallpaper_config.h"
 #include "config1_interface.h"
@@ -192,7 +195,9 @@ private slots:
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
-    QVERIFY(connectPropertiesSignal());
+    // Appearance runtime discovery can finish after the public object appears.
+    // This test counts durable color mutations, not unrevisioned runtime status.
+    QVERIFY(connectPropertiesSignal(true));
     OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
     const auto defaults = proxy.colorsJson();
     QCOMPARE(proxy.recentColorsJson(), QStringLiteral("[]"));
@@ -637,8 +642,8 @@ private slots:
     QVERIFY(!bytesSeenAtSignal_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.size(), 19);
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 15);
+    QCOMPARE(persisted.size(), 28);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 18);
     QCOMPARE(persisted.value(QStringLiteral("barHeight")).toInteger(), 60);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderEnabled")).toBool(),
              true);
@@ -768,7 +773,7 @@ private slots:
     QVERIFY(lastInvalidated_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 15);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 18);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderEnabled")).toBool(),
              false);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderWidth")).toInteger(),
@@ -880,7 +885,7 @@ private slots:
     QVERIFY(lastInvalidated_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 15);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 18);
     QCOMPARE(persisted.value(QStringLiteral("shellInnerSpacing")).toInteger(),
              0);
     QCOMPARE(persisted.value(QStringLiteral("shellOuterSpacing")).toInteger(),
@@ -1228,7 +1233,7 @@ private slots:
     QCOMPARE(proxy.searchFilesystemShowMatchedExcerpts(), false);
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 15);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 18);
     QCOMPARE(persisted.value(QStringLiteral("revision")).toString(),
              QStringLiteral("2"));
     QCOMPARE(persisted.value(QStringLiteral("searchExperience"))
@@ -1655,6 +1660,249 @@ private slots:
     QCOMPARE(proxy.syncHyprlandWindowSpacing(), true);
   }
 
+  void timePreferencesAreAtomicDurableAndIndependent() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QVERIFY(connectPropertiesSignal());
+    OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+    const auto original = readFile(activeFile_);
+    QCOMPARE(proxy.timeHourCycle(), HyprShelld::TimePreferences::systemHourCycle());
+    QVERIFY(proxy.timeLocale().isEmpty());
+    QVERIFY(!proxy.timeLeadingZero());
+    QVERIFY(proxy.timeShowPeriod());
+    for (const auto &invalid : {QStringLiteral("en_XX"), QStringLiteral("invalid"), QStringLiteral(" en_US")}) {
+      auto reply = proxy.SetTimePreferences(QStringLiteral("24h"), invalid, true, false);
+      reply.waitForFinished();
+      QVERIFY(reply.isError());
+      QCOMPARE(reply.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidTimePreferences"));
+    }
+    auto invalid = proxy.SetTimePreferences(QStringLiteral("24"), QStringLiteral("en_US"), true, false);
+    invalid.waitForFinished();
+    QVERIFY(invalid.isError());
+    QCOMPARE(readFile(activeFile_), original);
+    QCOMPARE(readFile(recoveryFile_), original);
+    auto saved = proxy.SetTimePreferences(QStringLiteral("24h"), QStringLiteral("ar_EG"), true, false);
+    saved.waitForFinished();
+    QVERIFY2(!saved.isError(), qPrintable(saved.error().message()));
+    QCOMPARE(saved.value(), 1ULL);
+    QTRY_COMPARE_WITH_TIMEOUT(signalCount_, 1, 1000);
+    QCOMPARE(changes_.first(), (QVariantMap{{"TimeHourCycle", "24h"}, {"TimeLocale", "ar_EG"},
+        {"TimeLeadingZero", true}, {"TimeShowPeriod", false}, {"Revision", qulonglong(1)}}));
+    const auto atSignal = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
+    QCOMPARE(atSignal.value(QStringLiteral("timeLocale")).toString(), QStringLiteral("ar_EG"));
+    QCOMPARE(atSignal.value(QStringLiteral("timeLeadingZero")), QJsonValue(true));
+    QCOMPARE(atSignal.value(QStringLiteral("timeShowPeriod")), QJsonValue(false));
+    QCOMPARE(atSignal.value(QStringLiteral("revision")).toString(), QStringLiteral("1"));
+    auto preserved = atSignal;
+    const auto old = QJsonDocument::fromJson(original).object();
+    for (const auto &key : {QStringLiteral("timeLocale"), QStringLiteral("timeHourCycle"),
+                           QStringLiteral("timeLeadingZero"), QStringLiteral("timeShowPeriod"), QStringLiteral("revision")})
+      preserved.insert(key, old.value(key));
+    QCOMPARE(preserved, old);
+    const auto savedBytes = readFile(activeFile_);
+    const auto configDirectory = QFileInfo(activeFile_).absolutePath();
+    const auto stateDirectory = QFileInfo(recoveryFile_).absolutePath();
+    QVERIFY(blockDirectory(configDirectory));
+    QVERIFY(blockDirectory(stateDirectory));
+    auto noOp = proxy.SetTimePreferences(QStringLiteral("24h"), QStringLiteral("ar_EG"), true, false);
+    noOp.waitForFinished();
+    auto failed = proxy.SetTimePreferences(QStringLiteral("12h"), QStringLiteral("de_DE"), false, true);
+    failed.waitForFinished();
+    QVERIFY(restoreDirectory(stateDirectory));
+    QVERIFY(restoreDirectory(configDirectory));
+    QVERIFY(!noOp.isError());
+    QCOMPARE(noOp.value(), 1ULL);
+    QVERIFY(failed.isError());
+    QCOMPARE(failed.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
+    QCOMPARE(readFile(activeFile_), savedBytes);
+    QCOMPARE(readFile(recoveryFile_), savedBytes);
+    QCOMPARE(proxy.timeLocale(), QStringLiteral("ar_EG"));
+    QVERIFY(proxy.timeLeadingZero());
+    QVERIFY(!proxy.timeShowPeriod());
+    QCOMPARE(proxy.revision(), 1ULL);
+    auto reset = proxy.ResetTimePreferences();
+    reset.waitForFinished();
+    QVERIFY2(!reset.isError(), qPrintable(reset.error().message()));
+    QCOMPARE(reset.value(), 2ULL);
+    QTRY_COMPARE_WITH_TIMEOUT(signalCount_, 2, 1000);
+    QCOMPARE(proxy.timeHourCycle(), HyprShelld::TimePreferences::systemHourCycle());
+    QVERIFY(proxy.timeLocale().isEmpty());
+    QVERIFY(!proxy.timeLeadingZero());
+    QVERIFY(proxy.timeShowPeriod());
+    auto resetAgain = proxy.ResetTimePreferences();
+    resetAgain.waitForFinished();
+    QVERIFY(!resetAgain.isError());
+    QCOMPARE(resetAgain.value(), 2ULL);
+    QTest::qWait(50);
+    QCOMPARE(signalCount_, 2);
+  }
+
+  void idleLockPreferencesAreAtomicRevisionedAndDormant() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QVERIFY(connectPropertiesSignal());
+    OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+    QCOMPARE(proxy.idleLockSettingsJson(), HyprShelld::idleLockConfigToJson(HyprShelld::IdleLockConfig()));
+    auto settings = HyprShelld::IdleLockConfig{true, 1, false};
+    auto saved = proxy.SetIdleLockSettings(HyprShelld::idleLockConfigToJson(settings), 0);
+    saved.waitForFinished();
+    QVERIFY2(!saved.isError(), qPrintable(saved.error().message()));
+    QCOMPARE(saved.value(), 1ULL);
+    const auto bytes = readFile(activeFile_);
+    QTRY_COMPARE(signalCount_, 1);
+    QCOMPARE(lastChanged_.value(QStringLiteral("IdleLockSettingsJson")).toString(), HyprShelld::idleLockConfigToJson(settings));
+    QCOMPARE(lastChanged_.value(QStringLiteral("Revision")).toULongLong(), 1ULL);
+    auto duplicate = proxy.SetIdleLockSettings(HyprShelld::idleLockConfigToJson(settings), 1);
+    duplicate.waitForFinished();
+    QVERIFY(!duplicate.isError());
+    QCOMPARE(duplicate.value(), 1ULL);
+    auto conflict = proxy.ResetIdleLockSettings(0);
+    conflict.waitForFinished();
+    QVERIFY(conflict.isError());
+    QCOMPARE(conflict.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.RevisionConflict"));
+    for (const auto timeout : {0, 1441}) {
+      auto invalid = settings;
+      invalid.timeoutMinutes = timeout;
+      auto rejected = proxy.SetIdleLockSettings(HyprShelld::idleLockConfigToJson(invalid), 1);
+      rejected.waitForFinished();
+      QVERIFY(rejected.isError());
+      QCOMPARE(rejected.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidIdleLock"));
+    }
+    QCOMPARE(readFile(activeFile_), bytes);
+    QTest::qWait(30);
+    QCOMPARE(signalCount_, 1);
+    settings.enabled = false;
+    auto disabled = proxy.SetIdleLockSettings(HyprShelld::idleLockConfigToJson(settings), 1);
+    disabled.waitForFinished();
+    QVERIFY(!disabled.isError());
+    QCOMPARE(disabled.value(), 2ULL);
+    QCOMPARE(proxy.idleLockSettingsJson(), HyprShelld::idleLockConfigToJson(settings));
+    auto reset = proxy.ResetIdleLockSettings(2);
+    reset.waitForFinished();
+    QVERIFY(!reset.isError());
+    QCOMPARE(reset.value(), 3ULL);
+    QCOMPARE(proxy.idleLockSettingsJson(), HyprShelld::idleLockConfigToJson(HyprShelld::IdleLockConfig()));
+    QCOMPARE(proxy.lockLoginSettingsJson(), HyprShelld::lockLoginConfigToJson(HyprShelld::LockLoginConfig()));
+  }
+
+  void sharedPresentationIsValidatedRevisionedAndIndependent() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+    QVERIFY(proxy.fontFamily().isEmpty());
+    QVERIFY(proxy.iconTheme().isEmpty());
+    QVERIFY(!proxy.timeShowSeconds());
+    auto typography = proxy.SetSharedTypography(QStringLiteral("Manrope"), QStringLiteral("Adwaita"), 0);
+    typography.waitForFinished();
+    QVERIFY2(!typography.isError(), qPrintable(typography.error().message()));
+    QCOMPARE(typography.value(), 1ULL);
+    QCOMPARE(proxy.fontFamily(), QStringLiteral("Manrope"));
+    auto layout = HyprShelld::LockLoginConfig();
+    layout.backgroundDim = 0.5;
+    auto saved = proxy.SetLockLoginSettings(HyprShelld::lockLoginConfigToJson(layout), 1);
+    saved.waitForFinished();
+    QVERIFY2(!saved.isError(), qPrintable(saved.error().message()));
+    QCOMPARE(saved.value(), 2ULL);
+    const auto bytes = readFile(activeFile_);
+    auto duplicate = proxy.SetLockLoginSettings(HyprShelld::lockLoginConfigToJson(layout), 2);
+    duplicate.waitForFinished();
+    QVERIFY(!duplicate.isError());
+    QCOMPARE(duplicate.value(), 2ULL);
+    auto stale = proxy.ResetSharedTypography(0);
+    stale.waitForFinished();
+    QVERIFY(stale.isError());
+    auto invalidFont = proxy.SetSharedTypography(QStringLiteral("$BAD\nfont"), QString(), 2);
+    invalidFont.waitForFinished();
+    QVERIFY(invalidFont.isError());
+    auto overlapping = layout;
+    overlapping.clock.anchor = QStringLiteral("center");
+    overlapping.clock.offsetY = -24;
+    auto invalidLayout = proxy.SetLockLoginSettings(HyprShelld::lockLoginConfigToJson(overlapping), 2);
+    invalidLayout.waitForFinished();
+    QVERIFY(invalidLayout.isError());
+    QCOMPARE(readFile(activeFile_), bytes);
+    auto seconds = proxy.SetTimeShowSeconds(true);
+    seconds.waitForFinished();
+    QVERIFY(!seconds.isError());
+    QCOMPARE(seconds.value(), 3ULL);
+    QVERIFY(proxy.timeShowSeconds());
+    auto reset = proxy.ResetTimePreferences();
+    reset.waitForFinished();
+    QVERIFY(!reset.isError());
+    QCOMPARE(reset.value(), 4ULL);
+    QVERIFY(!proxy.timeShowSeconds());
+    QCOMPARE(proxy.fontFamily(), QStringLiteral("Manrope"));
+    QCOMPARE(proxy.lockLoginSettingsJson(), HyprShelld::lockLoginConfigToJson(layout));
+  }
+
+  void entrypointPromotesSecondsBeforeComponentCatalogAndIgnoresRetiredState() {
+    QTemporaryDir directory;
+    const auto componentPath = directory.path() + QStringLiteral("/config/hyprshelld/components.json");
+    const QByteArray component = R"json({
+      "formatVersion":1,"revision":"7",
+      "components":{"io.github.coastlinesec.hyprshelld.time":{
+        "packageDigest":"2dc29c826dab275d9db8da1f21575a3d5cbef38b0f20d2ba060693f55ef3f86c",
+        "enabled":false,"grantedCapabilities":[],"settings":{}}},
+      "instances":{"f7a734d1-310f-414f-9d6b-dc316f607534":{
+        "componentId":"io.github.coastlinesec.hyprshelld.time","enabled":false,"settings":{"showSeconds":true}}},
+      "layouts":{"bars":{"main":{"outputs":{"mode":"all"},"regions":{
+        "start":[],"center":["f7a734d1-310f-414f-9d6b-dc316f607534"],"end":[]}}},"desktops":{}}
+    })json";
+    QVERIFY(writeFile(componentPath, component));
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    {
+      OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+      QVERIFY(proxy.timeShowSeconds());
+      QCOMPARE(proxy.revision(), 0ULL);
+      QCOMPARE(QJsonDocument::fromJson(readFile(activeFile_)).object().value(QStringLiteral("formatVersion")).toInt(), 18);
+    }
+    stopService();
+    QCOMPARE(readFile(componentPath), component);
+    QVERIFY(writeFile(componentPath, QByteArrayLiteral("broken retired component state")));
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+    QVERIFY(proxy.timeShowSeconds());
+    QCOMPARE(proxy.revision(), 0ULL);
+  }
+
+  void timeBooleanPreferencesChangeIndependentlyAndPropertiesRemainReadOnly() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QVERIFY(connectPropertiesSignal());
+    OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+    const auto cycle = proxy.timeHourCycle();
+    qulonglong revision = 0;
+    for (const auto &[leadingZero, showPeriod] :
+         {std::pair{true, true}, std::pair{true, false},
+          std::pair{false, false}, std::pair{false, true}}) {
+      auto reply = proxy.SetTimePreferences(cycle, QString(), leadingZero, showPeriod);
+      reply.waitForFinished();
+      QVERIFY2(!reply.isError(), qPrintable(reply.error().message()));
+      QCOMPARE(reply.value(), ++revision);
+      QTRY_COMPARE_WITH_TIMEOUT(signalCount_, static_cast<int>(revision), 1000);
+      QCOMPARE(changes_.last(), (QVariantMap{{"TimeHourCycle", cycle}, {"TimeLocale", QString()},
+          {"TimeLeadingZero", leadingZero}, {"TimeShowPeriod", showPeriod}, {"Revision", revision}}));
+      QCOMPARE(proxy.timeLeadingZero(), leadingZero);
+      QCOMPARE(proxy.timeShowPeriod(), showPeriod);
+      const auto persisted = QJsonDocument::fromJson(readFile(activeFile_)).object();
+      QCOMPARE(persisted.value(QStringLiteral("timeLeadingZero")), QJsonValue(leadingZero));
+      QCOMPARE(persisted.value(QStringLiteral("timeShowPeriod")), QJsonValue(showPeriod));
+    }
+    const auto saved = readFile(activeFile_);
+    for (const auto &property : {QStringLiteral("TimeLeadingZero"), QStringLiteral("TimeShowPeriod")}) {
+      auto request = QDBusMessage::createMethodCall(busName, objectPath,
+          QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Set"));
+      request.setArguments({interfaceName, property, QVariant::fromValue(QDBusVariant(false))});
+      QCOMPARE(bus_.call(request).type(), QDBusMessage::ErrorMessage);
+    }
+    QCOMPARE(readFile(activeFile_), saved);
+    QCOMPARE(readFile(recoveryFile_), saved);
+    QCOMPARE(proxy.revision(), revision);
+    QTest::qWait(50);
+    QCOMPARE(signalCount_, 4);
+  }
+
   void mutatesAppearanceModeWithStrictEnumValidation() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -1702,7 +1950,7 @@ private slots:
     QCOMPARE(proxy.revision(), 1ULL);
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 15);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 18);
     QCOMPARE(persisted.value(QStringLiteral("appearanceMode")).toString(),
              QStringLiteral("light"));
     QCOMPARE(persisted.value(QStringLiteral("revision")).toString(), QStringLiteral("1"));
@@ -2082,7 +2330,7 @@ private slots:
     QCOMPARE(readFile(activeFile_), readFile(recoveryFile_));
     const auto migrated =
         QJsonDocument::fromJson(readFile(activeFile_)).object();
-    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 15);
+    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 18);
     QCOMPARE(proxy.launcherFavoriteDesktopIds(), QStringList());
     QCOMPARE(migrated.value(QStringLiteral("revision")).toString(),
              QStringLiteral("9"));
@@ -2121,6 +2369,21 @@ private slots:
     const auto original = readFile(activeFile_);
 
     auto idempotent = proxy.SetSharedSpacing(8U, 12U, true);
+    auto noOpTime = proxy.SetTimePreferences(QStringLiteral("12h"), QString(), false, true);
+    noOpTime.waitForFinished();
+    QVERIFY(!noOpTime.isError());
+    QCOMPARE(noOpTime.value(), std::numeric_limits<qulonglong>::max());
+    auto exhaustedTime = proxy.SetTimePreferences(QStringLiteral("24h"), QStringLiteral("de_DE"), true, false);
+    exhaustedTime.waitForFinished();
+    QVERIFY(exhaustedTime.isError());
+    QCOMPARE(exhaustedTime.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
+    for (const auto &[leadingZero, showPeriod] : {std::pair{true, true}, std::pair{false, false}}) {
+      auto exhaustedBoolean = proxy.SetTimePreferences(QStringLiteral("12h"), QString(), leadingZero, showPeriod);
+      exhaustedBoolean.waitForFinished();
+      QVERIFY(exhaustedBoolean.isError());
+      QCOMPARE(exhaustedBoolean.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
+    }
+    QCOMPARE(readFile(activeFile_), original);
     idempotent.waitForFinished();
     QVERIFY2(!idempotent.isError(), qPrintable(idempotent.error().message()));
     QCOMPARE(idempotent.value(), std::numeric_limits<qulonglong>::max());
@@ -2222,6 +2485,8 @@ private slots:
     if (changedInterface != interfaceName) {
       return;
     }
+    if (persistedSignalsOnly_ && !changed.contains(QStringLiteral("Revision")))
+      return;
 
     ++signalCount_;
     lastChanged_ = changed;
@@ -2310,7 +2575,8 @@ private:
     }
   }
 
-  bool connectPropertiesSignal() {
+  bool connectPropertiesSignal(const bool persistedOnly = false) {
+    persistedSignalsOnly_ = persistedOnly;
     return bus_.connect(
         busName, objectPath, propertiesInterface,
         QStringLiteral("PropertiesChanged"), this,
@@ -2333,6 +2599,7 @@ private:
   QProcess process_;
   QDBusConnection bus_ = QDBusConnection::sessionBus();
   int signalCount_ = 0;
+  bool persistedSignalsOnly_ = false;
   QVariantMap lastChanged_;
   QList<QVariantMap> changes_;
   QStringList lastInvalidated_;

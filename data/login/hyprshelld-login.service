@@ -1,0 +1,28 @@
+[Unit]
+Description=HyprShelld Login — based on Hyprlogin, using greetd
+# Getty hangs up tty1 during cleanup; finish that before acquiring the terminal.
+After=systemd-user-sessions.service getty@tty1.service
+Wants=hyprshelld-login-status.socket
+Conflicts=getty@tty1.service
+StartLimitIntervalSec=30s
+StartLimitBurst=3
+
+[Service]
+Type=simple
+ExecStartPre=/usr/lib/hyprshelld/login-prepare-vt
+ExecStart=/usr/bin/greetd --config /usr/share/hyprshelld/login/greetd.toml
+StandardInput=tty-fail
+TTYPath=/dev/tty1
+StandardOutput=journal
+StandardError=journal
+Environment=XDG_VTNR=1 XDG_SESSION_TYPE=wayland
+IgnoreSIGPIPE=no
+SendSIGHUP=yes
+TimeoutStopSec=15s
+KeyringMode=shared
+# greetd may log a fatal error but exit successfully. Explicit stop still wins.
+Restart=always
+RestartSec=1s
+
+[Install]
+Alias=display-manager.service

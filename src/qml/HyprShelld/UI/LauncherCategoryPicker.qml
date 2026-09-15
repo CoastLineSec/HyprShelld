@@ -161,6 +161,7 @@ FocusScope {
         }
 
         delegate: AbstractButton {
+            font.family: ShellTheme.fontFamily
             id: categoryButton
 
             required property int index
@@ -230,6 +231,7 @@ FocusScope {
                     }
 
                     Text {
+                        font.family: ShellTheme.fontFamily
                         anchors.centerIn: parent
                         visible: categoryIcon.status !== Image.Ready
                         text: categoryButton.name.length > 0
@@ -245,6 +247,7 @@ FocusScope {
                 }
 
                 Text {
+                    font.family: ShellTheme.fontFamily
                     width: Math.max(0, parent.width - 24 - parent.spacing
                         - parent.leftPadding - parent.rightPadding)
                     height: parent.height

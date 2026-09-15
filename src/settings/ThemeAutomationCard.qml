@@ -78,7 +78,7 @@ Frame {
         if (!timeValidationRequested)
             return "";
         if (parsedDarkStart < 0 || parsedLightStart < 0)
-            return qsTr("Enter each time as HH:MM on a 24-hour clock.");
+            return qsTr("Choose a valid hour and minute for each time.");
         if (parsedDarkStart === parsedLightStart)
             return qsTr("Dark and light transition times must be different.");
         return "";
@@ -215,7 +215,7 @@ Frame {
             return qsTr("Not available");
         const date = new Date(value);
         if (!isNaN(date.getTime()))
-            return date.toLocaleTimeString(Qt.locale(), Locale.ShortFormat);
+            return ShellTime.formatTime(date);
         return String(value);
     }
 
@@ -224,7 +224,7 @@ Frame {
             return qsTr("No upcoming change");
         const date = new Date(value);
         if (!isNaN(date.getTime()))
-            return date.toLocaleString(Qt.locale(), Locale.ShortFormat);
+            return ShellTime.formatDateTime(date, false);
         return String(value);
     }
 
@@ -351,16 +351,12 @@ Frame {
     }
 
     onDarkStartMinuteChanged: {
-        if (!darkStartField.activeFocus) {
-            darkStartDraft = minuteText(darkStartMinute);
-            timeValidationRequested = false;
-        }
+        darkStartDraft = minuteText(darkStartMinute);
+        timeValidationRequested = false;
     }
     onLightStartMinuteChanged: {
-        if (!lightStartField.activeFocus) {
-            lightStartDraft = minuteText(lightStartMinute);
-            timeValidationRequested = false;
-        }
+        lightStartDraft = minuteText(lightStartMinute);
+        timeValidationRequested = false;
     }
     onLatitudeChanged: {
         if (!latitudeField.activeFocus && hasLocation) {
@@ -802,7 +798,7 @@ Frame {
                             }
 
                             Repeater {
-                                model: ["00", "06", "12", "18", "24"]
+                                model: [0, 360, 720, 1080, 0].map(value => ShellTime.formatMinutes(value))
 
                                 Label {
                                     required property int index
@@ -815,7 +811,7 @@ Frame {
                                     y: timelineTrack.y + timelineTrack.height + 5
                                     text: modelData
                                     color: root.palette.placeholderText
-                                    font.pixelSize: 9
+                                    font.pixelSize: 8
                                 }
                             }
                         }
@@ -839,20 +835,17 @@ Frame {
                             font.weight: Font.Medium
                         }
 
-                        TextField {
+                        TimeInput {
                             id: darkStartField
+                            objectName: "themeAutomationDarkStartField"
 
                             Layout.fillWidth: true
                             implicitHeight: root.minimumTargetSize
                             text: root.darkStartDraft
-                            placeholderText: qsTr("18:00")
                             enabled: root.canRequest
-                            selectByMouse: true
-                            inputMethodHints: Qt.ImhFormattedNumbersOnly
-                            Accessible.name: qsTr("Time to begin dark colors")
-                            Accessible.description: qsTr("24-hour time, HH:MM")
+                            accessibleLabel: qsTr("Time to begin dark colors")
 
-                            onTextEdited: root.darkStartDraft = text
+                            onTextEdited: canonical => root.darkStartDraft = canonical
                             onAccepted: root.applyTimeDraft()
                         }
                     }
@@ -868,20 +861,17 @@ Frame {
                             font.weight: Font.Medium
                         }
 
-                        TextField {
+                        TimeInput {
                             id: lightStartField
+                            objectName: "themeAutomationLightStartField"
 
                             Layout.fillWidth: true
                             implicitHeight: root.minimumTargetSize
                             text: root.lightStartDraft
-                            placeholderText: qsTr("06:00")
                             enabled: root.canRequest
-                            selectByMouse: true
-                            inputMethodHints: Qt.ImhFormattedNumbersOnly
-                            Accessible.name: qsTr("Time to begin light colors")
-                            Accessible.description: qsTr("24-hour time, HH:MM")
+                            accessibleLabel: qsTr("Time to begin light colors")
 
-                            onTextEdited: root.lightStartDraft = text
+                            onTextEdited: canonical => root.lightStartDraft = canonical
                             onAccepted: root.applyTimeDraft()
                         }
                     }

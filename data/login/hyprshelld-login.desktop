@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=HyprShelld
+Comment=HyprShelld desktop with quiet native login handoff
+Exec=/usr/lib/hyprshelld/login-desktop-session
+TryExec=/usr/lib/hyprshelld/login-desktop-session
+Type=Application
+DesktopNames=Hyprland

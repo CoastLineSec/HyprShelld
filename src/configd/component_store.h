@@ -54,6 +54,9 @@ public:
         SnapshotWriter writer = {}
     );
 
+    // Read before the shared settings upgrade; never rewrites component state.
+    [[nodiscard]] std::optional<bool> legacyTimeShowSeconds(QString &error) const;
+
     // Legacy settings are considered only when both managed snapshots are absent.
     [[nodiscard]] ComponentLoadResult load(
         const Components::ConfigurationCatalog &catalog,

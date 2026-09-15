@@ -53,6 +53,7 @@ execute_process(
         "XDG_DATA_DIRS=${system_data}"
         "XDG_CONFIG_HOME=${config_home}"
         "XDG_STATE_HOME=${state_home}"
+        "DBUS_SYSTEM_BUS_ADDRESS=unix:path=${FIXTURE_DIRECTORY}/absent-system-bus"
         "${DBUS_RUN_SESSION}"
         --
         /bin/sh

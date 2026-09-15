@@ -1,0 +1,264 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -110,6 +110,15 @@
+ 
+ file(GLOB_RECURSE SRCFILES CONFIGURE_DEPENDS "src/*.cpp")
+ add_executable(hyprlock ${SRCFILES})
++set(HSD_CONTROL_SOURCE "" CACHE PATH "HyprShelld native controls source directory")
++set(HSD_CONTROL_HELPER "/usr/libexec/hyprshelld/hyprshelld-lock-control" CACHE FILEPATH "Fixed HyprShelld native action helper")
++if(NOT EXISTS "${HSD_CONTROL_SOURCE}/Controls.cpp")
++  message(FATAL_ERROR "The HyprShelld derivative requires HSD_CONTROL_SOURCE")
++endif()
++target_sources(hyprlock PRIVATE "${HSD_CONTROL_SOURCE}/Controls.cpp")
++target_include_directories(hyprlock PRIVATE "${HSD_CONTROL_SOURCE}")
++target_compile_definitions(hyprlock PRIVATE HSD_CONTROL_HELPER="${HSD_CONTROL_HELPER}")
++set_target_properties(hyprlock PROPERTIES OUTPUT_NAME "hyprshelld-hyprlock")
+ target_link_libraries(hyprlock PRIVATE ${PAM_LIB} rt Threads::Threads PkgConfig::deps
+                                        OpenGL::EGL OpenGL::GLES3)
+ 
+@@ -159,12 +168,6 @@
+ protocolnew("stable/tablet" "tablet-v2" false)
+ 
+ # Installation
+-install(TARGETS hyprlock)
++install(TARGETS hyprlock RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/hyprshelld")
+ 
+-install(FILES ${CMAKE_SOURCE_DIR}/pam/hyprlock
+-        DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/pam.d)
+-
+-install(
+-  FILES ${CMAKE_SOURCE_DIR}/assets/example.conf
+-  DESTINATION ${CMAKE_INSTALL_FULL_DATAROOTDIR}/hypr
+-  RENAME hyprlock.conf)
++# The distribution hyprlock package owns PAM policy and stock example files.
+--- a/src/config/ConfigManager.cpp
++++ b/src/config/ConfigManager.cpp
+@@ -231,6 +231,17 @@
+ };
+ 
+ void CConfigManager::init() {
++    m_config.addSpecialCategory("hsd-controls", Hyprlang::SSpecialCategoryOptions{.key = nullptr, .anonymousKeyBased = true});
++    m_config.addSpecialConfigValue("hsd-controls", "monitor", Hyprlang::STRING{""});
++    m_config.addSpecialConfigValue("hsd-controls", "position", LAYOUTCONFIG("0,24"));
++    m_config.addSpecialConfigValue("hsd-controls", "size", LAYOUTCONFIG("384,84"));
++    m_config.addSpecialConfigValue("hsd-controls", "halign", Hyprlang::STRING{"center"});
++    m_config.addSpecialConfigValue("hsd-controls", "valign", Hyprlang::STRING{"bottom"});
++    m_config.addSpecialConfigValue("hsd-controls", "font_family", Hyprlang::STRING{"sans-serif"});
++    m_config.addSpecialConfigValue("hsd-controls", "font_size", Hyprlang::INT{11});
++    m_config.addSpecialConfigValue("hsd-controls", "foreground", Hyprlang::INT{0xffeceff4});
++    m_config.addSpecialConfigValue("hsd-controls", "background", Hyprlang::INT{0xff1d2b38});
++    m_config.addSpecialConfigValue("hsd-controls", "primary", Hyprlang::INT{0xff00cfe6});
+ 
+ #define SHADOWABLE(name)                                                                                                                                                           \
+     m_config.addSpecialConfigValue(name, "shadow_size", Hyprlang::INT{3});                                                                                                         \
+@@ -393,6 +404,20 @@
+ #undef CLICKABLE
+ }
+ 
++std::vector<CConfigManager::SWidgetConfig> CConfigManager::getHsdControls() {
++    std::vector<SWidgetConfig> result;
++    for (const auto& key : m_config.listKeysForSpecialCategory("hsd-controls")) {
++        if (result.size() >= 32) break;
++        SWidgetConfig item;
++        item.type = "hsd-controls";
++        item.monitor = std::any_cast<Hyprlang::STRING>(m_config.getSpecialConfigValue("hsd-controls", "monitor", key.c_str()));
++        for (const char* property : {"position", "size", "halign", "valign", "font_family", "font_size", "foreground", "background", "primary"})
++            item.values.emplace(property, m_config.getSpecialConfigValue("hsd-controls", property, key.c_str()));
++        result.push_back(std::move(item));
++    }
++    return result;
++}
++
+ std::vector<CConfigManager::SWidgetConfig> CConfigManager::getWidgetConfigs() {
+     std::vector<CConfigManager::SWidgetConfig> result;
+ 
+--- a/src/config/ConfigManager.hpp
++++ b/src/config/ConfigManager.hpp
+@@ -30,6 +30,7 @@
+     };
+ 
+     std::vector<SWidgetConfig>                 getWidgetConfigs();
++    std::vector<SWidgetConfig>                 getHsdControls();
+ 
+     std::optional<std::string>                 handleSource(const std::string&, const std::string&);
+     std::optional<std::string>                 handleBezier(const std::string&, const std::string&);
+--- a/src/core/hyprlock.cpp
++++ b/src/core/hyprlock.cpp
+@@ -1,4 +1,5 @@
+ #include "hyprlock.hpp"
++#include "Controls.hpp"
+ #include "../helpers/Log.hpp"
+ #include "../config/ConfigManager.hpp"
+ #include "../renderer/Renderer.hpp"
+@@ -503,6 +504,7 @@
+     m_sWaylandState = {};
+     dma             = {};
+ 
++    HsdControls::clear();
+     m_vOutputs.clear();
+     g_pSeatManager.reset();
+     g_asyncResourceManager.reset();
+@@ -589,6 +591,7 @@
+ }
+ 
+ void CHyprlock::repeatKey(xkb_keysym_t sym) {
++    if (HsdControls::key(sym, false)) { renderAllOutputs(); return; }
+     if (m_iKeebRepeatRate <= 0)
+         return;
+ 
+@@ -628,6 +631,13 @@
+         }
+     }
+ 
++    if (!down)
++        HsdControls::release(xkb_state_key_get_one_sym(g_pSeatManager->m_pXKBState, key + 8));
++    if (down && HsdControls::key(xkb_state_key_get_one_sym(g_pSeatManager->m_pXKBState, key + 8),
++        xkb_state_mod_name_is_active(g_pSeatManager->m_pXKBState, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE))) {
++        renderAllOutputs();
++        return;
++    }
+     if (g_pAuth->checkWaiting()) {
+         renderAllOutputs();
+         return;
+@@ -700,6 +710,8 @@
+ }
+ 
+ void CHyprlock::onClick(uint32_t button, bool down, const Vector2D& pos) {
++    if (auto output = m_focusedOutput.lock(); output && output->m_sessionLockSurface &&
++        HsdControls::click(output, button, down, pos * output->m_sessionLockSurface->fractionalScale)) return;
+     if (!down)
+         return;
+ 
+--- a/src/renderer/Renderer.cpp
++++ b/src/renderer/Renderer.cpp
+@@ -1,4 +1,5 @@
+ #include "Renderer.hpp"
++#include "Controls.hpp"
+ #include "Shaders.hpp"
+ #include "Screencopy.hpp"
+ #include "../config/ConfigManager.hpp"
+@@ -222,6 +223,7 @@
+         feedback.needsFrame = w->draw({opacity->value()}) || feedback.needsFrame;
+     }
+ 
++    feedback.needsFrame = HsdControls::draw(surf.m_outputRef.lock(), {opacity->value()}) || feedback.needsFrame;
+     glDisable(GL_BLEND);
+ 
+     return feedback;
+@@ -589,6 +591,7 @@
+ }
+ 
+ void CRenderer::removeWidgetsFor(OUTPUTID id) {
++    HsdControls::remove(id);
+     widgets.erase(id);
+ }
+ 
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -9,6 +9,7 @@
+ #include <hyprutils/cli/ArgumentParser.hpp>
+ 
+ static void printVersion() {
++    std::println("HyprShelld native controls v1 — based on hyprlock");
+     constexpr bool ISTAGGEDRELEASE = std::string_view(HYPRLOCK_COMMIT) == HYPRLOCK_VERSION_COMMIT;
+     if (ISTAGGEDRELEASE)
+         std::println("Hyprlock version v{}", HYPRLOCK_VERSION);
+@@ -17,6 +18,10 @@
+ }
+ 
+ int main(int argc, char** argv, char** envp) {
++    if (argc == 2 && std::string_view(argv[1]) == "--hsd-controls-version") {
++        std::println("hyprshelld-native-controls-v1\n{}", HSD_CONTROL_HELPER);
++        return 0;
++    }
+     std::vector<const char*>        args(argv, argv + argc);
+ 
+     Hyprutils::CLI::CArgumentParser argParser(args);
+--- a/src/renderer/widgets/Label.cpp
++++ b/src/renderer/widgets/Label.cpp
+@@ -91,6 +91,14 @@
+         request.color    = labelColor.asRGB();
+         m_alpha          = labelColor.a;
+ 
++        // Internal native-controls bounds; ordinary upstream labels retain
++        // their existing unconstrained rendering behavior.
++        if (const auto maximum = props.find("hsd_max_size"); maximum != props.end()) {
++            request.maxSize = std::any_cast<Vector2D>(maximum->second);
++            request.ellipsize = true;
++            request.wrap = true;
++        }
++
+         if (!textAlign.empty())
+             request.align = parseTextAlignment(textAlign);
+ 
+--- a/src/renderer/AsyncResourceManager.cpp
++++ b/src/renderer/AsyncResourceManager.cpp
+@@ -21,13 +21,15 @@
+ }
+ 
+ ResourceID CAsyncResourceManager::resourceIDForTextRequest(const CTextResource::STextResourceData& s) {
+-    // TODO: Currently ignores the font string and resulting distribution is probably not perfect.
+     const auto H1 = std::hash<std::string>{}(s.text);
+     const auto H2 = std::hash<double>{}(s.color.asRgb().r);
+     const auto H3 = std::hash<double>{}(s.color.asRgb().g) + s.fontSize;
+     const auto H4 = std::hash<double>{}(s.color.asRgb().b) + s.align;
+ 
+-    return scopeResourceID(1, H1 ^ (H2 << 1) ^ (H3 << 2) ^ (H4 << 3));
++    const auto H5 = std::hash<std::string>{}(s.font);
++    const auto H6 = s.maxSize ? std::hash<double>{}(s.maxSize->x) ^ (std::hash<double>{}(s.maxSize->y) << 1) : 0;
++    const auto H7 = static_cast<size_t>(s.ellipsize) | (static_cast<size_t>(s.wrap) << 1) | (static_cast<size_t>(s.maxSize.has_value()) << 2);
++    return scopeResourceID(1, H1 ^ (H2 << 1) ^ (H3 << 2) ^ (H4 << 3) ^ (H5 << 4) ^ (H6 << 5) ^ (H7 << 6));
+ }
+ 
+ ResourceID CAsyncResourceManager::resourceIDForTextCmdRequest(const CTextResource::STextResourceData& s, size_t revision) {
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -118,6 +118,27 @@
+ target_sources(hyprlock PRIVATE "${HSD_CONTROL_SOURCE}/Controls.cpp")
+ target_include_directories(hyprlock PRIVATE "${HSD_CONTROL_SOURCE}")
+ target_compile_definitions(hyprlock PRIVATE HSD_CONTROL_HELPER="${HSD_CONTROL_HELPER}")
++include(CTest)
++if(BUILD_TESTING)
++  add_executable(hsd-control-text-bounds "${HSD_CONTROL_SOURCE}/tests/TextBounds.cpp")
++  target_link_libraries(hsd-control-text-bounds PRIVATE PkgConfig::deps)
++  add_test(NAME HsdControlTextBounds COMMAND hsd-control-text-bounds)
++  set(hsd_resource_source "${CMAKE_CURRENT_SOURCE_DIR}/src/renderer/AsyncResourceManager.cpp")
++  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${hsd_resource_source}")
++  file(READ "${hsd_resource_source}" hsd_resource_contents)
++  string(FIND "${hsd_resource_contents}" "void CAsyncResourceManager::enqueue(" hsd_enqueue_start)
++  string(FIND "${hsd_resource_contents}" "void CAsyncResourceManager::onResourceFinished(" hsd_enqueue_end)
++  if(hsd_enqueue_start LESS 0 OR hsd_enqueue_end LESS hsd_enqueue_start)
++    message(FATAL_ERROR "Cannot locate native resource enqueue body")
++  endif()
++  math(EXPR hsd_enqueue_length "${hsd_enqueue_end} - ${hsd_enqueue_start}")
++  string(SUBSTRING "${hsd_resource_contents}" ${hsd_enqueue_start} ${hsd_enqueue_length} hsd_enqueue_body)
++  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/hsd_resource_enqueue_body.inc" "${hsd_enqueue_body}")
++  add_executable(hsd-resource-order "${HSD_CONTROL_SOURCE}/tests/ResourceOrder.cpp")
++  target_include_directories(hsd-resource-order PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
++  target_link_libraries(hsd-resource-order PRIVATE PkgConfig::deps)
++  add_test(NAME HsdResourceOrder COMMAND hsd-resource-order)
++endif()
+ set_target_properties(hyprlock PROPERTIES OUTPUT_NAME "hyprshelld-hyprlock")
+ target_link_libraries(hyprlock PRIVATE ${PAM_LIB} rt Threads::Threads PkgConfig::deps
+                                        OpenGL::EGL OpenGL::GLES3)
+--- a/src/renderer/AsyncResourceManager.cpp
++++ b/src/renderer/AsyncResourceManager.cpp
+@@ -254,8 +256,6 @@
+ }
+ 
+ void CAsyncResourceManager::enqueue(ResourceID resourceID, const ASP<IAsyncResource>& resource, const AWP<IWidget>& widget) {
+-    m_gatherer.enqueue(resource);
+-
+     m_resourcesMutex.lock();
+     if (m_resources.contains(resourceID))
+         Log::logger->log(Log::ERR, "Resource already enqueued! This is a bug.");
+@@ -275,6 +275,9 @@
+             },
+             (void*)resourceID);
+     });
++
++    // Publish bookkeeping and the listener before the worker can finish.
++    m_gatherer.enqueue(resource);
+ }
+ 
+ void CAsyncResourceManager::onResourceFinished(ResourceID id) {

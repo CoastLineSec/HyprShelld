@@ -4524,6 +4524,19 @@ assert(merged.persistent == true and merged.default == true)
         QVERIFY(keybinds.contains("release = true"));
         QVERIFY(!keybinds.contains("hl.dsp.exec("));
 
+        binding.insert(QStringLiteral("action"), QStringLiteral("hyprshelld.lock"));
+        stateObject.insert(QStringLiteral("bindings"), QJsonArray{binding});
+        parsed = parseState(stateObject);
+        QVERIFY2(parsed, qPrintable(describeErrors(parsed.errors)));
+        rendered = render(*parsed.value,
+            QDir(temporary.path()).filePath(QString::fromLatin1(nonceA)),
+            QDir(temporary.path()).filePath(QStringLiteral("user-custom.lua")));
+        QVERIFY2(rendered, qPrintable(describeErrors(rendered.errors)));
+        const auto lockBindings = rendered.value->files
+            .value(QStringLiteral("modules/70-keybinds.lua")).contents;
+        QVERIFY(lockBindings.contains("hl.dsp.global(\"hyprshelld:lock\")"));
+        QVERIFY(!lockBindings.contains("hl.dsp.exec("));
+
         binding.insert(QStringLiteral("action"), QStringLiteral("hyprshelld.settings"));
         stateObject.insert(QStringLiteral("bindings"), QJsonArray{binding});
         parsed = parseState(stateObject);

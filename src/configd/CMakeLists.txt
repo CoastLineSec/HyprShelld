@@ -36,6 +36,7 @@ target_link_libraries(
         Qt6::DBus
         hyprshelld-component-core
         hyprshelld-color-core
+        hyprshelld-lock-presentation
 )
 
 set(HYPRSHELLD_CONFIGD_ADAPTOR_SOURCES)
@@ -73,6 +74,7 @@ target_compile_definitions(
         HYPRSUNSET_EXECUTABLE="${HYPRSUNSET_EXECUTABLE}"
         HYPRCTL_EXECUTABLE="${HYPRCTL_EXECUTABLE}"
         PGREP_EXECUTABLE="${PGREP_EXECUTABLE}"
+        HYPRSHELLD_WALLPAPER_IMAGE_EXECUTABLE="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-wallpaper-image"
 )
 
 target_include_directories(
@@ -87,6 +89,7 @@ target_link_libraries(
         Qt6::Core
         Qt6::DBus
         hyprshelld-configd-core
+        hyprshelld-login-publication
 )
 
 install(

@@ -22,6 +22,8 @@ Control {
     required property string workspaceScrollMode
     property bool configurationAvailable: true
     property bool workspaceComponentEnabled: true
+    property bool timeComponentEnabled: true
+    property bool timeShowSeconds: false
     property bool adjusting: false
     property bool animationsEnabled: true
 
@@ -38,6 +40,18 @@ Control {
             showApplications: root.workspaceShowApplications
             maximumApplications: root.workspaceMaximumApplications
             scrollMode: root.workspaceScrollMode
+            interactive: false
+            keyboardNavigationEnabled: false
+            animationsEnabled: root.animationsEnabled
+        }
+    }
+
+    Component {
+        id: previewTimeComponent
+        TimeWidget {
+            currentTime: new Date(1991, 8, 17, 15, 42, 8)
+            clockRunning: false
+            showSeconds: root.timeShowSeconds
             interactive: false
             keyboardNavigationEnabled: false
             animationsEnabled: root.animationsEnabled
@@ -252,7 +266,7 @@ Control {
                     shellBorderEnabled: root.shellBorderEnabled
                     shellBorderWidth: root.shellBorderWidth
                     shellBorderRadius: root.shellBorderRadius
-                    currentTime: new Date(1991, 8, 17, 15, 42)
+                    centerComponent: root.timeComponentEnabled ? previewTimeComponent : null
                     screenName: qsTr("Preview")
                     configurationAvailable: root.configurationAvailable
                     startComponent: root.workspaceComponentEnabled
@@ -292,6 +306,7 @@ Control {
             }
 
             Text {
+                font.family: ShellTheme.fontFamily
                 anchors {
                     right: reservedBoundary.right
                     top: reservedBoundary.bottom

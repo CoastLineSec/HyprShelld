@@ -20,7 +20,8 @@ class ArchPackageContract(unittest.TestCase):
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
             recipe = (stage / "PKGBUILD").read_text()
             self.assertIn(f"pkgver=0.0.0.dev.{digest[:16]}", recipe)
-            self.assertIn(f"sha256sums=('{digest}')", recipe)
+            self.assertIn(f"sha256sums=('{digest}'", recipe)
+            self.assertIn("7f653b87765bcfff7c1f8e04af326a7e73bbcacd1fb7d4436f6a16624a2247bb", recipe)
             self.assertNotIn("@SHA256@", recipe)
             self.assertNotIn("SKIP", recipe)
             subprocess.run(["bash", "-n", str(stage / "PKGBUILD")], check=True)
@@ -46,7 +47,7 @@ class ArchPackageContract(unittest.TestCase):
     def test_dependencies_and_no_live_hooks(self):
         recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
         for dependency in ("hyprland=0.56.2", "hyprland-guiutils>=0.2.2", "hyprsunset=0.4.0", "quickshell=0.3.1",
-                           "procps-ng", "hyprpaper>=0.8.4", "hyprwire>=0.3.1", "hyprpicker>=0.4.7", "poppler>=26.08", "exiv2>=0.28", "taglib>=2.0",
+                           "procps-ng", "hyprlock>=0.9.6", "hypridle>=0.1.8", "hyprpaper>=0.8.4", "hyprwire>=0.3.1", "hyprpicker>=0.4.7", "poppler>=26.08", "exiv2>=0.28", "taglib>=2.0",
                            "attr>=2.5", "glib2>=2.80", "qt6-wayland", "qt6-shadertools>=6.8", "python-jsonschema"):
             self.assertIn(f"'{dependency}'", recipe)
         self.assertIn("optdepends=('geoclue:", recipe)
@@ -54,6 +55,8 @@ class ArchPackageContract(unittest.TestCase):
         # path when it first encounters this CACHE PATH option.
         self.assertIn("-DHYPRSHELLD_SYSTEMD_USER_UNIT_DIR=/usr/lib/systemd/user", recipe)
         self.assertIn('DESTDIR="$pkgdir" cmake --install', recipe)
+        self.assertIn("-DHYPRSHELLD_NATIVE_HYPRLOCK=", recipe)
+        self.assertIn("/usr/lib/hyprshelld/hyprshelld-lock-control", recipe)
         self.assertNotIn("systemctl ", recipe)
         self.assertNotIn("hyprctl ", recipe)
         self.assertNotIn("install=", recipe)
@@ -66,6 +69,59 @@ class ArchPackageContract(unittest.TestCase):
         )
         # Discovering the helper must not open a permission prompt while building.
         self.assertNotIn("COMMAND ${HYPRLAND_DIALOG_EXECUTABLE}", configuration)
+
+    def test_login_is_an_inert_optional_component_with_guarded_removal(self):
+        recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
+        self.assertIn("pkgname=('hyprshelld' 'hyprshelld-login')", recipe)
+        self.assertIn("package_hyprshelld-login()", recipe)
+        self.assertIn("--component Login", recipe)
+        self.assertIn("-DHYPRSHELLD_BUILD_LOGIN=ON", recipe)
+        self.assertIn("-DHSD_STARTUP_STATUS_SOURCE_DIR=", recipe)
+        cmake = (ROOT / "src/login/CMakeLists.txt").read_text()
+        self.assertIn('option(HYPRSHELLD_BUILD_LOGIN "Build the optional system login companion" OFF)', cmake)
+        self.assertIn("COMPONENT Login EXCLUDE_FROM_ALL", cmake)
+        self.assertIn("--hsd-login-version", cmake)
+        hook = (ROOT / "data/login/hyprshelld-login-remove.hook").read_text()
+        for directive in ("Operation = Remove", "Target = hyprshelld-login", "When = PreTransaction",
+                          "AbortOnFail", "Exec = /usr/lib/hyprshelld/hyprshelld-login-system-helper --prepare-removal"):
+            self.assertIn(directive, hook)
+        unit = (ROOT / "data/login/hyprshelld-login.service").read_text()
+        self.assertIn("ExecStart=/usr/bin/greetd --config /usr/share/hyprshelld/login/greetd.toml", unit)
+        self.assertIn("Alias=display-manager.service", unit)
+        self.assertIn("StandardOutput=journal", unit)
+        self.assertIn("StandardError=journal", unit)
+        self.assertNotIn("WantedBy=", unit)
+        self.assertNotIn("/etc/greetd/config.toml", unit)
+        config = (ROOT / "data/login/greetd.toml").read_text()
+        self.assertIn('vt = "none"', config)
+        self.assertIn("source_profile = false", config)
+        self.assertIn('user = "hyprshelld-greeter"', config)
+
+    def test_login_image_privilege_drop_survives_service_hardening(self):
+        unit = (ROOT / "data/login/hyprshelld-login-system.service.in").read_text()
+        # With an explicit User= and seccomp, systemd can drop CAP_SETUID
+        # unless it is explicitly retained. The root helper needs it only to
+        # drop its fixed image worker to nobody before any image decoding.
+        for directive in ("User=root", "AmbientCapabilities=CAP_SETUID",
+                          "NoNewPrivileges=yes", "ProtectSystem=strict",
+                          "ProtectHome=yes", "PrivateDevices=yes",
+                          "RestrictAddressFamilies=AF_UNIX", "MemoryMax=512M"):
+            self.assertIn(f"\n{directive}\n", unit)
+
+    def test_login_waits_for_previous_tty_owner_cleanup(self):
+        unit = (ROOT / "data/login/hyprshelld-login.service").read_text()
+        values = {}
+        for line in unit.splitlines():
+            if line and not line.startswith(("#", "[")) and "=" in line:
+                key, value = line.split("=", 1)
+                values.setdefault(key, []).extend(value.split())
+        # Conflicts alone stops getty concurrently with login's start. Getty's
+        # terminal hangup/cleanup must finish before ExecStartPre acquires tty1.
+        self.assertIn("getty@tty1.service", values.get("Conflicts", []))
+        self.assertIn("getty@tty1.service", values.get("After", []))
+        self.assertEqual(values["StandardInput"], ["tty-fail"])
+        self.assertEqual(values["TTYPath"], ["/dev/tty1"])
+        self.assertEqual(values["SendSIGHUP"], ["yes"])
 
 
 if __name__ == "__main__":

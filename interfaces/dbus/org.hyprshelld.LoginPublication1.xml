@@ -1,0 +1,13 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node name="/org/hyprshelld/Config1/Login">
+  <interface name="org.hyprshelld.LoginPublication1">
+    <method name="GetSnapshot">
+      <arg name="snapshotJson" type="s" direction="out"/>
+    </method>
+    <method name="PublishNow"/>
+    <signal name="SnapshotChanged">
+      <arg name="snapshotJson" type="s"/>
+    </signal>
+  </interface>
+</node>

@@ -163,7 +163,8 @@ folder list does not reapply wallpapers or retry a failed renderer.
 4. Set **Change wallpaper** to **At an interval** or **Daily**:
 
    - **Interval in minutes** accepts 1–1440; the default is 5 minutes.
-   - **Daily time · 24-hour local time** accepts a time such as `09:00`, the default.
+   - **Daily time · Local time** uses hour and minute selectors following your
+     shared [time format](time.md). The default is 9 AM.
 
 5. Save. Rotation runs only while management and the shell are on.
 

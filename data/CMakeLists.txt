@@ -31,9 +31,42 @@ set(
     hyprshelld-colord.service.in
     hyprshelld-surfaced.service.in
     hyprshelld-hyprpaper.service.in
+    hyprshelld-lock.service.in
+    hyprshelld-hypridle.service.in
 )
 
 set(hyprshelld_systemd_units)
+if(HYPRSHELLD_BUILD_LOGIN)
+    configure_file(login/org.hyprshelld.Login1.service.in login/org.hyprshelld.Login1.service @ONLY)
+    configure_file(login/hyprshelld-login-system.service.in login/hyprshelld-login-system.service @ONLY)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/login/org.hyprshelld.Login1.service"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/dbus-1/system-services" COMPONENT Login EXCLUDE_FROM_ALL)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/login/hyprshelld-login-system.service"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/systemd/system" COMPONENT Login EXCLUDE_FROM_ALL)
+    install(FILES login/org.hyprshelld.Login1.conf
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/dbus-1/system.d" COMPONENT Login EXCLUDE_FROM_ALL)
+    install(FILES login/org.hyprshelld.login.policy
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/polkit-1/actions" COMPONENT Login EXCLUDE_FROM_ALL)
+    install(FILES "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Login1.xml"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/dbus" COMPONENT Login EXCLUDE_FROM_ALL)
+    install(FILES login/greetd.toml login/greeter.lua login/desktop.lua login/hyprlogin-fallback.conf
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/login" COMPONENT Login EXCLUDE_FROM_ALL)
+    install(PROGRAMS login/login-greeter-session login/login-run-greeter login/login-prepare-vt
+        login/login-desktop-prepare login/login-desktop-cleanup login/login-start-shell
+        DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/hyprshelld" COMPONENT Login EXCLUDE_FROM_ALL)
+    install(FILES login/hyprshelld-login.service login/hyprshelld-login-status.socket login/hyprshelld-login-status@.service
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/systemd/system" COMPONENT Login EXCLUDE_FROM_ALL)
+    install(FILES login/hyprshelld-login.desktop
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/wayland-sessions" COMPONENT Login EXCLUDE_FROM_ALL)
+    install(FILES login/hyprshelld-login.sysusers
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/sysusers.d" RENAME hyprshelld-login.conf COMPONENT Login EXCLUDE_FROM_ALL)
+    install(FILES login/hyprshelld-login.tmpfiles
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/tmpfiles.d" RENAME hyprshelld-login.conf COMPONENT Login EXCLUDE_FROM_ALL)
+    install(FILES login/hyprshelld-login-remove.hook
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/libalpm/hooks" COMPONENT Login EXCLUDE_FROM_ALL)
+endif()
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/lock-login/hyprlock-fallback.conf"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/lock-login")
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/wallpaper/hyprpaper.conf"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/wallpaper")
 install(FILES
@@ -41,6 +74,8 @@ install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/wallpaper/backgrounds/quiet-peaks-dark.png"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/wallpaper/backgrounds")
 install(FILES "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Wallpaper1.xml"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/dbus")
+install(FILES "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.IdleLock1.xml"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/dbus")
 
 foreach(unit_source IN LISTS hyprshelld_systemd_unit_sources)
@@ -172,6 +207,7 @@ install(
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ComponentRuntime1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Search1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Color1.xml"
+        "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.LoginPublication1.xml"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/dbus"
 )
 
@@ -206,6 +242,14 @@ install(
         "${hyprshelld_workspace_component_source_dir}/settings.schema.json"
     DESTINATION
         "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.workspace-switcher"
+)
+
+install(
+    FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/components/io.github.coastlinesec.hyprshelld.time/manifest.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/components/io.github.coastlinesec.hyprshelld.time/settings.schema.json"
+    DESTINATION
+        "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.time"
 )
 
 set(hyprshelld_applications_binary_dir "${CMAKE_CURRENT_BINARY_DIR}/applications")

@@ -7,6 +7,7 @@
 #include "geoclue_client.h"
 #include "hyprsunset_controller.h"
 #include "desktop_appearance_observer.h"
+#include "login/publication.h"
 
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -61,7 +62,10 @@ int main(int argc, char *argv[]) {
   }
 
   HyprShelld::ConfigStore store(HyprShelld::ConfigPaths::standard());
-  const auto loaded = store.load();
+  const auto loaded = store.load([](QString &error) {
+    return HyprShelld::ComponentStore(HyprShelld::ComponentPaths::standard(
+        QStringLiteral(HYPRSHELLD_COMPONENT_DEFAULTS_FILE))).legacyTimeShowSeconds(error);
+  });
   if (!loaded.success) {
     qCritical().noquote() << loaded.error;
     return EXIT_FAILURE;
@@ -110,6 +114,20 @@ int main(int argc, char *argv[]) {
   // without racing the authoritative service for hyprsunset ownership.
   service.attachAppearanceRuntime(&geoClue, &hyprsunset);
   service.attachDesktopAppearance(&desktopAppearance);
+
+  HyprShelld::Login::Publication loginPublication(connection, QDBusConnection::systemBus(),
+      QStringLiteral(HYPRSHELLD_WALLPAPER_IMAGE_EXECUTABLE));
+  QObject::connect(&service, &HyprShelld::ConfigService::publicationInputsChanged,
+      &loginPublication, [&service, &loginPublication] {
+        loginPublication.setInputs(service.publicationInputs(), service.effectiveAppearanceMode());
+      });
+  loginPublication.setInputs(service.publicationInputs(), service.effectiveAppearanceMode());
+  if (!connection.registerObject(QStringLiteral("/org/hyprshelld/Config1/Login"),
+      &loginPublication, QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals)) {
+    qCritical() << "Cannot register login publication status";
+    return EXIT_FAILURE;
+  }
+  loginPublication.start();
 
   HyprShelld::ComponentCatalogClient catalogClient(connection);
   QObject::connect(&catalogClient,

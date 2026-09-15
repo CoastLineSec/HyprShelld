@@ -1,0 +1,5 @@
+d /var/lib/hyprshelld 0755 root root -
+d /var/lib/hyprshelld/login 0755 root root -
+d /var/lib/hyprshelld/login/greeter 0700 hyprshelld-greeter hyprshelld-greeter -
+d /run/hyprshelld-login 0700 hyprshelld-greeter hyprshelld-greeter -
+d /run/hyprshelld-login-status 0700 hyprshelld-greeter hyprshelld-greeter -

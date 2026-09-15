@@ -58,6 +58,41 @@ class SurfacePlanTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void timeRejectsIndependentDisplaySettings()
+    {
+        using namespace HyprShelld::Components;
+        auto plan = defaultPlan();
+        const auto id = QString::fromLatin1(timeDefaultInstanceId);
+        plan.instances.insert(id, {
+            .componentId = QString::fromLatin1(timeComponentId),
+            .componentType = QStringLiteral("bar-widget"),
+            .packageDigest = QString(64, QLatin1Char('c')),
+            .runtimeKind = QStringLiteral("builtin-v1"),
+            .factory = QString::fromLatin1(timeComponentFactory),
+            .settings = timeDefaultSettings(),
+        });
+        plan.barLayouts[QStringLiteral("main")].center = {id};
+        QCOMPARE(timeDefaultSettings(), QJsonObject());
+        QVERIFY(makeSurfacePlanArtifact(plan));
+        for (const auto seconds : {false, true}) {
+            plan.instances[id].settings = {
+                {QStringLiteral("showSeconds"), seconds},
+            };
+            QVERIFY(!makeSurfacePlanArtifact(plan));
+        }
+        plan.instances[id].settings.insert(QStringLiteral("showSeconds"), 1);
+        QVERIFY(!makeSurfacePlanArtifact(plan));
+        plan.instances[id].settings = {};
+        QVERIFY(makeSurfacePlanArtifact(plan));
+        for (const auto &key : {QStringLiteral("leadingZero"), QStringLiteral("showPeriod")}) {
+            plan.instances[id].settings = timeDefaultSettings();
+            plan.instances[id].settings.insert(key, true);
+            QVERIFY(!makeSurfacePlanArtifact(plan));
+        }
+        plan.instances[id].settings = timeDefaultSettings();
+        plan.instances[id].settings.insert(QStringLiteral("hourCycle"), QStringLiteral("24h"));
+        QVERIFY(!makeSurfacePlanArtifact(plan));
+    }
     void roundTripsDeterministically()
     {
         const auto plan = defaultPlan();

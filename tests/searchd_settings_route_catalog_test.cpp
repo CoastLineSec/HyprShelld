@@ -73,6 +73,8 @@ private slots:
         QStringLiteral("settings.bar|"),
         QStringLiteral("settings.searchd|"),
         QStringLiteral("settings.appearance|"),
+        QStringLiteral("settings.time|"),
+        QStringLiteral("settings.lock-login|"),
         QStringLiteral("settings.wallpaper|"),
         QStringLiteral("settings.input|"),
         QStringLiteral("settings.displays|"),
@@ -157,7 +159,7 @@ private slots:
                        "catalog-session-ecosystem"),
     };
     QCOMPARE(routeManifest(catalog), expected);
-    QCOMPARE(catalog.entries().size(), 63);
+    QCOMPARE(catalog.entries().size(), 65);
 
     QSet<QString> ids;
     for (const auto &entry : catalog.entries()) {
@@ -397,8 +399,8 @@ private slots:
 
     result = catalog.query({}, maximumSettingsRouteResults);
     QCOMPARE(result.status, SettingsRouteQueryStatus::Ready);
-    QCOMPARE(result.matches.size(), catalog.entries().size());
-    QCOMPARE(resultIds(result), catalogIds(catalog));
+    QCOMPARE(result.matches.size(), std::min(catalog.entries().size(), maximumSettingsRouteResults));
+    QCOMPARE(resultIds(result), catalogIds(catalog).first(maximumSettingsRouteResults));
 
     QCOMPARE(catalog.query(QStringLiteral("bar"), 0).status,
              SettingsRouteQueryStatus::InvalidLimit);
@@ -412,6 +414,43 @@ private slots:
     result = catalog.query(tooLong, 10);
     QCOMPARE(result.status, SettingsRouteQueryStatus::InvalidQuery);
     QVERIFY(result.matches.isEmpty());
+  }
+
+  void loginSharingAndStartupHaveOneDestination() {
+    const auto &catalog = SettingsRouteCatalog::builtIn();
+    for (const auto *keyword : {"login appearance", "published login",
+                               "share automatically", "share manually",
+                               "display manager", "restore login"}) {
+      const auto result = catalog.query(QString::fromLatin1(keyword), 10);
+      QCOMPARE(result.status, SettingsRouteQueryStatus::Ready);
+      QVERIFY2(!result.matches.isEmpty(), keyword);
+      QCOMPARE(result.matches.first().route.routeId,
+               QStringLiteral("settings.lock-login"));
+      QCOMPARE(result.matches.first().route.destination,
+               SettingsRouteDestination::LockLogin);
+      QCOMPARE(result.matches.first().route.anchor, SettingsRouteAnchor::None);
+    }
+  }
+
+  void timeFormattingAndSecondsShareOneDestination() {
+    const auto &catalog = SettingsRouteCatalog::builtIn();
+    const auto time = catalog.exactRoute(QStringLiteral("settings.time"));
+    QVERIFY(time.has_value());
+    QCOMPARE(time->destination, SettingsRouteDestination::Time);
+    QCOMPARE(time->anchor, SettingsRouteAnchor::None);
+    QVERIFY(time->subtitle.contains(QStringLiteral("seconds")));
+
+    for (const auto *keyword : {"clock", "12 hour", "24 hour", "AM PM",
+                               "leading zero", "regional time", "hour format",
+                               "seconds", "show seconds"}) {
+      const auto result = catalog.query(QString::fromLatin1(keyword), 10);
+      QCOMPARE(result.status, SettingsRouteQueryStatus::Ready);
+      QVERIFY2(!result.matches.isEmpty(), keyword);
+      QCOMPARE(result.matches.first().route.routeId,
+               QStringLiteral("settings.time"));
+    }
+    QVERIFY(!catalog.exactRoute(QStringLiteral("settings.bar.time"))
+                 .has_value());
   }
 
   void honorsCancellationWithoutPublishingPartialRows() {

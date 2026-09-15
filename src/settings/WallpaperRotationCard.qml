@@ -104,27 +104,24 @@ Frame {
             controlObjectName: "wallpaperRotationInterval"
             onValueModified: value => root.editor.setRotation("intervalMinutes", value)
         }
-        RowLayout {
+        ColumnLayout {
             Layout.fillWidth: true
             visible: root.rotationPreferences.schedule === "daily"
-            spacing: 12
+            spacing: 6
             Label {
                 Layout.fillWidth: true
-                text: qsTr("Daily time · 24-hour local time")
+                text: qsTr("Daily time · Local time")
                 color: ShellTheme.onSurface
                 wrapMode: Text.Wrap
             }
-            TextField {
+            TimeInput {
                 objectName: "wallpaperRotationDailyTime"
-                Layout.preferredWidth: 96
+                Layout.fillWidth: true
                 implicitHeight: 44
                 text: root.rotationPreferences.dailyTime
-                placeholderText: "09:00"
-                maximumLength: 5
-                inputMethodHints: Qt.ImhTime
                 enabled: root.editor.assignmentEditable && root.editor.rotationSupported
-                Accessible.name: qsTr("Daily wallpaper rotation time, HH:MM")
-                onTextEdited: root.editor.setRotation("dailyTime", text)
+                accessibleLabel: qsTr("Daily wallpaper rotation time")
+                onTextEdited: canonical => root.editor.setRotation("dailyTime", canonical)
             }
         }
         SettingsToggleRow {
@@ -148,7 +145,7 @@ Frame {
             objectName: "wallpaperRotationNextChange"
             Layout.fillWidth: true
             visible: !root.editor.draftDirty && !!root.runtime && (root.runtime.nextChange || "").length > 0
-            text: root.runtime && root.runtime.nextChange ? qsTr("Next automatic change: %1").arg(new Date(root.runtime.nextChange).toLocaleString(Qt.locale(), Locale.ShortFormat)) : ""
+            text: root.runtime && root.runtime.nextChange ? qsTr("Next automatic change: %1").arg(ShellTime.formatDateTime(new Date(root.runtime.nextChange), false)) : ""
             color: ShellTheme.onSurfaceMuted
             wrapMode: Text.Wrap
         }

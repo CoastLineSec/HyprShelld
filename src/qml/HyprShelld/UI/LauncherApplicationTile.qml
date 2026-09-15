@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 
 AbstractButton {
+    font.family: ShellTheme.fontFamily
     id: root
 
     required property string desktopId
@@ -126,6 +127,7 @@ AbstractButton {
             }
 
             Text {
+                font.family: ShellTheme.fontFamily
                 anchors.centerIn: parent
                 visible: applicationIcon.status !== Image.Ready
                 text: root.fallbackInitial()
@@ -140,6 +142,7 @@ AbstractButton {
         }
 
         Text {
+            font.family: ShellTheme.fontFamily
             id: nameLabel
 
             anchors.top: iconWell.bottom
@@ -158,6 +161,7 @@ AbstractButton {
         }
 
         Text {
+            font.family: ShellTheme.fontFamily
             anchors.top: nameLabel.bottom
             anchors.topMargin: 2
             anchors.left: parent.left
@@ -197,6 +201,7 @@ AbstractButton {
     }
 
     AbstractButton {
+        font.family: ShellTheme.fontFamily
         id: moreButton
 
         anchors.top: parent.top
@@ -227,6 +232,7 @@ AbstractButton {
         }
 
         contentItem: Text {
+            font.family: ShellTheme.fontFamily
             text: "⋮"
             color: root.selected
                 ? root.selectedForeground : ShellTheme.onSurface

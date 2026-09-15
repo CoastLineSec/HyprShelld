@@ -91,6 +91,15 @@ set(required_files
     "${bin_root}/hyprshelld-colord"
     "${bin_root}/hyprshelld-colors"
     "${bin_root}/hyprshelld-settings"
+    "${bin_root}/hyprshelld-lock"
+    "${libexec_root}/hyprshelld/hyprshelld-lock-prepare"
+    "${libexec_root}/hyprshelld/hyprshelld-lock-clock"
+    "${libexec_root}/hyprshelld/hyprshelld-lock-control"
+    "${libexec_root}/hyprshelld/hyprshelld-idle"
+    "${data_root}/hyprshelld/dbus/org.hyprshelld.IdleLock1.xml"
+    "${systemd_root}/hyprshelld-hypridle.service"
+    "${data_root}/hyprshelld/lock-login/hyprlock-fallback.conf"
+    "${data_root}/doc/hyprshelld/docs/lock-login.md"
     "${bin_root}/hyprshelld-wallpaper-image"
     "${libexec_root}/hyprshelld/hyprshelld-wallpaper-ipc-worker"
     "${data_root}/hyprshelld/wallpaper/hyprpaper.conf"
@@ -113,6 +122,7 @@ set(required_files
     "${systemd_root}/hyprshelld-colord.service"
     "${systemd_root}/hyprshelld-surfaced.service"
     "${systemd_root}/hyprshelld-hyprpaper.service"
+    "${systemd_root}/hyprshelld-lock.service"
     "${data_root}/dbus-1/services/org.hyprshelld.Config1.service"
     "${data_root}/dbus-1/services/org.hyprshelld.ComponentManager1.service"
     "${data_root}/dbus-1/services/org.hyprshelld.Compositor1.service"
@@ -121,6 +131,8 @@ set(required_files
     "${data_root}/applications/${SETTINGS_DESKTOP_ID}.desktop"
     "${data_root}/mime/packages/org.hyprshelld.component.xml"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.launcher/manifest.json"
+    "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.time/manifest.json"
+    "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.time/settings.schema.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.workspace-switcher/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.workspace-switcher/settings.schema.json"
     "${data_root}/hyprshelld/defaults/components.json"
@@ -170,6 +182,7 @@ set(required_files
     "${data_root}/hyprshelld/surfaced/components/ComponentFactory.qml"
     "${data_root}/hyprshelld/surfaced/components/DeclarativeComponentFactory.qml"
     "${data_root}/hyprshelld/surfaced/components/LauncherButtonComponent.qml"
+    "${data_root}/hyprshelld/surfaced/components/TimeComponent.qml"
     "${data_root}/hyprshelld/surfaced/components/WorkspaceSwitcherComponent.qml"
     "${qml_root}/HyprShelld/Client/qmldir"
     "${qml_root}/HyprShelld/Client/hyprshelld-client.qmltypes"
@@ -178,6 +191,8 @@ set(required_files
     "${qml_root}/HyprShelld/UI/hyprshelld-ui.qmltypes"
     "${qml_root}/HyprShelld/UI/libhyprshelld-uiplugin.so"
     "${qml_root}/HyprShelld/UI/Bar.qml"
+    "${qml_root}/HyprShelld/UI/TimeWidget.qml"
+    "${qml_root}/HyprShelld/UI/ShellTime.qml"
     "${qml_root}/HyprShelld/UI/ColorPicker.qml"
     "${qml_root}/HyprShelld/UI/BarHeightControl.qml"
     "${qml_root}/HyprShelld/UI/LauncherButton.qml"
@@ -199,6 +214,38 @@ foreach(path IN LISTS required_files)
         message(FATAL_ERROR "Staged installation is missing: ${path}")
     endif()
 endforeach()
+
+set(staged_native_lock "${libexec_root}/hyprshelld/hyprshelld-hyprlock")
+set(staged_native_license "${data_root}/licenses/hyprshelld/hyprlock.LICENSE")
+if(DEFINED NATIVE_HYPRLOCK AND NOT "${NATIVE_HYPRLOCK}" STREQUAL "")
+    foreach(path IN ITEMS "${staged_native_lock}" "${staged_native_license}")
+        if(NOT EXISTS "${path}" OR IS_DIRECTORY "${path}" OR IS_SYMLINK "${path}")
+            message(FATAL_ERROR "Selected native lock installation is missing a regular file: ${path}")
+        endif()
+    endforeach()
+    file(SHA256 "${NATIVE_HYPRLOCK}" native_source_hash)
+    file(SHA256 "${staged_native_lock}" native_installed_hash)
+    if(NOT native_installed_hash STREQUAL native_source_hash)
+        message(FATAL_ERROR "The installed native lock differs from the selected artifact")
+    endif()
+    file(SHA256 "${PROJECT_SOURCE_DIRECTORY}/packaging/native/hyprlock.LICENSE" native_license_hash)
+    file(SHA256 "${staged_native_license}" installed_native_license_hash)
+    if(NOT installed_native_license_hash STREQUAL native_license_hash)
+        message(FATAL_ERROR "The installed native lock is missing its unchanged upstream license")
+    endif()
+    # This early-exit identity probe does not create a locker, connect to the
+    # compositor, authenticate, or invoke the compiled action helper.
+    execute_process(COMMAND "${staged_native_lock}" --hsd-controls-version
+        RESULT_VARIABLE native_result OUTPUT_VARIABLE native_identity
+        ERROR_VARIABLE native_error TIMEOUT 2)
+    if(NOT native_result EQUAL 0 OR NOT native_identity STREQUAL
+        "hyprshelld-native-controls-v1\n${INSTALL_LIBEXECDIR}/hyprshelld/hyprshelld-lock-control\n")
+        message(FATAL_ERROR "The installed native lock has an incompatible controls version or helper path: ${native_error}")
+    endif()
+elseif(EXISTS "${staged_native_lock}" OR IS_SYMLINK "${staged_native_lock}"
+    OR EXISTS "${staged_native_license}" OR IS_SYMLINK "${staged_native_license}")
+    message(FATAL_ERROR "A stock-only installation unexpectedly includes a private native lock artifact")
+endif()
 
 foreach(appearance IN ITEMS light dark)
     set(wallpaper_name "quiet-peaks-${appearance}.png")

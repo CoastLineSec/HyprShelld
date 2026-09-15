@@ -10,6 +10,7 @@ different types, field counts, or ordering.
 | --- | --- | --- | --- |
 | Coordinator | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1` | `org.hyprshelld.Coordinator1` |
 | Component runtime | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1/Components` | `org.hyprshelld.ComponentRuntime1` |
+| Automatic-locking runtime | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1/IdleLock` | `org.hyprshelld.IdleLock1` |
 | Configuration | `org.hyprshelld.Config1` | `/org/hyprshelld/Config1` | `org.hyprshelld.Config1` |
 | Component configuration | `org.hyprshelld.Config1` | `/org/hyprshelld/Config1/Components` | `org.hyprshelld.ComponentConfig1` |
 | Component manager | `org.hyprshelld.ComponentManager1` | `/org/hyprshelld/ComponentManager1` | `org.hyprshelld.ComponentManager1` |
@@ -99,6 +100,29 @@ Restart errors have these meanings:
 
 ## Configuration
 
+`IdleLockSettingsJson` is a closed version-1 tuple containing `enabled`
+(default false), integer `timeoutMinutes` (1 through 1440, default 5), and
+`lockBeforeSleep` (default true). `SetIdleLockSettings(json, expectedRevision)`
+and `ResetIdleLockSettings(expectedRevision)` use the existing configuration
+revision, persist a real change before one combined property/revision
+notification, and return the resulting revision. An unchanged tuple does not
+write or increment it. Invalid shapes or values return
+`org.hyprshelld.Config1.Error.InvalidIdleLock`; existing revision and persistence
+errors retain the saved tuple. Disabling the tuple retains the timeout and
+sleep choice but disables both inactivity and before-sleep coordination.
+Neither setter directly locks, unlocks, sleeps, starts the shell, or changes a
+competing idle manager.
+
+IdleLock1 is served by the existing coordinator, not a separate daemon. Its
+read-only `SnapshotJson` and `SnapshotChanged` signal contain a version-1
+`{version, status, message}` object. Status is one of `off`, `shell-stopped`,
+`starting`, `running`, `external-owner`, `failed`, or `unavailable`. It describes
+the fixed `hyprshelld-hypridle.service` runtime, not a session-lock acquisition
+or sleep-inhibitor receipt. `Retry()` requests another reconciliation of the
+saved preferences; it accepts no settings or service name, and its empty reply
+does not confirm that automatic locking has started. Settings reads and retries
+without D-Bus activation, so inspecting this state cannot start the shell.
+
 `BarHeight` is measured in logical pixels, defaults to 40, and accepts values
 from 24 through 96. `SetBarHeight` and `ResetBarHeight` persist a real change
 atomically before publishing it and return the resulting revision. An
@@ -127,6 +151,63 @@ revision, and combined-notification semantics as the border tuple.
 not. `SetAppearanceMode` persists a real change before publishing it, while
 `ResetAppearanceMode` restores `dark`.
 
+Shared presentation preferences also expose `FontFamily`, `IconTheme`, and
+`LockLoginSettingsJson`. Typography and layout setters/resets use an expected
+configuration revision. Layout JSON publishes a closed version-2 shape with
+clock, avatar, authentication and system-controls positions (nine anchors and
+bounded integer offsets), background dimming and blur. Version-1 layout input
+remains readable: existing positions are preserved and a bottom-center controls
+group is added. Both structural and reference-screen geometry
+validation happen before persistence. These methods do not lock or select/start
+a display manager. If the caller's account has separately enrolled automatic
+login publication, the existing configd publisher can share a coherent saved
+appearance afterward; the configuration setter's reply is not a publication receipt.
+
+Optional machine login uses the system-bus `org.hyprshelld.Login1` interface at
+`/org/hyprshelld/Login1`. Its closed methods are Inspect, Enroll, Revoke, Publish,
+Enable and Restore. Enrollment uses the unique bus caller's UID; administrator
+actions use separate Polkit permissions and expected machine-state revisions.
+Publish accepts only the bounded public manifest and PNG byte arrays. Global
+SnapshotJson/Changed omit caller-relative enrollment; clients must use Inspect
+for `callerEnrolled`. Busy, denied, stale and unavailable requests must not be
+retried as administrator mutations without a new deliberate request.
+
+Existing configd also exports `org.hyprshelld.LoginPublication1` at
+`/org/hyprshelld/Config1/Login`: GetSnapshot, PublishNow and SnapshotChanged.
+Its status is disabled, preparing, publishing, published, pending or error.
+PublishNow requests saved-state publication; its void reply is not proof that a
+new public generation was committed. It does not enroll an account or start a
+display manager. Both public interface XML files are included in this directory.
+
+`TimeShowSeconds` is the shared seconds preference, changed with
+`SetTimeShowSeconds(bool)`. Resetting Time preferences resets seconds as well.
+The former built-in Time component seconds value is promoted once when loading
+older persisted preferences; current configurations no longer read component
+state for time formatting.
+
+The shared time-format tuple contains `TimeHourCycle` (`12h` or `24h`),
+`TimeLocale`, `TimeLeadingZero` (boolean, default false), and `TimeShowPeriod`
+(boolean, default true). The two booleans control 12-hour formatting; 24-hour
+displays always pad hours and omit the period while retaining both choices.
+An empty locale follows the system regional time locale; a
+nonempty value must be an exact supported Qt locale identifier, using its
+canonical BCP 47 or Qt underscore spelling. Unknown locale names are rejected
+instead of using Qt's fallback. `SetTimePreferences(hourCycle, localeName,
+leadingZero, showPeriod)` saves all four values atomically
+and publishes them together with the resulting revision. An unchanged tuple
+performs no write or notification. `ResetTimePreferences` clears the formatting
+locale override and derives the hour cycle from the current system regional
+time locale and restores the boolean defaults. Neither method changes the operating-system clock, time zone,
+synchronization, locale, other applications, or saved schedule values.
+
+ConfigClient exposes `timeHourCycle`, `timeLocale`, `timeLeadingZero`,
+`timeShowPeriod`, `timePreferencesSupported`,
+and `timePreferencesChanged`, with the asynchronous `setTimePreferences` and
+`resetTimePreferences` methods. Its existing busy and error properties describe
+save progress and failures (`lastErrorOperation` is `time-preferences`). Older
+services that omit all four properties remain usable for other settings, but Time
+controls are unavailable; incomplete or invalid tuples are rejected.
+
 `LauncherFavoriteDesktopIds` is the persisted, ordered list used to project the
 Launcher's Favorites category. `SetLauncherFavoriteDesktopIds` accepts at most
 64 unique desktop IDs. Each ID must contain 1 through 512 well-formed UTF-16
@@ -148,7 +229,7 @@ media metadata is enabled. Matched excerpts are valid only when at least one
 extracted source is enabled.
 `ResetSearchFilesystem` restores both baseline and advanced defaults.
 
-The current snapshot format is version 9. Valid version-1 through version-8
+The current snapshot format is version 18. Valid version-1 through version-17
 snapshots migrate during loading without incrementing their revision. Version 1
 receives the established border migration; later versions retain their complete
 border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing
@@ -163,6 +244,20 @@ document-indexing tuple. Version 8 retains that tuple and receives the three
 default-off media, embedded-location, and textual-user-xattr options. The
 recovery snapshot is rewritten before the active snapshot and before
 publication.
+
+Versions 1 through 15 receive `12h` and an empty formatting-locale override,
+preserving the earlier Time presentation. New and defaulted state derives its
+initial hour cycle from the system regional time locale. The upgrade retains
+all existing wallpaper, colors, schedules, settings, and exact revision values.
+
+Version 17 introduced shared typography, the lock/login layout, and shared
+seconds. Older snapshots receive those defaults, with the former built-in Time
+component's seconds choice promoted once where present. Upgrading version 17
+retains its saved seconds and never rereads that retired component preference.
+Versions through 17 receive the default-off automatic-locking tuple in version
+18. Existing version-1 layout positions remain unchanged when adding the
+controls group; the native presentation can compact a layout that no longer
+fits, while subsequent layout saves must pass current geometry validation.
 
 The active snapshot follows the XDG base directories at
 `$XDG_CONFIG_HOME/hyprshelld/settings.json`, normally
@@ -190,6 +285,8 @@ Configuration errors have these meanings:
   outer spacing is outside the accepted range;
 - `org.hyprshelld.Config1.Error.InvalidAppearanceMode`: the requested mode is
   not `automatic`, `light`, or `dark`;
+- `org.hyprshelld.Config1.Error.InvalidTimePreferences`: the hour cycle or
+  regional formatting locale is unsupported;
 - `org.hyprshelld.Config1.Error.InvalidLauncherFavorites`: the ordered desktop
   ID list violates its count, uniqueness, text-length, well-formed UTF-16, or
   control-character constraint;

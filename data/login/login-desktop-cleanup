@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $# == 0 && $EUID != 0 ]]
+/usr/bin/systemctl --user stop graphical-session.target

@@ -20,6 +20,10 @@ destinationToken(const Searchd::SettingsRouteDestination destination) {
     return QStringLiteral("appearance");
   case Destination::Wallpaper:
     return QStringLiteral("wallpaper");
+  case Destination::Time:
+    return QStringLiteral("time");
+  case Destination::LockLogin:
+    return QStringLiteral("lock-login");
   case Destination::Input:
     return QStringLiteral("input");
   case Destination::Displays:

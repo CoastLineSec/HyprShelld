@@ -6,6 +6,7 @@ import QtQuick.Layouts
 import HyprShelld.UI
 
 Dialog {
+    font.family: ShellTheme.fontFamily
     id: root
 
     property color initialColor: "#808080"
@@ -156,6 +157,7 @@ Dialog {
     ColorPickerModel { id: editor }
 
     header: Label {
+        font.family: ShellTheme.fontFamily
         text: root.title
         color: ShellTheme.onSurface
         font.pixelSize: 20
@@ -223,6 +225,7 @@ Dialog {
     }
 
     contentItem: ScrollView {
+        font.family: ShellTheme.fontFamily
         id: scroll
         objectName: "colorPickerScroll"
         clip: true
@@ -252,6 +255,7 @@ Dialog {
                     Accessible.name: qsTr("Selected color %1").arg(editor.formatted("hex"))
                 }
                 Label {
+                    font.family: ShellTheme.fontFamily
                     Layout.fillWidth: true
                     text: qsTr("Preview only until you choose Use color.")
                     wrapMode: Text.Wrap
@@ -333,7 +337,7 @@ Dialog {
                 }
             }
 
-            Label { text: qsTr("Hue"); color: ShellTheme.onSurface }
+            Label { font.family: ShellTheme.fontFamily; text: qsTr("Hue"); color: ShellTheme.onSurface }
             Slider {
                 id: hueSlider
                 objectName: "colorPickerHue"
@@ -366,7 +370,7 @@ Dialog {
                 LayoutMirroring.enabled: false
             }
 
-            Label { visible: root.allowAlpha; text: qsTr("Opacity: %1%").arg(Math.round(editor.alpha * 100)); color: ShellTheme.onSurface }
+            Label { font.family: ShellTheme.fontFamily; visible: root.allowAlpha; text: qsTr("Opacity: %1%").arg(Math.round(editor.alpha * 100)); color: ShellTheme.onSurface }
             Slider {
                 id: alphaSlider
                 objectName: "colorPickerAlpha"
@@ -401,6 +405,7 @@ Dialog {
             RowLayout {
                 Layout.fillWidth: true
                 ComboBox {
+                    font.family: ShellTheme.fontFamily
                     id: formatSelector
                     objectName: "colorPickerFormat"
                     Layout.fillWidth: true
@@ -412,6 +417,7 @@ Dialog {
                     onActiveFocusChanged: { if (activeFocus) root.revealFocus(formatSelector); }
                 }
                 Button {
+                    font.family: ShellTheme.fontFamily
                     id: copyButton
                     objectName: "colorPickerCopy"
                     Layout.minimumHeight: 44
@@ -423,6 +429,7 @@ Dialog {
                 }
             }
             TextField {
+                font.family: ShellTheme.fontFamily
                 id: valueField
                 objectName: "colorPickerValue"
                 Layout.fillWidth: true
@@ -441,6 +448,7 @@ Dialog {
                 LayoutMirroring.enabled: false
             }
             Label {
+                font.family: ShellTheme.fontFamily
                 id: validation
                 objectName: "colorPickerValidation"
                 visible: !editor.valid || root.errorMessage.length > 0
@@ -453,6 +461,7 @@ Dialog {
                 Accessible.name: text
             }
             Button {
+                font.family: ShellTheme.fontFamily
                 id: screenButton
                 objectName: "colorPickerScreen"
                 Layout.fillWidth: true
@@ -467,7 +476,7 @@ Dialog {
                 }
             }
 
-            Label { visible: root.recentColors.length > 0; text: qsTr("Recent colors"); color: ShellTheme.onSurface }
+            Label { font.family: ShellTheme.fontFamily; visible: root.recentColors.length > 0; text: qsTr("Recent colors"); color: ShellTheme.onSurface }
             Flow {
                 id: recentSwatches
                 Layout.fillWidth: true
@@ -483,7 +492,7 @@ Dialog {
                     }
                 }
             }
-            Label { text: qsTr("Standard colors"); color: ShellTheme.onSurface }
+            Label { font.family: ShellTheme.fontFamily; text: qsTr("Standard colors"); color: ShellTheme.onSurface }
             Flow {
                 id: standardSwatches
                 objectName: "colorPickerSwatches"
@@ -499,6 +508,7 @@ Dialog {
                 }
             }
             Label {
+                font.family: ShellTheme.fontFamily
                 Layout.fillWidth: true
                 text: qsTr("Unprofiled CMYK: %1").arg(editor.cmyk)
                 wrapMode: Text.Wrap
@@ -506,6 +516,7 @@ Dialog {
                 textFormat: Text.PlainText
             }
             Button {
+                font.family: ShellTheme.fontFamily
                 id: copyCmykButton
                 objectName: "colorPickerCopyCmyk"
                 Layout.minimumHeight: 44
@@ -519,18 +530,21 @@ Dialog {
     }
 
     footer: DialogButtonBox {
+        font.family: ShellTheme.fontFamily
         background: Item {}
         padding: root.padding
         topPadding: 6
         LayoutMirroring.enabled: root.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
         Button {
+            font.family: ShellTheme.fontFamily
             objectName: "colorPickerCancel"
             text: qsTr("Cancel")
             implicitHeight: Math.max(44, implicitContentHeight + topPadding + bottomPadding)
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
         }
         Button {
+            font.family: ShellTheme.fontFamily
             objectName: "colorPickerAccept"
             text: qsTr("Use color")
             implicitHeight: Math.max(44, implicitContentHeight + topPadding + bottomPadding)

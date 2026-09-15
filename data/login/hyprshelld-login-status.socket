@@ -1,0 +1,14 @@
+[Unit]
+Description=HyprShelld private advisory login startup result
+PartOf=hyprshelld-login.service
+
+[Socket]
+ListenStream=/run/hyprshelld-login-status.sock
+SocketMode=0666
+Accept=yes
+MaxConnections=16
+MaxConnectionsPerSource=4
+Backlog=16
+RemoveOnStop=yes
+TriggerLimitIntervalSec=5s
+TriggerLimitBurst=64

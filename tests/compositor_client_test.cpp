@@ -3571,7 +3571,8 @@ private slots:
             QVERIFY(action.contains(QStringLiteral("documentation")));
             const bool runtimeAvailable = type == QStringLiteral("dispatcher")
                 || (type == QStringLiteral("hyprshelld")
-                    && id == QStringLiteral("hyprshelld.launcher"));
+                    && (id == QStringLiteral("hyprshelld.launcher")
+                        || id == QStringLiteral("hyprshelld.lock")));
             QCOMPARE(action.value(QStringLiteral("runtimeAvailable")).toBool(),
                      runtimeAvailable);
             QCOMPARE(action.value(QStringLiteral("unavailableReason")).toString().isEmpty(),

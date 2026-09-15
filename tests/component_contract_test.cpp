@@ -57,6 +57,28 @@ class ComponentContractTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void validatesProtectedTimeIdentityAndCapabilities()
+    {
+        const auto bytes = readTestData(
+            "../data/components/io.github.coastlinesec.hyprshelld.time/manifest.json"
+        );
+        const auto parsed = parseComponentManifest(bytes, ComponentOrigin::System);
+        QVERIFY(parsed);
+        QCOMPARE(parsed.value->id, QLatin1StringView(timeComponentId));
+        QCOMPARE(parsed.value->runtime.factory, QLatin1StringView(timeComponentFactory));
+        QVERIFY(parsed.value->requestedCapabilities.isEmpty());
+        QVERIFY(validateCurrentHostSupport(*parsed.value).isEmpty());
+        auto changed = *parsed.value;
+        changed.runtime.factory = QStringLiteral("calendar");
+        QVERIFY(!validateCurrentHostSupport(changed).isEmpty());
+        changed = *parsed.value;
+        changed.requestedCapabilities.append({
+            .id = QStringLiteral("shell.time.set"),
+            .reason = QStringLiteral("Set the time"),
+        });
+        QVERIFY(!validateCurrentHostSupport(changed).isEmpty());
+        QVERIFY(!parseComponentManifest(bytes, ComponentOrigin::User));
+    }
     void parsesProtectedWorkspaceManifest()
     {
         const auto bytes = workspaceManifest();

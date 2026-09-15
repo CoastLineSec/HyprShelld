@@ -23,6 +23,10 @@ already installed, open [Settings basics](settings.md) or choose a topic below.
 - [Settings basics](settings.md) — find a page, understand previews, save
   changes, and handle a conflicting draft.
 - [Bar](bar.md) — size, borders, spacing, and workspace-switcher presentation.
+- [Time](time.md) — shared 12/24-hour and regional formatting, AM/PM, and
+  seconds together on one page.
+- [Lock & Login](lock-login.md) — a coordinated layout, background treatment,
+  shared typography, manual/automatic locking and optional public login appearance.
 - [Searchd](launcher.md) — Full launcher and Search bar, applications,
   Favorites, files and folders, privacy controls, and Web search.
 - [Colors and color picker](colors.md) — presets, wallpaper-derived palettes,
@@ -68,6 +72,7 @@ HyprShelld uses upstream tools for distinct jobs:
 - [hyprpaper: wallpaper rendering](wallpaper.md#service-ownership-and-turning-management-off).
 - [hyprsunset: Night Light](appearance-automation.md#configure-night-light).
 - [hyprpicker: screen color sampling](colors.md#shared-color-picker).
+- [hyprlock: manual session locking](lock-login.md#lock-your-session).
 
 Palette generation belongs to HyprShelld's Colors feature. Light/dark schedules
 and wallpaper selection have their own controls; changing one does not give it

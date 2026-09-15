@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $# == 0 && $EUID != 0 ]]
+[[ -x /usr/bin/start-hyprland && -x /usr/bin/Hyprland && -x /usr/bin/hyprshelld ]]
+[[ -d ${XDG_RUNTIME_DIR:-} && -S ${XDG_RUNTIME_DIR}/bus ]]

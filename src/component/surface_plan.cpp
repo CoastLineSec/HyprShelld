@@ -283,7 +283,11 @@ bool parseInstance(
             componentId.toString() == QLatin1StringView(launcherComponentId)
             && factory == QLatin1StringView(launcherComponentFactory)
             && settingsValue.toObject().isEmpty();
-        if (!workspaceFactory && !launcherFactory) {
+        const auto timeFactory =
+            componentId.toString() == QLatin1StringView(timeComponentId)
+            && factory == QLatin1StringView(timeComponentFactory)
+            && isValidTimeSettings(settingsValue.toObject());
+        if (!workspaceFactory && !launcherFactory && !timeFactory) {
             appendError(
                 errors,
                 path,

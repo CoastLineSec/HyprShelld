@@ -1,0 +1,16 @@
+[Unit]
+Description=HyprShelld lock screen (Hyprlock)
+Documentation=https://wiki.hypr.land/Hypr-Ecosystem/hyprlock/
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=30s
+StartLimitBurst=3
+
+[Service]
+Type=simple
+ExecStart="@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-lock" --run
+Slice=session.slice
+Restart=no
+KillMode=control-group
+TimeoutStopSec=5s
+UMask=0077

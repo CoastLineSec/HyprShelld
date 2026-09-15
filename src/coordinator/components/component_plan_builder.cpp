@@ -95,6 +95,23 @@ bool isExactDeclarativeCatalogEntry(const RuntimeCatalogEntry &entry)
             == entry.declarativeRuntime;
 }
 
+bool isExactTimeCatalogEntry(const RuntimeCatalogEntry &entry)
+{
+    return entry.componentId == QLatin1StringView(timeComponentId)
+        && entry.componentType == QStringLiteral("bar-widget")
+        && digestPattern().match(entry.packageDigest).hasMatch()
+        && entry.origin == QStringLiteral("system")
+        && !entry.removable
+        && entry.componentApiVersion
+            == QLatin1StringView(currentComponentApiVersion)
+        && entry.runtimeKind == QStringLiteral("builtin-v1")
+        && entry.factory == QLatin1StringView(timeComponentFactory)
+        && entry.runtimeEntryPoint.isEmpty()
+        && entry.runtimeArguments.isEmpty()
+        && entry.dependencyIds.isEmpty()
+        && entry.capabilityIds.isEmpty();
+}
+
 std::optional<QString> resolveDeclarativeText(
     const RuntimeCatalogEntry &entry,
     const RuntimeDesiredComponent &component
@@ -235,6 +252,19 @@ ValidationResult<SurfacePlan> buildSurfacePlan(
         return result;
     }
 
+    const auto timeId = QString::fromLatin1(timeComponentId);
+    const auto timeCatalog = catalog.entries.constFind(timeId);
+    if (timeCatalog != catalog.entries.cend()
+        && !isExactTimeCatalogEntry(*timeCatalog)) {
+        appendError(
+            result.errors,
+            QStringLiteral("$.catalog.%1").arg(timeId),
+            QStringLiteral("component-runtime.invalid-builtin-factory"),
+            QStringLiteral("The protected Time factory declaration is invalid.")
+        );
+        return result;
+    }
+
     if (configuration.instances.size() > maximumSurfacePlanInstances
         || configuration.barLayouts.size() > maximumSurfacePlanBarLayouts) {
         appendError(
@@ -340,8 +370,14 @@ ValidationResult<SurfacePlan> buildSurfacePlan(
                     && desiredComponent->grantedCapabilities.isEmpty()
                     && desiredComponent->settings.isEmpty()
                     && desiredInstance->settings.isEmpty();
+                const auto timeBuiltinValid =
+                    desiredInstance->componentId == timeId
+                    && isExactTimeCatalogEntry(*catalogEntry)
+                    && desiredComponent->grantedCapabilities.isEmpty()
+                    && desiredComponent->settings.isEmpty()
+                    && isValidTimeSettings(desiredInstance->settings);
                 const auto builtinValid = workspaceBuiltinValid
-                    || launcherBuiltinValid;
+                    || launcherBuiltinValid || timeBuiltinValid;
                 const auto declarativeText = resolveDeclarativeText(
                     *catalogEntry,
                     *desiredComponent

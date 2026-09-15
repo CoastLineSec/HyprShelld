@@ -160,6 +160,7 @@ FocusScope {
         }
 
         delegate: AbstractButton {
+            font.family: ShellTheme.fontFamily
             id: sourceButton
 
             required property int index
@@ -221,6 +222,7 @@ FocusScope {
                 spacing: root.compact ? 0 : sourceButton.spacing
 
                 Text {
+                    font.family: ShellTheme.fontFamily
                     anchors.verticalCenter: parent.verticalCenter
                     visible: !root.compact
                     text: sourceButton.symbol
@@ -233,6 +235,7 @@ FocusScope {
                 }
 
                 Text {
+                    font.family: ShellTheme.fontFamily
                     objectName: sourceButton.objectName + "-label"
                     anchors.verticalCenter: parent.verticalCenter
                     text: sourceButton.label

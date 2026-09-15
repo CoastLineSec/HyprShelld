@@ -1,0 +1,17 @@
+[Unit]
+Description=HyprShelld automatic locking (hypridle)
+PartOf=hyprshelld.target graphical-session.target
+Requisite=hyprshelld.target
+After=hyprshelld.target graphical-session.target hyprshelld-configd.service
+ConditionEnvironment=WAYLAND_DISPLAY
+ConditionEnvironment=HYPRLAND_INSTANCE_SIGNATURE
+StartLimitIntervalSec=30s
+StartLimitBurst=3
+
+[Service]
+Type=simple
+ExecStart="@CMAKE_INSTALL_FULL_LIBEXECDIR@/hyprshelld/hyprshelld-idle" --run
+Slice=session-hyprshelld.slice
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=5s

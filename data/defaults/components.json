@@ -2,6 +2,12 @@
   "formatVersion": 1,
   "revision": "0",
   "components": {
+    "io.github.coastlinesec.hyprshelld.time": {
+      "packageDigest": "b65ea18ba90e590f632c1592e3a6d0666c63cd5eba6d1db5c61fe102e69fb2ad",
+      "enabled": true,
+      "grantedCapabilities": [],
+      "settings": {}
+    },
     "io.github.coastlinesec.hyprshelld.launcher": {
       "packageDigest": "4b1f3e577e3835271ca83c14aeb85a4a200eef3201f6b1a6a19ba7e5bce0128a",
       "enabled": true,
@@ -16,6 +22,11 @@
     }
   },
   "instances": {
+    "f7a734d1-310f-414f-9d6b-dc316f607534": {
+      "componentId": "io.github.coastlinesec.hyprshelld.time",
+      "enabled": true,
+      "settings": {}
+    },
     "e4e9c694-3f36-4a4d-9f66-62cb6d7649d5": {
       "componentId": "io.github.coastlinesec.hyprshelld.launcher",
       "enabled": true,
@@ -43,7 +54,7 @@
             "e4e9c694-3f36-4a4d-9f66-62cb6d7649d5",
             "7b4e2329-4320-4e15-894d-218fa690d782"
           ],
-          "center": [],
+          "center": ["f7a734d1-310f-414f-9d6b-dc316f607534"],
           "end": []
         }
       }

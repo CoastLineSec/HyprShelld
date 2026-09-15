@@ -18,6 +18,7 @@ Item {
     implicitHeight: 40
 
     AbstractButton {
+        font.family: ShellTheme.fontFamily
         id: button
 
         objectName: "launcherButtonControl"

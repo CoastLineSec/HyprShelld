@@ -4581,6 +4581,11 @@ TestCase {
     function test_previewDemonstratesWorkspaceSettings() {
         const page = createTemporaryObject(pageComponent, this);
         verify(page !== null);
+        page.timeFeatureAvailable = true;
+        page.timeFeatureEnabled = true;
+        compare(findChild(page, "timeWidgetSettingsCard"), null);
+        compare(findChild(page, "timeWidgetShowSeconds"), null);
+        compare(findChild(page, "timeWidgetReset"), null);
         const preview = findChild(page, "barPreview");
         const bar = findChild(page, "previewBarVisual");
         const startSlot = findChild(page, "barStartComponentSlot");
@@ -4590,12 +4595,16 @@ TestCase {
         verify(startSlot !== null);
         verify(switcher !== null);
 
-        compare(bar.currentTime.getFullYear(), 1991);
-        compare(bar.currentTime.getMonth(), 8);
-        compare(bar.currentTime.getDate(), 17);
-        compare(bar.currentTime.getDay(), 2);
-        compare(bar.currentTime.getHours(), 15);
-        compare(bar.currentTime.getMinutes(), 42);
+        const timeWidget = findChild(preview, "timeWidget");
+        verify(timeWidget !== null);
+        page.timeShowSeconds = true;
+        compare(timeWidget.showSeconds, true);
+        compare(timeWidget.currentTime.getFullYear(), 1991);
+        compare(timeWidget.currentTime.getMonth(), 8);
+        compare(timeWidget.currentTime.getDate(), 17);
+        compare(timeWidget.currentTime.getDay(), 2);
+        compare(timeWidget.currentTime.getHours(), 15);
+        compare(timeWidget.currentTime.getMinutes(), 42);
 
         compare(preview.previewWorkspaces.length, 3);
         compare(switcher.showIdentifiers, true);

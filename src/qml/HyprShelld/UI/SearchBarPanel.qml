@@ -224,6 +224,7 @@ FocusScope {
             anchors.margins: root.compact ? 12 : 16
 
             TextField {
+                font.family: ShellTheme.fontFamily
                 id: queryInput
 
                 objectName: "searchBarQueryInput"
@@ -282,6 +283,7 @@ FocusScope {
                 }
 
                 Text {
+                    font.family: ShellTheme.fontFamily
                     anchors.left: parent.left
                     anchors.leftMargin: 17
                     anchors.verticalCenter: parent.verticalCenter
@@ -294,6 +296,7 @@ FocusScope {
                 }
 
                 AbstractButton {
+                    font.family: ShellTheme.fontFamily
                     id: clearButton
 
                     objectName: "searchBarClearButton"
@@ -326,6 +329,7 @@ FocusScope {
                     }
 
                     contentItem: Text {
+                        font.family: ShellTheme.fontFamily
                         text: "×"
                         color: ShellTheme.onSurfaceMuted
                         font.pixelSize: 18
@@ -544,6 +548,7 @@ FocusScope {
                 Accessible.description: root.activationErrorText
 
                 Text {
+                    font.family: ShellTheme.fontFamily
                     anchors.fill: parent
                     anchors.margins: 12
                     text: root.activationErrorText
@@ -587,6 +592,7 @@ FocusScope {
                         border.color: ShellTheme.outline
 
                         Text {
+                            font.family: ShellTheme.fontFamily
                             anchors.centerIn: parent
                             text: "⌕"
                             color: ShellTheme.onSurfaceMuted
@@ -597,6 +603,7 @@ FocusScope {
                     }
 
                     Text {
+                        font.family: ShellTheme.fontFamily
                         width: parent.width
                         text: qsTr("Start typing to search")
                         color: ShellTheme.onSurface
@@ -608,6 +615,7 @@ FocusScope {
                     }
 
                     Text {
+                        font.family: ShellTheme.fontFamily
                         width: parent.width
                         text: qsTr(
                             "Local results stay grouped. Web opens only when you choose its final row."

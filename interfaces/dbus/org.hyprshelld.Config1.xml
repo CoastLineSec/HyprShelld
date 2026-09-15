@@ -4,6 +4,58 @@
   "https://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
 <node name="/org/hyprshelld/Config1">
   <interface name="org.hyprshelld.Config1">
+    <!-- Shared HSD presentation. Empty font/icon names retain desktop defaults.
+         Lock/login JSON is a closed version-two layout and background tuple.
+         Revisioned mutations save preferences only; no lock or login action. -->
+    <property name="FontFamily" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="IconTheme" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="LockLoginSettingsJson" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <!-- Version one: enabled, timeoutMinutes (1..1440), lockBeforeSleep.
+         Disabled retains timeout and sleep choices without starting Hypridle. -->
+    <property name="IdleLockSettingsJson" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="TimeShowSeconds" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <method name="SetTimeShowSeconds">
+      <arg name="showSeconds" type="b" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="SetSharedTypography">
+      <arg name="fontFamily" type="s" direction="in"/>
+      <arg name="iconTheme" type="s" direction="in"/>
+      <arg name="expectedRevision" type="t" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ResetSharedTypography">
+      <arg name="expectedRevision" type="t" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="SetLockLoginSettings">
+      <arg name="json" type="s" direction="in"/>
+      <arg name="expectedRevision" type="t" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ResetLockLoginSettings">
+      <arg name="expectedRevision" type="t" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="SetIdleLockSettings">
+      <arg name="json" type="s" direction="in"/>
+      <arg name="expectedRevision" type="t" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ResetIdleLockSettings">
+      <arg name="expectedRevision" type="t" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
     <!-- Canonical color inputs, independent of theme selection and runtime
          extraction. All values retain inactive choices; no filesystem access
          occurs during validation or saving. -->
@@ -102,6 +154,43 @@
         name="org.freedesktop.DBus.Property.EmitsChangedSignal"
         value="true"/>
     </property>
+
+    <!-- Shared display preferences, not operating-system clock or locale
+         state. TimeHourCycle is 12h or 24h; an empty TimeLocale follows the
+         system regional time locale. Nonempty locales must be exact supported
+         Qt locale identifiers (canonical BCP 47 or Qt underscore spelling). -->
+    <property name="TimeHourCycle" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="TimeLocale" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="TimeLeadingZero" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="TimeShowPeriod" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <!-- LeadingZero and ShowPeriod apply to 12-hour displays; 24-hour time
+         always pads hours and never shows a period. Their saved choices remain
+         retained in 24-hour mode.
+         Atomic preference tuple; a change publishes all four properties and
+         Revision together. No-op Set/Reset performs no write or publication.
+         Reset follows the system regional time locale and derives its current
+         hour cycle, with LeadingZero false and ShowPeriod true.
+         Saved schedule values and machine settings are unchanged.
+         Errors: InvalidTimePreferences and PersistenceFailed in
+         org.hyprshelld.Config1.Error. -->
+    <method name="SetTimePreferences">
+      <arg name="hourCycle" type="s" direction="in"/>
+      <arg name="localeName" type="s" direction="in"/>
+      <arg name="leadingZero" type="b" direction="in"/>
+      <arg name="showPeriod" type="b" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ResetTimePreferences">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
 
     <!-- One of automatic, light, or dark. -->
     <property name="AppearanceMode" type="s" access="read">

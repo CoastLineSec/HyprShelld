@@ -39,6 +39,7 @@ Rectangle {
     Accessible.description: root.tooltipText
 
     Text {
+        font.family: ShellTheme.fontFamily
         id: label
 
         objectName: "declarativeTextPillLabel"
@@ -80,6 +81,7 @@ Rectangle {
             radius: 6
         }
         contentItem: Text {
+            font.family: ShellTheme.fontFamily
             text: root.tooltipText
             textFormat: Text.PlainText
             color: ShellTheme.onSurface

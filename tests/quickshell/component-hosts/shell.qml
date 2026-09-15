@@ -25,6 +25,7 @@ ShellRoot {
         "e4e9c694-3f36-4a4d-9f66-62cb6d7649d5"
     property int launcherRequestCount: 0
     property string launcherRequestOutput: ""
+    property int timeRequestCount: 0
     readonly property var validSettings: ({
         showIdentifiers: true,
         showNames: false,
@@ -78,6 +79,19 @@ ShellRoot {
                 return result;
         }
         return null;
+    }
+
+    function timeActivation() {
+        return {
+            instanceId: "f7a734d1-310f-414f-9d6b-dc316f607534",
+            componentId: "io.github.coastlinesec.hyprshelld.time",
+            componentType: "bar-widget",
+            packageDigest: "",
+            runtimeKind: "builtin-v1",
+            factory: "time",
+            settings: {},
+            compiledFallback: true
+        };
     }
 
     function check(condition, message) {
@@ -173,6 +187,20 @@ ShellRoot {
                 return;
             }
             launcherButton.click();
+            const timeButton = root.findNamed(timeHost, "timeWidgetControl");
+            const invalidTimeLoader = root.findNamed(invalidTimeFactory, "builtinComponentLoader");
+            const extraTimeLoader = root.findNamed(extraTimeFactory, "builtinComponentLoader");
+            if (!root.check(timeButton && timeButton.enabled
+                    && invalidTimeLoader && !invalidTimeLoader.active
+                    && extraTimeLoader && !extraTimeLoader.active,
+                    "Time factory accepted invalid settings or did not render")) {
+                return;
+            }
+            timeButton.click();
+            if (!root.check(root.timeRequestCount === 1,
+                    "Time click did not request Time settings through the host")) {
+                return;
+            }
             if (!root.check(root.launcherRequestCount === 1
                     && root.launcherRequestOutput === "DP-4",
                     "Launcher request did not retain its bar output")) {
@@ -397,6 +425,41 @@ ShellRoot {
         displayText: "<img src='file:///tmp/x'>"
         tooltipText: "<b>plain tooltip</b>"
         maximumWidth: 240
+    }
+
+    SurfaceComponents.BarComponentHost {
+        id: timeHost
+        width: implicitWidth
+        height: 40
+        outputName: "DP-4"
+        workspaceSource: workspaceSource
+        animationsEnabled: false
+        instances: [root.timeActivation()]
+        onTimeSettingsRequested: ++root.timeRequestCount
+    }
+
+    SurfaceComponents.BuiltinComponentFactory {
+        id: extraTimeFactory
+        width: implicitWidth
+        height: 40
+        outputName: "DP-4"
+        workspaceSource: workspaceSource
+        animationsEnabled: false
+        activation: Object.assign({}, root.timeActivation(), {
+            settings: { showSeconds: false, leadingZero: false, showPeriod: true }
+        })
+    }
+
+    SurfaceComponents.BuiltinComponentFactory {
+        id: invalidTimeFactory
+        width: implicitWidth
+        height: 40
+        outputName: "DP-4"
+        workspaceSource: workspaceSource
+        animationsEnabled: false
+        activation: Object.assign({}, root.timeActivation(), {
+            settings: { showSeconds: "true" }
+        })
     }
 
     Timer {

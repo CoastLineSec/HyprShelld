@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/local/bin:/usr/bin
+/usr/lib/hyprshelld/login-desktop-session --publish-context
+# A failed aggregate job is not proof that the shell's fallback failed to map.
+# The bounded native frame hook supplies advisory startup feedback separately.
+/usr/bin/systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP XDG_SESSION_TYPE PATH
+/usr/bin/systemctl --user start graphical-session.target hyprshelld.target

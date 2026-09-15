@@ -1,0 +1,132 @@
+diff --git a/src/main.cpp b/src/main.cpp
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -19,6 +19,12 @@
+ }
+ 
+ int main(int argc, char** argv, char** envp) {
++#ifdef HSD_STARTUP_STATUS
++    if (argc == 2 && std::string_view(argv[1]) == "--hsd-login-version") {
++        std::println("hyprshelld-login-v1\n/usr/lib/hyprshelld/login-desktop-session");
++        return 0;
++    }
++#endif
+     if (argc == 2 && std::string_view(argv[1]) == "--hsd-controls-version") {
+         std::println("hyprshelld-native-controls-v1\n{}", HSD_CONTROL_HELPER);
+         return 0;
+diff --git a/src/auth/Greetd.cpp b/src/auth/Greetd.cpp
+--- a/src/auth/Greetd.cpp
++++ b/src/auth/Greetd.cpp
+@@ -463,13 +463,28 @@
+     try {
+         const auto deadline = HsdLogin::Clock::now() + HsdLogin::kClientTimeout;
+         const auto inspected = m_ui.startupStatus({HsdLogin::Op::Inspect}, deadline, &m_terminating);
+-        if (inspected.code != HsdLogin::Code::Ok || m_terminating)
++        if (m_terminating)
+             return;
++        if (inspected.code != HsdLogin::Code::Ok) {
++            Log::logger->log(Log::WARN, "Login startup feedback unavailable during inspection");
++            return;
++        }
+         const auto taken = m_ui.startupStatus({HsdLogin::Op::Take, inspected.generation}, deadline, &m_terminating);
+-        if (taken.code == HsdLogin::Code::Ok && !m_terminating && m_ui.startupNotice)
++        if (m_terminating)
++            return;
++        if (taken.code != HsdLogin::Code::Ok) {
++            Log::logger->log(Log::WARN, "Login startup feedback unavailable during result retrieval");
++            return;
++        }
++        if (m_ui.startupNotice)
+             m_ui.startupNotice(taken.notice);
+     } catch (...) {
+-        // Status is advisory; neither failure details nor tokens are logged.
++        // Only a fixed stage is diagnostic; never log exception text or payloads.
++        if (!m_terminating) {
++            try {
++                Log::logger->log(Log::WARN, "Login startup feedback unavailable during notice handling");
++            } catch (...) {} // Diagnostics must remain advisory too.
++        }
+     }
+ }
+ void CGreetd::armStartupStatus() {
+diff --git a/tests/test_Greetd.cpp b/tests/test_Greetd.cpp
+--- a/tests/test_Greetd.cpp
++++ b/tests/test_Greetd.cpp
+@@ -1025,6 +1025,77 @@
+     EXPECT_EQ(status.snapshot().generation, 8);
+ }
+ 
++TEST(GreetdStartupStatus, UnavailableNoticeLogsOnlyItsFixedStageAndNeverPreventsSignIn) {
++    for (int verbosity = 0; verbosity < 3; ++verbosity) {
++        for (int failure = 0; failure < 3; ++failure) {
++            UI ui;
++            ui.command = HSD_SESSION;
++            const std::string sentinel = "private-startup-diagnostic-sentinel";
++            FakeGreetd server([](Peer peer) {
++                peer.request(); peer.success();
++                EXPECT_EQ(peer.request()["env"], Json::array({"SYNTHETIC=1"}));
++                peer.success();
++            });
++            Log::logger = makeUnique<Log::CLogger>();
++            if (verbosity >= 1) Log::logger->setVerbose();
++            const auto log = server.directory + "/debug.log";
++            if (verbosity == 2) Log::logger->setDebugMode(true, log);
++            auto hooks = ui.hooks();
++            hooks.startupStatus = [&](const auto& request, auto, const auto*) -> HsdLogin::Reply {
++                if (failure == 2) throw std::runtime_error(sentinel);
++                if (failure == 1 && request.op == HsdLogin::Op::Inspect)
++                    return {HsdLogin::Code::Ok, 42};
++                return {};
++            };
++            std::atomic_int notices = 0;
++            hooks.startupNotice = [&](auto notice) {
++                if (notice != HsdLogin::Notice::None) ++notices;
++            };
++            testing::internal::CaptureStdout();
++            testing::internal::CaptureStderr();
++            CGreetd auth(std::move(hooks));
++            auth.init();
++            EXPECT_EQ(auth.getLastPrompt(), "Enter username");
++            auth.handleInput(sentinel);
++            EXPECT_TRUE(eventually([&] { return ui.unlocked == 1; }));
++            // A completed start joins the initial notice worker before Arm.
++            auth.terminate(); server.join();
++            std::ifstream file(log);
++            const std::string disk{std::istreambuf_iterator<char>(file), {}};
++            const auto output = testing::internal::GetCapturedStdout() + testing::internal::GetCapturedStderr() + disk;
++            const std::string stage = failure == 0 ? "inspection" : failure == 1 ? "result retrieval" : "notice handling";
++            EXPECT_NE(output.find("Login startup feedback unavailable during " + stage), std::string::npos);
++            EXPECT_EQ(output.find(sentinel), std::string::npos);
++            EXPECT_EQ(output.find("HSD_LOGIN_ATTEMPT"), std::string::npos);
++            EXPECT_EQ(notices, 0);
++            EXPECT_EQ(ui.failures, 0);
++            Log::logger->setDebugMode(false);
++            unlink(log.c_str());
++        }
++    }
++    Log::logger = makeUnique<Log::CLogger>();
++}
++
++TEST(GreetdStartupStatus, CancelledInitialNoticeDoesNotLogAnOutage) {
++    UI ui;
++    FakeGreetd server([](Peer) { ADD_FAILURE() << "No authentication requested"; });
++    auto hooks = ui.hooks();
++    std::atomic_bool entered = false;
++    hooks.startupStatus = [&](const auto&, auto, const auto* cancelled) -> HsdLogin::Reply {
++        entered = true;
++        EXPECT_TRUE(eventually([&] { return cancelled && cancelled->load(); }));
++        return {};
++    };
++    testing::internal::CaptureStdout();
++    testing::internal::CaptureStderr();
++    CGreetd auth(std::move(hooks));
++    auth.init();
++    EXPECT_TRUE(eventually([&] { return entered.load(); }));
++    auth.terminate();
++    const auto output = testing::internal::GetCapturedStdout() + testing::internal::GetCapturedStderr();
++    EXPECT_EQ(output.find("Login startup feedback unavailable"), std::string::npos);
++}
++
+ TEST(GreetdStartupStatus, LostArmReplyLeavesUnknownAttemptAndDoesNotBlockSignIn) {
+     FakeStartupStatus status;
+     status.setOverride([&](const auto& request) -> std::optional<HsdLogin::Reply> {

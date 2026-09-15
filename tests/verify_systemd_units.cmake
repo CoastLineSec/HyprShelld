@@ -10,6 +10,8 @@ foreach(required IN ITEMS
     COLORD_EXECUTABLE
     WALLPAPER_IMAGE_EXECUTABLE
     HYPRPAPER_EXECUTABLE
+    LOCK_EXECUTABLE
+    IDLE_EXECUTABLE
     QUICKSHELL_EXECUTABLE
     SURFACED_DIRECTORY
 )
@@ -30,6 +32,8 @@ set(units
     hyprshelld-colord.service
     hyprshelld-surfaced.service
     hyprshelld-hyprpaper.service
+    hyprshelld-lock.service
+    hyprshelld-hypridle.service
 )
 
 file(REMOVE_RECURSE "${VERIFY_DIRECTORY}")
@@ -57,6 +61,8 @@ quoted_systemd_argument(searchd "${SEARCHD_EXECUTABLE}")
 quoted_systemd_argument(colord "${COLORD_EXECUTABLE}")
 quoted_systemd_argument(wallpaper_image "${WALLPAPER_IMAGE_EXECUTABLE}")
 quoted_systemd_argument(hyprpaper "${HYPRPAPER_EXECUTABLE}")
+quoted_systemd_argument(lock "${LOCK_EXECUTABLE}")
+quoted_systemd_argument(idle "${IDLE_EXECUTABLE}")
 quoted_systemd_argument(quickshell "${QUICKSHELL_EXECUTABLE}")
 quoted_systemd_argument(surfaced "${SURFACED_DIRECTORY}")
 
@@ -69,6 +75,8 @@ foreach(service IN ITEMS
     hyprshelld-colord
     hyprshelld-surfaced
     hyprshelld-hyprpaper
+    hyprshelld-lock
+    hyprshelld-hypridle
 )
     file(MAKE_DIRECTORY "${VERIFY_DIRECTORY}/${service}.service.d")
 endforeach()
@@ -99,6 +107,10 @@ file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-hyprpaper.service.d/verify.conf"
 )
 
 set(unit_paths)
+file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-lock.service.d/verify.conf"
+    "[Service]\nExecStart=\nExecStart=${lock} --run\n")
+file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-hypridle.service.d/verify.conf"
+    "[Service]\nExecStart=\nExecStart=${idle} --run\n")
 foreach(unit IN LISTS units)
     list(APPEND unit_paths "${VERIFY_DIRECTORY}/${unit}")
 endforeach()

@@ -380,6 +380,7 @@ Item {
                     }
 
                     AbstractButton {
+                        font.family: ShellTheme.fontFamily
                         id: workspaceButton
 
                         objectName: workspaceIndicator.validWorkspace
@@ -558,6 +559,7 @@ Item {
                         }
 
                         Text {
+                            font.family: ShellTheme.fontFamily
                             id: workspaceIdentifierText
 
                             objectName: workspaceIndicator.validWorkspace
@@ -678,6 +680,7 @@ Item {
                         z: 3
 
                         Text {
+                            font.family: ShellTheme.fontFamily
                             objectName: workspaceIndicator.validWorkspace
                                 ? "workspaceLabel-"
                                     + workspaceIndicator.workspaceId
@@ -715,6 +718,7 @@ Item {
                             model: workspaceIndicator.visibleApplications
 
                             delegate: AbstractButton {
+                                font.family: ShellTheme.fontFamily
                                 id: applicationButton
 
                                 required property var modelData
@@ -823,6 +827,7 @@ Item {
                                     }
 
                                     Text {
+                                        font.family: ShellTheme.fontFamily
                                         objectName:
                                             "workspaceApplicationFallback-"
                                             + workspaceIndicator.workspaceId
@@ -923,6 +928,7 @@ Item {
                                         }
 
                                         Text {
+                                            font.family: ShellTheme.fontFamily
                                             anchors.centerIn: parent
                                             text: applicationButton
                                                 .applicationCount
@@ -951,6 +957,7 @@ Item {
                             Accessible.ignored: !visible
 
                             Text {
+                                font.family: ShellTheme.fontFamily
                                 id: overflowLabel
 
                                 anchors.centerIn: parent
@@ -1041,6 +1048,7 @@ Item {
     }
 
     Text {
+        font.family: ShellTheme.fontFamily
         id: unavailableLabel
 
         objectName: "workspaceUnavailableLabel"

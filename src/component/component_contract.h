@@ -19,6 +19,9 @@ inline constexpr auto workspaceSwitcherFactory = "workspace-switcher";
 inline constexpr auto launcherComponentId =
     "io.github.coastlinesec.hyprshelld.launcher";
 inline constexpr auto launcherComponentFactory = "launcher";
+inline constexpr auto timeComponentId =
+    "io.github.coastlinesec.hyprshelld.time";
+inline constexpr auto timeComponentFactory = "time";
 inline constexpr auto currentComponentApiVersion = "1.0";
 inline constexpr auto workspacesReadCapability = "shell.workspaces.read";
 inline constexpr auto workspacesActivateCapability =

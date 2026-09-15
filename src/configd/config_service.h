@@ -27,6 +27,15 @@ class ConfigService final : public QObject, protected QDBusContext {
   Q_PROPERTY(uint ShellOuterSpacing READ shellOuterSpacing)
   Q_PROPERTY(bool SyncHyprlandWindowSpacing READ syncHyprlandWindowSpacing)
   Q_PROPERTY(QString AppearanceMode READ appearanceMode)
+  Q_PROPERTY(QString TimeHourCycle READ timeHourCycle)
+  Q_PROPERTY(QString TimeLocale READ timeLocale)
+  Q_PROPERTY(bool TimeLeadingZero READ timeLeadingZero)
+  Q_PROPERTY(bool TimeShowPeriod READ timeShowPeriod)
+  Q_PROPERTY(bool TimeShowSeconds READ timeShowSeconds)
+  Q_PROPERTY(QString FontFamily READ fontFamily)
+  Q_PROPERTY(QString IconTheme READ iconTheme)
+  Q_PROPERTY(QString LockLoginSettingsJson READ lockLoginSettingsJson)
+  Q_PROPERTY(QString IdleLockSettingsJson READ idleLockSettingsJson)
   Q_PROPERTY(QString AppearanceAutomationSource READ appearanceAutomationSource)
   Q_PROPERTY(QString AppearanceScheduleMode READ appearanceScheduleMode)
   Q_PROPERTY(uint AppearanceDarkStartMinute READ appearanceDarkStartMinute)
@@ -116,6 +125,15 @@ public:
   [[nodiscard]] uint shellOuterSpacing() const;
   [[nodiscard]] bool syncHyprlandWindowSpacing() const;
   [[nodiscard]] QString appearanceMode() const;
+  [[nodiscard]] QString timeHourCycle() const;
+  [[nodiscard]] QString timeLocale() const;
+  [[nodiscard]] bool timeLeadingZero() const;
+  [[nodiscard]] bool timeShowPeriod() const;
+  [[nodiscard]] bool timeShowSeconds() const;
+  [[nodiscard]] QString fontFamily() const;
+  [[nodiscard]] QString iconTheme() const;
+  [[nodiscard]] QString lockLoginSettingsJson() const;
+  [[nodiscard]] QString idleLockSettingsJson() const;
   [[nodiscard]] QString appearanceAutomationSource() const;
   [[nodiscard]] QString appearanceScheduleMode() const;
   [[nodiscard]] uint appearanceDarkStartMinute() const;
@@ -174,11 +192,15 @@ public:
   [[nodiscard]] QString nightLightStatus() const;
   [[nodiscard]] qulonglong revision() const;
   [[nodiscard]] QString recoveryState() const;
+  [[nodiscard]] const ConfigState &publicationInputs() const { return state_; }
 
   void authorizeLegacyWorkspaceRetirement();
   void attachAppearanceRuntime(GeoClueClient *geoClue,
                                HyprsunsetController *hyprsunset);
   void attachDesktopAppearance(DesktopAppearanceObserver *observer);
+
+signals:
+  void publicationInputsChanged() const;
 
 public slots:
   qulonglong SetBarHeight(uint height);
@@ -191,6 +213,17 @@ public slots:
   qulonglong ResetSharedSpacing();
   qulonglong SetAppearanceMode(const QString &mode);
   qulonglong ResetAppearanceMode();
+  qulonglong SetTimePreferences(const QString &hourCycle, const QString &localeName,
+                               bool leadingZero, bool showPeriod);
+  qulonglong ResetTimePreferences();
+  qulonglong SetTimeShowSeconds(bool showSeconds);
+  qulonglong SetSharedTypography(const QString &fontFamily, const QString &iconTheme,
+                                 qulonglong expectedRevision);
+  qulonglong ResetSharedTypography(qulonglong expectedRevision);
+  qulonglong SetLockLoginSettings(const QString &json, qulonglong expectedRevision);
+  qulonglong ResetLockLoginSettings(qulonglong expectedRevision);
+  qulonglong SetIdleLockSettings(const QString &json, qulonglong expectedRevision);
+  qulonglong ResetIdleLockSettings(qulonglong expectedRevision);
   qulonglong
   SetAppearanceAutomation(const QString &source, const QString &scheduleMode,
                           uint darkStartMinute, uint lightStartMinute,
@@ -240,6 +273,9 @@ private:
   qulonglong setSharedSpacing(uint inner, uint outer,
                               bool syncHyprlandWindowSpacing);
   qulonglong setAppearanceMode(const QString &mode);
+  qulonglong setTimePreferences(const QString &hourCycle, const QString &localeName,
+                                bool leadingZero, bool showPeriod, bool showSeconds);
+  qulonglong persistSharedPreferences(ConfigState next);
   qulonglong
   setAppearanceAutomation(const AppearanceAutomationConfig &automation);
   qulonglong setNightLightSettings(const NightLightConfig &nightLight);

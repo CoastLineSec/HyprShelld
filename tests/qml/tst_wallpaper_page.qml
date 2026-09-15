@@ -458,9 +458,20 @@ TestCase {
             verify(position.x >= 0 && position.x + control.width <= item.width);
             verify(control.height >= 44);
         }
-        time.forceActiveFocus();
-        keyClick(Qt.Key_A, Qt.ControlModifier);
-        keyClick(Qt.Key_2); keyClick(Qt.Key_2); keyClick(Qt.Key_Colon); keyClick(Qt.Key_3); keyClick(Qt.Key_0);
+        const hour = findChild(time, "wallpaperRotationDailyTimeHour");
+        const minute = findChild(time, "wallpaperRotationDailyTimeMinute");
+        hour.forceActiveFocus();
+        keyClick(Qt.Key_Home);
+        for (let index = 0; index < (time.twelveHour ? 9 : 22); ++index)
+            keyClick(Qt.Key_Down);
+        minute.forceActiveFocus();
+        keyClick(Qt.Key_Home);
+        for (let index = 0; index < 30; ++index)
+            keyClick(Qt.Key_Down);
+        if (time.twelveHour) {
+            findChild(time, "wallpaperRotationDailyTimePeriod").forceActiveFocus();
+            keyClick(Qt.Key_End);
+        }
         compare(item.page.draft.default.rotation.dailyTime, "22:30");
         compare(item.config.saveCount, 0);
     }

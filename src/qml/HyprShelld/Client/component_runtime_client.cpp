@@ -1052,8 +1052,22 @@ QVariantList ComponentRuntimeClient::fallbackBarInstances(
     const QString &region
 ) const
 {
-    if (layoutId != QLatin1StringView(Components::defaultBarLayoutId)
-        || region != QStringLiteral("start")) {
+    if (layoutId != QLatin1StringView(Components::defaultBarLayoutId)) {
+        return {};
+    }
+    if (region == QStringLiteral("center")) {
+        const Components::SurfaceInstance time {
+            .componentId = QString::fromLatin1(Components::timeComponentId),
+            .componentType = QStringLiteral("bar-widget"),
+            .runtimeKind = QStringLiteral("builtin-v1"),
+            .factory = QString::fromLatin1(Components::timeComponentFactory),
+            .settings = Components::timeDefaultSettings(),
+        };
+        return {instanceMap(
+            QString::fromLatin1(Components::timeDefaultInstanceId), time, true
+        )};
+    }
+    if (region != QStringLiteral("start")) {
         return {};
     }
 

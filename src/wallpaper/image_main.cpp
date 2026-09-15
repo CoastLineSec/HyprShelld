@@ -1,11 +1,13 @@
 #include <QCoreApplication>
 #include "color/color_core.h"
+#include "login/asset.h"
 #include <QColorSpace>
 #include <QCryptographicHash>
 #include <QBuffer>
 #include <QDir>
 #include <QFile>
 #include <QImageReader>
+#include <QImageWriter>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -192,7 +194,8 @@ int main(int argc, char **argv) {
     const bool libraryEntry = args.size() == 4 && args[1] == "--validate-entry";
     const bool preparation = args.size() == 7 && args[1] == "--prepare";
     const bool extraction = args.size() == 3 && args[1] == "--colors";
-    if ((!preparation && !libraryEntry && !extraction && (args.size() != 3 || args[1] != "--validate"))
+    const bool loginExport = args.size() == 3 && args[1] == "--login-export";
+    if ((!preparation && !libraryEntry && !extraction && !loginExport && (args.size() != 3 || args[1] != "--validate"))
         || !args[2].startsWith('/') || !limits())
         return result(false, QStringLiteral("Wallpaper validation is unavailable."));
     QSize preparationSize;
@@ -283,6 +286,15 @@ int main(int argc, char **argv) {
             return result(false, QStringLiteral("The library image or folder changed. Refresh the folder."));
         close(directoryDescriptor);
     }
+    if (loginExport) {
+        const auto bytes = HyprShelld::Login::sanitizeImage(image);
+        if (bytes.isEmpty() || fstat(descriptor, &after) != 0
+            || stat(QFile::encodeName(args[2]).constData(), &current) != 0
+            || imageIdentity(info) != imageIdentity(after) || imageIdentity(info) != imageIdentity(current)) return 1;
+        QFile output;
+        return output.open(STDOUT_FILENO, QIODevice::WriteOnly)
+            && output.write(bytes) == bytes.size() && output.flush() ? 0 : 1;
+    }
     if (extraction) {
         if (image.colorSpace().isValid()) {
             image = image.convertedToColorSpace(QColorSpace::SRgb);
@@ -322,7 +334,10 @@ int main(int argc, char **argv) {
         if (prepared.isNull()) return result(false, QStringLiteral("The transition image exceeds preparation limits."));
         QByteArray png;
         QBuffer buffer(&png);
-        if (!buffer.open(QIODevice::WriteOnly) || !prepared.save(&buffer, "PNG") || png.size() > maximumTransitionPngBytes)
+        QImageWriter writer(&buffer, "PNG");
+        // Ephemeral preparation favors fast, lossless encoding within the same byte cap.
+        writer.setCompression(11);
+        if (!buffer.open(QIODevice::WriteOnly) || !writer.write(prepared) || png.size() > maximumTransitionPngBytes)
             return result(false, QStringLiteral("A bounded transition image could not be created."));
         // Encoding may take time; do not publish stale source identity after it.
         if (fstat(descriptor, &after) != 0 || stat(QFile::encodeName(args[2]).constData(), &current) != 0

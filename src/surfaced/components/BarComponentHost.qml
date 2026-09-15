@@ -14,6 +14,7 @@ Item {
     property bool animationsEnabled: true
 
     signal launcherRequested(string outputName)
+    signal timeSettingsRequested()
 
     objectName: "barComponentHost"
     implicitWidth: componentLayout.implicitWidth
@@ -102,6 +103,7 @@ Item {
                 onLauncherRequested: outputName => {
                     root.launcherRequested(outputName);
                 }
+                onTimeSettingsRequested: root.timeSettingsRequested()
             }
         }
     }

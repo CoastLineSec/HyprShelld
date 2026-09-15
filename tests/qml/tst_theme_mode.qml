@@ -651,13 +651,13 @@ TestCase {
         );
         verify(darkStartField !== null);
         request = null;
-        darkStartField.text = "06:00";
+        darkStartField.draftText = "06:00";
         card.commitTime(true);
         compare(request, null);
         verify(card.darkTimeErrorText.indexOf("different") >= 0);
         compare(card.darkStartMinute, 20 * 60);
 
-        darkStartField.text = "21:15";
+        darkStartField.draftText = "21:15";
         card.commitTime(true);
         verify(request !== null);
         compare(request[0], true);
@@ -675,7 +675,7 @@ TestCase {
             false
         ]);
         compare(card.darkStartMinute, 20 * 60);
-        compare(darkStartField.text, "20:00");
+        compare(darkStartField.draftText, "20:00");
         window.destroy();
     }
 

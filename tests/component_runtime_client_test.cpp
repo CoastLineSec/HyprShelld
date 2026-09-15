@@ -482,6 +482,14 @@ private slots:
             QStringLiteral("start")
         );
         QCOMPARE(fallback.size(), 2);
+        const auto timeFallback = client.barInstances(
+            QStringLiteral("main"), QStringLiteral("DP-4"), QStringLiteral("center")
+        );
+        QCOMPARE(timeFallback.size(), 1);
+        QCOMPARE(timeFallback.first().toMap().value(QStringLiteral("componentId")).toString(),
+            QLatin1StringView(timeComponentId));
+        QCOMPARE(timeFallback.first().toMap().value(QStringLiteral("settings")).toMap(),
+            timeDefaultSettings().toVariantMap());
         QCOMPARE(
             fallback.constFirst().toMap().value(
                 QStringLiteral("componentId")

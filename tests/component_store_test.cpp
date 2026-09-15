@@ -23,6 +23,8 @@ const QString workspaceId = QString::fromLatin1(
 const QString launcherId = QString::fromLatin1(
     Components::launcherComponentId
 );
+const QString timeId = QString::fromLatin1(Components::timeComponentId);
+const QString timeInstanceId = QString::fromLatin1(Components::timeDefaultInstanceId);
 const QString workspaceInstanceId = QString::fromLatin1(
     Components::workspaceSwitcherDefaultInstanceId
 );
@@ -64,6 +66,9 @@ Components::ComponentConfiguration preLauncherProtectedDefaultConfiguration()
     state.components.remove(launcherId);
     state.instances.remove(launcherInstanceId);
     state.bars[mainLayoutId].start.removeAll(launcherInstanceId);
+    state.components.remove(timeId);
+    state.instances.remove(timeInstanceId);
+    state.bars[mainLayoutId].center.removeAll(timeInstanceId);
     return state;
 }
 
@@ -95,7 +100,10 @@ Components::ComponentConfiguration previousWorkspaceConfiguration(
     const QString &labelMode = QStringLiteral("numbers")
 )
 {
-    auto state = preLauncherProtectedDefaultConfiguration();
+    auto state = protectedDefaultConfiguration();
+    state.components.remove(launcherId);
+    state.instances.remove(launcherInstanceId);
+    state.bars[mainLayoutId].start.removeAll(launcherInstanceId);
     state.components[workspaceId].packageDigest = previousWorkspaceDigest;
     state.instances[workspaceInstanceId].settings = previousWorkspaceSettings(
         labelMode
@@ -128,6 +136,49 @@ class ComponentStoreTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void sharedSecondsReadPrecedesNarrowComponentRetirement()
+    {
+        QTemporaryDir directory;
+        const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
+        auto previous = protectedDefaultConfiguration();
+        previous.components[timeId].packageDigest = QStringLiteral(
+            "2dc29c826dab275d9db8da1f21575a3d5cbef38b0f20d2ba060693f55ef3f86c");
+        previous.components[timeId].enabled = false;
+        previous.instances[timeInstanceId].enabled = false;
+        previous.instances[timeInstanceId].settings = {{QStringLiteral("showSeconds"), true}};
+        previous.revision = 41;
+        const auto bytes = Components::serializeComponentConfiguration(previous);
+        QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
+        QVERIFY(Tests::writeBytes(paths.recoveryFile, bytes));
+        ComponentStore store(paths);
+        QString error;
+        QCOMPARE(store.legacyTimeShowSeconds(error), std::optional(true));
+        QVERIFY(error.isEmpty());
+        QCOMPARE(Tests::readBytes(paths.activeFile), bytes);
+        const auto migrated = store.load(catalog());
+        QVERIFY2(migrated.available, qPrintable(migrated.error));
+        auto expected = previous;
+        expected.components[timeId].packageDigest = catalog().entries.value(timeId).packageDigest;
+        expected.instances[timeInstanceId].settings = {};
+        expected.revision = 42;
+        QCOMPARE(migrated.state, expected);
+        QCOMPARE(store.load(catalog()).state, expected);
+        QVERIFY(!store.legacyTimeShowSeconds(error).has_value());
+        QVERIFY(error.isEmpty());
+        QVERIFY(Tests::writeBytes(paths.activeFile, QByteArrayLiteral("broken")));
+        QVERIFY(Tests::writeBytes(paths.recoveryFile, bytes));
+        QCOMPARE(store.legacyTimeShowSeconds(error), std::optional(true));
+        QVERIFY(error.isEmpty());
+        QVERIFY(Tests::writeBytes(paths.recoveryFile, QByteArrayLiteral("broken")));
+        QVERIFY(!store.legacyTimeShowSeconds(error).has_value());
+        QVERIFY(!error.isEmpty());
+        previous.instances[timeInstanceId].settings = {};
+        const auto defaultBytes = Components::serializeComponentConfiguration(previous);
+        QVERIFY(Tests::writeBytes(paths.activeFile, defaultBytes));
+        QCOMPARE(store.legacyTimeShowSeconds(error), std::optional(false));
+        QVERIFY(error.isEmpty());
+        QVERIFY2(store.load(catalog()).available, qPrintable(error));
+    }
     void createsExactFirstRunDefaults()
     {
         QTemporaryDir directory;
@@ -156,8 +207,9 @@ private slots:
         verifyPrivate(paths.activeFile);
         verifyPrivate(paths.recoveryFile);
         QCOMPARE(loaded.state.revision, quint64(0));
-        QCOMPARE(loaded.state.components.size(), 2);
-        QCOMPARE(loaded.state.instances.size(), 2);
+        QCOMPARE(loaded.state.components.size(), 3);
+        QCOMPARE(loaded.state.instances.size(), 3);
+        QCOMPARE(loaded.state.bars.first().center, QStringList{timeInstanceId});
         QCOMPARE(loaded.state.bars.first().outputs.mode, QStringLiteral("all"));
         QCOMPARE(
             loaded.state.bars.first().start,
@@ -269,16 +321,88 @@ private slots:
         QVERIFY2(reloaded.available, qPrintable(reloaded.error));
         QVERIFY(reloaded.writable);
         QCOMPARE(reloaded.loadState, ComponentLoadState::Normal);
-        QCOMPARE(reloaded.state, customized);
-        QCOMPARE(Tests::readBytes(paths.activeFile), customizedBytes);
-        QCOMPARE(Tests::readBytes(paths.recoveryFile), customizedBytes);
+        auto expected = customized;
+        const auto defaults = protectedDefaultConfiguration();
+        expected.components.insert(timeId, defaults.components.value(timeId));
+        expected.instances.insert(timeInstanceId, defaults.instances.value(timeInstanceId));
+        expected.bars[mainLayoutId].center.append(timeInstanceId);
+        expected.revision = 1;
+        QCOMPARE(reloaded.state, expected);
+        QCOMPARE(Tests::readBytes(paths.activeFile),
+            Components::serializeComponentConfiguration(expected));
+        QCOMPARE(Tests::readBytes(paths.recoveryFile),
+            Components::serializeComponentConfiguration(expected));
         QVERIFY(!reloaded.state.components.contains(launcherId));
         QVERIFY(!reloaded.state.instances.contains(launcherInstanceId));
-        QCOMPARE(reloaded.state.revision, quint64(0));
+        QCOMPARE(reloaded.state.revision, quint64(1));
         QCOMPARE(
             reloaded.state.bars.value(mainLayoutId).center,
-            QStringList{workspaceInstanceId}
+            QStringList({workspaceInstanceId, timeInstanceId})
         );
+    }
+
+    void timeIntroductionPreservesCustomStateAndDisabledTime()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
+        auto previous = protectedDefaultConfiguration();
+        previous.components.remove(timeId);
+        previous.instances.remove(timeInstanceId);
+        previous.bars[mainLayoutId].center = {workspaceInstanceId};
+        previous.bars[mainLayoutId].start = {launcherInstanceId};
+        previous.components[workspaceId].enabled = false;
+        previous.instances[workspaceInstanceId].settings.insert(
+            QStringLiteral("showNames"), true
+        );
+        previous.bars[mainLayoutId].outputs = {
+            .mode = QStringLiteral("named"),
+            .names = {QStringLiteral("DP-4")},
+        };
+        previous.revision = 41;
+        const auto bytes = Components::serializeComponentConfiguration(previous);
+        QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
+        QVERIFY(Tests::writeBytes(paths.recoveryFile, bytes));
+        const auto loaded = ComponentStore(paths).load(catalog());
+        QVERIFY2(loaded.available, qPrintable(loaded.error));
+        auto expected = previous;
+        const auto defaults = protectedDefaultConfiguration();
+        expected.components.insert(timeId, defaults.components.value(timeId));
+        expected.instances.insert(timeInstanceId, defaults.instances.value(timeInstanceId));
+        expected.bars[mainLayoutId].center.append(timeInstanceId);
+        expected.revision = 42;
+        QCOMPARE(loaded.state, expected);
+        QCOMPARE(ComponentStore(paths).load(catalog()).state, expected);
+
+        auto disabled = expected;
+        disabled.components[timeId].enabled = false;
+        disabled.instances[timeInstanceId].settings = {};
+        ++disabled.revision;
+        QString error;
+        QVERIFY2(ComponentStore(paths).persist(expected, disabled, error), qPrintable(error));
+        QCOMPARE(ComponentStore(paths).load(catalog()).state, disabled);
+    }
+
+    void timeIntroductionLeavesCustomLayoutWithoutMainUnchanged()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
+        auto previous = protectedDefaultConfiguration();
+        previous.components.remove(timeId);
+        previous.instances.remove(timeInstanceId);
+        previous.bars[mainLayoutId].center.removeAll(timeInstanceId);
+        previous.bars.insert(QStringLiteral("custom"), previous.bars.take(mainLayoutId));
+        previous.revision = 41;
+        const auto bytes = Components::serializeComponentConfiguration(previous);
+        QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
+        QVERIFY(Tests::writeBytes(paths.recoveryFile, bytes));
+        const auto loaded = ComponentStore(paths).load(catalog());
+        QVERIFY2(loaded.available, qPrintable(loaded.error));
+        QCOMPARE(loaded.loadState, ComponentLoadState::Normal);
+        QCOMPARE(loaded.state, previous);
+        QCOMPARE(Tests::readBytes(paths.activeFile), bytes);
+        QCOMPARE(Tests::readBytes(paths.recoveryFile), bytes);
     }
 
     void workspaceMigrationDoesNotInjectLauncherIntoExistingLayout()
@@ -615,7 +739,7 @@ private slots:
             .settings = {{QStringLiteral("value"), QStringLiteral("kept")}},
         });
         previous.bars[QStringLiteral("main")].start = {numbersId};
-        previous.bars[QStringLiteral("main")].center = {compactId};
+        previous.bars[QStringLiteral("main")].center = {compactId, timeInstanceId};
         previous.bars[QStringLiteral("main")].end = {
             namesId, dormantInstanceId,
         };

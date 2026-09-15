@@ -4080,6 +4080,13 @@ private slots:
         QVERIFY(supported->changed);
         QCOMPARE(QJsonDocument::fromJson(supported->candidate).object()
                      .value(QStringLiteral("bindings")).toArray(), records);
+        semantic.insert(QStringLiteral("action"), QStringLiteral("hyprshelld.lock"));
+        records.replace(records.size() - 1, semantic);
+        const auto lock = replace(snapshot, records);
+        QVERIFY2(lock, qPrintable(error));
+        QVERIFY(lock->changed);
+        QCOMPARE(QJsonDocument::fromJson(lock->candidate).object()
+                     .value(QStringLiteral("bindings")).toArray(), records);
         semantic.insert(QStringLiteral("action"), QStringLiteral("hyprshelld.launcher;exec"));
         records.replace(records.size() - 1, semantic);
         QVERIFY(!replace(snapshot, records));

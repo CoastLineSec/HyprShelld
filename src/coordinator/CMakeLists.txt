@@ -37,6 +37,7 @@ target_link_libraries(
         Qt6::Core
         Qt6::DBus
         hyprshelld-component-core
+        hyprshelld-idle-runtime
         hyprshelld-wallpaper-ipc
         hyprshelld-wallpaper-media
         Qt6::Network

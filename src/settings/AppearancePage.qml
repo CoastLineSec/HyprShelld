@@ -7,6 +7,10 @@ import HyprShelld.UI
 
 Page {
     id: root
+    property var identityConfiguration: null
+    readonly property SharedTypographyCard typographyCard: typographyLoader.item as SharedTypographyCard
+    readonly property bool typographyDirty: typographyCard ? typographyCard.dirty : false
+    readonly property bool typographyConflict: typographyCard ? typographyCard.conflict : false
 
     property bool serviceAvailable: false
     property string shellAppearanceMode: "dark"
@@ -2597,6 +2601,13 @@ Page {
                     text: qsTr("Colors — palettes, wallpaper colors and color picker")
                     Accessible.name: qsTr("Open Colors settings")
                     onClicked: root.colorsRequested()
+                }
+
+                Loader {
+                    id: typographyLoader
+                    Layout.fillWidth: true
+                    active: root.identityConfiguration !== null
+                    sourceComponent: SharedTypographyCard { configuration: root.identityConfiguration }
                 }
 
                 ThemeAutomationCard {

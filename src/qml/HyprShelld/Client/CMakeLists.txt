@@ -60,6 +60,13 @@ qt_add_qml_module(
         launcher_controller.h
         launcher_models.cpp
         launcher_models.h
+        lock_client.h
+        idle_lock_client.cpp
+        idle_lock_client.h
+        login_client.cpp
+        login_client.h
+        login_startup_reporter.cpp
+        login_startup_reporter.h
         search_result_model.cpp
         search_result_model.h
         searchd_controller.cpp
@@ -114,9 +121,12 @@ target_link_libraries(
     hyprshelld-client
     PUBLIC
         Qt6::Core
+        hyprshelld-lock-runtime
+        hyprshelld-login-profile
         Qt6::DBus
         Qt6::Gui
         Qt6::Qml
+        Qt6::Quick
         hyprshelld-component-core
         hyprshelld-color-core
         hyprshelld-hyprland-core

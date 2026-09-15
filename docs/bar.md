@@ -16,14 +16,19 @@ Its **Maximized** switch only demonstrates the attached bar.
 
 The bar appears at the top of every active display. It shows configuration
 availability, the enabled **Launcher** button and **Workspace Switcher**,
-the date and time in the center, and the display name on the right. The
+the independent **Time** widget in the center, and the display name on the right. The
 Launcher button opens your preferred [Searchd mode](launcher.md) on that display.
 A **!** badge means a shell component needs attention.
 
 Use **Settings → Components → Bar Widgets** to enable or disable the Launcher
-button or Workspace Switcher. Disabling one keeps its saved preferences and
+button, Workspace Switcher, or Time. Disabling one keeps its saved preferences and
 placement. The bar itself does not take keyboard focus: use the pointer or
 your configured [Hyprland shortcuts](keyboard-shortcuts.md) for desktop actions.
+
+Click the Time widget or open **Settings → Time** for every clock display
+control: 12/24-hour format, region, 12-hour leading zero and AM/PM, and
+**Show seconds**. These controls stay together on the Time page; the Bar preview
+reflects the saved choices. See the [Time guide](time.md).
 
 ## Change the bar height
 
@@ -169,7 +174,7 @@ forgetting its values. Re-enable the component to edit it again.
 ## Component failure notices
 
 If a component cannot restart automatically, one bar temporarily replaces its
-clock with a failure notice, for up to six seconds or until recovery. The **!**
+widgets with a failure notice, for up to six seconds or until recovery. The **!**
 badge then remains on every bar while the failure persists.
 
 Open Settings to see which component is affected. If the shell health service

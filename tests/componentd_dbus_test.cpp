@@ -353,9 +353,12 @@ private slots:
         const auto launcherId = QString::fromLatin1(
             HyprShelld::Components::launcherComponentId
         );
+        const auto timeId = QString::fromLatin1(
+            HyprShelld::Components::timeComponentId
+        );
         QCOMPARE(
             listReply.arguments().at(0).toStringList(),
-            QStringList({launcherId, id})
+            QStringList({launcherId, timeId, id})
         );
         const auto catalogDigest = listReply.arguments().at(1).toString();
         QVERIFY(
@@ -436,6 +439,18 @@ private slots:
         );
         QCOMPARE(launcherFields.at(23).toString(), QStringLiteral("system"));
         QCOMPARE(launcherFields.at(24).toBool(), false);
+
+        getCall.setArguments({timeId, catalogDigest});
+        const auto timeReply = QDBusConnection::sessionBus().call(getCall);
+        QCOMPARE(timeReply.type(), QDBusMessage::ReplyMessage);
+        const auto timeFields = timeReply.arguments();
+        QCOMPARE(timeFields.size(), 25);
+        QCOMPARE(timeFields.at(3).toString(), QStringLiteral("Time"));
+        QCOMPARE(timeFields.at(14).toString(), QStringLiteral("time"));
+        QVERIFY(!timeFields.at(17).toByteArray().isEmpty());
+        QVERIFY(timeFields.at(18).toStringList().isEmpty());
+        QCOMPARE(timeFields.at(23).toString(), QStringLiteral("system"));
+        QCOMPARE(timeFields.at(24).toBool(), false);
 
         auto runtimeCall = QDBusMessage::createMethodCall(
             QString::fromLatin1(busName),

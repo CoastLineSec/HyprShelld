@@ -119,6 +119,8 @@ struct Candidate final {
   switch (value) {
   case SettingsRouteDestination::Bar:
   case SettingsRouteDestination::Wallpaper:
+  case SettingsRouteDestination::Time:
+  case SettingsRouteDestination::LockLogin:
   case SettingsRouteDestination::Searchd:
   case SettingsRouteDestination::Appearance:
   case SettingsRouteDestination::Input:
@@ -272,6 +274,8 @@ struct Candidate final {
            anchor <= SettingsRouteAnchor::CatalogSessionEcosystem;
   case SettingsRouteDestination::Bar:
   case SettingsRouteDestination::Wallpaper:
+  case SettingsRouteDestination::Time:
+  case SettingsRouteDestination::LockLogin:
   case SettingsRouteDestination::Displays:
   case SettingsRouteDestination::Advanced:
   case SettingsRouteDestination::Components:
@@ -337,8 +341,21 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
   add("settings.appearance", "", "Appearance",
       "Choose shell colors and configure Hyprland window visuals and motion.",
       "preferences-desktop-theme",
-      {"theme", "dark mode", "light mode", "night light", "animations"},
+      {"theme", "dark mode", "light mode", "night light", "animations", "font", "typography", "icon theme"},
       D::Appearance);
+  add("settings.time", "", "Time",
+      "Choose shared hour format, leading zero, AM/PM, regional formatting, and seconds.",
+      "preferences-system-time",
+      {"clock", "time", "12 hour", "24 hour", "AM PM", "leading zero",
+       "regional time", "hour format", "seconds", "show seconds"},
+      D::Time);
+  add("settings.lock-login", "", "Lock & Login",
+      "Arrange lock/login, choose automatic locking, and manage public login appearance and startup.",
+      "system-lock-screen", {"lock screen", "login", "hyprlock", "hyprlogin", "password", "unlock", "greeter", "lock layout",
+                             "hypridle", "automatic locking", "inactivity", "lock before sleep", "system controls",
+                             "login appearance", "published login", "share automatically", "share manually",
+                             "display manager", "restore login"},
+      D::LockLogin);
   add("settings.wallpaper", "", "Wallpaper",
       "Choose display wallpapers, light/dark images, and scheduled folder rotation.",
       "preferences-desktop-wallpaper",

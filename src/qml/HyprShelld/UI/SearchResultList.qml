@@ -181,6 +181,7 @@ FocusScope {
         Accessible.description: root.statusMessage
 
         Text {
+            font.family: ShellTheme.fontFamily
             anchors.fill: parent
             anchors.margins: 12
             text: root.statusMessage
@@ -338,6 +339,7 @@ FocusScope {
                     ? ShellTheme.outline : ShellTheme.infoOutline
 
                 Text {
+                    font.family: ShellTheme.fontFamily
                     anchors.centerIn: parent
                     text: root.usable ? "⌕" : "i"
                     color: root.usable
@@ -351,6 +353,7 @@ FocusScope {
             }
 
             Text {
+                font.family: ShellTheme.fontFamily
                 width: parent.width
                 text: root.usable ? root.emptyTitle : root.statusTitle()
                 color: ShellTheme.onSurface
@@ -362,6 +365,7 @@ FocusScope {
             }
 
             Text {
+                font.family: ShellTheme.fontFamily
                 width: parent.width
                 text: root.usable
                     ? root.emptyDescription : root.statusDescription()
@@ -373,6 +377,7 @@ FocusScope {
             }
 
             AbstractButton {
+                font.family: ShellTheme.fontFamily
                 id: retryAction
 
                 objectName: root.objectName + "-retry"
@@ -408,6 +413,7 @@ FocusScope {
                 }
 
                 contentItem: Text {
+                    font.family: ShellTheme.fontFamily
                     text: qsTr("Retry")
                     color: ShellTheme.onSurface
                     font.pixelSize: 13
@@ -454,6 +460,7 @@ FocusScope {
             }
 
             Text {
+                font.family: ShellTheme.fontFamily
                 text: qsTr("Searching…")
                 color: ShellTheme.onSurfaceMuted
                 font.pixelSize: 11

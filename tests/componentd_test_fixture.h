@@ -21,6 +21,12 @@ inline QString launcherComponentDirectory(const QString &catalogRoot)
         + QString::fromLatin1(Components::launcherComponentId);
 }
 
+inline QString timeComponentDirectory(const QString &catalogRoot)
+{
+    return catalogRoot + QLatin1Char('/')
+        + QString::fromLatin1(Components::timeComponentId);
+}
+
 inline bool copyFile(
     const QString &source,
     const QString &destination,
@@ -56,8 +62,10 @@ inline bool createValidCatalog(
 {
     const auto workspaceDestination = componentDirectory(catalogRoot);
     const auto launcherDestination = launcherComponentDirectory(catalogRoot);
+    const auto timeDestination = timeComponentDirectory(catalogRoot);
     if (!QDir().mkpath(workspaceDestination)
-        || !QDir().mkpath(launcherDestination)) {
+        || !QDir().mkpath(launcherDestination)
+        || !QDir().mkpath(timeDestination)) {
         error = QStringLiteral("Cannot create fixture directory: %1")
                     .arg(catalogRoot);
         return false;
@@ -70,6 +78,8 @@ inline bool createValidCatalog(
         + QLatin1Char('/') + QString::fromLatin1(
             Components::launcherComponentId
         );
+    const auto sourceTimeDirectory = sourceCatalogDirectory
+        + QLatin1Char('/') + QString::fromLatin1(Components::timeComponentId);
 
     return copyFile(
                sourceComponentDirectory + QStringLiteral("/manifest.json"),
@@ -85,6 +95,16 @@ inline bool createValidCatalog(
         && copyFile(
                sourceLauncherDirectory + QStringLiteral("/manifest.json"),
                launcherDestination + QStringLiteral("/manifest.json"),
+               error
+           )
+        && copyFile(
+               sourceTimeDirectory + QStringLiteral("/manifest.json"),
+               timeDestination + QStringLiteral("/manifest.json"),
+               error
+           )
+        && copyFile(
+               sourceTimeDirectory + QStringLiteral("/settings.schema.json"),
+               timeDestination + QStringLiteral("/settings.schema.json"),
                error
            );
 }

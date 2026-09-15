@@ -255,6 +255,39 @@ private slots:
         QVERIFY(command[2].endsWith("/hyprshelld/wallpaper/hyprpaper.conf"));
     }
 
+    void idleIsExplicitAndStopsWithShell()
+    {
+        IniFile idle(QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR) + "/hyprshelld-hypridle.service");
+        QVERIFY2(idle.error().isEmpty(), qPrintable(idle.error()));
+        QCOMPARE(idle.words("Unit", "PartOf"), (QStringList{"hyprshelld.target", "graphical-session.target"}));
+        QCOMPARE(idle.words("Unit", "Requisite"), QStringList{"hyprshelld.target"});
+        QVERIFY(!idle.hasSection("Install"));
+        QVERIFY(!target_->words("Unit", "Wants").contains("hyprshelld-hypridle.service"));
+        const auto command = idle.words("Service", "ExecStart");
+        QCOMPARE(command.size(), 2);
+        QCOMPARE(QFileInfo(command[0]).fileName(), QStringLiteral("hyprshelld-idle"));
+        QCOMPARE(command[1], QStringLiteral("--run"));
+        QVERIFY(!idle.words("Unit", "PartOf").contains("hyprshelld-lock.service"));
+    }
+
+    void lockIsManualAndIndependentOfShellStop()
+    {
+        IniFile lock(QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR) + "/hyprshelld-lock.service");
+        QVERIFY2(lock.error().isEmpty(), qPrintable(lock.error()));
+        QCOMPARE(lock.words("Unit", "PartOf"), QStringList{"graphical-session.target"});
+        QVERIFY(lock.words("Unit", "Requisite").isEmpty());
+        QVERIFY(lock.words("Unit", "Requires").isEmpty());
+        QVERIFY(lock.words("Unit", "BindsTo").isEmpty());
+        QVERIFY(!lock.hasSection("Install"));
+        QVERIFY(!target_->words("Unit", "Wants").contains("hyprshelld-lock.service"));
+        QCOMPARE(lock.values("Service", "Restart"), QStringList{"no"});
+        QCOMPARE(lock.values("Service", "Slice"), QStringList{"session.slice"});
+        const auto command = lock.words("Service", "ExecStart");
+        QCOMPARE(command.size(), 2);
+        QCOMPARE(QFileInfo(command[0]).fileName(), QStringLiteral("hyprshelld-lock"));
+        QCOMPARE(command[1], QStringLiteral("--run"));
+    }
+
     void servicesUseBoundedSystemdRecovery()
     {
         for (const auto *service : {

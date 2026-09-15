@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 
 AbstractButton {
+    font.family: ShellTheme.fontFamily
     id: root
 
     required property string resultId
@@ -189,6 +190,7 @@ AbstractButton {
             }
 
             Text {
+                font.family: ShellTheme.fontFamily
                 anchors.centerIn: parent
                 visible: resultIcon.status !== Image.Ready
                 text: root.fallbackSymbol()
@@ -212,6 +214,7 @@ AbstractButton {
             spacing: 3
 
             Text {
+                font.family: ShellTheme.fontFamily
                 width: parent.width
                 text: root.title
                 color: root.selected || root.activeFocus
@@ -225,6 +228,7 @@ AbstractButton {
             }
 
             Text {
+                font.family: ShellTheme.fontFamily
                 width: parent.width
                 visible: root.subtitle.length > 0 || root.busy
                 text: root.busy ? qsTr("Opening…") : root.subtitle
@@ -238,6 +242,7 @@ AbstractButton {
             }
 
             Text {
+                font.family: ShellTheme.fontFamily
                 objectName: root.objectName + "-excerpt"
                 width: parent.width
                 visible: root.excerptText.length > 0 && !root.busy
@@ -268,6 +273,7 @@ AbstractButton {
             border.color: ShellTheme.outline
 
             Text {
+                font.family: ShellTheme.fontFamily
                 id: badgeLabel
 
                 anchors.centerIn: parent
@@ -283,6 +289,7 @@ AbstractButton {
     }
 
     AbstractButton {
+        font.family: ShellTheme.fontFamily
         id: secondaryButton
 
         objectName: root.objectName + "-secondary"
@@ -319,6 +326,7 @@ AbstractButton {
         }
 
         contentItem: Text {
+            font.family: ShellTheme.fontFamily
             text: "⋯"
             color: root.selected || root.activeFocus
                 ? ShellTheme.primaryContainerForeground

@@ -1,0 +1,28 @@
+[Unit]
+Description=HyprShelld on-demand login administration
+
+[Service]
+Type=dbus
+BusName=org.hyprshelld.Login1
+ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/hyprshelld/hyprshelld-login-system-helper
+User=root
+# Keep the ability to drop the fixed image worker to nobody. With User= and
+# seccomp, systemd otherwise removes CAP_SETUID before this helper starts.
+# The worker's UID change clears ambient capabilities before its exec.
+AmbientCapabilities=CAP_SETUID
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/systemd/system /var/lib/hyprshelld/login
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+LimitCORE=0
+TasksMax=32
+MemoryMax=512M
+TimeoutStopSec=5s

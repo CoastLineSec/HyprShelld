@@ -2,8 +2,11 @@
 
 #include "config/config_values.h"
 #include "config/color_config.h"
+#include "config/idle_lock_config.h"
 #include "config/launcher_favorites.h"
 #include "config/search_settings.h"
+#include "config/time_preferences.h"
+#include "config/lock_login_config.h"
 #include "config/wallpaper_config.h"
 #include "config1_interface.h"
 
@@ -190,6 +193,25 @@ bool ConfigClient::syncHyprlandWindowSpacing() const {
 }
 
 QString ConfigClient::appearanceMode() const { return appearanceMode_; }
+
+QString ConfigClient::timeHourCycle() const { return timeHourCycle_; }
+QString ConfigClient::timeLocale() const { return timeLocale_; }
+bool ConfigClient::timeLeadingZero() const { return timeLeadingZero_; }
+bool ConfigClient::timeShowPeriod() const { return timeShowPeriod_; }
+bool ConfigClient::timeShowSeconds() const { return timeShowSeconds_; }
+bool ConfigClient::timeShowSecondsSupported() const { return available_ && timeShowSecondsSupported_; }
+QString ConfigClient::fontFamily() const { return fontFamily_; }
+QString ConfigClient::iconTheme() const { return iconTheme_; }
+bool ConfigClient::sharedTypographySupported() const { return available_ && sharedTypographySupported_; }
+QVariantMap ConfigClient::lockLoginSettings() const {
+  return lockLoginSettings_.isEmpty() ? lockLoginConfigToObject(LockLoginConfig()).toVariantMap() : lockLoginSettings_;
+}
+bool ConfigClient::lockLoginSettingsSupported() const { return available_ && lockLoginSettingsSupported_; }
+QVariantMap ConfigClient::idleLockSettings() const {
+  return idleLockSettings_.isEmpty() ? idleLockConfigToObject(IdleLockConfig()).toVariantMap() : idleLockSettings_;
+}
+bool ConfigClient::idleLockSettingsSupported() const { return available_ && idleLockSettingsSupported_; }
+bool ConfigClient::timePreferencesSupported() const { return available_ && timePreferencesSupported_; }
 
 QString ConfigClient::appearanceAutomationSource() const {
   return appearanceAutomationSource_;
@@ -450,6 +472,137 @@ void ConfigClient::setAppearanceMode(const QString &mode) {
 void ConfigClient::resetAppearanceMode() {
   beginMutation(interface_->ResetAppearanceMode(),
                 QStringLiteral("appearance-mode"));
+}
+
+void ConfigClient::setTimePreferences(const QString &hourCycle,
+                                      const QString &localeName,
+                                      const bool leadingZero,
+                                      const bool showPeriod) {
+  if (!available_ || !timePreferencesSupported_ || busy()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Time settings cannot be saved while configuration is unavailable or busy"),
+             QStringLiteral("time-preferences"));
+    return;
+  }
+  if (!TimePreferences::isValidHourCycle(hourCycle) ||
+      !TimePreferences::isValidLocale(localeName)) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidTimePreferences"),
+             QStringLiteral("Choose 12-hour or 24-hour time and a supported regional time format"),
+             QStringLiteral("time-preferences"));
+    return;
+  }
+  beginMutation(interface_->SetTimePreferences(hourCycle, localeName, leadingZero, showPeriod),
+                QStringLiteral("time-preferences"));
+}
+
+void ConfigClient::resetTimePreferences() {
+  if (!available_ || !timePreferencesSupported_ || busy()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Time settings cannot be reset while configuration is unavailable or busy"),
+             QStringLiteral("time-preferences"));
+    return;
+  }
+  beginMutation(interface_->ResetTimePreferences(), QStringLiteral("time-preferences"));
+}
+
+void ConfigClient::setTimeShowSeconds(const bool showSeconds) {
+  if (!available_ || !timeShowSecondsSupported_ || busy()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Time settings cannot be saved while configuration is unavailable or busy"),
+             QStringLiteral("time-preferences"));
+    return;
+  }
+  beginMutation(interface_->SetTimeShowSeconds(showSeconds), QStringLiteral("time-preferences"));
+}
+
+bool ConfigClient::sharedPresentationMutationAllowed(const QString &expectedRevision,
+                                                      quint64 &revision, const QString &operation) {
+  const bool supported = operation == QStringLiteral("shared-typography")
+      ? sharedTypographySupported_ : operation == QStringLiteral("idle-lock")
+          ? idleLockSettingsSupported_ : lockLoginSettingsSupported_;
+  bool converted = false;
+  revision = expectedRevision.toULongLong(&converted);
+  QString name;
+  QString message;
+  if (!available_ || !supported) {
+    name = QStringLiteral("org.hyprshelld.Config1.Error.Unavailable");
+    message = operation == QStringLiteral("idle-lock") ? QStringLiteral("Automatic locking settings are unavailable")
+                                                       : QStringLiteral("Shared presentation settings are unavailable");
+  } else if (busy()) {
+    name = QStringLiteral("org.hyprshelld.Config1.Error.Busy");
+    message = QStringLiteral("Wait for the current settings operation to finish");
+  } else if (!converted || expectedRevision != QString::number(revision)) {
+    name = QStringLiteral("org.hyprshelld.Config1.Error.InvalidRevision");
+    message = QStringLiteral("The settings revision is invalid");
+  }
+  if (name.isEmpty()) return true;
+  setError(name, message, operation);
+  if (operation == QStringLiteral("shared-typography"))
+    emit sharedTypographyMutationFinished(false, revisionToken());
+  else if (operation == QStringLiteral("idle-lock"))
+    emit idleLockMutationFinished(false, revisionToken());
+  else
+    emit lockLoginMutationFinished(false, revisionToken());
+  return false;
+}
+
+void ConfigClient::setSharedTypography(const QString &fontFamily, const QString &iconTheme,
+                                       const QString &expectedRevision) {
+  quint64 revision = 0;
+  if (!sharedPresentationMutationAllowed(expectedRevision, revision, QStringLiteral("shared-typography"))) return;
+  if (!isValidSharedTypographyName(fontFamily) || !isValidSharedTypographyName(iconTheme)) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidTypography"),
+             QStringLiteral("Choose a valid font family and icon theme"), QStringLiteral("shared-typography"));
+    emit sharedTypographyMutationFinished(false, revisionToken());
+    return;
+  }
+  beginMutation(interface_->SetSharedTypography(fontFamily, iconTheme, revision), QStringLiteral("shared-typography"));
+}
+
+void ConfigClient::resetSharedTypography(const QString &expectedRevision) {
+  quint64 revision = 0;
+  if (sharedPresentationMutationAllowed(expectedRevision, revision, QStringLiteral("shared-typography")))
+    beginMutation(interface_->ResetSharedTypography(revision), QStringLiteral("shared-typography"));
+}
+
+void ConfigClient::setLockLoginSettings(const QVariantMap &settings, const QString &expectedRevision) {
+  quint64 revision = 0;
+  if (!sharedPresentationMutationAllowed(expectedRevision, revision, QStringLiteral("lock-login"))) return;
+  QString error;
+  const auto parsed = lockLoginConfigFromJson(QString::fromUtf8(
+      QJsonDocument(QJsonObject::fromVariantMap(settings)).toJson(QJsonDocument::Compact)), error);
+  if (!parsed) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidLockLogin"), error, QStringLiteral("lock-login"));
+    emit lockLoginMutationFinished(false, revisionToken());
+    return;
+  }
+  beginMutation(interface_->SetLockLoginSettings(lockLoginConfigToJson(*parsed), revision), QStringLiteral("lock-login"));
+}
+
+void ConfigClient::resetLockLoginSettings(const QString &expectedRevision) {
+  quint64 revision = 0;
+  if (sharedPresentationMutationAllowed(expectedRevision, revision, QStringLiteral("lock-login")))
+    beginMutation(interface_->ResetLockLoginSettings(revision), QStringLiteral("lock-login"));
+}
+
+void ConfigClient::setIdleLockSettings(const QVariantMap &settings, const QString &expectedRevision) {
+  quint64 revision = 0;
+  if (!sharedPresentationMutationAllowed(expectedRevision, revision, QStringLiteral("idle-lock"))) return;
+  QString error;
+  const auto parsed = idleLockConfigFromJson(QString::fromUtf8(
+      QJsonDocument(QJsonObject::fromVariantMap(settings)).toJson(QJsonDocument::Compact)), error);
+  if (!parsed) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidIdleLock"), error, QStringLiteral("idle-lock"));
+    emit idleLockMutationFinished(false, revisionToken());
+    return;
+  }
+  beginMutation(interface_->SetIdleLockSettings(idleLockConfigToJson(*parsed), revision), QStringLiteral("idle-lock"));
+}
+
+void ConfigClient::resetIdleLockSettings(const QString &expectedRevision) {
+  quint64 revision = 0;
+  if (sharedPresentationMutationAllowed(expectedRevision, revision, QStringLiteral("idle-lock")))
+    beginMutation(interface_->ResetIdleLockSettings(revision), QStringLiteral("idle-lock"));
 }
 
 void ConfigClient::setAppearanceAutomation(
@@ -1137,10 +1290,15 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
       completeTupleSupplied(searchExperienceProperties);
   const auto searchFilesystemSupplied =
       completeTupleSupplied(searchFilesystemProperties);
+  const auto timePreferencesSupplied = completeTupleSupplied(
+      {QStringLiteral("TimeHourCycle"), QStringLiteral("TimeLocale"),
+       QStringLiteral("TimeLeadingZero"), QStringLiteral("TimeShowPeriod")});
+  const auto typographySupplied = completeTupleSupplied({QStringLiteral("FontFamily"), QStringLiteral("IconTheme")});
   if (!appearanceAutomationSupplied.has_value() ||
       !nightLightSupplied.has_value() ||
       !searchExperienceSupplied.has_value() ||
-      !searchFilesystemSupplied.has_value()) {
+      !searchFilesystemSupplied.has_value() ||
+      !timePreferencesSupplied.has_value() || !typographySupplied.has_value()) {
     return false;
   }
   if ((properties.contains(QStringLiteral("BarHeight")) ||
@@ -1151,12 +1309,100 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
        properties.contains(QStringLiteral("WallpaperJson")) ||
        properties.contains(QStringLiteral("ColorsJson")) ||
        properties.contains(QStringLiteral("RecentColorsJson")) ||
-       *searchExperienceSupplied || *searchFilesystemSupplied) &&
+       *searchExperienceSupplied || *searchFilesystemSupplied ||
+       *timePreferencesSupplied || *typographySupplied ||
+       properties.contains(QStringLiteral("TimeShowSeconds")) ||
+       properties.contains(QStringLiteral("LockLoginSettingsJson")) ||
+       properties.contains(QStringLiteral("IdleLockSettingsJson"))) &&
       !properties.contains(QStringLiteral("Revision"))) {
     return false;
   }
 
   auto nextBarHeight = barHeight_;
+  auto nextFontFamily = fontFamily_;
+  auto nextIconTheme = iconTheme_;
+  auto nextTypographySupported = sharedTypographySupported_;
+  if (*typographySupplied) {
+    const auto font = properties.value(QStringLiteral("FontFamily"));
+    const auto icons = properties.value(QStringLiteral("IconTheme"));
+    if (font.metaType().id() != QMetaType::QString || icons.metaType().id() != QMetaType::QString ||
+        !isValidSharedTypographyName(font.toString()) || !isValidSharedTypographyName(icons.toString())) return false;
+    nextFontFamily = font.toString();
+    nextIconTheme = icons.toString();
+    nextTypographySupported = true;
+  } else if (requireComplete) {
+    nextFontFamily.clear();
+    nextIconTheme.clear();
+    nextTypographySupported = false;
+  }
+  auto nextLockLoginSettings = lockLoginSettings_;
+  auto nextLockLoginSupported = lockLoginSettingsSupported_;
+  const auto layout = properties.constFind(QStringLiteral("LockLoginSettingsJson"));
+  if (layout != properties.cend()) {
+    if (layout->metaType().id() != QMetaType::QString) return false;
+    QString error;
+    const auto parsed = lockLoginConfigFromJson(layout->toString(), error);
+    if (!parsed) return false;
+    nextLockLoginSettings = lockLoginConfigToObject(*parsed).toVariantMap();
+    nextLockLoginSupported = true;
+  } else if (requireComplete) {
+    nextLockLoginSettings = lockLoginConfigToObject(LockLoginConfig()).toVariantMap();
+    nextLockLoginSupported = false;
+  }
+  auto nextTimeShowSeconds = timeShowSeconds_;
+  auto nextIdleLockSettings = idleLockSettings_;
+  auto nextIdleLockSupported = idleLockSettingsSupported_;
+  const auto idle = properties.constFind(QStringLiteral("IdleLockSettingsJson"));
+  if (idle != properties.cend()) {
+    if (idle->metaType().id() != QMetaType::QString) return false;
+    QString error;
+    const auto parsed = idleLockConfigFromJson(idle->toString(), error);
+    if (!parsed) return false;
+    nextIdleLockSettings = idleLockConfigToObject(*parsed).toVariantMap();
+    nextIdleLockSupported = true;
+  } else if (requireComplete) {
+    nextIdleLockSettings = idleLockConfigToObject(IdleLockConfig()).toVariantMap();
+    nextIdleLockSupported = false;
+  }
+  auto nextTimeShowSecondsSupported = timeShowSecondsSupported_;
+  const auto seconds = properties.constFind(QStringLiteral("TimeShowSeconds"));
+  if (seconds != properties.cend()) {
+    if (seconds->metaType().id() != QMetaType::Bool) return false;
+    nextTimeShowSeconds = seconds->toBool();
+    nextTimeShowSecondsSupported = true;
+  } else if (requireComplete) {
+    nextTimeShowSeconds = false;
+    nextTimeShowSecondsSupported = false;
+  }
+  auto nextTimeHourCycle = timeHourCycle_;
+  auto nextTimeLocale = timeLocale_;
+  auto nextTimeLeadingZero = timeLeadingZero_;
+  auto nextTimeShowPeriod = timeShowPeriod_;
+  auto nextTimePreferencesSupported = timePreferencesSupported_;
+  if (*timePreferencesSupplied) {
+    const auto cycle = properties.value(QStringLiteral("TimeHourCycle"));
+    const auto locale = properties.value(QStringLiteral("TimeLocale"));
+    const auto leadingZero = properties.value(QStringLiteral("TimeLeadingZero"));
+    const auto showPeriod = properties.value(QStringLiteral("TimeShowPeriod"));
+    if (cycle.metaType().id() != QMetaType::QString ||
+        locale.metaType().id() != QMetaType::QString ||
+        leadingZero.metaType().id() != QMetaType::Bool ||
+        showPeriod.metaType().id() != QMetaType::Bool ||
+        !TimePreferences::isValidHourCycle(cycle.toString()) ||
+        !TimePreferences::isValidLocale(locale.toString()))
+      return false;
+    nextTimeHourCycle = cycle.toString();
+    nextTimeLocale = locale.toString();
+    nextTimeLeadingZero = leadingZero.toBool();
+    nextTimeShowPeriod = showPeriod.toBool();
+    nextTimePreferencesSupported = true;
+  } else if (requireComplete) {
+    nextTimeHourCycle = QStringLiteral("12h");
+    nextTimeLocale.clear();
+    nextTimeLeadingZero = false;
+    nextTimeShowPeriod = true;
+    nextTimePreferencesSupported = false;
+  }
   auto nextColorsSettings = colorsSettings_;
   auto nextColorsSupported = colorsSupported_;
   auto nextRecentColors = recentColors_;
@@ -1676,6 +1922,20 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   }
 
   const auto barHeightChanged = nextBarHeight != barHeight_;
+  const auto typographyValueChanged = nextFontFamily != fontFamily_ || nextIconTheme != iconTheme_;
+  const auto typographyChanged = typographyValueChanged || nextTypographySupported != sharedTypographySupported_;
+  const auto lockLoginValueChanged = nextLockLoginSettings != lockLoginSettings_;
+  const auto lockLoginChanged = lockLoginValueChanged || nextLockLoginSupported != lockLoginSettingsSupported_;
+  const auto idleLockValueChanged = nextIdleLockSettings != idleLockSettings_;
+  const auto idleLockChanged = idleLockValueChanged || nextIdleLockSupported != idleLockSettingsSupported_;
+  const auto timeSecondsValueChanged = nextTimeShowSeconds != timeShowSeconds_;
+  const auto timeValueChanged = nextTimeHourCycle != timeHourCycle_ ||
+                                nextTimeLocale != timeLocale_ ||
+                                nextTimeLeadingZero != timeLeadingZero_ ||
+                                nextTimeShowPeriod != timeShowPeriod_;
+  const auto timePreferencesChanged = !projectionEstablished_ || timeValueChanged ||
+      nextTimePreferencesSupported != timePreferencesSupported_ || timeSecondsValueChanged ||
+      nextTimeShowSecondsSupported != timeShowSecondsSupported_;
   const auto wallpaperValueChanged = nextWallpaperSettings != wallpaperSettings_;
   const auto colorsValueChanged = nextColorsSettings != colorsSettings_;
   const auto colorsChanged = colorsValueChanged || nextColorsSupported != colorsSupported_;
@@ -1774,12 +2034,31 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
          appearanceModeChanged || appearanceAutomationChanged ||
          nightLightChanged || launcherFavoritesChanged ||
          searchExperienceChanged || searchFilesystemChanged ||
+         (timePreferencesSupported_ && nextTimePreferencesSupported && timeValueChanged) ||
+         (timeShowSecondsSupported_ && nextTimeShowSecondsSupported && timeSecondsValueChanged) ||
+         (sharedTypographySupported_ && nextTypographySupported && typographyValueChanged) ||
+         (lockLoginSettingsSupported_ && nextLockLoginSupported && lockLoginValueChanged) ||
+         (idleLockSettingsSupported_ && nextIdleLockSupported && idleLockValueChanged) ||
          (wallpaperSupported_ && wallpaperValueChanged) ||
          (colorsSupported_ && (colorsValueChanged || recentColorsChanged)))))) {
     return false;
   }
 
   barHeight_ = nextBarHeight;
+  fontFamily_ = nextFontFamily;
+  iconTheme_ = nextIconTheme;
+  sharedTypographySupported_ = nextTypographySupported;
+  lockLoginSettings_ = nextLockLoginSettings;
+  lockLoginSettingsSupported_ = nextLockLoginSupported;
+  idleLockSettings_ = nextIdleLockSettings;
+  idleLockSettingsSupported_ = nextIdleLockSupported;
+  timeShowSeconds_ = nextTimeShowSeconds;
+  timeShowSecondsSupported_ = nextTimeShowSecondsSupported;
+  timeHourCycle_ = nextTimeHourCycle;
+  timeLocale_ = nextTimeLocale;
+  timeLeadingZero_ = nextTimeLeadingZero;
+  timeShowPeriod_ = nextTimeShowPeriod;
+  timePreferencesSupported_ = nextTimePreferencesSupported;
   colorsSettings_ = nextColorsSettings;
   colorsSupported_ = nextColorsSupported;
   recentColors_ = nextRecentColors;
@@ -1888,6 +2167,10 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
     emit this->appearanceRuntimeChanged();
   }
   if (effectiveModeChanged) emit effectiveAppearanceModeChanged();
+  if (timePreferencesChanged) emit this->timePreferencesChanged();
+  if (typographyChanged) emit sharedTypographyChanged();
+  if (lockLoginChanged) emit lockLoginSettingsChanged();
+  if (idleLockChanged) emit idleLockSettingsChanged();
   if (nightLightChanged) {
     emit this->nightLightChanged();
   }
@@ -1933,7 +2216,12 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
             const auto wallpaperMutation = operation == QStringLiteral("wallpaper");
             const auto colorsMutation = operation == QStringLiteral("colors");
             const auto recentMutation = operation == QStringLiteral("recent-colors");
-            const auto ownerChanged = (wallpaperMutation || colorsMutation || recentMutation) &&
+            const auto timeMutation = operation == QStringLiteral("time-preferences");
+            const auto typographyMutation = operation == QStringLiteral("shared-typography");
+            const auto lockLoginMutation = operation == QStringLiteral("lock-login");
+            const auto idleLockMutation = operation == QStringLiteral("idle-lock");
+            const auto ownerChanged = (wallpaperMutation || colorsMutation || recentMutation || timeMutation ||
+                                       typographyMutation || lockLoginMutation || idleLockMutation) &&
                                       ownerGeneration != ownerGeneration_;
             if (ownerChanged) {
               setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
@@ -1947,6 +2235,8 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
               if (error.type() == QDBusError::ServiceUnknown) {
                 setAvailable(false);
               }
+              if (timeMutation)
+                refresh();
             } else if (!available_) {
               refresh();
             }
@@ -1968,6 +2258,15 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
               emit recentColorMutationFinished(!ownerChanged && !reply.isError(),
                   !ownerChanged && !reply.isError()
                       ? QString::number(reply.value()) : revisionToken());
+            if (typographyMutation)
+              emit sharedTypographyMutationFinished(!ownerChanged && !reply.isError(),
+                  !ownerChanged && !reply.isError() ? QString::number(reply.value()) : revisionToken());
+            if (lockLoginMutation)
+              emit lockLoginMutationFinished(!ownerChanged && !reply.isError(),
+                  !ownerChanged && !reply.isError() ? QString::number(reply.value()) : revisionToken());
+            if (idleLockMutation)
+              emit idleLockMutationFinished(!ownerChanged && !reply.isError(),
+                  !ownerChanged && !reply.isError() ? QString::number(reply.value()) : revisionToken());
           });
 }
 
@@ -1986,6 +2285,11 @@ void ConfigClient::setAvailable(bool available) {
 
   available_ = available;
   emit availableChanged();
+  if (timePreferencesSupported_ || timeShowSecondsSupported_)
+    emit timePreferencesChanged();
+  if (sharedTypographySupported_) emit sharedTypographyChanged();
+  if (lockLoginSettingsSupported_) emit lockLoginSettingsChanged();
+  if (idleLockSettingsSupported_) emit idleLockSettingsChanged();
 
   if (available_) {
     clearError();

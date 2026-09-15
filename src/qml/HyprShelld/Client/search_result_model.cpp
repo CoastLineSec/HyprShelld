@@ -2,6 +2,7 @@
 
 #include <QBuffer>
 #include <QCoreApplication>
+#include <QEvent>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QImage>
@@ -59,7 +60,17 @@ namespace {
 } // namespace
 
 SearchResultModel::SearchResultModel(QObject *parent)
-    : QAbstractListModel(parent) {}
+    : QAbstractListModel(parent) {
+  if (qApp) qApp->installEventFilter(this);
+}
+
+bool SearchResultModel::eventFilter(QObject *watched, QEvent *event) {
+  if (watched == qApp && event->type() == QEvent::ThemeChange) {
+    iconSourceCache_.clear();
+    if (!rows_.isEmpty()) emit dataChanged(index(0), index(rowCount() - 1), {IconSourceRole});
+  }
+  return QAbstractListModel::eventFilter(watched, event);
+}
 
 int SearchResultModel::rowCount(const QModelIndex &parent) const {
   return parent.isValid() ? 0 : static_cast<int>(rows_.size());

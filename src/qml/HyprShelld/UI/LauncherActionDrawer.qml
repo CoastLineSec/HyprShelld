@@ -181,6 +181,7 @@ FocusScope {
             height: 32
 
             Text {
+                font.family: ShellTheme.fontFamily
                 anchors.left: parent.left
                 anchors.right: closeButton.left
                 anchors.rightMargin: 8
@@ -198,6 +199,7 @@ FocusScope {
             }
 
             AbstractButton {
+                font.family: ShellTheme.fontFamily
                 id: closeButton
 
                 anchors.right: parent.right
@@ -222,6 +224,7 @@ FocusScope {
                 }
 
                 contentItem: Text {
+                    font.family: ShellTheme.fontFamily
                     text: "×"
                     color: ShellTheme.onSurface
                     font.pixelSize: 20
@@ -265,6 +268,7 @@ FocusScope {
                 spacing: 8
 
                 AbstractButton {
+                    font.family: ShellTheme.fontFamily
                     id: primaryAction
 
                     objectName: "launcherAction-primary"
@@ -305,6 +309,7 @@ FocusScope {
                     }
 
                     contentItem: Text {
+                        font.family: ShellTheme.fontFamily
                         id: primaryLabel
 
                         text: root.activationPending
@@ -326,6 +331,7 @@ FocusScope {
                     model: root.actionModel
 
                     delegate: AbstractButton {
+                        font.family: ShellTheme.fontFamily
                         id: actionButton
 
                         required property int index
@@ -388,6 +394,7 @@ FocusScope {
                             }
 
                             Text {
+                                font.family: ShellTheme.fontFamily
                                 id: actionLabel
 
                                 height: parent.height
@@ -424,6 +431,7 @@ FocusScope {
             }
 
             Text {
+                font.family: ShellTheme.fontFamily
                 width: Math.max(0, parent.width - 28)
                 text: root.pending
                     ? qsTr("Loading additional actions…")

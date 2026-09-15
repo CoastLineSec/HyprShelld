@@ -70,6 +70,7 @@ signals:
   void countChanged();
 
 private:
+  bool eventFilter(QObject *watched, QEvent *event) override;
   friend class SearchdController;
   friend class SearchdControllerPrivate;
 

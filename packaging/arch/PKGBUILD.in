@@ -1,7 +1,8 @@
 # Local, unreleased source snapshot. Generate with tools/prepare-arch-package.sh.
 # No redistribution license has been selected in this source tree. Do not
 # publish this development package as a licensed/supported release.
-pkgname=hyprshelld
+pkgbase=hyprshelld
+pkgname=('hyprshelld' 'hyprshelld-login')
 pkgver=0.0.0.dev.@SNAPSHOT@
 pkgrel=1
 pkgdesc='Hyprland desktop shell (development snapshot)'
@@ -13,21 +14,57 @@ depends=(
   'double-conversion' 'libzip' 'sqlite' 'poppler>=26.08' 'exiv2>=0.28'
   'taglib>=2.0' 'attr>=2.5' 'libxkbcommon' 're2' 'glib2>=2.80'
   'hyprland=0.56.2' 'hyprland-guiutils>=0.2.2' 'hyprsunset=0.4.0' 'procps-ng'
-  'hyprpaper>=0.8.4' 'hyprwire>=0.3.1' 'hyprpicker>=0.4.7'
+  'hyprpaper>=0.8.4' 'hyprwire>=0.3.1' 'hyprpicker>=0.4.7' 'hyprlock>=0.9.6' 'fontconfig'
+  'hypridle>=0.1.8'
 )
-makedepends=('cmake>=3.24' 'ninja' 'gcc' 'pkgconf' 'qt6-shadertools>=6.8')
+makedepends=('cmake>=3.27' 'ninja' 'gcc' 'pkgconf' 'qt6-shadertools>=6.8'
+  'patch' 'wayland-protocols>=1.35' 'hyprwayland-scanner' 'hyprlang>=0.6.0'
+  'cairo' 'pango' 'libdrm' 'mesa' 'hyprutils>=0.11.0' 'sdbus-c++>=2.0.0'
+  'hyprgraphics>=0.1.6' 'pam')
 checkdepends=('python-jsonschema' 'nodejs' 'lua' 'desktop-file-utils')
-optdepends=('geoclue: permission-aware automatic location for solar schedules')
-source=('hyprshelld-source.tar.gz')
-sha256sums=('@SHA256@')
+optdepends=('geoclue: permission-aware automatic location for solar schedules'
+  'wireplumber: lock-screen volume controls for an existing PipeWire session'
+  'hyprshelld-login: optional native machine login; explicit administrator enablement')
+source=('hyprshelld-source.tar.gz'
+  'hyprlock-v0.9.6.tar.gz::https://github.com/hyprwm/hyprlock/archive/refs/tags/v0.9.6.tar.gz'
+  'hyprlogin-13d6276.tar.gz::https://github.com/AuthenticSm1les/hyprlogin/archive/13d62762dc3be409e935fcb038ba9135b4a2daba.tar.gz')
+sha256sums=('@SHA256@'
+  '7f653b87765bcfff7c1f8e04af326a7e73bbcacd1fb7d4436f6a16624a2247bb'
+  '47a865ea4c3980505bde4ac52e441ed534198ee56ce17b386c4c773b9b9b2cdc')
+
+prepare() {
+  patch --directory "$srcdir/hyprlock-0.9.6" --strip=1 --forward --batch \
+    --input "$srcdir/hyprshelld-source/packaging/native/hyprlock-controls-v1.patch"
+  patch --directory "$srcdir/hyprlogin-13d62762dc3be409e935fcb038ba9135b4a2daba" --strip=1 --forward --batch \
+    --input "$srcdir/hyprshelld-source/packaging/native/hyprlogin-controls-v1.patch"
+  patch --directory "$srcdir/hyprlogin-13d62762dc3be409e935fcb038ba9135b4a2daba" --strip=1 --forward --batch \
+    --input "$srcdir/hyprshelld-source/packaging/native/hyprlogin-companion-v1.patch"
+}
 
 build() {
+  cmake -S "$srcdir/hyprlock-0.9.6" -B "$srcdir/native-lock-build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr \
+    -DHYPRLOCK_COMMIT=v0.9.6 -DHYPRLOCK_VERSION_COMMIT=v0.9.6 \
+    "-DHSD_CONTROL_SOURCE=$srcdir/hyprshelld-source/src/lock_login/native" \
+    -DHSD_CONTROL_HELPER=/usr/lib/hyprshelld/hyprshelld-lock-control
+  cmake --build "$srcdir/native-lock-build"
+  cmake -S "$srcdir/hyprlogin-13d62762dc3be409e935fcb038ba9135b4a2daba" -B "$srcdir/native-login-build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr \
+    -DHYPRLOGIN_COMMIT=13d62762dc3be409e935fcb038ba9135b4a2daba \
+    -DHYPRLOGIN_VERSION_COMMIT=13d62762dc3be409e935fcb038ba9135b4a2daba \
+    "-DHSD_CONTROL_SOURCE=$srcdir/hyprshelld-source/src/lock_login/native" \
+    "-DHSD_STARTUP_STATUS_SOURCE_DIR=$srcdir/hyprshelld-source/src/login" \
+    -DHSD_CONTROL_HELPER=/usr/lib/hyprshelld/hyprshelld-lock-control
+  cmake --build "$srcdir/native-login-build"
   cmake -S "$srcdir/hyprshelld-source" -B "$srcdir/build" -G Ninja \
     -DCMAKE_BUILD_TYPE=None \
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DCMAKE_INSTALL_LIBDIR=lib \
     -DCMAKE_INSTALL_LIBEXECDIR=lib \
     -DHYPRSHELLD_SYSTEMD_USER_UNIT_DIR=/usr/lib/systemd/user \
+    "-DHYPRSHELLD_NATIVE_HYPRLOCK=$srcdir/native-lock-build/hyprshelld-hyprlock" \
+    "-DHYPRSHELLD_NATIVE_HYPRLOGIN=$srcdir/native-login-build/hyprshelld-hyprlogin" \
+    -DHYPRSHELLD_BUILD_LOGIN=ON \
     -DBUILD_TESTING=ON
   cmake --build "$srcdir/build"
 }
@@ -35,11 +72,26 @@ build() {
 check() {
   # Non-interactive package checks; no live desktop, compositor takeover, or
   # user service enablement. This is not the full release-qualification suite.
+  ctest --test-dir "$srcdir/native-lock-build" --output-on-failure
+  ctest --test-dir "$srcdir/native-login-build" --output-on-failure
   QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
     ctest --test-dir "$srcdir/build" --output-on-failure \
-    -R '^(config-store|color-core|color-config|color-picker|color-service|color-client|colord-dbus|colors-cli|searchd-core|searchd-extraction-process|dbus-contract|systemd-unit-contract|systemd-unit-syntax|hyprland-contract-schema|hyprland-settings-coverage|arch-package-contract|manual-install|staged-install)$'
+    -R '^(config-store|lock-presentation|lock-controls|lock-process|lock-request|idle-lock|login-.*|color-core|color-config|color-picker|color-service|color-client|colord-dbus|colors-cli|searchd-core|searchd-extraction-process|dbus-contract|systemd-unit-contract|systemd-unit-syntax|hyprland-contract-schema|hyprland-settings-coverage|arch-package-contract|manual-install|staged-install)$'
 }
 
-package() {
+package_hyprshelld() {
   DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+  install -Dm644 "$srcdir/hyprlock-0.9.6/LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/hyprlock.LICENSE"
+}
+
+package_hyprshelld-login() {
+  pkgdesc='HyprShelld Login — based on Hyprlogin, using greetd (optional)'
+  depends=("hyprshelld=$pkgver-$pkgrel" 'greetd=0.10.3' 'pam' 'pango' 'cairo'
+    'libdrm' 'mesa' 'hyprlang>=0.6.0' 'hyprutils>=0.11.0' 'hyprgraphics>=0.1.6'
+    'sdbus-c++>=2.0.0' 'polkit')
+  optdepends=('hyprpolkitagent: graphical administrator authentication for Settings login actions')
+  # Component installation is inert. Enable/restore are separately authorized;
+  # the pre-transaction removal hook restores only an unchanged owned alias.
+  DESTDIR="$pkgdir" cmake --install "$srcdir/build" --component Login
 }

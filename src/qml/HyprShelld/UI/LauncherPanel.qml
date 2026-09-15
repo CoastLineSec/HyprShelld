@@ -415,6 +415,7 @@ FocusScope {
                 spacing: 0
 
                 Text {
+                    font.family: ShellTheme.fontFamily
                     width: parent.width
                     text: qsTr("Searchd")
                     color: ShellTheme.onSurface
@@ -427,6 +428,7 @@ FocusScope {
                 }
 
                 Text {
+                    font.family: ShellTheme.fontFamily
                     width: parent.width
                     visible: !root.shortLayout
                     text: qsTr("Full launcher · %1").arg(
@@ -441,6 +443,7 @@ FocusScope {
             }
 
             AbstractButton {
+                font.family: ShellTheme.fontFamily
                 id: closeButton
 
                 objectName: "launcherCloseButton"
@@ -468,6 +471,7 @@ FocusScope {
                 }
 
                 contentItem: Text {
+                    font.family: ShellTheme.fontFamily
                     text: "×"
                     color: ShellTheme.onSurface
                     font.pixelSize: 22
@@ -495,6 +499,7 @@ FocusScope {
         }
 
         TextField {
+            font.family: ShellTheme.fontFamily
             id: filterInput
 
             objectName: "launcherFilterInput"
@@ -562,6 +567,7 @@ FocusScope {
             }
 
             AbstractButton {
+                font.family: ShellTheme.fontFamily
                 id: filterClearButton
 
                 anchors.right: parent.right
@@ -594,6 +600,7 @@ FocusScope {
                 }
 
                 contentItem: Text {
+                    font.family: ShellTheme.fontFamily
                     text: "×"
                     color: ShellTheme.onSurfaceMuted
                     font.pixelSize: 18
@@ -626,6 +633,7 @@ FocusScope {
             )
 
             Text {
+                font.family: ShellTheme.fontFamily
                 anchors.left: parent.left
                 anchors.leftMargin: 14
                 anchors.right: parent.right
@@ -667,6 +675,7 @@ FocusScope {
             Accessible.description: root.activeActivationErrorText
 
             Text {
+                font.family: ShellTheme.fontFamily
                 anchors.fill: parent
                 anchors.margins: 12
                 text: root.activeActivationErrorText
@@ -703,6 +712,7 @@ FocusScope {
             Accessible.description: root.queryErrorText
 
             Text {
+                font.family: ShellTheme.fontFamily
                 anchors.fill: parent
                 anchors.margins: 12
                 text: root.queryErrorText
@@ -829,6 +839,7 @@ FocusScope {
                     }
 
                     Text {
+                        font.family: ShellTheme.fontFamily
                         text: qsTr("Filtering…")
                         color: ShellTheme.onSurfaceMuted
                         font.pixelSize: 11
@@ -867,6 +878,7 @@ FocusScope {
                         border.color: ShellTheme.outline
 
                         Text {
+                            font.family: ShellTheme.fontFamily
                             anchors.centerIn: parent
                             text: root.filterText.trim().length > 0
                                 ? "⌕" : "▦"
@@ -878,6 +890,7 @@ FocusScope {
                     }
 
                     Text {
+                        font.family: ShellTheme.fontFamily
                         width: parent.width
                         text: root.emptyTitle()
                         color: ShellTheme.onSurface
@@ -889,6 +902,7 @@ FocusScope {
                     }
 
                     Text {
+                        font.family: ShellTheme.fontFamily
                         width: parent.width
                         text: root.emptyDescription()
                         color: ShellTheme.onSurfaceMuted
@@ -952,6 +966,7 @@ FocusScope {
                             ? ShellTheme.outline : ShellTheme.errorOutline
 
                         Text {
+                            font.family: ShellTheme.fontFamily
                             anchors.centerIn: parent
                             text: root.applicationsDisabled ? "−" : "!"
                             color: root.applicationsDisabled
@@ -965,6 +980,7 @@ FocusScope {
                     }
 
                     Text {
+                        font.family: ShellTheme.fontFamily
                         width: parent.width
                         text: root.applicationsDisabled
                             ? qsTr("Application results are off")
@@ -980,6 +996,7 @@ FocusScope {
                     }
 
                     Text {
+                        font.family: ShellTheme.fontFamily
                         width: parent.width
                         text: root.applicationsDisabled
                             ? qsTr("Enable Applications in Searchd Settings to show application results here.")
@@ -1108,6 +1125,7 @@ FocusScope {
         }
 
         AbstractButton {
+            font.family: ShellTheme.fontFamily
             id: retryButton
 
             objectName: "launcherRetryButton"
@@ -1152,6 +1170,7 @@ FocusScope {
             }
 
             contentItem: Text {
+                font.family: ShellTheme.fontFamily
                 text: qsTr("Retry")
                 color: root.catalogStatus === "degraded"
                     ? root.warningForeground : ShellTheme.onSurface

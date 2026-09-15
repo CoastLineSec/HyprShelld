@@ -76,6 +76,8 @@ TestCase {
     function test_topLevelDestinations_data() {
         return [
             {tag: "bar", destination: "bar", page: "bar"},
+            {tag: "time", destination: "time", page: "time"},
+            {tag: "lock-login", destination: "lock-login", page: "lock-login"},
             {tag: "searchd", destination: "searchd", page: "launcher"},
             {tag: "appearance", destination: "appearance", page: "appearance"},
             {tag: "wallpaper", destination: "wallpaper", page: "wallpaper"},
@@ -97,6 +99,17 @@ TestCase {
     function test_topLevelDestinations(data) {
         const application = createRoute(data.destination, "");
         verifyRoute(application, data);
+        if (data.destination === "time") {
+            const page = findChild(application, "timePage");
+            verify(page !== null);
+            for (const name of ["timeHourCycleSelector", "timeLocaleSelector",
+                                "timeLeadingZeroSelector", "timeShowPeriodSelector",
+                                "timeWidgetShowSeconds"])
+                verify(findChild(page, name) !== null, name);
+            compare(findChild(application, "timeWidgetSettingsCard"), null);
+            compare(findChild(application, "timeOpenWidgetSettings"), null);
+            compare(findChild(application, "timeWidgetOpenTime"), null);
+        }
     }
 
     function test_anchoredDestinations_data() {
@@ -186,6 +199,25 @@ TestCase {
         compare(launcher.externalChangeWhileEditing, true);
         compare(application.openSettingsRoute("appearance", "animations"), true);
         compare(appearance.externalChangeWhileEditing, true);
+    }
+
+    function test_lockLoginRouteRevealsSidebarSelection() {
+        const application = createTemporaryObject(mainComponent, this, {
+            visible: true, width: 640, height: 480
+        });
+        verify(application !== null);
+        const sidebar = application.sidebarNavigationFlickable;
+        const item = findChild(application, "lockLoginNavigationItem");
+        verify(item !== null);
+        tryVerify(() => sidebar.height > 0 && sidebar.contentHeight > sidebar.height);
+        sidebar.contentY = sidebar.contentHeight - sidebar.height;
+        tryVerify(() => item.mapToItem(sidebar, 0, 0).y < 0);
+        compare(application.openSettingsRoute("lock-login", ""), true);
+        compare(application.currentPage, "lock-login");
+        verify(item.checked);
+        compare(application.navigationItem("lock-login"), item);
+        tryVerify(() => item.mapToItem(sidebar, 0, 0).y >= 0
+            && item.mapToItem(sidebar, 0, item.height).y <= sidebar.height + 1);
     }
 
     function test_deepSectionsAreRevealedInVisibleWindow_data() {

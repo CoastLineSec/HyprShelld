@@ -147,7 +147,7 @@ Frame {
         const date = new Date(numeric);
         if (Number.isNaN(date.getTime()))
             return qsTr("Unavailable");
-        return Qt.formatDateTime(date, Locale.ShortFormat);
+        return ShellTime.formatDateTime(date, false);
     }
 
     function rootPathAt(configuredRootIndex) {

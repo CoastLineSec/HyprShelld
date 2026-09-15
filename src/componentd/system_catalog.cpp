@@ -349,6 +349,12 @@ CatalogLoadResult SystemCatalog::load(const QString &rootPath)
             QStringLiteral("System component catalog is missing the Launcher"),
         };
     }
+    if (!catalog.entries_.contains(QString::fromLatin1(timeComponentId))) {
+        return {
+            std::nullopt,
+            QStringLiteral("System component catalog is missing Time"),
+        };
+    }
 
     catalog.catalogDigest_ = deriveCatalogDigest(catalog.entries_);
     return {std::move(catalog), QString()};

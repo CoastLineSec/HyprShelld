@@ -21,6 +21,20 @@ Light/dark mode selects which palette to use. Colors supplies that palette.
 Wallpaper can follow the same mode or rotate independently. Night Light changes
 display warmth, not the saved palette or wallpaper image.
 
+## Shared fonts and icons
+
+In **Typography & icons**, choose a system-installed font family and icon theme,
+then select **Save typography and icons**. These choices update HyprShelld and
+are used for the next lock screen and the personal login appearance draft.
+Other applications retain their own preferences. **Use desktop defaults**
+changes the draft; save it to apply. **Discard** restores the saved choices.
+
+If a selected font or icon theme is no longer installed, the desktop default
+is used without deleting your preference. If another Settings window changes
+the same preferences, **Load saved** lets you explicitly discard your draft.
+See [Lock & Login](lock-login.md) for the distinction between a saved appearance
+and an installed login screen.
+
 ## Before changing window effects
 
 The **Visuals** and **Animations** tabs share one managed Hyprland draft.

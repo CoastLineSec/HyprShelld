@@ -11,6 +11,10 @@ ApplicationWindow {
 
     Binding { target: ShellTheme; property: "appearanceProvider"; value: ConfigClient }
     Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
+    Binding { target: ShellTime; property: "preferenceProvider"; value: ConfigClient }
+    Binding { target: LockClient; property: "active"; value: root.visible && root.currentPage === "lock-login" }
+    Binding { target: IdleLockClient; property: "active"; value: root.visible && root.currentPage === "lock-login" }
+    Binding { target: LoginClient; property: "active"; value: root.visible && root.currentPage === "lock-login" }
 
     width: 1080
     height: 720
@@ -19,6 +23,7 @@ ApplicationWindow {
     visible: true
     title: qsTr("HyprShelld Settings")
     color: ShellTheme.canvas
+    font.family: ShellTheme.fontFamily
 
     readonly property real sidebarWidth: Math.min(232, Math.max(196, width * 0.22))
     readonly property var sidebarNavigationFlickable: sidebarNavigationScroll.contentItem
@@ -35,7 +40,8 @@ ApplicationWindow {
     property string shellAppearanceRequestError: ""
     readonly property string launcherDraftNavigationState: root.launcherSettingsPage.externalChangeWhileEditing ? "conflict" : root.launcherSettingsPage.draftDirty ? "dirty" : "clean"
     readonly property string wallpaperDraftNavigationState: wallpaperPage.externalChangeWhileEditing ? "conflict" : wallpaperPage.draftDirty ? "dirty" : "clean"
-    readonly property string appearanceDraftNavigationState: appearancePage.externalChangeWhileEditing || colorsPage.externalChangeWhileEditing ? "conflict" : appearancePage.draftDirty || colorsPage.draftDirty ? "dirty" : "clean"
+    readonly property string appearanceDraftNavigationState: appearancePage.externalChangeWhileEditing || colorsPage.externalChangeWhileEditing || appearancePage.typographyConflict ? "conflict" : appearancePage.draftDirty || colorsPage.draftDirty || appearancePage.typographyDirty ? "dirty" : "clean"
+    readonly property string lockLoginDraftNavigationState: lockLoginPage.externalChangeWhileEditing || lockLoginPage.idleConflict ? "conflict" : lockLoginPage.draftDirty || lockLoginPage.idleDirty ? "dirty" : "clean"
     readonly property string inputDraftNavigationState: inputPage.externalChangeWhileEditing ? "conflict" : inputPage.draftDirty ? "dirty" : "clean"
     readonly property string windowsDraftNavigationState: windowsLayoutPage.externalChangeWhileEditing ? "conflict" : windowsLayoutPage.draftDirty ? "dirty" : "clean"
     readonly property string workspacesDraftNavigationState: workspacesPage.externalChangeWhileEditing ? "conflict" : workspacesPage.draftDirty ? "dirty" : "clean"
@@ -50,6 +56,12 @@ ApplicationWindow {
     readonly property bool sharedCompositorApplySettled: root.sharedBorderCompositorApplySettled && root.sharedSpacingCompositorApplySettled
     readonly property bool sharedCompositorApplySafe: ConfigClient.available && CompositorClient.available && !root.sharedCompositorMutationBusy && root.sharedCompositorRevisionVerified && root.sharedCompositorApplySettled
     readonly property string workspaceComponentId: "io.github.coastlinesec.hyprshelld.workspace-switcher"
+    readonly property string timeComponentId: "io.github.coastlinesec.hyprshelld.time"
+    readonly property string timeInstanceId: "f7a734d1-310f-414f-9d6b-dc316f607534"
+    readonly property var timeInstanceState: timeStateFromSnapshot(ComponentConfigClient.snapshot,
+        ComponentManagerClient.components, ComponentManagerClient.available,
+        ComponentConfigClient.available && ComponentConfigClient.catalogAvailable,
+        ComponentManagerClient.catalogDigest, ComponentConfigClient.catalogDigest)
     readonly property string workspaceInstanceId: "7b4e2329-4320-4e15-894d-218fa690d782"
     readonly property var workspaceDefaults: ({
             showIdentifiers: true,
@@ -273,6 +285,15 @@ ApplicationWindow {
 
     function openSettingsRoute(destination, anchor) {
         switch (destination) {
+        case "lock-login":
+            if (anchor.length !== 0) return false;
+            root.currentPage = "lock-login";
+            return true;
+        case "time":
+            if (anchor.length !== 0)
+                return false;
+            root.currentPage = "time";
+            return true;
         case "bar":
             if (anchor.length !== 0)
                 return false;
@@ -416,6 +437,10 @@ ApplicationWindow {
     }
 
     function navigationItem(page) {
+        if (page === "time")
+            return timeNavigationItem;
+        if (page === "lock-login")
+            return lockLoginNavigationItem;
         if (page === "bar")
             return barNavigationItem;
         if (page === "launcher")
@@ -540,6 +565,29 @@ ApplicationWindow {
             }
         }
         return null;
+    }
+
+    function validTimeWidgetSettings(settings) {
+        return settings && typeof settings === "object" && !Array.isArray(settings)
+            && Object.keys(settings).length === 0;
+    }
+
+    function timeStateFromSnapshot(snapshot, components, managerAvailable, configAvailable, managerDigest, configDigest) {
+        const fallback = { available: false, enabled: false };
+        const definition = root.catalogComponent(components, root.timeComponentId);
+        const instance = snapshot && snapshot.instances ? snapshot.instances[root.timeInstanceId] : null;
+        const desired = snapshot && snapshot.components ? snapshot.components[root.timeComponentId] : null;
+        if (!definition || definition.type !== "bar-widget" || definition.origin !== "system"
+                || !/^[0-9a-f]{64}$/.test(definition.packageDigest || "")
+                || !instance || instance.componentId !== root.timeComponentId
+                || typeof instance.enabled !== "boolean" || !root.validTimeWidgetSettings(instance.settings)
+                || !desired || typeof desired.enabled !== "boolean" || desired.packageDigest !== definition.packageDigest)
+            return fallback;
+        return {
+            available: managerAvailable && configAvailable && /^[0-9a-f]{64}$/.test(managerDigest)
+                && managerDigest === configDigest && (!desired.enabled || instance.enabled),
+            enabled: desired.enabled
+        };
     }
 
     function workspaceComponentStateFromServices(managerAvailable, managerDigest, components, configAvailable, configCatalogAvailable, configDigest, snapshot) {
@@ -866,6 +914,112 @@ ApplicationWindow {
                                     font.pixelSize: 14
                                     font.weight: barNavigationItem.checked ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
+                                }
+                            }
+                        }
+
+                        ItemDelegate {
+                            id: timeNavigationItem
+                            objectName: "timeNavigationItem"
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 44
+                            Layout.minimumHeight: 44
+                            checkable: true
+                            checked: root.currentPage === "time"
+                            autoExclusive: true
+                            focusPolicy: Qt.StrongFocus
+                            leftPadding: 18
+                            rightPadding: 12
+                            Accessible.role: Accessible.PageTab
+                            Accessible.name: qsTr("Time settings")
+                            Accessible.checked: checked
+                            onClicked: root.currentPage = "time"
+                            background: Rectangle {
+                                radius: 12
+                                color: timeNavigationItem.checked ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18) : timeNavigationItem.hovered ? Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.06) : "transparent"
+                                border.width: timeNavigationItem.activeFocus ? 2 : 0
+                                border.color: root.palette.highlight
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 5
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 3
+                                    height: 24
+                                    radius: 2
+                                    visible: timeNavigationItem.checked
+                                    color: root.palette.highlight
+                                }
+                            }
+                            contentItem: RowLayout {
+                                spacing: 11
+                                Rectangle {
+                                    Layout.preferredWidth: 22
+                                    Layout.preferredHeight: 22
+                                    color: "transparent"
+                                    radius: 11
+                                    border.width: 2
+                                    border.color: root.palette.text
+                                    Rectangle { x: 10; y: 4; width: 2; height: 8; radius: 1; color: root.palette.text }
+                                    Rectangle { x: 10; y: 10; width: 6; height: 2; radius: 1; color: root.palette.text }
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Time")
+                                    color: root.palette.text
+                                    font.pixelSize: 14
+                                    font.weight: timeNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+
+                        ItemDelegate {
+                            id: lockLoginNavigationItem
+                            objectName: "lockLoginNavigationItem"
+                            Layout.fillWidth: true
+                            Layout.minimumHeight: 44
+                            Layout.preferredHeight: 44
+                            checkable: true
+                            checked: root.currentPage === "lock-login"
+                            autoExclusive: true
+                            focusPolicy: Qt.StrongFocus
+                            leftPadding: 18
+                            rightPadding: 12
+                            Accessible.role: Accessible.PageTab
+                            Accessible.name: qsTr("Lock & Login settings")
+                            Accessible.checked: checked
+                            Accessible.description: root.lockLoginDraftNavigationState === "conflict"
+                                ? qsTr("Preserved lock or login preferences conflict with newer saved settings.")
+                                : root.lockLoginDraftNavigationState === "dirty" ? qsTr("Lock or login preferences have unsaved changes.") : ""
+                            onClicked: root.currentPage = "lock-login"
+                            background: Rectangle {
+                                radius: 12
+                                color: lockLoginNavigationItem.checked ? ShellTheme.primaryContainer
+                                    : lockLoginNavigationItem.hovered ? ShellTheme.surfaceHover : "transparent"
+                                border.width: lockLoginNavigationItem.activeFocus ? 2 : 0
+                                border.color: ShellTheme.primary
+                            }
+                            contentItem: RowLayout {
+                                spacing: 11
+                                Item {
+                                    Layout.preferredWidth: 22
+                                    Layout.preferredHeight: 22
+                                    Rectangle { x: 6; y: 0; width: 10; height: 15; radius: 5; color: "transparent"; border.width: 2; border.color: ShellTheme.onSurface }
+                                    Rectangle { x: 2; y: 9; width: 18; height: 13; radius: 3; color: ShellTheme.onSurface }
+                                    Rectangle { x: 10; y: 13; width: 2; height: 5; radius: 1; color: ShellTheme.card }
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Lock & Login")
+                                    font.pixelSize: 14
+                                    font.weight: lockLoginNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    color: ShellTheme.onSurface
+                                    elide: Text.ElideRight
+                                }
+                                Rectangle {
+                                    visible: root.lockLoginDraftNavigationState !== "clean"
+                                    Layout.preferredWidth: 7; Layout.preferredHeight: 7; radius: 4
+                                    color: root.lockLoginDraftNavigationState === "conflict" ? ShellTheme.error : ShellTheme.primary
                                 }
                             }
                         }
@@ -2158,7 +2312,7 @@ ApplicationWindow {
             StackLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : 0
+                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : 0
 
                 BarSettingsPage {
                     id: barPage
@@ -2183,6 +2337,9 @@ ApplicationWindow {
                     workspaceFeatureAvailable: root.workspaceNaturalSettingsAvailable(root.workspaceComponentState)
                     workspaceFeatureEnabled: root.workspaceComponentState.desiredEnabled
                     workspacePreviewEnabled: root.workspaceComponentState.previewEnabled
+                    timeShowSeconds: ConfigClient.timeShowSeconds
+                    timeFeatureAvailable: root.timeInstanceState.available
+                    timeFeatureEnabled: root.timeInstanceState.enabled
                     coreServiceAvailable: ConfigClient.available
                     coreBusy: ConfigClient.busy
                     coreErrorText: ConfigClient.lastErrorMessage
@@ -2383,6 +2540,7 @@ ApplicationWindow {
 
                 AppearancePage {
                     id: appearancePage
+                    identityConfiguration: ConfigClient
 
                     onColorsRequested: root.currentPage = "colors"
 
@@ -3081,6 +3239,35 @@ ApplicationWindow {
                     screenPicker: ScreenColorPicker {}
                     active: root.currentPage === "colors"
                     onBackRequested: root.currentPage = "appearance"
+                }
+
+                TimePage {
+                    hourCycle: ConfigClient.timeHourCycle
+                    localeName: ConfigClient.timeLocale
+                    leadingZero: ConfigClient.timeLeadingZero
+                    showPeriod: ConfigClient.timeShowPeriod
+                    showSeconds: ConfigClient.timeShowSeconds
+                    secondsSupported: ConfigClient.timeShowSecondsSupported
+                    serviceAvailable: ConfigClient.available
+                    preferencesSupported: ConfigClient.timePreferencesSupported
+                    busy: ConfigClient.busy
+                    errorText: ConfigClient.lastErrorOperation === "time-preferences" ? ConfigClient.lastErrorMessage : ""
+                    recoveryState: ConfigClient.recoveryState
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                    onPreferencesRequested: (cycle, region, zero, period) => ConfigClient.setTimePreferences(cycle, region, zero, period)
+                    onResetRequested: ConfigClient.resetTimePreferences()
+                    onSecondsRequested: seconds => ConfigClient.setTimeShowSeconds(seconds)
+                }
+
+                LockLoginPage {
+                    id: lockLoginPage
+                    configuration: ConfigClient
+                    runtime: LockClient
+                    idleRuntime: IdleLockClient
+                    loginRuntime: LoginClient
+                    wallpaperRuntime: WallpaperClient
+                    active: root.currentPage === "lock-login"
+                    onPageRequested: page => root.currentPage = page
                 }
             }
         }

@@ -1,11 +1,17 @@
 #include "config/search_settings.h"
+#include "config/time_preferences.h"
+#include "config/lock_login_config.h"
+#include "config/idle_lock_config.h"
 #include "config/wallpaper_config.h"
 #include "config_client.h"
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusInterface>
+#include <QDBusMessage>
 #include <QDBusPendingReply>
+#include <QDBusReply>
+#include <QDBusVirtualObject>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -14,11 +20,58 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <utility>
+
 namespace {
 
 const QString busName = QStringLiteral("org.hyprshelld.Config1");
 const QString objectPath = QStringLiteral("/org/hyprshelld/Config1");
 const QString interfaceName = QStringLiteral("org.hyprshelld.Config1");
+
+class LegacyTimePropertiesFixture final : public QDBusVirtualObject {
+public:
+  LegacyTimePropertiesFixture(QDBusConnection connection, QVariantMap properties)
+      : connection_(std::move(connection)), properties_(std::move(properties)) {}
+  ~LegacyTimePropertiesFixture() override { stop(); }
+
+  bool start() {
+    if (!connection_.registerVirtualObject(objectPath, this))
+      return false;
+    objectRegistered_ = true;
+    serviceRegistered_ = connection_.registerService(busName);
+    return serviceRegistered_;
+  }
+  void stop() {
+    if (serviceRegistered_)
+      connection_.unregisterService(busName);
+    if (objectRegistered_)
+      connection_.unregisterObject(objectPath);
+    serviceRegistered_ = false;
+    objectRegistered_ = false;
+  }
+  QString introspect(const QString &) const override { return {}; }
+  bool handleMessage(const QDBusMessage &message,
+                     const QDBusConnection &connection) override {
+    if (message.interface() == QStringLiteral("org.freedesktop.DBus.Properties") &&
+        message.member() == QStringLiteral("GetAll") &&
+        message.arguments() == QVariantList{interfaceName}) {
+      ++reads;
+      return connection.send(message.createReply(QVariantList{properties_}));
+    }
+    ++unexpectedCalls;
+    return connection.send(message.createErrorReply(
+        QDBusError::UnknownMethod, QStringLiteral("Unsupported test operation")));
+  }
+
+  int reads = 0;
+  int unexpectedCalls = 0;
+
+private:
+  QDBusConnection connection_;
+  QVariantMap properties_;
+  bool objectRegistered_ = false;
+  bool serviceRegistered_ = false;
+};
 
 } // namespace
 
@@ -36,6 +89,411 @@ private slots:
   }
 
   void cleanup() { stopService(); }
+
+  void idleLockPreferencesSaveConflictResetAndReconnect() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QVERIFY(client.idleLockSettingsSupported());
+    QCOMPARE(client.idleLockSettings(), HyprShelld::idleLockConfigToObject(HyprShelld::IdleLockConfig()).toVariantMap());
+    const HyprShelld::IdleLockConfig settings{true, 31, false};
+    const auto values = HyprShelld::idleLockConfigToObject(settings).toVariantMap();
+    QSignalSpy saved(&client, &HyprShelld::ConfigClient::idleLockMutationFinished);
+    client.setIdleLockSettings(values, client.revisionToken());
+    QTRY_COMPARE_WITH_TIMEOUT(saved.count(), 1, 3000);
+    QVERIFY(saved.takeFirst().at(0).toBool());
+    QTRY_COMPARE(client.idleLockSettings(), values);
+    QCOMPARE(client.revisionToken(), QStringLiteral("1"));
+    client.setIdleLockSettings(values, client.revisionToken());
+    QTRY_COMPARE_WITH_TIMEOUT(saved.count(), 1, 3000);
+    QVERIFY(saved.takeFirst().at(0).toBool());
+    QCOMPARE(client.revisionToken(), QStringLiteral("1"));
+    client.resetIdleLockSettings(QStringLiteral("0"));
+    QTRY_COMPARE_WITH_TIMEOUT(saved.count(), 1, 3000);
+    QVERIFY(!saved.takeFirst().at(0).toBool());
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("idle-lock"));
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.RevisionConflict"));
+    client.setIdleLockSettings(values, QStringLiteral("01"));
+    QCOMPARE(saved.count(), 1);
+    QVERIFY(!saved.takeFirst().at(0).toBool());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidRevision"));
+    auto invalid = values;
+    invalid.insert(QStringLiteral("timeoutMinutes"), 0);
+    client.setIdleLockSettings(invalid, client.revisionToken());
+    QCOMPARE(saved.count(), 1);
+    QVERIFY(!saved.takeFirst().at(0).toBool());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidIdleLock"));
+    stopService();
+    QTRY_VERIFY_WITH_TIMEOUT(!client.available(), 3000);
+    QVERIFY(!client.idleLockSettingsSupported());
+    QCOMPARE(client.idleLockSettings(), values);
+    client.resetIdleLockSettings(client.revisionToken());
+    QCOMPARE(saved.count(), 1);
+    QVERIFY(!saved.takeFirst().at(0).toBool());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QVERIFY(client.idleLockSettingsSupported());
+    QCOMPARE(client.idleLockSettings(), values);
+    QCOMPARE(client.revisionToken(), QStringLiteral("1"));
+    client.resetIdleLockSettings(client.revisionToken());
+    QTRY_COMPARE_WITH_TIMEOUT(saved.count(), 1, 3000);
+    QVERIFY(saved.takeFirst().at(0).toBool());
+    QTRY_COMPARE(client.idleLockSettings(), HyprShelld::idleLockConfigToObject(HyprShelld::IdleLockConfig()).toVariantMap());
+    QCOMPARE(client.revisionToken(), QStringLiteral("2"));
+  }
+
+  void sharedPresentationSavesResetsConflictsAndReconnects() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QVERIFY(client.sharedTypographySupported());
+    QVERIFY(client.lockLoginSettingsSupported());
+    QVERIFY(client.timeShowSecondsSupported());
+    QVERIFY(!client.timeShowSeconds());
+    QSignalSpy typography(&client, &HyprShelld::ConfigClient::sharedTypographyMutationFinished);
+    QSignalSpy layoutSaved(&client, &HyprShelld::ConfigClient::lockLoginMutationFinished);
+    client.setSharedTypography(QStringLiteral("Manrope"), QStringLiteral("Adwaita"), client.revisionToken());
+    QTRY_COMPARE_WITH_TIMEOUT(typography.count(), 1, 3000);
+    QVERIFY(typography.takeFirst().at(0).toBool());
+    QTRY_COMPARE(client.fontFamily(), QStringLiteral("Manrope"));
+    QCOMPARE(client.iconTheme(), QStringLiteral("Adwaita"));
+    auto layout = HyprShelld::LockLoginConfig();
+    layout.backgroundDim = 0.5;
+    client.setLockLoginSettings(HyprShelld::lockLoginConfigToObject(layout).toVariantMap(), client.revisionToken());
+    QTRY_COMPARE_WITH_TIMEOUT(layoutSaved.count(), 1, 3000);
+    QVERIFY(layoutSaved.takeFirst().at(0).toBool());
+    QTRY_COMPARE(client.lockLoginSettings(), HyprShelld::lockLoginConfigToObject(layout).toVariantMap());
+    client.resetLockLoginSettings(QStringLiteral("0"));
+    QTRY_COMPARE_WITH_TIMEOUT(layoutSaved.count(), 1, 3000);
+    QVERIFY(!layoutSaved.takeFirst().at(0).toBool());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.RevisionConflict"));
+    client.setTimeShowSeconds(true);
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QTRY_VERIFY(client.timeShowSeconds());
+    const auto revision = client.revision();
+    stopService();
+    QTRY_VERIFY_WITH_TIMEOUT(!client.available(), 3000);
+    QVERIFY(!client.sharedTypographySupported());
+    QVERIFY(!client.lockLoginSettingsSupported());
+    QVERIFY(!client.timeShowSecondsSupported());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QCOMPARE(client.revision(), revision);
+    QVERIFY(client.timeShowSeconds());
+    QCOMPARE(client.fontFamily(), QStringLiteral("Manrope"));
+    client.resetTimePreferences();
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QTRY_VERIFY(!client.timeShowSeconds());
+    client.resetSharedTypography(client.revisionToken());
+    QTRY_COMPARE_WITH_TIMEOUT(typography.count(), 1, 3000);
+    QVERIFY(typography.takeFirst().at(0).toBool());
+    QTRY_VERIFY(client.fontFamily().isEmpty());
+    QVERIFY(client.iconTheme().isEmpty());
+    client.resetLockLoginSettings(client.revisionToken());
+    QTRY_COMPARE_WITH_TIMEOUT(layoutSaved.count(), 1, 3000);
+    QVERIFY(layoutSaved.takeFirst().at(0).toBool());
+    QTRY_COMPARE(client.lockLoginSettings(), HyprShelld::lockLoginConfigToObject(HyprShelld::LockLoginConfig()).toVariantMap());
+  }
+
+  void olderServiceDisablesSharedPresentationWrites() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QDBusInterface properties(busName, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"), bus_);
+    const QDBusReply<QVariantMap> snapshot = properties.call(QStringLiteral("GetAll"), interfaceName);
+    QVERIFY(snapshot.isValid());
+    auto oldProperties = snapshot.value();
+    for (const auto &key : {QStringLiteral("FontFamily"), QStringLiteral("IconTheme"),
+                           QStringLiteral("TimeShowSeconds"), QStringLiteral("LockLoginSettingsJson"),
+                           QStringLiteral("IdleLockSettingsJson")})
+      oldProperties.remove(key);
+    stopService();
+    LegacyTimePropertiesFixture fixture(bus_, oldProperties);
+    QVERIFY(fixture.start());
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QVERIFY(client.timePreferencesSupported());
+    QVERIFY(!client.sharedTypographySupported());
+    QVERIFY(!client.lockLoginSettingsSupported());
+    QVERIFY(!client.timeShowSecondsSupported());
+    QVERIFY(!client.idleLockSettingsSupported());
+    client.setSharedTypography(QStringLiteral("Manrope"), QString(), QStringLiteral("0"));
+    client.resetSharedTypography(QStringLiteral("0"));
+    client.setLockLoginSettings({}, QStringLiteral("0"));
+    client.resetLockLoginSettings(QStringLiteral("0"));
+    client.setTimeShowSeconds(true);
+    client.setIdleLockSettings({}, QStringLiteral("0"));
+    client.resetIdleLockSettings(QStringLiteral("0"));
+    QCOMPARE(fixture.unexpectedCalls, 0);
+  }
+
+  void malformedSharedPresentationNeverReplacesClientProjection_data() {
+    QTest::addColumn<QVariantMap>("properties");
+    QTest::newRow("half-typography") << QVariantMap{{"FontFamily", "Manrope"}, {"Revision", qulonglong(1)}};
+    QTest::newRow("bad-font") << QVariantMap{{"FontFamily", "$FONT"}, {"IconTheme", "Adwaita"}, {"Revision", qulonglong(1)}};
+    QTest::newRow("no-revision") << QVariantMap{{"TimeShowSeconds", true}};
+    QTest::newRow("bad-seconds-type") << QVariantMap{{"TimeShowSeconds", 1}, {"Revision", qulonglong(1)}};
+    QTest::newRow("reused-seconds-revision") << QVariantMap{{"TimeShowSeconds", true}, {"Revision", qulonglong(0)}};
+    QTest::newRow("reused-font-revision") << QVariantMap{{"FontFamily", "Manrope"}, {"IconTheme", ""}, {"Revision", qulonglong(0)}};
+    QTest::newRow("bad-layout") << QVariantMap{{"LockLoginSettingsJson", "{}"}, {"Revision", qulonglong(1)}};
+    QTest::newRow("bad-idle") << QVariantMap{{"IdleLockSettingsJson", "{}"}, {"Revision", qulonglong(1)}};
+    QTest::newRow("idle-wrong-type") << QVariantMap{{"IdleLockSettingsJson", true}, {"Revision", qulonglong(1)}};
+    const auto idle = HyprShelld::idleLockConfigToJson(HyprShelld::IdleLockConfig{true, 5, true});
+    QTest::newRow("idle-no-revision") << QVariantMap{{"IdleLockSettingsJson", idle}};
+    QTest::newRow("idle-reused-revision") << QVariantMap{{"IdleLockSettingsJson", idle}, {"Revision", qulonglong(0)}};
+  }
+
+  void malformedSharedPresentationNeverReplacesClientProjection() {
+    QFETCH(QVariantMap, properties);
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    const auto layout = client.lockLoginSettings();
+    QVERIFY(QMetaObject::invokeMethod(&client, "propertiesChanged", Qt::DirectConnection,
+        Q_ARG(QString, interfaceName), Q_ARG(QVariantMap, properties), Q_ARG(QStringList, QStringList())));
+    QVERIFY(!client.available());
+    QVERIFY(client.fontFamily().isEmpty());
+    QVERIFY(!client.timeShowSeconds());
+    QCOMPARE(client.lockLoginSettings(), layout);
+    QCOMPARE(client.revision(), 0ULL);
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+  }
+
+  void olderCompleteSnapshotKeepsOtherSettingsAvailableAndDisablesTimeWrites() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QDBusInterface settings(busName, objectPath, interfaceName, bus_);
+    const QDBusReply<qulonglong> saved = settings.call(
+        QStringLiteral("SetTimePreferences"), QStringLiteral("24h"), QStringLiteral("de_DE"), true, false);
+    QVERIFY2(saved.isValid(), qPrintable(saved.error().message()));
+    QDBusInterface properties(busName, objectPath,
+                              QStringLiteral("org.freedesktop.DBus.Properties"), bus_);
+    const QDBusReply<QVariantMap> snapshot = properties.call(QStringLiteral("GetAll"), interfaceName);
+    QVERIFY2(snapshot.isValid(), qPrintable(snapshot.error().message()));
+    auto oldProperties = snapshot.value();
+    QCOMPARE(oldProperties.remove(QStringLiteral("TimeHourCycle")), 1);
+    QCOMPARE(oldProperties.remove(QStringLiteral("TimeLocale")), 1);
+    QCOMPARE(oldProperties.remove(QStringLiteral("TimeLeadingZero")), 1);
+    QCOMPARE(oldProperties.remove(QStringLiteral("TimeShowPeriod")), 1);
+    QCOMPARE(oldProperties.remove(QStringLiteral("TimeShowSeconds")), 1);
+    stopService();
+
+    LegacyTimePropertiesFixture fixture(bus_, oldProperties);
+    QVERIFY(fixture.start());
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QVERIFY(!client.timePreferencesReady());
+    QSignalSpy changed(&client, &HyprShelld::ConfigClient::timePreferencesChanged);
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QVERIFY(fixture.reads > 0);
+    QVERIFY(!client.timePreferencesSupported());
+    QVERIFY(!client.timeShowSecondsSupported());
+    QVERIFY(client.timePreferencesReady());
+    QCOMPARE(changed.count(), 1);
+    QCOMPARE(client.timeHourCycle(), QStringLiteral("12h"));
+    QVERIFY(client.timeLocale().isEmpty());
+    QVERIFY(!client.timeLeadingZero());
+    QVERIFY(client.timeShowPeriod());
+    QCOMPARE(client.barHeight(), oldProperties.value(QStringLiteral("BarHeight")).toUInt());
+    QCOMPARE(client.revision(), saved.value());
+    client.setTimePreferences(QStringLiteral("24h"), QStringLiteral("en_US"), true, false);
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("time-preferences"));
+    QVERIFY(!client.busy());
+    client.resetTimePreferences();
+    QCOMPARE(fixture.unexpectedCalls, 0);
+    QVERIFY(!client.busy());
+
+    fixture.stop();
+    QTRY_VERIFY_WITH_TIMEOUT(!client.available(), 3000);
+    QVERIFY(client.timePreferencesReady());
+    QCOMPARE(client.timeHourCycle(), QStringLiteral("12h"));
+    QVERIFY(client.timeLocale().isEmpty());
+    QVERIFY(!client.timeLeadingZero());
+    QVERIFY(client.timeShowPeriod());
+    QVERIFY(!client.timeShowSeconds());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QVERIFY(client.timePreferencesSupported());
+    QCOMPARE(client.timeHourCycle(), QStringLiteral("24h"));
+    QCOMPARE(client.timeLocale(), QStringLiteral("de_DE"));
+    QVERIFY(client.timeLeadingZero());
+    QVERIFY(!client.timeShowPeriod());
+    QCOMPARE(client.revision(), saved.value());
+  }
+
+  void timePreferencesProjectSaveResetAndReconnect() {
+    QTemporaryDir directory;
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QVERIFY(!client.timePreferencesSupported());
+    QVERIFY(!client.timePreferencesReady());
+    client.setTimePreferences(QStringLiteral("24h"), QStringLiteral("de_DE"), true, false);
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("time-preferences"));
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QVERIFY(client.timePreferencesSupported());
+    QVERIFY(client.timePreferencesReady());
+    QCOMPARE(client.timeHourCycle(), HyprShelld::TimePreferences::systemHourCycle());
+    QVERIFY(client.timeLocale().isEmpty());
+    QVERIFY(!client.timeLeadingZero());
+    QVERIFY(client.timeShowPeriod());
+    const auto appearanceMinute = client.appearanceDarkStartMinute();
+    const auto nightMinute = client.nightLightLightStartMinute();
+    QSignalSpy changed(&client, &HyprShelld::ConfigClient::timePreferencesChanged);
+    client.setTimePreferences(QStringLiteral("24h"), QStringLiteral("ar_EG"), true, false);
+    QVERIFY(client.busy());
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(client.revision(), 1ULL, 3000);
+    QCOMPARE(client.timeHourCycle(), QStringLiteral("24h"));
+    QCOMPARE(client.timeLocale(), QStringLiteral("ar_EG"));
+    QVERIFY(client.timeLeadingZero());
+    QVERIFY(!client.timeShowPeriod());
+    QCOMPARE(changed.count(), 1);
+    QCOMPARE(client.appearanceDarkStartMinute(), appearanceMinute);
+    QCOMPARE(client.nightLightLightStartMinute(), nightMinute);
+    client.setTimePreferences(QStringLiteral("24h"), QStringLiteral("ar_EG"), true, false);
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QCOMPARE(client.revision(), 1ULL);
+    QCOMPARE(changed.count(), 1);
+    client.setTimePreferences(QStringLiteral("24h"), QStringLiteral("en_XX"), false, true);
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidTimePreferences"));
+    QCOMPARE(client.revision(), 1ULL);
+    stopService();
+    QTRY_VERIFY_WITH_TIMEOUT(!client.available(), 3000);
+    QVERIFY(!client.timePreferencesSupported());
+    QVERIFY(client.timePreferencesReady());
+    QCOMPARE(client.timeLocale(), QStringLiteral("ar_EG"));
+    QVERIFY(client.timeLeadingZero());
+    QVERIFY(!client.timeShowPeriod());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QVERIFY(client.timePreferencesSupported());
+    QCOMPARE(client.timeLocale(), QStringLiteral("ar_EG"));
+    QVERIFY(client.timeLeadingZero());
+    QVERIFY(!client.timeShowPeriod());
+    client.resetTimePreferences();
+    QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(client.revision(), 2ULL, 3000);
+    QCOMPARE(client.timeHourCycle(), HyprShelld::TimePreferences::systemHourCycle());
+    QVERIFY(client.timeLocale().isEmpty());
+    QVERIFY(!client.timeLeadingZero());
+    QVERIFY(client.timeShowPeriod());
+  }
+
+  void timePreferencesRejectPartialMalformedAndReusedRevisionUpdates_data() {
+    QTest::addColumn<QVariantMap>("properties");
+    const QVariantMap complete{{"TimeHourCycle", "12h"}, {"TimeLocale", "de_DE"},
+        {"TimeLeadingZero", true}, {"TimeShowPeriod", false}, {"Revision", qulonglong(1)}};
+    for (const auto &key : complete.keys()) {
+      auto partial = complete;
+      partial.remove(key);
+      QTest::newRow(qPrintable(QStringLiteral("missing-") + key)) << partial;
+    }
+    const QVariantMap invalid{{"TimeHourCycle", 12}, {"TimeLocale", false},
+        {"TimeLeadingZero", 1}, {"TimeShowPeriod", QStringLiteral("false")}, {"Revision", 1}};
+    for (auto it = invalid.cbegin(); it != invalid.cend(); ++it) {
+      auto malformed = complete;
+      malformed.insert(it.key(), it.value());
+      QTest::newRow(qPrintable(QStringLiteral("type-") + it.key())) << malformed;
+    }
+    auto badCycle = complete;
+    badCycle.insert(QStringLiteral("TimeHourCycle"), QStringLiteral("automatic"));
+    QTest::newRow("bad-cycle") << badCycle;
+    auto badLocale = complete;
+    badLocale.insert(QStringLiteral("TimeLocale"), QStringLiteral("en_XX"));
+    QTest::newRow("fallback-locale") << badLocale;
+    auto reused = complete;
+    reused.insert(QStringLiteral("Revision"), qulonglong(0));
+    QTest::newRow("reused-revision") << reused;
+    reused.insert(QStringLiteral("TimeHourCycle"), HyprShelld::TimePreferences::systemHourCycle());
+    reused.insert(QStringLiteral("TimeLocale"), QString());
+    QTest::newRow("boolean-only-reused-revision") << reused;
+  }
+
+  void timePreferencesRejectPartialMalformedAndReusedRevisionUpdates() {
+    QFETCH(QVariantMap, properties);
+    QTemporaryDir directory;
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    const auto cycle = client.timeHourCycle();
+    const QStringList invalidated;
+    QVERIFY(QMetaObject::invokeMethod(&client, "propertiesChanged", Qt::DirectConnection,
+        Q_ARG(QString, interfaceName), Q_ARG(QVariantMap, properties), Q_ARG(QStringList, invalidated)));
+    QVERIFY(!client.available());
+    QVERIFY(!client.timePreferencesSupported());
+    QCOMPARE(client.timeHourCycle(), cycle);
+    QVERIFY(client.timeLocale().isEmpty());
+    QVERIFY(!client.timeLeadingZero());
+    QVERIFY(client.timeShowPeriod());
+    QCOMPARE(client.revision(), 0ULL);
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QVERIFY(client.timePreferencesSupported());
+  }
+
+  void timeBooleanPreferencesPublishIndependentChanges() {
+    QTemporaryDir directory;
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+    QSignalSpy changed(&client, &HyprShelld::ConfigClient::timePreferencesChanged);
+    const auto cycle = client.timeHourCycle();
+    qulonglong revision = 0;
+    for (const auto &[leadingZero, showPeriod] :
+         {std::pair{true, true}, std::pair{true, false},
+          std::pair{false, false}, std::pair{false, true}}) {
+      client.setTimePreferences(cycle, QString(), leadingZero, showPeriod);
+      ++revision;
+      QTRY_COMPARE_WITH_TIMEOUT(client.revision(), revision, 3000);
+      QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+      QCOMPARE(client.timeHourCycle(), cycle);
+      QVERIFY(client.timeLocale().isEmpty());
+      QCOMPARE(client.timeLeadingZero(), leadingZero);
+      QCOMPARE(client.timeShowPeriod(), showPeriod);
+      QCOMPARE(changed.count(), static_cast<int>(revision));
+    }
+  }
+
+  void partialTimeSnapshotFailsClosedOnInitialGetAll_data() {
+    QTest::addColumn<QString>("field");
+    QTest::addColumn<QVariant>("value");
+    for (const auto &key : {QStringLiteral("TimeHourCycle"), QStringLiteral("TimeLocale"),
+                           QStringLiteral("TimeLeadingZero"), QStringLiteral("TimeShowPeriod")})
+      QTest::newRow(qPrintable(QStringLiteral("missing-") + key)) << key << QVariant();
+    QTest::newRow("leading-zero-type") << QStringLiteral("TimeLeadingZero") << QVariant(1);
+    QTest::newRow("period-type") << QStringLiteral("TimeShowPeriod") << QVariant(QStringLiteral("true"));
+  }
+
+  void partialTimeSnapshotFailsClosedOnInitialGetAll() {
+    QFETCH(QString, field);
+    QFETCH(QVariant, value);
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QDBusInterface properties(busName, objectPath,
+        QStringLiteral("org.freedesktop.DBus.Properties"), bus_);
+    const QDBusReply<QVariantMap> snapshot = properties.call(QStringLiteral("GetAll"), interfaceName);
+    QVERIFY(snapshot.isValid());
+    auto malformed = snapshot.value();
+    if (value.isValid())
+      malformed.insert(field, value);
+    else
+      malformed.remove(field);
+    stopService();
+    LegacyTimePropertiesFixture fixture(bus_, malformed);
+    QVERIFY(fixture.start());
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(fixture.reads > 0, 3000);
+    QTest::qWait(50);
+    QVERIFY(!client.available());
+    QVERIFY(!client.timePreferencesSupported());
+    QVERIFY(!client.timePreferencesReady());
+    QVERIFY(!client.timeLeadingZero());
+    QVERIFY(client.timeShowPeriod());
+    client.setTimePreferences(QStringLiteral("24h"), QStringLiteral("de_DE"), true, false);
+    client.resetTimePreferences();
+    QVERIFY(!client.busy());
+    QCOMPARE(fixture.unexpectedCalls, 0);
+  }
 
   void colorsAndRecentsProjectIndependentCasChanges() {
     QTemporaryDir directory;

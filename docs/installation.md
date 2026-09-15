@@ -31,12 +31,20 @@ Use Arch Linux x86-64 and the dependency versions in the
 
 The recipe also requires Qt 6.8 or newer with Wayland support, systemd libraries
 257 or newer, hyprpaper 0.8.4 or newer, Hyprwire 0.3.1 or newer, and hyprpicker
-0.4.7 or newer. Native search libraries are required even when file indexing is
+0.4.7 or newer, hyprlock 0.9.6 or newer, hypridle 0.1.8 or newer, and Fontconfig.
+The recipe builds a private Hyprlock 0.9.6 derivative with the coordinated
+[lock-screen controls](lock-login.md#use-the-lock-screen-controls); it does not
+replace the distribution's `hyprlock` executable or PAM policy. Installing
+HyprShelld does not replace your login manager or enable automatic locking.
+Native search libraries are required even when file indexing is
 off. Build and check dependencies are listed in the recipe and
 [source build guide](../tools/BUILDING.md#requirements).
 
 GeoClue is optional for permission-aware current-location schedules. Fixed-time
 schedules and manually entered coordinates do not need it.
+
+WirePlumber is optional for lock-screen volume controls in an existing PipeWire
+user session. Without it, locking and the other available controls still work.
 
 If your distribution packages do not satisfy the recipe, stop and use a
 compatible environment. Do not remove version pins, skip dependency checks,
@@ -61,10 +69,13 @@ makepkg --packagelist
 Keep the source unchanged until the snapshot is prepared. It includes local
 uncommitted product changes, not only the last commit. The generated
 `PKGBUILD` uses a local archive with a fixed checksum; inspect it before
-running `makepkg`. The commands above do not install HyprShelld or dependencies,
+running `makepkg`. The recipe also downloads and checksum-verifies its pinned
+Hyprlock and Hyprlogin sources to build the private native controls and optional
+login frontend. The commands above do not install HyprShelld or dependencies,
 start services, or change your compositor. Keep package checks enabled.
 
-The last command lists the package filename. Save the package and its source
+The last command lists the two package filenames: `hyprshelld` and the optional
+`hyprshelld-login` companion. Save the packages and their source
 snapshot somewhere durable if you want to keep them; the staging directory is
 temporary. See the official [makepkg manual](https://pacman.archlinux.page/makepkg.8.html)
 for the build command's options.
@@ -117,6 +128,30 @@ systemctl --user daemon-reload
 
 This reloads systemd unit files, not Hyprland configuration. Continue with
 [First launch](getting-started.md#first-launch) inside your Hyprland session.
+
+## Optional login companion
+
+Install `hyprshelld-login` only if you want HyprShelld to provide the computer's
+login screen. It requires the matching HyprShelld package, greetd 0.10.3 and
+Polkit. Install the exact companion archive from the same build using your
+normal package workflow; review the proposed transaction first. A graphical
+Polkit authentication agent must be available in your existing desktop when
+you authorize Settings changes. If your desktop does not already provide one,
+install and configure [hyprpolkitagent using its official guide](https://wiki.hypr.land/Hypr-Ecosystem/hyprpolkitagent/).
+Keep an existing working agent instead of starting a second one. HyprShelld
+does not install passwordless administrator rules or replace your current agent.
+
+The package creates a dedicated greeter account and installs a private greetd
+configuration. Installation is not activation: it does not overwrite
+`/etc/greetd/config.toml`, replace `display-manager.service`, restart your
+current login manager or end your session.
+
+Continue in **Settings → Lock & Login** to choose appearance sharing and,
+separately, **Use at next boot…**. Read the
+[login setup, privacy and restoration instructions](lock-login.md#add-the-optional-login-screen)
+before enabling or removing the companion. Preserve a working administrator
+recovery console for deliberate login testing. Do not test activation remotely
+without another way to recover the machine.
 
 ## Source-only and manual installations
 

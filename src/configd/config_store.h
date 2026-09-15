@@ -2,6 +2,8 @@
 
 #include "config/config_values.h"
 #include "config/color_config.h"
+#include "config/idle_lock_config.h"
+#include "config/lock_login_config.h"
 #include "config/search_settings.h"
 #include "config/wallpaper_config.h"
 #include "legacy_workspace_settings.h"
@@ -11,6 +13,7 @@
 #include <QtTypes>
 
 #include <optional>
+#include <functional>
 
 namespace HyprShelld {
 
@@ -67,6 +70,16 @@ struct ConfigState final {
   bool syncHyprlandWindowSpacing =
       ConfigValues::defaultSyncHyprlandWindowSpacing;
   QString appearanceMode = ConfigValues::defaultAppearanceMode;
+  // Older snapshots used a fixed twelve-hour presentation.
+  QString timeHourCycle = QStringLiteral("12h");
+  QString timeLocale;
+  bool timeLeadingZero = false;
+  bool timeShowPeriod = true;
+  bool timeShowSeconds = false;
+  QString fontFamily;
+  QString iconTheme;
+  LockLoginConfig lockLogin;
+  IdleLockConfig idleLock;
   AppearanceAutomationConfig appearanceAutomation;
   NightLightConfig nightLight;
   QStringList launcherFavoriteDesktopIds;
@@ -107,7 +120,8 @@ class ConfigStore final {
 public:
   explicit ConfigStore(ConfigPaths paths);
 
-  [[nodiscard]] ConfigLoadResult load() const;
+  using LegacyTimeSecondsReader = std::function<std::optional<bool>(QString &error)>;
+  [[nodiscard]] ConfigLoadResult load(const LegacyTimeSecondsReader &legacyTimeSecondsReader = {}) const;
   [[nodiscard]] bool
   persist(const ConfigState &current, const ConfigState &next,
           const std::optional<LegacyWorkspaceSettings> &legacyWorkspaceSettings,

@@ -1,4 +1,6 @@
 #include "config_service.h"
+#include "config/time_preferences.h"
+#include "lock_login/presentation.h"
 
 #include "appearance_schedule.h"
 #include "config/appearance_mode.h"
@@ -144,6 +146,16 @@ bool ConfigService::syncHyprlandWindowSpacing() const {
 }
 
 QString ConfigService::appearanceMode() const { return state_.appearanceMode; }
+
+QString ConfigService::timeHourCycle() const { return state_.timeHourCycle; }
+QString ConfigService::timeLocale() const { return state_.timeLocale; }
+bool ConfigService::timeLeadingZero() const { return state_.timeLeadingZero; }
+bool ConfigService::timeShowPeriod() const { return state_.timeShowPeriod; }
+bool ConfigService::timeShowSeconds() const { return state_.timeShowSeconds; }
+QString ConfigService::fontFamily() const { return state_.fontFamily; }
+QString ConfigService::iconTheme() const { return state_.iconTheme; }
+QString ConfigService::lockLoginSettingsJson() const { return lockLoginConfigToJson(state_.lockLogin); }
+QString ConfigService::idleLockSettingsJson() const { return idleLockConfigToJson(state_.idleLock); }
 
 QString ConfigService::appearanceAutomationSource() const {
   return state_.appearanceAutomation.source;
@@ -447,6 +459,141 @@ qulonglong ConfigService::SetAppearanceMode(const QString &mode) {
 
 qulonglong ConfigService::ResetAppearanceMode() {
   return setAppearanceMode(ConfigValues::defaultAppearanceMode);
+}
+
+qulonglong ConfigService::SetTimePreferences(const QString &hourCycle,
+                                            const QString &localeName,
+                                            const bool leadingZero,
+                                            const bool showPeriod) {
+  return setTimePreferences(hourCycle, localeName, leadingZero, showPeriod, state_.timeShowSeconds);
+}
+
+qulonglong ConfigService::setTimePreferences(const QString &hourCycle, const QString &localeName,
+                                             const bool leadingZero, const bool showPeriod,
+                                             const bool showSeconds) {
+  if (!TimePreferences::isValidHourCycle(hourCycle) ||
+      !TimePreferences::isValidLocale(localeName)) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidTimePreferences"),
+                QStringLiteral("Choose 12-hour or 24-hour time and a supported regional time format"));
+    return state_.revision;
+  }
+  if (hourCycle == state_.timeHourCycle && localeName == state_.timeLocale &&
+      leadingZero == state_.timeLeadingZero && showPeriod == state_.timeShowPeriod &&
+      showSeconds == state_.timeShowSeconds)
+    return state_.revision;
+  if (state_.revision == std::numeric_limits<quint64>::max()) {
+    reportError(persistenceError, QStringLiteral("Configuration revision is exhausted"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.timeHourCycle = hourCycle;
+  next.timeLocale = localeName;
+  next.timeLeadingZero = leadingZero;
+  next.timeShowPeriod = showPeriod;
+  next.timeShowSeconds = showSeconds;
+  next.revision = state_.revision + 1;
+  QString error;
+  if (!store_.persist(state_, next, legacyWorkspaceSettings_, error)) {
+    reportError(persistenceError, error);
+    return state_.revision;
+  }
+  const auto previous = state_;
+  state_ = std::move(next);
+  publishChange(previous);
+  return state_.revision;
+}
+
+qulonglong ConfigService::ResetTimePreferences() {
+  return setTimePreferences(TimePreferences::systemHourCycle(), QString(), false, true, false);
+}
+
+qulonglong ConfigService::SetTimeShowSeconds(const bool showSeconds) {
+  return setTimePreferences(state_.timeHourCycle, state_.timeLocale, state_.timeLeadingZero,
+                            state_.timeShowPeriod, showSeconds);
+}
+
+qulonglong ConfigService::persistSharedPreferences(ConfigState next) {
+  if (next == state_) return state_.revision;
+  if (state_.revision == std::numeric_limits<quint64>::max()) {
+    reportError(persistenceError, QStringLiteral("Configuration revision is exhausted"));
+    return state_.revision;
+  }
+  next.revision = state_.revision + 1;
+  QString error;
+  if (!store_.persist(state_, next, legacyWorkspaceSettings_, error)) {
+    reportError(persistenceError, error);
+    return state_.revision;
+  }
+  const auto previous = state_;
+  state_ = std::move(next);
+  publishChange(previous);
+  return state_.revision;
+}
+
+qulonglong ConfigService::SetSharedTypography(const QString &fontFamily, const QString &iconTheme,
+                                              const qulonglong expectedRevision) {
+  if (!isValidSharedTypographyName(fontFamily) || !isValidSharedTypographyName(iconTheme)) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidTypography"),
+                QStringLiteral("Choose a valid font family and icon theme"));
+    return state_.revision;
+  }
+  if (expectedRevision != state_.revision) {
+    reportError(revisionConflictError, QStringLiteral("Settings changed. Load the saved settings before retrying"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.fontFamily = fontFamily;
+  next.iconTheme = iconTheme;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::ResetSharedTypography(const qulonglong expectedRevision) {
+  return SetSharedTypography(QString(), QString(), expectedRevision);
+}
+
+qulonglong ConfigService::SetLockLoginSettings(const QString &json, const qulonglong expectedRevision) {
+  QString error;
+  const auto config = lockLoginConfigFromJson(json, error);
+  if (!config) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidLockLogin"), error);
+    return state_.revision;
+  }
+  error = LockLogin::layoutError(*config, state_.shellBorderEnabled ? state_.shellBorderWidth : 0);
+  if (!error.isEmpty()) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidLockLogin"), error);
+    return state_.revision;
+  }
+  if (expectedRevision != state_.revision) {
+    reportError(revisionConflictError, QStringLiteral("Settings changed. Load the saved settings before retrying"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.lockLogin = *config;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::ResetLockLoginSettings(const qulonglong expectedRevision) {
+  return SetLockLoginSettings(lockLoginConfigToJson(LockLoginConfig()), expectedRevision);
+}
+
+qulonglong ConfigService::SetIdleLockSettings(const QString &json, const qulonglong expectedRevision) {
+  QString error;
+  const auto config = idleLockConfigFromJson(json, error);
+  if (!config) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidIdleLock"), error);
+    return state_.revision;
+  }
+  if (expectedRevision != state_.revision) {
+    reportError(revisionConflictError, QStringLiteral("Settings changed. Load the saved settings before retrying"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.idleLock = *config;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::ResetIdleLockSettings(const qulonglong expectedRevision) {
+  return SetIdleLockSettings(idleLockConfigToJson(IdleLockConfig()), expectedRevision);
 }
 
 qulonglong ConfigService::SetAppearanceAutomation(
@@ -1409,6 +1556,8 @@ void ConfigService::publishRuntimeChange(
   if (!connection_.send(signal)) {
     qWarning() << "Failed to publish appearance runtime change";
   }
+  if (previousEffectiveAppearanceMode != effectiveAppearanceMode_)
+    emit publicationInputsChanged();
 }
 
 void ConfigService::attemptLegacyWorkspaceRetirement() {
@@ -1442,6 +1591,16 @@ void ConfigService::reportError(const QString &name,
 
 void ConfigService::publishChange(const ConfigState &previous) const {
   QVariantMap changed;
+  if (state_.fontFamily != previous.fontFamily || state_.iconTheme != previous.iconTheme) {
+    changed.insert(QStringLiteral("FontFamily"), state_.fontFamily);
+    changed.insert(QStringLiteral("IconTheme"), state_.iconTheme);
+  }
+  if (state_.lockLogin != previous.lockLogin)
+    changed.insert(QStringLiteral("LockLoginSettingsJson"), lockLoginSettingsJson());
+  if (state_.idleLock != previous.idleLock)
+    changed.insert(QStringLiteral("IdleLockSettingsJson"), idleLockSettingsJson());
+  if (state_.timeShowSeconds != previous.timeShowSeconds)
+    changed.insert(QStringLiteral("TimeShowSeconds"), state_.timeShowSeconds);
   if (state_.colors != previous.colors)
     changed.insert(QStringLiteral("ColorsJson"), colorsJson());
   if (state_.recentColors != previous.recentColors)
@@ -1476,6 +1635,15 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   }
   if (state_.appearanceMode != previous.appearanceMode) {
     changed.insert(QStringLiteral("AppearanceMode"), state_.appearanceMode);
+  }
+  if (state_.timeHourCycle != previous.timeHourCycle ||
+      state_.timeLocale != previous.timeLocale ||
+      state_.timeLeadingZero != previous.timeLeadingZero ||
+      state_.timeShowPeriod != previous.timeShowPeriod) {
+    changed.insert(QStringLiteral("TimeHourCycle"), state_.timeHourCycle);
+    changed.insert(QStringLiteral("TimeLocale"), state_.timeLocale);
+    changed.insert(QStringLiteral("TimeLeadingZero"), state_.timeLeadingZero);
+    changed.insert(QStringLiteral("TimeShowPeriod"), state_.timeShowPeriod);
   }
   if (state_.appearanceAutomation != previous.appearanceAutomation) {
     const auto &automation = state_.appearanceAutomation;
@@ -1581,6 +1749,7 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   if (!connection_.send(signal)) {
     qWarning() << "Failed to publish configuration change";
   }
+  emit publicationInputsChanged();
 }
 
 } // namespace HyprShelld

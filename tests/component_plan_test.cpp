@@ -107,6 +107,56 @@ class ComponentPlanTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void timeEnablementAndSettingsAreIndependent()
+    {
+        auto catalog = catalogSnapshotWithLauncher();
+        auto configuration = configurationSnapshotWithLauncher();
+        const auto timeId = QString::fromLatin1(timeComponentId);
+        const auto timeInstanceId = QString::fromLatin1(timeDefaultInstanceId);
+        catalog.listedComponentIds.append(timeId);
+        catalog.entries.insert(timeId, {
+            .componentId = timeId,
+            .componentType = QStringLiteral("bar-widget"),
+            .packageDigest = digestB,
+            .origin = QStringLiteral("system"),
+            .removable = false,
+            .componentApiVersion = QStringLiteral("1.0"),
+            .runtimeKind = QStringLiteral("builtin-v1"),
+            .factory = QString::fromLatin1(timeComponentFactory),
+        });
+        configuration.components.insert(timeId, {
+            .enabled = true, .packageDigest = digestB,
+        });
+        configuration.instances.insert(timeInstanceId, {
+            .componentId = timeId,
+            .enabled = true,
+            .settings = timeDefaultSettings(),
+        });
+        configuration.barLayouts[QStringLiteral("main")].center = {timeInstanceId};
+        const auto enabled = buildSurfacePlan(catalog, configuration);
+        QVERIFY(enabled);
+        QCOMPARE(enabled.value->instances.size(), 3);
+        QCOMPARE(enabled.value->instances.value(timeInstanceId).settings, timeDefaultSettings());
+        configuration.components[timeId].enabled = false;
+        const auto disabled = buildSurfacePlan(catalog, configuration);
+        QVERIFY(disabled);
+        QCOMPARE(disabled.value->instances.size(), 2);
+        QVERIFY(disabled.value->barLayouts.value(QStringLiteral("main")).center.isEmpty());
+        configuration.components[timeId].enabled = true;
+        const auto restored = buildSurfacePlan(catalog, configuration);
+        QVERIFY(restored);
+        QCOMPARE(restored.value->barLayouts.value(QStringLiteral("main")).center,
+            QStringList{timeInstanceId});
+        QVERIFY(restored.value->instances.value(timeInstanceId).settings.isEmpty());
+        for (const auto &key : {QStringLiteral("showSeconds"), QStringLiteral("leadingZero"),
+                               QStringLiteral("showPeriod")}) {
+            configuration.instances[timeInstanceId].settings.insert(key, true);
+            QVERIFY(!buildSurfacePlan(catalog, configuration));
+            configuration.instances[timeInstanceId].settings.remove(key);
+        }
+        catalog.entries[timeId].capabilityIds = {QStringLiteral("shell.time.set")};
+        QVERIFY(!buildSurfacePlan(catalog, configuration));
+    }
     void buildsDefaultEffectivePlan()
     {
         const auto plan = buildSurfacePlan(

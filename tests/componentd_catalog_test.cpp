@@ -83,9 +83,12 @@ private slots:
         const auto launcherId = QString::fromLatin1(
             HyprShelld::Components::launcherComponentId
         );
+        const auto timeId = QString::fromLatin1(
+            HyprShelld::Components::timeComponentId
+        );
         QCOMPARE(
             first.catalog->componentIds(),
-            QStringList({launcherId, workspaceId})
+            QStringList({launcherId, timeId, workspaceId})
         );
         QCOMPARE(
             first.catalog->catalogDigest(),
@@ -125,6 +128,12 @@ private slots:
             )
         );
         QVERIFY(launcher->settingsSchema.isEmpty());
+        const auto *time = first.catalog->find(timeId);
+        QVERIFY(time != nullptr);
+        QCOMPARE(time->manifest.id, timeId);
+        QCOMPARE(time->manifest.runtime.factory, QStringLiteral("time"));
+        QVERIFY(!time->settingsSchema.isEmpty());
+        QVERIFY(time->manifest.requestedCapabilities.isEmpty());
         QCOMPARE(
             first.catalog->catalogDigest(),
             expectedCatalogDigest(*first.catalog)
@@ -155,6 +164,21 @@ private slots:
         );
         QVERIFY(!loaded.ok());
         QVERIFY(loaded.error.contains(QStringLiteral("missing the Launcher")));
+    }
+
+    void missingProtectedTimeIsRejected()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QString error;
+        QVERIFY2(HyprShelld::Tests::createValidCatalog(
+            root.path(), sourceComponentDirectory, error
+        ), qPrintable(error));
+        QDir timeDirectory(HyprShelld::Tests::timeComponentDirectory(root.path()));
+        QVERIFY(timeDirectory.removeRecursively());
+        const auto loaded = HyprShelld::Components::SystemCatalog::load(root.path());
+        QVERIFY(!loaded.ok());
+        QVERIFY(loaded.error.contains(QStringLiteral("missing Time")));
     }
 
     void schemaBytesParticipateInPackageAndCatalogDigests()

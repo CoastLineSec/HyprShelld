@@ -88,7 +88,7 @@ void SearchdSettingsProviderTest::
   QCOMPARE(titles(browse),
            QStringList({QStringLiteral("Bar"), QStringLiteral("Searchd"),
                         QStringLiteral("Appearance"),
-                        QStringLiteral("Input & Gestures")}));
+                        QStringLiteral("Time")}));
   for (const auto &row : browse) {
     QVERIFY(!QUuid::fromString(row.resultId).isNull());
     QCOMPARE(row.matchClass, QStringLiteral("browse"));

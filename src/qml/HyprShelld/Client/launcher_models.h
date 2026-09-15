@@ -73,6 +73,7 @@ signals:
   void countChanged();
 
 private:
+  bool eventFilter(QObject *watched, QEvent *event) override;
   friend class LauncherController;
   friend class LauncherControllerPrivate;
 
@@ -111,6 +112,7 @@ public:
   indexOfCategoryId(const QString &categoryId) const;
 
 private:
+  bool eventFilter(QObject *watched, QEvent *event) override;
   struct Category final {
     QString id;
     QString name;
@@ -151,6 +153,7 @@ signals:
   void countChanged();
 
 private:
+  bool eventFilter(QObject *watched, QEvent *event) override;
   friend class LauncherController;
   friend class LauncherControllerPrivate;
 

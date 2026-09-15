@@ -1,0 +1,11 @@
+[terminal]
+# Preserve the inherited journal descriptors through PAM and session startup.
+# The private system unit owns tty1; greetd does not reconnect stdio to it.
+vt = "none"
+
+[general]
+source_profile = false
+
+[default_session]
+user = "hyprshelld-greeter"
+command = "/usr/lib/hyprshelld/login-greeter-session"

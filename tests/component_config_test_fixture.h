@@ -58,9 +58,22 @@ inline Components::ConfigurationCatalog configurationCatalog(
         QByteArrayView(readBytes(schemaFile))
     );
     Q_ASSERT(parsedSchema);
+    const auto timeSchemaPath = QDir(QFileInfo(schemaFile).absolutePath())
+        .filePath(QStringLiteral("../io.github.coastlinesec.hyprshelld.time/settings.schema.json"));
+    const auto timeSchema = Components::parseSettingsSchema(
+        QByteArrayView(readBytes(timeSchemaPath))
+    );
+    Q_ASSERT(timeSchema);
 
     Components::ConfigurationCatalog catalog;
     catalog.digest = QString(64, QLatin1Char('a'));
+    catalog.entries.insert(QString::fromLatin1(Components::timeComponentId), {
+        .packageDigest = desired.value(QString::fromLatin1(Components::timeComponentId))
+            .toObject().value(QStringLiteral("packageDigest")).toString(),
+        .type = Components::ComponentType::BarWidget,
+        .origin = Components::ComponentOrigin::System,
+        .settingsSchema = *timeSchema.value,
+    });
     catalog.entries.insert(
         QString::fromLatin1(Components::workspaceSwitcherId),
         {

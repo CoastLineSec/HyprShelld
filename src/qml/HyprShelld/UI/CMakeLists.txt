@@ -1,5 +1,6 @@
 set_source_files_properties(
     ShellTheme.qml
+    ShellTime.qml
     PROPERTIES QT_QML_SINGLETON_TYPE TRUE
 )
 
@@ -8,12 +9,22 @@ qt_add_qml_module(
     SHARED
     URI HyprShelld.UI
     SOURCES
+        appearance_identity.cpp
+        appearance_identity.h
+        lock_layout.cpp
+        lock_layout.h
         color_picker_model.cpp
         color_picker_model.h
         color_palette.cpp
         color_palette.h
+        time_formatter.cpp
+        time_formatter.h
+        time_clock.cpp
+        time_clock.h
     QML_FILES
         ShellTheme.qml
+        ShellTime.qml
+        TimeWidget.qml
         ColorPicker.qml
         Bar.qml
         BarHeightControl.qml
@@ -33,6 +44,7 @@ qt_add_qml_module(
 )
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS ShaderTools)
+pkg_check_modules(Fontconfig REQUIRED IMPORTED_TARGET fontconfig)
 qt_add_shaders(hyprshelld-ui wallpaper-transition-shaders
     PREFIX "/qt/qml/HyprShelld/UI"
     FILES shaders/wallpaper-reveal.frag
@@ -46,6 +58,8 @@ target_link_libraries(
         Qt6::QuickControls2
         hyprshelld-color-core
         hyprshelld-component-core
+        hyprshelld-lock-presentation
+        PkgConfig::Fontconfig
 )
 target_include_directories(hyprshelld-ui PRIVATE "${PROJECT_SOURCE_DIR}/src")
 

@@ -1,5 +1,8 @@
+#include <QBuffer>
+#include <QColorSpace>
 #include <QFile>
 #include <QImage>
+#include <QImageWriter>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -37,6 +40,41 @@ class WallpaperImageTest final : public QObject {
         return path;
     }
 private slots:
+    void transitionEncodingIsFastLosslessAndMetadataFree() {
+        QTemporaryDir directory;
+        const auto path = directory.filePath("source.png");
+        QImage expected(96, 64, QImage::Format_RGB32);
+        for (int y = 0; y < expected.height(); ++y) for (int x = 0; x < expected.width(); ++x)
+            expected.setPixel(x, y, qRgb((x * 17 + y) % 256, (y * 29 + x) % 256, (x * y) % 256));
+        QImage source = expected;
+        source.setText("Private source", "Must not survive preparation");
+        source.setColorSpace(QColorSpace::SRgb);
+        QVERIFY(source.save(path));
+        const auto result = prepare(path, expected.size(), "cover", "1.25");
+        QVERIFY2(result.value("valid").toBool(), qPrintable(result.value("message").toString()));
+        QCOMPARE(result.value("identity").toString(), HyprShelld::WallpaperTransitionImages::identityForPath(path));
+        const auto png = QByteArray::fromBase64(result.value("preview").toString().toLatin1());
+        const auto decoded = QImage::fromData(png, "PNG");
+        QCOMPARE(decoded, expected);
+        QVERIFY(!decoded.hasAlphaChannel());
+        QVERIFY(decoded.textKeys().isEmpty());
+        QVERIFY(!decoded.colorSpace().isValid());
+        QCOMPARE(png.left(8), QByteArray::fromHex("89504e470d0a1a0a"));
+        QVERIFY(png.size() > 26);
+        QCOMPARE(static_cast<unsigned char>(png[24]), 8); // Eight-bit RGB, not a palette or alpha raster.
+        QCOMPARE(static_cast<unsigned char>(png[25]), 2);
+        // Assert the encoding policy, not a scheduler-dependent wall-clock deadline.
+        // QTest and the QCoreApplication helper can have different default DPI.
+        expected.setDotsPerMeterX(decoded.dotsPerMeterX());
+        expected.setDotsPerMeterY(decoded.dotsPerMeterY());
+        QByteArray expectedPng;
+        QBuffer buffer(&expectedPng);
+        QVERIFY(buffer.open(QIODevice::WriteOnly));
+        QImageWriter writer(&buffer, "PNG");
+        writer.setCompression(11);
+        QVERIFY(writer.write(expected));
+        QCOMPARE(png, expectedPng);
+    }
     void transitionFitUsesOpaqueRenderSize() {
         QTemporaryDir directory;
         const auto path = directory.filePath("source.png");
@@ -180,6 +218,7 @@ private slots:
         const auto maximum = prepare(path, {4096, 2048}, "cover");
         QVERIFY2(maximum.value("valid").toBool(), qPrintable(maximum.value("message").toString()));
         QCOMPARE(raster(maximum).size(), QSize(4096, 2048));
+        QVERIFY(QByteArray::fromBase64(maximum.value("preview").toString().toLatin1()).size() <= 32 * 1024 * 1024);
     }
     void transitionPairReadinessIdentityAndDiscard() {
         QTemporaryDir directory;

@@ -12,9 +12,9 @@ PanelWindow { // qmllint disable uncreatable-type
     id: root
 
     signal launcherRequested(string outputName)
+    signal timeSettingsRequested()
 
     property var modelData
-    required property date currentTime
     required property bool shellDegraded
     required property string healthSummary
     required property bool failureNoticeActive
@@ -124,7 +124,6 @@ PanelWindow { // qmllint disable uncreatable-type
         shellBorderEnabled: ConfigClient.shellBorderEnabled
         shellBorderWidth: ConfigClient.shellBorderWidth
         shellBorderRadius: ConfigClient.shellBorderRadius
-        currentTime: root.currentTime
         screenName: root.modelData ? root.modelData.name : ""
         configurationAvailable: ConfigClient.available
         startComponent: Component {
@@ -139,6 +138,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 onLauncherRequested: outputName => {
                     root.launcherRequested(outputName);
                 }
+                onTimeSettingsRequested: root.timeSettingsRequested()
             }
         }
         centerComponent: Component {
@@ -153,6 +153,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 onLauncherRequested: outputName => {
                     root.launcherRequested(outputName);
                 }
+                onTimeSettingsRequested: root.timeSettingsRequested()
             }
         }
         endComponent: Component {
@@ -167,6 +168,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 onLauncherRequested: outputName => {
                     root.launcherRequested(outputName);
                 }
+                onTimeSettingsRequested: root.timeSettingsRequested()
             }
         }
         shellDegraded: root.shellDegraded
@@ -175,6 +177,11 @@ PanelWindow { // qmllint disable uncreatable-type
             && root.modelData
             && root.modelData.name === root.failureNoticeScreenName
         failureNoticeText: root.failureNoticeText
+    }
+
+    LoginStartupReporter {
+        surface: bar
+        outputName: root.outputName
     }
 
     Binding {
