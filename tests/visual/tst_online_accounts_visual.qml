@@ -98,6 +98,38 @@ TestCase {
         }
         return value;
     }
+    function registeredAccount(provider, kind, rtl = false) {
+        const identity = provider === "dropbox" ? "dbid:SyntheticAccountId0123456789012345"
+            : provider === "fastmail" ? "u123_456-abc" : "provider-subject-123";
+        const value = {id: "registered", provider, identity,
+            displayName: rtl ? "حساب تجريبي" : "sample@example.invalid",
+            server: provider === "dropbox" ? "https://api.dropboxapi.com" : provider === "fastmail"
+                ? "https://api.fastmail.com" : provider === "google" ? "https://accounts.google.com"
+                : "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0",
+            status: "saved", lastChecked: "2026-09-27T16:30:00.000Z", busy: false, removalPending: false,
+            services: {calendar: service({providerCapability: provider === "dropbox" || provider === "fastmail" ? "not-offered" : "available",
+                    implementation: provider === "dropbox" || provider === "fastmail" ? "not-implemented" : "implemented",
+                    readiness: "ready", authorization: kind === "calendar" ? "authorized" : "not-authorized",
+                    validation: kind === "calendar" ? "valid" : "not-checked", consumerState: "off"}),
+                email: service({providerCapability: provider === "dropbox" ? "not-offered" : "available",
+                    implementation: provider === "dropbox" ? "not-implemented" : "implemented", readiness: "ready",
+                    authorization: kind === "email" ? "authorized" : "not-authorized",
+                    validation: kind === "email" ? "valid" : "not-checked"}),
+                files: service({providerCapability: "available", implementation: provider === "fastmail" ? "not-implemented" : "implemented",
+                    readiness: "ready", authorization: kind === "files" ? "authorized" : "not-authorized",
+                    validation: kind === "files" ? "valid" : "not-checked"})}};
+        if (kind) {
+            const adapters = {google: {calendar: "google-calendar-api", email: "gmail-api", files: "google-drive-api"},
+                microsoft: {calendar: "microsoft-graph-calendar", email: "microsoft-graph-mail", files: "microsoft-graph-files"},
+                fastmail: {email: "fastmail-jmap-mail"}, dropbox: {files: "dropbox-files-api"}};
+            value[kind] = {connectionMethod: "provider-api", adapter: adapters[provider][kind],
+                resourceId: provider === "dropbox" ? "5678" : "opaque-resource-123",
+                displayName: rtl ? "ملفات الحساب" : kind === "files" ? "Provider Files" : "Provider " + kind,
+                authorizedOperations: kind === "email" ? ["read", "send", "write"] : ["read", "write"],
+                lastChecked: "2026-09-27T16:30:00.000Z"};
+        }
+        return value;
+    }
     function test_capture_data() {
         const rows = [];
         for (const mode of ["light", "dark"])
@@ -107,7 +139,11 @@ TestCase {
                 "icloud-add", "yahoo-add", "caldav-add", "calendar-details", "calendar-working", "calendar-unavailable", "fastmail-calendar",
                 "sharing-disclosure", "sharing-pause", "sharing-unconfirmed", "sharing-backend", "sharing-storage", "sharing-active",
                 "standards-overview", "standards-choose", "email-connect", "email-separate", "email-details",
-                "files-connect", "files-nextcloud", "files-details", "service-disconnect"])
+                "files-connect", "files-nextcloud", "files-details", "service-disconnect",
+                "v3-google-calendar", "v3-google-email", "v3-microsoft-files", "v3-fastmail-email",
+                "v3-dropbox-details", "v3-calendar-no-sharing", "v3-google-consent", "v3-microsoft-consent",
+                "v3-fastmail-consent", "v3-dropbox-choose", "v3-dropbox-review", "v3-dropbox-unavailable",
+                "v3-dropbox-disconnect"])
                 for (const rtl of [false, true])
                     rows.push({tag: mode + "-" + state + (rtl ? "-rtl" : "-ltr"), mode, state, rtl});
         return rows;
@@ -127,7 +163,7 @@ TestCase {
         window.page.calendarSharingAvailable = true;
         const standardsState = ["standards-overview", "standards-choose", "email-connect", "email-separate", "email-details",
             "files-connect", "files-nextcloud", "files-details", "service-disconnect"].indexOf(data.state) >= 0;
-        window.page.serviceModelVersion = standardsState ? 2 : 1;
+        window.page.serviceModelVersion = data.state.indexOf("v3-") === 0 ? 3 : standardsState ? 2 : 1;
         if (data.state !== "empty") window.page.accounts = [{
             id: "example", provider: "nextcloud", identity: data.rtl ? "مستخدم-تجريبي" : "sample-user",
             displayName: data.rtl ? "حساب تجريبي" : "Sample User", server: "https://cloud.example.com/nextcloud",
@@ -188,8 +224,47 @@ TestCase {
             const connected = ["standards-overview", "email-details", "files-details", "service-disconnect"].indexOf(data.state) >= 0;
             window.page.accounts = [standardsAccount(provider, connected, data.rtl)];
         }
+        if (data.state.indexOf("v3-") === 0) {
+            const state = data.state;
+            window.page.googleAvailable = true; window.page.microsoftAvailable = true;
+            window.page.fastmailAvailable = true;
+            window.page.dropboxAvailable = state !== "v3-dropbox-unavailable";
+            window.page.calendarSharingAvailable = true;
+            if (state.indexOf("v3-google") === 0 || state === "v3-calendar-no-sharing")
+                window.page.accounts = [registeredAccount("google", state === "v3-google-email" ? "email" : "calendar", data.rtl)];
+            else if (state.indexOf("v3-microsoft") === 0)
+                window.page.accounts = [registeredAccount("microsoft", state === "v3-microsoft-files" ? "files" : "", data.rtl)];
+            else if (state.indexOf("v3-fastmail") === 0)
+                window.page.accounts = [registeredAccount("fastmail", state === "v3-fastmail-email" ? "email" : "", data.rtl)];
+            else if (state === "v3-dropbox-details" || state === "v3-dropbox-disconnect")
+                window.page.accounts = [registeredAccount("dropbox", "files", data.rtl)];
+            else window.page.accounts = [];
+        }
         waitForRendering(window.page); wait(100);
-        if (data.state === "standards-overview" || data.state === "email-details" || data.state === "files-details") {
+        if (data.state.indexOf("v3-") === 0) {
+            if (data.state === "v3-dropbox-choose" || data.state === "v3-dropbox-review"
+                    || data.state === "v3-dropbox-unavailable") {
+                window.page.openAdd("");
+                const dialog = findChild(window, "onlineAccountsAddDialog"); tryCompare(dialog, "opened", true);
+                const picker = findChild(window, "onlineAccountsProvider");
+                picker.currentIndex = picker.providers.indexOf("dropbox");
+                if (data.state !== "v3-dropbox-choose") dialog.reviewing = true;
+            } else if (data.state.indexOf("-consent") >= 0) {
+                window.page.openServiceAuthorization(data.state === "v3-dropbox-consent" ? "files"
+                    : data.state === "v3-fastmail-consent" ? "email"
+                    : data.state === "v3-microsoft-consent" ? "files" : "calendar");
+                tryCompare(findChild(window, "onlineAccountsServiceAuthorizationDialog"), "opened", true);
+            } else if (data.state === "v3-dropbox-disconnect") {
+                window.page.requestServiceDisconnect("files");
+                tryCompare(findChild(window, "onlineAccountsServiceDisconnectDialog"), "opened", true);
+            } else {
+                const scroll = findChild(window, "onlineAccountsScroll");
+                const card = findChild(window, data.state === "v3-google-calendar" || data.state === "v3-calendar-no-sharing"
+                    ? "onlineAccountsCalendars" : data.state.indexOf("-email") >= 0
+                    ? "onlineAccountsEmailService" : "onlineAccountsFilesService");
+                scroll.contentItem.contentY = Math.max(0, card.mapToItem(scroll.contentItem.contentItem, 0, 0).y - 36);
+            }
+        } else if (data.state === "standards-overview" || data.state === "email-details" || data.state === "files-details") {
             const scroll = findChild(window, "onlineAccountsScroll");
             const card = findChild(window, data.state === "files-details" ? "onlineAccountsFilesService" : "onlineAccountsEmailService");
             scroll.contentItem.contentY = Math.max(0, card.mapToItem(scroll.contentItem.contentItem, 0, 0).y - 48);

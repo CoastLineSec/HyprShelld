@@ -137,6 +137,21 @@ Attributes attributes(const QString &account, const QString &generation = {})
 
 bool validCredential(const Credential &credential)
 {
+    if (credential.providerId == "dropbox") {
+        static const QRegularExpression identityPattern(QStringLiteral("\\Adbid:[A-Za-z0-9_-]{1,255}\\z"));
+        if (!credential.loginName.isEmpty() || !credential.password.isEmpty()
+            || !credential.dpopKey.isEmpty() || !credential.nonce.isEmpty() || !credential.oidcNonce.isEmpty()
+            || !credential.authorities.isEmpty() || credential.issuer != "https://api.dropboxapi.com"
+            || credential.clientId.isEmpty() || credential.clientId.size() > 256
+            || !identityPattern.match(credential.identity).hasMatch()
+            || credential.refreshToken.isEmpty() || credential.refreshToken.size() > 16384) return false;
+        for (const auto character : credential.clientId)
+            if (character.unicode() < 0x21 || character.unicode() > 0x7e) return false;
+        for (const auto c : credential.refreshToken)
+            if (static_cast<unsigned char>(c) < 0x21 || static_cast<unsigned char>(c) > 0x7e) return false;
+        return true;
+    }
+    if (!credential.clientId.isEmpty() || !credential.identity.isEmpty()) return false;
     if (credential.providerId == "mail-password") {
         if (!credential.refreshToken.isEmpty() || !credential.dpopKey.isEmpty() || !credential.nonce.isEmpty()
             || !credential.oidcNonce.isEmpty() || !credential.issuer.isEmpty()
@@ -366,6 +381,20 @@ VaultResult parseCredential(const QByteArray &bytes)
     const auto parsed = Components::parseStrictJsonObject(bytes, {32768, 2});
     if (!parsed) return {VaultStatus::Invalid, {}};
     const auto &object = *parsed.value;
+    if (object.value("version") == QJsonValue(8)) {
+        if (object.size() != 6 || object.value("provider") != QJsonValue("dropbox"))
+            return {VaultStatus::Invalid, {}};
+        for (const auto &key : {"clientId", "identity", "refreshToken", "issuer"})
+            if (!object.value(QLatin1String(key)).isString()) return {VaultStatus::Invalid, {}};
+        Credential credential;
+        credential.providerId = "dropbox";
+        credential.clientId = object.value("clientId").toString();
+        credential.identity = object.value("identity").toString();
+        credential.refreshToken = object.value("refreshToken").toString().toUtf8();
+        credential.issuer = object.value("issuer").toString();
+        return validCredential(credential) ? VaultResult{VaultStatus::Ready, credential}
+                                           : VaultResult{VaultStatus::Invalid, {}};
+    }
     if (object.value("version") == QJsonValue(7)) {
         if (object.size() != 6 || object.value("provider") != QJsonValue("mail-password")
             || !object.value("loginName").isString() || !object.value("passwordBase64").isString()
@@ -462,7 +491,11 @@ QByteArray serializeCredential(const Credential &credential)
 {
     if (!validCredential(credential)) return {};
     QJsonObject object;
-    if (credential.providerId == "mail-password") {
+    if (credential.providerId == "dropbox") {
+        object = {{"version", 8}, {"provider", "dropbox"}, {"clientId", credential.clientId},
+            {"identity", credential.identity}, {"refreshToken", QString::fromUtf8(credential.refreshToken)},
+            {"issuer", credential.issuer}};
+    } else if (credential.providerId == "mail-password") {
         QJsonArray authorities;
         for (const auto &authority : credential.authorities) authorities.append(authority);
         object = {{"version", 7}, {"provider", "mail-password"}, {"loginName", credential.loginName},

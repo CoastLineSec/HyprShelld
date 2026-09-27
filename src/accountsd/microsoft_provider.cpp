@@ -21,6 +21,19 @@ constexpr auto keysEndpoint = "https://login.microsoftonline.com/common/discover
 constexpr auto userInfoEndpoint = "https://graph.microsoft.com/oidc/userinfo";
 constexpr auto requestedScopes = "openid profile email offline_access";
 
+QStringList serviceScopes(const QString &kind) {
+  if (kind == QStringLiteral("calendar"))
+    return {QStringLiteral("openid"), QStringLiteral("profile"), QStringLiteral("email"),
+            QStringLiteral("Calendars.ReadWrite")};
+  if (kind == QStringLiteral("email"))
+    return {QStringLiteral("openid"), QStringLiteral("profile"), QStringLiteral("email"),
+            QStringLiteral("Mail.ReadWrite"), QStringLiteral("Mail.Send")};
+  if (kind == QStringLiteral("files"))
+    return {QStringLiteral("openid"), QStringLiteral("profile"), QStringLiteral("email"),
+            QStringLiteral("Files.ReadWrite")};
+  return {};
+}
+
 using OAuthProviderUtils::clear;
 using OAuthProviderUtils::printable;
 using OAuthProviderUtils::identityText;
@@ -29,16 +42,20 @@ QStringList identityScopes() {
   return {QStringLiteral("openid"), QStringLiteral("profile"), QStringLiteral("email")};
 }
 
-QStringList scopes(const QString &value) {
+QStringList scopes(const QString &value, const QString &serviceKind) {
   if (value.size() > 2048)
     return {};
   auto list = value.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+  const auto count = list.size();
   list.removeDuplicates();
+  if (list.size() != count) return {};
   list.removeAll(QStringLiteral("offline_access"));
-  if (list.size() != 3 || !list.contains(QStringLiteral("openid")) ||
-      !list.contains(QStringLiteral("profile")) || !list.contains(QStringLiteral("email")))
+  const auto expected = serviceKind.isEmpty() ? identityScopes() : serviceScopes(serviceKind);
+  if (list.size() != expected.size())
     return {};
-  return identityScopes();
+  for (const auto &scope : expected)
+    if (!list.contains(scope)) return {};
+  return expected;
 }
 
 bool displayText(const QString &value) {
@@ -109,7 +126,26 @@ bool MicrosoftProvider::configured() const { return Accounts::validMicrosoftClie
 bool MicrosoftProvider::busy() const { return stage_ != Stage::Idle; }
 
 void MicrosoftProvider::begin() {
+  beginAuthorization({}, {}, {});
+}
+
+void MicrosoftProvider::beginService(const QString &serviceKind, const QString &expectedIdentity,
+                                     const QString &expectedIssuer) {
+  if (serviceScopes(serviceKind).isEmpty()) {
+    emit failed(QStringLiteral("invalid-credentials"));
+    return;
+  }
+  beginAuthorization(serviceKind, expectedIdentity, expectedIssuer);
+}
+
+void MicrosoftProvider::beginAuthorization(const QString &serviceKind, const QString &expectedIdentity,
+                                            const QString &expectedIssuer) {
   cancel();
+  if (!serviceKind.isEmpty() && (serviceScopes(serviceKind).isEmpty() ||
+      !identityText(expectedIdentity, 255) || !Accounts::validMicrosoftIssuer(expectedIssuer))) {
+    emit failed(QStringLiteral("invalid-credentials"));
+    return;
+  }
   if (!configured()) {
     emit failed(QStringLiteral("provider-unavailable"));
     return;
@@ -129,14 +165,19 @@ void MicrosoftProvider::begin() {
   }
   context_.clientId = options_.clientId;
   context_.nonce = credential_.oidcNonce;
-  scopes_ = identityScopes();
+  scopes_ = serviceKind.isEmpty() ? identityScopes() : serviceScopes(serviceKind);
+  serviceKind_ = serviceKind;
+  expectedSubject_ = expectedIdentity;
+  expectedIssuer_ = expectedIssuer;
   QUrl url(QString::fromLatin1(authorizationEndpoint));
   QUrlQuery query;
   query.addQueryItem(QStringLiteral("client_id"), options_.clientId);
   query.addQueryItem(QStringLiteral("redirect_uri"), redirect_.toString());
   query.addQueryItem(QStringLiteral("response_type"), QStringLiteral("code"));
   query.addQueryItem(QStringLiteral("response_mode"), QStringLiteral("query"));
-  query.addQueryItem(QStringLiteral("scope"), QString::fromLatin1(requestedScopes));
+  query.addQueryItem(QStringLiteral("scope"), serviceKind.isEmpty()
+      ? QString::fromLatin1(requestedScopes)
+      : scopes_.join(QLatin1Char(' ')) + QStringLiteral(" offline_access"));
   query.addQueryItem(QStringLiteral("prompt"), QStringLiteral("select_account"));
   query.addQueryItem(QStringLiteral("state"), QString::fromLatin1(state));
   query.addQueryItem(QStringLiteral("nonce"), credential_.oidcNonce);
@@ -149,13 +190,29 @@ void MicrosoftProvider::begin() {
 }
 
 void MicrosoftProvider::check(const Accounts::ResolvedAccount &account, const Accounts::Credential &credential) {
+  checkAuthorization({}, account, account.grantedScopes, credential);
+}
+
+void MicrosoftProvider::checkService(const QString &serviceKind, const Accounts::ResolvedAccount &account,
+                                      const QStringList &grantedScopes, const Accounts::Credential &credential) {
+  if (serviceScopes(serviceKind).isEmpty()) {
+    emit failed(QStringLiteral("invalid-credentials"));
+    return;
+  }
+  checkAuthorization(serviceKind, account, grantedScopes, credential);
+}
+
+void MicrosoftProvider::checkAuthorization(const QString &serviceKind, const Accounts::ResolvedAccount &account,
+                                            const QStringList &grantedScopes, const Accounts::Credential &credential) {
   cancel();
   if (!configured() || account.clientId != options_.clientId) {
     emit failed(QStringLiteral("provider-unavailable"));
     return;
   }
   if (account.providerId != QStringLiteral("microsoft") || !Accounts::validMicrosoftIssuer(account.server) ||
-      !identityText(account.identity, 255) || !Accounts::validMicrosoftScopes(account.grantedScopes) ||
+      !identityText(account.identity, 255) ||
+      (serviceKind.isEmpty() ? !Accounts::validMicrosoftScopes(grantedScopes)
+                             : grantedScopes != serviceScopes(serviceKind)) ||
       credential.providerId != QStringLiteral("microsoft") || credential.issuer != account.server ||
       !credential.loginName.isEmpty() || !credential.password.isEmpty() ||
       !credential.dpopKey.isEmpty() || !credential.nonce.isEmpty() ||
@@ -164,7 +221,10 @@ void MicrosoftProvider::check(const Accounts::ResolvedAccount &account, const Ac
     return;
   }
   credential_ = credential;
-  scopes_ = account.grantedScopes;
+  scopes_ = grantedScopes;
+  serviceKind_ = serviceKind;
+  expectedSubject_ = account.identity;
+  expectedIssuer_ = account.server;
   refresh_ = true;
   context_.clientId = options_.clientId;
   context_.nonce = credential.oidcNonce;
@@ -198,6 +258,9 @@ void MicrosoftProvider::cancel() {
   identity_ = {};
   redirect_.clear();
   scopes_.clear();
+  serviceKind_.clear();
+  expectedSubject_.clear();
+  expectedIssuer_.clear();
   refresh_ = false;
   fetchedKeys_ = false;
 }
@@ -209,8 +272,14 @@ void MicrosoftProvider::request(Stage stage) {
     return;
   }
   const auto generation = generation_;
-  QUrl url(QString::fromLatin1(stage == Stage::Token ? tokenEndpoint
-                           : stage == Stage::Keys ? keysEndpoint : userInfoEndpoint));
+  QUrl url(stage == Stage::ServiceProbe
+      ? QUrl(serviceKind_ == QStringLiteral("calendar")
+          ? QStringLiteral("https://graph.microsoft.com/v1.0/me/calendars?$top=1&$select=id,name")
+          : serviceKind_ == QStringLiteral("email")
+          ? QStringLiteral("https://graph.microsoft.com/v1.0/me/mailFolders?$top=1&$select=id,displayName")
+          : QStringLiteral("https://graph.microsoft.com/v1.0/me/drives?$top=1&$select=id,name"))
+      : QUrl(QString::fromLatin1(stage == Stage::Token ? tokenEndpoint
+                                  : stage == Stage::Keys ? keysEndpoint : userInfoEndpoint)));
   if (stage == Stage::Token && refresh_) {
     // Refresh grants are not tenant-bound at Microsoft. Keep renewal pinned to
     // the previously verified tenant; this value passed the exact issuer validator.
@@ -219,8 +288,10 @@ void MicrosoftProvider::request(Stage stage) {
   auto request = OAuthProviderUtils::request(url, options_.requestTimeoutMs);
   if (stage == Stage::Token) {
     request.setRawHeader("Content-Type", "application/x-www-form-urlencoded");
+    const QByteArray requested = serviceKind_.isEmpty() ? QByteArray(requestedScopes)
+        : (serviceScopes(serviceKind_).join(QLatin1Char(' ')) + QStringLiteral(" offline_access")).toUtf8();
     QByteArray payload = "client_id=" + QUrl::toPercentEncoding(options_.clientId) +
-                         "&scope=" + QByteArray(requestedScopes).toPercentEncoding();
+                         "&scope=" + requested.toPercentEncoding();
     if (refresh_)
       payload += "&grant_type=refresh_token&refresh_token=" + credential_.refreshToken.toPercentEncoding();
     else
@@ -230,7 +301,7 @@ void MicrosoftProvider::request(Stage stage) {
     reply_ = network_->post(request, payload);
     clear(payload);
   } else {
-    if (stage == Stage::UserInfo)
+    if (stage == Stage::UserInfo || stage == Stage::ServiceProbe)
       request.setRawHeader("Authorization", QByteArray("Bearer ") + accessToken_);
     reply_ = network_->get(request);
   }
@@ -297,6 +368,8 @@ void MicrosoftProvider::finish(QNetworkReply *reply, quint64 generation) {
     keysExpiry_ = QDeadlineTimer(freshness);
     fetchedKeys_ = true;
     verifyIdentity();
+  } else if (stage_ == Stage::ServiceProbe) {
+    completeService(object);
   } else if (stage_ == Stage::UserInfo) {
     const auto subject = object.value(QStringLiteral("sub"));
     const auto email = object.value(QStringLiteral("email"));
@@ -310,7 +383,8 @@ void MicrosoftProvider::finish(QNetworkReply *reply, quint64 generation) {
     if (subject.toString() != identity_.subject) { fail(QStringLiteral("identity-mismatch")); return; }
     identity_.email = email.toString();
     identity_.displayName = name.toString();
-    complete();
+    if (serviceKind_.isEmpty()) complete();
+    else request(Stage::ServiceProbe);
   }
 }
 
@@ -321,6 +395,10 @@ void MicrosoftProvider::acceptTokens(const QJsonObject &object) {
   const auto id = object.value(QStringLiteral("id_token"));
   const auto refresh = object.value(QStringLiteral("refresh_token"));
   const auto granted = object.value(QStringLiteral("scope"));
+  if (!serviceKind_.isEmpty() && !granted.isString()) {
+    fail(QStringLiteral("insufficient-scope"));
+    return;
+  }
   if (!access.isString() || !printable(access.toString().toUtf8(), 16384) ||
       !tokenType.isString() || tokenType.toString().compare(QStringLiteral("Bearer"), Qt::CaseInsensitive) != 0 ||
       !expires.isDouble() || expires.toDouble() <= 0 || expires.toDouble() > 86400 ||
@@ -334,8 +412,11 @@ void MicrosoftProvider::acceptTokens(const QJsonObject &object) {
   // Omission retains the explicitly requested scopes, as defined by Microsoft's
   // token response. An explicit grant must never widen this identity-only slice.
   if (!granted.isUndefined())
-    scopes_ = granted.isString() ? scopes(granted.toString()) : QStringList{};
-  if (!Accounts::validMicrosoftScopes(scopes_)) { fail(QStringLiteral("insufficient-scope")); return; }
+    scopes_ = granted.isString() ? scopes(granted.toString(), serviceKind_) : QStringList{};
+  if (serviceKind_.isEmpty() ? !Accounts::validMicrosoftScopes(scopes_)
+                             : scopes_ != serviceScopes(serviceKind_)) {
+    fail(QStringLiteral("insufficient-scope")); return;
+  }
   accessToken_ = access.toString().toLatin1();
   idToken_ = id.toString().toLatin1();
   if (!refresh.isUndefined())
@@ -360,9 +441,51 @@ void MicrosoftProvider::verifyIdentity() {
     return;
   }
   identity_ = verified;
+  if (!serviceKind_.isEmpty() &&
+      (identity_.subject != expectedSubject_ || identity_.issuer != expectedIssuer_)) {
+    fail(QStringLiteral("identity-mismatch")); return;
+  }
   credential_.issuer = identity_.issuer;
   clear(idToken_);
-  complete();
+  if (serviceKind_.isEmpty()) complete();
+  else request(Stage::ServiceProbe);
+}
+
+void MicrosoftProvider::completeService(const QJsonObject &object) {
+  const auto values = object.value(QStringLiteral("value"));
+  if (!values.isArray() || values.toArray().size() > 1 ||
+      (!values.toArray().isEmpty() && !values.toArray().first().isObject())) {
+    fail(QStringLiteral("invalid-response")); return;
+  }
+  Accounts::RegisteredServiceDetails details;
+  if (!values.toArray().isEmpty()) {
+    const auto row = values.toArray().first().toObject();
+    details.resourceId = row.value(QStringLiteral("id")).toString();
+    details.displayName = row.value(serviceKind_ == QStringLiteral("email")
+        ? QStringLiteral("displayName") : QStringLiteral("name")).toString();
+    if (!identityText(details.resourceId, 1024) ||
+        (!details.displayName.isEmpty() && !displayText(details.displayName))) {
+      fail(QStringLiteral("invalid-response")); return;
+    }
+  }
+  details.authorizedOperations = serviceKind_ == QStringLiteral("email")
+      ? QStringList{QStringLiteral("read"), QStringLiteral("send"), QStringLiteral("write")}
+      : QStringList{QStringLiteral("read"), QStringLiteral("write")};
+  Accounts::RegisteredServiceAuthorization authorization;
+  authorization.providerId = QStringLiteral("microsoft");
+  authorization.identity = identity_.subject;
+  authorization.accountDisplayName = !identity_.email.isEmpty() ? identity_.email
+      : !identity_.displayName.isEmpty() ? identity_.displayName : identity_.subject;
+  authorization.grantedScopes = scopes_;
+  authorization.credential = credential_;
+  authorization.serviceKind = serviceKind_;
+  authorization.adapter = serviceKind_ == QStringLiteral("calendar") ? QStringLiteral("microsoft-graph-calendar")
+      : serviceKind_ == QStringLiteral("email") ? QStringLiteral("microsoft-graph-mail")
+      : QStringLiteral("microsoft-graph-files");
+  authorization.details = details;
+  cancel();
+  emit serviceAuthorized(authorization);
+  clear(authorization.credential.refreshToken); clear(authorization.credential.oidcNonce);
 }
 
 void MicrosoftProvider::complete() {

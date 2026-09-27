@@ -15,12 +15,13 @@ before connecting. Account identity, Calendar, Email and Files are independent:
 | Nextcloud | Browser sign-in; saved accounts can discover CalDAV calendars. | Explicit IMAP and SMTP servers for the actual mailbox host. | WebDAV root check using the retained Nextcloud authorization. |
 | Apple / iCloud | CalDAV with an app-specific password. | Fixed iCloud IMAP/SMTP endpoints with an app-specific password. | iCloud Drive is not connected. |
 | Yahoo | CalDAV with an app password. | Fixed Yahoo IMAP/SMTP endpoints with an app password. | Yahoo Files is not offered. |
-| Fastmail | CalDAV app password, or optional browser account sign-in. | Fixed Fastmail IMAP/SMTP endpoints with an app password. | Fixed Fastmail Files WebDAV root with an app password. |
-| mailbox.org | No dedicated Calendar path in this slice; Custom CalDAV remains available. | Fixed mailbox.org IMAP/SMTP endpoints. | Fixed mailbox.org WebDAV root. |
+| Fastmail | CalDAV app password, or optional browser account sign-in. | A saved browser account can authorize JMAP Mail, or use fixed IMAP/SMTP endpoints with an app password. | Fixed Fastmail Files WebDAV root with an app password. |
+| mailbox.org | Use Custom CalDAV when the account exposes a compatible Calendar endpoint. | Fixed mailbox.org IMAP/SMTP endpoints. | Fixed mailbox.org WebDAV root. |
 | Synology NAS | Calendar is not inferred from NAS login. | Explicit IMAP/SMTP endpoints from an installed mail package. | Explicit HTTPS root from an installed WebDAV Server package. |
 | Custom server | Explicit CalDAV connection when supported. | Explicit IMAP/SMTP endpoints. | Explicit HTTPS WebDAV collection root. |
-| Google | Registration-gated browser identity sign-in only. | Gmail permission is not requested. | Google Drive permission is not requested. |
-| Microsoft | Registration-gated browser identity sign-in only. | Microsoft Mail permission is not requested. | OneDrive permission is not requested. |
+| Google | Registration-gated identity sign-in; a saved account can separately authorize Calendar. | Separate Gmail authorization. | Separate Google Drive authorization. |
+| Microsoft | Registration-gated identity sign-in; a saved account can separately authorize Graph Calendar. | Separate Microsoft Graph Mail authorization. | Separate Microsoft Graph Files authorization. |
+| Dropbox | No Calendar service. | No Email service. | Registration-gated Dropbox Files authorization. |
 
 Each saved account has separate **Calendar**, **Email** and **Files** service
 cards. These cards distinguish what the provider offers from what this build
@@ -28,25 +29,33 @@ implements, what you authorized, whether the connection was checked, and
 whether an application is using it. A successful account sign-in is therefore
 not shown as blanket access to every provider service.
 
-Calendar keeps its existing connection, check and sharing controls. Supported
-Email and Files cards provide explicit **Connect**, **Check**, **Reconnect** and
-**Disconnect** actions. Connecting Email authenticates the configured IMAP and
-SMTP endpoints once; connecting Files reads only the configured WebDAV root's
-metadata and advertised capabilities. Neither action enables a consumer: no
-mail is downloaded or sent, no files are listed or transferred, and no mail
-service, mount, offline sync or Searchd indexing is started. The
+Calendar keeps its existing connection, check and sharing controls for qualified
+CalDAV connections. Registered Google and Microsoft Calendar authorization is
+saved independently; it does not publish an EDS source or enable event sync.
+Supported Email and Files cards provide explicit **Connect**, **Check**,
+**Reconnect** and **Disconnect** actions. Standards-based Email authenticates
+the configured IMAP and SMTP endpoints once; standards-based Files reads only
+the configured WebDAV root's metadata. Provider API checks read bounded account,
+mailbox, calendar-root, drive-root or cursor metadata. None enables a consumer:
+no events or mail are downloaded, no message is sent, no files are listed or
+transferred, and no mail service, mount, offline sync or Searchd indexing is
+started. The
 **Security & connection** card identifies the sign-in method, server, local
 secret-storage state and last successful check.
 
-Google, Microsoft and Fastmail's optional browser sign-in require the corresponding
-HyprShelld native app registration. Settings explains when one is unavailable;
-calendar app-password connections and Nextcloud remain available. Real-provider
-interoperability still requires qualification with an authorized account.
+Google, Microsoft, Fastmail and Dropbox browser authorization require the
+corresponding project-owned HyprShelld native app registration. Settings explains
+when one is unavailable; calendar app-password connections, standards-based
+services and Nextcloud remain available. One missing registration never blocks
+an unrelated provider. Real-provider interoperability and provider consent
+approval still require qualification with authorized test accounts.
 
-**A verified calendar connection is not event synchronization.** HyprShelld saves
-the authenticated calendar principal, calendar home and available calendar names;
-event downloading requires a separate **Enable calendar sharing** confirmation.
-With the qualified calendar backend, shared sources are available to
+**A verified calendar connection is not event synchronization.** CalDAV
+connections save the authenticated principal, calendar home and available
+calendar names; event downloading requires a separate **Enable calendar
+sharing** confirmation. Registered Google and Microsoft connections retain only
+provider API authorization and bounded root metadata, with no sharing control.
+With the qualified CalDAV backend, shared sources are available to
 [Calendard](calendard.md) and compatible same-user EDS calendar clients. Email
 and Files connection checks remain metadata/authentication probes until a future
 consumer is separately enabled; contacts are not accessed. You do not need a
@@ -321,6 +330,67 @@ authorization starts again; interrupted renewal of a saved connection requires
 **Reconnect**, as explained below. Local cancellation does not guarantee that
 Fastmail revoked an authorization already approved in the browser.
 
+## Authorize a provider service
+
+After saving a Google or Microsoft identity, select the account and use
+**Connect Calendar**, **Connect Email** or **Connect Files** on the matching
+service card. A saved Fastmail browser account can similarly use **Connect
+Email** for JMAP Mail. Each action opens a separate consent review and requests
+exactly one service:
+
+| Provider service | Requested access | Validation performed before saving |
+| --- | --- | --- |
+| Google Calendar | Identity plus Calendar read/write | Bounded calendar-list metadata request; no event is read. |
+| Gmail | Identity plus Gmail modify access | Gmail profile metadata; no message is read or sent. |
+| Google Drive | Identity plus Drive read/write | Drive account/storage metadata; no file is listed or transferred. |
+| Microsoft Calendar | Identity plus `Calendars.ReadWrite` | Bounded Graph calendar metadata; no event is read. |
+| Microsoft Mail | Identity plus `Mail.ReadWrite` and `Mail.Send` | Bounded Graph mail-folder metadata; no message is read or sent. |
+| Microsoft Files | Identity plus `Files.ReadWrite` | Bounded Graph drive metadata; no file is listed or transferred. |
+| Fastmail Email | JMAP Core, Mail and Submission | JMAP session and personal Mail/Submission capabilities; no mailbox or message is read. |
+
+Finish the browser flow with the same provider account shown in Settings. A
+different Google subject, Microsoft subject/tenant, or Fastmail personal account
+ID is rejected. The old service connection remains usable unless and until the
+same identity, exact permission set, bounded metadata probe, keyring write and
+local metadata save all succeed. Authorizing one service does not broaden the
+other two.
+
+Use the service card's **Check** action to repeat its identity and metadata
+validation. **Reauthorize** verifies and securely stores a replacement before
+retiring the old local credential. **Disconnect** removes only that local
+service connection; it neither deletes provider data nor guarantees provider-side
+revocation. Use the provider's connected-app controls when remote revocation is
+also required.
+
+Fastmail Calendar and Files remain app-password CalDAV and WebDAV connections.
+Fastmail's public OAuth material does not establish a safe OAuth-to-DAV scope
+mapping, so Settings does not pretend that its JMAP authorization covers those
+protocols.
+
+## Connect Dropbox Files
+
+In a build configured for Dropbox sign-in:
+
+1. Open **Online Accounts**, choose **Add account**, then select **Dropbox**.
+2. Choose **Files**, review the access disclosure and continue in your browser.
+3. Complete Dropbox sign-in, two-factor authentication and consent on the
+   computer running Settings.
+4. Return to Settings and wait for account/root validation and secure saving.
+
+Dropbox is a Files-only account in HyprShelld. It requests account identity,
+file metadata read, file content read and file content write permissions. The
+initial check reads the current account and obtains a root metadata cursor; it
+does not enumerate folders, download or upload a file, create a mount, start a
+sync job, or enable Searchd indexing. The provider's Full Dropbox versus App
+Folder access model is fixed by the project registration and is not silently
+changed by a Settings toggle.
+
+The saved identity is Dropbox's stable `dbid:` account identifier. Reconnecting
+with another Dropbox account is rejected. Client registration belongs to the
+build; do not paste an app key, access token or exported credential into Settings.
+If the matching registration is absent, Dropbox is shown as unavailable while
+all unrelated providers and saved local-removal actions continue to work.
+
 ## Check or reconnect
 
 Select an account to view its identity and per-service details. **Check
@@ -356,12 +426,14 @@ remains usable only while the server accepts it. Revocation or server policy
 changes can require reconnecting. HyprShelld does not periodically contact the
 server just to keep an account status green.
 
-Google and Microsoft checks renew authorization and verify the same account
-identity. Renewal does not add content permissions or run periodic background
-checks. Revocation, expiration, provider restrictions, or an interrupted token
-replacement can require **Reconnect**. A saved connection is bound to its
-original app registration; a different build's registration cannot silently
-take it over. Local removal remains available.
+Google and Microsoft account checks renew their identity grant and verify the
+same account identity. Calendar, Email and Files checks use their own service
+grants and bounded metadata probes. Renewal never adds another service or starts
+periodic background work. Revocation, expiration, provider restrictions, or an
+interrupted token replacement can require **Reconnect** or service-specific
+**Reauthorize**. A saved connection is bound to its original app registration;
+a different build's registration cannot silently take it over. Local removal
+and service disconnection remain available.
 
 For Microsoft, reconnect with the original account and organization. If your
 organization now requires interaction or renewed consent, **Reconnect** returns
@@ -377,6 +449,11 @@ network outage or cancellation. A successful reconnection keeps the local accoun
 ID; a different personal account cannot replace it. This conservative recovery
 does not claim that a remote grant has been revoked.
 
+Fastmail JMAP Email renewal follows the same single-use refresh-credential rule
+as its core account authorization. Dropbox Files checks validate the same
+`dbid:` identity and root namespace before accepting renewed authorization.
+Neither check lists content.
+
 Calendar credentials do not use OAuth refresh tokens. **Check calendars**
 repeats discovery with the saved credential. **Reconnect calendars** replaces an
 attached calendar credential only after the same calendar principal is verified;
@@ -390,7 +467,8 @@ account through its browser flow, then reconnect its calendars.
 
 ## Remove a local connection
 
-To remove only Email or Files, use **Disconnect** in that service card and
+To remove only a registered Calendar authorization, Email or Files, use
+**Disconnect** in that service card and
 confirm. HyprShelld deletes only that service binding and credentials no longer
 referenced by another connection. Other services under the account remain. If
 the disconnected service was the only reason for a standards-only local account
@@ -433,6 +511,9 @@ provider-side authorization. Revoke that access separately:
   tokens → Manage app passwords and access**, select the connected app and choose
   **Remove access**. Fastmail's [connected-app access instructions](https://www.fastmail.help/hc/en-us/articles/15869557281295-Connecting-AI-tools-via-Fastmail-s-MCP-server)
   describe these account controls. Local removal does not perform that remote action.
+- For Dropbox, open the connected-app section of Dropbox account security and
+  remove HyprShelld. Local removal does not delete remote files or revoke an
+  authorization that Dropbox still lists.
 
 Do the same if you approved a browser flow but cancelled before HyprShelld saved
 it; local cancellation cannot guarantee remote revocation.
@@ -473,9 +554,10 @@ an unchecked password is never saved as a successful connection.
 - **Generic IMAP/SMTP and WebDAV:** these are independent service connections.
   Successful Calendar discovery never authorizes them, and successful endpoint
   authentication never enables a mail or file consumer.
-- **Dropbox, Google Drive, OneDrive and iCloud Drive:** their native or
-  provider-specific Files authorization is not part of this standards slice.
-  No generic WebDAV badge is shown for a service that does not offer WebDAV.
+- **Google Drive, Microsoft Files and Dropbox:** these use their native APIs,
+  not a fabricated WebDAV endpoint. iCloud Drive remains outside the implemented
+  connection set. No generic WebDAV badge is shown for a provider that does not
+  offer WebDAV.
 - **GNOME Calendar and other clients:** saving a HyprShelld connection does not
   enable event sharing. After explicit sharing and successful backend setup,
   compatible applications using the same user's EDS registry can access those
@@ -489,8 +571,10 @@ adapter and the provider offers a supported standards route.
 ## Share calendars with applications
 
 1. Select an account with a verified calendar connection. Nextcloud, iCloud,
-   Yahoo, Fastmail and compatible custom CalDAV connections can provide calendars;
-   Google and Microsoft identity-only connections cannot.
+   Yahoo, Fastmail and compatible custom CalDAV connections can provide calendars.
+   Registered Google and Microsoft Calendar access is retained for a native
+   provider consumer; the connection is not published to EDS and does not
+   enable event sharing.
 2. Choose **Enable calendar sharing** and review the disclosure. Sharing downloads
    personal event data and exposes those calendars to compatible applications
    running as your Unix user, including Calendard and EDS-based calendar clients.

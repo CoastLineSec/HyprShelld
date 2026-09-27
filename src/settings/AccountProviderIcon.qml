@@ -15,6 +15,7 @@ Item {
     readonly property real tileRadius: tileSize / 4
     readonly property int rasterSize: Math.ceil(tileSize * Math.max(1, Screen.devicePixelRatio))
     readonly property color tileColor: provider === "nextcloud" ? "#0082c9"
+        : provider === "dropbox" ? "#0061ff"
         : provider === "yahoo" ? "#6001d2"
         : provider === "mailbox" ? "#f2a900"
         : provider === "synology" ? "#465461"
@@ -99,6 +100,37 @@ Item {
             const w = logo.implicitWidth * factor;
             const h = logo.implicitHeight * factor;
             ctx.drawImage(root.logoSource, (width - w) / 2, (height - h) / 2, w, h);
+        }
+    }
+    Loader {
+        objectName: "accountProviderDropbox"
+        anchors.centerIn: parent
+        width: 40
+        height: 40
+        scale: root.tileSize / 40
+        active: root.provider === "dropbox"
+        visible: active
+        sourceComponent: Component {
+            Item {
+                Accessible.ignored: true
+                Repeater {
+                    model: 4
+                    Rectangle {
+                        required property int index
+                        width: 10; height: 8
+                        x: 8 + (index % 2) * 12 + (index > 1 ? 3 : 0)
+                        y: 9 + Math.floor(index / 2) * 10
+                        rotation: 45
+                        radius: 1
+                        color: "#ffffff"
+                    }
+                }
+                Rectangle {
+                    x: 15; y: 28; width: 10; height: 7
+                    rotation: 45; radius: 1
+                    color: "#ffffff"
+                }
+            }
         }
     }
     Loader {
@@ -229,7 +261,7 @@ Item {
     Rectangle {
         objectName: "accountProviderFallback"
         anchors.fill: tile
-        visible: root.logoSource.toString().length === 0 && root.provider !== "caldav"
+        visible: root.logoSource.toString().length === 0 && root.provider !== "caldav" && root.provider !== "dropbox"
             && root.provider !== "mailbox" && root.provider !== "synology" && root.provider !== "custom"
             && root.provider !== "webdav"
         radius: root.tileRadius

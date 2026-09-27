@@ -33,7 +33,11 @@ public:
   QString clientId() const { return options_.clientId; }
   bool busy() const;
   void begin();
+  void beginService(const QString &serviceKind, const QString &expectedIdentity,
+                    const QString &expectedIssuer);
   void check(const Accounts::ResolvedAccount &, const Accounts::Credential &);
+  void checkService(const QString &serviceKind, const Accounts::ResolvedAccount &,
+                    const QStringList &grantedScopes, const Accounts::Credential &);
   void cancel();
 
 signals:
@@ -42,16 +46,22 @@ signals:
   void authenticated(const QString &subject, const QString &displayName,
                      bool emailVerified, const QStringList &grantedScopes,
                      const HyprShelld::Accounts::Credential &credential);
+  void serviceAuthorized(const HyprShelld::Accounts::RegisteredServiceAuthorization &authorization);
   void failed(const QString &code);
 
 private:
-  enum class Stage { Idle, Browser, Token, Keys, UserInfo };
+  enum class Stage { Idle, Browser, Token, Keys, UserInfo, ServiceProbe };
+  void beginAuthorization(const QString &serviceKind, const QString &expectedIdentity,
+                          const QString &expectedIssuer);
+  void checkAuthorization(const QString &serviceKind, const Accounts::ResolvedAccount &,
+                          const QStringList &grantedScopes, const Accounts::Credential &);
   void request(Stage stage);
   void readAvailable(QNetworkReply *, quint64 generation);
   void finish(QNetworkReply *, quint64 generation);
   void acceptTokens(const QJsonObject &object);
   void verifyIdentity();
   void complete();
+  void completeService(const QJsonObject &object);
   void fail(const QString &code);
 
   QPointer<QNetworkAccessManager> network_;
@@ -74,6 +84,9 @@ private:
   QDeadlineTimer keysExpiry_{0};
   Accounts::Credential credential_;
   QStringList scopes_;
+  QString serviceKind_;
+  QString expectedSubject_;
+  QString expectedIssuer_;
   MicrosoftCrypto::IdTokenContext context_;
   MicrosoftCrypto::Identity identity_;
 };

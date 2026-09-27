@@ -9,6 +9,7 @@
 #include "accountsd/mail_types.h"
 #include "accountsd/webdav_provider.h"
 #include "accountsd/webdav_types.h"
+#include "accountsd/dropbox_provider.h"
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -18,6 +19,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QSignalSpy>
+#include <QTcpServer>
 #include <QTemporaryDir>
 #include <QUuid>
 #include <QtTest>
@@ -46,6 +48,11 @@ using namespace HyprShelld;
 using namespace HyprShelld::Accounts;
 namespace {
 QString requestId() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
+quint16 availableLoopbackPort() {
+    QTcpServer reservation;
+    if (!reservation.listen(QHostAddress::LocalHost, 0)) return 0;
+    return reservation.serverPort();
+}
 class HeldReply final : public QNetworkReply {
 public:
     HeldReply(const QNetworkRequest &request, QObject *parent) : QNetworkReply(parent) {
@@ -138,6 +145,7 @@ class AccountsServiceTest final : public QObject {
     std::shared_ptr<FakeMailProbeBackend> mailBackend_;
     std::shared_ptr<MailProbe> mailProbe_;
     std::unique_ptr<WebDavProvider> webdav_;
+    std::unique_ptr<DropboxProvider> dropbox_;
     std::shared_ptr<FakeVault> vault_;
     std::unique_ptr<AccountsService> service_;
     QString path_;
@@ -163,7 +171,7 @@ class AccountsServiceTest final : public QObject {
         return *binding;
     }
     void createService() {
-        service_ = std::make_unique<AccountsService>(QDBusConnection("no-session"), path_, vault_, provider_.get(), nullptr, google_.get(), microsoft_.get(), fastmail_.get(), caldav_.get(), mailProbe_, webdav_.get());
+        service_ = std::make_unique<AccountsService>(QDBusConnection("no-session"), path_, vault_, provider_.get(), nullptr, google_.get(), microsoft_.get(), fastmail_.get(), caldav_.get(), mailProbe_, webdav_.get(), dropbox_.get());
     }
     static CalDavDiscovery calendarDiscovery(const QString &preset = "caldav", const QString &identity = "alice") {
         const auto server = CalDavProvider::canonicalServer(preset,
@@ -237,6 +245,53 @@ class AccountsServiceTest final : public QObject {
         credential.issuer = "https://accounts.google.com";
         return credential;
     }
+    RegisteredServiceAuthorization registered(const QString &provider, const QString &kind,
+                                                const QString &identity) const {
+        RegisteredServiceAuthorization result;
+        result.providerId = provider;
+        result.serviceKind = kind;
+        result.identity = identity;
+        result.accountDisplayName = QStringLiteral("Registered account");
+        result.details.resourceId = provider == QStringLiteral("dropbox") ? QStringLiteral("12345")
+            : QStringLiteral("resource-1");
+        result.details.displayName = QStringLiteral("Registered service");
+        result.details.authorizedOperations = kind == QStringLiteral("email")
+            ? QStringList{QStringLiteral("read"), QStringLiteral("send"), QStringLiteral("write")}
+            : QStringList{QStringLiteral("read"), QStringLiteral("write")};
+        if (provider == QStringLiteral("google")) {
+            result.credential = googleCredential();
+            result.grantedScopes = {QStringLiteral("openid"), QStringLiteral("email"),
+                kind == QStringLiteral("calendar") ? QStringLiteral("https://www.googleapis.com/auth/calendar")
+                    : kind == QStringLiteral("email") ? QStringLiteral("https://www.googleapis.com/auth/gmail.modify")
+                    : QStringLiteral("https://www.googleapis.com/auth/drive")};
+            result.adapter = kind == QStringLiteral("calendar") ? QStringLiteral("google-calendar-api")
+                : kind == QStringLiteral("email") ? QStringLiteral("gmail-api") : QStringLiteral("google-drive-api");
+        } else if (provider == QStringLiteral("microsoft")) {
+            result.credential = microsoftCredential();
+            result.grantedScopes = {QStringLiteral("openid"), QStringLiteral("profile"), QStringLiteral("email")};
+            if (kind == QStringLiteral("calendar")) result.grantedScopes.append(QStringLiteral("Calendars.ReadWrite"));
+            else if (kind == QStringLiteral("email")) result.grantedScopes.append({QStringLiteral("Mail.ReadWrite"), QStringLiteral("Mail.Send")});
+            else result.grantedScopes.append(QStringLiteral("Files.ReadWrite"));
+            result.adapter = kind == QStringLiteral("calendar") ? QStringLiteral("microsoft-graph-calendar")
+                : kind == QStringLiteral("email") ? QStringLiteral("microsoft-graph-mail")
+                : QStringLiteral("microsoft-graph-files");
+        } else if (provider == QStringLiteral("fastmail")) {
+            result.credential = fastmailCredential();
+            result.grantedScopes = {QStringLiteral("urn:ietf:params:jmap:core"),
+                QStringLiteral("urn:ietf:params:jmap:mail"), QStringLiteral("urn:ietf:params:jmap:submission")};
+            result.adapter = QStringLiteral("fastmail-jmap-mail");
+        } else {
+            result.credential.providerId = QStringLiteral("dropbox");
+            result.credential.issuer = QStringLiteral("https://api.dropboxapi.com");
+            result.credential.clientId = dropbox_->clientId();
+            result.credential.identity = identity;
+            result.credential.refreshToken = "sentinel-dropbox-refresh";
+            result.grantedScopes = {QStringLiteral("account_info.read"), QStringLiteral("files.metadata.read"),
+                QStringLiteral("files.content.read"), QStringLiteral("files.content.write")};
+            result.adapter = QStringLiteral("dropbox-files-api");
+        }
+        return result;
+    }
     void addGoogle(const QString &subject = "subject-alice") {
         QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
         QVERIFY(service_->BeginGoogle(requestId(), {}));
@@ -301,6 +356,12 @@ private slots:
         mailBackend_ = std::make_shared<FakeMailProbeBackend>();
         mailProbe_ = std::make_shared<MailProbe>(mailBackend_);
         webdav_ = std::make_unique<WebDavProvider>(network_.get(), WebDavProvider::Options{});
+        DropboxProvider::Options dropboxOptions;
+        dropboxOptions.clientId = "synthetic-dropbox-client";
+        dropboxOptions.redirectPort = availableLoopbackPort();
+        QVERIFY(dropboxOptions.redirectPort >= 1024);
+        dropbox_ = std::make_unique<DropboxProvider>(network_.get(), dropboxOptions);
+        QVERIFY(dropbox_->configured());
         vault_ = std::make_shared<FakeVault>();
         createService();
     }
@@ -308,16 +369,198 @@ private slots:
         failNextDirectorySync = false;
         vault_->holdWrite = false;
         service_.reset(); provider_.reset(); google_.reset(); microsoft_.reset(); fastmail_.reset();
-        caldav_.reset(); webdav_.reset(); mailProbe_.reset(); mailBackend_.reset(); network_.reset();
+        caldav_.reset(); webdav_.reset(); dropbox_.reset(); mailProbe_.reset(); mailBackend_.reset(); network_.reset();
     }
 
     void readsNeverTouchVaultOrProvider() {
         const auto snapshot = QJsonDocument::fromJson(service_->GetSnapshot().toUtf8()).object();
-        QCOMPARE(snapshot.value("serviceModelVersion").toInt(), 2);
+        QCOMPARE(snapshot.value("serviceModelVersion").toInt(), 3);
+        QVERIFY(snapshot.value("dropboxAvailable").toBool());
         QCOMPARE(snapshot.value("accounts").toArray().size(), 0);
         QCOMPARE(vault_->calls.load(), 0);
         QVERIFY(!provider_->busy());
         QVERIFY(!QFile::exists(path_));
+    }
+    void registeredGoogleCalendarIsIndependentAndNeverEnablesEds() {
+        addGoogle();
+        const auto before = AccountStore(path_).load().snapshot;
+        const auto account = resolved(before, 0);
+        const auto primary = findGrant(before, before.accounts.first().primaryGrantId)->credential;
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginServiceAuthorization(requestId(), account.id, QStringLiteral("calendar")));
+        QTRY_VERIFY(google_->busy());
+        google_->cancel();
+        emit google_->serviceAuthorized(registered(QStringLiteral("google"), QStringLiteral("calendar"), account.identity));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+        const auto saved = AccountStore(path_).load().snapshot;
+        QVERIFY(validAccountSnapshot(saved));
+        QCOMPARE(saved.accounts.size(), 1);
+        QCOMPARE(saved.accounts.first().primaryGrantId, before.accounts.first().primaryGrantId);
+        QCOMPARE(findGrant(saved, saved.accounts.first().primaryGrantId)->credential, primary);
+        QVERIFY(findCalendarConnection(saved, account.id)->registered.has_value());
+        QVERIFY(saved.consumerBindings.isEmpty());
+        const auto row = accounts().first().toObject();
+        const auto calendar = row.value("calendar").toObject();
+        QCOMPARE(calendar.value("connectionMethod").toString(), QString("provider-api"));
+        QCOMPARE(calendar.value("adapter").toString(), QString("google-calendar-api"));
+        QCOMPARE(calendar.value("resourceId").toString(), QString("resource-1"));
+        QVERIFY(!row.value("calendarSharing").toObject().value("enabled").toBool());
+        const auto state = row.value("services").toObject().value("calendar").toObject();
+        QCOMPARE(state.value("authorization").toString(), QString("authorized"));
+        QCOMPARE(state.value("consumerState").toString(), QString("off"));
+        QCOMPARE(state.value("syncHealth").toString(), QString("not-running"));
+        QVERIFY(!service_->SetCalendarSharing(requestId(), account.id, true));
+        QVERIFY(service_->DisconnectCalendars(requestId(), account.id));
+        QTRY_COMPARE(completed.size(), 2);
+        QCOMPARE(completed[1][2].toString(), QString());
+        QCOMPARE(AccountStore(path_).load().snapshot.accounts.size(), 1);
+        QVERIFY(!findCalendarConnection(AccountStore(path_).load().snapshot, account.id));
+        QCOMPARE(vault_->size(), 1);
+    }
+    void registeredDropboxFilesOwnsItsAccountAndCanDisconnect() {
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginDropboxFiles(requestId(), {}));
+        QTRY_VERIFY(dropbox_->busy());
+        dropbox_->cancel();
+        emit dropbox_->serviceAuthorized(registered(QStringLiteral("dropbox"), QStringLiteral("files"),
+            QStringLiteral("dbid:alice_1")));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+        const auto saved = AccountStore(path_).load().snapshot;
+        QCOMPARE(saved.accounts.size(), 1);
+        QVERIFY(validAccountSnapshot(saved));
+        const auto account = resolved(saved, 0);
+        QCOMPARE(account.providerId, QString("dropbox"));
+        QVERIFY(account.registeredFiles.has_value());
+        QCOMPARE(account.clientId, dropbox_->clientId());
+        QCOMPARE(saved.accounts.first().primaryGrantId, findFilesConnection(saved, account.id)->grantIds.first());
+        const auto files = accounts().first().toObject().value("files").toObject();
+        QCOMPARE(files.value("connectionMethod").toString(), QString("provider-api"));
+        QVERIFY(files.value("quotaAvailableBytes").isNull());
+        QVERIFY(!service_->BeginServiceAuthorization(requestId(), account.id, QStringLiteral("calendar")));
+        QVERIFY(service_->DisconnectFiles(requestId(), account.id));
+        QTRY_COMPARE(completed.size(), 2);
+        QCOMPARE(completed[1][2].toString(), QString());
+        QCOMPARE(AccountStore(path_).load().snapshot.accounts.size(), 0);
+        QCOMPARE(vault_->size(), 0);
+    }
+    void registeredServiceAuthorizationData_data() {
+        QTest::addColumn<QString>("providerId");
+        QTest::addColumn<QString>("kind");
+        QTest::newRow("google-email") << QString("google") << QString("email");
+        QTest::newRow("google-files") << QString("google") << QString("files");
+        QTest::newRow("microsoft-calendar") << QString("microsoft") << QString("calendar");
+        QTest::newRow("microsoft-email") << QString("microsoft") << QString("email");
+        QTest::newRow("microsoft-files") << QString("microsoft") << QString("files");
+        QTest::newRow("fastmail-email") << QString("fastmail") << QString("email");
+    }
+    void registeredServiceAuthorizationData() {
+        QFETCH(QString, providerId);
+        QFETCH(QString, kind);
+        if (providerId == QStringLiteral("google")) addGoogle();
+        else if (providerId == QStringLiteral("microsoft")) addMicrosoft();
+        else addFastmail();
+        const auto before = AccountStore(path_).load().snapshot;
+        const auto account = resolved(before, 0);
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginServiceAuthorization(requestId(), account.id, kind));
+        if (providerId == QStringLiteral("google")) QTRY_VERIFY(google_->busy());
+        else if (providerId == QStringLiteral("microsoft")) QTRY_VERIFY(microsoft_->busy());
+        else QTRY_VERIFY(fastmail_->busy());
+        const auto authorization = registered(providerId, kind, account.identity);
+        if (providerId == QStringLiteral("google")) {
+            google_->cancel(); emit google_->serviceAuthorized(authorization);
+        } else if (providerId == QStringLiteral("microsoft")) {
+            microsoft_->cancel(); emit microsoft_->serviceAuthorized(authorization);
+        } else {
+            fastmail_->cancel(); emit fastmail_->serviceAuthorized(authorization);
+        }
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+        const auto after = AccountStore(path_).load().snapshot;
+        QVERIFY(validAccountSnapshot(after));
+        QCOMPARE(after.accounts.first().primaryGrantId, before.accounts.first().primaryGrantId);
+        const auto *connection = kind == QStringLiteral("calendar") ? findCalendarConnection(after, account.id)
+            : kind == QStringLiteral("email") ? findEmailConnection(after, account.id)
+            : findFilesConnection(after, account.id);
+        QVERIFY(connection && connection->registered);
+        QCOMPARE(connection->adapter, authorization.adapter);
+        QCOMPARE(connection->registered->authorizedOperations, authorization.details.authorizedOperations);
+        const auto row = accounts().first().toObject();
+        QCOMPARE(row.value(kind).toObject().value("connectionMethod").toString(), QString("provider-api"));
+        const auto state = row.value("services").toObject().value(kind).toObject();
+        QCOMPARE(state.value("authorization").toString(), QString("authorized"));
+        QCOMPARE(state.value("consumerState").toString(), QString("off"));
+        QCOMPARE(state.value("syncHealth").toString(), QString("not-running"));
+        QCOMPARE(vault_->size(), 2);
+    }
+    void fastmailServiceCheckMarksUncertainBeforeNetworkAndReconnectsIndependently() {
+        addFastmail();
+        const auto account = resolved(AccountStore(path_).load().snapshot, 0);
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginServiceAuthorization(requestId(), account.id, QStringLiteral("email")));
+        QTRY_VERIFY(fastmail_->busy());
+        fastmail_->cancel();
+        emit fastmail_->serviceAuthorized(registered(QStringLiteral("fastmail"), QStringLiteral("email"), account.identity));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+        QVERIFY(service_->CheckEmail(requestId(), account.id));
+        QTRY_VERIFY(fastmail_->busy());
+        const auto pending = AccountStore(path_).load().snapshot;
+        const auto *connection = findEmailConnection(pending, account.id);
+        QVERIFY(connection);
+        QVERIFY(findGrant(pending, connection->grantIds.first())->renewalPending);
+        fastmail_->cancel();
+        emit fastmail_->failed(QStringLiteral("network"));
+        QTRY_COMPARE(completed.size(), 2);
+        QCOMPARE(completed[1][2].toString(), QString("fastmail-renewal-uncertain"));
+        QVERIFY(!service_->CheckEmail(requestId(), account.id));
+        service_.reset();
+        createService();
+        const auto state = accounts().first().toObject().value("services").toObject().value("email").toObject();
+        QCOMPARE(state.value("authorization").toString(), QString("reconnect-required"));
+        QVERIFY(!service_->CheckEmail(requestId(), account.id));
+        QSignalSpy reconnected(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginServiceAuthorization(requestId(), account.id, QStringLiteral("email")));
+        QTRY_VERIFY(fastmail_->busy());
+        fastmail_->cancel();
+        auto replacement = registered(QStringLiteral("fastmail"), QStringLiteral("email"), account.identity);
+        replacement.credential.refreshToken = "replacement-fastmail-service-refresh";
+        emit fastmail_->serviceAuthorized(replacement);
+        QTRY_COMPARE(reconnected.size(), 1);
+        QCOMPARE(reconnected[0][2].toString(), QString());
+        const auto after = AccountStore(path_).load().snapshot;
+        QVERIFY(!findGrant(after, findEmailConnection(after, account.id)->grantIds.first())->renewalPending);
+        QCOMPARE(vault_->size(), 2);
+    }
+    void missingRegisteredClientBlocksOnlyProviderNetworkAndKeepsLocalDisconnect() {
+        addGoogle();
+        const auto account = resolved(AccountStore(path_).load().snapshot, 0);
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginServiceAuthorization(requestId(), account.id, QStringLiteral("calendar")));
+        QTRY_VERIFY(google_->busy());
+        google_->cancel();
+        emit google_->serviceAuthorized(registered(QStringLiteral("google"), QStringLiteral("calendar"), account.identity));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+        service_.reset();
+        GoogleProvider::Options changed;
+        changed.clientId = QStringLiteral("other-client.apps.googleusercontent.com");
+        google_ = std::make_unique<GoogleProvider>(network_.get(), changed);
+        createService();
+        const auto state = accounts().first().toObject().value("services").toObject().value("calendar").toObject();
+        QCOMPARE(state.value("readiness").toString(), QString("registration-unavailable"));
+        QCOMPARE(state.value("authorization").toString(), QString("authorized"));
+        const auto calls = vault_->calls.load();
+        QVERIFY(!service_->BeginServiceAuthorization(requestId(), account.id, QStringLiteral("calendar")));
+        QVERIFY(!service_->CheckCalendars(requestId(), account.id));
+        QCOMPARE(vault_->calls.load(), calls);
+        QSignalSpy disconnected(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->DisconnectCalendars(requestId(), account.id));
+        QTRY_COMPARE(disconnected.size(), 1);
+        QCOMPARE(disconnected[0][2].toString(), QString());
+        QCOMPARE(AccountStore(path_).load().snapshot.accounts.size(), 1);
     }
     void serviceProjectionSeparatesProviderImplementationAuthorizationAndConsumers() {
         add();
@@ -381,8 +624,8 @@ private slots:
         };
         const QList<Expected> expected{
             {"nextcloud/0", "implemented", "not-authorized", "conditional", "implemented", "available", "implemented"},
-            {"google/0", "not-implemented", "not-authorized", "available", "not-implemented", "available", "not-implemented"},
-            {"microsoft/0", "not-implemented", "not-authorized", "available", "not-implemented", "available", "not-implemented"},
+            {"google/0", "implemented", "not-authorized", "available", "implemented", "available", "implemented"},
+            {"microsoft/0", "implemented", "not-authorized", "available", "implemented", "available", "implemented"},
             {"fastmail/0", "implemented", "not-authorized", "available", "implemented", "available", "implemented"},
             {"icloud/1", "implemented", "authorized", "available", "implemented", "conditional", "not-implemented"},
             {"yahoo/1", "implemented", "authorized", "available", "implemented", "not-offered", "not-implemented"},

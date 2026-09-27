@@ -44,12 +44,15 @@ TestCase {
     SignalSpy { id: googleAddSpy; signalName: "googleAddRequested" }
     SignalSpy { id: microsoftAddSpy; signalName: "microsoftAddRequested" }
     SignalSpy { id: fastmailAddSpy; signalName: "fastmailAddRequested" }
+    SignalSpy { id: dropboxAddSpy; signalName: "dropboxAddRequested" }
+    SignalSpy { id: serviceAuthorizationSpy; signalName: "serviceAuthorizationRequested" }
     SignalSpy { id: checkSpy; signalName: "checkRequested" }
     SignalSpy { id: removeSpy; signalName: "removeRequested" }
     SignalSpy { id: cancelSpy; signalName: "cancelRequested" }
     SignalSpy { id: caldavAddSpy; signalName: "caldavAddRequested" }
     SignalSpy { id: calendarsConnectSpy; signalName: "calendarsConnectRequested" }
     SignalSpy { id: calendarsCheckSpy; signalName: "calendarsCheckRequested" }
+    SignalSpy { id: calendarsDisconnectSpy; signalName: "calendarsDisconnectRequested" }
     SignalSpy { id: sharingSpy; signalName: "calendarSharingRequested" }
     SignalSpy { id: mailConnectSpy; signalName: "mailConnectRequested" }
     SignalSpy { id: emailCheckSpy; signalName: "emailCheckRequested" }
@@ -146,12 +149,46 @@ TestCase {
         }
         return value;
     }
+    function registeredAccount(provider, kind, connected = false) {
+        const value = provider === "google" ? googleAccount("registered")
+            : provider === "microsoft" ? microsoftAccount("registered")
+            : provider === "fastmail" ? fastmailAccount("registered")
+            : {id: "registered", provider: "dropbox", server: "https://api.dropboxapi.com",
+                identity: "dbid:SyntheticAccountId0123456789012345", displayName: "Dropbox Sample",
+                status: "saved", busy: false, removalPending: false, services: serviceSet()};
+        value.services = serviceSet(
+            service({providerCapability: provider === "dropbox" || provider === "fastmail" ? "not-offered" : "available",
+                implementation: provider === "dropbox" || provider === "fastmail" ? "not-implemented" : "implemented",
+                readiness: "ready", authorization: kind === "calendar" && connected ? "authorized" : "not-authorized",
+                validation: kind === "calendar" && connected ? "valid" : "not-checked", consumerState: "off"}),
+            service({providerCapability: provider === "dropbox" ? "not-offered" : "available",
+                implementation: provider === "dropbox" ? "not-implemented" : "implemented",
+                readiness: "ready", authorization: kind === "email" && connected ? "authorized" : "not-authorized",
+                validation: kind === "email" && connected ? "valid" : "not-checked"}),
+            service({providerCapability: "available",
+                implementation: provider === "fastmail" ? "not-implemented" : "implemented",
+                readiness: "ready", authorization: kind === "files" && connected ? "authorized" : "not-authorized",
+                validation: kind === "files" && connected ? "valid" : "not-checked"}));
+        if (connected) {
+            const adapters = {google: {calendar: "google-calendar-api", email: "gmail-api", files: "google-drive-api"},
+                microsoft: {calendar: "microsoft-graph-calendar", email: "microsoft-graph-mail", files: "microsoft-graph-files"},
+                fastmail: {email: "fastmail-jmap-mail"}, dropbox: {files: "dropbox-files-api"}};
+            value[kind] = {connectionMethod: "provider-api", adapter: adapters[provider][kind],
+                resourceId: provider === "dropbox" ? "5678" : "opaque-resource-123",
+                displayName: kind === "files" ? "Provider Files" : "Provider " + kind,
+                authorizedOperations: kind === "email" ? ["read", "send", "write"] : ["read", "write"],
+                lastChecked: "2026-09-27T16:30:00.000Z"};
+        }
+        return value;
+    }
     function make(properties = {}) {
         const window = createTemporaryObject(harness, testCase, properties);
         verify(window !== null);
         addSpy.target = window.page; googleAddSpy.target = window.page; microsoftAddSpy.target = window.page; checkSpy.target = window.page;
         removeSpy.target = window.page; cancelSpy.target = window.page; fastmailAddSpy.target = window.page;
+        dropboxAddSpy.target = window.page; serviceAuthorizationSpy.target = window.page;
         caldavAddSpy.target = window.page; calendarsConnectSpy.target = window.page; calendarsCheckSpy.target = window.page;
+        calendarsDisconnectSpy.target = window.page;
         sharingSpy.target = window.page;
         mailConnectSpy.target = window.page; emailCheckSpy.target = window.page; emailDisconnectSpy.target = window.page;
         filesConnectSpy.target = window.page; filesCheckSpy.target = window.page; filesDisconnectSpy.target = window.page;
@@ -202,9 +239,12 @@ TestCase {
         addSpy.target = null; googleAddSpy.target = null; microsoftAddSpy.target = null; checkSpy.target = null; removeSpy.target = null; cancelSpy.target = null;
         addSpy.clear(); googleAddSpy.clear(); microsoftAddSpy.clear(); checkSpy.clear(); removeSpy.clear(); cancelSpy.clear();
         fastmailAddSpy.target = null; fastmailAddSpy.clear();
+        dropboxAddSpy.target = null; dropboxAddSpy.clear();
+        serviceAuthorizationSpy.target = null; serviceAuthorizationSpy.clear();
         caldavAddSpy.target = null; caldavAddSpy.clear();
         calendarsConnectSpy.target = null; calendarsConnectSpy.clear();
         calendarsCheckSpy.target = null; calendarsCheckSpy.clear();
+        calendarsDisconnectSpy.target = null; calendarsDisconnectSpy.clear();
         sharingSpy.target = null; sharingSpy.clear();
         mailConnectSpy.target = null; mailConnectSpy.clear();
         emailCheckSpy.target = null; emailCheckSpy.clear();
@@ -218,7 +258,7 @@ TestCase {
     }
     function test_providerGraphics_data() {
         const rows = [];
-        for (const provider of ["nextcloud", "google", "microsoft", "fastmail", "icloud", "yahoo", "mailbox", "synology", "custom", "caldav"])
+        for (const provider of ["nextcloud", "google", "microsoft", "fastmail", "icloud", "yahoo", "mailbox", "synology", "custom", "caldav", "dropbox"])
             for (const mode of ["light", "dark"])
                 for (const size of [32, 40])
                     rows.push({tag: provider + "-" + mode + "-" + size, provider, mode, size});
@@ -235,6 +275,7 @@ TestCase {
         const image = findChild(icon, "accountProviderImage");
         const calendar = findChild(icon, "accountProviderCalDav");
         const standards = findChild(icon, "accountProviderStandards");
+        const dropbox = findChild(icon, "accountProviderDropbox");
         const fallback = findChild(icon, "accountProviderFallback");
         const tile = findChild(icon, "accountProviderTile");
         const artwork = findChild(icon, "accountProviderArtwork");
@@ -245,13 +286,18 @@ TestCase {
         compare(fallback.visible, false);
         compare(calendar.active, data.provider === "caldav");
         compare(standards.active, ["mailbox", "synology", "custom"].indexOf(data.provider) >= 0);
+        compare(dropbox.active, data.provider === "dropbox");
         compare(image.visible, false);
-        compare(artwork.visible, ["caldav", "mailbox", "synology", "custom"].indexOf(data.provider) < 0);
+        compare(artwork.visible, ["caldav", "mailbox", "synology", "custom", "dropbox"].indexOf(data.provider) < 0);
         if (data.provider === "caldav") {
             tryCompare(calendar, "status", Loader.Ready);
             compare(calendar.item.color, ShellTheme.primaryContainer);
             compare(calendar.width * calendar.scale, data.size);
             compare(calendar.height * calendar.scale, data.size);
+            verify(icon.logoSource.toString().length === 0);
+        } else if (data.provider === "dropbox") {
+            tryCompare(dropbox, "status", Loader.Ready);
+            verify(dropbox.item !== null);
             verify(icon.logoSource.toString().length === 0);
         } else if (["mailbox", "synology", "custom"].indexOf(data.provider) >= 0) {
             tryCompare(standards, "status", Loader.Ready);
@@ -769,6 +815,122 @@ TestCase {
                             "onlineAccountsFilesOpen", "onlineAccountsFilesCheck", "onlineAccountsFilesDisconnect"])
             verify(control(window, name).visible, name);
     }
+    function test_registeredServiceConsent_data() {
+        const rows = [];
+        for (const provider of ["google", "microsoft"])
+            for (const kind of ["calendar", "email", "files"])
+                rows.push({tag: provider + "-" + kind, provider, kind});
+        rows.push({tag: "fastmail-email", provider: "fastmail", kind: "email"});
+        rows.push({tag: "dropbox-files", provider: "dropbox", kind: "files"});
+        return rows;
+    }
+    function test_registeredServiceConsent(data) {
+        const window = make(); window.page.serviceModelVersion = 3;
+        window.page.googleAvailable = true; window.page.microsoftAvailable = true;
+        window.page.fastmailAvailable = true; window.page.dropboxAvailable = true;
+        window.page.accounts = [registeredAccount(data.provider, data.kind)];
+        const action = data.kind === "calendar" ? "onlineAccountsCalendarConnect"
+            : data.kind === "email" ? "onlineAccountsEmailConnect" : "onlineAccountsFilesOpen";
+        clickPage(window, action);
+        const dialog = control(window, "onlineAccountsServiceAuthorizationDialog");
+        tryCompare(dialog, "opened", true); compare(dialog.kind, data.kind);
+        compare(dialog.accountId, "registered");
+        const access = control(window, "onlineAccountsServiceAuthorizationAccess").text;
+        verify(access.indexOf(data.kind === "calendar" ? "calendars" : data.kind === "email" ? "mail" : "files") >= 0);
+        tryVerify(() => control(window, "onlineAccountsServiceAuthorizationCancel").activeFocus);
+        keyClick(Qt.Key_Escape); tryCompare(dialog, "opened", false);
+        compare(serviceAuthorizationSpy.count, 0);
+        clickPage(window, action); tryCompare(dialog, "opened", true);
+        mouseClick(control(window, "onlineAccountsServiceAuthorizationContinue"));
+        compare(serviceAuthorizationSpy.count, 1);
+        compare(serviceAuthorizationSpy.signalArguments[0][0], "registered");
+        compare(serviceAuthorizationSpy.signalArguments[0][1], data.kind);
+        compare(googleAddSpy.count + microsoftAddSpy.count + fastmailAddSpy.count + dropboxAddSpy.count, 0);
+        if (data.kind === "calendar") {
+            compare(control(window, "onlineAccountsSharingStatus").visible, false);
+            compare(control(window, "onlineAccountsSharingEnable").visible, false);
+        }
+    }
+    function test_registeredProviderApiProjection_data() {
+        return [{tag: "google-calendar", provider: "google", kind: "calendar"},
+            {tag: "microsoft-email", provider: "microsoft", kind: "email"},
+            {tag: "fastmail-email", provider: "fastmail", kind: "email"},
+            {tag: "dropbox-files", provider: "dropbox", kind: "files"}];
+    }
+    function test_registeredProviderApiProjection(data) {
+        const window = make(); window.page.serviceModelVersion = 3;
+        window.page.calendarSharingAvailable = true;
+        window.page.accounts = [registeredAccount(data.provider, data.kind, true)];
+        const prefix = data.kind === "calendar" ? "onlineAccountsCalendar"
+            : data.kind === "email" ? "onlineAccountsEmail" : "onlineAccountsFiles";
+        compare(control(window, data.kind === "calendar" ? "onlineAccountsCalendarStatus" : prefix + "ServiceStatus").text, "Connected");
+        if (data.kind === "calendar") {
+            verify(control(window, "onlineAccountsCalendarApiAccess").text.indexOf("Provider API") >= 0);
+            compare(control(window, "onlineAccountsSharingStatus").visible, false);
+            compare(control(window, "onlineAccountsSharingEnable").visible, false);
+        } else if (data.kind === "email") {
+            compare(control(window, "onlineAccountsEmailIncoming").visible, false);
+            compare(control(window, "onlineAccountsEmailOutgoing").visible, false);
+            verify(control(window, "onlineAccountsEmailServiceSummary").text.indexOf("without reading messages") >= 0);
+        } else {
+            compare(control(window, "onlineAccountsFilesRoot").text, "Provider Files");
+            verify(control(window, "onlineAccountsFilesCapabilities").text.indexOf("Provider API access: Read, Write") >= 0);
+            verify(control(window, "onlineAccountsFilesServiceSummary").text.indexOf("No files were listed") >= 0);
+            compare(control(window, "onlineAccountsFilesQuota").visible, false);
+        }
+        const disconnect = data.kind === "calendar" ? "onlineAccountsCalendarDisconnect"
+            : data.kind === "email" ? "onlineAccountsEmailDisconnect" : "onlineAccountsFilesDisconnect";
+        clickPage(window, disconnect);
+        const dialog = control(window, "onlineAccountsServiceDisconnectDialog");
+        tryCompare(dialog, "opened", true); compare(dialog.kind, data.kind);
+        verify(control(window, "onlineAccountsServiceDisconnectConfirm").enabled);
+        mouseClick(control(window, "onlineAccountsServiceDisconnectCancel"));
+        tryCompare(dialog, "opened", false);
+        compare(calendarsDisconnectSpy.count + emailDisconnectSpy.count + filesDisconnectSpy.count, 0);
+        clickPage(window, disconnect); tryCompare(dialog, "opened", true);
+        mouseClick(control(window, "onlineAccountsServiceDisconnectConfirm"));
+        const routed = data.kind === "calendar" ? calendarsDisconnectSpy
+            : data.kind === "email" ? emailDisconnectSpy : filesDisconnectSpy;
+        compare(routed.count, 1); compare(routed.signalArguments[0][0], "registered");
+    }
+    function test_dropboxFilesOnlyPickerAndReview() {
+        const window = make(); window.page.serviceModelVersion = 3;
+        window.page.openAdd("");
+        const dialog = control(window, "onlineAccountsAddDialog"); tryCompare(dialog, "opened", true);
+        const picker = control(window, "onlineAccountsProvider");
+        picker.currentIndex = picker.providers.indexOf("dropbox");
+        compare(picker.currentProvider, "dropbox"); compare(dialog.selectedKind, "files");
+        compare(window.page.providerKinds("dropbox", false).join(","), "files");
+        mouseClick(control(window, "onlineAccountsReview"));
+        tryCompare(dialog, "reviewing", true);
+        compare(control(window, "onlineAccountsDropboxUnavailable").visible, true);
+        compare(control(window, "onlineAccountsContinue").enabled, false);
+        window.page.dropboxAvailable = true;
+        compare(control(window, "onlineAccountsDropboxUnavailable").visible, false);
+        verify(control(window, "onlineAccountsAccessDisclosure").text.indexOf("without listing or transferring files") >= 0);
+        mouseClick(control(window, "onlineAccountsContinue"));
+        compare(dropboxAddSpy.count, 1); compare(dropboxAddSpy.signalArguments[0][0], "");
+        compare(filesConnectSpy.count, 0);
+        window.page.serviceModelVersion = 2;
+        compare(window.page.providerKinds("dropbox", false).length, 0);
+    }
+    function test_registeredConsentCompactAndMirrored_data() {
+        return [{tag: "ltr", rtl: false}, {tag: "rtl", rtl: true}];
+    }
+    function test_registeredConsentCompactAndMirrored(data) {
+        const window = make(); window.page.serviceModelVersion = 3;
+        window.page.LayoutMirroring.enabled = data.rtl; window.page.LayoutMirroring.childrenInherit = true;
+        window.page.accounts = [registeredAccount("google", "email")];
+        clickPage(window, "onlineAccountsEmailConnect");
+        const dialog = control(window, "onlineAccountsServiceAuthorizationDialog"); tryCompare(dialog, "opened", true);
+        verify(dialog.width <= window.width); verify(dialog.height <= window.height);
+        const action = control(window, "onlineAccountsServiceAuthorizationContinue");
+        verify(action.height >= 44); verify(action.enabled);
+        const point = action.mapToItem(window.contentItem, 0, 0);
+        verify(point.x >= -1 && point.x + action.width <= window.width + 1);
+        verify(point.y >= -1 && point.y + action.height <= window.height + 1);
+        verify(dialog.contentItem.contentItem.contentWidth <= dialog.contentItem.availableWidth + 1);
+    }
     function test_serviceCardsResponsiveAndContained_data() {
         return [{tag: "ltr", rtl: false}, {tag: "rtl", rtl: true}];
     }
@@ -1020,15 +1182,15 @@ TestCase {
         window.page.LayoutMirroring.enabled = data.rtl; window.page.LayoutMirroring.childrenInherit = true;
         window.page.openAdd(""); const dialog = control(window, "onlineAccountsAddDialog"); tryCompare(dialog, "opened", true);
         const picker = control(window, "onlineAccountsProvider"); tryVerify(() => picker.activeFocus);
-        compare(picker.providers.length, 10);
+        compare(picker.providers.length, 11);
         for (const provider of ["nextcloud", "google", "microsoft", "fastmail", "icloud"]) {
             const card = visualChild(picker, "accountProviderChoice-" + provider); verify(card !== null, provider);
             const image = visualChild(card, "accountProviderImage"); verify(image !== null);
             tryCompare(image, "status", Image.Ready);
             verify(card.height >= 44); verify(card.width <= picker.width);
         }
-        keyClick(Qt.Key_End); compare(picker.currentProvider, "caldav");
-        const target = visualChild(picker, "accountProviderChoice-caldav"); verify(target !== null);
+        keyClick(Qt.Key_End); compare(picker.currentProvider, "dropbox");
+        const target = visualChild(picker, "accountProviderChoice-dropbox"); verify(target !== null);
         tryVerify(() => target.activeFocus);
         const scroll = control(window, "onlineAccountsAddScroll");
         tryVerify(() => { const p = target.mapToItem(scroll, 0, 0); return p.y >= 0 && p.y + target.height <= scroll.height; });

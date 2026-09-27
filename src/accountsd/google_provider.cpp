@@ -4,6 +4,7 @@
 #include "component/strict_json.h"
 
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -18,24 +19,54 @@ constexpr auto authorizationEndpoint = "https://accounts.google.com/o/oauth2/v2/
 constexpr auto tokenEndpoint = "https://oauth2.googleapis.com/token";
 constexpr auto keysEndpoint = "https://www.googleapis.com/oauth2/v3/certs";
 constexpr auto userInfoEndpoint = "https://openidconnect.googleapis.com/v1/userinfo";
+constexpr auto calendarScope = "https://www.googleapis.com/auth/calendar";
+constexpr auto emailScope = "https://www.googleapis.com/auth/gmail.modify";
+constexpr auto filesScope = "https://www.googleapis.com/auth/drive";
 
 using OAuthProviderUtils::clear;
 using OAuthProviderUtils::printable;
 using OAuthProviderUtils::identityText;
 using OAuthProviderUtils::cacheLifetime;
 
-QStringList scopes(const QString &value) {
+QString serviceScope(const QString &kind) {
+  if (kind == QStringLiteral("calendar")) return QString::fromLatin1(calendarScope);
+  if (kind == QStringLiteral("email")) return QString::fromLatin1(emailScope);
+  if (kind == QStringLiteral("files")) return QString::fromLatin1(filesScope);
+  return {};
+}
+
+QStringList requestedServiceScopes(const QString &kind) {
+  return {QStringLiteral("openid"), QStringLiteral("email"), serviceScope(kind)};
+}
+
+QStringList scopes(const QString &value, const QString &serviceKind) {
   if (value.size() > 2048)
     return {};
   auto list = value.split(QLatin1Char(' '), Qt::SkipEmptyParts);
   for (auto &scope : list)
     if (scope == QStringLiteral("https://www.googleapis.com/auth/userinfo.email"))
       scope = QStringLiteral("email");
+  const auto count = list.size();
   list.removeDuplicates();
-  if (list.size() != 2 || !list.contains(QStringLiteral("openid")) ||
-      !list.contains(QStringLiteral("email")))
+  if (list.size() != count) return {};
+  const auto expected = serviceKind.isEmpty()
+      ? QStringList{QStringLiteral("openid"), QStringLiteral("email")}
+      : requestedServiceScopes(serviceKind);
+  if (list.size() != expected.size())
     return {};
-  return {QStringLiteral("openid"), QStringLiteral("email")};
+  for (const auto &scope : expected)
+    if (!list.contains(scope)) return {};
+  return expected;
+}
+
+bool displayText(const QString &value) {
+  if (value.isEmpty() || value.size() > 256 || !value.isValidUtf16() || value.trimmed() != value)
+    return false;
+  for (const auto character : value)
+    if (character.category() == QChar::Other_Control || character.category() == QChar::Other_Format ||
+        character.category() == QChar::Separator_Line || character.category() == QChar::Separator_Paragraph)
+      return false;
+  return true;
 }
 
 } // namespace
@@ -77,7 +108,27 @@ bool GoogleProvider::configured() const {
 bool GoogleProvider::busy() const { return stage_ != Stage::Idle; }
 
 void GoogleProvider::begin() {
+  beginAuthorization({}, {}, {});
+}
+
+void GoogleProvider::beginService(const QString &serviceKind, const QString &expectedIdentity,
+                                  const QString &expectedIssuer) {
+  if (serviceScope(serviceKind).isEmpty()) {
+    emit failed(QStringLiteral("invalid-credentials"));
+    return;
+  }
+  beginAuthorization(serviceKind, expectedIdentity, expectedIssuer);
+}
+
+void GoogleProvider::beginAuthorization(const QString &serviceKind, const QString &expectedIdentity,
+                                         const QString &expectedIssuer) {
   cancel();
+  if ((!serviceKind.isEmpty() && serviceScope(serviceKind).isEmpty()) ||
+      (!serviceKind.isEmpty() && (!identityText(expectedIdentity, 255) ||
+       expectedIssuer != QStringLiteral("https://accounts.google.com")))) {
+    emit failed(QStringLiteral("invalid-credentials"));
+    return;
+  }
   if (!configured()) {
     emit failed(QStringLiteral("provider-unavailable"));
     return;
@@ -99,12 +150,16 @@ void GoogleProvider::begin() {
   }
   context_.clientId = options_.clientId;
   context_.nonce = credential_.oidcNonce;
+  serviceKind_ = serviceKind;
+  expectedSubject_ = expectedIdentity;
+  expectedIssuer_ = expectedIssuer;
   QUrl url(QString::fromLatin1(authorizationEndpoint));
   QUrlQuery query;
   query.addQueryItem(QStringLiteral("client_id"), options_.clientId);
   query.addQueryItem(QStringLiteral("redirect_uri"), redirect_.toString());
   query.addQueryItem(QStringLiteral("response_type"), QStringLiteral("code"));
-  query.addQueryItem(QStringLiteral("scope"), QStringLiteral("openid email"));
+  query.addQueryItem(QStringLiteral("scope"), serviceKind.isEmpty() ? QStringLiteral("openid email")
+      : requestedServiceScopes(serviceKind).join(QLatin1Char(' ')));
   query.addQueryItem(QStringLiteral("access_type"), QStringLiteral("offline"));
   query.addQueryItem(QStringLiteral("prompt"), QStringLiteral("consent select_account"));
   query.addQueryItem(QStringLiteral("state"), QString::fromLatin1(state));
@@ -120,6 +175,20 @@ void GoogleProvider::begin() {
 
 void GoogleProvider::check(const Accounts::ResolvedAccount &account,
                            const Accounts::Credential &credential) {
+  checkAuthorization({}, account, account.grantedScopes, credential);
+}
+
+void GoogleProvider::checkService(const QString &serviceKind, const Accounts::ResolvedAccount &account,
+                                   const QStringList &grantedScopes, const Accounts::Credential &credential) {
+  if (serviceScope(serviceKind).isEmpty()) {
+    emit failed(QStringLiteral("invalid-credentials"));
+    return;
+  }
+  checkAuthorization(serviceKind, account, grantedScopes, credential);
+}
+
+void GoogleProvider::checkAuthorization(const QString &serviceKind, const Accounts::ResolvedAccount &account,
+                                         const QStringList &grantedScopes, const Accounts::Credential &credential) {
   cancel();
   if (!configured() || account.clientId != options_.clientId) {
     emit failed(QStringLiteral("provider-unavailable"));
@@ -127,7 +196,9 @@ void GoogleProvider::check(const Accounts::ResolvedAccount &account,
   }
   if (account.providerId != QStringLiteral("google") ||
       account.server != QStringLiteral("https://accounts.google.com") ||
-      !identityText(account.identity, 255) || !Accounts::validGoogleScopes(account.grantedScopes) ||
+      !identityText(account.identity, 255) ||
+      (serviceKind.isEmpty() ? !Accounts::validGoogleScopes(grantedScopes)
+                             : grantedScopes != requestedServiceScopes(serviceKind)) ||
       credential.providerId != QStringLiteral("google") ||
       !credential.loginName.isEmpty() || !credential.password.isEmpty() ||
       !printable(credential.refreshToken, 16384) ||
@@ -140,7 +211,10 @@ void GoogleProvider::check(const Accounts::ResolvedAccount &account,
     return;
   }
   credential_ = credential;
-  scopes_ = account.grantedScopes;
+  scopes_ = grantedScopes;
+  serviceKind_ = serviceKind;
+  expectedSubject_ = account.identity;
+  expectedIssuer_ = account.server;
   refresh_ = true;
   context_.clientId = options_.clientId;
   context_.nonce = credential.oidcNonce;
@@ -175,6 +249,9 @@ void GoogleProvider::cancel() {
   identity_ = {};
   redirect_.clear();
   scopes_.clear();
+  serviceKind_.clear();
+  expectedSubject_.clear();
+  expectedIssuer_.clear();
   refresh_ = false;
   fetchedKeys_ = false;
   nonceRetries_ = 0;
@@ -187,9 +264,14 @@ void GoogleProvider::request(Stage stage) {
     return;
   }
   const auto generation = generation_;
-  const QUrl url(QString::fromLatin1(stage == Stage::Token ? tokenEndpoint
-                                  : stage == Stage::Keys ? keysEndpoint
-                                                       : userInfoEndpoint));
+  const QUrl url(stage == Stage::ServiceProbe
+      ? QUrl(serviceKind_ == QStringLiteral("calendar")
+          ? QStringLiteral("https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=1&fields=items(id,summary)")
+          : serviceKind_ == QStringLiteral("email")
+          ? QStringLiteral("https://gmail.googleapis.com/gmail/v1/users/me/profile")
+          : QStringLiteral("https://www.googleapis.com/drive/v3/about?fields=user(permissionId,displayName),storageQuota(limit,usage)"))
+      : QUrl(QString::fromLatin1(stage == Stage::Token ? tokenEndpoint
+                                 : stage == Stage::Keys ? keysEndpoint : userInfoEndpoint)));
   auto request = OAuthProviderUtils::request(url, options_.requestTimeoutMs);
   if (stage == Stage::Token) {
     auto proof = GoogleCrypto::dpopProof(credential_.dpopKey,
@@ -214,7 +296,7 @@ void GoogleProvider::request(Stage stage) {
     reply_ = network_->post(request, payload);
     clear(payload);
   } else {
-    if (stage == Stage::UserInfo)
+    if (stage == Stage::UserInfo || stage == Stage::ServiceProbe)
       request.setRawHeader("Authorization", QByteArray("Bearer ") + accessToken_);
     reply_ = network_->get(request);
   }
@@ -319,6 +401,8 @@ void GoogleProvider::finish(QNetworkReply *reply, quint64 generation) {
     keysExpiry_ = QDeadlineTimer(freshness);
     fetchedKeys_ = true;
     verifyIdentity();
+  } else if (stage_ == Stage::ServiceProbe) {
+    completeService(object);
   } else if (stage_ == Stage::UserInfo) {
     const auto subject = object.value(QStringLiteral("sub"));
     const auto email = object.value(QStringLiteral("email"));
@@ -336,7 +420,8 @@ void GoogleProvider::finish(QNetworkReply *reply, quint64 generation) {
     identity_.email = email.toString();
     identity_.emailVerified = !identity_.email.isEmpty() && verified.toBool();
     identity_.displayName = identity_.email.isEmpty() ? identity_.subject : identity_.email;
-    complete();
+    if (serviceKind_.isEmpty()) complete();
+    else request(Stage::ServiceProbe);
   }
 }
 
@@ -347,6 +432,10 @@ void GoogleProvider::acceptTokens(const QJsonObject &object, const QByteArray &n
   const auto id = object.value(QStringLiteral("id_token"));
   const auto refresh = object.value(QStringLiteral("refresh_token"));
   const auto granted = object.value(QStringLiteral("scope"));
+  if (!serviceKind_.isEmpty() && !granted.isString()) {
+    fail(QStringLiteral("insufficient-scope"));
+    return;
+  }
   if (!access.isString() || !printable(access.toString().toUtf8(), 8192) ||
       !tokenType.isString() || tokenType.toString().compare(QStringLiteral("Bearer"), Qt::CaseInsensitive) != 0 ||
       !expires.isDouble() || expires.toDouble() <= 0 || expires.toDouble() > 86400 ||
@@ -360,11 +449,12 @@ void GoogleProvider::acceptTokens(const QJsonObject &object, const QByteArray &n
     return;
   }
   if (!granted.isUndefined()) {
-    scopes_ = granted.isString() ? scopes(granted.toString()) : QStringList{};
+    scopes_ = granted.isString() ? scopes(granted.toString(), serviceKind_) : QStringList{};
   } else if (!refresh_) {
     scopes_.clear();
   }
-  if (!Accounts::validGoogleScopes(scopes_)) {
+  if (serviceKind_.isEmpty() ? !Accounts::validGoogleScopes(scopes_)
+                             : scopes_ != requestedServiceScopes(serviceKind_)) {
     fail(QStringLiteral("insufficient-scope"));
     return;
   }
@@ -400,12 +490,72 @@ void GoogleProvider::verifyIdentity() {
     return;
   }
   identity_ = verified;
+  const bool matchingIssuer = identity_.issuer == expectedIssuer_ ||
+      (expectedIssuer_ == QStringLiteral("https://accounts.google.com") &&
+       identity_.issuer == QStringLiteral("accounts.google.com"));
+  if (!serviceKind_.isEmpty() &&
+      (identity_.subject != expectedSubject_ || !matchingIssuer)) {
+    fail(QStringLiteral("identity-mismatch"));
+    return;
+  }
   credential_.issuer = identity_.issuer;
   clear(idToken_);
   if (identity_.email.isEmpty())
     request(Stage::UserInfo);
-  else
-    complete();
+  else if (serviceKind_.isEmpty()) complete();
+  else request(Stage::ServiceProbe);
+}
+
+void GoogleProvider::completeService(const QJsonObject &object) {
+  Accounts::RegisteredServiceDetails details;
+  if (serviceKind_ == QStringLiteral("calendar")) {
+    const auto items = object.value(QStringLiteral("items"));
+    if (!items.isUndefined() && !items.isArray()) { fail(QStringLiteral("invalid-response")); return; }
+    const auto rows = items.toArray();
+    if (rows.size() > 1 || (!rows.isEmpty() && !rows.first().isObject())) {
+      fail(QStringLiteral("invalid-response")); return;
+    }
+    if (!rows.isEmpty()) {
+      const auto row = rows.first().toObject();
+      details.resourceId = row.value(QStringLiteral("id")).toString();
+      details.displayName = row.value(QStringLiteral("summary")).toString();
+      if (!identityText(details.resourceId, 1024) ||
+          (!details.displayName.isEmpty() && !displayText(details.displayName))) {
+        fail(QStringLiteral("invalid-response")); return;
+      }
+    }
+    details.authorizedOperations = {QStringLiteral("read"), QStringLiteral("write")};
+  } else if (serviceKind_ == QStringLiteral("email")) {
+    details.resourceId = object.value(QStringLiteral("emailAddress")).toString();
+    if (!identityText(details.resourceId, 256)) { fail(QStringLiteral("invalid-response")); return; }
+    details.displayName = details.resourceId;
+    details.authorizedOperations = {QStringLiteral("read"), QStringLiteral("send"), QStringLiteral("write")};
+  } else {
+    const auto user = object.value(QStringLiteral("user"));
+    if (!user.isObject()) { fail(QStringLiteral("invalid-response")); return; }
+    details.resourceId = user.toObject().value(QStringLiteral("permissionId")).toString();
+    details.displayName = user.toObject().value(QStringLiteral("displayName")).toString();
+    if (!identityText(details.resourceId, 256) ||
+        (!details.displayName.isEmpty() && !displayText(details.displayName))) {
+      fail(QStringLiteral("invalid-response")); return;
+    }
+    details.authorizedOperations = {QStringLiteral("read"), QStringLiteral("write")};
+  }
+  Accounts::RegisteredServiceAuthorization authorization;
+  authorization.providerId = QStringLiteral("google");
+  authorization.identity = identity_.subject;
+  authorization.accountDisplayName = identity_.email.isEmpty() ? identity_.subject : identity_.email;
+  authorization.emailVerified = identity_.emailVerified;
+  authorization.grantedScopes = scopes_;
+  authorization.credential = credential_;
+  authorization.serviceKind = serviceKind_;
+  authorization.adapter = serviceKind_ == QStringLiteral("calendar") ? QStringLiteral("google-calendar-api")
+      : serviceKind_ == QStringLiteral("email") ? QStringLiteral("gmail-api") : QStringLiteral("google-drive-api");
+  authorization.details = details;
+  cancel();
+  emit serviceAuthorized(authorization);
+  clear(authorization.credential.refreshToken); clear(authorization.credential.dpopKey);
+  clear(authorization.credential.nonce); clear(authorization.credential.oidcNonce);
 }
 
 void GoogleProvider::complete() {

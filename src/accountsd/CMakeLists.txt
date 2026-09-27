@@ -35,6 +35,23 @@ endif()
 string(REPLACE "\\" "\\\\" fastmail_client_id_escaped "${HYPRSHELLD_FASTMAIL_CLIENT_ID}")
 string(REPLACE "\"" "\\\"" fastmail_client_id_escaped "${fastmail_client_id_escaped}")
 configure_file(fastmail_registration.h.in fastmail_registration.h @ONLY)
+set(HYPRSHELLD_DROPBOX_CLIENT_ID "" CACHE STRING "Project-owned Dropbox native OAuth app key")
+set(HYPRSHELLD_DROPBOX_REDIRECT_PORT "53682" CACHE STRING
+    "Fixed 127.0.0.1 port registered for the Dropbox OAuth redirect")
+string(LENGTH "${HYPRSHELLD_DROPBOX_CLIENT_ID}" dropbox_client_id_length)
+if(dropbox_client_id_length GREATER 256 OR
+   (NOT HYPRSHELLD_DROPBOX_CLIENT_ID STREQUAL "" AND
+    NOT HYPRSHELLD_DROPBOX_CLIENT_ID MATCHES "^[!-~]+$"))
+    message(FATAL_ERROR "HYPRSHELLD_DROPBOX_CLIENT_ID must be bounded printable public registration metadata")
+endif()
+if(NOT HYPRSHELLD_DROPBOX_REDIRECT_PORT MATCHES "^[1-9][0-9]*$" OR
+   HYPRSHELLD_DROPBOX_REDIRECT_PORT LESS 1024 OR
+   HYPRSHELLD_DROPBOX_REDIRECT_PORT GREATER 65535)
+    message(FATAL_ERROR "HYPRSHELLD_DROPBOX_REDIRECT_PORT must be an unprivileged TCP port from 1024 through 65535")
+endif()
+string(REPLACE "\\" "\\\\" dropbox_client_id_escaped "${HYPRSHELLD_DROPBOX_CLIENT_ID}")
+string(REPLACE "\"" "\\\"" dropbox_client_id_escaped "${dropbox_client_id_escaped}")
+configure_file(dropbox_registration.h.in dropbox_registration.h @ONLY)
 add_subdirectory("${PROJECT_SOURCE_DIR}/third_party/jwt-cpp" "${CMAKE_CURRENT_BINARY_DIR}/jwt-cpp")
 qt_add_library(hyprshelld-accounts-core STATIC
     account_store.cpp account_store.h credential_vault.cpp credential_vault.h
@@ -43,6 +60,7 @@ qt_add_library(hyprshelld-accounts-core STATIC
     google_callback.cpp google_callback.h oauth_crypto.cpp oauth_crypto.h oauth_provider_utils.h
     microsoft_crypto.cpp microsoft_crypto.h microsoft_provider.cpp microsoft_provider.h
     fastmail_provider.cpp fastmail_provider.h
+    dropbox_provider.cpp dropbox_provider.h
     caldav_types.cpp caldav_types.h caldav_provider.cpp caldav_provider.h
     mail_types.cpp mail_types.h mail_probe.cpp mail_probe.h
     webdav_types.cpp webdav_types.h webdav_provider.cpp webdav_provider.h

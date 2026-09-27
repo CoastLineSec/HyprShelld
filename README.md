@@ -103,8 +103,10 @@ service can be checked, reconnected, or disconnected without tearing down the
 others, while reusable credentials remain in your system keyring.
 
 Provider-aware setup covers Nextcloud, iCloud, Yahoo, Fastmail, mailbox.org,
-Synology, and custom standards-based servers. Google and Microsoft identity
-sign-in remain deliberately separate from future content permissions.
+Synology, custom standards-based servers, Google Calendar/Gmail/Drive,
+Microsoft Calendar/Mail/Files, and Dropbox Files. Registered provider access is
+authorized one service at a time, with metadata-only connection checks and no
+automatic event, message or file consumer.
 
 [Connect Online Accounts](docs/online-accounts.md) · [Use Calendard](docs/calendard.md)
 

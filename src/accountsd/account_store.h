@@ -1,6 +1,7 @@
 #pragma once
 
 #include "caldav_types.h"
+#include "registered_service_types.h"
 
 #include <QDateTime>
 #include <QList>
@@ -99,6 +100,7 @@ struct ServiceConnection {
     std::optional<CalendarServiceDetails> calendar;
     std::optional<EmailServiceDetails> email;
     std::optional<FilesServiceDetails> files;
+    std::optional<RegisteredServiceDetails> registered;
     bool operator==(const ServiceConnection &) const = default;
 };
 
@@ -194,6 +196,9 @@ struct ResolvedAccount {
     std::optional<CalendarConnection> calendar;
     std::optional<EmailConnection> email;
     std::optional<FilesConnection> files;
+    std::optional<RegisteredServiceDetails> registeredCalendar;
+    std::optional<RegisteredServiceDetails> registeredEmail;
+    std::optional<RegisteredServiceDetails> registeredFiles;
     bool calendarSharing = false;
     QList<CalendarSourceBinding> calendarSources;
     bool operator==(const ResolvedAccount &) const = default;
@@ -221,6 +226,11 @@ bool validMicrosoftScopes(const QStringList &scopes);
 bool validFastmailClientId(const QString &value);
 bool validFastmailIdentity(const QString &value);
 bool validFastmailScopes(const QStringList &scopes);
+bool validGoogleServiceScopes(const QStringList &scopes, const QString &kind);
+bool validMicrosoftServiceScopes(const QStringList &scopes, const QString &kind);
+bool validFastmailServiceScopes(const QStringList &scopes, const QString &kind);
+bool validDropboxServiceScopes(const QStringList &scopes, const QString &kind);
+bool validDropboxClientId(const QString &value);
 
 AccountRecord *findAccount(AccountSnapshot &snapshot, const QString &id);
 const AccountRecord *findAccount(const AccountSnapshot &snapshot, const QString &id);

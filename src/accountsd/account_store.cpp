@@ -23,7 +23,7 @@
 namespace HyprShelld::Accounts {
 namespace {
 // Versions 1-5 accepted at most 256 KiB and version 6 accepted 512 KiB. Version
-// 7 keeps both complete input domains while allowing 32 accounts to carry one
+// 7 and 8 keep both complete input domains while allowing 32 accounts to carry one
 // Calendar, Email and Files connection, distinct incoming/outgoing mail grants,
 // and twice the old cleanup backlog. Beyond the old 512-KiB envelope, the new
 // bounded metadata budget is conservatively 160*2048 bytes for grants,
@@ -35,7 +35,7 @@ constexpr qsizetype maximumVersionSixBytes = 512 * 1024;
 constexpr qsizetype maximumVersionSevenMetadataBytes = 160 * 2048 + 64 * 8192
     + 128 * 256 + 4096;
 static_assert(maximumVersionSixBytes + maximumVersionSevenMetadataBytes < 2 * 1024 * 1024);
-constexpr qsizetype maximumVersionSevenBytes = 2 * 1024 * 1024;
+constexpr qsizetype maximumVersionEightBytes = 2 * 1024 * 1024;
 const QUuid migrationNamespace(QStringLiteral("7acb5b94-49d6-5a4d-9bc4-386bf29f616d"));
 
 struct Directory {
@@ -151,6 +151,22 @@ bool canonicalMailAudienceForRole(const QString &audience, const QString &role)
         ? (scheme == QStringLiteral("imaps") || scheme == QStringLiteral("imap+starttls"))
         : role == QStringLiteral("outgoing")
             && (scheme == QStringLiteral("smtps") || scheme == QStringLiteral("smtp+starttls"));
+}
+
+bool validRegisteredDetails(const RegisteredServiceDetails &details, const QString &kind)
+{
+    if (!safeText(details.resourceId, 1024, true) || details.resourceId.contains(QStringLiteral("://"))
+        || details.resourceId.contains(u'?') || details.resourceId.contains(u'#')
+        || !safeText(details.displayName, 256, true)) return false;
+    if (kind == QStringLiteral("email"))
+        return details.authorizedOperations == QStringList{QStringLiteral("read"),
+            QStringLiteral("send"), QStringLiteral("write")}
+            && !details.quotaAvailable && !details.quotaUsed;
+    if (kind == QStringLiteral("calendar"))
+        return details.authorizedOperations == QStringList{QStringLiteral("read"), QStringLiteral("write")}
+            && !details.quotaAvailable && !details.quotaUsed;
+    return kind == QStringLiteral("files")
+        && details.authorizedOperations == QStringList{QStringLiteral("read"), QStringLiteral("write")};
 }
 
 bool keys(const QJsonObject &object, std::initializer_list<QString> expected)
@@ -475,6 +491,23 @@ bool parseFilesDetails(const QJsonValue &value, FilesServiceDetails &result)
     return true;
 }
 
+bool parseRegisteredDetails(const QJsonValue &value, RegisteredServiceDetails &result)
+{
+    if (!value.isObject()) return false;
+    const auto object = value.toObject();
+    if (!keys(object, {QStringLiteral("resourceId"), QStringLiteral("displayName"),
+                       QStringLiteral("authorizedOperations"), QStringLiteral("quotaAvailable"),
+                       QStringLiteral("quotaUsed")})
+        || !object.value(QStringLiteral("resourceId")).isString()
+        || !object.value(QStringLiteral("displayName")).isString()
+        || !parseStringList(object.value(QStringLiteral("authorizedOperations")), result.authorizedOperations)
+        || !parseOptionalUInt64(object.value(QStringLiteral("quotaAvailable")), result.quotaAvailable)
+        || !parseOptionalUInt64(object.value(QStringLiteral("quotaUsed")), result.quotaUsed)) return false;
+    result.resourceId = object.value(QStringLiteral("resourceId")).toString();
+    result.displayName = object.value(QStringLiteral("displayName")).toString();
+    return true;
+}
+
 std::optional<LegacySnapshot> parseLegacy(const QJsonObject &root, int version)
 {
     LegacySnapshot snapshot;
@@ -761,7 +794,7 @@ std::optional<AccountSnapshot> parseVersionSix(const QJsonObject &root)
     return snapshot;
 }
 
-std::optional<AccountSnapshot> parseVersionSeven(const QJsonObject &root)
+std::optional<AccountSnapshot> parseVersionSevenOrEight(const QJsonObject &root, bool versionEight)
 {
     AccountSnapshot snapshot;
     for (const auto &value : root.value(QStringLiteral("accounts")).toArray()) {
@@ -834,7 +867,13 @@ std::optional<AccountSnapshot> parseVersionSeven(const QJsonObject &root)
         if (!parseStringList(object.value(QStringLiteral("grantIds")), connection.grantIds)
             || !utcTimestamp(object.value(QStringLiteral("lastCheckedUtc")), connection.lastCheckedUtc))
             return std::nullopt;
-        if (connection.kind == QStringLiteral("calendar")) {
+        if (versionEight && connection.adapter != QStringLiteral("caldav")
+            && connection.adapter != QStringLiteral("imap-smtp")
+            && connection.adapter != QStringLiteral("webdav")) {
+            RegisteredServiceDetails details;
+            if (!parseRegisteredDetails(object.value(QStringLiteral("details")), details)) return std::nullopt;
+            connection.registered = details;
+        } else if (connection.kind == QStringLiteral("calendar")) {
             CalendarServiceDetails details;
             if (!parseCalendarDetails(object.value(QStringLiteral("details")), details)) return std::nullopt;
             connection.calendar = details;
@@ -898,13 +937,13 @@ std::optional<AccountSnapshot> parseVersionSeven(const QJsonObject &root)
 
 StoreResult parse(const QByteArray &bytes)
 {
-    const auto parsed = Components::parseStrictJsonObject(bytes, {maximumVersionSevenBytes, 12});
+    const auto parsed = Components::parseStrictJsonObject(bytes, {maximumVersionEightBytes, 12});
     if (!parsed) return {StoreStatus::Invalid, {}};
     const auto &root = *parsed.value;
     if (!root.value(QStringLiteral("version")).isDouble()) return {StoreStatus::Invalid, {}};
     const double rawVersion = root.value(QStringLiteral("version")).toDouble();
-    if (rawVersion > 7 && rawVersion == std::floor(rawVersion)) return {StoreStatus::Unsupported, {}};
-    if (rawVersion < 1 || rawVersion > 7 || rawVersion != std::floor(rawVersion))
+    if (rawVersion > 8 && rawVersion == std::floor(rawVersion)) return {StoreStatus::Unsupported, {}};
+    if (rawVersion < 1 || rawVersion > 8 || rawVersion != std::floor(rawVersion))
         return {StoreStatus::Invalid, {}};
     const int version = static_cast<int>(rawVersion);
     if (version < 6 && bytes.size() > maximumLegacyBytes) return {StoreStatus::Invalid, {}};
@@ -925,7 +964,7 @@ StoreResult parse(const QByteArray &bytes)
             || !root.value(QStringLiteral("serviceConnections")).isArray()
             || !root.value(QStringLiteral("consumerBindings")).isArray()
             || !root.value(QStringLiteral("cleanupRecords")).isArray()) return {StoreStatus::Invalid, {}};
-        const auto snapshot = version == 6 ? parseVersionSix(root) : parseVersionSeven(root);
+        const auto snapshot = version == 6 ? parseVersionSix(root) : parseVersionSevenOrEight(root, version == 8);
         return snapshot ? StoreResult{StoreStatus::Ready, *snapshot}
                         : StoreResult{StoreStatus::Invalid, {}};
     }
@@ -983,14 +1022,14 @@ StoreResult readDirectory(int directory)
         || (state.st_mode & 0077) != 0 || state.st_nlink != 1) {
         ::close(fd); return {StoreStatus::UnsafePath, {}};
     }
-    if (state.st_size < 0 || state.st_size > maximumVersionSevenBytes) {
+    if (state.st_size < 0 || state.st_size > maximumVersionEightBytes) {
         ::close(fd); return {StoreStatus::Invalid, {}};
     }
     QFile file;
     if (!file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
         ::close(fd); return {StoreStatus::IoError, {}};
     }
-    const auto bytes = file.read(maximumVersionSevenBytes + 1);
+    const auto bytes = file.read(maximumVersionEightBytes + 1);
     if (file.error() != QFileDevice::NoError) return {StoreStatus::IoError, {}};
     return parse(bytes);
 }
@@ -1112,6 +1151,53 @@ bool validFastmailIdentity(const QString &value)
 bool validFastmailScopes(const QStringList &scopes)
 {
     return scopes == QStringList{QStringLiteral("urn:ietf:params:jmap:core")};
+}
+
+bool validGoogleServiceScopes(const QStringList &scopes, const QString &kind)
+{
+    const QStringList identity{QStringLiteral("openid"), QStringLiteral("email")};
+    if (kind == QStringLiteral("calendar"))
+        return scopes == (identity + QStringList{QStringLiteral("https://www.googleapis.com/auth/calendar")});
+    if (kind == QStringLiteral("email"))
+        return scopes == (identity + QStringList{QStringLiteral("https://www.googleapis.com/auth/gmail.modify")});
+    if (kind == QStringLiteral("files"))
+        return scopes == (identity + QStringList{QStringLiteral("https://www.googleapis.com/auth/drive")});
+    return false;
+}
+
+bool validMicrosoftServiceScopes(const QStringList &scopes, const QString &kind)
+{
+    const QStringList identity{QStringLiteral("openid"), QStringLiteral("profile"), QStringLiteral("email")};
+    if (kind == QStringLiteral("calendar"))
+        return scopes == (identity + QStringList{QStringLiteral("Calendars.ReadWrite")});
+    if (kind == QStringLiteral("email"))
+        return scopes == (identity + QStringList{QStringLiteral("Mail.ReadWrite"), QStringLiteral("Mail.Send")});
+    if (kind == QStringLiteral("files"))
+        return scopes == (identity + QStringList{QStringLiteral("Files.ReadWrite")});
+    return false;
+}
+
+bool validFastmailServiceScopes(const QStringList &scopes, const QString &kind)
+{
+    return kind == QStringLiteral("email")
+        && scopes == QStringList{QStringLiteral("urn:ietf:params:jmap:core"),
+                                 QStringLiteral("urn:ietf:params:jmap:mail"),
+                                 QStringLiteral("urn:ietf:params:jmap:submission")};
+}
+
+bool validDropboxServiceScopes(const QStringList &scopes, const QString &kind)
+{
+    return kind == QStringLiteral("files")
+        && scopes == QStringList{QStringLiteral("account_info.read"),
+                                 QStringLiteral("files.metadata.read"),
+                                 QStringLiteral("files.content.read"),
+                                 QStringLiteral("files.content.write")};
+}
+
+bool validDropboxClientId(const QString &value)
+{
+    static const QRegularExpression pattern(QStringLiteral("\\A[A-Za-z0-9_-]{1,256}\\z"));
+    return pattern.match(value).hasMatch();
 }
 
 AccountRecord *findAccount(AccountSnapshot &snapshot, const QString &id)
@@ -1251,31 +1337,43 @@ std::optional<ResolvedAccount> resolveAccount(const AccountSnapshot &snapshot, c
         account->removalPending, primary->clientId, primary->grantedScopes, account->emailVerified,
         primary->renewalPending};
     if (const auto *connection = findCalendarConnection(snapshot, accountId)) {
-        if (!connection->calendar || connection->grantIds.size() != 1) return std::nullopt;
-        const auto *grant = findGrant(snapshot, connection->grantIds.first());
-        if (!grant || grant->accountId != accountId) return std::nullopt;
-        result.calendar = CalendarConnection{connection->calendar->server,
-            connection->calendar->principalUrl, connection->calendar->calendarHomeUrl,
-            connection->calendar->calendars, grant->credential.generation, connection->lastCheckedUtc};
+        if (connection->registered) {
+            result.registeredCalendar = connection->registered;
+        } else {
+            if (!connection->calendar || connection->grantIds.size() != 1) return std::nullopt;
+            const auto *grant = findGrant(snapshot, connection->grantIds.first());
+            if (!grant || grant->accountId != accountId) return std::nullopt;
+            result.calendar = CalendarConnection{connection->calendar->server,
+                connection->calendar->principalUrl, connection->calendar->calendarHomeUrl,
+                connection->calendar->calendars, grant->credential.generation, connection->lastCheckedUtc};
+        }
     }
     if (const auto *connection = findEmailConnection(snapshot, accountId)) {
-        if (!connection->email || (connection->grantIds.size() != 1 && connection->grantIds.size() != 2))
-            return std::nullopt;
-        const auto *incoming = findGrant(snapshot, connection->grantIds.first());
-        const auto *outgoing = findGrant(snapshot, connection->grantIds.size() == 1
-            ? connection->grantIds.first() : connection->grantIds.last());
-        if (!incoming || !outgoing || incoming->accountId != accountId || outgoing->accountId != accountId)
-            return std::nullopt;
-        result.email = EmailConnection{
-            {connection->email->incoming, incoming->credential.generation},
-            {connection->email->outgoing, outgoing->credential.generation}, connection->lastCheckedUtc};
+        if (connection->registered) {
+            result.registeredEmail = connection->registered;
+        } else {
+            if (!connection->email || (connection->grantIds.size() != 1 && connection->grantIds.size() != 2))
+                return std::nullopt;
+            const auto *incoming = findGrant(snapshot, connection->grantIds.first());
+            const auto *outgoing = findGrant(snapshot, connection->grantIds.size() == 1
+                ? connection->grantIds.first() : connection->grantIds.last());
+            if (!incoming || !outgoing || incoming->accountId != accountId || outgoing->accountId != accountId)
+                return std::nullopt;
+            result.email = EmailConnection{
+                {connection->email->incoming, incoming->credential.generation},
+                {connection->email->outgoing, outgoing->credential.generation}, connection->lastCheckedUtc};
+        }
     }
     if (const auto *connection = findFilesConnection(snapshot, accountId)) {
-        if (!connection->files || connection->grantIds.size() != 1) return std::nullopt;
-        const auto *grant = findGrant(snapshot, connection->grantIds.first());
-        if (!grant || grant->accountId != accountId) return std::nullopt;
-        result.files = FilesConnection{*connection->files, grant->credential.generation,
-                                       connection->lastCheckedUtc};
+        if (connection->registered) {
+            result.registeredFiles = connection->registered;
+        } else {
+            if (!connection->files || connection->grantIds.size() != 1) return std::nullopt;
+            const auto *grant = findGrant(snapshot, connection->grantIds.first());
+            if (!grant || grant->accountId != accountId) return std::nullopt;
+            result.files = FilesConnection{*connection->files, grant->credential.generation,
+                                           connection->lastCheckedUtc};
+        }
     }
     if (const auto *binding = findCalendarBinding(snapshot, accountId)) {
         result.calendarSharing = binding->enabled;
@@ -1342,11 +1440,32 @@ bool validAccountSnapshot(const AccountSnapshot &snapshot)
             && grant.grantedScopes.isEmpty() && !grant.renewalPending
             && grant.roles == QStringList{QStringLiteral("files")} && grant.audiences.size() == 1
             && HyprShelld::validWebDavRoot(QStringLiteral("webdav"), grant.audiences.first());
+        const bool registeredRole = grant.roles.size() == 1 &&
+            QStringList{QStringLiteral("calendar"), QStringLiteral("email"),
+                        QStringLiteral("files")}.contains(grant.roles.first());
+        const QString role = registeredRole ? grant.roles.first() : QString();
+        const bool googleService = registeredRole && grant.authType == QStringLiteral("google-service-oauth")
+            && account->providerId == QStringLiteral("google") && validGoogleClientId(grant.clientId)
+            && validGoogleServiceScopes(grant.grantedScopes, role) && !grant.renewalPending
+            && grant.audiences == QStringList{QStringLiteral("https://www.googleapis.com")};
+        const bool microsoftService = registeredRole && grant.authType == QStringLiteral("microsoft-service-oauth")
+            && account->providerId == QStringLiteral("microsoft") && validMicrosoftClientId(grant.clientId)
+            && validMicrosoftServiceScopes(grant.grantedScopes, role) && !grant.renewalPending
+            && grant.audiences == QStringList{QStringLiteral("https://graph.microsoft.com")};
+        const bool fastmailService = registeredRole && grant.authType == QStringLiteral("fastmail-service-oauth")
+            && account->providerId == QStringLiteral("fastmail") && validFastmailClientId(grant.clientId)
+            && validFastmailServiceScopes(grant.grantedScopes, role)
+            && grant.audiences == QStringList{QStringLiteral("https://api.fastmail.com")};
+        const bool dropboxService = registeredRole && grant.authType == QStringLiteral("dropbox-oauth")
+            && account->providerId == QStringLiteral("dropbox") && validDropboxClientId(grant.clientId)
+            && validDropboxServiceScopes(grant.grantedScopes, role) && !grant.renewalPending
+            && grant.audiences == QStringList{QStringLiteral("https://api.dropboxapi.com")};
         if (mail) {
             for (qsizetype index = 0; index < grant.roles.size(); ++index)
                 if (!canonicalMailAudienceForRole(grant.audiences[index], grant.roles[index])) return false;
         }
-        if (!nextcloud && !google && !microsoft && !fastmail && !caldav && !mail && !webdav) return false;
+        if (!nextcloud && !google && !microsoft && !fastmail && !caldav && !mail && !webdav
+            && !googleService && !microsoftService && !fastmailService && !dropboxService) return false;
         grantIds.insert(grant.id);
         liveCredentials.insert(credentialKey);
     }
@@ -1383,7 +1502,13 @@ bool validAccountSnapshot(const AccountSnapshot &snapshot)
             && filesProvider(account.providerId) && account.providerId != QStringLiteral("nextcloud")
             && account.server.isEmpty()
             && safeText(account.identity, 1024) && !account.emailVerified;
-        if ((!nextcloud && !google && !microsoft && !fastmail && !calendarOnly && !mailOnly && !filesOnly)
+        const bool dropbox = account.providerId == QStringLiteral("dropbox")
+            && primary->authType == QStringLiteral("dropbox-oauth")
+            && account.server == QStringLiteral("https://api.dropboxapi.com")
+            && validDropboxClientId(primary->clientId) && safeText(account.identity, 255)
+            && !account.emailVerified;
+        if ((!nextcloud && !google && !microsoft && !fastmail && !calendarOnly && !mailOnly && !filesOnly
+             && !dropbox)
             || identities.contains(identityKey)) return false;
         identities.insert(identityKey);
         referencedGrants.insert(primary->id);
@@ -1427,7 +1552,32 @@ bool validAccountSnapshot(const AccountSnapshot &snapshot)
         }
         const auto *primary = findGrant(snapshot, account->primaryGrantId);
         if (!primary) return false;
-        if (connection.kind == QStringLiteral("calendar")) {
+        if (connection.registered) {
+            if (connection.calendar || connection.email || connection.files || connection.grantIds.size() != 1
+                || !validRegisteredDetails(*connection.registered, connection.kind)) return false;
+            const auto *grant = findGrant(snapshot, connection.grantIds.first());
+            if (!grant || grant->roles != QStringList{connection.kind}
+                || grant->clientId != primary->clientId) return false;
+            const bool google = account->providerId == QStringLiteral("google")
+                && grant->authType == QStringLiteral("google-service-oauth")
+                && ((connection.kind == QStringLiteral("calendar") && connection.adapter == QStringLiteral("google-calendar-api"))
+                    || (connection.kind == QStringLiteral("email") && connection.adapter == QStringLiteral("gmail-api"))
+                    || (connection.kind == QStringLiteral("files") && connection.adapter == QStringLiteral("google-drive-api")));
+            const bool microsoft = account->providerId == QStringLiteral("microsoft")
+                && grant->authType == QStringLiteral("microsoft-service-oauth")
+                && ((connection.kind == QStringLiteral("calendar") && connection.adapter == QStringLiteral("microsoft-graph-calendar"))
+                    || (connection.kind == QStringLiteral("email") && connection.adapter == QStringLiteral("microsoft-graph-mail"))
+                    || (connection.kind == QStringLiteral("files") && connection.adapter == QStringLiteral("microsoft-graph-files")));
+            const bool fastmail = account->providerId == QStringLiteral("fastmail")
+                && grant->authType == QStringLiteral("fastmail-service-oauth")
+                && connection.kind == QStringLiteral("email") && connection.adapter == QStringLiteral("fastmail-jmap-mail");
+            const bool dropbox = account->providerId == QStringLiteral("dropbox")
+                && grant->authType == QStringLiteral("dropbox-oauth")
+                && connection.kind == QStringLiteral("files") && connection.adapter == QStringLiteral("dropbox-files-api")
+                && account->primaryGrantId == grant->id;
+            if (!google && !microsoft && !fastmail && !dropbox) return false;
+            referencedGrants.insert(grant->id);
+        } else if (connection.kind == QStringLiteral("calendar")) {
             ++calendarConnectionCount;
             if (connection.adapter != QStringLiteral("caldav") || connection.grantIds.size() != 1
                 || !connection.calendar || connection.email || connection.files) return false;
@@ -1522,6 +1672,10 @@ bool validAccountSnapshot(const AccountSnapshot &snapshot)
         if (primary && primary->authType == QStringLiteral("webdav-password")) {
             const auto *connection = findFilesConnection(snapshot, account.id);
             if (!connection || !connection->grantIds.contains(primary->id)) return false;
+        }
+        if (primary && primary->authType == QStringLiteral("dropbox-oauth")) {
+            const auto *connection = findFilesConnection(snapshot, account.id);
+            if (!connection || !connection->registered || !connection->grantIds.contains(primary->id)) return false;
         }
     }
     if (referencedGrants.size() != snapshot.grants.size()) return false;
@@ -1641,7 +1795,16 @@ StoreStatus AccountStore::save(const AccountSnapshot &snapshot) const
     QJsonArray connections;
     for (const auto &connection : snapshot.serviceConnections) {
         QJsonObject details;
-        if (connection.calendar) {
+        if (connection.registered) {
+            const auto quotaValue = [](const std::optional<quint64> &quota) {
+                return quota ? QJsonValue(QString::number(*quota)) : QJsonValue(QJsonValue::Null);
+            };
+            details = {{QStringLiteral("resourceId"), connection.registered->resourceId},
+                {QStringLiteral("displayName"), connection.registered->displayName},
+                {QStringLiteral("authorizedOperations"), QJsonArray::fromStringList(connection.registered->authorizedOperations)},
+                {QStringLiteral("quotaAvailable"), quotaValue(connection.registered->quotaAvailable)},
+                {QStringLiteral("quotaUsed"), quotaValue(connection.registered->quotaUsed)}};
+        } else if (connection.calendar) {
             QJsonArray calendars;
             for (const auto &calendar : connection.calendar->calendars)
                 calendars.append(QJsonObject{{QStringLiteral("url"), calendar.url},
@@ -1694,12 +1857,12 @@ StoreStatus AccountStore::save(const AccountSnapshot &snapshot) const
     for (const auto &record : snapshot.cleanupRecords)
         cleanup.append(QJsonObject{{QStringLiteral("kind"), record.kind},
                                    {QStringLiteral("credential"), credentialObject(record.credential)}});
-    const QByteArray bytes = QJsonDocument(QJsonObject{{QStringLiteral("version"), 7},
+    const QByteArray bytes = QJsonDocument(QJsonObject{{QStringLiteral("version"), 8},
         {QStringLiteral("accounts"), accounts}, {QStringLiteral("grants"), grants},
         {QStringLiteral("serviceConnections"), connections},
         {QStringLiteral("consumerBindings"), bindings},
         {QStringLiteral("cleanupRecords"), cleanup}}).toJson(QJsonDocument::Compact);
-    if (bytes.size() > maximumVersionSevenBytes) return StoreStatus::Invalid;
+    if (bytes.size() > maximumVersionEightBytes) return StoreStatus::Invalid;
     QSaveFile file(QStringLiteral("/proc/self/fd/%1/accounts.json").arg(directory.fd));
     file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly)

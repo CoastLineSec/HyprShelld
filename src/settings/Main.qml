@@ -3323,6 +3323,7 @@ ApplicationWindow {
                     googleAvailable: AccountsClient.googleAvailable
                     microsoftAvailable: AccountsClient.microsoftAvailable
                     fastmailAvailable: AccountsClient.fastmailAvailable
+                    dropboxAvailable: AccountsClient.dropboxAvailable
                     caldavAvailable: AccountsClient.caldavAvailable
                     calendarSharingAvailable: AccountsClient.calendarSharingAvailable
                     serviceModelVersion: AccountsClient.serviceModelVersion
@@ -3338,9 +3339,12 @@ ApplicationWindow {
                     onGoogleAddRequested: accountId => AccountsClient.beginGoogle(accountId)
                     onMicrosoftAddRequested: accountId => AccountsClient.beginMicrosoft(accountId)
                     onFastmailAddRequested: accountId => AccountsClient.beginFastmail(accountId)
+                    onDropboxAddRequested: accountId => AccountsClient.beginDropboxFiles(accountId)
+                    onServiceAuthorizationRequested: (accountId, serviceKind) => AccountsClient.authorizeService(accountId, serviceKind)
                     onCaldavAddRequested: (provider, server, loginName, appPassword, accountId) => AccountsClient.beginCalDav(provider, server, loginName, appPassword, accountId)
                     onCalendarsConnectRequested: (accountId, loginName, appPassword) => AccountsClient.connectCalendars(accountId, loginName, appPassword)
                     onCalendarsCheckRequested: accountId => AccountsClient.checkCalendars(accountId)
+                    onCalendarsDisconnectRequested: accountId => AccountsClient.disconnectCalendars(accountId)
                     onCalendarSharingRequested: (accountId, enabled) => AccountsClient.setCalendarSharing(accountId, enabled)
                     onMailConnectRequested: (accountId, provider, incomingHost, incomingPort, incomingSecurity,
                         incomingLogin, incomingPassword, outgoingHost, outgoingPort, outgoingSecurity,

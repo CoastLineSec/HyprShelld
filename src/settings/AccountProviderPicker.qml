@@ -10,10 +10,11 @@ FocusScope {
     property bool googleAvailable: false
     property bool microsoftAvailable: false
     property bool fastmailAvailable: false
+    property bool dropboxAvailable: false
     property bool caldavAvailable: false
     property bool standardsAvailable: false
-    readonly property var providers: ["nextcloud", "google", "microsoft", "fastmail", "icloud", "yahoo", "mailbox", "synology", "custom", "caldav"]
-    readonly property var names: [qsTr("Nextcloud"), qsTr("Google"), qsTr("Microsoft"), qsTr("Fastmail"), qsTr("iCloud"), qsTr("Yahoo"), qsTr("mailbox.org"), qsTr("Synology NAS"), qsTr("Custom server"), qsTr("CalDAV")]
+    readonly property var providers: ["nextcloud", "google", "microsoft", "fastmail", "icloud", "yahoo", "mailbox", "synology", "custom", "caldav", "dropbox"]
+    readonly property var names: [qsTr("Nextcloud"), qsTr("Google"), qsTr("Microsoft"), qsTr("Fastmail"), qsTr("iCloud"), qsTr("Yahoo"), qsTr("mailbox.org"), qsTr("Synology NAS"), qsTr("Custom server"), qsTr("CalDAV"), qsTr("Dropbox")]
     readonly property string currentText: names[currentIndex] || ""
     readonly property string currentProvider: providers[currentIndex] || ""
     signal focused(var item)
@@ -27,6 +28,7 @@ FocusScope {
         if (provider === "google") return googleAvailable;
         if (provider === "microsoft") return microsoftAvailable;
         if (provider === "fastmail") return fastmailAvailable || caldavAvailable || standardsAvailable;
+        if (provider === "dropbox") return dropboxAvailable;
         if (provider === "icloud" || provider === "yahoo") return caldavAvailable || standardsAvailable;
         if (provider === "mailbox" || provider === "synology") return standardsAvailable;
         if (provider === "custom") return standardsAvailable || caldavAvailable;
@@ -44,6 +46,7 @@ FocusScope {
             if (fastmailAvailable && caldavAvailable) return qsTr("Account or calendar");
             return fastmailAvailable ? qsTr("Account sign-in") : qsTr("Calendar app password");
         }
+        if (provider === "dropbox") return qsTr("Files browser sign-in");
         if (provider === "icloud" || provider === "yahoo")
             return standardsAvailable && caldavAvailable ? qsTr("Calendar or email")
                 : standardsAvailable ? qsTr("Email app password") : qsTr("Calendar app password");
@@ -67,6 +70,7 @@ FocusScope {
                 ? qsTr("Choose browser account sign-in or a separate Calendar app password")
                 : fastmailAvailable ? qsTr("Sign in to the account in your browser")
                 : qsTr("Connect Calendar with a dedicated app password");
+        if (provider === "dropbox") return qsTr("Connect Files with a dedicated provider authorization");
         if (provider === "icloud" || provider === "yahoo") return standardsAvailable && caldavAvailable
             ? qsTr("Choose Calendar or Email with a dedicated app password")
             : standardsAvailable ? qsTr("Connect Email with a dedicated app password")

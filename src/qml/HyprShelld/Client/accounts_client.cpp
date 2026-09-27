@@ -71,7 +71,8 @@ bool accountSharingStatus(const QString &value) {
 bool memberOf(const QJsonValue &value, const QStringList &allowed) {
     return value.isString() && allowed.contains(value.toString());
 }
-bool serviceProjection(const QJsonValue &value, QVariantMap &result, bool v2Connection = false) {
+bool serviceProjection(const QJsonValue &value, QVariantMap &result, bool v2Connection = false,
+                       bool v3Connection = false) {
     if (!value.isObject()) return false;
     const auto object = value.toObject();
     QStringList connectionErrors{"", "offline", "vault-locked", "reconnect-required", "storage-error"};
@@ -82,6 +83,9 @@ bool serviceProjection(const QJsonValue &value, QVariantMap &result, bool v2Conn
         "server-unavailable", "invalid-credentials", "invalid-server", "credentials-missing",
         "cleanup-required", "vault-unavailable", "vault-cancelled", "vault-error",
         "invalid-request", "cancelled"});
+    if (v3Connection) connectionErrors.append({"provider-unavailable", "insufficient-scope",
+        "identity-mismatch", "microsoft-policy-blocked", "microsoft-interaction-required",
+        "fastmail-renewal-uncertain"});
     if (!memberOf(object.value("providerCapability"), {"available", "conditional", "not-offered", "unknown"})
         || !memberOf(object.value("implementation"), {"implemented", "experimental", "not-implemented"})
         || !memberOf(object.value("readiness"), {"ready", "registration-unavailable", "dependency-unavailable", "policy-blocked", "not-applicable"})
@@ -275,6 +279,58 @@ bool filesProjection(const QJsonValue &value, const QString &provider, const QSt
         {"lastChecked", object.value("lastChecked").toString()}};
     return true;
 }
+
+bool registeredServiceProjection(const QJsonValue &value, const QString &provider,
+                                 const QString &serviceKind, QVariantMap &result) {
+    if (!value.isObject()) return false;
+    const auto object = value.toObject();
+    const auto adapter = object.value("adapter").toString();
+    QString expectedAdapter;
+    if (provider == "google") {
+        if (serviceKind == "calendar") expectedAdapter = "google-calendar-api";
+        else if (serviceKind == "email") expectedAdapter = "gmail-api";
+        else if (serviceKind == "files") expectedAdapter = "google-drive-api";
+    } else if (provider == "microsoft") {
+        if (serviceKind == "calendar") expectedAdapter = "microsoft-graph-calendar";
+        else if (serviceKind == "email") expectedAdapter = "microsoft-graph-mail";
+        else if (serviceKind == "files") expectedAdapter = "microsoft-graph-files";
+    } else if (provider == "fastmail" && serviceKind == "email") {
+        expectedAdapter = "fastmail-jmap-mail";
+    } else if (provider == "dropbox" && serviceKind == "files") {
+        expectedAdapter = "dropbox-files-api";
+    }
+    const auto resourceId = object.value("resourceId").toString();
+    if (expectedAdapter.isEmpty() || object.value("connectionMethod") != "provider-api"
+        || adapter != expectedAdapter || !safeText(object.value("resourceId"), 1024, true)
+        || ((provider == "fastmail" || provider == "dropbox") && resourceId.isEmpty())
+        || resourceId.contains("://") || resourceId.contains('?') || resourceId.contains('#')
+        || !safeText(object.value("displayName"), 256, true)
+        || !object.value("authorizedOperations").isArray()
+        || !safeText(object.value("lastChecked"), 64)
+        || !QDateTime::fromString(object.value("lastChecked").toString(), Qt::ISODateWithMs).isValid()) return false;
+    QStringList operations;
+    for (const auto &entry : object.value("authorizedOperations").toArray()) {
+        if (!entry.isString() || !QStringList{"read", "send", "write"}.contains(entry.toString())
+            || (!operations.isEmpty() && operations.last() >= entry.toString())) return false;
+        operations.append(entry.toString());
+    }
+    const QStringList expectedOperations = serviceKind == "email"
+        ? QStringList{"read", "send", "write"} : QStringList{"read", "write"};
+    if (operations != expectedOperations) return false;
+    const auto available = object.contains("quotaAvailableBytes")
+        ? object.value("quotaAvailableBytes") : QJsonValue(QJsonValue::Null);
+    const auto used = object.contains("quotaUsedBytes")
+        ? object.value("quotaUsedBytes") : QJsonValue(QJsonValue::Null);
+    if (!decimalUint64(available) || !decimalUint64(used)
+        || (serviceKind != "files" && (!available.isNull() || !used.isNull()))) return false;
+    result = {{"connectionMethod", QStringLiteral("provider-api")}, {"adapter", adapter},
+        {"resourceId", resourceId}, {"displayName", object.value("displayName").toString()},
+        {"authorizedOperations", operations},
+        {"quotaAvailableBytes", available.isString() ? available.toString() : QString{}},
+        {"quotaUsedBytes", used.isString() ? used.toString() : QString{}},
+        {"lastChecked", object.value("lastChecked").toString()}};
+    return true;
+}
 QVariantMap unavailableLegacyService() {
     return {{"providerCapability", "unknown"}, {"implementation", "not-implemented"}, {"readiness", "not-applicable"},
         {"authorization", "not-applicable"}, {"validation", "not-checked"}, {"lastValidated", ""},
@@ -316,7 +372,8 @@ bool sharingOperation(const QString &operation) {
     return operation == "enable-calendar-sharing" || operation == "pause-calendar-sharing";
 }
 bool persistentOperation(const QString &operation) {
-    return operation == "remove" || operation == "disconnect-email" || operation == "disconnect-files"
+    return operation == "remove" || operation == "disconnect-calendars"
+        || operation == "disconnect-email" || operation == "disconnect-files"
         || sharingOperation(operation);
 }
 bool calendarEndpoint(const QString &provider, const QString &text, const QString &server) {
@@ -432,13 +489,15 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
     int acceptedServiceModelVersion = 0;
     if (object.contains("serviceModelVersion")) {
         const auto version = object.value("serviceModelVersion");
-        if (!version.isDouble() || (version.toDouble() != 1.0 && version.toDouble() != 2.0)) return false;
+        if (!version.isDouble() || (version.toDouble() != 1.0 && version.toDouble() != 2.0
+                && version.toDouble() != 3.0)) return false;
         acceptedServiceModelVersion = version.toInt();
     }
     if (object.value("version").toInt() != 1 || (state != "ready" && state != "unavailable")
         || (object.contains("googleAvailable") && !object.value("googleAvailable").isBool())
         || (object.contains("microsoftAvailable") && !object.value("microsoftAvailable").isBool())
         || (object.contains("fastmailAvailable") && !object.value("fastmailAvailable").isBool())
+        || (object.contains("dropboxAvailable") && !object.value("dropboxAvailable").isBool())
         || (object.contains("caldavAvailable") && !object.value("caldavAvailable").isBool())
         || (object.contains("calendarSharingAvailable") && !object.value("calendarSharingAvailable").isBool())
         || (object.contains("calendarSources") && (!object.value("calendarSources").isArray()
@@ -455,20 +514,22 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
         const auto checked = account.value("lastChecked").toString();
         const auto provider = account.value("provider").toString();
         const bool calendarOnly = account.value("calendarOnly").toBool();
-        const bool v2 = acceptedServiceModelVersion == 2;
+        const bool v2 = acceptedServiceModelVersion >= 2;
+        const bool v3 = acceptedServiceModelVersion >= 3;
         const bool calendarProvider = QStringList{"nextcloud", "icloud", "yahoo", "fastmail", "caldav"}.contains(provider);
         const bool v2Provider = QStringList{"mailbox", "synology", "custom", "webdav"}.contains(provider);
         const bool servicePrimary = v2 && account.value("server").toString().isEmpty()
             && QStringList{"icloud", "yahoo", "fastmail", "mailbox", "synology", "custom", "webdav"}.contains(provider);
         if (QUuid(id).isNull() || ids.contains(id)
             || (!QStringList{"nextcloud", "google", "microsoft", "fastmail", "icloud", "yahoo", "caldav"}.contains(provider)
-                && !(v2 && v2Provider))
+                && !(v2 && v2Provider) && !(v3 && provider == "dropbox"))
             || (account.contains("calendarOnly") && !account.value("calendarOnly").isBool())
             || (calendarOnly && !calendarProvider) || (servicePrimary && calendarOnly)
             || (!safeText(account.value("server"), 2048, servicePrimary)
                 || (!servicePrimary && !safeHttps(account.value("server").toString(), false)))
             || (provider == "google" && account.value("server") != "https://accounts.google.com")
             || (provider == "microsoft" && !microsoftIssuer(account.value("server").toString()))
+            || (provider == "dropbox" && account.value("server") != "https://api.dropboxapi.com")
             || (provider == "fastmail" && !servicePrimary
                 && (calendarOnly ? account.value("server") != "https://caldav.fastmail.com"
                     : account.value("server") != "https://api.fastmail.com"
@@ -492,9 +553,14 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
         row.insert(QStringLiteral("emailVerified"), provider == "google" && account.value("emailVerified").toBool());
         row.insert("calendarOnly", calendarOnly);
         const auto calendar = account.value("calendar");
+        bool registeredCalendar = false;
         if (!calendar.isNull() && !calendar.isUndefined()) {
             QVariantMap projection;
-            if (!calendarProvider
+            registeredCalendar = v3 && calendar.isObject()
+                && calendar.toObject().value("connectionMethod") == "provider-api";
+            if (registeredCalendar) {
+                if (calendarOnly || !registeredServiceProjection(calendar, provider, "calendar", projection)) return false;
+            } else if (!calendarProvider
                 || !calendarProjection(calendar, provider, account.value("server").toString(), projection)
                 || (calendarOnly && projection.value("principal").toString() != account.value("identity").toString())) return false;
             row.insert("calendar", projection);
@@ -516,6 +582,9 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
             sharing = {{"enabled", state.value("enabled").toBool()}, {"status", state.value("status").toString()},
                 {"errorCode", state.value("errorCode").toString()}};
         }
+        if (registeredCalendar && (sharing.value("enabled").toBool()
+                || sharing.value("status").toString() != "off"
+                || !sharing.value("errorCode").toString().isEmpty())) return false;
         row.insert("calendarSharing", sharing);
         if (v2) {
             if (!account.contains("email") || !account.contains("files")) return false;
@@ -523,7 +592,10 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
             const bool hasEmail = !email.isNull() && !email.isUndefined();
             if (hasEmail) {
                 QVariantMap projection;
-                if (!emailProjection(email, provider, projection)) return false;
+                const bool registered = v3 && email.isObject()
+                    && email.toObject().value("connectionMethod") == "provider-api";
+                if (registered ? !registeredServiceProjection(email, provider, "email", projection)
+                               : !emailProjection(email, provider, projection)) return false;
                 row.insert("email", projection);
             } else {
                 row.insert("email", QVariant());
@@ -532,7 +604,10 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
             const bool hasFiles = !files.isNull() && !files.isUndefined();
             if (hasFiles) {
                 QVariantMap projection;
-                if (!filesProjection(files, provider, account.value("server").toString(), projection)) return false;
+                const bool registered = v3 && files.isObject()
+                    && files.toObject().value("connectionMethod") == "provider-api";
+                if (registered ? !registeredServiceProjection(files, provider, "files", projection)
+                               : !filesProjection(files, provider, account.value("server").toString(), projection)) return false;
                 row.insert("files", projection);
             } else {
                 row.insert("files", QVariant());
@@ -549,7 +624,8 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
             for (const auto &serviceName : {"calendar", "email", "files"}) {
                 QVariantMap service;
                 if (!serviceProjection(serviceObject.value(QLatin1String(serviceName)), service,
-                        acceptedServiceModelVersion == 2 && QString::fromLatin1(serviceName) != "calendar")) return false;
+                        acceptedServiceModelVersion >= 2 && (QString::fromLatin1(serviceName) != "calendar"
+                            || registeredCalendar), acceptedServiceModelVersion >= 3)) return false;
                 services.insert(QString::fromLatin1(serviceName), service);
             }
         } else {
@@ -611,6 +687,7 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
     googleAvailable_ = object.value("googleAvailable").toBool();
     microsoftAvailable_ = object.value("microsoftAvailable").toBool();
     fastmailAvailable_ = object.value("fastmailAvailable").toBool();
+    dropboxAvailable_ = object.value("dropboxAvailable").toBool();
     caldavAvailable_ = object.value("caldavAvailable").toBool();
     calendarSharingAvailable_ = object.value("calendarSharingAvailable").toBool();
     serviceModelVersion_ = acceptedServiceModelVersion;
@@ -701,14 +778,14 @@ void AccountsClient::beginGoogle(const QString &reconnectAccountId) {
     if (!canOperate()) return;
     if (!googleAvailable()) { error_ = errorMessageFor("provider-unavailable"); emit changed(); return; }
     if (!reconnectAccountId.isEmpty() && !hasAccount(reconnectAccountId, false, "google")) return;
-    beginOperation(reconnectAccountId.isEmpty() ? "add" : "reconnect", "BeginGoogle", {reconnectAccountId});
+    beginOperation(reconnectAccountId.isEmpty() ? "add" : "reconnect", "BeginGoogle", {reconnectAccountId}, "google");
 }
 
 void AccountsClient::beginMicrosoft(const QString &reconnectAccountId) {
     if (!canOperate()) return;
     if (!microsoftAvailable()) { error_ = errorMessageFor("microsoft-registration-unavailable"); emit changed(); return; }
     if (!reconnectAccountId.isEmpty() && !hasAccount(reconnectAccountId, false, "microsoft")) return;
-    beginOperation(reconnectAccountId.isEmpty() ? "add" : "reconnect", "BeginMicrosoft", {reconnectAccountId});
+    beginOperation(reconnectAccountId.isEmpty() ? "add" : "reconnect", "BeginMicrosoft", {reconnectAccountId}, "microsoft");
 }
 
 void AccountsClient::beginFastmail(const QString &reconnectAccountId) {
@@ -716,6 +793,37 @@ void AccountsClient::beginFastmail(const QString &reconnectAccountId) {
     if (!fastmailAvailable()) { error_ = errorMessageFor("fastmail-registration-unavailable"); emit changed(); return; }
     if (!reconnectAccountId.isEmpty() && !hasAccount(reconnectAccountId, false, "fastmail")) return;
     beginOperation(reconnectAccountId.isEmpty() ? "add" : "reconnect", "BeginFastmail", {reconnectAccountId}, "fastmail");
+}
+
+void AccountsClient::authorizeService(const QString &accountId, const QString &serviceKind) {
+    if (!canOperate() || !QStringList{"calendar", "email", "files"}.contains(serviceKind)) return;
+    for (const auto &value : accounts_) {
+        const auto row = value.toMap();
+        if (row.value("id") != accountId || row.value("busy").toBool()
+            || row.value("removalPending").toBool()) continue;
+        const auto provider = row.value("provider").toString();
+        if (!QStringList{"google", "microsoft", "fastmail"}.contains(provider)
+            || (provider == "fastmail" && serviceKind != "email")) return;
+        const bool providerAvailable = provider == "google" ? googleAvailable()
+            : provider == "microsoft" ? microsoftAvailable() : fastmailAvailable();
+        if (!providerAvailable) {
+            error_ = errorMessageFor(provider == "microsoft" ? "microsoft-registration-unavailable"
+                : provider == "fastmail" ? "fastmail-registration-unavailable" : "provider-unavailable");
+            emit changed();
+            return;
+        }
+        beginOperation("authorize-" + serviceKind, "BeginServiceAuthorization",
+                       {accountId, serviceKind}, provider);
+        return;
+    }
+}
+
+void AccountsClient::beginDropboxFiles(const QString &reconnectAccountId) {
+    if (!canOperate()) return;
+    if (!dropboxAvailable()) { error_ = errorMessageFor("dropbox-registration-unavailable"); emit changed(); return; }
+    if (!reconnectAccountId.isEmpty() && !hasAccount(reconnectAccountId, false, "dropbox")) return;
+    beginOperation(reconnectAccountId.isEmpty() ? "add-dropbox" : "reconnect-dropbox",
+                   "BeginDropboxFiles", {reconnectAccountId}, "dropbox");
 }
 
 void AccountsClient::checkAccount(const QString &accountId) {
@@ -766,11 +874,29 @@ void AccountsClient::connectCalendars(const QString &accountId, const QString &l
 }
 
 void AccountsClient::checkCalendars(const QString &accountId) {
-    if (!canOperate() || !caldavAvailable() || !hasAccount(accountId, false)) return;
+    if (!canOperate() || !hasAccount(accountId, false)) return;
     for (const auto &value : accounts_) {
         const auto row = value.toMap();
-        if (row.value("id") == accountId && !row.value("calendar").toMap().isEmpty()) {
-            beginOperation("check-calendars", "CheckCalendars", {accountId}, "caldav"); return;
+        const auto calendar = row.value("calendar").toMap();
+        if (row.value("id") == accountId && !calendar.isEmpty()) {
+            const bool registered = calendar.value("connectionMethod") == "provider-api";
+            if (!registered && !caldavAvailable()) return;
+            beginOperation("check-calendars", "CheckCalendars", {accountId},
+                           registered ? row.value("provider").toString() : QStringLiteral("caldav"));
+            return;
+        }
+    }
+}
+
+void AccountsClient::disconnectCalendars(const QString &accountId) {
+    if (!canOperate() || !hasAccount(accountId, false)) return;
+    for (const auto &value : accounts_) {
+        const auto row = value.toMap();
+        const auto calendar = row.value("calendar").toMap();
+        if (row.value("id") == accountId && !row.value("calendarOnly").toBool()
+            && calendar.value("connectionMethod") == "provider-api") {
+            beginOperation("disconnect-calendars", "DisconnectCalendars", {accountId});
+            return;
         }
     }
 }
@@ -779,7 +905,8 @@ void AccountsClient::setCalendarSharing(const QString &accountId, bool enabled) 
     if (!canOperate() || !hasAccount(accountId, false) || (enabled && !calendarSharingAvailable())) return;
     for (const auto &value : accounts_) {
         const auto row = value.toMap();
-        if (row.value("id") != accountId || row.value("calendar").toMap().isEmpty()) continue;
+        if (row.value("id") != accountId || row.value("calendar").toMap().isEmpty()
+            || row.value("calendar").toMap().value("connectionMethod") == "provider-api") continue;
         // A retry may request the saved value again after an unconfirmed pause
         // or unavailable backend. The service issues a new generation.
         beginOperation(enabled ? "enable-calendar-sharing" : "pause-calendar-sharing", "SetCalendarSharing", {accountId, enabled});
@@ -930,7 +1057,10 @@ void AccountsClient::beginOperation(const QString &operation, const QString &met
     requestId_ = id; operation_ = operation; operationProvider_ = provider; browserOpened_ = false; cancellationRequested_ = false;
     cancellationError_.clear(); error_.clear(); notice_.clear();
     args.prepend(id);
-    deadline_.start(operation == "add" || operation == "reconnect" ? 21 * 60 * 1000 : 90 * 1000);
+    const bool browserAuthorization = operation == "add" || operation == "reconnect"
+        || operation == "add-dropbox" || operation == "reconnect-dropbox"
+        || operation.startsWith("authorize-");
+    deadline_.start(browserAuthorization ? 21 * 60 * 1000 : 90 * 1000);
     emit changed();
     auto callMessage = request(owner, method, args);
     callMessage.setAutoStartService(false);
@@ -952,12 +1082,27 @@ void AccountsClient::beginOperation(const QString &operation, const QString &met
 }
 
 void AccountsClient::authorizationRequired(const QString &requestId, const QString &url, const QDBusMessage &message) {
+    const bool browserAuthorization = operation_ == "add" || operation_ == "reconnect"
+        || operation_ == "add-dropbox" || operation_ == "reconnect-dropbox"
+        || operation_.startsWith("authorize-");
     if (!active_ || cancellationRequested_ || requestId != requestId_ || requestId_.isEmpty() || message.service() != owner_ || browserOpened_
-        || (operation_ != "add" && operation_ != "reconnect")) return;
+        || !browserAuthorization) return;
     browserOpened_ = true;
     const QUrl parsed(url, QUrl::StrictMode);
-    if (!safeHttps(url, true) || (operationProvider_ == "fastmail"
-            && (parsed.host() != "api.fastmail.com" || parsed.port() != -1 || parsed.path() != "/oauth/authorize"))) {
+    const bool expectedProviderUrl = operationProvider_ == "google"
+        ? parsed.host() == "accounts.google.com" && parsed.port() == -1
+            && parsed.path() == "/o/oauth2/v2/auth"
+        : operationProvider_ == "microsoft"
+        ? parsed.host() == "login.microsoftonline.com" && parsed.port() == -1
+            && parsed.path().endsWith("/oauth2/v2.0/authorize")
+        : operationProvider_ == "fastmail"
+        ? parsed.host() == "api.fastmail.com" && parsed.port() == -1
+            && parsed.path() == "/oauth/authorize"
+        : operationProvider_ == "dropbox"
+        ? parsed.host() == "www.dropbox.com" && parsed.port() == -1
+            && parsed.path() == "/oauth2/authorize"
+        : true;
+    if (!safeHttps(url, true) || !expectedProviderUrl) {
         cancellationError_ = "invalid-response"; cancel(); return;
     }
     if (!openBrowser_(QUrl(url, QUrl::StrictMode))) { cancellationError_ = "browser-unavailable"; cancel(); }
@@ -974,28 +1119,33 @@ void AccountsClient::finish(QString code) {
     const bool calendarOperation = completed.contains("calendar");
     const bool emailOperation = completed.contains("email");
     const bool filesOperation = completed.contains("files");
+    const auto completedProvider = operationProvider_;
     requestId_.clear(); operation_.clear(); operationProvider_.clear(); browserOpened_ = false; cancellationRequested_ = false; cancellationError_.clear();
     error_ = code.isEmpty() || code == "cancelled" ? QString{} : errorMessageFor(code);
-    if (code == "identity-mismatch" && calendarOperation)
+    if (code == "identity-mismatch" && calendarOperation && completedProvider == "caldav")
         error_ = tr("The calendar server returned a different principal. The saved connection was retained. Verify the account and server; if the provider moved its calendar address, remove this local connection and add it again.");
     if (code == "cancelled") notice_ = sharingOperation(completed)
         ? tr("The calendar-sharing request stopped. Review its saved status; changes already accepted by the calendar service are not undone.")
         : completed.contains("calendar")
-        ? tr("Calendar connection cancelled. Existing saved credentials are unchanged; manage app-password revocation in your provider's security settings.")
+        ? tr("Calendar connection cancelled. Existing saved access is unchanged; manage provider-side revocation in your provider's security settings.")
         : emailOperation
-        ? tr("Email connection cancelled. Existing saved credentials are unchanged; manage app-password revocation in your provider's security settings.")
+        ? tr("Email connection cancelled. Existing saved access is unchanged; manage provider-side revocation in your provider's security settings.")
         : filesOperation
-        ? tr("Files connection cancelled. Existing saved credentials are unchanged; manage app-password revocation in your provider's security settings.")
+        ? tr("Files connection cancelled. Existing saved access is unchanged; manage provider-side revocation in your provider's security settings.")
         : tr("Connection cancelled. Access already approved in your browser may still need revoking in your provider's security settings.");
     else if (code.isEmpty()) notice_ = completed == "remove" ? tr("Account removed from this computer. Previously shared calendars and cached changes are retained locally; your provider account and browser session are unchanged.")
         : completed == "enable-calendar-sharing" ? tr("Calendar sharing is enabled. Review each calendar's status; this does not confirm that pending changes have uploaded.")
         : completed == "pause-calendar-sharing" ? tr("Calendar sharing is paused. Downloaded events and accepted offline changes remain on this computer and are available to compatible calendar applications.")
-        : completed == "disconnect-email" ? tr("Email access was removed from this computer. No messages or provider data were deleted, and any app password must still be revoked with the provider.")
-        : completed == "disconnect-files" ? tr("Files access was removed from this computer. No remote files were changed, and any app password must still be revoked with the provider.")
-        : completed == "connect-email" ? tr("Email sign-in verified and securely saved. No messages were downloaded; a mail application can use this connection later.")
+        : completed == "disconnect-calendars" ? tr("Calendar access was removed from this computer. No events or provider data were deleted, and provider-side access may still need to be revoked.")
+        : completed == "disconnect-email" ? tr("Email access was removed from this computer. No messages or provider data were deleted, and any provider-side credential must still be revoked with the provider.")
+        : completed == "disconnect-files" ? tr("Files access was removed from this computer. No remote files were changed, and provider-side access may still need to be revoked.")
+        : completed == "connect-email" || completed == "authorize-email" ? tr("Email sign-in verified and securely saved. No messages were downloaded; a mail application can use this connection later.")
         : completed == "check-email" ? tr("Email connection verified. No messages were downloaded.")
-        : completed == "connect-files" ? tr("Files access verified and securely saved. No files were listed, downloaded, mounted or indexed.")
+        : completed == "connect-files" || completed == "authorize-files"
+            || completed == "add-dropbox" || completed == "reconnect-dropbox"
+        ? tr("Files access verified and securely saved. No files were listed, downloaded, mounted or indexed.")
         : completed == "check-files" ? tr("Files connection verified. No files were listed, downloaded, mounted or indexed.")
+        : completed == "authorize-calendar" ? tr("Calendar access verified and securely saved. No events were downloaded; the calendar application can use this connection later.")
         : completed.contains("calendar") ? tr("Calendar connection verified and available calendars discovered. Discovery alone does not enable event syncing; review calendar sharing below.")
         : completed == "check" ? tr("Account connection verified. No calendars, messages or files were retrieved.")
         : tr("Account connection verified and its sign-in credential securely saved.");
@@ -1060,12 +1210,13 @@ QString AccountsClient::errorMessageFor(const QString &code) {
     if (code == "microsoft-policy-blocked") return tr("Microsoft or your organization blocked this sign-in. Review the provider's sign-in page or contact your administrator; HyprShelld cannot bypass account or device policies.");
     if (code == "microsoft-interaction-required") return tr("Microsoft requires another browser sign-in or approval. Reconnect this account to continue; your saved connection has been retained.");
     if (code == "fastmail-registration-unavailable") return tr("Fastmail sign-in is unavailable: this build has no matching HyprShelld Fastmail app registration. Use a build with the connection's original registration to check or reconnect it; local removal remains available.");
+    if (code == "dropbox-registration-unavailable") return tr("Dropbox Files sign-in is unavailable: this build has no matching HyprShelld Dropbox app registration. Use a build with the connection's original registration to check or reconnect it; local removal remains available.");
     if (code == "fastmail-identity-unavailable") return tr("Fastmail did not identify exactly one personal account in its session. No ambiguous connection was accepted; your existing account, if any, is retained.");
     if (code == "fastmail-temporarily-unavailable") return tr("Fastmail sign-in is temporarily unavailable. Check the saved connection state before trying again.");
     if (code == "fastmail-renewal-uncertain") return tr("Fastmail authorization renewal was interrupted or could not be confirmed. Reconnect this account to save a fresh credential; the previous refresh credential will not be reused.");
     if (code == "callback-unavailable") return tr("The local browser sign-in callback could not be opened. Close the sign-in attempt and try again.");
     if (code == "authorization-denied") return tr("Provider sign-in was declined. No new connection was saved; try again when you want to authorize it.");
-    if (code == "insufficient-scope") return tr("The provider did not return the expected identity-only permission. Reconnect with this build's identity-only authorization.");
+    if (code == "insufficient-scope") return tr("The provider did not return the exact permissions required for this connection. Review the consent screen and reconnect; no partial or broader grant was accepted.");
     if (code == "invalid-response") return tr("The server response could not be verified. No unverified connection or credential will be accepted.");
     if (code == "duplicate-account") return tr("This account is already connected. Select it below to check or reconnect it.");
     if (code == "identity-mismatch") return tr("That is a different account. Reconnect using the original account, or add the other account separately.");

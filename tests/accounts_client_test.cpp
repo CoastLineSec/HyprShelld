@@ -182,6 +182,46 @@ QString v2Snapshot(QJsonArray accounts = {v2Account()}) {
     object.insert("serviceModelVersion", 2);
     return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
 }
+QJsonObject registeredConnection(const QString &adapter, const QString &serviceKind) {
+    return {{"connectionMethod", "provider-api"}, {"adapter", adapter}, {"resourceId", "resource-123"},
+        {"displayName", "Primary"}, {"authorizedOperations", serviceKind == "email"
+            ? QJsonArray{"read", "send", "write"} : QJsonArray{"read", "write"}},
+        {"quotaAvailableBytes", serviceKind == "files" ? QJsonValue("18446744073709551615") : QJsonValue(QJsonValue::Null)},
+        {"quotaUsedBytes", QJsonValue(QJsonValue::Null)},
+        {"lastChecked", "2026-09-27T12:00:00.000Z"}, {"accessToken", "PRIVATE_SENTINEL"}};
+}
+QJsonObject v3Account(const QString &provider = "google") {
+    auto row = provider == "google" ? googleAccount() : provider == "microsoft" ? microsoftAccount()
+        : provider == "fastmail" ? fastmailAccount() : account();
+    if (provider == "dropbox") {
+        row.insert("provider", "dropbox"); row.insert("server", "https://api.dropboxapi.com");
+        row.insert("identity", "dbid:AAC123"); row.insert("displayName", "Dropbox User");
+    }
+    const QString calendarAdapter = provider == "google" ? "google-calendar-api" : "microsoft-graph-calendar";
+    const QString emailAdapter = provider == "google" ? "gmail-api"
+        : provider == "microsoft" ? "microsoft-graph-mail" : "fastmail-jmap-mail";
+    const QString filesAdapter = provider == "google" ? "google-drive-api"
+        : provider == "microsoft" ? "microsoft-graph-files" : "dropbox-files-api";
+    row.insert("calendar", provider == "google" || provider == "microsoft"
+        ? QJsonValue(registeredConnection(calendarAdapter, "calendar")) : QJsonValue(QJsonValue::Null));
+    row.insert("email", provider != "dropbox"
+        ? QJsonValue(registeredConnection(emailAdapter, "email")) : QJsonValue(QJsonValue::Null));
+    row.insert("files", provider != "fastmail"
+        ? QJsonValue(registeredConnection(filesAdapter, "files")) : QJsonValue(QJsonValue::Null));
+    auto calendarState = serviceState("available", "implemented", "ready");
+    auto emailState = serviceState("available", "implemented", "ready");
+    auto filesState = serviceState("available", "implemented", "ready");
+    row.insert("services", QJsonObject{{"calendar", calendarState}, {"email", emailState}, {"files", filesState}});
+    row.insert("refreshToken", "PRIVATE_SENTINEL");
+    return row;
+}
+QString v3Snapshot(QJsonArray accounts = {v3Account()}) {
+    auto object = QJsonDocument::fromJson(snapshot(accounts).toUtf8()).object();
+    object.insert("serviceModelVersion", 3);
+    object.insert("googleAvailable", true); object.insert("microsoftAvailable", true);
+    object.insert("fastmailAvailable", true); object.insert("dropboxAvailable", true);
+    return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+}
 QString encoded(const QJsonObject &value) {
     return QString::fromUtf8(QJsonDocument(value).toJson(QJsonDocument::Compact));
 }
@@ -220,8 +260,8 @@ public:
             if (cancellationAccepted && cancellationCompletes) complete(bus, "cancelled");
             bus.send(message.createReply(QVariantList{cancellationAccepted})); return true;
         }
-        if (QStringList{"BeginNextcloud", "BeginGoogle", "BeginMicrosoft", "BeginFastmail", "BeginCalDav",
-                "ConnectCalendars", "CheckCalendars", "SetCalendarSharing", "BeginMailPassword", "CheckEmail",
+        if (QStringList{"BeginNextcloud", "BeginGoogle", "BeginMicrosoft", "BeginFastmail", "BeginDropboxFiles", "BeginServiceAuthorization", "BeginCalDav",
+                "ConnectCalendars", "CheckCalendars", "DisconnectCalendars", "SetCalendarSharing", "BeginMailPassword", "CheckEmail",
                 "DisconnectEmail", "ConnectFiles", "CheckFiles", "DisconnectFiles", "CheckAccount", "RemoveAccount"}
                 .contains(message.member())) {
             args = message.arguments(); requestId = args.value(0).toString(); owner = message.service();
@@ -1459,7 +1499,7 @@ private slots:
         QTest::newRow("policy") << QString("microsoft-policy-blocked") << QString("administrator");
         QTest::newRow("interaction") << QString("microsoft-interaction-required") << QString("Reconnect");
         QTest::newRow("denied") << QString("authorization-denied") << QString("declined");
-        QTest::newRow("scope") << QString("insufficient-scope") << QString("identity-only");
+        QTest::newRow("scope") << QString("insufficient-scope") << QString("exact permissions");
     }
     void microsoftPolicyAndConsentErrorsAreSafe() {
         QFETCH(QString, code); QFETCH(QString, expected);
@@ -1485,6 +1525,156 @@ private slots:
         QVERIFY(client.notice().contains("provider"));
         QVERIFY(server_.unregisterService(name)); QTRY_VERIFY(!client.microsoftAvailable());
         QVERIFY(!client.available());
+    }
+    void registeredV3ProjectionIsBoundedAndSecretFree() {
+        for (const auto &provider : {"google", "microsoft", "fastmail", "dropbox"}) {
+            service_.current = v3Snapshot({v3Account(provider)});
+            AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+            client.setActive(true); QTRY_VERIFY(client.available());
+            QCOMPARE(client.serviceModelVersion(), 3);
+            QVERIFY(client.dropboxAvailable());
+            const auto row = client.accounts().first().toMap();
+            QCOMPARE(row.value("provider").toString(), QString(provider));
+            QVERIFY(!row.contains("refreshToken"));
+            for (const auto &kind : {"calendar", "email", "files"}) {
+                const auto connection = row.value(kind).toMap();
+                if (connection.isEmpty()) continue;
+                QCOMPARE(connection.value("connectionMethod").toString(), QString("provider-api"));
+                QCOMPARE(connection.value("authorizedOperations").toStringList(),
+                    QString(kind) == "email" ? QStringList({"read", "send", "write"}) : QStringList({"read", "write"}));
+                QVERIFY(!connection.contains("accessToken"));
+            }
+            QVERIFY(!QString::fromUtf8(QJsonDocument::fromVariant(client.accounts()).toJson()).contains("PRIVATE_SENTINEL"));
+        }
+    }
+    void malformedRegisteredProjectionRetainsLastGoodSnapshot_data() {
+        QTest::addColumn<QString>("kind");
+        for (const auto *kind : {"adapter", "operations", "quota", "resource", "consumer", "method", "date", "provider"})
+            QTest::newRow(kind) << QString::fromLatin1(kind);
+    }
+    void malformedRegisteredProjectionRetainsLastGoodSnapshot() {
+        QFETCH(QString, kind);
+        service_.current = v3Snapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        const auto retained = client.accounts();
+        auto row = v3Account();
+        if (kind == "provider") row.insert("provider", "dropbox");
+        else if (kind == "consumer") {
+            auto services = row.value("services").toObject();
+            auto calendar = services.value("calendar").toObject();
+            calendar.insert("consumerEnabled", true); services.insert("calendar", calendar); row.insert("services", services);
+        } else {
+            auto calendar = row.value("calendar").toObject();
+            if (kind == "adapter") calendar.insert("adapter", "gmail-api");
+            else if (kind == "operations") calendar.insert("authorizedOperations", QJsonArray{"write", "read"});
+            else if (kind == "quota") calendar.insert("quotaAvailableBytes", "10");
+            else if (kind == "resource") calendar.insert("resourceId", "https://evil.example.test/resource?secret=PRIVATE_SENTINEL");
+            else if (kind == "method") calendar.insert("connectionMethod", "webdav");
+            else if (kind == "date") calendar.insert("lastChecked", "bad-date");
+            row.insert("calendar", calendar);
+        }
+        service_.current = v3Snapshot({row}); QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(!client.available());
+        QCOMPARE(client.accounts(), retained);
+        QCOMPARE(client.serviceModelVersion(), 3);
+    }
+    void v3RoutesRegisteredAuthorizationAndPersistentCalendarDisconnect() {
+        service_.current = v3Snapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        client.authorizeService(accountId, "calendar");
+        QTRY_COMPARE(service_.methods, QStringList{"BeginServiceAuthorization"});
+        QCOMPARE(service_.args.size(), 3); QCOMPARE(service_.args.at(1).toString(), accountId);
+        QCOMPARE(service_.args.at(2).toString(), QString("calendar"));
+        QVERIFY(service_.authorize(server_, service_.requestId, "https://accounts.google.com/o/oauth2/v2/auth?state=PRIVATE_SENTINEL"));
+        QTRY_COMPARE(opened_.size(), 1);
+        client.setActive(false); QTest::qWait(20);
+        QVERIFY(service_.methods.contains("Cancel"));
+        QVERIFY(service_.complete(server_, "cancelled")); QTRY_VERIFY(!client.busy());
+        client.setActive(true); QTRY_VERIFY(client.available());
+        client.disconnectCalendars(accountId);
+        QTRY_COMPARE(service_.methods.last(), QString("DisconnectCalendars"));
+        QCOMPARE(service_.args.size(), 2); QCOMPARE(service_.args.at(1).toString(), accountId);
+        client.setActive(false); QTest::qWait(20);
+        QCOMPARE(service_.methods.count("Cancel"), 1);
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+
+        client.setActive(true);
+        QTRY_VERIFY(client.available());
+        auto fastmail = v3Account("fastmail");
+        const auto caldav = calendarAccount("fastmail");
+        fastmail.insert("calendar", caldav.value("calendar"));
+        fastmail.insert("calendarOnly", false);
+        fastmail.insert("calendarStatus", "saved");
+        auto services = fastmail.value("services").toObject();
+        auto calendarService = serviceState("available", "implemented", "ready");
+        calendarService.insert("authorization", "authorized");
+        calendarService.insert("validation", "valid");
+        calendarService.insert("lastValidated", "2026-09-20T12:00:00.000Z");
+        services.insert("calendar", calendarService);
+        fastmail.insert("services", services);
+        service_.current = v3Snapshot({fastmail});
+        QVERIFY(service_.publish(server_));
+        QTRY_COMPARE(client.accounts().first().toMap().value("provider").toString(), QString("fastmail"));
+        const auto methodCount = service_.methods.size();
+        client.disconnectCalendars(accountId);
+        QTest::qWait(20);
+        QCOMPARE(service_.methods.size(), methodCount);
+    }
+    void v3DropboxAvailabilityRoutingAndBrowserGuard() {
+        service_.current = v3Snapshot({v3Account("dropbox")});
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.dropboxAvailable());
+        client.beginDropboxFiles(accountId);
+        QTRY_COMPARE(service_.methods, QStringList{"BeginDropboxFiles"});
+        QCOMPARE(service_.args.size(), 2); QCOMPARE(service_.args.at(1).toString(), accountId);
+        QVERIFY(service_.authorize(server_, service_.requestId, "https://www.dropbox.com/oauth2/authorize?state=PRIVATE_SENTINEL"));
+        QTRY_COMPARE(opened_.size(), 1);
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        client.beginDropboxFiles(); QTRY_COMPARE(service_.methods.size(), 2);
+        QCOMPARE(service_.args.at(1).toString(), QString{});
+        QVERIFY(service_.authorize(server_, service_.requestId, "https://www.dropbox.com.evil.test/oauth2/authorize"));
+        QTRY_VERIFY(service_.methods.contains("Cancel"));
+        QCOMPARE(opened_.size(), 1);
+        QTRY_VERIFY(!client.busy());
+    }
+    void v3AuthorizationGuardsKindProviderAndBrowserOwner() {
+        service_.current = v3Snapshot({v3Account("microsoft")});
+        service_.cancellationCompletes = false;
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        client.authorizeService(accountId, "contacts");
+        client.authorizeService("be13cfcf-1d50-49f9-ae5b-9b1bfbc946ae", "calendar");
+        QTest::qWait(20); QVERIFY(service_.methods.isEmpty());
+        client.authorizeService(accountId, "email");
+        QTRY_COMPARE(service_.methods, QStringList{"BeginServiceAuthorization"});
+        QCOMPARE(service_.args.at(1).toString(), accountId);
+        QCOMPARE(service_.args.at(2).toString(), QString("email"));
+        QVERIFY(service_.authorize(bus_, service_.requestId,
+            "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"));
+        QVERIFY(service_.authorize(server_, "be13cfcf-1d50-49f9-ae5b-9b1bfbc946ae",
+            "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"));
+        QTest::qWait(20); QVERIFY(opened_.isEmpty());
+        QVERIFY(service_.authorize(server_, service_.requestId,
+            "https://login.microsoftonline.com.evil.test/common/oauth2/v2.0/authorize"));
+        QTRY_VERIFY(service_.methods.contains("Cancel"));
+        QVERIFY(opened_.isEmpty());
+        QVERIFY(service_.complete(server_, "cancelled")); QTRY_VERIFY(!client.busy());
+    }
+    void v3UnavailableRegistrationBlocksAuthorizationButAllowsLocalRemoval() {
+        auto object = QJsonDocument::fromJson(v3Snapshot({v3Account("dropbox")}).toUtf8()).object();
+        object.insert("dropboxAvailable", false);
+        service_.current = encoded(object);
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        QVERIFY(!client.dropboxAvailable());
+        client.beginDropboxFiles(accountId);
+        QTest::qWait(20); QVERIFY(service_.methods.isEmpty());
+        QVERIFY(client.errorMessage().contains("registration"));
+        client.removeAccount(accountId);
+        QTRY_COMPARE(service_.methods, QStringList{"RemoveAccount"});
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
     }
 };
 QTEST_GUILESS_MAIN(AccountsClientTest)

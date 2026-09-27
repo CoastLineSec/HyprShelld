@@ -1,0 +1,3 @@
+#pragma once
+#define HYPRSHELLD_DROPBOX_CLIENT_ID "@dropbox_client_id_escaped@"
+#define HYPRSHELLD_DROPBOX_REDIRECT_PORT @HYPRSHELLD_DROPBOX_REDIRECT_PORT@

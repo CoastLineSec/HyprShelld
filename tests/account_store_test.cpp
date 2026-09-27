@@ -50,6 +50,89 @@ class AccountStoreTest final : public QObject {
         result.grants[0].grantedScopes = {QStringLiteral("urn:ietf:params:jmap:core")};
         return result;
     }
+    static AccountSnapshot registered(const QString &provider) {
+        if (provider == QStringLiteral("fastmail")) return fastmail();
+        auto result = nextcloud(QStringLiteral("subject-123"));
+        auto &account = result.accounts[0];
+        auto &grant = result.grants[0];
+        account.providerId = provider;
+        if (provider == QStringLiteral("google")) {
+            account.server = QStringLiteral("https://accounts.google.com");
+            grant.authType = QStringLiteral("google-oauth");
+            grant.clientId = QStringLiteral("synthetic.apps.googleusercontent.com");
+            grant.grantedScopes = {QStringLiteral("openid"), QStringLiteral("email")};
+        } else if (provider == QStringLiteral("microsoft")) {
+            account.server = QStringLiteral("https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0");
+            grant.authType = QStringLiteral("microsoft-oauth");
+            grant.clientId = uuid();
+            grant.grantedScopes = {QStringLiteral("openid"), QStringLiteral("profile"), QStringLiteral("email")};
+        } else if (provider == QStringLiteral("dropbox")) {
+            account.server = QStringLiteral("https://api.dropboxapi.com");
+            account.identity = QStringLiteral("dbid:sample-123");
+            grant.authType = QStringLiteral("dropbox-oauth");
+            grant.clientId = QStringLiteral("syntheticDropboxAppKey");
+            grant.grantedScopes = {QStringLiteral("account_info.read"), QStringLiteral("files.metadata.read"),
+                QStringLiteral("files.content.read"), QStringLiteral("files.content.write")};
+            grant.audiences = {QStringLiteral("https://api.dropboxapi.com")};
+            grant.roles = {QStringLiteral("files")};
+        }
+        return result;
+    }
+    static void attachRegistered(AccountSnapshot &snapshot, const QString &kind) {
+        auto &account = snapshot.accounts[0];
+        AuthorizationGrant grant;
+        if (account.providerId == QStringLiteral("dropbox")) grant = snapshot.grants[0];
+        else {
+            grant.id = uuid();
+            grant.accountId = account.id;
+            grant.credential = {account.id, uuid()};
+            grant.clientId = snapshot.grants[0].clientId;
+            grant.roles = {kind};
+            if (account.providerId == QStringLiteral("google")) {
+                grant.authType = QStringLiteral("google-service-oauth");
+                grant.audiences = {QStringLiteral("https://www.googleapis.com")};
+                grant.grantedScopes = {QStringLiteral("openid"), QStringLiteral("email"),
+                    kind == QStringLiteral("calendar") ? QStringLiteral("https://www.googleapis.com/auth/calendar")
+                    : kind == QStringLiteral("email") ? QStringLiteral("https://www.googleapis.com/auth/gmail.modify")
+                    : QStringLiteral("https://www.googleapis.com/auth/drive")};
+            } else if (account.providerId == QStringLiteral("microsoft")) {
+                grant.authType = QStringLiteral("microsoft-service-oauth");
+                grant.audiences = {QStringLiteral("https://graph.microsoft.com")};
+                grant.grantedScopes = {QStringLiteral("openid"), QStringLiteral("profile"), QStringLiteral("email")};
+                if (kind == QStringLiteral("calendar")) grant.grantedScopes.append(QStringLiteral("Calendars.ReadWrite"));
+                else if (kind == QStringLiteral("email")) grant.grantedScopes.append({QStringLiteral("Mail.ReadWrite"), QStringLiteral("Mail.Send")});
+                else grant.grantedScopes.append(QStringLiteral("Files.ReadWrite"));
+            } else {
+                grant.authType = QStringLiteral("fastmail-service-oauth");
+                grant.audiences = {QStringLiteral("https://api.fastmail.com")};
+                grant.grantedScopes = {QStringLiteral("urn:ietf:params:jmap:core"),
+                    QStringLiteral("urn:ietf:params:jmap:mail"), QStringLiteral("urn:ietf:params:jmap:submission")};
+            }
+            snapshot.grants.append(grant);
+        }
+        ServiceConnection connection;
+        connection.id = uuid();
+        connection.accountId = account.id;
+        connection.kind = kind;
+        connection.grantIds = {grant.id};
+        connection.lastCheckedUtc = checked();
+        if (account.providerId == QStringLiteral("google")) connection.adapter = kind == QStringLiteral("calendar")
+            ? QStringLiteral("google-calendar-api") : kind == QStringLiteral("email")
+            ? QStringLiteral("gmail-api") : QStringLiteral("google-drive-api");
+        else if (account.providerId == QStringLiteral("microsoft")) connection.adapter = QStringLiteral("microsoft-graph-")
+            + (kind == QStringLiteral("email") ? QStringLiteral("mail") : kind);
+        else if (account.providerId == QStringLiteral("fastmail")) connection.adapter = QStringLiteral("fastmail-jmap-mail");
+        else connection.adapter = QStringLiteral("dropbox-files-api");
+        RegisteredServiceDetails details;
+        details.resourceId = QStringLiteral("resource-123");
+        details.displayName = QStringLiteral("Synthetic resource");
+        details.authorizedOperations = kind == QStringLiteral("email")
+            ? QStringList{QStringLiteral("read"), QStringLiteral("send"), QStringLiteral("write")}
+            : QStringList{QStringLiteral("read"), QStringLiteral("write")};
+        if (kind == QStringLiteral("files")) details.quotaAvailable = std::numeric_limits<quint64>::max();
+        connection.registered = details;
+        snapshot.serviceConnections.append(connection);
+    }
     static void attachCalendar(AccountSnapshot &snapshot, bool enabled = false, bool source = false) {
         auto &account = snapshot.accounts[0];
         const QString grantId = uuid();
@@ -242,7 +325,7 @@ private slots:
         QVERIFY(!QFile::exists(directory.filePath(QStringLiteral("new"))));
     }
 
-    void roundTripVersionSevenIsPrivateAtomicAndSecretFree() {
+    void roundTripVersionEightIsPrivateAtomicAndSecretFree() {
         QTemporaryDir directory;
         const auto path = directory.filePath(QStringLiteral("accounts/accounts.json"));
         const AccountStore store(path);
@@ -252,7 +335,7 @@ private slots:
         QCOMPARE(store.save(snapshot), StoreStatus::Ready);
         QCOMPARE(AccountStore(path).load().snapshot, snapshot);
         const auto root = QJsonDocument::fromJson(read(path)).object();
-        QCOMPARE(root.value(QStringLiteral("version")).toInt(), 7);
+        QCOMPARE(root.value(QStringLiteral("version")).toInt(), 8);
         QVERIFY(root.contains(QStringLiteral("grants")));
         QVERIFY(root.contains(QStringLiteral("serviceConnections")));
         QVERIFY(root.contains(QStringLiteral("consumerBindings")));
@@ -284,7 +367,7 @@ private slots:
         QTest::newRow("duplicate")
             << QByteArray(R"({"version":1,"accounts":[],"accounts":[],"pendingCleanup":[]})")
             << StoreStatus::Invalid;
-        QTest::newRow("future") << QByteArray(R"({"version":8,"futureRecords":[]})")
+        QTest::newRow("future") << QByteArray(R"({"version":9,"futureRecords":[]})")
                                 << StoreStatus::Unsupported;
         QTest::newRow("fractional")
             << QByteArray(R"({"version":1.5,"accounts":[],"pendingCleanup":[]})")
@@ -431,7 +514,7 @@ private slots:
             QCOMPARE(loaded.snapshot.grants.size(), version == 4 ? 2 : 1);
             QCOMPARE(loaded.snapshot.serviceConnections.size(), version == 4 ? 1 : 0);
             QCOMPARE(store.save(loaded.snapshot), StoreStatus::Ready);
-            QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()[QStringLiteral("version")].toInt(), 7);
+            QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()[QStringLiteral("version")].toInt(), 8);
             QCOMPARE(store.load().snapshot, loaded.snapshot);
         }
     }
@@ -494,7 +577,7 @@ private slots:
         QCOMPARE(first.snapshot.cleanupRecords[0].credential.generation, cleanupGeneration);
 
         QCOMPARE(store.save(first.snapshot), StoreStatus::Ready);
-        QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()[QStringLiteral("version")].toInt(), 7);
+        QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()[QStringLiteral("version")].toInt(), 8);
         QCOMPARE(store.load().snapshot, first.snapshot);
     }
 
@@ -535,7 +618,7 @@ private slots:
         QCOMPARE(read(store.path()), versionSix);
         QCOMPARE(store.save(loaded.snapshot), StoreStatus::Ready);
         QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()
-            .value(QStringLiteral("version")).toInt(), 7);
+            .value(QStringLiteral("version")).toInt(), 8);
         QCOMPARE(store.load().snapshot, expected);
 
         QJsonArray excessiveCleanup;
@@ -597,7 +680,7 @@ private slots:
         const auto normalizedBytes = read(store.path());
         QVERIFY(normalizedBytes.size() > 256 * 1024);
         QVERIFY(normalizedBytes.size() <= 2 * 1024 * 1024);
-        QCOMPARE(QJsonDocument::fromJson(normalizedBytes).object()[QStringLiteral("version")].toInt(), 7);
+        QCOMPARE(QJsonDocument::fromJson(normalizedBytes).object()[QStringLiteral("version")].toInt(), 8);
         QCOMPARE(store.load().snapshot, migrated.snapshot);
     }
 
@@ -1068,6 +1151,167 @@ private slots:
         QVERIFY(findEmailConnection(constant, accountId));
         QVERIFY(findFilesConnection(constant, accountId));
         QVERIFY(findCalendarBinding(constant, accountId));
+    }
+
+    void registeredServiceRoundTrip_data() {
+        QTest::addColumn<QString>("provider");
+        QTest::addColumn<QString>("kind");
+        for (const auto &provider : {"google", "microsoft"})
+            for (const auto &kind : {"calendar", "email", "files"})
+                QTest::newRow(qPrintable(QString::fromLatin1(provider) + u'-' + QString::fromLatin1(kind)))
+                    << QString::fromLatin1(provider) << QString::fromLatin1(kind);
+        QTest::newRow("fastmail-email") << QStringLiteral("fastmail") << QStringLiteral("email");
+        QTest::newRow("dropbox-files") << QStringLiteral("dropbox") << QStringLiteral("files");
+    }
+
+    void registeredServiceRoundTrip() {
+        QFETCH(QString, provider);
+        QFETCH(QString, kind);
+        auto snapshot = registered(provider);
+        attachRegistered(snapshot, kind);
+        QVERIFY(validAccountSnapshot(snapshot));
+        const auto resolved = resolveAccount(snapshot, snapshot.accounts[0].id);
+        QVERIFY(resolved);
+        const auto details = kind == QStringLiteral("calendar") ? resolved->registeredCalendar
+            : kind == QStringLiteral("email") ? resolved->registeredEmail : resolved->registeredFiles;
+        QVERIFY(details);
+        QCOMPARE(details->resourceId, QStringLiteral("resource-123"));
+        QVERIFY(!resolved->calendar && !resolved->email && !resolved->files);
+        QTemporaryDir directory;
+        const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
+        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
+        QCOMPARE(store.load().snapshot, snapshot);
+        const auto bytes = read(store.path());
+        QCOMPARE(QJsonDocument::fromJson(bytes).object().value(QStringLiteral("version")).toInt(), 8);
+        QVERIFY(!bytes.contains("accessToken"));
+        QVERIFY(!bytes.contains("refreshToken"));
+        if (kind == QStringLiteral("files")) QVERIFY(bytes.contains("18446744073709551615"));
+    }
+
+    void registeredServiceGraphRejectsBroadenedOrMismatchedAuthority() {
+        auto google = registered(QStringLiteral("google"));
+        attachRegistered(google, QStringLiteral("calendar"));
+        QVERIFY(validAccountSnapshot(google));
+        auto invalid = google;
+        invalid.grants[1].grantedScopes.append(QStringLiteral("drive"));
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = google;
+        invalid.grants[1].grantedScopes.last() = QStringLiteral("calendar");
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = google;
+        invalid.grants[1].audiences = {QStringLiteral("https://evil.example.test")};
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = google;
+        invalid.grants[1].roles = {QStringLiteral("calendar"), QStringLiteral("files")};
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = google;
+        invalid.grants[1].clientId = QStringLiteral("different.apps.googleusercontent.com");
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = google;
+        invalid.serviceConnections[0].adapter = QStringLiteral("google-drive-api");
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = google;
+        invalid.serviceConnections[0].registered->authorizedOperations = {QStringLiteral("read")};
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = google;
+        invalid.serviceConnections[0].registered->quotaUsed = quint64(1);
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = google;
+        invalid.serviceConnections[0].registered->resourceId = QStringLiteral("https://example.test/secret?token=sentinel");
+        QVERIFY(!validAccountSnapshot(invalid));
+
+        auto microsoft = registered(QStringLiteral("microsoft"));
+        attachRegistered(microsoft, QStringLiteral("files"));
+        QVERIFY(validAccountSnapshot(microsoft));
+        invalid = microsoft;
+        invalid.grants[1].grantedScopes.last() = QStringLiteral("Files.ReadWrite.All");
+        QVERIFY(!validAccountSnapshot(invalid));
+
+        auto dropbox = registered(QStringLiteral("dropbox"));
+        attachRegistered(dropbox, QStringLiteral("files"));
+        QVERIFY(validAccountSnapshot(dropbox));
+        invalid = dropbox;
+        invalid.accounts[0].primaryGrantId = uuid();
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = dropbox;
+        invalid.serviceConnections[0].kind = QStringLiteral("email");
+        QVERIFY(!validAccountSnapshot(invalid));
+
+        auto fastmailSnapshot = registered(QStringLiteral("fastmail"));
+        attachRegistered(fastmailSnapshot, QStringLiteral("email"));
+        QVERIFY(validAccountSnapshot(fastmailSnapshot));
+        invalid = fastmailSnapshot;
+        invalid.grants[1].renewalPending = true;
+        QVERIFY(validAccountSnapshot(invalid));
+        invalid.serviceConnections[0].adapter = QStringLiteral("fastmail-jmap-calendar");
+        QVERIFY(!validAccountSnapshot(invalid));
+    }
+
+    void versionSevenLoadsWithoutRewriteAndUpgradesToEight() {
+        auto snapshot = nextcloud();
+        attachCalendar(snapshot, false, true);
+        const auto sourceUid = snapshot.consumerBindings[0].sources[0].sourceUid;
+        QTemporaryDir directory;
+        const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
+        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
+        auto root = QJsonDocument::fromJson(read(store.path())).object();
+        root[QStringLiteral("version")] = 7;
+        const auto oldBytes = QJsonDocument(root).toJson(QJsonDocument::Compact);
+        QVERIFY(write(store.path(), oldBytes));
+        const auto loaded = store.load();
+        QCOMPARE(loaded.status, StoreStatus::Ready);
+        QCOMPARE(loaded.snapshot, snapshot);
+        QCOMPARE(read(store.path()), oldBytes);
+        QCOMPARE(loaded.snapshot.consumerBindings[0].sources[0].sourceUid, sourceUid);
+        QCOMPARE(store.save(loaded.snapshot), StoreStatus::Ready);
+        QCOMPARE(QJsonDocument::fromJson(read(store.path())).object().value(QStringLiteral("version")).toInt(), 8);
+
+        auto registeredSnapshot = registered(QStringLiteral("google"));
+        attachRegistered(registeredSnapshot, QStringLiteral("calendar"));
+        QCOMPARE(store.save(registeredSnapshot), StoreStatus::Ready);
+        root = QJsonDocument::fromJson(read(store.path())).object();
+        root[QStringLiteral("version")] = 7;
+        QVERIFY(write(store.path(), QJsonDocument(root).toJson(QJsonDocument::Compact)));
+        QCOMPARE(store.load().status, StoreStatus::Invalid);
+    }
+
+    void versionEightRegisteredDetailsRejectUnknownAndLossyFields() {
+        QTemporaryDir directory;
+        const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
+        auto snapshot = registered(QStringLiteral("dropbox"));
+        attachRegistered(snapshot, QStringLiteral("files"));
+        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
+        const auto good = QJsonDocument::fromJson(read(store.path())).object();
+        auto malformed = good;
+        auto connections = malformed.value(QStringLiteral("serviceConnections")).toArray();
+        auto connection = connections[0].toObject();
+        auto details = connection.value(QStringLiteral("details")).toObject();
+        details.insert(QStringLiteral("accessToken"), QStringLiteral("secret-sentinel"));
+        connection[QStringLiteral("details")] = details;
+        connections[0] = connection;
+        malformed[QStringLiteral("serviceConnections")] = connections;
+        QVERIFY(write(store.path(), QJsonDocument(malformed).toJson(QJsonDocument::Compact)));
+        QCOMPARE(store.load().status, StoreStatus::Invalid);
+
+        malformed = good;
+        connections = malformed.value(QStringLiteral("serviceConnections")).toArray();
+        connection = connections[0].toObject();
+        details = connection.value(QStringLiteral("details")).toObject();
+        details[QStringLiteral("quotaAvailable")] = 9007199254740992.0;
+        connection[QStringLiteral("details")] = details;
+        connections[0] = connection;
+        malformed[QStringLiteral("serviceConnections")] = connections;
+        QVERIFY(write(store.path(), QJsonDocument(malformed).toJson(QJsonDocument::Compact)));
+        QCOMPARE(store.load().status, StoreStatus::Invalid);
+
+        malformed = good;
+        connections = malformed.value(QStringLiteral("serviceConnections")).toArray();
+        connection = connections[0].toObject();
+        connection[QStringLiteral("adapter")] = QStringLiteral("unknown-api");
+        connections[0] = connection;
+        malformed[QStringLiteral("serviceConnections")] = connections;
+        QVERIFY(write(store.path(), QJsonDocument(malformed).toJson(QJsonDocument::Compact)));
+        QCOMPARE(store.load().status, StoreStatus::Invalid);
     }
 
     void versionSevenParserRejectsUnknownAndLossyServiceMetadata() {

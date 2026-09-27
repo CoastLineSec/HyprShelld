@@ -61,16 +61,18 @@ GoogleCallback::GoogleCallback(QObject *parent) : QObject(parent) {
 GoogleCallback::~GoogleCallback() { cancel(); }
 
 QUrl GoogleCallback::start(const QByteArray &state, int deadlineMs,
-                          int connectionTimeoutMs, Provider provider) {
+                          int connectionTimeoutMs, Provider provider,
+                          quint16 listenPort) {
   cancel();
   if (state.size() < 32 || state.size() > 128 || !printable(state) ||
-      !server_.listen(QHostAddress::LocalHost, 0))
+      !server_.listen(QHostAddress::LocalHost, listenPort))
     return {};
   state_ = state;
   provider_ = provider;
   host_ = provider == Provider::Microsoft ? "localhost" : "127.0.0.1";
   path_ = provider == Provider::Microsoft ? "/hyprshelld/microsoft"
-        : provider == Provider::Fastmail ? "/hyprshelld/fastmail" : "/oauth2/callback";
+        : provider == Provider::Fastmail ? "/hyprshelld/fastmail"
+        : provider == Provider::Dropbox ? "/hyprshelld/dropbox" : "/oauth2/callback";
   connectionCount_ = 0;
   connectionTimeoutMs_ = qBound(1, connectionTimeoutMs, 2000);
   deadline_.start(qBound(1, deadlineMs, 10 * 60 * 1000));
@@ -258,6 +260,15 @@ void GoogleCallback::readRequest(QTcpSocket *socket) {
       failure = QStringLiteral("server-unavailable");
   }
   if (provider_ == Provider::Fastmail && !query.contains("code")) {
+    const auto error = query.value("error");
+    if (error == "invalid_client" || error == "unauthorized_client")
+      failure = QStringLiteral("provider-unavailable");
+    else if (error == "invalid_scope")
+      failure = QStringLiteral("insufficient-scope");
+    else if (error == "temporarily_unavailable" || error == "server_error")
+      failure = QStringLiteral("server-unavailable");
+  }
+  if (provider_ == Provider::Dropbox && !query.contains("code")) {
     const auto error = query.value("error");
     if (error == "invalid_client" || error == "unauthorized_client")
       failure = QStringLiteral("provider-unavailable");

@@ -14,11 +14,12 @@ namespace HyprShelld {
 class GoogleCallback final : public QObject {
   Q_OBJECT
 public:
-  enum class Provider { Google, Microsoft, Fastmail };
+  enum class Provider { Google, Microsoft, Fastmail, Dropbox };
   explicit GoogleCallback(QObject *parent = nullptr);
   ~GoogleCallback() override;
   QUrl start(const QByteArray &state, int deadlineMs = 10 * 60 * 1000,
-             int connectionTimeoutMs = 2000, Provider provider = Provider::Google);
+             int connectionTimeoutMs = 2000, Provider provider = Provider::Google,
+             quint16 listenPort = 0);
   void cancel();
   bool listening() const { return server_.isListening(); }
 

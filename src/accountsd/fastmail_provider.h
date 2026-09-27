@@ -30,9 +30,12 @@ public:
   QString clientId() const { return options_.clientId; }
   bool busy() const;
   void begin();
+  void beginService(const QString &serviceKind, const QString &expectedIdentity = {});
   // The service must durably mark renewal pending before dispatch: Fastmail
   // revokes authorization if a consumed predecessor refresh token is reused.
   void check(const Accounts::ResolvedAccount &, const Accounts::Credential &);
+  void checkService(const Accounts::ResolvedAccount &, const Accounts::Credential &,
+                    const QString &serviceKind);
   void cancel();
 
 signals:
@@ -41,10 +44,13 @@ signals:
   void authenticated(const QString &subject, const QString &displayName,
                      bool emailVerified, const QStringList &grantedScopes,
                      const HyprShelld::Accounts::Credential &credential);
+  void serviceAuthorized(const HyprShelld::Accounts::RegisteredServiceAuthorization &authorization);
   void failed(const QString &code);
 
 private:
   enum class Stage { Idle, Browser, Token, Session };
+  void beginAuthorization();
+  void checkAuthorization(const Accounts::ResolvedAccount &, const Accounts::Credential &);
   void request(Stage stage);
   void readAvailable(QNetworkReply *, quint64 generation);
   void finish(QNetworkReply *, quint64 generation);
@@ -61,6 +67,7 @@ private:
   Stage stage_ = Stage::Idle;
   quint64 generation_ = 0;
   bool refresh_ = false;
+  bool service_ = false;
   QUrl redirect_;
   QByteArray verifier_;
   QByteArray code_;

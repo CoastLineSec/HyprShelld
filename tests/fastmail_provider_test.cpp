@@ -124,7 +124,74 @@ void callback(QTcpSocket &socket, const QUrl &authorization, bool wrongState = f
 class FastmailProviderTest final : public QObject {
   Q_OBJECT
 private slots:
-  void initTestCase() { qRegisterMetaType<Accounts::Credential>(); }
+  void initTestCase() {
+    qRegisterMetaType<Accounts::Credential>();
+    qRegisterMetaType<Accounts::RegisteredServiceAuthorization>();
+  }
+
+  void emailAuthorizationRequiresExactScopesAndCapabilities() {
+    FakeNetwork network; FastmailProvider provider(&network, options());
+    QSignalSpy browser(&provider, &FastmailProvider::authorizationRequired);
+    QSignalSpy authorized(&provider, &FastmailProvider::serviceAuthorized);
+    QSignalSpy identityOnly(&provider, &FastmailProvider::authenticated);
+    provider.beginService(QStringLiteral("email"), identity);
+    QCOMPARE(browser.size(), 1);
+    const auto url = browser.front().front().toUrl();
+    const QUrlQuery query(url);
+    QCOMPARE(query.queryItemValue(QStringLiteral("scope"), QUrl::FullyDecoded),
+             QStringLiteral("urn:ietf:params:jmap:core urn:ietf:params:jmap:mail urn:ietf:params:jmap:submission"));
+    auto token = tokens(); token[QStringLiteral("scope")] = query.queryItemValue(QStringLiteral("scope"), QUrl::FullyDecoded);
+    auto data = session();
+    auto capabilities = data.value(QStringLiteral("capabilities")).toObject();
+    capabilities.insert(QStringLiteral("urn:ietf:params:jmap:mail"), QJsonObject{});
+    capabilities.insert(QStringLiteral("urn:ietf:params:jmap:submission"), QJsonObject{});
+    data[QStringLiteral("capabilities")] = capabilities;
+    auto records = data.value(QStringLiteral("accounts")).toObject();
+    auto entry = records.value(identity).toObject();
+    entry[QStringLiteral("accountCapabilities")] = capabilities;
+    records[identity] = entry; data[QStringLiteral("accounts")] = records;
+    network.responses.enqueue({200, json(token)}); network.responses.enqueue({200, json(data)});
+    QTcpSocket socket; callback(socket, url);
+    QTRY_COMPARE(authorized.size(), 1); QCOMPARE(identityOnly.size(), 0);
+    const auto result = qvariant_cast<Accounts::RegisteredServiceAuthorization>(authorized.front().front());
+    QCOMPARE(result.providerId, QStringLiteral("fastmail")); QCOMPARE(result.identity, identity);
+    QCOMPARE(result.serviceKind, QStringLiteral("email")); QCOMPARE(result.adapter, QStringLiteral("fastmail-jmap-mail"));
+    QCOMPARE(result.details.resourceId, identity);
+    QCOMPARE(result.details.authorizedOperations,
+             (QStringList{QStringLiteral("read"), QStringLiteral("send"), QStringLiteral("write")}));
+    QCOMPARE(result.credential.refreshToken, QByteArray("synthetic-new-refresh"));
+  }
+
+  void emailAuthorizationRejectsPartialCapabilityAndWrongIdentity() {
+    for (const auto &kind : {QStringLiteral("scope"), QStringLiteral("top"),
+                             QStringLiteral("account"), QStringLiteral("readonly"), QStringLiteral("identity")}) {
+      FakeNetwork network; FastmailProvider provider(&network, options());
+      QSignalSpy failed(&provider, &FastmailProvider::failed);
+      QSignalSpy authorized(&provider, &FastmailProvider::serviceAuthorized);
+      auto accountRecord = account();
+      accountRecord.grantedScopes = {QStringLiteral("urn:ietf:params:jmap:core"),
+          QStringLiteral("urn:ietf:params:jmap:mail"), QStringLiteral("urn:ietf:params:jmap:submission")};
+      auto token = tokens(); token[QStringLiteral("scope")] = kind == QStringLiteral("scope")
+          ? QStringLiteral("urn:ietf:params:jmap:core urn:ietf:params:jmap:mail")
+          : QStringLiteral("urn:ietf:params:jmap:core urn:ietf:params:jmap:mail urn:ietf:params:jmap:submission");
+      auto data = session(); auto capabilities = data.value(QStringLiteral("capabilities")).toObject();
+      capabilities[QStringLiteral("urn:ietf:params:jmap:mail")] = QJsonObject{};
+      if (kind != QStringLiteral("top")) capabilities[QStringLiteral("urn:ietf:params:jmap:submission")] = QJsonObject{};
+      data[QStringLiteral("capabilities")] = capabilities;
+      auto records = data.value(QStringLiteral("accounts")).toObject(); auto entry = records.value(identity).toObject();
+      auto perAccount = capabilities;
+      if (kind == QStringLiteral("account")) perAccount.remove(QStringLiteral("urn:ietf:params:jmap:submission"));
+      entry[QStringLiteral("accountCapabilities")] = perAccount;
+      if (kind == QStringLiteral("readonly")) entry[QStringLiteral("isReadOnly")] = true;
+      records[identity] = entry; data[QStringLiteral("accounts")] = records;
+      if (kind == QStringLiteral("identity")) accountRecord.identity = QStringLiteral("different-personal-account");
+      network.responses.enqueue({200, json(token)}); network.responses.enqueue({200, json(data)});
+      provider.checkService(accountRecord, credential(), QStringLiteral("email"));
+      QTRY_COMPARE(failed.size(), 1); QCOMPARE(authorized.size(), 0);
+      QCOMPARE(failed.front().front().toString(), kind == QStringLiteral("identity")
+          ? QStringLiteral("identity-mismatch") : QStringLiteral("insufficient-scope"));
+    }
+  }
 
   void completeNativeFlowHasOnlyCoreAndSession() {
     FakeNetwork network;

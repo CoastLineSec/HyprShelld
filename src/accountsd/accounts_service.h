@@ -18,6 +18,7 @@ class MicrosoftProvider;
 class FastmailProvider;
 class CalDavProvider;
 class WebDavProvider;
+class DropboxProvider;
 class CalendarBridge;
 struct CalDavDiscovery;
 struct WebDavDiscovery;
@@ -38,7 +39,7 @@ public:
         NextcloudProvider *provider = nullptr, QObject *parent = nullptr, GoogleProvider *google = nullptr,
         MicrosoftProvider *microsoft = nullptr, FastmailProvider *fastmail = nullptr,
         CalDavProvider *caldav = nullptr, std::shared_ptr<Accounts::MailProbe> mailProbe = {},
-        WebDavProvider *webdav = nullptr);
+        WebDavProvider *webdav = nullptr, DropboxProvider *dropbox = nullptr);
     ~AccountsService() override;
 
 public slots:
@@ -47,11 +48,14 @@ public slots:
     bool BeginGoogle(const QString &requestId, const QString &reconnectAccountId);
     bool BeginMicrosoft(const QString &requestId, const QString &reconnectAccountId);
     bool BeginFastmail(const QString &requestId, const QString &reconnectAccountId);
+    bool BeginServiceAuthorization(const QString &requestId, const QString &accountId, const QString &serviceKind);
+    bool BeginDropboxFiles(const QString &requestId, const QString &reconnectAccountId);
     bool BeginCalDav(const QString &requestId, const QString &provider, const QString &server,
                     const QString &loginName, const QString &appPassword, const QString &reconnectAccountId);
     bool ConnectCalendars(const QString &requestId, const QString &accountId,
                           const QString &loginName, const QString &appPassword);
     bool CheckCalendars(const QString &requestId, const QString &accountId);
+    bool DisconnectCalendars(const QString &requestId, const QString &accountId);
     bool BeginMailPassword(const QString &requestId, const QString &accountId,
                            const QString &provider, const QString &incomingHost,
                            int incomingPort, const QString &incomingSecurity,
@@ -102,6 +106,8 @@ private:
                      const QString &reconnectAccountId);
     void oauthAuthenticated(const QString &providerId, const QString &identity, const QString &displayName, bool emailVerified,
                              const QStringList &scopes, const Accounts::Credential &credential);
+    void registeredServiceAuthorized(const Accounts::RegisteredServiceAuthorization &authorization);
+    bool checkRegisteredService(const QString &requestId, const QString &accountId, const QString &kind);
     void retainCredential(Accounts::ResolvedAccount candidate, const Accounts::Credential &credential);
     void calendarDiscovered(const CalDavDiscovery &discovery);
     void beginCalendarDiscovery(const Accounts::ResolvedAccount &account, const Accounts::Credential &credential);
@@ -150,6 +156,7 @@ private:
     CalDavProvider *caldav_;
     std::shared_ptr<Accounts::MailProbe> mailProbe_;
     WebDavProvider *webdav_;
+    DropboxProvider *dropbox_;
     QThreadPool workers_;
     QTimer vaultDeadline_;
     std::shared_ptr<GCancellable> cancellation_;

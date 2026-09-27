@@ -159,7 +159,7 @@ private slots:
             } else if (xml.isEndElement() && xml.name() == u"interface") currentInterface.clear();
         }
         QVERIFY(!xml.hasError());
-        QCOMPARE(methods, QSet<QString>({"GetSnapshot", "BeginNextcloud", "BeginGoogle", "BeginMicrosoft", "BeginFastmail", "BeginCalDav", "ConnectCalendars", "CheckCalendars", "BeginMailPassword", "CheckEmail", "DisconnectEmail", "ConnectFiles", "CheckFiles", "DisconnectFiles", "CheckAccount", "SetCalendarSharing", "RequestCalendarAuthentication", "RemoveAccount", "Cancel"}));
+        QCOMPARE(methods, QSet<QString>({"GetSnapshot", "BeginNextcloud", "BeginGoogle", "BeginMicrosoft", "BeginFastmail", "BeginServiceAuthorization", "BeginDropboxFiles", "BeginCalDav", "ConnectCalendars", "CheckCalendars", "DisconnectCalendars", "BeginMailPassword", "CheckEmail", "DisconnectEmail", "ConnectFiles", "CheckFiles", "DisconnectFiles", "CheckAccount", "SetCalendarSharing", "RequestCalendarAuthentication", "RemoveAccount", "Cancel"}));
         QCOMPARE(signalNames, QSet<QString>({"SnapshotChanged", "AuthorizationRequired", "OperationFinished"}));
         QVERIFY(properties.isEmpty());
         QCOMPARE(arguments["GetSnapshot"], QStringList({"s:out"}));
@@ -167,9 +167,15 @@ private slots:
         QCOMPARE(arguments["BeginGoogle"], QStringList({"s:in", "s:in", "b:out"}));
         QCOMPARE(arguments["BeginMicrosoft"], QStringList({"s:in", "s:in", "b:out"}));
         QCOMPARE(arguments["BeginFastmail"], QStringList({"s:in", "s:in", "b:out"}));
+        QCOMPARE(arguments["BeginServiceAuthorization"], QStringList({"s:in", "s:in", "s:in", "b:out"}));
+        QCOMPARE(argumentNames["BeginServiceAuthorization"], QStringList({"requestId", "accountId", "serviceKind", "accepted"}));
+        QCOMPARE(arguments["BeginDropboxFiles"], QStringList({"s:in", "s:in", "b:out"}));
+        QCOMPARE(argumentNames["BeginDropboxFiles"], QStringList({"requestId", "reconnectAccountId", "accepted"}));
         QCOMPARE(arguments["BeginCalDav"], QStringList({"s:in", "s:in", "s:in", "s:in", "s:in", "s:in", "b:out"}));
         QCOMPARE(arguments["ConnectCalendars"], QStringList({"s:in", "s:in", "s:in", "s:in", "b:out"}));
         QCOMPARE(arguments["CheckCalendars"], QStringList({"s:in", "s:in", "b:out"}));
+        QCOMPARE(arguments["DisconnectCalendars"], QStringList({"s:in", "s:in", "b:out"}));
+        QCOMPARE(argumentNames["DisconnectCalendars"], QStringList({"requestId", "accountId", "accepted"}));
         QCOMPARE(arguments["BeginMailPassword"], QStringList({"s:in", "s:in", "s:in", "s:in", "i:in", "s:in", "s:in", "s:in", "s:in", "i:in", "s:in", "s:in", "s:in", "b:out"}));
         QCOMPARE(arguments["CheckEmail"], QStringList({"s:in", "s:in", "b:out"}));
         QCOMPARE(arguments["DisconnectEmail"], QStringList({"s:in", "s:in", "b:out"}));
@@ -196,7 +202,9 @@ private slots:
             QVERIFY(!reply.value().contains(member));
         const auto first = snapshot();
         QCOMPARE(first.value("version").toInt(), 1);
-        QCOMPARE(first.value("serviceModelVersion").toInt(), 2);
+        QCOMPARE(first.value("serviceModelVersion").toInt(), 3);
+        for (const auto &key : {"googleAvailable", "microsoftAvailable", "fastmailAvailable", "dropboxAvailable"})
+            QVERIFY(first.value(key).isBool());
         QVERIFY(first.value("accounts").toArray().isEmpty());
         QVERIFY(!first.value("busy").toBool());
         QCOMPARE(first, snapshot());
@@ -219,6 +227,10 @@ private slots:
                  {"BeginCalDav", {uuid(), "yahoo", "", "user", "", ""}},
                  {"ConnectCalendars", {uuid(), uuid(), "", ""}},
                  {"CheckCalendars", {uuid(), uuid()}},
+                 {"DisconnectCalendars", {uuid(), uuid()}},
+                 {"BeginServiceAuthorization", {invalidId, uuid(), "calendar"}},
+                 {"BeginServiceAuthorization", {uuid(), uuid(), "calendar"}},
+                 {"BeginServiceAuthorization", {uuid(), uuid(), "contacts"}},
                  {"BeginMailPassword", {invalidId, "", "fastmail", "imap.fastmail.com", 993,
                      "implicit-tls", "user", "private-secret", "smtp.fastmail.com", 465,
                      "implicit-tls", "user", "private-secret"}},
@@ -247,11 +259,12 @@ private slots:
         QTest::newRow("google") << QString("Google");
         QTest::newRow("microsoft") << QString("Microsoft");
         QTest::newRow("fastmail") << QString("Fastmail");
+        QTest::newRow("dropbox") << QString("DropboxFiles");
     }
     void unconfiguredGoogleNeverOpensVaultOrBrowser() {
         QFETCH(QString, provider);
         const auto before = snapshot();
-        const auto availableKey = provider.toLower() + "Available";
+        const auto availableKey = provider == "DropboxFiles" ? QStringLiteral("dropboxAvailable") : provider.toLower() + "Available";
         QVERIFY(before.value(availableKey).isBool());
         if (before.value(availableKey).toBool())
             QSKIP("This build has a provider registration; missing-registration behavior is covered by the service fixture.");

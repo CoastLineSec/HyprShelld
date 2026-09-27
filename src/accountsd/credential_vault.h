@@ -1,6 +1,7 @@
 #pragma once
 
 #include "account_store.h"
+#include "registered_service_types.h"
 
 #include <QByteArray>
 #include <QStringList>
@@ -19,10 +20,30 @@ struct Credential {
     QString nonce;
     QString oidcNonce;
     QString issuer;
+    // Dropbox's public OAuth application ID and stable dbid account identity.
+    // Bound inside its private vault envelope; empty for every other provider.
+    QString clientId;
+    QString identity;
     // Exact, transport-qualified service authorities for a password grant.
     // Empty for every legacy/identity credential and for single-root DAV.
     QStringList authorities;
     bool operator==(const Credential &) const = default;
+};
+
+// Private in-process provider result. Access tokens never leave the provider;
+// only the reusable vault credential and bounded non-secret projection cross
+// into accountsd for durable service-grant staging.
+struct RegisteredServiceAuthorization {
+    QString providerId;
+    QString identity;
+    QString accountDisplayName;
+    bool emailVerified = false;
+    QStringList grantedScopes;
+    Credential credential;
+    QString serviceKind;
+    QString adapter;
+    RegisteredServiceDetails details;
+    bool operator==(const RegisteredServiceAuthorization &) const = default;
 };
 
 enum class VaultStatus { Ready, Locked, Unavailable, Cancelled, NotFound, Failed, Invalid };
@@ -63,3 +84,5 @@ std::shared_ptr<GCancellable> makeVaultCancellation();
 void cancelVaultOperation(const std::shared_ptr<GCancellable> &cancel);
 
 } // namespace HyprShelld::Accounts
+
+Q_DECLARE_METATYPE(HyprShelld::Accounts::RegisteredServiceAuthorization)

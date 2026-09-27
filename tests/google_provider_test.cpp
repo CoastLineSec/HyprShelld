@@ -187,6 +187,20 @@ Accounts::Credential credential() {
   value.issuer = QStringLiteral("https://accounts.google.com");
   return value;
 }
+QString serviceScope(const QString &kind) {
+  if (kind == QStringLiteral("calendar")) return QStringLiteral("https://www.googleapis.com/auth/calendar");
+  if (kind == QStringLiteral("email")) return QStringLiteral("https://www.googleapis.com/auth/gmail.modify");
+  return QStringLiteral("https://www.googleapis.com/auth/drive");
+}
+QByteArray probeBody(const QString &kind) {
+  if (kind == QStringLiteral("calendar"))
+    return json({{QStringLiteral("items"), QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("calendar-one")},
+                                                              {QStringLiteral("summary"), QStringLiteral("Calendar")}}}}});
+  if (kind == QStringLiteral("email"))
+    return json({{QStringLiteral("emailAddress"), email}});
+  return json({{QStringLiteral("user"), QJsonObject{{QStringLiteral("permissionId"), QStringLiteral("drive-user")},
+                                                   {QStringLiteral("displayName"), QStringLiteral("Synthetic User")}}}});
+}
 QJsonObject proofClaims(const QByteArray &proof) {
   return QJsonDocument::fromJson(QByteArray::fromBase64(proof.split('.')[1], QByteArray::Base64UrlEncoding)).object();
 }
@@ -205,7 +219,134 @@ void sendCallback(QTcpSocket &browser, const QUrl &authorization) {
 class GoogleProviderTest final : public QObject {
   Q_OBJECT
 private slots:
-  void initTestCase() { qRegisterMetaType<Accounts::Credential>(); QVERIFY(key_.valid()); }
+  void initTestCase() {
+    qRegisterMetaType<Accounts::Credential>();
+    qRegisterMetaType<Accounts::RegisteredServiceAuthorization>();
+    QVERIFY(key_.valid());
+  }
+
+  void serviceAuthorizationAndProbe_data() {
+    QTest::addColumn<QString>("kind");
+    QTest::newRow("calendar") << QStringLiteral("calendar");
+    QTest::newRow("email") << QStringLiteral("email");
+    QTest::newRow("files") << QStringLiteral("files");
+  }
+  void serviceAuthorizationAndProbe() {
+    QFETCH(QString, kind);
+    FakeNetwork network; GoogleProvider provider(&network, options());
+    QSignalSpy browser(&provider, &GoogleProvider::authorizationRequired);
+    QSignalSpy authorized(&provider, &GoogleProvider::serviceAuthorized);
+    QSignalSpy identity(&provider, &GoogleProvider::authenticated);
+    QSignalSpy failed(&provider, &GoogleProvider::failed);
+    provider.beginService(kind, subject, QStringLiteral("https://accounts.google.com"));
+    QCOMPARE(browser.size(), 1);
+    const auto url = browser.front().front().toUrl();
+    const auto query = QUrlQuery(url);
+    QCOMPARE(query.queryItemValue(QStringLiteral("scope")),
+             QStringLiteral("openid email ") + serviceScope(kind));
+    auto body = tokenBody(key_.sign(claims(query.queryItemValue(QStringLiteral("nonce")))), true);
+    body.insert(QStringLiteral("scope"), QStringLiteral("openid email ") + serviceScope(kind));
+    network.responses.enqueue({200, json(body), "dpop-nonce"});
+    network.responses.enqueue({200, key_.jwks()});
+    network.responses.enqueue({200, probeBody(kind)});
+    QTcpSocket callback; sendCallback(callback, url);
+    QTRY_COMPARE(authorized.size(), 1);
+    QCOMPARE(failed.size(), 0); QCOMPARE(identity.size(), 0);
+    QCOMPARE(network.requests.size(), 3);
+    QCOMPARE(network.requests.last().operation, QNetworkAccessManager::GetOperation);
+    QCOMPARE(network.requests.last().request.url().scheme(), QStringLiteral("https"));
+    QCOMPARE(network.requests.last().request.rawHeader("Authorization"), QByteArray("Bearer synthetic-access"));
+    QCOMPARE(network.requests.last().request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(),
+             int(QNetworkRequest::ManualRedirectPolicy));
+    const auto result = qvariant_cast<Accounts::RegisteredServiceAuthorization>(authorized.front().front());
+    QCOMPARE(result.identity, subject); QCOMPARE(result.serviceKind, kind);
+    QCOMPARE(result.grantedScopes, (QStringList{QStringLiteral("openid"), QStringLiteral("email"), serviceScope(kind)}));
+    QCOMPARE(result.details.authorizedOperations,
+             kind == QStringLiteral("email")
+                 ? (QStringList{QStringLiteral("read"), QStringLiteral("send"), QStringLiteral("write")})
+                 : (QStringList{QStringLiteral("read"), QStringLiteral("write")}));
+    QCOMPARE(result.adapter, kind == QStringLiteral("calendar") ? QStringLiteral("google-calendar-api")
+        : kind == QStringLiteral("email") ? QStringLiteral("gmail-api") : QStringLiteral("google-drive-api"));
+    QCOMPARE(result.credential.refreshToken, QByteArray("synthetic-refresh"));
+    QVERIFY(!json({{QStringLiteral("resource"), result.details.resourceId}}).contains("synthetic-access"));
+  }
+
+  void serviceRejectsPartialScopeAndWrongIdentity() {
+    for (const auto &returnedScope : {QStringLiteral("openid email"),
+            QStringLiteral("openid email https://www.googleapis.com/auth/drive")}) {
+      FakeNetwork network; GoogleProvider provider(&network, options());
+      QSignalSpy browser(&provider, &GoogleProvider::authorizationRequired);
+      QSignalSpy authorized(&provider, &GoogleProvider::serviceAuthorized);
+      QSignalSpy failed(&provider, &GoogleProvider::failed);
+      provider.beginService(QStringLiteral("calendar"), subject, QStringLiteral("https://accounts.google.com"));
+      auto body = tokenBody("synthetic-id-token", true); body.insert(QStringLiteral("scope"), returnedScope);
+      network.responses.enqueue({200, json(body), "dpop-nonce"});
+      QTcpSocket callback; sendCallback(callback, browser.front().front().toUrl());
+      QTRY_COMPARE(failed.size(), 1);
+      QCOMPARE(failed.front().front().toString(), QStringLiteral("insufficient-scope"));
+      QCOMPARE(authorized.size(), 0); QCOMPARE(network.requests.size(), 1);
+    }
+    FakeNetwork network; GoogleProvider provider(&network, options());
+    QSignalSpy browser(&provider, &GoogleProvider::authorizationRequired);
+    QSignalSpy authorized(&provider, &GoogleProvider::serviceAuthorized);
+    QSignalSpy failed(&provider, &GoogleProvider::failed);
+    provider.beginService(QStringLiteral("calendar"), subject, QStringLiteral("https://accounts.google.com"));
+    const auto url = browser.front().front().toUrl();
+    auto wrong = claims(QUrlQuery(url).queryItemValue(QStringLiteral("nonce")));
+    wrong.insert(QStringLiteral("sub"), QStringLiteral("foreign-subject"));
+    auto body = tokenBody(key_.sign(wrong), true);
+    body.insert(QStringLiteral("scope"), QStringLiteral("openid email ") + serviceScope(QStringLiteral("calendar")));
+    network.responses.enqueue({200, json(body), "dpop-nonce"}); network.responses.enqueue({200, key_.jwks()});
+    QTcpSocket callback; sendCallback(callback, url);
+    QTRY_COMPARE(failed.size(), 1); QCOMPARE(authorized.size(), 0); QCOMPARE(network.requests.size(), 2);
+  }
+
+  void serviceProbeFailureAndCancellation() {
+    const auto scopes = QStringList{QStringLiteral("openid"), QStringLiteral("email"), serviceScope(QStringLiteral("files"))};
+    for (const auto &response : {Response{302, {}, {}, {}, QNetworkReply::NoError, QUrl(QStringLiteral("https://evil.invalid/"))},
+                                 Response{200, {}, {}, {}, QNetworkReply::SslHandshakeFailedError},
+                                 Response{200, QByteArray(128 * 1024 + 1, 'x')}}) {
+      FakeNetwork network; GoogleProvider provider(&network, options());
+      QSignalSpy authorized(&provider, &GoogleProvider::serviceAuthorized);
+      QSignalSpy failed(&provider, &GoogleProvider::failed);
+      auto body = tokenBody(); body.insert(QStringLiteral("scope"), scopes.join(QLatin1Char(' ')));
+      network.responses.enqueue({200, json(body)}); network.responses.enqueue({200, userInfo()});
+      network.responses.enqueue(response);
+      provider.checkService(QStringLiteral("files"), account(), scopes, credential());
+      QTRY_COMPARE(failed.size(), 1); QCOMPARE(authorized.size(), 0);
+      QCOMPARE(network.requests.size(), 3);
+    }
+    FakeNetwork network; GoogleProvider provider(&network, options());
+    QSignalSpy authorized(&provider, &GoogleProvider::serviceAuthorized);
+    auto body = tokenBody(); body.insert(QStringLiteral("scope"), scopes.join(QLatin1Char(' ')));
+    network.responses.enqueue({200, json(body)}); network.responses.enqueue({200, userInfo()});
+    network.responses.enqueue({200, probeBody(QStringLiteral("files")), {}, {}, QNetworkReply::NoError, {}, true});
+    provider.checkService(QStringLiteral("files"), account(), scopes, credential());
+    QTRY_COMPARE(network.requests.size(), 3);
+    provider.cancel(); QTest::qWait(20); QCOMPARE(authorized.size(), 0);
+  }
+
+  void serviceRefreshRotationAndRegistrationGate() {
+    FakeNetwork network; GoogleProvider provider(&network, options());
+    QSignalSpy authorized(&provider, &GoogleProvider::serviceAuthorized);
+    const auto scopes = QStringList{QStringLiteral("openid"), QStringLiteral("email"), serviceScope(QStringLiteral("email"))};
+    auto body = tokenBody(); body.insert(QStringLiteral("scope"), scopes.join(QLatin1Char(' ')));
+    body.insert(QStringLiteral("refresh_token"), QStringLiteral("rotated-service-refresh"));
+    network.responses.enqueue({200, json(body)}); network.responses.enqueue({200, userInfo()});
+    network.responses.enqueue({200, probeBody(QStringLiteral("email"))});
+    provider.checkService(QStringLiteral("email"), account(), scopes, credential());
+    QTRY_COMPARE(authorized.size(), 1);
+    const auto result = qvariant_cast<Accounts::RegisteredServiceAuthorization>(authorized.front().front());
+    QCOMPARE(result.credential.refreshToken, QByteArray("rotated-service-refresh"));
+    QCOMPARE(result.details.resourceId, email);
+    GoogleProvider unavailable(&network, {});
+    QSignalSpy failed(&unavailable, &GoogleProvider::failed);
+    unavailable.beginService(QStringLiteral("calendar"), subject, QStringLiteral("https://accounts.google.com"));
+    QCOMPARE(failed.size(), 1); QCOMPARE(failed.front().front().toString(), QStringLiteral("provider-unavailable"));
+    QSignalSpy invalid(&provider, &GoogleProvider::failed);
+    provider.beginService(QStringLiteral("contacts"), subject, QStringLiteral("https://accounts.google.com"));
+    QCOMPARE(invalid.size(), 1); QCOMPARE(network.requests.size(), 3);
+  }
 
   void initialFlowAndRequestPolicy() {
     FakeNetwork network;

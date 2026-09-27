@@ -47,6 +47,15 @@
          do not imply that a mail app, file browser, mount, transfer, sync job or
          indexer is enabled.
 
+         serviceModelVersion 3 additionally allows Calendar, Email and Files to
+         describe a registered provider API connection. Its non-secret
+         connection object identifies a fixed adapter, an opaque provider
+         resource, a display label, authorized operation names, optional
+         lossless decimal quota values and the last bounded validation time.
+         It never exposes OAuth scopes, audience, grant or credential IDs,
+         tokens, authorization URLs, provider payloads, mail content, calendar
+         events or file listings. API authorization does not enable a consumer.
+
          Known fields are closed and type checked. Unknown additional members or
          service names are additive: consumers ignore them and must not expose
          them as trusted fields. Missing or malformed known members are
@@ -83,6 +92,23 @@
       <arg name="reconnectAccountId" type="s" direction="in"/>
       <arg name="accepted" type="b" direction="out"/>
     </method>
+    <!-- Expand one saved Google, Microsoft or Fastmail identity with exactly
+         one Calendar, Email or Files authorization. The provider must return
+         the same identity; a different browser account is rejected without
+         replacing the existing connection. -->
+    <method name="BeginServiceAuthorization">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="accountId" type="s" direction="in"/>
+      <arg name="serviceKind" type="s" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
+    <!-- Dropbox is a Files-only account. Authorization validates account
+         identity and root metadata but does not enumerate or transfer files. -->
+    <method name="BeginDropboxFiles">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="reconnectAccountId" type="s" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
     <!-- Credentials supplied by Settings are operation inputs, never returned
          in snapshots or signals. CalDAV discovery retrieves collection metadata
          only, not events. Fixed provider presets cannot override their server. -->
@@ -103,6 +129,11 @@
       <arg name="accepted" type="b" direction="out"/>
     </method>
     <method name="CheckCalendars">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="accountId" type="s" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
+    <method name="DisconnectCalendars">
       <arg name="requestId" type="s" direction="in"/>
       <arg name="accountId" type="s" direction="in"/>
       <arg name="accepted" type="b" direction="out"/>

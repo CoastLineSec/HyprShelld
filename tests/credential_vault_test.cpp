@@ -548,6 +548,49 @@ private slots:
         QCOMPARE(vault.removeAccount(ref.accountId, false, nullptr), VaultStatus::Ready);
         QCOMPARE(vault.read(ref, false, nullptr).status, VaultStatus::NotFound);
     }
+    void dropboxEnvelopeBindsPublicClientAndStableIdentity() {
+        Credential credential;
+        credential.providerId = "dropbox";
+        credential.clientId = "synthetic-public-app-key";
+        credential.identity = "dbid:SyntheticAccountId0123456789012345";
+        credential.refreshToken = "dropbox-refresh-sentinel";
+        credential.issuer = "https://api.dropboxapi.com";
+        const auto bytes = serializeCredential(credential);
+        QVERIFY(!bytes.isEmpty());
+        QCOMPARE(parseCredential(bytes).status, VaultStatus::Ready);
+        QCOMPARE(parseCredential(bytes).credential, credential);
+        auto invalid = credential; invalid.clientId.clear();
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = credential; invalid.clientId = "client secret with spaces";
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = credential; invalid.identity = "other-account";
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = credential; invalid.refreshToken.append('\n');
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = credential; invalid.issuer = "https://api.dropboxapi.com.evil.test";
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = credential; invalid.password = "confused";
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = credential; invalid.dpopKey = "confused";
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = credential; invalid.authorities = {"https://api.dropboxapi.com"};
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        auto object = QJsonDocument::fromJson(bytes).object();
+        object["provider"] = "fastmail";
+        QCOMPARE(parseCredential(QJsonDocument(object).toJson()).status, VaultStatus::Invalid);
+        object = QJsonDocument::fromJson(bytes).object(); object["accessToken"] = "not-stored";
+        QCOMPARE(parseCredential(QJsonDocument(object).toJson()).status, VaultStatus::Invalid);
+        object = QJsonDocument::fromJson(bytes).object(); object.remove("identity");
+        QCOMPARE(parseCredential(QJsonDocument(object).toJson()).status, VaultStatus::Invalid);
+        object = QJsonDocument::fromJson(bytes).object(); object["clientId"] = "";
+        QCOMPARE(parseCredential(QJsonDocument(object).toJson()).status, VaultStatus::Invalid);
+        SecretServiceVault vault;
+        const auto ref = reference();
+        QCOMPARE(vault.write(ref, credential, false, nullptr), VaultStatus::Ready);
+        QCOMPARE(vault.read(ref, false, nullptr).credential, credential);
+        QVERIFY(service_->opaqueAttributes);
+        QCOMPARE(vault.removeAccount(ref.accountId, false, nullptr), VaultStatus::Ready);
+    }
     void caldavEnvelopeHasCanonicalEndpointAndNoOAuthFields() {
         Credential credential{"calendar-user@example.test", "app-password-sentinel"};
         credential.providerId = "caldav";

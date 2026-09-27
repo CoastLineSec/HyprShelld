@@ -14,10 +14,12 @@ Page {
     property bool googleAvailable: false
     property bool microsoftAvailable: false
     property bool fastmailAvailable: false
+    property bool dropboxAvailable: false
     property bool caldavAvailable: false
     property bool calendarSharingAvailable: false
     property int serviceModelVersion: 0
     readonly property bool standardsAvailable: serviceModelVersion >= 2
+    readonly property bool registeredServicesAvailable: serviceModelVersion >= 3
     property bool busy: false
     property var accounts: []
     property string errorText: ""
@@ -37,9 +39,12 @@ Page {
     signal googleAddRequested(string reconnectAccountId)
     signal microsoftAddRequested(string reconnectAccountId)
     signal fastmailAddRequested(string reconnectAccountId)
+    signal dropboxAddRequested(string reconnectAccountId)
+    signal serviceAuthorizationRequested(string accountId, string serviceKind)
     signal caldavAddRequested(string provider, string server, string loginName, string appPassword, string reconnectAccountId)
     signal calendarsConnectRequested(string accountId, string loginName, string appPassword)
     signal calendarsCheckRequested(string accountId)
+    signal calendarsDisconnectRequested(string accountId)
     signal calendarSharingRequested(string accountId, bool enabled)
     signal mailConnectRequested(string accountId, string provider,
         string incomingHost, int incomingPort, string incomingSecurity,
@@ -71,6 +76,15 @@ Page {
         return standardsAvailable && service && service.implementation !== "not-implemented"
             && service.providerCapability !== "not-offered";
     }
+    function providerApi(connection) {
+        return connection && connection.connectionMethod === "provider-api";
+    }
+    function browserService(account, kind) {
+        if (!registeredServicesAvailable || !account) return false;
+        if (account.provider === "google" || account.provider === "microsoft") return true;
+        if (account.provider === "fastmail" && kind === "email") return true;
+        return account.provider === "dropbox" && kind === "files";
+    }
     function providerKinds(provider, existingAccount) {
         switch (provider) {
         case "nextcloud": return existingAccount && standardsAvailable ? ["email", "files"] : ["account"];
@@ -83,6 +97,7 @@ Page {
             if (kinds.length === 0) kinds.push("account");
             return kinds;
         }
+        case "dropbox": return registeredServicesAvailable ? ["files"] : [];
         case "icloud": case "yahoo": {
             const kinds = [];
             if (caldavAvailable) kinds.push("calendar");
@@ -117,6 +132,20 @@ Page {
         if (account.files) return account.files.loginName || "";
         return account.displayName || "";
     }
+    function authorizedOperationsText(connection) {
+        if (!providerApi(connection) || !connection.authorizedOperations) return "";
+        const labels = [];
+        for (let index = 0; index < connection.authorizedOperations.length; ++index) {
+            const operation = connection.authorizedOperations[index];
+            labels.push(operation === "read" ? qsTr("Read") : operation === "write" ? qsTr("Write")
+                : operation === "send" ? qsTr("Send") : operation);
+        }
+        return labels.join(qsTr(", "));
+    }
+    function calendarCollections(account) {
+        return account && account.calendar && !providerApi(account.calendar) && account.calendar.calendars
+            ? account.calendar.calendars : [];
+    }
     function mailEndpointText(endpoint) {
         if (!endpoint) return "";
         const security = endpoint.security === "starttls-required" ? qsTr("required STARTTLS") : qsTr("implicit TLS");
@@ -146,8 +175,14 @@ Page {
             providerName(target ? target.provider : providerPicker.currentProvider),
             target ? target.server : "", target ? target.files : null, accountLogin(target));
     }
+    function openServiceAuthorization(kind) {
+        if (!selectedUsable || !browserService(selectedAccount, kind)) return;
+        serviceAuthorizationDialog.accountId = selectedAccountId;
+        serviceAuthorizationDialog.kind = kind;
+        serviceAuthorizationDialog.open();
+    }
     function requestServiceDisconnect(kind) {
-        if (!selectedUsable || (kind !== "email" && kind !== "files")) return;
+        if (!selectedUsable || ["calendar", "email", "files"].indexOf(kind) < 0) return;
         disconnectDialog.accountId = selectedAccountId;
         disconnectDialog.kind = kind;
         disconnectDialog.open();
@@ -182,7 +217,8 @@ Page {
         if (name === "calendar" && service.consumerState === "unavailable"
                 && service.authorization === "authorized") return qsTr("Connected · sharing unavailable");
         if (service.authorization === "authorized" && service.validation === "valid")
-            return name === "calendar" ? qsTr("Connected · sharing off") : qsTr("Connected");
+            return name === "calendar" && !providerApi(selectedAccount ? selectedAccount.calendar : null)
+                ? qsTr("Connected · sharing off") : qsTr("Connected");
         if (service.authorization === "authorized" && service.validation === "not-checked")
             return qsTr("Saved · not checked this session");
         return qsTr("Status unavailable");
@@ -213,18 +249,27 @@ Page {
         if (service.readiness === "dependency-unavailable") return qsTr("The required local calendar service is unavailable. Existing connection details remain retained.");
         if (service.readiness === "policy-blocked") return qsTr("The provider or organization policy does not currently allow Calendar access.");
         if (service.authorization === "not-authorized") {
+            if (account && (account.provider === "google" || account.provider === "microsoft"))
+                return qsTr("Authorize Calendar separately in your provider. This does not change Email or Files access.");
             if (account && account.provider === "nextcloud") return qsTr("Connect calendars using the retained Nextcloud account authorization.");
             if (account && account.provider === "fastmail") return qsTr("Connect calendars separately with a Fastmail app password.");
             return qsTr("Calendar access has not been connected for this account.");
         }
+        if (account && providerApi(account.calendar))
+            return qsTr("Provider Calendar access is securely saved. Event synchronization is not enabled in this connection slice.");
         return qsTr("Connection validation and event sharing are separate. Sharing remains under your control.");
     }
     function emailServiceSummary(account, service) {
         if (!service) return qsTr("Email service details are unavailable for this saved account.");
-        if (serviceImplemented(service))
+        if (serviceImplemented(service)) {
+            if (account && providerApi(account.email))
+                return qsTr("Provider Email access was verified without reading messages or sending mail. No mail application or background sync was enabled.");
             return service.authorization === "not-authorized"
-                ? qsTr("Connect encrypted IMAP and SMTP independently from Calendar and Files.")
+                ? browserService(account, "email")
+                    ? qsTr("Authorize Email independently in your provider. Calendar and Files access remain unchanged.")
+                    : qsTr("Connect encrypted IMAP and SMTP independently from Calendar and Files.")
                 : qsTr("The saved endpoints were authenticated without reading messages or sending mail. No mail application or background mail service was enabled.");
+        }
         if (!account) return qsTr("Email access is unavailable in this build.");
         switch (account.provider) {
         case "google": return qsTr("This sign-in requested identity access only; Gmail permission was not requested.");
@@ -240,10 +285,15 @@ Page {
     }
     function filesServiceSummary(account, service) {
         if (!service) return qsTr("Files service details are unavailable for this saved account.");
-        if (serviceImplemented(service))
+        if (serviceImplemented(service)) {
+            if (account && providerApi(account.files))
+                return qsTr("Provider Files access was verified with a bounded metadata check. No files were listed, downloaded, mounted, synchronized or indexed.");
             return service.authorization === "not-authorized"
-                ? qsTr("Connect one HTTPS WebDAV collection independently from Calendar and Email.")
+                ? browserService(account, "files")
+                    ? qsTr("Authorize Files independently in your provider. Calendar and Email access remain unchanged.")
+                    : qsTr("Connect one HTTPS WebDAV collection independently from Calendar and Email.")
                 : qsTr("The saved WebDAV root was checked without listing or transferring files. No mount, sync job or Searchd indexing was enabled.");
+        }
         if (!account) return qsTr("Files access is unavailable in this build.");
         switch (account.provider) {
         case "google": return qsTr("This sign-in requested identity access only; Google Drive permission was not requested.");
@@ -258,6 +308,7 @@ Page {
     }
     function connectionMethodText(account) {
         if (!account) return "";
+        if (account.provider === "dropbox") return qsTr("Dropbox Files provider authorization");
         if (account.calendarOnly) return qsTr("Calendar app password over HTTPS");
         if (!account.server && account.email && account.files) return qsTr("Email and WebDAV app passwords");
         if (!account.server && account.email) return qsTr("IMAP and SMTP app password");
@@ -284,6 +335,7 @@ Page {
         case "microsoft": return qsTr("Microsoft");
         case "nextcloud": return qsTr("Nextcloud");
         case "fastmail": return qsTr("Fastmail");
+        case "dropbox": return qsTr("Dropbox");
         case "icloud": return qsTr("iCloud");
         case "yahoo": return qsTr("Yahoo");
         case "mailbox": return qsTr("mailbox.org");
@@ -351,7 +403,8 @@ Page {
     function sharingAllowed(id) {
         const account = accountForId(id);
         return controlsEnabled && calendarSharingAvailable && account !== null
-            && !!account.calendar && !account.busy && !account.removalPending;
+            && !!account.calendar && !providerApi(account.calendar)
+            && !account.busy && !account.removalPending;
     }
     function sharingIdentity(id) {
         const account = accountForId(id);
@@ -379,11 +432,14 @@ Page {
                 && (!accountForId(filesDialog.accountId) || accountForId(filesDialog.accountId).removalPending)) filesDialog.close();
         if (disconnectDialog.opened && (!accountForId(disconnectDialog.accountId)
                 || accountForId(disconnectDialog.accountId).removalPending)) disconnectDialog.close();
+        if (serviceAuthorizationDialog.opened && (!accountForId(serviceAuthorizationDialog.accountId)
+                || accountForId(serviceAuthorizationDialog.accountId).removalPending)) serviceAuthorizationDialog.close();
     }
     onControlsEnabledChanged: {
         if (!controlsEnabled) {
             addDialog.close(); removeDialog.close(); sharingDialog.close();
             mailDialog.close(); filesDialog.close(); disconnectDialog.close();
+            serviceAuthorizationDialog.close();
         }
     }
     onStandardsAvailableChanged: if (!standardsAvailable) {
@@ -392,7 +448,7 @@ Page {
     onCalendarSharingAvailableChanged: if (!calendarSharingAvailable) sharingDialog.close()
     onVisibleChanged: if (!visible) {
         addDialog.close(); removeDialog.close(); sharingDialog.close();
-        mailDialog.close(); filesDialog.close(); disconnectDialog.close();
+        mailDialog.close(); filesDialog.close(); disconnectDialog.close(); serviceAuthorizationDialog.close();
     }
     function revealStatus() {
         Qt.callLater(() => {
@@ -496,6 +552,8 @@ Page {
                         Label {
                             Layout.fillWidth: true
                             text: root.operation === "add" || root.operation === "reconnect"
+                                || root.operation === "add-dropbox" || root.operation === "reconnect-dropbox"
+                                || root.operation.indexOf("authorize-") === 0
                                 ? qsTr("Continue in your browser") : qsTr("Account operation in progress")
                             font.weight: Font.DemiBold
                             color: ShellTheme.onSurface
@@ -506,11 +564,16 @@ Page {
                         Layout.fillWidth: true
                         text: root.cancelling ? qsTr("Finishing the account operation safely… A save that has already completed cannot be cancelled.")
                             : root.operation === "add" || root.operation === "reconnect"
+                                || root.operation === "add-dropbox" || root.operation === "reconnect-dropbox"
+                                || root.operation.indexOf("authorize-") === 0
                             ? qsTr("Finish signing in in your browser. Your provider handles passwords, passkeys and two-factor authentication. HyprShelld then verifies and securely saves the connection.")
                             : root.operation === "remove" ? qsTr("Removing the local account and its credential…")
                             : root.operation === "add-calendar-account" || root.operation === "reconnect-calendar-account" || root.operation === "connect-calendars"
                             ? qsTr("Checking the calendar connection and saving its app password securely in your keyring…")
                             : root.operation === "check-calendars" ? qsTr("Checking the calendar connection…")
+                            : root.operation === "disconnect-calendars" ? qsTr("Removing only this account's Calendar authorization…")
+                            : root.operation === "disconnect-email" ? qsTr("Removing only this account's Email authorization…")
+                            : root.operation === "disconnect-files" ? qsTr("Removing only this account's Files authorization…")
                             : root.operation === "enable-calendar-sharing" || root.operation === "pause-calendar-sharing"
                             ? qsTr("Updating calendar sharing and waiting for the calendar service to acknowledge the change…")
                             : root.operation === "check" ? qsTr("Checking the account connection…")
@@ -522,6 +585,8 @@ Page {
                     Button {
                         objectName: "onlineAccountsCancelOperation"
                         visible: root.operation.length > 0 && root.operation !== "remove"
+                            && root.operation !== "disconnect-calendars"
+                            && root.operation !== "disconnect-email" && root.operation !== "disconnect-files"
                             && root.operation !== "enable-calendar-sharing" && root.operation !== "pause-calendar-sharing"
                         text: qsTr("Cancel")
                         implicitHeight: 44
@@ -543,7 +608,7 @@ Page {
                         visible: root.accounts.length === 0
                         spacing: 10
                         Repeater {
-                            model: ["nextcloud", "google", "microsoft", "fastmail"]
+                            model: ["nextcloud", "google", "microsoft", "fastmail", "dropbox"]
                             delegate: AccountProviderIcon {
                                 required property string modelData
                                 provider: modelData
@@ -701,16 +766,16 @@ Page {
                             Label {
                                 objectName: "onlineAccountsCalendarSummary"
                                 Layout.fillWidth: true
-                                visible: Boolean(root.selectedAccount && root.selectedAccount.calendar)
+                                visible: root.calendarCollections(root.selectedAccount).length > 0
                                 text: {
-                                    const calendar = root.selectedAccount ? root.selectedAccount.calendar : null;
-                                    return calendar ? qsTr("%n calendar(s) discovered. Sharing is separate from connection validation.", "", calendar.calendars.length) : "";
+                                    const calendars = root.calendarCollections(root.selectedAccount);
+                                    return calendars.length > 0 ? qsTr("%n calendar(s) discovered. Sharing is separate from connection validation.", "", calendars.length) : "";
                                 }
                                 color: ShellTheme.onSurfaceMuted
                                 wrapMode: Text.Wrap
                             }
                             Repeater {
-                                model: root.selectedAccount && root.selectedAccount.calendar ? root.selectedAccount.calendar.calendars : []
+                                model: root.calendarCollections(root.selectedAccount)
                                 delegate: Label {
                                     required property var modelData
                                     Layout.fillWidth: true
@@ -720,33 +785,59 @@ Page {
                                     wrapMode: Text.WrapAnywhere
                                 }
                             }
+                            Label {
+                                objectName: "onlineAccountsCalendarApiAccess"
+                                Layout.fillWidth: true
+                                visible: Boolean(root.selectedAccount && root.providerApi(root.selectedAccount.calendar))
+                                text: root.selectedAccount && root.providerApi(root.selectedAccount.calendar)
+                                    ? qsTr("Provider API · %1 access · no events retrieved").arg(root.authorizedOperationsText(root.selectedAccount.calendar)) : ""
+                                textFormat: Text.PlainText
+                                color: ShellTheme.onSurfaceMuted
+                                wrapMode: Text.Wrap
+                            }
                             Flow {
                                 Layout.fillWidth: true
                                 spacing: 8
                                 Button {
                                     objectName: "onlineAccountsCalendarConnect"
                                     visible: Boolean(root.selectedAccount && !root.selectedAccount.calendarOnly
-                                        && (root.selectedAccount.provider === "nextcloud" || root.selectedAccount.provider === "fastmail"))
-                                    text: root.selectedAccount && root.selectedAccount.calendar ? qsTr("Reconnect calendars") : qsTr("Connect calendars")
+                                        && (root.selectedAccount.provider === "nextcloud" || root.selectedAccount.provider === "fastmail"
+                                            || root.browserService(root.selectedAccount, "calendar")))
+                                    text: root.selectedAccount && root.selectedAccount.calendar ? qsTr("Reauthorize Calendar") : qsTr("Connect Calendar")
                                     implicitHeight: 44
-                                    enabled: root.selectedUsable && root.caldavAvailable
+                                    enabled: root.selectedUsable && (root.browserService(root.selectedAccount, "calendar")
+                                        ? root.selectedCalendarService && root.selectedCalendarService.readiness === "ready"
+                                        : root.caldavAvailable)
                                     onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
-                                    onClicked: root.openCalendars()
+                                    onClicked: {
+                                        if (root.browserService(root.selectedAccount, "calendar")) root.openServiceAuthorization("calendar");
+                                        else root.openCalendars();
+                                    }
                                 }
                                 Button {
                                     objectName: "onlineAccountsCalendarCheck"
                                     visible: Boolean(root.selectedAccount && root.selectedAccount.calendar)
                                     text: qsTr("Check calendars")
                                     implicitHeight: 44
-                                    enabled: root.selectedUsable && root.caldavAvailable
+                                    enabled: root.selectedUsable && (root.providerApi(root.selectedAccount.calendar) || root.caldavAvailable)
                                     onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                                     onClicked: if (enabled) root.calendarsCheckRequested(root.selectedAccountId)
+                                }
+                                Button {
+                                    objectName: "onlineAccountsCalendarDisconnect"
+                                    visible: Boolean(root.selectedAccount && root.providerApi(root.selectedAccount.calendar)
+                                        && !root.selectedAccount.calendarOnly)
+                                    text: qsTr("Disconnect")
+                                    implicitHeight: 44
+                                    enabled: root.selectedUsable
+                                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                                    onClicked: if (enabled) root.requestServiceDisconnect("calendar")
                                 }
                             }
                             Label {
                                 objectName: "onlineAccountsSharingStatus"
                                 Layout.fillWidth: true
-                                visible: Boolean(root.selectedAccount && root.selectedAccount.calendar)
+                                visible: root.calendarCollections(root.selectedAccount).length > 0
                                 text: root.selectedAccount && root.selectedAccount.calendarSharing
                                     ? root.sharingStatusText(root.selectedAccount.calendarSharing.status)
                                     : root.sharingStatusText("off")
@@ -756,7 +847,7 @@ Page {
                             }
                             Label {
                                 Layout.fillWidth: true
-                                visible: Boolean(root.selectedAccount && root.selectedAccount.calendar)
+                                visible: root.calendarCollections(root.selectedAccount).length > 0
                                 text: root.calendarSharingAvailable
                                     ? qsTr("Shared calendars can be used by Calendard and compatible apps on this computer. Disabling Calendard does not pause account sharing.")
                                     : qsTr("Calendar sharing is unavailable in this service. Calendar connection checks remain available.")
@@ -767,7 +858,7 @@ Page {
                             Flow {
                                 Layout.fillWidth: true
                                 spacing: 8
-                                visible: Boolean(root.selectedAccount && root.selectedAccount.calendar
+                                visible: Boolean(root.calendarCollections(root.selectedAccount).length > 0
                                     && root.calendarSharingAvailable)
                                 Button {
                                     objectName: "onlineAccountsSharingEnable"
@@ -811,8 +902,8 @@ Page {
                             Label {
                                 objectName: "onlineAccountsEmailIncoming"
                                 Layout.fillWidth: true
-                                visible: Boolean(root.selectedAccount && root.selectedAccount.email)
-                                text: root.selectedAccount && root.selectedAccount.email
+                                visible: Boolean(root.selectedAccount && root.selectedAccount.email && root.selectedAccount.email.incoming)
+                                text: root.selectedAccount && root.selectedAccount.email && root.selectedAccount.email.incoming
                                     ? qsTr("Incoming · %1").arg(root.mailEndpointText(root.selectedAccount.email.incoming)) : ""
                                 textFormat: Text.PlainText
                                 color: ShellTheme.onSurface
@@ -821,8 +912,8 @@ Page {
                             Label {
                                 objectName: "onlineAccountsEmailOutgoing"
                                 Layout.fillWidth: true
-                                visible: Boolean(root.selectedAccount && root.selectedAccount.email)
-                                text: root.selectedAccount && root.selectedAccount.email
+                                visible: Boolean(root.selectedAccount && root.selectedAccount.email && root.selectedAccount.email.outgoing)
+                                text: root.selectedAccount && root.selectedAccount.email && root.selectedAccount.email.outgoing
                                     ? qsTr("Outgoing · %1").arg(root.mailEndpointText(root.selectedAccount.email.outgoing)) : ""
                                 textFormat: Text.PlainText
                                 color: ShellTheme.onSurface
@@ -831,7 +922,9 @@ Page {
                             Label {
                                 Layout.fillWidth: true
                                 visible: Boolean(root.selectedAccount && root.selectedAccount.email)
-                                text: qsTr("Authentication only · messages were not downloaded and no test mail was sent")
+                                text: root.selectedAccount && root.providerApi(root.selectedAccount.email)
+                                    ? qsTr("Provider API · %1 access · no messages retrieved or sent").arg(root.authorizedOperationsText(root.selectedAccount.email))
+                                    : qsTr("Authentication only · messages were not downloaded and no test mail was sent")
                                 color: ShellTheme.onSurfaceMuted
                                 font.pixelSize: 12
                                 wrapMode: Text.Wrap
@@ -842,11 +935,15 @@ Page {
                                 visible: root.serviceImplemented(root.selectedEmailService)
                                 Button {
                                     objectName: "onlineAccountsEmailConnect"
-                                    text: root.selectedAccount && root.selectedAccount.email ? qsTr("Reconnect email") : qsTr("Connect email")
+                                    text: root.selectedAccount && root.selectedAccount.email ? qsTr("Reauthorize Email") : qsTr("Connect Email")
                                     implicitHeight: 44
-                                    enabled: root.selectedUsable
+                                    enabled: root.selectedUsable && (!root.browserService(root.selectedAccount, "email")
+                                        || (root.selectedEmailService && root.selectedEmailService.readiness === "ready"))
                                     onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
-                                    onClicked: if (enabled) root.openEmail(root.selectedAccount)
+                                    onClicked: if (enabled) {
+                                        if (root.browserService(root.selectedAccount, "email")) root.openServiceAuthorization("email");
+                                        else root.openEmail(root.selectedAccount);
+                                    }
                                 }
                                 Button {
                                     objectName: "onlineAccountsEmailCheck"
@@ -885,9 +982,11 @@ Page {
                                 Layout.fillWidth: true
                                 visible: Boolean(root.selectedAccount && root.selectedAccount.files)
                                 text: root.selectedAccount && root.selectedAccount.files
-                                    ? (root.selectedAccount.files.displayName
-                                        ? qsTr("%1 · %2").arg(root.selectedAccount.files.displayName).arg(root.selectedAccount.files.root)
-                                        : root.selectedAccount.files.root) : ""
+                                    ? root.providerApi(root.selectedAccount.files)
+                                        ? (root.selectedAccount.files.displayName || qsTr("Provider Files root"))
+                                        : (root.selectedAccount.files.displayName
+                                            ? qsTr("%1 · %2").arg(root.selectedAccount.files.displayName).arg(root.selectedAccount.files.root)
+                                            : root.selectedAccount.files.root) : ""
                                 textFormat: Text.PlainText
                                 color: ShellTheme.onSurface
                                 wrapMode: Text.WrapAnywhere
@@ -899,6 +998,8 @@ Page {
                                 text: {
                                     const files = root.selectedAccount ? root.selectedAccount.files : null;
                                     if (!files) return "";
+                                    if (root.providerApi(files))
+                                        return qsTr("Provider API access: %1 · bounded metadata validation only").arg(root.authorizedOperationsText(files));
                                     const capabilities = files.davCompliance && files.davCompliance.length > 0
                                         ? files.davCompliance.join(", ") : qsTr("No DAV capability labels reported");
                                     return qsTr("Advertised WebDAV capabilities: %1").arg(capabilities);
@@ -926,11 +1027,15 @@ Page {
                                 visible: root.serviceImplemented(root.selectedFilesService)
                                 Button {
                                     objectName: "onlineAccountsFilesOpen"
-                                    text: root.selectedAccount && root.selectedAccount.files ? qsTr("Reconnect files") : qsTr("Connect files")
+                                    text: root.selectedAccount && root.selectedAccount.files ? qsTr("Reauthorize Files") : qsTr("Connect Files")
                                     implicitHeight: 44
-                                    enabled: root.selectedUsable
+                                    enabled: root.selectedUsable && (!root.browserService(root.selectedAccount, "files")
+                                        || (root.selectedFilesService && root.selectedFilesService.readiness === "ready"))
                                     onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
-                                    onClicked: if (enabled) root.openFiles(root.selectedAccount)
+                                    onClicked: if (enabled) {
+                                        if (root.browserService(root.selectedAccount, "files")) root.openServiceAuthorization("files");
+                                        else root.openFiles(root.selectedAccount);
+                                    }
                                 }
                                 Button {
                                     objectName: "onlineAccountsFilesCheck"
@@ -995,6 +1100,7 @@ Page {
                                 Layout.fillWidth: true
                                 text: root.selectedAccount ? (root.selectedAccount.calendarOnly ? qsTr("Calendar principal: %1")
                                     : root.selectedAccount.provider === "fastmail" ? qsTr("Fastmail personal account ID: %1")
+                                    : root.selectedAccount.provider === "dropbox" ? qsTr("Dropbox account ID: %1")
                                     : root.selectedAccount.provider === "microsoft" ? qsTr("Microsoft account ID: %1")
                                     : root.selectedAccount.provider === "google" ? qsTr("Google account ID: %1") : qsTr("Account ID: %1")).arg(root.selectedAccount.identity) : ""
                                 textFormat: Text.PlainText
@@ -1070,6 +1176,8 @@ Page {
                                     : root.selectedAccount && !root.selectedAccount.server
                                         && (root.selectedAccount.email || root.selectedAccount.files)
                                     ? qsTr("Connection checks authenticate only to the saved standards-based endpoints. Email checks do not read or send messages; Files checks read only root metadata and never list or transfer files.")
+                                    : root.selectedAccount && root.selectedAccount.provider === "dropbox"
+                                    ? qsTr("Check connection validates the saved Dropbox identity and a bounded Files metadata cursor. It does not list, download or modify files.")
                                     : root.selectedAccount && root.selectedAccount.provider === "fastmail"
                                     ? qsTr("Check connection validates your Fastmail session and its personal account ID, not an OIDC identity or a verified email address. No Calendar, Mail or Files data is requested. Fastmail replaces its refresh credential on each check; interrupted or unconfirmed renewal requires Reconnect.")
                                     : qsTr("Check connection verifies your account identity, not Calendar, Mail or Files access. A saved connection may need a keyring unlock or fresh authorization after a restart.")
@@ -1092,6 +1200,8 @@ Page {
                                     ? qsTr("To revoke access at Google, review HyprShelld in your Google Account's linked apps and remove its access. Removing it here only removes the local connection; it does not sign your browser out.")
                                     : root.selectedAccount && root.selectedAccount.provider === "microsoft"
                                     ? qsTr("To revoke access at Microsoft, review HyprShelld in your account's app permissions. Work or school accounts may require your administrator's help. Removing it here only removes the local connection; it does not sign your browser out.")
+                                    : root.selectedAccount && root.selectedAccount.provider === "dropbox"
+                                    ? qsTr("To revoke access at Dropbox, remove HyprShelld from connected apps in your Dropbox security settings. Removing it here only removes the local connection and retained credential; it does not delete files or sign your browser out.")
                                     : qsTr("To revoke access on the server, open your Nextcloud personal settings → Security → Devices & sessions and remove this app's credential. Removing it here only removes the local connection; it does not sign your browser out.")
                                 color: ShellTheme.onSurfaceMuted
                                 wrapMode: Text.Wrap
@@ -1136,11 +1246,12 @@ Page {
         readonly property bool google: providerPicker.currentProvider === "google"
         readonly property bool microsoft: providerPicker.currentProvider === "microsoft"
         readonly property bool fastmail: providerPicker.currentProvider === "fastmail"
+        readonly property bool dropbox: providerPicker.currentProvider === "dropbox"
         readonly property bool caldav: selectedKind === "calendar"
         readonly property bool customServer: caldav
             && (providerPicker.currentProvider === "caldav" || providerPicker.currentProvider === "custom")
-        readonly property bool browserProvider: selectedKind === "account"
-            && (google || microsoft || fastmail)
+        readonly property bool browserProvider: (selectedKind === "account"
+            && (google || microsoft || fastmail)) || (dropbox && selectedKind === "files")
         readonly property string appPasswordHelpUrl: providerPicker.currentProvider === "icloud" ? "https://support.apple.com/en-us/102654"
             : providerPicker.currentProvider === "yahoo" ? "https://help.yahoo.com/kb/technical-support/generate-password-access-yahoo-mail-sln15241.html"
             : fastmail ? "https://www.fastmail.help/hc/en-us/articles/360058752854-App-passwords" : ""
@@ -1220,6 +1331,7 @@ Page {
                     googleAvailable: root.googleAvailable
                     microsoftAvailable: root.microsoftAvailable
                     fastmailAvailable: root.fastmailAvailable
+                    dropboxAvailable: root.dropboxAvailable
                     caldavAvailable: root.caldavAvailable
                     standardsAvailable: root.standardsAvailable
                     visible: !addDialog.reviewing
@@ -1264,7 +1376,9 @@ Page {
                     text: addDialog.selectedKind === "email"
                         ? qsTr("Email checks encrypted IMAP and SMTP authentication only. It does not read messages or send mail.")
                         : addDialog.selectedKind === "files"
-                        ? qsTr("Files checks one HTTPS WebDAV collection root only. It does not list or transfer files.")
+                        ? addDialog.dropbox
+                            ? qsTr("Dropbox Files sign-in validates your account and root metadata only. It does not list, transfer, synchronize or index files.")
+                            : qsTr("Files checks one HTTPS WebDAV collection root only. It does not list or transfer files.")
                         : qsTr("Choose a provider to review its sign-in method and access. No connection is made until you continue on the next step.")
                     color: ShellTheme.onSurfaceMuted
                     wrapMode: Text.Wrap
@@ -1344,6 +1458,15 @@ Page {
                     Layout.fillWidth: true
                     visible: addDialog.fastmail && !addDialog.caldav && !root.fastmailAvailable
                     text: qsTr("Fastmail sign-in is unavailable in this build. A HyprShelld Fastmail native app registration must be configured by the packager. Nextcloud remains available.")
+                    color: ShellTheme.onSurfaceMuted
+                    wrapMode: Text.Wrap
+                    Accessible.role: Accessible.StaticText
+                }
+                Label {
+                    objectName: "onlineAccountsDropboxUnavailable"
+                    Layout.fillWidth: true
+                    visible: addDialog.dropbox && !root.dropboxAvailable
+                    text: qsTr("Dropbox Files sign-in is unavailable in this build. A HyprShelld Dropbox native app registration must be configured by the packager. Other providers remain available.")
                     color: ShellTheme.onSurfaceMuted
                     wrapMode: Text.Wrap
                     Accessible.role: Accessible.StaticText
@@ -1470,6 +1593,8 @@ Page {
                         ? qsTr("Google sign-in requests only your account identity and email address (openid and email), with retained authorization so you can check the account later. It does not request Calendar, Gmail or Drive permissions. Google handles passwords, passkeys and two-factor authentication in your browser. The verified connection is saved in your system keyring, which may ask to unlock.")
                         : addDialog.microsoft
                         ? qsTr("Connect a personal Microsoft account or a work or school account. Sign-in requests only identity and account labels (openid, profile and email), with offline_access to retain authorization. It does not request Calendar, Mail or Drive permissions. Microsoft handles passwords, passkeys and two-factor authentication in your browser; organization policies may prevent sign-in. The verified connection is saved in your system keyring, which may ask to unlock.")
+                        : addDialog.dropbox
+                        ? qsTr("Dropbox sign-in requests account identity plus Files metadata, content read and content write access. HyprShelld validates the account and obtains a metadata cursor without listing or transferring files. No mount, synchronization, file browser or Searchd indexing is enabled. Retained authorization is saved in your system keyring.")
                         : qsTr("Nextcloud issues an app password that may allow broader access to your account. HyprShelld uses it only to verify your identity in this screen; it does not fetch calendars, messages or files. The credential is saved in your system keyring, which may ask to unlock.")
                     color: ShellTheme.onSurface
                     wrapMode: Text.Wrap
@@ -1521,8 +1646,11 @@ Page {
                         addDialog.close();
                         root.openEmail(null);
                     } else if (addDialog.selectedKind === "files") {
-                        addDialog.close();
-                        root.openFiles(null);
+                        if (addDialog.dropbox) addDialog.reviewing = true;
+                        else {
+                            addDialog.close();
+                            root.openFiles(null);
+                        }
                     } else addDialog.reviewing = true;
                 }
             }
@@ -1537,7 +1665,8 @@ Page {
                     ? root.caldavAvailable && loginField.text.trim().length > 0 && passwordField.text.length > 0
                         && (!addDialog.customServer || serverField.text.trim().length > 0)
                     : addDialog.fastmail ? root.fastmailAvailable : addDialog.microsoft ? root.microsoftAvailable
-                    : addDialog.google ? root.googleAvailable : serverField.text.trim().length > 0)
+                    : addDialog.google ? root.googleAvailable : addDialog.dropbox ? root.dropboxAvailable
+                    : serverField.text.trim().length > 0)
                 onClicked: {
                     if (!enabled || !addDialog.opened) return;
                     const server = serverField.text.trim();
@@ -1545,6 +1674,7 @@ Page {
                     const google = addDialog.google;
                     const microsoft = addDialog.microsoft;
                     const fastmail = addDialog.fastmail;
+                    const dropbox = addDialog.dropbox;
                     const caldav = addDialog.caldav;
                     const calendarAccount = addDialog.calendarAccountId;
                     const provider = providerPicker.currentProvider;
@@ -1556,6 +1686,7 @@ Page {
                     addDialog.close();
                     if (calendarAccount.length > 0) root.calendarsConnectRequested(calendarAccount, login, password);
                     else if (caldav) root.caldavAddRequested(calendarProvider, calendarServer, login, password, account);
+                    else if (dropbox) root.dropboxAddRequested(account);
                     else if (fastmail) root.fastmailAddRequested(account);
                     else if (microsoft) root.microsoftAddRequested(account);
                     else if (google) root.googleAddRequested(account);
@@ -1586,6 +1717,125 @@ Page {
     }
 
     Dialog {
+        id: serviceAuthorizationDialog
+        objectName: "onlineAccountsServiceAuthorizationDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(540, Math.max(280, parent ? parent.width - 32 : 540))
+        height: Math.min(520, Math.max(300, parent ? parent.height - 32 : 520))
+        modal: true
+        font.family: ShellTheme.fontFamily
+        closePolicy: Popup.CloseOnEscape
+        property string accountId: ""
+        property string kind: ""
+        readonly property var account: root.accountForId(accountId)
+        title: qsTr("Connect %1").arg(root.kindName(kind))
+        onOpened: Qt.callLater(() => { if (opened) serviceAuthorizationCancel.forceActiveFocus(); })
+        contentItem: ScrollView {
+            id: serviceAuthorizationScroll
+            LayoutMirroring.enabled: root.LayoutMirroring.enabled
+            LayoutMirroring.childrenInherit: true
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ColumnLayout {
+                width: serviceAuthorizationScroll.availableWidth
+                spacing: 14
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    AccountProviderIcon {
+                        provider: serviceAuthorizationDialog.account ? serviceAuthorizationDialog.account.provider : ""
+                        Layout.preferredWidth: 44
+                        Layout.preferredHeight: 44
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 3
+                        Label {
+                            Layout.fillWidth: true
+                            text: serviceAuthorizationDialog.account
+                                ? qsTr("%1 · %2").arg(root.providerName(serviceAuthorizationDialog.account.provider))
+                                    .arg(serviceAuthorizationDialog.account.displayName || qsTr("Saved account")) : ""
+                            textFormat: Text.PlainText
+                            color: ShellTheme.onSurface
+                            font.weight: Font.DemiBold
+                            wrapMode: Text.WrapAnywhere
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("One service, independently authorized")
+                            color: ShellTheme.onSurfaceMuted
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                }
+                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: ShellTheme.outline }
+                Label {
+                    objectName: "onlineAccountsServiceAuthorizationAccess"
+                    Layout.fillWidth: true
+                    text: serviceAuthorizationDialog.kind === "calendar"
+                        ? qsTr("HyprShelld will request permission to read and manage calendars for this account.")
+                        : serviceAuthorizationDialog.kind === "email"
+                        ? qsTr("HyprShelld will request permission to read and manage mail and to send messages for this account.")
+                        : qsTr("HyprShelld will request permission to read and manage files for this account.")
+                    color: ShellTheme.onSurface
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("This authorization is separate from the other service cards. Connecting or reconnecting it does not broaden Calendar, Email or Files access that you did not select.")
+                    color: ShellTheme.onSurfaceMuted
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: serviceAuthorizationDialog.kind === "calendar"
+                        ? qsTr("The connection check reads bounded calendar metadata only. It does not download events or enable synchronization.")
+                        : serviceAuthorizationDialog.kind === "email"
+                        ? qsTr("The connection check reads bounded account or mailbox metadata only. It does not download messages or send a test message.")
+                        : qsTr("The connection check reads bounded root metadata only. It does not list, transfer, mount, synchronize or index files.")
+                    color: ShellTheme.onSurfaceMuted
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Continue with the same provider identity shown above. A different browser account is rejected and the current saved connection is retained. Your provider handles passwords, passkeys and two-factor authentication.")
+                    color: ShellTheme.onSurface
+                    wrapMode: Text.Wrap
+                }
+            }
+        }
+        footer: DialogButtonBox {
+            LayoutMirroring.enabled: root.LayoutMirroring.enabled
+            LayoutMirroring.childrenInherit: true
+            Button {
+                id: serviceAuthorizationCancel
+                objectName: "onlineAccountsServiceAuthorizationCancel"
+                text: qsTr("Cancel")
+                implicitHeight: 44
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                onClicked: serviceAuthorizationDialog.reject()
+            }
+            Button {
+                objectName: "onlineAccountsServiceAuthorizationContinue"
+                text: qsTr("Continue in browser")
+                implicitHeight: 44
+                enabled: root.controlsEnabled && serviceAuthorizationDialog.account !== null
+                    && root.browserService(serviceAuthorizationDialog.account, serviceAuthorizationDialog.kind)
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: {
+                    if (!enabled || !serviceAuthorizationDialog.opened) return;
+                    const id = serviceAuthorizationDialog.accountId;
+                    const kind = serviceAuthorizationDialog.kind;
+                    serviceAuthorizationDialog.close();
+                    root.serviceAuthorizationRequested(id, kind);
+                }
+            }
+        }
+    }
+
+    Dialog {
         id: disconnectDialog
         objectName: "onlineAccountsServiceDisconnectDialog"
         parent: Overlay.overlay
@@ -1597,7 +1847,8 @@ Page {
         closePolicy: Popup.CloseOnEscape
         property string accountId: ""
         property string kind: ""
-        title: kind === "email" ? qsTr("Disconnect Email?") : qsTr("Disconnect Files?")
+        title: kind === "calendar" ? qsTr("Disconnect Calendar?")
+            : kind === "email" ? qsTr("Disconnect Email?") : qsTr("Disconnect Files?")
         onOpened: Qt.callLater(() => { if (opened) disconnectCancel.forceActiveFocus(); })
         contentItem: ScrollView {
             id: disconnectScroll
@@ -1608,9 +1859,11 @@ Page {
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
             Label {
                 width: disconnectScroll.availableWidth
-                text: disconnectDialog.kind === "email"
-                    ? qsTr("This removes only the saved IMAP and SMTP connection and its dedicated keyring credential. It does not delete provider messages, change your mailbox, or remove independent Calendar or Files connections. If Email is the account's only service, the empty local account entry is also removed.")
-                    : qsTr("This removes only the saved WebDAV connection and its dedicated keyring credential. It does not delete provider files, unmount a filesystem, erase a local cache, or remove independent Calendar or Email connections. If Files is the account's only service, the empty local account entry is also removed.")
+                text: disconnectDialog.kind === "calendar"
+                    ? qsTr("This removes only the saved Calendar authorization and its dedicated keyring credential. It does not delete provider events or remove independent Email or Files access. HyprShelld has not enabled event synchronization for this provider connection. Provider-side authorization may still need to be revoked in your provider's security settings.")
+                    : disconnectDialog.kind === "email"
+                    ? qsTr("This removes only the saved Email connection and its dedicated keyring credential. It does not delete provider messages, change your mailbox, or remove independent Calendar or Files connections. If Email is the account's only service, the empty local account entry is also removed.")
+                    : qsTr("This removes only the saved Files connection and its dedicated keyring credential. It does not delete provider files, unmount a filesystem, erase a local cache, or remove independent Calendar or Email connections. If Files is the account's only service, the empty local account entry is also removed.")
                 color: ShellTheme.onSurface
                 wrapMode: Text.Wrap
             }
@@ -1637,7 +1890,8 @@ Page {
                     const id = disconnectDialog.accountId;
                     const kind = disconnectDialog.kind;
                     disconnectDialog.close();
-                    if (kind === "email") root.emailDisconnectRequested(id);
+                    if (kind === "calendar") root.calendarsDisconnectRequested(id);
+                    else if (kind === "email") root.emailDisconnectRequested(id);
                     else if (kind === "files") root.filesDisconnectRequested(id);
                 }
             }
@@ -1668,6 +1922,7 @@ Page {
                 width: removeScroll.availableWidth
                 text: qsTr("This removes the account and its retained credential from this computer. Your provider account, remote data and browser session are unchanged. Provider-side access is not revoked. If the keyring cannot delete the credential, removal stays pending until you retry.")
                     + (root.accountForId(removeDialog.accountId) && root.accountForId(removeDialog.accountId).calendar
+                        && !root.providerApi(root.accountForId(removeDialog.accountId).calendar)
                         ? "\n\n" + qsTr("Calendar sharing must pause before removal finishes. Downloaded events and offline changes remain on this computer and can still be accessed by compatible calendar apps. Removal does not erase this cache or undo a request already sent to the provider.") : "")
                 color: ShellTheme.onSurface
                 wrapMode: Text.Wrap

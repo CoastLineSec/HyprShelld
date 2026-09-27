@@ -49,6 +49,21 @@ account, it also needs a persistent Secret Service keyring such as GNOME Keyring
 create a keyring or change login/PAM settings. Keep an existing compatible
 keyring provider rather than running two; see [Online Accounts](online-accounts.md).
 
+The local package recipe leaves Google, Microsoft, Fastmail and Dropbox browser
+sign-in unavailable unless its packager supplies project-owned OAuth client
+registration at build time. Dropbox additionally requires its packager to
+register the exact fixed IPv4-loopback redirect URI and matching build port; see the
+[build guide](../tools/BUILDING.md#configure-build-and-test).
+Users cannot repair a missing registration by entering their own account
+password or client secret in Settings. Google and
+Microsoft first connect an identity; Calendar, Email or Files permission is a
+separate, one-service authorization for that same account. Fastmail can add
+JMAP Email permission to its identity; Dropbox connects Files only.
+Authorizing any of these connections does not start a mail client,
+calendar sync, file mount, transfer or indexer. Packagers should follow the
+[registration and scope requirements](../tools/BUILDING.md#configure-build-and-test)
+and qualify an authorized test account before distributing an enabled build.
+
 WirePlumber is optional for lock-screen volume controls in an existing PipeWire
 user session. Without it, locking and the other available controls still work.
 
@@ -56,7 +71,7 @@ Calendard uses Evolution Data Server 3.50 or newer and libical 4.0 or newer for
 local calendar storage.
 The package includes these libraries, not the Evolution mail application.
 Connecting Email does not create a mail cache or start a mail client; connecting
-Files checks only one WebDAV collection root and does not create a mount or sync.
+Files validates bounded root metadata and does not create a mount or sync.
 Online calendar sharing additionally needs a compatible HyprShelld-enabled EDS
 backend supplied by your distribution or packager. Settings reports an unavailable
 backend instead of sending credentials to an incompatible one. Installing the

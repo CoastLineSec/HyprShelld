@@ -169,6 +169,19 @@ Accounts::Credential credential() {
   value.oidcNonce = QString(43, QLatin1Char('n')); value.issuer = issuer();
   return value;
 }
+QStringList serviceScopes(const QString &kind) {
+  QStringList values{QStringLiteral("openid"), QStringLiteral("profile"), QStringLiteral("email")};
+  if (kind == QStringLiteral("calendar")) values << QStringLiteral("Calendars.ReadWrite");
+  else if (kind == QStringLiteral("email")) values << QStringLiteral("Mail.ReadWrite") << QStringLiteral("Mail.Send");
+  else values << QStringLiteral("Files.ReadWrite");
+  return values;
+}
+QByteArray probeBody(const QString &kind) {
+  return json({{QStringLiteral("value"), QJsonArray{QJsonObject{
+      {QStringLiteral("id"), QStringLiteral("resource-one")},
+      {kind == QStringLiteral("email") ? QStringLiteral("displayName") : QStringLiteral("name"),
+       QStringLiteral("Synthetic Resource")}}}}});
+}
 void sendCallback(QTcpSocket &browser, const QUrl &authorization, const QByteArray &overrideQuery = {}) {
   const QUrlQuery query(authorization);
   const QUrl redirect(query.queryItemValue(QStringLiteral("redirect_uri")));
@@ -186,7 +199,132 @@ void sendCallback(QTcpSocket &browser, const QUrl &authorization, const QByteArr
 class MicrosoftProviderTest final : public QObject {
   Q_OBJECT
 private slots:
-  void initTestCase() { qRegisterMetaType<Accounts::Credential>(); QVERIFY(key_.valid()); }
+  void initTestCase() {
+    qRegisterMetaType<Accounts::Credential>();
+    qRegisterMetaType<Accounts::RegisteredServiceAuthorization>();
+    QVERIFY(key_.valid());
+  }
+
+  void serviceAuthorizationAndProbe_data() {
+    QTest::addColumn<QString>("kind");
+    QTest::newRow("calendar") << QStringLiteral("calendar");
+    QTest::newRow("email") << QStringLiteral("email");
+    QTest::newRow("files") << QStringLiteral("files");
+  }
+  void serviceAuthorizationAndProbe() {
+    QFETCH(QString, kind);
+    FakeNetwork network; MicrosoftProvider provider(&network, options());
+    QSignalSpy browser(&provider, &MicrosoftProvider::authorizationRequired);
+    QSignalSpy authorized(&provider, &MicrosoftProvider::serviceAuthorized);
+    QSignalSpy identity(&provider, &MicrosoftProvider::authenticated);
+    QSignalSpy failed(&provider, &MicrosoftProvider::failed);
+    provider.beginService(kind, subject, issuer());
+    QCOMPARE(browser.size(), 1);
+    const auto url = browser.front().front().toUrl();
+    const QUrlQuery query(url);
+    QCOMPARE(query.queryItemValue(QStringLiteral("scope")),
+             serviceScopes(kind).join(QLatin1Char(' ')) + QStringLiteral(" offline_access"));
+    auto body = tokenBody(key_.sign(claims(query.queryItemValue(QStringLiteral("nonce")))), true);
+    body.insert(QStringLiteral("scope"), serviceScopes(kind).join(QLatin1Char(' ')));
+    network.responses.enqueue({200, json(body)}); network.responses.enqueue({200, key_.jwks()});
+    network.responses.enqueue({200, probeBody(kind)});
+    QTcpSocket callback; sendCallback(callback, url);
+    QTRY_COMPARE(authorized.size(), 1); QCOMPARE(failed.size(), 0); QCOMPARE(identity.size(), 0);
+    QCOMPARE(network.requests.size(), 3);
+    QCOMPARE(network.requests.last().operation, QNetworkAccessManager::GetOperation);
+    QCOMPARE(network.requests.last().request.url().host(), QStringLiteral("graph.microsoft.com"));
+    QCOMPARE(network.requests.last().request.rawHeader("Authorization"), QByteArray("Bearer synthetic-access"));
+    QCOMPARE(network.requests.last().request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(),
+             int(QNetworkRequest::ManualRedirectPolicy));
+    const auto result = qvariant_cast<Accounts::RegisteredServiceAuthorization>(authorized.front().front());
+    QCOMPARE(result.providerId, QStringLiteral("microsoft")); QCOMPARE(result.identity, subject);
+    QCOMPARE(result.serviceKind, kind); QCOMPARE(result.grantedScopes, serviceScopes(kind));
+    QCOMPARE(result.credential.issuer, issuer());
+    QCOMPARE(result.details.resourceId, QStringLiteral("resource-one"));
+    QCOMPARE(result.details.authorizedOperations,
+             kind == QStringLiteral("email")
+                 ? (QStringList{QStringLiteral("read"), QStringLiteral("send"), QStringLiteral("write")})
+                 : (QStringList{QStringLiteral("read"), QStringLiteral("write")}));
+  }
+
+  void serviceRejectsPartialScopeAndWrongTenant() {
+    for (const auto &returnedScope : {QStringLiteral("openid profile email"),
+            QStringLiteral("openid profile email Files.ReadWrite")}) {
+      FakeNetwork network; MicrosoftProvider provider(&network, options());
+      QSignalSpy browser(&provider, &MicrosoftProvider::authorizationRequired);
+      QSignalSpy authorized(&provider, &MicrosoftProvider::serviceAuthorized);
+      QSignalSpy failed(&provider, &MicrosoftProvider::failed);
+      provider.beginService(QStringLiteral("calendar"), subject, issuer());
+      auto body = tokenBody("synthetic-id-token", true);
+      body.insert(QStringLiteral("scope"), returnedScope);
+      network.responses.enqueue({200, json(body)});
+      QTcpSocket callback; sendCallback(callback, browser.front().front().toUrl());
+      QTRY_COMPARE(failed.size(), 1);
+      QCOMPARE(failed.front().front().toString(), QStringLiteral("insufficient-scope"));
+      QCOMPARE(authorized.size(), 0); QCOMPARE(network.requests.size(), 1);
+    }
+    FakeNetwork network; MicrosoftProvider provider(&network, options());
+    QSignalSpy browser(&provider, &MicrosoftProvider::authorizationRequired);
+    QSignalSpy authorized(&provider, &MicrosoftProvider::serviceAuthorized);
+    QSignalSpy failed(&provider, &MicrosoftProvider::failed);
+    provider.beginService(QStringLiteral("calendar"), subject, issuer());
+    const auto url = browser.front().front().toUrl();
+    auto body = tokenBody(key_.sign(claims(QUrlQuery(url).queryItemValue(QStringLiteral("nonce")), personalTenant)), true);
+    body.insert(QStringLiteral("scope"), serviceScopes(QStringLiteral("calendar")).join(QLatin1Char(' ')));
+    network.responses.enqueue({200, json(body)}); network.responses.enqueue({200, key_.jwks()});
+    QTcpSocket callback; sendCallback(callback, url);
+    QTRY_COMPARE(failed.size(), 1); QCOMPARE(authorized.size(), 0); QCOMPARE(network.requests.size(), 2);
+  }
+
+  void serviceProbeFailuresCancellationAndRegistration() {
+    const auto scopes = serviceScopes(QStringLiteral("files"));
+    for (const auto &response : {Response{302, {}, {}, QNetworkReply::NoError, QUrl(QStringLiteral("https://evil.invalid/"))},
+                                 Response{200, {}, {}, QNetworkReply::SslHandshakeFailedError},
+                                 Response{200, QByteArray(128 * 1024 + 1, 'x')}}) {
+      FakeNetwork network; MicrosoftProvider provider(&network, options());
+      QSignalSpy authorized(&provider, &MicrosoftProvider::serviceAuthorized);
+      QSignalSpy failed(&provider, &MicrosoftProvider::failed);
+      auto body = tokenBody(); body.insert(QStringLiteral("scope"), scopes.join(QLatin1Char(' ')));
+      network.responses.enqueue({200, json(body)}); network.responses.enqueue({200, userInfo()});
+      network.responses.enqueue(response);
+      provider.checkService(QStringLiteral("files"), account(), scopes, credential());
+      QTRY_COMPARE(failed.size(), 1); QCOMPARE(authorized.size(), 0); QCOMPARE(network.requests.size(), 3);
+    }
+    FakeNetwork network; MicrosoftProvider provider(&network, options());
+    QSignalSpy authorized(&provider, &MicrosoftProvider::serviceAuthorized);
+    auto body = tokenBody(); body.insert(QStringLiteral("scope"), scopes.join(QLatin1Char(' ')));
+    network.responses.enqueue({200, json(body)}); network.responses.enqueue({200, userInfo()});
+    network.responses.enqueue({200, probeBody(QStringLiteral("files")), {}, QNetworkReply::NoError, {}, true});
+    provider.checkService(QStringLiteral("files"), account(), scopes, credential());
+    QTRY_COMPARE(network.requests.size(), 3);
+    provider.cancel(); QTest::qWait(20); QCOMPARE(authorized.size(), 0);
+    MicrosoftProvider unavailable(&network, {});
+    QSignalSpy failed(&unavailable, &MicrosoftProvider::failed);
+    unavailable.beginService(QStringLiteral("calendar"), subject, issuer());
+    QCOMPARE(failed.size(), 1);
+    QSignalSpy invalid(&provider, &MicrosoftProvider::failed);
+    provider.beginService(QStringLiteral("contacts"), subject, issuer());
+    QCOMPARE(invalid.size(), 1);
+  }
+
+  void serviceRefreshRotatesAndStaysTenantBound() {
+    FakeNetwork network; MicrosoftProvider provider(&network, options());
+    QSignalSpy authorized(&provider, &MicrosoftProvider::serviceAuthorized);
+    const auto scopes = serviceScopes(QStringLiteral("email"));
+    auto body = tokenBody(); body.insert(QStringLiteral("scope"), scopes.join(QLatin1Char(' ')));
+    body.insert(QStringLiteral("refresh_token"), QStringLiteral("rotated-service-refresh"));
+    network.responses.enqueue({200, json(body)}); network.responses.enqueue({200, userInfo()});
+    network.responses.enqueue({200, probeBody(QStringLiteral("email"))});
+    provider.checkService(QStringLiteral("email"), account(), scopes, credential());
+    QTRY_COMPARE(authorized.size(), 1);
+    QCOMPARE(network.requests.front().request.url().host(), QStringLiteral("login.microsoftonline.com"));
+    QVERIFY(network.requests.front().request.url().path().startsWith(QStringLiteral("/") + tenant + QStringLiteral("/")));
+    const auto result = qvariant_cast<Accounts::RegisteredServiceAuthorization>(authorized.front().front());
+    QCOMPARE(result.credential.refreshToken, QByteArray("rotated-service-refresh"));
+    QCOMPARE(result.credential.issuer, issuer());
+    QCOMPARE(result.details.authorizedOperations, (QStringList{QStringLiteral("read"),
+        QStringLiteral("send"), QStringLiteral("write")}));
+  }
 
   void initialFlow_data() {
     QTest::addColumn<QString>("tenantId"); QTest::addColumn<bool>("scopePresent");

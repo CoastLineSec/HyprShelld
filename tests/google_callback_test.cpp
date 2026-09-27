@@ -1,6 +1,7 @@
 #include "accountsd/google_callback.h"
 
 #include <QSignalSpy>
+#include <QTcpServer>
 #include <QTcpSocket>
 #include <QTest>
 
@@ -11,6 +12,11 @@ const QByteArray state(43, 's');
 QByteArray request(const QUrl &url, const QByteArray &query = "state=" + state + "&code=synthetic-code") {
   return "GET " + url.path().toLatin1() + '?' + query + " HTTP/1.1\r\nHost: " + url.host().toLatin1() + ':' +
          QByteArray::number(url.port()) + "\r\n\r\n";
+}
+quint16 availableLoopbackPort() {
+  QTcpServer reservation;
+  if (!reservation.listen(QHostAddress::LocalHost, 0)) return 0;
+  return reservation.serverPort();
 }
 } // namespace
 
@@ -223,6 +229,64 @@ private slots:
     browser.write(request(url, "state=" + state + "&error=" + error + "&error_description=PRIVATE%0D%0A%E2%82%AC"));
     QTRY_COMPARE(failed.size(), 1); QCOMPARE(failed.front().front().toString(), failure);
     QTRY_VERIFY(browser.bytesAvailable() > 0); QVERIFY(!browser.readAll().contains("PRIVATE"));
+  }
+
+  void dropboxRedirectRejectsOtherProviders() {
+    GoogleCallback callback;
+    QSignalSpy received(&callback, &GoogleCallback::received);
+    const auto port = availableLoopbackPort();
+    QVERIFY(port >= 1024);
+    const auto url = callback.start(state, 5000, 2000, GoogleCallback::Provider::Dropbox, port);
+    QCOMPARE(url.host(), QStringLiteral("127.0.0.1"));
+    QCOMPARE(url.port(), int(port));
+    QCOMPARE(url.path(), QStringLiteral("/hyprshelld/dropbox"));
+    for (const auto *kind : {"google-path", "fastmail-path", "localhost-host", "issuer"}) {
+      auto bytes = request(url);
+      if (QByteArray(kind) == "google-path") bytes.replace("/hyprshelld/dropbox", "/oauth2/callback");
+      if (QByteArray(kind) == "fastmail-path") bytes.replace("/hyprshelld/dropbox", "/hyprshelld/fastmail");
+      if (QByteArray(kind) == "localhost-host") bytes.replace("Host: 127.0.0.1:", "Host: localhost:");
+      if (QByteArray(kind) == "issuer") bytes = request(url, "state=" + state + "&code=x&iss=https%3A%2F%2Fdropbox.com");
+      QTcpSocket bad;
+      bad.connectToHost(QHostAddress::LocalHost, quint16(url.port()));
+      QTRY_COMPARE(bad.state(), QAbstractSocket::ConnectedState);
+      bad.write(bytes); QTRY_COMPARE(bad.state(), QAbstractSocket::UnconnectedState);
+      QCOMPARE(received.size(), 0); QVERIFY(callback.listening());
+    }
+    QTcpSocket good;
+    good.connectToHost(QHostAddress::LocalHost, quint16(url.port()));
+    QTRY_COMPARE(good.state(), QAbstractSocket::ConnectedState);
+    good.write(request(url)); QTRY_COMPARE(received.size(), 1);
+  }
+
+  void dropboxErrorsStayPrivate_data() {
+    QTest::addColumn<QByteArray>("error"); QTest::addColumn<QString>("failure");
+    QTest::newRow("cancelled") << QByteArray("access_denied") << QStringLiteral("authorization-denied");
+    QTest::newRow("registration") << QByteArray("invalid_client") << QStringLiteral("provider-unavailable");
+    QTest::newRow("scope") << QByteArray("invalid_scope") << QStringLiteral("insufficient-scope");
+    QTest::newRow("server") << QByteArray("temporarily_unavailable") << QStringLiteral("server-unavailable");
+  }
+  void dropboxErrorsStayPrivate() {
+    QFETCH(QByteArray, error); QFETCH(QString, failure);
+    GoogleCallback callback;
+    QSignalSpy failed(&callback, &GoogleCallback::failed);
+    const auto port = availableLoopbackPort();
+    QVERIFY(port >= 1024);
+    const auto url = callback.start(state, 5000, 2000, GoogleCallback::Provider::Dropbox, port);
+    QTcpSocket browser;
+    browser.connectToHost(QHostAddress::LocalHost, quint16(url.port()));
+    QTRY_COMPARE(browser.state(), QAbstractSocket::ConnectedState);
+    browser.write(request(url, "state=" + state + "&error=" + error + "&error_description=PRIVATE%0D%0A%E2%82%AC"));
+    QTRY_COMPARE(failed.size(), 1); QCOMPARE(failed.front().front().toString(), failure);
+    QTRY_VERIFY(browser.bytesAvailable() > 0); QVERIFY(!browser.readAll().contains("PRIVATE"));
+  }
+
+  void fixedRedirectPortCannotFallBackToAnotherPort() {
+    QTcpServer occupied;
+    QVERIFY(occupied.listen(QHostAddress::LocalHost, 0));
+    const auto port = occupied.serverPort();
+    GoogleCallback callback;
+    QVERIFY(callback.start(state, 5000, 2000, GoogleCallback::Provider::Dropbox, port).isEmpty());
+    QVERIFY(!callback.listening());
   }
 
   void microsoftErrorsStayPrivate_data() {

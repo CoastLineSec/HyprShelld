@@ -21,6 +21,7 @@ class AccountsClient final : public QObject {
     Q_PROPERTY(bool googleAvailable READ googleAvailable NOTIFY changed)
     Q_PROPERTY(bool microsoftAvailable READ microsoftAvailable NOTIFY changed)
     Q_PROPERTY(bool fastmailAvailable READ fastmailAvailable NOTIFY changed)
+    Q_PROPERTY(bool dropboxAvailable READ dropboxAvailable NOTIFY changed)
     Q_PROPERTY(bool caldavAvailable READ caldavAvailable NOTIFY changed)
     Q_PROPERTY(bool calendarSharingAvailable READ calendarSharingAvailable NOTIFY changed)
     Q_PROPERTY(int serviceModelVersion READ serviceModelVersion NOTIFY changed)
@@ -41,6 +42,7 @@ public:
     bool googleAvailable() const { return available_ && googleAvailable_; }
     bool microsoftAvailable() const { return available_ && microsoftAvailable_; }
     bool fastmailAvailable() const { return available_ && fastmailAvailable_; }
+    bool dropboxAvailable() const { return available_ && dropboxAvailable_; }
     bool caldavAvailable() const { return available_ && caldavAvailable_; }
     bool calendarSharingAvailable() const { return available_ && calendarSharingAvailable_; }
     int serviceModelVersion() const { return serviceModelVersion_; }
@@ -58,10 +60,13 @@ public:
     Q_INVOKABLE void beginGoogle(const QString &reconnectAccountId = {});
     Q_INVOKABLE void beginMicrosoft(const QString &reconnectAccountId = {});
     Q_INVOKABLE void beginFastmail(const QString &reconnectAccountId = {});
+    Q_INVOKABLE void authorizeService(const QString &accountId, const QString &serviceKind);
+    Q_INVOKABLE void beginDropboxFiles(const QString &reconnectAccountId = {});
     Q_INVOKABLE void beginCalDav(const QString &provider, const QString &server, const QString &loginName,
                                 const QString &appPassword, const QString &reconnectAccountId = {});
     Q_INVOKABLE void connectCalendars(const QString &accountId, const QString &loginName = {}, const QString &appPassword = {});
     Q_INVOKABLE void checkCalendars(const QString &accountId);
+    Q_INVOKABLE void disconnectCalendars(const QString &accountId);
     Q_INVOKABLE void setCalendarSharing(const QString &accountId, bool enabled);
     Q_INVOKABLE void beginMailPassword(const QString &accountId, const QString &provider,
                                        const QString &incomingHost, int incomingPort,
@@ -106,6 +111,7 @@ private:
     bool googleAvailable_ = false;
     bool microsoftAvailable_ = false;
     bool fastmailAvailable_ = false;
+    bool dropboxAvailable_ = false;
     bool caldavAvailable_ = false;
     bool calendarSharingAvailable_ = false;
     int serviceModelVersion_ = 0;

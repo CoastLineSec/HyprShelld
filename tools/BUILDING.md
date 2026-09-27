@@ -67,10 +67,22 @@ client using that CMake cache variable and, if required by its registration,
 `HYPRSHELLD_GOOGLE_CLIENT_SECRET`. These are public native-client registration
 metadata, not a confidential-client security boundary. Do not use another
 project's registration or put account tokens, exported credentials files or
-personal passwords in either variable. The registration must request only
-`openid email`; no Calendar, Gmail or Drive permission is used here. Changing
-the registration makes existing Google connections unavailable for checking or
-reconnection under that build; local removal remains possible.
+personal passwords in either variable. Identity sign-in requests only
+`openid email`. A later, explicit authorization for one service requests the
+same identity scopes plus exactly one of these permissions:
+
+| Service | Google scope |
+| --- | --- |
+| Calendar | `https://www.googleapis.com/auth/calendar` |
+| Email | `https://www.googleapis.com/auth/gmail.modify` |
+| Files | `https://www.googleapis.com/auth/drive` |
+
+Register and qualify the required Google API access and consent-screen policy
+for the services the build offers. The flow uses a system browser, PKCE and an
+ephemeral `127.0.0.1` loopback callback at `/oauth2/callback`; a service grant
+must resolve to the saved Google identity. Changing the client registration
+makes existing Google connections unavailable for checking or reconnection
+under that build; local removal remains possible.
 
 Dependency and isolated fixture checks do not establish Google consent, MFA or
 real refresh-token interoperability. Qualify an owner-authorized registration
@@ -83,8 +95,19 @@ after configuring a **Mobile and desktop applications** public native client,
 supporting personal Microsoft accounts and accounts in any organizational
 directory (`AzureADandPersonalMicrosoftAccount`). Register the system-browser
 redirect `http://localhost/hyprshelld/microsoft`; the runtime port is ephemeral.
-This is not a web/SPA client and has no client secret. Request only
-`openid profile email offline_access`, not Graph `User.Read` or `.default`.
+This is not a web/SPA client and has no client secret. Identity sign-in requests
+`openid profile email offline_access`. An explicit authorization for one
+service adds the corresponding delegated Microsoft Graph permission:
+
+| Service | Microsoft Graph scopes added to identity sign-in |
+| --- | --- |
+| Calendar | `Calendars.ReadWrite` |
+| Email | `Mail.ReadWrite` and `Mail.Send` |
+| Files | `Files.ReadWrite` |
+
+Do not replace these with Graph `User.Read` or `.default`, and do not request
+all three service families in one authorization. The same subject and verified
+tenant must survive the service authorization and renewal.
 See Microsoft's [native client configuration](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-configuration)
 and [redirect URI rules](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url).
 
@@ -101,10 +124,14 @@ available. Building neither registers the application nor contacts Microsoft.
 Fastmail browser account sign-in defaults to unavailable when `HYPRSHELLD_FASTMAIL_CLIENT_ID`
 is empty. Fastmail registers native clients manually; use its
 [developer registration instructions](https://www.fastmail.com/dev/#registration)
-with a project-owned app identity and only `urn:ietf:params:jmap:core`.
+with a project-owned app identity. Identity sign-in uses only
+`urn:ietf:params:jmap:core`; explicit Email authorization requests exactly
+`urn:ietf:params:jmap:core`, `urn:ietf:params:jmap:mail` and
+`urn:ietf:params:jmap:submission`.
 Register `http://localhost/hyprshelld/fastmail`. The documented native exception
 allows the runtime `127.0.0.1` address and ephemeral port. There is no client
-secret, embedded password, mail scope or personal API-token fallback.
+secret, embedded password or personal API-token fallback. No Fastmail Calendar
+or Files OAuth authorization is offered.
 
 The adapter verifies the HTTPS JMAP session's single personal account ID, not
 an OIDC identity or a verified email address. Zero or multiple personal accounts
@@ -120,11 +147,36 @@ do not require OAuth app registration. Existing Nextcloud accounts can explicitl
 validate DAV access with their retained app password. These adapters discover
 calendar collection metadata only. Separate, explicit calendar sharing publishes
 managed EDS sources through Accountsd; discovery alone never enables it.
-Fastmail's calendar app password is separate from the JMAP-core
+Fastmail's calendar app password is separate from the JMAP
 OAuth connection and does not bypass that registration. Qualify endpoint
 discovery, provider plan eligibility, app-password creation/revocation and
 same-principal reconnect with authorized accounts before claiming live-provider
 support. See [Online Accounts](../docs/online-accounts.md).
+
+Dropbox Files is unavailable when `HYPRSHELLD_DROPBOX_CLIENT_ID` is empty.
+Use a project-owned native OAuth app key and register the exact redirect URI
+`http://127.0.0.1:53682/hyprshelld/dropbox` in the Dropbox App Console for
+the default build. If that port is unsuitable, configure
+`HYPRSHELLD_DROPBOX_REDIRECT_PORT` to a fixed value from 1024 through 65535
+and register `http://127.0.0.1:<configured-port>/hyprshelld/dropbox` instead.
+The registered URI must match the build, including the port and path; Dropbox
+does not accept a wildcard or arbitrary ephemeral port. If the chosen local
+port is occupied, authorization fails with `callback-unavailable` rather than
+switching to an unregistered redirect. The app must permit exactly
+`account_info.read`,
+`files.metadata.read`, `files.content.read` and `files.content.write`. The
+system-browser authorization-code flow uses PKCE and requests offline access:
+short-lived access tokens are paired with a refresh credential. There is no
+client secret, long-lived access-token fallback, file transfer or sync job.
+The account identity and root namespace are checked before a Files connection
+is saved; changing the app key prevents checking/reconnecting old grants, but
+local removal remains available. Qualify the registered redirect, consent,
+refresh and same-account reconnect with an owner-authorized test account before
+distributing a Dropbox-enabled build. See Dropbox's
+[OAuth guide](https://developers.dropbox.com/oauth-guide) and
+[port-matching clarification](https://community.dropbox.com/en/discussion/717835/api-redirect-uri-allow-multiple-ports-on-localhost).
+Synthetic fixtures do not prove live-provider interoperability; building never
+registers an app or contacts Dropbox.
 
 Connected sharing requires the actual EDS CalDAV backend to implement the
 [managed calendar protocol](../packaging/eds/README.md). Stock EDS remains usable
