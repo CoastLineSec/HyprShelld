@@ -2,10 +2,46 @@
 <!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
 <node>
   <interface name="org.hyprshelld.Accounts1">
-    <!-- The snapshot contains account metadata and observation-qualified status,
-         never credentials or browser authorization URLs. Reads perform no
-         provider request and never unlock a vault. Request IDs are UUIDs chosen
-         by the caller; operations are bounded and cancellation is caller-scoped. -->
+    <!-- The version-1 snapshot contains account metadata and observation-qualified
+         status, never credentials or browser authorization URLs. When
+         serviceModelVersion is the integer 1, every account has a services object
+         with required calendar, email and files objects. Each service has these
+         eleven required fields:
+
+           providerCapability: available | conditional | not-offered | unknown
+           implementation: implemented | experimental | not-implemented
+           readiness: ready | registration-unavailable | dependency-unavailable |
+                      policy-blocked | not-applicable
+           authorization: authorized | not-authorized | reconnect-required |
+                          removal-pending | not-applicable | unknown
+           validation: not-checked | valid | offline | blocked | failed | unknown
+           lastValidated: an empty or ISO-8601 string
+           connectionErrorCode: empty or offline | vault-locked |
+                                reconnect-required | storage-error
+           consumerEnabled: boolean
+           consumerState: off | starting | active | pausing | paused |
+                          pause-unconfirmed | offline | backend-unavailable |
+                          vault-locked | binding-changed | reconnect-required |
+                          unavailable | error
+           syncHealth: not-running | unknown | healthy | offline | blocked |
+                       degraded
+           consumerErrorCode: empty or backend-unavailable | vault-locked |
+                              reconnect-required | offline | binding-changed |
+                              pause-unconfirmed | storage-error
+
+         A saved account's calendarSharing.status may be unavailable when its
+         local sharing state could not be secured. In that state
+         calendarSharingAvailable is false and sharing operations fail closed.
+
+         Known fields are closed and type checked. Unknown additional members or
+         service names are additive: consumers ignore them and must not expose
+         them as trusted fields. Missing or malformed known members are
+         incompatible. This projection never contains grant or credential IDs,
+         scopes, authorization URLs, tokens, passwords or raw provider errors,
+         and it does not grant access or advertise an operation absent below.
+         Reads perform no provider request and never unlock a vault. Request IDs
+         are UUIDs chosen by the caller; operations are bounded and cancellation
+         is caller-scoped. -->
     <!-- Rejected mutating requests use org.hyprshelld.Accounts1.Error.InvalidRequest,
          .Error.Busy, .Error.ProviderUnavailable, .Error.ReconnectRequired or .Error.Unavailable. Accepted requests finish asynchronously;
          OperationFinished carries a closed user-safe result code, empty on success. -->
@@ -75,6 +111,9 @@
       <arg name="sourceUid" type="s" direction="in"/>
       <arg name="accepted" type="b" direction="out"/>
     </method>
+    <!-- Local removal is distinct from provider-side revocation and local cache
+         erasure. It removes owned local credentials and the account record only
+         after managed consumers pause; retained calendar cache is not deleted. -->
     <method name="RemoveAccount">
       <arg name="requestId" type="s" direction="in"/>
       <arg name="accountId" type="s" direction="in"/>

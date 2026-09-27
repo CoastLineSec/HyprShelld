@@ -79,9 +79,9 @@ private:
                      const QString &reconnectAccountId);
     void oauthAuthenticated(const QString &providerId, const QString &identity, const QString &displayName, bool emailVerified,
                              const QStringList &scopes, const Accounts::Credential &credential);
-    void retainCredential(Accounts::AccountRecord candidate, const Accounts::Credential &credential);
+    void retainCredential(Accounts::ResolvedAccount candidate, const Accounts::Credential &credential);
     void calendarDiscovered(const CalDavDiscovery &discovery);
-    void beginCalendarDiscovery(const Accounts::AccountRecord &account, const Accounts::Credential &credential);
+    void beginCalendarDiscovery(const Accounts::ResolvedAccount &account, const Accounts::Credential &credential);
     bool calendarOperation(const QString &requestId, const QString &accountId,
                            const QString &loginName, const QString &appPassword, bool checkOnly);
     void checked(const QString &identity, const QString &displayName);
@@ -90,7 +90,7 @@ private:
     void abandonCandidate(const QString &code);
     void startRemoval();
     void removeCredentials();
-    void rebuildCalendarBindings(Accounts::AccountSnapshot &snapshot, const QString &accountId, const QString &loginName = {});
+    bool rebuildCalendarBindings(Accounts::AccountSnapshot &snapshot, const QString &accountId, const QString &loginName = {});
     void calendarSourceChanged(const QString &sourceUid, const QString &syncState,
                                const QString &status, const QString &errorCode, bool published);
     void finishCalendarSharing();
@@ -100,6 +100,7 @@ private:
     Accounts::AccountStore store_;
     Accounts::AccountSnapshot saved_;
     bool storeReady_ = false;
+    bool sharingReady_ = false;
     bool lastSaveMayHaveCommitted_ = false;
     std::shared_ptr<Accounts::CredentialVault> vault_;
     NextcloudProvider *provider_;

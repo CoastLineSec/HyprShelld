@@ -84,8 +84,8 @@ class AccountsCalendarTest final : public QObject {
     std::unique_ptr<AccountsService> service_;
     Object<ESourceRegistry> registry_ = owned<ESourceRegistry>(nullptr);
     Object<ECalClient> client_ = owned<ECalClient>(nullptr);
-    QString uid_, accountId_, path_, calendarUrl_;
-    AccountRecord originalAccount_;
+    QString uid_, accountId_, grantId_, connectionId_, bindingId_, path_, calendarUrl_;
+    AccountSnapshot originalSnapshot_;
     AuthenticationEndpoint endpoint_;
     bool isolated_ = false;
     QJsonObject snapshot() const { return QJsonDocument::fromJson(service_->GetSnapshot().toUtf8()).object(); }
@@ -127,13 +127,16 @@ private slots:
         account.id = accountId_ = uuid(); account.providerId = "caldav";
         auto origin = url; origin.setPath({});
         account.server = origin.toString(); account.identity = account.server + "/principals/test/";
-        account.displayName = "Synthetic calendar"; account.credentialGeneration = uuid();
+        account.displayName = "Synthetic calendar"; account.primaryGrantId = grantId_ = uuid();
         account.lastCheckedUtc = QDateTime::currentDateTimeUtc();
-        account.calendar = CalendarConnection{account.server, account.identity, account.server + "/calendars/test/",
-            {{calendarUrl_, "Personal"}}, account.credentialGeneration, account.lastCheckedUtc};
-        originalAccount_ = account;
-        QCOMPARE(AccountStore(path_).save({{account}, {}, {}}), StoreStatus::Ready);
-        vault_->reference = {account.id, account.credentialGeneration};
+        AuthorizationGrant grant{grantId_, account.id, "caldav-password", {account.id, uuid()}, {}, {}, false};
+        ServiceConnection connection{connectionId_ = uuid(), account.id, "calendar", "caldav", {grant.id},
+            account.server, account.identity, account.server + "/calendars/test/",
+            {{calendarUrl_, "Personal"}}, account.lastCheckedUtc};
+        ConsumerBinding binding{bindingId_ = uuid(), account.id, connection.id, "eds-calendar", false, {}};
+        originalSnapshot_ = {{account}, {grant}, {connection}, {binding}, {}};
+        QCOMPARE(AccountStore(path_).save(originalSnapshot_), StoreStatus::Ready);
+        vault_->reference = grant.credential;
         vault_->credential.providerId = "caldav"; vault_->credential.issuer = account.server;
         vault_->credential.loginName = "calendar-test"; vault_->credential.password = "synthetic-calendar-password";
         GError *error = nullptr;
@@ -157,7 +160,18 @@ private slots:
         QCOMPARE(completed[0][2].toString(), QString("vault-locked"));
         QVERIFY(vault_->backgroundReads > 0);
         QTRY_VERIFY(hasSource());
-        QCOMPARE(AccountStore(path_).load().snapshot.calendarSources[0].published, true);
+        {
+            const auto stored = AccountStore(path_).load().snapshot;
+            const auto *binding = findCalendarBinding(stored, accountId_);
+            const auto *connection = findCalendarConnection(stored, accountId_);
+            QVERIFY(binding); QVERIFY(connection);
+            QCOMPARE(binding->id, bindingId_);
+            QCOMPARE(binding->serviceConnectionId, connectionId_);
+            QCOMPARE(connection->id, connectionId_);
+            QCOMPARE(connection->grantIds, QStringList{grantId_});
+            QCOMPARE(binding->sources.size(), 1);
+            QVERIFY(binding->sources[0].published);
+        }
         // Trust only this synthetic test source. Product code never changes TLS trust.
         auto native = owned(refSource());
         auto *dav = E_SOURCE_WEBDAV(e_source_get_extension(native.get(), E_SOURCE_EXTENSION_WEBDAV_BACKEND));
@@ -183,12 +197,21 @@ private slots:
             completed.clear();
             QVERIFY(accountCheck ? service_->CheckAccount(uuid(), accountId_) : service_->CheckCalendars(uuid(), accountId_));
             QTRY_VERIFY(discovery_.busy()); discovery_.cancel();
-            const auto calendar = AccountStore(path_).load().snapshot.accounts[0].calendar.value();
+            const auto stored = AccountStore(path_).load().snapshot;
+            const auto account = resolveAccount(stored, accountId_);
+            QVERIFY(account); QVERIFY(account->calendar);
+            const auto calendar = account->calendar.value();
             emit discovery_.discovered({calendar.server, calendar.principalUrl, calendar.calendarHomeUrl, calendar.calendars});
             QTRY_COMPARE(completed.size(), 1); QCOMPARE(completed[0][2].toString(), QString());
             QTRY_COMPARE_WITH_TIMEOUT(status(), QString("active"), 15000);
             QCOMPARE(source()["sourceUid"].toString(), uid_);
-            QVERIFY(AccountStore(path_).load().snapshot.accounts[0].calendarSharing);
+            const auto checked = AccountStore(path_).load().snapshot;
+            const auto *binding = findCalendarBinding(checked, accountId_);
+            const auto *connection = findCalendarConnection(checked, accountId_);
+            QVERIFY(binding); QVERIFY(binding->enabled); QVERIFY(connection);
+            QCOMPARE(binding->id, bindingId_);
+            QCOMPARE(binding->serviceConnectionId, connectionId_);
+            QCOMPARE(connection->grantIds, QStringList{grantId_});
         }
         const auto factoryControl = qEnvironmentVariable("HSD_CALENDAR_FACTORY_RESTART_DIR");
         QVERIFY(factoryControl.startsWith("/tmp/"));
@@ -307,23 +330,55 @@ private slots:
         QVERIFY(source()["retained"].toBool()); QCOMPARE(status(), QString("paused"));
         QVERIFY(hasSource()); QVERIFY(hasCachedEvent());
         QVERIFY(!service_->RequestCalendarAuthentication(uid_));
+        {
+            const auto stored = AccountStore(path_).load().snapshot;
+            QCOMPARE(stored.accounts.size(), 0);
+            QCOMPARE(stored.grants.size(), 0);
+            QCOMPARE(stored.serviceConnections.size(), 0);
+            const auto *binding = findCalendarBinding(stored, accountId_);
+            QVERIFY(binding);
+            QCOMPARE(binding->id, bindingId_);
+            QVERIFY(binding->serviceConnectionId.isEmpty());
+            QVERIFY(!binding->enabled);
+            QCOMPARE(binding->sources.size(), 1);
+            QCOMPARE(binding->sources[0].sourceUid, uid_);
+            QCOMPARE(binding->sources[0].accountId, accountId_);
+            QCOMPARE(binding->sources[0].providerId, QString("caldav"));
+            QCOMPARE(binding->sources[0].url, calendarUrl_);
+            QCOMPARE(binding->sources[0].principalUrl,
+                     originalSnapshot_.serviceConnections[0].principalUrl);
+            QCOMPARE(binding->sources[0].credentialGeneration, vault_->reference.generation);
+            QVERIFY(binding->sources[0].retained);
+            QVERIFY(binding->sources[0].syncState.startsWith("paused:"));
+        }
         restart(); QTRY_COMPARE_WITH_TIMEOUT(status(), QString("paused"), 15000);
         QVERIFY(source()["retained"].toBool()); QVERIFY(hasCachedEvent());
+        const auto restarted = AccountStore(path_).load().snapshot;
+        const auto *retained = findCalendarBinding(restarted, accountId_);
+        QVERIFY(retained); QCOMPARE(retained->id, bindingId_);
+        QCOMPARE(retained->sources[0].sourceUid, uid_);
+        QCOMPARE(retained->sources[0].url, calendarUrl_);
+        QCOMPARE(retained->sources[0].credentialGeneration, vault_->reference.generation);
+        QVERIFY(retained->sources[0].retained);
+        QVERIFY(retained->sources[0].syncState.startsWith("paused:"));
     }
     void missingPublishedSourceIsNotRecreatedAndForeignSourceIsUntouched() {
         if (qEnvironmentVariable("HSD_ACCOUNTS_CALENDAR_STOCK_TEST") == "1") QSKIP("Stock-backend negative mode.");
         service_.reset();
         auto saved = AccountStore(path_).load().snapshot;
-        QCOMPARE(saved.calendarSources.size(), 1);
+        auto *binding = findCalendarBinding(saved, accountId_);
+        QVERIFY(binding); QCOMPARE(binding->sources.size(), 1);
         const auto originalUid = uid_;
-        uid_ = uuid(); saved.calendarSources[0].sourceUid = uid_;
+        uid_ = uuid(); binding->sources[0].sourceUid = uid_;
         QCOMPARE(AccountStore(path_).save(saved), StoreStatus::Ready);
         const int reads = vault_->backgroundReads;
         restart();
         QTRY_COMPARE_WITH_TIMEOUT(status(), QString("binding-changed"), 15000);
         QVERIFY(!hasSource()); QCOMPARE(vault_->backgroundReads.load(), reads);
         service_.reset();
-        uid_ = originalUid; saved.calendarSources[0].sourceUid = uid_;
+        uid_ = originalUid;
+        binding = findCalendarBinding(saved, accountId_);
+        QVERIFY(binding); binding->sources[0].sourceUid = uid_;
         QCOMPARE(AccountStore(path_).save(saved), StoreStatus::Ready);
         auto native = owned(refSource()); QVERIFY(native);
         auto *auth = E_SOURCE_AUTHENTICATION(e_source_get_extension(native.get(), E_SOURCE_EXTENSION_AUTHENTICATION));
@@ -343,11 +398,18 @@ private slots:
         if (qEnvironmentVariable("HSD_ACCOUNTS_CALENDAR_STOCK_TEST") == "1") QSKIP("Stock-backend negative mode.");
         service_.reset();
         auto saved = AccountStore(path_).load().snapshot;
-        QCOMPARE(saved.calendarSources.size(), 1);
-        originalAccount_.calendarSharing = true;
-        saved.accounts = {originalAccount_};
-        saved.calendarSources[0].retained = false;
-        saved.calendarSources[0].syncState = "active:" + uuid();
+        auto *binding = findCalendarBinding(saved, accountId_);
+        QVERIFY(binding); QCOMPARE(binding->sources.size(), 1);
+        saved.accounts = originalSnapshot_.accounts;
+        saved.grants = originalSnapshot_.grants;
+        saved.serviceConnections = originalSnapshot_.serviceConnections;
+        binding = findCalendarBinding(saved, accountId_);
+        QVERIFY(binding);
+        binding->serviceConnectionId = connectionId_;
+        binding->enabled = true;
+        binding->sources[0].retained = false;
+        binding->sources[0].credentialGeneration = vault_->reference.generation;
+        binding->sources[0].syncState = "active:" + uuid();
         QCOMPARE(AccountStore(path_).save(saved), StoreStatus::Ready);
         vault_->removed = false;
         restart();
@@ -358,8 +420,11 @@ private slots:
         QCOMPARE(removal[0][2].toString(), QString("pause-unconfirmed"));
         const auto pending = AccountStore(path_).load().snapshot;
         QCOMPARE(pending.accounts.size(), 1);
-        QVERIFY(pending.accounts[0].removalPending); QVERIFY(!pending.accounts[0].calendarSharing);
-        QVERIFY(pending.calendarSources[0].retained); QVERIFY(!vault_->removed);
+        QVERIFY(pending.accounts[0].removalPending);
+        const auto *pendingBinding = findCalendarBinding(pending, accountId_);
+        QVERIFY(pendingBinding); QVERIFY(!pendingBinding->enabled);
+        QCOMPARE(pendingBinding->id, bindingId_);
+        QVERIFY(pendingBinding->sources[0].retained); QVERIFY(!vault_->removed);
         QVERIFY(!service_->RequestCalendarAuthentication(uid_)); QVERIFY(hasSource());
     }
     void stockBackendCannotReceiveCredentials() {

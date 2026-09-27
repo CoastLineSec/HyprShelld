@@ -148,7 +148,7 @@ void MicrosoftProvider::begin() {
   emit authorizationRequired(url);
 }
 
-void MicrosoftProvider::check(const Accounts::AccountRecord &account, const Accounts::Credential &credential) {
+void MicrosoftProvider::check(const Accounts::ResolvedAccount &account, const Accounts::Credential &credential) {
   cancel();
   if (!configured() || account.clientId != options_.clientId) {
     emit failed(QStringLiteral("provider-unavailable"));

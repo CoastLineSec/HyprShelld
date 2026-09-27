@@ -99,7 +99,7 @@ void FastmailProvider::begin() {
   emit authorizationRequired(url);
 }
 
-void FastmailProvider::check(const Accounts::AccountRecord &account, const Accounts::Credential &credential) {
+void FastmailProvider::check(const Accounts::ResolvedAccount &account, const Accounts::Credential &credential) {
   cancel();
   if (!configured() || account.clientId != options_.clientId) {
     emit failed(QStringLiteral("provider-unavailable")); return;

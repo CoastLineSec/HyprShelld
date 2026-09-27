@@ -52,31 +52,62 @@ TestCase {
     SignalSpy { id: calendarsCheckSpy; signalName: "calendarsCheckRequested" }
     SignalSpy { id: sharingSpy; signalName: "calendarSharingRequested" }
     SignalSpy { id: iconPaintSpy; signalName: "painted" }
+    function service(properties = {}) {
+        const value = {providerCapability: "unknown", implementation: "not-implemented", readiness: "not-applicable",
+            authorization: "not-applicable", validation: "not-checked", lastValidated: "", connectionErrorCode: "",
+            consumerEnabled: false, consumerState: "unavailable", syncHealth: "not-running", consumerErrorCode: ""};
+        for (const key in properties) value[key] = properties[key];
+        return value;
+    }
+    function serviceSet(calendar, email, files) {
+        return {calendar: calendar || service(), email: email || service(), files: files || service()};
+    }
     function account(id = "one", status = "saved") {
         return {id: id, provider: "nextcloud", server: "https://cloud.example.test/nextcloud", identity: "sample-user", displayName: "Sample User", status: status,
-            lastChecked: "2026-09-15T16:30:00.000Z", busy: false, removalPending: status === "removal-pending"};
+            lastChecked: "2026-09-15T16:30:00.000Z", busy: false, removalPending: status === "removal-pending",
+            services: serviceSet(
+                service({providerCapability: "available", implementation: "implemented", readiness: "ready", authorization: "not-authorized"}),
+                service({providerCapability: "conditional"}), service({providerCapability: "available"}))};
     }
     function googleAccount(id = "google", status = "saved") {
         return {id: id, provider: "google", server: "https://accounts.google.com", identity: "subject-123",
             displayName: "sample@example.invalid", emailVerified: true, status: status,
-            lastChecked: "2026-09-15T16:30:00.000Z", busy: false, removalPending: status === "removal-pending"};
+            lastChecked: "2026-09-15T16:30:00.000Z", busy: false, removalPending: status === "removal-pending",
+            services: serviceSet(
+                service({providerCapability: "available", readiness: "registration-unavailable"}),
+                service({providerCapability: "available", readiness: "registration-unavailable"}),
+                service({providerCapability: "available", readiness: "registration-unavailable"}))};
     }
     function microsoftAccount(id = "microsoft", status = "saved") {
         return {id: id, provider: "microsoft", server: "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0",
             identity: "pairwise-subject-123", displayName: "sample@example.invalid", emailVerified: false, status: status,
-            lastChecked: "2026-09-15T16:30:00.000Z", busy: false, removalPending: status === "removal-pending"};
+            lastChecked: "2026-09-15T16:30:00.000Z", busy: false, removalPending: status === "removal-pending",
+            services: serviceSet(
+                service({providerCapability: "available", readiness: "registration-unavailable"}),
+                service({providerCapability: "available", readiness: "registration-unavailable"}),
+                service({providerCapability: "available", readiness: "registration-unavailable"}))};
     }
     function fastmailAccount(id = "fastmail", status = "saved") {
         return {id: id, provider: "fastmail", server: "https://api.fastmail.com", identity: "u123_456-abc",
             displayName: "sample@example.invalid", emailVerified: false, status: status,
-            lastChecked: "2026-09-15T16:30:00.000Z", busy: false, removalPending: status === "removal-pending"};
+            lastChecked: "2026-09-15T16:30:00.000Z", busy: false, removalPending: status === "removal-pending",
+            services: serviceSet(
+                service({providerCapability: "available", implementation: "implemented", readiness: "ready", authorization: "not-authorized"}),
+                service({providerCapability: "available"}), service({providerCapability: "available"}))};
     }
     function caldavAccount(provider = "icloud") {
+        const emailCapability = provider === "caldav" ? "not-offered" : "available";
+        const filesCapability = provider === "icloud" ? "conditional"
+            : provider === "fastmail" ? "available" : "not-offered";
         return {id: "calendar", provider, server: "https://calendar.example.test/dav", identity: "sample@example.invalid",
             displayName: "Sample calendar", status: "saved", calendarOnly: true, busy: false, removalPending: false,
             calendarSharing: {enabled: false, status: "off", errorCode: ""},
             calendarStatus: "saved", calendar: {calendars: [{url: "https://calendar.example.test/dav/personal/", displayName: "Personal"}],
-                lastChecked: "2026-09-20T16:30:00.000Z"}};
+                lastChecked: "2026-09-20T16:30:00.000Z"},
+            services: serviceSet(
+                service({providerCapability: "available", implementation: "implemented", readiness: "ready", authorization: "authorized",
+                    validation: "valid", lastValidated: "2026-09-20T16:30:00.000Z", consumerState: "off"}),
+                service({providerCapability: emailCapability}), service({providerCapability: filesCapability}))};
     }
     function make(properties = {}) {
         const window = createTemporaryObject(harness, testCase, properties);
@@ -639,6 +670,69 @@ TestCase {
         verify(control(window, "onlineAccountsRemoveCancel").height >= 44);
         verify(control(window, "onlineAccountsRemoveConfirm").height >= 44);
     }
+    function test_serviceCardsExposeIndependentTypedStateWithoutFakeActions() {
+        const window = make();
+        window.page.accounts = [googleAccount()];
+        const calendar = control(window, "onlineAccountsCalendars");
+        const email = control(window, "onlineAccountsEmailService");
+        const files = control(window, "onlineAccountsFilesService");
+        const security = control(window, "onlineAccountsSecurity");
+        compare(control(window, "onlineAccountsCalendarStatus").text, "Unavailable in this build");
+        compare(control(window, "onlineAccountsEmailServiceStatus").text, "Unavailable in this build");
+        compare(control(window, "onlineAccountsFilesServiceStatus").text, "Unavailable in this build");
+        verify(control(window, "onlineAccountsEmailServiceSummary").text.indexOf("Gmail permission was not requested") >= 0);
+        verify(control(window, "onlineAccountsFilesServiceSummary").text.indexOf("Google Drive permission was not requested") >= 0);
+        compare(email.bodyContentCount, 0);
+        compare(files.bodyContentCount, 0);
+        verify(!email.activeFocusOnTab);
+        verify(!files.activeFocusOnTab);
+        verify(calendar.Accessible.name.indexOf("Calendar") >= 0);
+        verify(email.Accessible.name.indexOf("Unavailable in this build") >= 0);
+        verify(files.Accessible.name.indexOf("Unavailable in this build") >= 0);
+        verify(security.Accessible.name.indexOf("Security & connection") >= 0);
+
+        const connected = googleAccount();
+        connected.services.email = service({providerCapability: "available", implementation: "implemented", readiness: "ready",
+            authorization: "authorized", validation: "valid", lastValidated: "2026-09-20T16:30:00.000Z",
+            consumerState: "active", syncHealth: "healthy"});
+        window.page.accounts = [connected];
+        compare(control(window, "onlineAccountsEmailServiceStatus").text, "Available to applications");
+        verify(control(window, "onlineAccountsEmailServiceSummary").text.indexOf("reported independently") >= 0);
+    }
+    function test_serviceCardsResponsiveAndContained_data() {
+        return [{tag: "ltr", rtl: false}, {tag: "rtl", rtl: true}];
+    }
+    function test_serviceCardsResponsiveAndContained(data) {
+        const window = make(); window.page.accounts = [account()];
+        window.page.LayoutMirroring.enabled = data.rtl; window.page.LayoutMirroring.childrenInherit = true;
+        const grid = control(window, "onlineAccountsServicesGrid");
+        const email = control(window, "onlineAccountsEmailService");
+        const files = control(window, "onlineAccountsFilesService");
+        compare(grid.columns, 1);
+        for (const card of [control(window, "onlineAccountsCalendars"), email, files, control(window, "onlineAccountsSecurity")]) {
+            verify(card.width <= grid.width + 1);
+            const point = card.mapToItem(window.page, 0, 0);
+            verify(point.x >= -1, card.objectName + " left containment");
+            verify(point.x + card.width <= window.page.width + 1, card.objectName + " right containment");
+        }
+        window.width = 720;
+        tryCompare(grid, "columns", 2);
+        tryVerify(() => Math.abs(email.y - files.y) < 1);
+        verify(email.width > 0); verify(files.width > 0);
+        verify(Math.abs(email.width - files.width) < 2);
+    }
+    function test_fastmailPickerDescribesBothConnectionMethods() {
+        const window = make();
+        window.page.fastmailAvailable = true; window.page.caldavAvailable = true;
+        window.page.openAdd("");
+        const method = visualChild(control(window, "onlineAccountsProvider"), "accountProviderMethod-fastmail");
+        verify(method !== null);
+        compare(method.text, "App password or browser sign-in");
+        window.page.fastmailAvailable = false;
+        compare(method.text, "App password");
+        window.page.fastmailAvailable = true; window.page.caldavAvailable = false;
+        compare(method.text, "Browser sign-in");
+    }
     function test_providerCardsHaveAssetsAndKeyboardNavigation_data() {
         return [{tag: "ltr", rtl: false}, {tag: "rtl", rtl: true}];
     }
@@ -722,7 +816,9 @@ TestCase {
     }
     function test_calendarOnlyReconnectAndCheckNeverUseOAuth() {
         const window = make(); window.page.caldavAvailable = true; window.page.accounts = [caldavAccount("fastmail")];
-        clickPage(window, "onlineAccountsCheck"); compare(calendarsCheckSpy.signalArguments[0][0], "calendar"); compare(checkSpy.count, 0);
+        verify(!control(window, "onlineAccountsCheck").visible);
+        verify(control(window, "onlineAccountsCalendarCheck").visible);
+        clickPage(window, "onlineAccountsCalendarCheck"); compare(calendarsCheckSpy.signalArguments[0][0], "calendar"); compare(checkSpy.count, 0);
         window.page.openAdd("calendar"); const dialog = control(window, "onlineAccountsAddDialog"); tryCompare(dialog, "opened", true);
         verify(dialog.caldav); verify(!control(window, "onlineAccountsProvider").visible);
         verify(!control(window, "onlineAccountsFastmailAccountMode").visible);
@@ -749,11 +845,11 @@ TestCase {
         const summary = control(window, "onlineAccountsCalendarSummary");
         verify(summary.visible); verify(summary.text.indexOf("1 calendar") >= 0);
         verify(summary.text.indexOf("Sharing is separate from connection validation") >= 0);
-        verify(control(window, "onlineAccountsCalendarStatus").text.indexOf("not checked this session") >= 0);
+        verify(control(window, "onlineAccountsCalendarStatus").text.indexOf("Connected") >= 0);
         window.page.accounts = [googleAccount()];
         verify(!control(window, "onlineAccountsCalendarConnect").visible);
         verify(!control(window, "onlineAccountsCalendarCheck").visible);
-        compare(control(window, "onlineAccountsCalendarStatus").text, "Calendars are not connected");
+        compare(control(window, "onlineAccountsCalendarStatus").text, "Unavailable in this build");
     }
     function test_fastmailAttachedCalendarExplainsSeparateRevocation() {
         const window = make();
@@ -833,6 +929,35 @@ TestCase {
         compare(Array.from(sharingSpy.signalArguments[0]), ["calendar", true]);
         confirm.clicked();
         compare(sharingSpy.count, 1);
+    }
+    function test_sharingStorageFailureIsVisibleAndInert() {
+        const window = make();
+        window.page.caldavAvailable = true;
+        const unavailable = caldavAccount();
+        unavailable.calendarSharing = {enabled: true, status: "unavailable", errorCode: "storage-error"};
+        unavailable.services.calendar = service({providerCapability: "available", implementation: "implemented",
+            readiness: "ready", authorization: "authorized", validation: "blocked",
+            connectionErrorCode: "storage-error", consumerEnabled: true, consumerState: "unavailable",
+            syncHealth: "blocked", consumerErrorCode: "storage-error"});
+        window.page.accounts = [unavailable];
+
+        const status = control(window, "onlineAccountsSharingStatus").text;
+        verify(status.indexOf("local state could not be secured") >= 0);
+        verify(status.indexOf("account remains visible") >= 0);
+        verify(status.indexOf("storage is repaired") >= 0);
+        compare(control(window, "onlineAccountsCalendars").statusTone, "warning");
+        const enable = control(window, "onlineAccountsSharingEnable");
+        const pause = control(window, "onlineAccountsSharingPause");
+        verify(!enable.visible); verify(!enable.enabled);
+        verify(!pause.visible); verify(!pause.enabled);
+        enable.clicked(); pause.clicked();
+        compare(sharingSpy.count, 0);
+
+        const check = control(window, "onlineAccountsCalendarCheck");
+        verify(check.visible); verify(check.enabled);
+        clickPage(window, "onlineAccountsCalendarCheck");
+        compare(calendarsCheckSpy.count, 1);
+        compare(calendarsCheckSpy.signalArguments[0][0], "calendar");
     }
     function test_staleSharingConfirmationCannotSubmit_data() {
         return ["busy", "service", "capability", "removed", "removal", "grant"].map(reason => ({tag: reason, reason}));

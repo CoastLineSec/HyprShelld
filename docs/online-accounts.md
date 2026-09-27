@@ -20,6 +20,19 @@ connecting. Browser sign-in and calendar connections are separate capabilities:
 | Google | Registration-gated browser sign-in | Account identity only; calendar authorization is not available here. |
 | Microsoft | Registration-gated browser sign-in | Account identity only; calendar authorization is not available here. |
 
+Each saved account has separate **Calendar**, **Email** and **Files** service
+cards. These cards distinguish what the provider offers from what this build
+implements, what you authorized, whether the connection was checked, and
+whether an application is using it. A successful account sign-in is therefore
+not shown as blanket access to every provider service.
+
+Calendar keeps its existing connection, check and sharing controls. Email and
+Files are informational in this release: they explain why access is unavailable
+or not provided and contain no inactive connection or synchronization switches.
+No mail or drive permission is requested by displaying those cards. The
+**Security & connection** card identifies the sign-in method, server, local
+secret-storage state and last successful check.
+
 Google, Microsoft and Fastmail's optional browser sign-in require the corresponding
 HyprShelld native app registration. Settings explains when one is unavailable;
 calendar app-password connections and Nextcloud remain available. Real-provider

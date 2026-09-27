@@ -99,8 +99,8 @@ QJsonObject session() {
           {QStringLiteral("username"), QStringLiteral("mutable@example.test")},
           {QStringLiteral("apiUrl"), QStringLiteral("https://never-contact.example.test/mail")}};
 }
-Accounts::AccountRecord account() {
-  Accounts::AccountRecord value;
+Accounts::ResolvedAccount account() {
+  Accounts::ResolvedAccount value;
   value.providerId = QStringLiteral("fastmail"); value.server = origin; value.identity = identity;
   value.clientId = clientId; value.grantedScopes = {core}; value.displayName = QStringLiteral("Old label");
   return value;

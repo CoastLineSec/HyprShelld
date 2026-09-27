@@ -32,7 +32,7 @@ public:
   void begin();
   // The service must durably mark renewal pending before dispatch: Fastmail
   // revokes authorization if a consumed predecessor refresh token is reused.
-  void check(const Accounts::AccountRecord &, const Accounts::Credential &);
+  void check(const Accounts::ResolvedAccount &, const Accounts::Credential &);
   void cancel();
 
 signals:

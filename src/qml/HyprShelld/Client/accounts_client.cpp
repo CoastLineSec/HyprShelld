@@ -16,6 +16,14 @@ namespace HyprShelld {
 namespace {
 const QString name = QStringLiteral("org.hyprshelld.Accounts1");
 const QString path = QStringLiteral("/org/hyprshelld/Accounts1");
+// The normalized account registry is capped at 512 KiB. Accounts1 projects its
+// variable-sized values at most once, then adds bounded state for at most 32
+// accounts and 256 sources. A second registry-sized budget is a conservative
+// typed-projection allowance while keeping untrusted D-Bus input finite before
+// JSON parsing.
+constexpr qsizetype maximumNormalizedRegistryBytes = 512 * 1024;
+constexpr qsizetype maximumTypedProjectionOverheadBytes = 512 * 1024;
+constexpr qsizetype maximumSnapshotBytes = maximumNormalizedRegistryBytes + maximumTypedProjectionOverheadBytes;
 QDBusMessage request(const QString &owner, const QString &method, const QVariantList &arguments = {}) {
     auto message = QDBusMessage::createMethodCall(owner.isEmpty() ? name : owner, path, name, method);
     message.setArguments(arguments);
@@ -47,9 +55,77 @@ bool canonicalUuid(const QString &text) {
     const QUuid id(text);
     return !id.isNull() && id.toString(QUuid::WithoutBraces) == text;
 }
-bool sharingStatus(const QString &value) {
+bool sourceSharingStatus(const QString &value) {
     return QStringList{"off", "starting", "active", "pausing", "paused", "pause-unconfirmed",
         "backend-unavailable", "vault-locked", "reconnect-required", "offline", "binding-changed"}.contains(value);
+}
+bool accountSharingStatus(const QString &value) {
+    return value == "unavailable" || sourceSharingStatus(value);
+}
+bool memberOf(const QJsonValue &value, const QStringList &allowed) {
+    return value.isString() && allowed.contains(value.toString());
+}
+bool serviceProjection(const QJsonValue &value, QVariantMap &result) {
+    if (!value.isObject()) return false;
+    const auto object = value.toObject();
+    if (!memberOf(object.value("providerCapability"), {"available", "conditional", "not-offered", "unknown"})
+        || !memberOf(object.value("implementation"), {"implemented", "experimental", "not-implemented"})
+        || !memberOf(object.value("readiness"), {"ready", "registration-unavailable", "dependency-unavailable", "policy-blocked", "not-applicable"})
+        || !memberOf(object.value("authorization"), {"authorized", "not-authorized", "reconnect-required", "removal-pending", "not-applicable", "unknown"})
+        || !memberOf(object.value("validation"), {"not-checked", "valid", "offline", "blocked", "failed", "unknown"})
+        || !safeText(object.value("lastValidated"), 64, true)
+        || (!object.value("lastValidated").toString().isEmpty()
+            && !QDateTime::fromString(object.value("lastValidated").toString(), Qt::ISODateWithMs).isValid())
+        || !memberOf(object.value("connectionErrorCode"), {"", "offline", "vault-locked",
+            "reconnect-required", "storage-error"})
+        || !object.value("consumerEnabled").isBool()
+        || !memberOf(object.value("consumerState"), {"off", "starting", "active", "pausing", "paused", "pause-unconfirmed",
+            "offline", "backend-unavailable", "vault-locked", "binding-changed", "reconnect-required", "unavailable", "error"})
+        || !memberOf(object.value("syncHealth"), {"not-running", "unknown", "healthy", "offline", "blocked", "degraded"})
+        || !memberOf(object.value("consumerErrorCode"), {"", "offline", "backend-unavailable",
+            "vault-locked", "binding-changed", "reconnect-required", "pause-unconfirmed",
+            "storage-error"})) return false;
+    for (const auto &key : {"providerCapability", "implementation", "readiness", "authorization", "validation",
+             "lastValidated", "connectionErrorCode", "consumerEnabled", "consumerState", "syncHealth", "consumerErrorCode"})
+        result.insert(QString::fromLatin1(key), object.value(QLatin1String(key)).toVariant());
+    return true;
+}
+QVariantMap unavailableLegacyService() {
+    return {{"providerCapability", "unknown"}, {"implementation", "not-implemented"}, {"readiness", "not-applicable"},
+        {"authorization", "not-applicable"}, {"validation", "not-checked"}, {"lastValidated", ""},
+        {"connectionErrorCode", ""}, {"consumerEnabled", false}, {"consumerState", "unavailable"},
+        {"syncHealth", "not-running"}, {"consumerErrorCode", ""}};
+}
+QVariantMap legacyServices(const QVariantMap &account, bool caldavAvailable, bool calendarSharingAvailable) {
+    auto calendar = unavailableLegacyService();
+    const auto provider = account.value("provider").toString();
+    const bool implementationAvailable = QStringList{"nextcloud", "fastmail", "icloud", "yahoo", "caldav"}.contains(provider);
+    const auto connection = account.value("calendar").toMap();
+    const auto connectionState = account.value("calendarStatus").toString();
+    const auto sharing = account.value("calendarSharing").toMap();
+    calendar.insert("implementation", implementationAvailable ? "implemented" : "not-implemented");
+    calendar.insert("readiness", implementationAvailable
+        ? (caldavAvailable ? "ready" : "dependency-unavailable") : "not-applicable");
+    if (account.value("removalPending").toBool()) calendar.insert("authorization", "removal-pending");
+    else if (connection.isEmpty()) calendar.insert("authorization", implementationAvailable ? "not-authorized" : "not-applicable");
+    else calendar.insert("authorization", connectionState == "reconnect-required" ? "reconnect-required" : "authorized");
+    calendar.insert("validation", connection.isEmpty() ? "not-checked"
+        : connectionState == "connected" ? "valid"
+        : connectionState == "offline" ? "offline"
+        : QStringList{"vault-locked", "reconnect-required"}.contains(connectionState) ? "blocked"
+        : connectionState == "storage-error" ? "failed" : "not-checked");
+    calendar.insert("lastValidated", connection.isEmpty() ? QString{} : connection.value("lastChecked").toString());
+    calendar.insert("connectionErrorCode", QStringList{"offline", "vault-locked", "reconnect-required", "storage-error"}.contains(connectionState)
+        ? connectionState : QString{});
+    calendar.insert("consumerEnabled", sharing.value("enabled").toBool());
+    const auto sharingState = sharing.value("status").toString();
+    calendar.insert("consumerState", calendarSharingAvailable ? sharingState : "unavailable");
+    calendar.insert("syncHealth", QStringList{"active", "starting", "pausing"}.contains(sharingState) ? "unknown"
+        : sharingState == "offline" ? "offline"
+        : QStringList{"backend-unavailable", "vault-locked", "binding-changed", "reconnect-required"}.contains(sharingState) ? "blocked"
+        : sharingState == "pause-unconfirmed" ? "degraded" : "not-running");
+    calendar.insert("consumerErrorCode", sharing.value("errorCode").toString());
+    return {{"calendar", calendar}, {"email", unavailableLegacyService()}, {"files", unavailableLegacyService()}};
 }
 bool sharingOperation(const QString &operation) {
     return operation == "enable-calendar-sharing" || operation == "pause-calendar-sharing";
@@ -158,11 +234,18 @@ void AccountsClient::setActive(bool active) {
 }
 
 bool AccountsClient::acceptSnapshot(const QString &json) {
-    if (json.size() > 256 * 1024) return false;
-    const auto document = QJsonDocument::fromJson(json.toUtf8());
+    const auto bytes = json.toUtf8();
+    if (bytes.size() > maximumSnapshotBytes) return false;
+    const auto document = QJsonDocument::fromJson(bytes);
     if (!document.isObject()) return false;
     const auto object = document.object();
     const auto state = object.value("storeState").toString();
+    int acceptedServiceModelVersion = 0;
+    if (object.contains("serviceModelVersion")) {
+        const auto version = object.value("serviceModelVersion");
+        if (!version.isDouble() || version.toDouble() != 1.0) return false;
+        acceptedServiceModelVersion = 1;
+    }
     if (object.value("version").toInt() != 1 || (state != "ready" && state != "unavailable")
         || (object.contains("googleAvailable") && !object.value("googleAvailable").isBool())
         || (object.contains("microsoftAvailable") && !object.value("microsoftAvailable").isBool())
@@ -226,12 +309,25 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
             if (!account.value("calendarSharing").isObject()) return false;
             const auto state = account.value("calendarSharing").toObject();
             if (!state.value("enabled").isBool() || !state.value("status").isString()
-                || !sharingStatus(state.value("status").toString()) || !safeText(state.value("errorCode"), 96, true)
+                || !accountSharingStatus(state.value("status").toString()) || !safeText(state.value("errorCode"), 96, true)
                 || (state.value("enabled").toBool() && row.value("calendar").toMap().isEmpty())) return false;
             sharing = {{"enabled", state.value("enabled").toBool()}, {"status", state.value("status").toString()},
                 {"errorCode", state.value("errorCode").toString()}};
         }
         row.insert("calendarSharing", sharing);
+        QVariantMap services;
+        if (acceptedServiceModelVersion == 1) {
+            if (!account.value("services").isObject()) return false;
+            const auto serviceObject = account.value("services").toObject();
+            for (const auto &serviceName : {"calendar", "email", "files"}) {
+                QVariantMap service;
+                if (!serviceProjection(serviceObject.value(QLatin1String(serviceName)), service)) return false;
+                services.insert(QString::fromLatin1(serviceName), service);
+            }
+        } else {
+            services = legacyServices(row, object.value("caldavAvailable").toBool(), object.value("calendarSharingAvailable").toBool());
+        }
+        row.insert("services", services);
         projected.push_back(row);
     }
     QVariantList sources;
@@ -252,7 +348,7 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
             || !safeText(source.value("url"), 4096) || !calendarEndpoint("caldav", uri, uri)
             || !safeText(source.value("loginName"), 1024) || source.value("loginName").toString().contains(':')
             || !safeText(source.value("displayName"), 256, true) || !safeText(source.value("accountName"), 256, true)
-            || !source.value("retained").isBool() || !sharingStatus(status)
+            || !source.value("retained").isBool() || !sourceSharingStatus(status)
             || !safeText(source.value("errorCode"), 96, true)
             || ((!active && !paused) || !canonicalUuid(token.mid(7)))
             || (status == "active" && !active) || (status == "paused" && !paused)) return false;
@@ -289,6 +385,7 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
     fastmailAvailable_ = object.value("fastmailAvailable").toBool();
     caldavAvailable_ = object.value("caldavAvailable").toBool();
     calendarSharingAvailable_ = object.value("calendarSharingAvailable").toBool();
+    serviceModelVersion_ = acceptedServiceModelVersion;
     serverBusy_ = object.value("busy").toBool();
     if (!storeReady_) error_ = errorMessageFor(object.value("errorCode").toString());
     return true;

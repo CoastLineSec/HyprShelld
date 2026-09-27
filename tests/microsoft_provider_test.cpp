@@ -156,8 +156,8 @@ QJsonObject tokenBody(const QByteArray &id = {}, bool initial = false) {
 QByteArray userInfo(const QString &id = subject) {
   return json({{QStringLiteral("sub"), id}, {QStringLiteral("email"), email}, {QStringLiteral("name"), QStringLiteral("Synthetic User")}});
 }
-Accounts::AccountRecord account() {
-  Accounts::AccountRecord value;
+Accounts::ResolvedAccount account() {
+  Accounts::ResolvedAccount value;
   value.providerId = QStringLiteral("microsoft"); value.server = issuer(); value.identity = subject;
   value.displayName = email; value.clientId = clientId;
   value.grantedScopes = {QStringLiteral("openid"), QStringLiteral("profile"), QStringLiteral("email")};

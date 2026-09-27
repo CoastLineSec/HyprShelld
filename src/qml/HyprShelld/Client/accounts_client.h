@@ -23,6 +23,7 @@ class AccountsClient final : public QObject {
     Q_PROPERTY(bool fastmailAvailable READ fastmailAvailable NOTIFY changed)
     Q_PROPERTY(bool caldavAvailable READ caldavAvailable NOTIFY changed)
     Q_PROPERTY(bool calendarSharingAvailable READ calendarSharingAvailable NOTIFY changed)
+    Q_PROPERTY(int serviceModelVersion READ serviceModelVersion NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(QVariantList accounts READ accounts NOTIFY changed)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
@@ -42,6 +43,7 @@ public:
     bool fastmailAvailable() const { return available_ && fastmailAvailable_; }
     bool caldavAvailable() const { return available_ && caldavAvailable_; }
     bool calendarSharingAvailable() const { return available_ && calendarSharingAvailable_; }
+    int serviceModelVersion() const { return serviceModelVersion_; }
     bool busy() const { return serverBusy_ || !requestId_.isEmpty(); }
     QVariantList accounts() const { return accounts_; }
     // Native-only, validated non-secret EDS descriptors. Not a credential API.
@@ -93,6 +95,7 @@ private:
     bool fastmailAvailable_ = false;
     bool caldavAvailable_ = false;
     bool calendarSharingAvailable_ = false;
+    int serviceModelVersion_ = 0;
     bool serverBusy_ = false;
     bool browserOpened_ = false;
     bool cancellationRequested_ = false;

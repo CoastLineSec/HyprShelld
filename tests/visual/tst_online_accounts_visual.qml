@@ -47,14 +47,36 @@ TestCase {
             }
         }
     }
+    function service(properties = {}) {
+        const value = {providerCapability: "unknown", implementation: "not-implemented", readiness: "not-applicable",
+            authorization: "not-applicable", validation: "not-checked", lastValidated: "", connectionErrorCode: "",
+            consumerEnabled: false, consumerState: "unavailable", syncHealth: "not-running", consumerErrorCode: ""};
+        for (const key in properties) value[key] = properties[key];
+        return value;
+    }
+    function identityServices(provider) {
+        const calendar = provider === "nextcloud" || provider === "fastmail"
+            ? service({providerCapability: "available", implementation: "implemented", readiness: "ready", authorization: "not-authorized"})
+            : service({providerCapability: "available", readiness: "registration-unavailable"});
+        const filesCapability = "available";
+        return {calendar, email: service({providerCapability: "available", readiness: "registration-unavailable"}),
+            files: service({providerCapability: filesCapability, readiness: "registration-unavailable"})};
+    }
+    function calendarServices(consumerState = "off") {
+        return {calendar: service({providerCapability: "available", implementation: "implemented", readiness: "ready",
+                authorization: "authorized", validation: "valid", lastValidated: "2026-09-20T16:30:00.000Z",
+                consumerEnabled: consumerState === "active", consumerState,
+                syncHealth: consumerState === "active" ? "unknown" : consumerState === "pause-unconfirmed" ? "degraded" : "not-running"}),
+            email: service({providerCapability: "available"}), files: service({providerCapability: "conditional"})};
+    }
     function test_capture_data() {
         const rows = [];
         for (const mode of ["light", "dark"])
-            for (const state of ["empty", "accounts", "details", "add", "remove", "blocked", "google-add", "google-unavailable", "google-details",
+            for (const state of ["empty", "accounts", "details", "services-overview", "add", "remove", "blocked", "google-add", "google-unavailable", "google-details",
                 "microsoft-add", "microsoft-unavailable", "microsoft-details", "microsoft-policy",
                 "fastmail-add", "fastmail-unavailable", "fastmail-details", "fastmail-renewal", "choose", "choose-compact",
                 "icloud-add", "yahoo-add", "caldav-add", "calendar-details", "calendar-working", "calendar-unavailable", "fastmail-calendar",
-                "sharing-disclosure", "sharing-pause", "sharing-unconfirmed", "sharing-backend", "sharing-active"])
+                "sharing-disclosure", "sharing-pause", "sharing-unconfirmed", "sharing-backend", "sharing-storage", "sharing-active"])
                 for (const rtl of [false, true])
                     rows.push({tag: mode + "-" + state + (rtl ? "-rtl" : "-ltr"), mode, state, rtl});
         return rows;
@@ -62,8 +84,8 @@ TestCase {
     function test_capture(data) {
         ShellTheme.previewMode = data.mode;
         const window = createTemporaryObject(harness, testCase, {
-            width: data.state === "empty" || data.state === "accounts" || data.state === "choose" ? 720 : 423,
-            height: data.state === "empty" || data.state === "accounts" || data.state === "choose" ? 900 : 480
+            width: data.state === "empty" || data.state === "accounts" || data.state === "choose" || data.state === "services-overview" ? 720 : 423,
+            height: data.state === "empty" || data.state === "accounts" || data.state === "choose" || data.state === "services-overview" ? 900 : 480
         });
         verify(window !== null);
         window.page.LayoutMirroring.enabled = data.rtl;
@@ -73,12 +95,14 @@ TestCase {
         if (data.state !== "empty") window.page.accounts = [{
             id: "example", provider: "nextcloud", identity: data.rtl ? "مستخدم-تجريبي" : "sample-user",
             displayName: data.rtl ? "حساب تجريبي" : "Sample User", server: "https://cloud.example.com/nextcloud",
-            status: "saved", lastChecked: "2026-09-15T16:30:00.000Z", busy: false, removalPending: false
+            status: "saved", lastChecked: "2026-09-15T16:30:00.000Z", busy: false, removalPending: false,
+            services: identityServices("nextcloud")
         }];
         if (data.state === "accounts" || data.state === "google-details") {
             const google = {id: "google", provider: "google", identity: "123456789012345678901",
                 displayName: "sample@example.invalid", emailVerified: true, server: "https://accounts.google.com",
-                status: "saved", lastChecked: "2026-09-15T16:30:00.000Z", busy: false, removalPending: false};
+                status: "saved", lastChecked: "2026-09-15T16:30:00.000Z", busy: false, removalPending: false,
+                services: identityServices("google")};
             window.page.accounts = data.state === "accounts" ? [window.page.accounts[0], google] : [google];
         }
         if (data.state === "accounts" || data.state === "microsoft-details" || data.state === "microsoft-policy") {
@@ -86,13 +110,15 @@ TestCase {
                 displayName: data.rtl ? "حساب تجريبي" : "sample@example.invalid", emailVerified: false,
                 server: "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0",
                 status: "saved", lastChecked: "2026-09-15T16:30:00.000Z", busy: false, removalPending: false};
+            microsoft.services = identityServices("microsoft");
             window.page.accounts = data.state === "accounts" ? window.page.accounts.concat([microsoft]) : [microsoft];
         }
         if (data.state === "accounts" || data.state === "fastmail-details" || data.state === "fastmail-renewal") {
             const fastmail = {id: "fastmail", provider: "fastmail", identity: "u123_456-abc",
                 displayName: data.rtl ? "حساب تجريبي" : "sample@example.invalid", emailVerified: false,
                 server: "https://api.fastmail.com", status: data.state === "fastmail-renewal" ? "reconnect-required" : "saved",
-                lastChecked: "2026-09-15T16:30:00.000Z", busy: false, removalPending: false};
+                lastChecked: "2026-09-15T16:30:00.000Z", busy: false, removalPending: false,
+                services: identityServices("fastmail")};
             window.page.accounts = data.state === "accounts" ? window.page.accounts.concat([fastmail]) : [fastmail];
         }
         if (data.state === "calendar-details" || data.state.indexOf("sharing-") === 0) window.page.accounts = [{
@@ -103,12 +129,32 @@ TestCase {
                 : data.state === "sharing-active" || data.state === "sharing-pause" ? "active" : "off", errorCode: ""},
             calendarStatus: "connected", calendar: {lastChecked: "2026-09-20T16:30:00.000Z", calendars: [
                 {url: "https://calendar.example.test/personal/", displayName: data.rtl ? "شخصي" : "Personal"},
-                {url: "https://calendar.example.test/family/", displayName: data.rtl ? "العائلة" : "Family"}]}
+                {url: "https://calendar.example.test/family/", displayName: data.rtl ? "العائلة" : "Family"}]},
+            services: calendarServices(data.state === "sharing-unconfirmed" ? "pause-unconfirmed"
+                : data.state === "sharing-active" || data.state === "sharing-pause" ? "active" : "off")
         }];
+        if (data.state === "sharing-storage") {
+            window.page.calendarSharingAvailable = false;
+            const original = window.page.accounts[0];
+            const stored = Object.assign({}, original, {
+                calendarSharing: {enabled: true, status: "unavailable", errorCode: "storage-error"},
+                services: Object.assign({}, original.services, {
+                    calendar: service({providerCapability: "available", implementation: "implemented",
+                        readiness: "ready", authorization: "authorized", validation: "blocked",
+                        connectionErrorCode: "storage-error", consumerEnabled: true, consumerState: "unavailable",
+                        syncHealth: "blocked", consumerErrorCode: "storage-error"})
+                })
+            });
+            window.page.accounts = [stored];
+        }
         waitForRendering(window.page); wait(100);
         if (data.state === "details" || data.state === "google-details" || data.state === "microsoft-details" || data.state === "fastmail-details") {
             const scroll = findChild(window, "onlineAccountsScroll");
             scroll.contentItem.contentY = scroll.contentItem.contentHeight - scroll.availableHeight;
+        } else if (data.state === "services-overview") {
+            const scroll = findChild(window, "onlineAccountsScroll");
+            const card = findChild(window, "onlineAccountsCalendars");
+            scroll.contentItem.contentY = Math.max(0, card.mapToItem(scroll.contentItem.contentItem, 0, 0).y - 64);
         } else if (data.state === "add") {
             window.page.openAdd("");
             findChild(window, "onlineAccountsServerInput").text = "https://cloud.example.com/nextcloud";
@@ -165,7 +211,7 @@ TestCase {
             window.page.errorText = "Your credential keyring is locked. Retry the action and unlock it when prompted.";
             window.page.accounts = [{id: "example", provider: "nextcloud", identity: "sample-user", displayName: "Sample User",
                 server: "https://cloud.example.com/nextcloud", status: "vault-locked", lastChecked: "2026-09-15T16:30:00.000Z",
-                busy: false, removalPending: false}];
+                busy: false, removalPending: false, services: identityServices("nextcloud")}];
         }
         wait(150);
         const path = "/tmp/hyprshelld-online-accounts-scale-"

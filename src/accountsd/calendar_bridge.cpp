@@ -10,6 +10,7 @@
 #include <mutex>
 #include <thread>
 #include <map>
+#include <optional>
 
 namespace HyprShelld {
 using namespace Accounts;
@@ -47,6 +48,44 @@ bool matches(ESource *source, const CalendarSourceBinding &binding, bool generat
     g_free(encoded); g_uri_unref(uri);
     actual.setPort(actual.port(443)); expected.setPort(expected.port(443));
     return actual == expected && (!generation || state(source) == binding.syncState);
+}
+
+QList<CalendarSourceBinding> calendarSources(const AccountSnapshot &snapshot) {
+    QList<CalendarSourceBinding> result;
+    for (const auto &binding : snapshot.consumerBindings)
+        if (binding.consumer == "eds-calendar") result.append(binding.sources);
+    return result;
+}
+
+const ConsumerBinding *consumerForSource(const AccountSnapshot &snapshot,
+                                         const CalendarSourceBinding &source) {
+    for (const auto &binding : snapshot.consumerBindings) {
+        if (binding.consumer != "eds-calendar" || binding.accountId != source.accountId) continue;
+        for (const auto &candidate : binding.sources)
+            if (candidate == source) return &binding;
+    }
+    return nullptr;
+}
+
+struct CalendarGrant {
+    CredentialReference credential;
+    QString issuer;
+    bool operator==(const CalendarGrant &) const = default;
+};
+
+std::optional<CalendarGrant> resolveCalendarGrant(const AccountSnapshot &snapshot,
+                                                  const CalendarSourceBinding &source) {
+    if (!calendarBindingAuthorized(snapshot, source)) return std::nullopt;
+    const auto *binding = consumerForSource(snapshot, source);
+    if (!binding) return std::nullopt;
+    const auto *connection = findServiceConnection(snapshot, binding->serviceConnectionId);
+    if (!connection || connection->kind != "calendar" || connection->adapter != "caldav"
+        || connection->grantIds.size() != 1) return std::nullopt;
+    const auto *grant = findGrant(snapshot, connection->grantIds.front());
+    if (!grant || grant->authType != "caldav-password" || grant->accountId != source.accountId
+        || grant->credential.accountId != source.accountId
+        || grant->credential.generation != source.credentialGeneration) return std::nullopt;
+    return CalendarGrant{grant->credential, connection->server};
 }
 }
 
@@ -93,9 +132,9 @@ struct CalendarBridge::Worker {
     bool current(const CalendarSourceBinding &binding, bool grant) {
         const std::lock_guard lock(mutex);
         if (stopping || !permitted) return false;
-        for (const auto &source : desired.calendarSources)
+        for (const auto &source : calendarSources(desired))
             if (source.sourceUid == binding.sourceUid && source == binding)
-                return !grant || calendarBindingAuthorized(desired, source);
+                return !grant || resolveCalendarGrant(desired, source).has_value();
         return false;
     }
     void pump() {
@@ -132,7 +171,7 @@ struct CalendarBridge::Worker {
         bool found = false;
         {
             const std::lock_guard lock(worker.mutex);
-            for (const auto &candidate : worker.desired.calendarSources)
+            for (const auto &candidate : calendarSources(worker.desired))
                 if (candidate.sourceUid == uid) { binding = candidate; found = true; break; }
         }
         if (found) worker.report(binding, binding.syncState.startsWith("active:") ? "backend-unavailable" : "pause-unconfirmed");
@@ -152,20 +191,34 @@ struct CalendarBridge::Worker {
     void authorize(ESource *source, EClient *client, const CalendarSourceBinding &binding, GCancellable *cancel) {
         if (!authorizedReceipt(source, client, binding, cancel)) return;
         if (rejected.contains(binding.sourceUid)) { report(binding, "reconnect-required"); return; }
-        auto value = vault->read({binding.accountId, binding.credentialGeneration}, false, cancel);
-        QString issuer;
+        std::optional<CalendarGrant> resolved;
         {
             const std::lock_guard lock(mutex);
-            for (const auto &account : desired.accounts)
-                if (account.id == binding.accountId && account.calendar) issuer = account.calendar->server;
+            resolved = resolveCalendarGrant(desired, binding);
         }
+        if (!resolved) { report(binding, "binding-changed"); return; }
+        auto value = vault->read(resolved->credential, false, cancel);
         if (value.status != VaultStatus::Ready) {
             report(binding, value.status == VaultStatus::Locked ? "vault-locked"
                 : value.status == VaultStatus::NotFound || value.status == VaultStatus::Invalid ? "reconnect-required" : "offline");
-        } else if (value.credential.providerId != "caldav" || value.credential.issuer != issuer
+        } else if (value.credential.providerId != "caldav" || value.credential.issuer != resolved->issuer
                    || value.credential.loginName != binding.loginName || value.credential.password.isEmpty()) {
             report(binding, "binding-changed");
-        } else if (authorizedReceipt(source, client, binding, cancel)) {
+        } else {
+            std::optional<CalendarGrant> confirmed;
+            {
+                const std::lock_guard lock(mutex);
+                confirmed = resolveCalendarGrant(desired, binding);
+            }
+            if (!confirmed || *confirmed != *resolved) {
+                report(binding, "binding-changed");
+                value.credential.password.fill('\0');
+                return;
+            }
+            if (!authorizedReceipt(source, client, binding, cancel)) {
+                value.credential.password.fill('\0');
+                return;
+            }
             auto *credentials = e_named_parameters_new();
             e_named_parameters_set(credentials, E_SOURCE_CREDENTIAL_USERNAME, binding.loginName.toUtf8().constData());
             e_named_parameters_set(credentials, E_SOURCE_CREDENTIAL_PASSWORD, value.credential.password.constData());
@@ -188,8 +241,8 @@ struct CalendarBridge::Worker {
         bool admitted = false;
         {
             const std::lock_guard lock(worker.mutex);
-            for (const auto &binding : worker.desired.calendarSources)
-                if (binding.sourceUid == uid && calendarBindingAuthorized(worker.desired, binding)
+            for (const auto &binding : calendarSources(worker.desired))
+                if (binding.sourceUid == uid && resolveCalendarGrant(worker.desired, binding)
                     && matches(source, binding, true)) { admitted = true; break; }
         }
         if (!admitted) return;
@@ -207,8 +260,8 @@ struct CalendarBridge::Worker {
         bool admitted = false;
         {
             const std::lock_guard lock(worker.mutex);
-            for (const auto &candidate : worker.desired.calendarSources)
-                if (candidate.sourceUid == uid && calendarBindingAuthorized(worker.desired, candidate)
+            for (const auto &candidate : calendarSources(worker.desired))
+                if (candidate.sourceUid == uid && resolveCalendarGrant(worker.desired, candidate)
                     && matches(source, candidate, true)
                     && worker.suppliedStates.value(uid) == candidate.syncState) {
                     binding = candidate; admitted = true; break;
@@ -343,14 +396,15 @@ struct CalendarBridge::Worker {
                     cancellation = cancel;
                     deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
                 }
-                if (!registry && !snapshot.calendarSources.isEmpty()) {
+                const auto sources = calendarSources(snapshot);
+                if (!registry && !sources.isEmpty()) {
                     Error error;
                     registry = owned(e_source_registry_new_sync(cancel.get(), &error.value));
                     if (registry) g_signal_connect(registry.get(), "credentials-required", G_CALLBACK(credentialsRequired), this);
                 }
                 const auto requested = std::move(authenticate); authenticate.clear();
                 const auto reopen = std::move(reopenSources); reopenSources.clear();
-                for (const auto &binding : snapshot.calendarSources) {
+                for (const auto &binding : sources) {
                     if (g_cancellable_is_cancelled(cancel.get())) {
                         report(binding, binding.syncState.startsWith("paused:") ? "pause-unconfirmed" : "offline", binding.published);
                         continue;
@@ -396,7 +450,7 @@ void CalendarBridge::update(const AccountSnapshot &snapshot) {
         worker_->desired = snapshot; worker_->permitted = true; ++worker_->serial;
         cancelVaultOperation(worker_->cancellation);
     }
-    if (!worker_->thread.joinable() && !snapshot.calendarSources.isEmpty())
+    if (!worker_->thread.joinable() && !calendarSources(snapshot).isEmpty())
         worker_->thread = std::thread([this] { worker_->run(); });
     worker_->wake.notify_all();
 }

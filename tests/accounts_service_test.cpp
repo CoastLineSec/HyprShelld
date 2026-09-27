@@ -1,10 +1,12 @@
 #include "accountsd/accounts_service.h"
+#include "accountsd/calendar_bridge.h"
 #include "accountsd/nextcloud_provider.h"
 #include "accountsd/google_provider.h"
 #include "accountsd/microsoft_provider.h"
 #include "accountsd/fastmail_provider.h"
 #include "accountsd/caldav_provider.h"
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -110,6 +112,26 @@ class AccountsServiceTest final : public QObject {
     std::unique_ptr<AccountsService> service_;
     QString path_;
     QJsonArray accounts() { return QJsonDocument::fromJson(service_->GetSnapshot().toUtf8()).object()["accounts"].toArray(); }
+    static ResolvedAccount resolved(const AccountSnapshot &snapshot, qsizetype index) {
+        const auto account = resolveAccount(snapshot, snapshot.accounts.at(index).id);
+        Q_ASSERT(account.has_value());
+        return *account;
+    }
+    static AuthorizationGrant &primaryGrant(AccountSnapshot &snapshot, qsizetype index) {
+        auto *grant = findGrant(snapshot, snapshot.accounts.at(index).primaryGrantId);
+        Q_ASSERT(grant);
+        return *grant;
+    }
+    static ServiceConnection &calendarConnection(AccountSnapshot &snapshot, qsizetype index) {
+        auto *connection = findCalendarConnection(snapshot, snapshot.accounts.at(index).id);
+        Q_ASSERT(connection);
+        return *connection;
+    }
+    static ConsumerBinding &calendarBinding(AccountSnapshot &snapshot, qsizetype index) {
+        auto *binding = findCalendarBinding(snapshot, snapshot.accounts.at(index).id);
+        Q_ASSERT(binding);
+        return *binding;
+    }
     void createService() {
         service_ = std::make_unique<AccountsService>(QDBusConnection("no-session"), path_, vault_, provider_.get(), nullptr, google_.get(), microsoft_.get(), fastmail_.get(), caldav_.get());
     }
@@ -131,7 +153,7 @@ class AccountsServiceTest final : public QObject {
         QTRY_COMPARE(completed.size(), 1);
         QCOMPARE(completed[0][2].toString(), QString());
     }
-    void attachCalendars(const AccountRecord &account, const QString &identity = "alice") {
+    void attachCalendars(const ResolvedAccount &account, const QString &identity = "alice") {
         QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
         const bool fastmail = account.providerId == "fastmail";
         QVERIFY(service_->ConnectCalendars(requestId(), account.id,
@@ -232,10 +254,201 @@ private slots:
     }
 
     void readsNeverTouchVaultOrProvider() {
-        QCOMPARE(accounts().size(), 0);
+        const auto snapshot = QJsonDocument::fromJson(service_->GetSnapshot().toUtf8()).object();
+        QCOMPARE(snapshot.value("serviceModelVersion").toInt(), 1);
+        QCOMPARE(snapshot.value("accounts").toArray().size(), 0);
         QCOMPARE(vault_->calls.load(), 0);
         QVERIFY(!provider_->busy());
         QVERIFY(!QFile::exists(path_));
+    }
+    void serviceProjectionSeparatesProviderImplementationAuthorizationAndConsumers() {
+        add();
+        const auto row = accounts().first().toObject();
+        const auto services = row.value("services").toObject();
+        QCOMPARE(services.size(), 3);
+        const auto calendar = services.value("calendar").toObject();
+        QCOMPARE(calendar.value("providerCapability").toString(), QString("available"));
+        QCOMPARE(calendar.value("implementation").toString(), QString("implemented"));
+        QCOMPARE(calendar.value("readiness").toString(), QString("ready"));
+        QCOMPARE(calendar.value("authorization").toString(), QString("not-authorized"));
+        QCOMPARE(calendar.value("validation").toString(), QString("not-checked"));
+        QVERIFY(!calendar.value("consumerEnabled").toBool());
+        QCOMPARE(calendar.value("consumerState").toString(), QString("off"));
+        QCOMPARE(calendar.value("syncHealth").toString(), QString("not-running"));
+
+        const auto email = services.value("email").toObject();
+        QCOMPARE(email.value("providerCapability").toString(), QString("conditional"));
+        QCOMPARE(email.value("implementation").toString(), QString("not-implemented"));
+        QCOMPARE(email.value("authorization").toString(), QString("not-authorized"));
+        QVERIFY(!email.value("consumerEnabled").toBool());
+        QCOMPARE(email.value("consumerState").toString(), QString("unavailable"));
+
+        const auto files = services.value("files").toObject();
+        QCOMPARE(files.value("providerCapability").toString(), QString("available"));
+        QCOMPARE(files.value("implementation").toString(), QString("not-implemented"));
+        QCOMPARE(files.value("authorization").toString(), QString("not-authorized"));
+        QVERIFY(!files.value("consumerEnabled").toBool());
+        QVERIFY(!service_->GetSnapshot().contains("credentialGeneration"));
+        QVERIFY(!service_->GetSnapshot().contains("sentinel-account-secret"));
+    }
+    void serviceProjectionCoversEveryCurrentProviderTopology() {
+        add();
+        addGoogle();
+        addMicrosoft();
+        addFastmail();
+        addCalendar("icloud");
+        addCalendar("yahoo");
+        addCalendar("fastmail");
+        addCalendar("caldav");
+
+        QHash<QString, QJsonObject> projected;
+        for (const auto &value : accounts()) {
+            const auto row = value.toObject();
+            const auto key = row.value("provider").toString() + '/'
+                + (row.value("calendarOnly").toBool() ? '1' : '0');
+            projected.insert(key, row.value("services").toObject());
+        }
+        QCOMPARE(projected.size(), 8);
+
+        struct Expected {
+            QString key;
+            QString calendarImplementation;
+            QString calendarAuthorization;
+            QString emailCapability;
+            QString filesCapability;
+        };
+        const QList<Expected> expected{
+            {"nextcloud/0", "implemented", "not-authorized", "conditional", "available"},
+            {"google/0", "not-implemented", "not-authorized", "available", "available"},
+            {"microsoft/0", "not-implemented", "not-authorized", "available", "available"},
+            {"fastmail/0", "implemented", "not-authorized", "available", "available"},
+            {"icloud/1", "implemented", "authorized", "available", "conditional"},
+            {"yahoo/1", "implemented", "authorized", "available", "not-offered"},
+            {"fastmail/1", "implemented", "authorized", "available", "available"},
+            {"caldav/1", "implemented", "authorized", "not-offered", "not-offered"},
+        };
+        for (const auto &entry : expected) {
+            QVERIFY2(projected.contains(entry.key), qPrintable(entry.key));
+            const auto services = projected.value(entry.key);
+            const auto calendar = services.value("calendar").toObject();
+            QCOMPARE(calendar.value("providerCapability").toString(), QString("available"));
+            QCOMPARE(calendar.value("implementation").toString(), entry.calendarImplementation);
+            QCOMPARE(calendar.value("authorization").toString(), entry.calendarAuthorization);
+            QCOMPARE(calendar.value("readiness").toString(),
+                entry.calendarImplementation == "implemented" ? QString("ready") : QString("not-applicable"));
+            const auto email = services.value("email").toObject();
+            QCOMPARE(email.value("providerCapability").toString(), entry.emailCapability);
+            QCOMPARE(email.value("implementation").toString(), QString("not-implemented"));
+            QVERIFY(!email.value("consumerEnabled").toBool());
+            QCOMPARE(email.value("consumerState").toString(), QString("unavailable"));
+            const auto files = services.value("files").toObject();
+            QCOMPARE(files.value("providerCapability").toString(), entry.filesCapability);
+            QCOMPARE(files.value("implementation").toString(), QString("not-implemented"));
+            QVERIFY(!files.value("consumerEnabled").toBool());
+            QCOMPARE(files.value("consumerState").toString(), QString("unavailable"));
+        }
+    }
+    void durabilityUnknownFailsClosedEveryTypedCalendarAxis() {
+        addCalendar();
+        service_.reset();
+        auto saved = AccountStore(path_).load().snapshot;
+        auto *binding = findCalendarBinding(saved, saved.accounts[0].id);
+        QVERIFY(binding);
+        binding->enabled = true;
+        QCOMPARE(AccountStore(path_).save(saved), StoreStatus::Ready);
+        createService();
+
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->CheckCalendars(requestId(), saved.accounts[0].id));
+        QTRY_VERIFY(caldav_->busy());
+        caldav_->cancel();
+        failNextDirectorySync = true;
+        emit caldav_->discovered(calendarDiscovery());
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString("storage-error"));
+
+        const auto snapshot = QJsonDocument::fromJson(service_->GetSnapshot().toUtf8()).object();
+        QCOMPARE(snapshot.value("storeState").toString(), QString("unavailable"));
+        QVERIFY(!snapshot.value("calendarSharingAvailable").toBool());
+        const auto row = snapshot.value("accounts").toArray().first().toObject();
+        QCOMPARE(row.value("status").toString(), QString("storage-error"));
+        const auto calendar = row.value("services").toObject().value("calendar").toObject();
+        QCOMPARE(calendar.value("readiness").toString(), QString("dependency-unavailable"));
+        QCOMPARE(calendar.value("authorization").toString(), QString("unknown"));
+        QCOMPARE(calendar.value("validation").toString(), QString("failed"));
+        QCOMPARE(calendar.value("connectionErrorCode").toString(), QString("storage-error"));
+        QVERIFY(calendar.value("consumerEnabled").toBool());
+        QCOMPARE(calendar.value("consumerState").toString(), QString("unavailable"));
+        QCOMPARE(calendar.value("syncHealth").toString(), QString("blocked"));
+        QCOMPARE(calendar.value("consumerErrorCode").toString(), QString("storage-error"));
+    }
+    void startupTokenRotationSaveFailureKeepsReadableAccountsAndBridgeDenied() {
+        add();
+        auto initial = AccountStore(path_).load().snapshot;
+        attachCalendars(resolved(initial, 0));
+        service_.reset();
+
+        auto seeded = AccountStore(path_).load().snapshot;
+        const auto account = resolved(seeded, 0);
+        auto &binding = calendarBinding(seeded, 0);
+        const auto sourceUid = requestId();
+        const auto persistedToken = QStringLiteral("active:") + requestId();
+        const auto calendarCredential = vault_->items.value(FakeVault::key(
+            {account.id, account.calendar->credentialGeneration}));
+        binding.enabled = true;
+        binding.sources.append({sourceUid, account.id, account.providerId, account.displayName,
+            account.calendar->calendars[0].displayName, account.calendar->calendars[0].url,
+            calendarCredential.loginName, account.calendar->principalUrl,
+            account.calendar->credentialGeneration, persistedToken, false, false});
+        QCOMPARE(AccountStore(path_).save(seeded), StoreStatus::Ready);
+
+        const auto parentPath = QFileInfo(path_).absolutePath();
+        const auto permissions = QFile::permissions(parentPath);
+        QVERIFY(QFile::setPermissions(parentPath, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+        createService();
+        QVERIFY(QFile::setPermissions(parentPath, permissions));
+
+        auto publicState = QJsonDocument::fromJson(service_->GetSnapshot().toUtf8()).object();
+        QCOMPARE(publicState.value("storeState").toString(), QString("ready"));
+        QVERIFY(!publicState.value("calendarSharingAvailable").toBool());
+        QCOMPARE(publicState.value("accounts").toArray().size(), 1);
+        const auto row = publicState.value("accounts").toArray().first().toObject();
+        QCOMPARE(row.value("status").toString(), QString("saved"));
+        const auto sharing = row.value("calendarSharing").toObject();
+        QVERIFY(sharing.value("enabled").toBool());
+        QCOMPARE(sharing.value("status").toString(), QString("unavailable"));
+        QCOMPARE(sharing.value("errorCode").toString(), QString("storage-error"));
+        const auto calendar = row.value("services").toObject().value("calendar").toObject();
+        QCOMPARE(calendar.value("readiness").toString(), QString("ready"));
+        QCOMPARE(calendar.value("consumerState").toString(), QString("unavailable"));
+        QCOMPARE(calendar.value("syncHealth").toString(), QString("blocked"));
+        QCOMPARE(calendar.value("consumerErrorCode").toString(), QString("storage-error"));
+        auto persisted = AccountStore(path_).load().snapshot;
+        QCOMPARE(calendarBinding(persisted, 0).sources[0].syncState, persistedToken);
+        const auto sources = publicState.value("calendarSources").toArray();
+        QCOMPARE(sources.size(), 1);
+        QCOMPARE(sources[0].toObject().value("status").toString(), QString("backend-unavailable"));
+        QCOMPARE(sources[0].toObject().value("errorCode").toString(), QString("storage-error"));
+
+        const auto calls = vault_->calls.load();
+        QVERIFY(!service_->SetCalendarSharing(requestId(), account.id, false));
+        QVERIFY(!service_->RequestCalendarAuthentication(sourceUid));
+        QCOMPARE(vault_->calls.load(), calls);
+
+        // A later unrelated successful metadata save must not silently seed the
+        // bridge with the cross-restart token whose rotation failed above.
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->CheckAccount(requestId(), account.id));
+        QTRY_VERIFY(provider_->busy());
+        provider_->cancel();
+        emit provider_->checked(account.identity, "Still readable");
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+        publicState = QJsonDocument::fromJson(service_->GetSnapshot().toUtf8()).object();
+        QVERIFY(!publicState.value("calendarSharingAvailable").toBool());
+        QVERIFY(!service_->RequestCalendarAuthentication(sourceUid));
+        persisted = AccountStore(path_).load().snapshot;
+        QCOMPARE(calendarBinding(persisted, 0).sources[0].syncState, persistedToken);
     }
     void calendarAccountsRetainCheckedMetadataAndRestartWithoutDiscovery_data() {
         QTest::addColumn<QString>("preset");
@@ -247,7 +460,7 @@ private slots:
         addCalendar(preset);
         auto saved = AccountStore(path_).load().snapshot;
         QCOMPARE(saved.accounts.size(), 1);
-        const auto account = saved.accounts[0];
+        const auto account = resolved(saved, 0);
         QVERIFY(account.calendar.has_value());
         QCOMPARE(account.providerId, preset);
         QCOMPARE(account.identity, calendarDiscovery(preset).principalUrl);
@@ -282,8 +495,8 @@ private slots:
         QTRY_COMPARE(completed.size(), 1);
         QCOMPARE(completed[0][2].toString(), QString());
         saved = AccountStore(path_).load().snapshot;
-        QCOMPARE(saved.accounts[0].credentialGeneration, account.credentialGeneration);
-        QCOMPARE(saved.accounts[0].calendar->calendars, discovered.calendars);
+        QCOMPARE(resolved(saved, 0).credentialGeneration, account.credentialGeneration);
+        QCOMPARE(resolved(saved, 0).calendar->calendars, discovered.calendars);
         QCOMPARE(vault_->size(), 1);
         const auto calls = vault_->calls.load();
         const auto requests = network_->requests.size();
@@ -374,7 +587,7 @@ private slots:
     void calendarReconnectAndDuplicateUsePrincipalNotLoginLabel() {
         addCalendar();
         const auto saved = AccountStore(path_).load().snapshot;
-        const auto account = saved.accounts[0];
+        const auto account = resolved(saved, 0);
         QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
         for (const bool reconnect : {false, true}) {
             QVERIFY(service_->BeginCalDav(requestId(), "caldav", account.server, "different-label", "new-password",
@@ -387,7 +600,8 @@ private slots:
             QCOMPARE(vault_->size(), 1);
         }
         addCalendar("caldav", "alice", account.id);
-        const auto reconnected = AccountStore(path_).load().snapshot.accounts[0];
+        const auto reconnectSnapshot = AccountStore(path_).load().snapshot;
+        const auto reconnected = resolved(reconnectSnapshot, 0);
         QCOMPARE(reconnected.id, account.id);
         QCOMPARE(reconnected.identity, account.identity);
         QVERIFY(reconnected.credentialGeneration != account.credentialGeneration);
@@ -405,9 +619,11 @@ private slots:
     void attachedCalendarGrantSurvivesPrimaryRenewalAndScopedRemoval() {
         QFETCH(bool, fastmail);
         if (fastmail) addFastmail(); else add();
-        const auto primary = AccountStore(path_).load().snapshot.accounts[0];
+        const auto primarySnapshot = AccountStore(path_).load().snapshot;
+        const auto primary = resolved(primarySnapshot, 0);
         attachCalendars(primary);
-        const auto attached = AccountStore(path_).load().snapshot.accounts[0];
+        const auto attachedSnapshot = AccountStore(path_).load().snapshot;
+        const auto attached = resolved(attachedSnapshot, 0);
         auto withoutCalendar = attached; withoutCalendar.calendar.reset();
         QCOMPARE(withoutCalendar, primary);
         QVERIFY(attached.calendar.has_value());
@@ -432,7 +648,8 @@ private slots:
         }
         QTRY_COMPARE(completed.size(), 1);
         QCOMPARE(completed[0][2].toString(), QString());
-        const auto renewed = AccountStore(path_).load().snapshot.accounts[0];
+        const auto renewedSnapshot = AccountStore(path_).load().snapshot;
+        const auto renewed = resolved(renewedSnapshot, 0);
         QCOMPARE(renewed.calendar, attached.calendar);
         QVERIFY(renewed.credentialGeneration != attached.credentialGeneration);
         QVERIFY(!renewed.renewalPending);
@@ -448,23 +665,28 @@ private slots:
         caldav_->cancel(); emit caldav_->discovered(calendarDiscovery(attached.providerId));
         QTRY_COMPARE(completed.size(), 2);
         QCOMPARE(completed[1][2].toString(), QString());
-        QCOMPARE(AccountStore(path_).load().snapshot.accounts[0].credentialGeneration, renewed.credentialGeneration);
+        const auto checkedSnapshot = AccountStore(path_).load().snapshot;
+        QCOMPARE(resolved(checkedSnapshot, 0).credentialGeneration, renewed.credentialGeneration);
         addCalendar("icloud");
-        const auto unrelated = AccountStore(path_).load().snapshot.accounts[1];
+        const auto withUnrelated = AccountStore(path_).load().snapshot;
+        const auto unrelatedRecord = withUnrelated.accounts[1];
+        const auto unrelated = resolved(withUnrelated, 1);
         completed.clear();
         QVERIFY(service_->RemoveAccount(requestId(), attached.id));
         QTRY_COMPARE(completed.size(), 1);
         QCOMPARE(completed[0][2].toString(), QString());
-        QCOMPARE(AccountStore(path_).load().snapshot.accounts, QList<AccountRecord>{unrelated});
+        QCOMPARE(AccountStore(path_).load().snapshot.accounts, QList<AccountRecord>{unrelatedRecord});
         QCOMPARE(vault_->size(), 1);
         QVERIFY(!vault_->items.contains(FakeVault::key(calendarReference)));
         QVERIFY(vault_->items.contains(FakeVault::key({unrelated.id, unrelated.credentialGeneration})));
     }
     void attachedCalendarGrantReplacementCleansOnlyOldCalendarCredential() {
         addFastmail();
-        const auto primary = AccountStore(path_).load().snapshot.accounts[0];
+        const auto primarySnapshot = AccountStore(path_).load().snapshot;
+        const auto primary = resolved(primarySnapshot, 0);
         attachCalendars(primary);
-        const auto previous = AccountStore(path_).load().snapshot.accounts[0];
+        const auto previousSnapshot = AccountStore(path_).load().snapshot;
+        const auto previous = resolved(previousSnapshot, 0);
         const auto primarySecret = vault_->items.value(FakeVault::key({primary.id, primary.credentialGeneration}));
         vault_->removeState = VaultStatus::Locked;
         QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
@@ -474,9 +696,11 @@ private slots:
         QTRY_COMPARE(completed.size(), 1);
         QCOMPARE(completed[0][2].toString(), QString("cleanup-required"));
         const auto saved = AccountStore(path_).load().snapshot;
-        QCOMPARE(saved.accounts[0].credentialGeneration, primary.credentialGeneration);
-        QVERIFY(saved.accounts[0].calendar->credentialGeneration != previous.calendar->credentialGeneration);
-        QCOMPARE(saved.pendingCleanup, QList<CredentialReference>({{primary.id, previous.calendar->credentialGeneration}}));
+        const auto savedAccount = resolved(saved, 0);
+        QCOMPARE(savedAccount.credentialGeneration, primary.credentialGeneration);
+        QVERIFY(savedAccount.calendar->credentialGeneration != previous.calendar->credentialGeneration);
+        QCOMPARE(saved.cleanupRecords, QList<CleanupRecord>({{QStringLiteral("vault-credential"),
+            {primary.id, previous.calendar->credentialGeneration}}}));
         QCOMPARE(vault_->size(), 3);
         QCOMPARE(vault_->items.value(FakeVault::key({primary.id, primary.credentialGeneration})), primarySecret);
         service_.reset(); createService();
@@ -485,21 +709,189 @@ private slots:
         QVERIFY(service_->CheckCalendars(requestId(), primary.id));
         QTRY_VERIFY(caldav_->busy());
         QCOMPARE(vault_->size(), 2);
-        QVERIFY(AccountStore(path_).load().snapshot.pendingCleanup.isEmpty());
+        QVERIFY(AccountStore(path_).load().snapshot.cleanupRecords.isEmpty());
         caldav_->cancel(); emit caldav_->discovered(calendarDiscovery("fastmail"));
         QTRY_COMPARE(checked.size(), 1);
         QCOMPARE(checked[0][2].toString(), QString());
         QCOMPARE(vault_->items.value(FakeVault::key({primary.id, primary.credentialGeneration})), primarySecret);
     }
+    void changedCalendarLoginParksOldCacheAndCreatesFreshAuthorizedSource() {
+        addFastmail();
+        auto initial = AccountStore(path_).load().snapshot;
+        attachCalendars(resolved(initial, 0));
+        service_.reset();
+
+        auto seeded = AccountStore(path_).load().snapshot;
+        const auto account = resolved(seeded, 0);
+        auto *connection = findCalendarConnection(seeded, account.id);
+        auto *binding = findCalendarBinding(seeded, account.id);
+        QVERIFY(connection); QVERIFY(binding);
+        const auto liveBindingId = binding->id;
+        const auto connectionId = connection->id;
+        const auto calendarGrantId = connection->grantIds.constFirst();
+        const auto oldSourceUid = requestId();
+        const auto oldGeneration = account.calendar->credentialGeneration;
+        const auto oldLogin = vault_->items.value(FakeVault::key({account.id, oldGeneration})).loginName;
+        binding->enabled = true;
+        binding->sources.append({oldSourceUid, account.id, account.providerId, account.displayName,
+            account.calendar->calendars[0].displayName, account.calendar->calendars[0].url, oldLogin,
+            account.calendar->principalUrl, oldGeneration, "active:" + requestId(), false, true});
+        QCOMPARE(AccountStore(path_).save(seeded), StoreStatus::Ready);
+        createService();
+
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->ConnectCalendars(requestId(), account.id, "replacement-login", "replacement-calendar-secret"));
+        QTRY_VERIFY(caldav_->busy());
+        caldav_->cancel();
+        emit caldav_->discovered(calendarDiscovery("fastmail"));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+
+        const auto replaced = AccountStore(path_).load().snapshot;
+        QVERIFY(validAccountSnapshot(replaced));
+        const auto replacedAccount = resolveAccount(replaced, account.id);
+        QVERIFY(replacedAccount); QVERIFY(replacedAccount->calendar);
+        const auto *replacedConnection = findCalendarConnection(replaced, account.id);
+        const auto *replacedBinding = findCalendarBinding(replaced, account.id);
+        QVERIFY(replacedConnection); QVERIFY(replacedBinding); QVERIFY(replacedBinding->enabled);
+        QCOMPARE(replacedBinding->id, liveBindingId);
+        QCOMPARE(replacedBinding->serviceConnectionId, connectionId);
+        QCOMPARE(replacedConnection->id, connectionId);
+        QCOMPARE(replacedConnection->grantIds, QStringList{calendarGrantId});
+        QCOMPARE(replacedBinding->sources.size(), 1);
+        const auto fresh = replacedBinding->sources.constFirst();
+        QVERIFY(fresh.sourceUid != oldSourceUid);
+        QCOMPARE(fresh.accountId, account.id);
+        QCOMPARE(fresh.loginName, QString("replacement-login"));
+        QCOMPARE(fresh.url, account.calendar->calendars[0].url);
+        QCOMPARE(fresh.credentialGeneration, replacedAccount->calendar->credentialGeneration);
+        QVERIFY(fresh.syncState.startsWith("active:"));
+        QVERIFY(!fresh.retained);
+        QVERIFY(calendarBindingAuthorized(replaced, fresh));
+
+        const ConsumerBinding *orphan = nullptr;
+        for (const auto &candidate : replaced.consumerBindings)
+            for (const auto &source : candidate.sources)
+                if (source.sourceUid == oldSourceUid) orphan = &candidate;
+        QVERIFY(orphan);
+        QVERIFY(orphan->id != liveBindingId);
+        QVERIFY(orphan->accountId != account.id);
+        QVERIFY(orphan->serviceConnectionId.isEmpty());
+        QVERIFY(!orphan->enabled);
+        QCOMPARE(orphan->sources.size(), 1);
+        const auto parked = orphan->sources.constFirst();
+        QCOMPARE(parked.sourceUid, oldSourceUid);
+        QCOMPARE(parked.accountId, orphan->accountId);
+        QCOMPARE(parked.providerId, account.providerId);
+        QCOMPARE(parked.loginName, oldLogin);
+        QCOMPARE(parked.url, account.calendar->calendars[0].url);
+        QCOMPARE(parked.principalUrl, account.calendar->principalUrl);
+        QCOMPARE(parked.credentialGeneration, oldGeneration);
+        QVERIFY(parked.retained);
+        QVERIFY(parked.syncState.startsWith("paused:"));
+        QVERIFY(!calendarBindingAuthorized(replaced, parked));
+        QVERIFY(!service_->RequestCalendarAuthentication(oldSourceUid));
+        QVERIFY(service_->RequestCalendarAuthentication(fresh.sourceUid));
+        QVERIFY(!service_->GetSnapshot().contains("replacement-calendar-secret"));
+        QFile registry(path_); QVERIFY(registry.open(QIODevice::ReadOnly));
+        QVERIFY(!registry.readAll().contains("replacement-calendar-secret"));
+
+        const auto orphanBindingId = orphan->id;
+        const auto orphanAccountId = orphan->accountId;
+        const auto freshSourceUid = fresh.sourceUid;
+        service_.reset();
+        createService();
+        const auto restarted = AccountStore(path_).load().snapshot;
+        const auto *restartedConnection = findCalendarConnection(restarted, account.id);
+        const auto *restartedBinding = findCalendarBinding(restarted, account.id);
+        const auto *restartedOrphan = findConsumerBinding(restarted, orphanBindingId);
+        QVERIFY(restartedConnection); QVERIFY(restartedBinding); QVERIFY(restartedOrphan);
+        QCOMPARE(restartedConnection->id, connectionId);
+        QCOMPARE(restartedConnection->grantIds, QStringList{calendarGrantId});
+        QCOMPARE(restartedBinding->id, liveBindingId);
+        QCOMPARE(restartedBinding->sources.size(), 1);
+        QCOMPARE(restartedBinding->sources[0].sourceUid, freshSourceUid);
+        QVERIFY(calendarBindingAuthorized(restarted, restartedBinding->sources[0]));
+        QCOMPARE(restartedOrphan->accountId, orphanAccountId);
+        QCOMPARE(restartedOrphan->sources.size(), 1);
+        QCOMPARE(restartedOrphan->sources[0].sourceUid, oldSourceUid);
+        QCOMPARE(restartedOrphan->sources[0].credentialGeneration, oldGeneration);
+        QVERIFY(restartedOrphan->sources[0].retained);
+        QVERIFY(!calendarBindingAuthorized(restarted, restartedOrphan->sources[0]));
+    }
+    void enablingSharingWaitsForFreshSourceAfterLoginChange() {
+        addCalendar();
+        service_.reset();
+        auto seeded = AccountStore(path_).load().snapshot;
+        const auto account = resolved(seeded, 0);
+        auto &binding = calendarBinding(seeded, 0);
+        const auto oldSourceUid = requestId();
+        binding.sources.append({oldSourceUid, account.id, account.providerId, account.displayName,
+            account.calendar->calendars[0].displayName, account.calendar->calendars[0].url,
+            QStringLiteral("superseded-login"), account.calendar->principalUrl,
+            account.calendar->credentialGeneration, "paused:" + requestId(), true, false});
+        QCOMPARE(AccountStore(path_).save(seeded), StoreStatus::Ready);
+        createService();
+        auto *bridge = service_->findChild<CalendarBridge *>();
+        QVERIFY(bridge);
+
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        bool handled = false;
+        bool oldReceiptCompleted = false;
+        QMetaObject::Connection observation;
+        observation = connect(service_.get(), &AccountsService::SnapshotChanged, service_.get(),
+            [&, bridge](const QString &) {
+                if (handled) return;
+                const auto current = AccountStore(path_).load().snapshot;
+                const auto *live = findCalendarBinding(current, account.id);
+                if (!live || !live->enabled || live->sources.size() != 1
+                    || live->sources[0].sourceUid == oldSourceUid) return;
+                const auto fresh = live->sources[0];
+                const CalendarSourceBinding *parked = nullptr;
+                for (const auto &candidate : current.consumerBindings)
+                    for (const auto &source : candidate.sources)
+                        if (source.sourceUid == oldSourceUid) parked = &source;
+                if (!parked) return;
+                handled = true;
+                bridge->deny();
+                QVERIFY(!calendarBindingAuthorized(current, *parked));
+                QVERIFY(calendarBindingAuthorized(current, fresh));
+
+                emit bridge->sourceChanged(parked->sourceUid, parked->syncState,
+                                           QStringLiteral("paused"), {}, parked->published);
+                oldReceiptCompleted = !completed.isEmpty();
+                emit bridge->sourceChanged(fresh.sourceUid, fresh.syncState,
+                                           QStringLiteral("active"), {}, true);
+            });
+
+        QVERIFY(service_->SetCalendarSharing(requestId(), account.id, true));
+        QTRY_VERIFY(handled);
+        QTRY_COMPARE(completed.size(), 1);
+        QObject::disconnect(observation);
+        QVERIFY(!oldReceiptCompleted);
+        QCOMPARE(completed[0][2].toString(), QString());
+
+        const auto saved = AccountStore(path_).load().snapshot;
+        const auto *live = findCalendarBinding(saved, account.id);
+        QVERIFY(live); QVERIFY(live->enabled); QCOMPARE(live->sources.size(), 1);
+        QVERIFY(calendarBindingAuthorized(saved, live->sources[0]));
+        const CalendarSourceBinding *parked = nullptr;
+        for (const auto &candidate : saved.consumerBindings)
+            for (const auto &source : candidate.sources)
+                if (source.sourceUid == oldSourceUid) parked = &source;
+        QVERIFY(parked); QVERIFY(parked->retained);
+        QVERIFY(!calendarBindingAuthorized(saved, *parked));
+    }
     void primaryRenewalPreservesExplicitCalendarSharing() {
         add();
-        attachCalendars(AccountStore(path_).load().snapshot.accounts[0]);
+        auto initial = AccountStore(path_).load().snapshot;
+        attachCalendars(resolved(initial, 0));
         service_.reset();
         auto saved = AccountStore(path_).load().snapshot;
-        saved.accounts[0].calendarSharing = true;
+        calendarBinding(saved, 0).enabled = true;
         QCOMPARE(AccountStore(path_).save(saved), StoreStatus::Ready);
         createService();
-        const auto account = saved.accounts[0];
+        const auto account = resolved(saved, 0);
         QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
         QVERIFY(service_->BeginNextcloud(requestId(), account.server, account.id));
         QTRY_VERIFY(provider_->busy()); provider_->cancel();
@@ -507,33 +899,36 @@ private slots:
         QTRY_COMPARE(completed.size(), 1);
         QCOMPARE(completed[0][2].toString(), QString());
         const auto renewed = AccountStore(path_).load().snapshot;
-        QVERIFY(renewed.accounts[0].calendarSharing);
-        QCOMPARE(renewed.accounts[0].calendar, account.calendar);
-        QVERIFY(renewed.calendarSources.isEmpty());
+        const auto renewedAccount = resolved(renewed, 0);
+        QVERIFY(renewedAccount.calendarSharing);
+        QCOMPARE(renewedAccount.calendar, account.calendar);
+        QVERIFY(renewedAccount.calendarSources.isEmpty());
         QVERIFY(service_->CheckAccount(requestId(), account.id));
         QTRY_VERIFY(provider_->busy()); provider_->cancel();
         emit provider_->checked(account.identity, "Checked name");
         QTRY_COMPARE(completed.size(), 2);
-        QVERIFY(AccountStore(path_).load().snapshot.accounts[0].calendarSharing);
-        QVERIFY(AccountStore(path_).load().snapshot.calendarSources.isEmpty());
+        const auto checked = AccountStore(path_).load().snapshot;
+        QVERIFY(resolved(checked, 0).calendarSharing);
+        QVERIFY(resolved(checked, 0).calendarSources.isEmpty());
     }
     void emptyDiscoveryCannotClaimQualifiedSharing() {
         addCalendar();
         service_.reset();
         auto saved = AccountStore(path_).load().snapshot;
-        saved.accounts[0].calendar->calendars.clear();
+        calendarConnection(saved, 0).calendars.clear();
         QCOMPARE(AccountStore(path_).save(saved), StoreStatus::Ready);
         createService();
         const int calls = vault_->calls;
         QVERIFY(!service_->SetCalendarSharing(requestId(), saved.accounts[0].id, true));
         QCOMPARE(vault_->calls.load(), calls);
         QCOMPARE(accounts()[0].toObject()["calendarSharing"].toObject()["status"].toString(), QString("off"));
-        QVERIFY(!AccountStore(path_).load().snapshot.accounts[0].calendarSharing);
+        const auto after = AccountStore(path_).load().snapshot;
+        QVERIFY(!resolved(after, 0).calendarSharing);
     }
     void attachingDuplicatePrincipalCannotMergeIndependentFastmailIdentities() {
         addFastmail("u-alice"); addFastmail("u-bob");
         auto saved = AccountStore(path_).load().snapshot;
-        attachCalendars(saved.accounts[0]);
+        attachCalendars(resolved(saved, 0));
         saved = AccountStore(path_).load().snapshot;
         QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
         QVERIFY(service_->ConnectCalendars(requestId(), saved.accounts[1].id,
@@ -544,11 +939,12 @@ private slots:
         QCOMPARE(completed[0][2].toString(), QString("duplicate-account"));
         QCOMPARE(AccountStore(path_).load().snapshot, saved);
         QCOMPARE(vault_->size(), 3);
-        QVERIFY(!saved.accounts[1].calendar);
+        QVERIFY(!resolved(saved, 1).calendar);
     }
     void cancelledCalendarAttachPreservesPrimaryAndExistingGrant() {
         addFastmail();
-        attachCalendars(AccountStore(path_).load().snapshot.accounts[0]);
+        auto initial = AccountStore(path_).load().snapshot;
+        attachCalendars(resolved(initial, 0));
         const auto saved = AccountStore(path_).load().snapshot;
         QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
         const auto id = requestId();
@@ -576,11 +972,13 @@ private slots:
     }
     void removingDuringCalendarReplacementCleansAllOwnedGenerations() {
         addFastmail();
-        attachCalendars(AccountStore(path_).load().snapshot.accounts[0]);
+        auto initial = AccountStore(path_).load().snapshot;
+        attachCalendars(resolved(initial, 0));
         addCalendar("icloud");
         const auto saved = AccountStore(path_).load().snapshot;
-        const auto account = saved.accounts[0];
-        const auto unrelated = saved.accounts[1];
+        const auto account = resolved(saved, 0);
+        const auto unrelatedRecord = saved.accounts[1];
+        const auto unrelated = resolved(saved, 1);
         QVERIFY(service_->ConnectCalendars(requestId(), account.id, "new-calendar-login", "new-calendar-secret"));
         QTRY_VERIFY(caldav_->busy()); caldav_->cancel();
         vault_->writing = false; vault_->holdWrite = true;
@@ -596,28 +994,32 @@ private slots:
         QCOMPARE(completed[1][1].toString(), removal);
         QCOMPARE(completed[1][2].toString(), QString());
         emit caldav_->discovered(calendarDiscovery("fastmail"));
-        QCOMPARE(AccountStore(path_).load().snapshot.accounts, QList<AccountRecord>{unrelated});
-        QVERIFY(AccountStore(path_).load().snapshot.pendingCleanup.isEmpty());
+        QCOMPARE(AccountStore(path_).load().snapshot.accounts, QList<AccountRecord>{unrelatedRecord});
+        QVERIFY(AccountStore(path_).load().snapshot.cleanupRecords.isEmpty());
         QCOMPARE(vault_->size(), 1);
         QVERIFY(vault_->items.contains(FakeVault::key({unrelated.id, unrelated.credentialGeneration})));
     }
     void uncertainFastmailIdentityRenewalDoesNotConsumeCalendarGrant() {
         addFastmail();
-        attachCalendars(AccountStore(path_).load().snapshot.accounts[0]);
-        const auto account = AccountStore(path_).load().snapshot.accounts[0];
+        auto initial = AccountStore(path_).load().snapshot;
+        attachCalendars(resolved(initial, 0));
+        const auto attached = AccountStore(path_).load().snapshot;
+        const auto account = resolved(attached, 0);
         QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
         QVERIFY(service_->CheckAccount(requestId(), account.id));
         QTRY_VERIFY(fastmail_->busy()); fastmail_->cancel();
         emit fastmail_->failed("network");
         QTRY_COMPARE(completed.size(), 1);
         QCOMPARE(completed[0][2].toString(), QString("fastmail-renewal-uncertain"));
-        QVERIFY(AccountStore(path_).load().snapshot.accounts[0].renewalPending);
+        auto current = AccountStore(path_).load().snapshot;
+        QVERIFY(resolved(current, 0).renewalPending);
         QVERIFY(service_->CheckCalendars(requestId(), account.id));
         QTRY_VERIFY(caldav_->busy()); caldav_->cancel();
         emit caldav_->discovered(calendarDiscovery("fastmail"));
         QTRY_COMPARE(completed.size(), 2);
         QCOMPARE(completed[1][2].toString(), QString());
-        const auto retained = AccountStore(path_).load().snapshot.accounts[0];
+        current = AccountStore(path_).load().snapshot;
+        const auto retained = resolved(current, 0);
         QVERIFY(retained.renewalPending);
         QCOMPARE(retained.credentialGeneration, account.credentialGeneration);
         QCOMPARE(retained.calendar->credentialGeneration, account.calendar->credentialGeneration);
@@ -632,9 +1034,10 @@ private slots:
         QFETCH(QString, error);
         QFETCH(QString, status);
         addFastmail();
-        attachCalendars(AccountStore(path_).load().snapshot.accounts[0]);
+        auto initial = AccountStore(path_).load().snapshot;
+        attachCalendars(resolved(initial, 0));
         const auto saved = AccountStore(path_).load().snapshot;
-        const auto account = saved.accounts[0];
+        const auto account = resolved(saved, 0);
         const auto reference = FakeVault::key({account.id, account.calendar->credentialGeneration});
         if (failure == "locked") vault_->state = VaultStatus::Locked;
         else if (failure == "unavailable") vault_->state = VaultStatus::Unavailable;
@@ -686,12 +1089,14 @@ private slots:
     void fastmailFailedOrCancelledRenewalNeverReplaysAfterRestart() {
         QFETCH(bool, cancelled);
         addFastmail();
-        const auto account = AccountStore(path_).load().snapshot.accounts[0];
+        const auto initial = AccountStore(path_).load().snapshot;
+        const auto account = resolved(initial, 0);
         QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
         const auto id = requestId();
         QVERIFY(service_->CheckAccount(id, account.id));
         QTRY_VERIFY(fastmail_->busy());
-        QVERIFY(AccountStore(path_).load().snapshot.accounts[0].renewalPending);
+        auto current = AccountStore(path_).load().snapshot;
+        QVERIFY(resolved(current, 0).renewalPending);
         if (cancelled) QVERIFY(service_->Cancel(id));
         else { fastmail_->cancel(); emit fastmail_->failed("network-error"); }
         QTRY_COMPARE(completed.size(), 1);
@@ -702,7 +1107,8 @@ private slots:
         QVERIFY(!service_->CheckAccount(requestId(), account.id));
         QCOMPARE(vault_->calls.load(), calls);
         QVERIFY(!fastmail_->busy());
-        QCOMPARE(AccountStore(path_).load().snapshot.accounts[0].credentialGeneration, account.credentialGeneration);
+        current = AccountStore(path_).load().snapshot;
+        QCOMPARE(resolved(current, 0).credentialGeneration, account.credentialGeneration);
         QSignalSpy reconnected(service_.get(), &AccountsService::operationCompleted);
         QVERIFY(service_->BeginFastmail(requestId(), account.id));
         QTRY_VERIFY(fastmail_->busy());
@@ -711,14 +1117,16 @@ private slots:
         emit fastmail_->authenticated(account.identity, "new-label@example.test", false, {"urn:ietf:params:jmap:core"}, credential);
         QTRY_COMPARE(reconnected.size(), 1);
         QCOMPARE(reconnected[0][2].toString(), QString());
-        const auto saved = AccountStore(path_).load().snapshot.accounts[0];
+        const auto reconnectedSnapshot = AccountStore(path_).load().snapshot;
+        const auto saved = resolved(reconnectedSnapshot, 0);
         QCOMPARE(saved.id, account.id);
         QVERIFY(!saved.renewalPending);
         QCOMPARE(vault_->size(), 1);
     }
     void fastmailSuccessfulRenewalClearsMarkerOnlyAfterVaultCommit() {
         addFastmail();
-        const auto account = AccountStore(path_).load().snapshot.accounts[0];
+        const auto initial = AccountStore(path_).load().snapshot;
+        const auto account = resolved(initial, 0);
         QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
         QVERIFY(service_->CheckAccount(requestId(), account.id));
         QTRY_VERIFY(fastmail_->busy());
@@ -728,11 +1136,13 @@ private slots:
         emit fastmail_->authenticated(account.identity, "updated-label", false, {"urn:ietf:params:jmap:core"}, credential);
         QTRY_VERIFY(vault_->writing.load());
         QCOMPARE(completed.size(), 0);
-        QVERIFY(AccountStore(path_).load().snapshot.accounts[0].renewalPending);
+        auto current = AccountStore(path_).load().snapshot;
+        QVERIFY(resolved(current, 0).renewalPending);
         vault_->holdWrite = false;
         QTRY_COMPARE(completed.size(), 1);
         QCOMPARE(completed[0][2].toString(), QString());
-        const auto saved = AccountStore(path_).load().snapshot.accounts[0];
+        current = AccountStore(path_).load().snapshot;
+        const auto saved = resolved(current, 0);
         QVERIFY(!saved.renewalPending);
         QVERIFY(saved.credentialGeneration != account.credentialGeneration);
         QCOMPARE(vault_->size(), 1);
@@ -754,8 +1164,9 @@ private slots:
     void fastmailUncertainRenewalTakesPrecedenceOverCleanup() {
         addFastmail();
         auto saved = AccountStore(path_).load().snapshot;
-        saved.accounts[0].renewalPending = true;
-        saved.pendingCleanup.append({saved.accounts[0].id, requestId()});
+        primaryGrant(saved, 0).renewalPending = true;
+        saved.cleanupRecords.append({QStringLiteral("vault-credential"),
+            {saved.accounts[0].id, requestId()}});
         QCOMPARE(AccountStore(path_).save(saved), StoreStatus::Ready);
         service_.reset(); createService();
         QCOMPARE(accounts()[0].toObject()["status"].toString(), QString("reconnect-required"));
@@ -871,7 +1282,7 @@ private slots:
             QCOMPARE(before.status, StoreStatus::Ready);
             QCOMPARE(before.snapshot.accounts.size(), 1);
             accountId = before.snapshot.accounts[0].id;
-            priorGeneration = before.snapshot.accounts[0].credentialGeneration;
+            priorGeneration = resolved(before.snapshot, 0).credentialGeneration;
         }
         QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
         const auto operationId = requestId();
@@ -912,7 +1323,7 @@ private slots:
         QCOMPARE(staged.status, StoreStatus::Ready);
         QCOMPARE(staged.snapshot.accounts.size(), 1);
         QCOMPARE(staged.snapshot.accounts[0].removalPending, !reconnect);
-        QCOMPARE(staged.snapshot.pendingCleanup.size(), reconnect ? 1 : 0);
+        QCOMPARE(staged.snapshot.cleanupRecords.size(), reconnect ? 1 : 0);
         const int callsBeforeCommit = vault_->calls;
 
         // The staging rename and fsync have already succeeded. Fail only the
@@ -936,13 +1347,13 @@ private slots:
         const auto visible = AccountStore(path_).load();
         QCOMPARE(visible.status, StoreStatus::Ready);
         QCOMPARE(visible.snapshot.accounts.size(), 1);
-        const auto active = visible.snapshot.accounts[0];
+        const auto active = resolved(visible.snapshot, 0);
         if (reconnect) QCOMPARE(active.id, accountId);
         accountId = active.id;
         QVERIFY(active.credentialGeneration != priorGeneration);
         QVERIFY(!active.removalPending);
-        QCOMPARE(visible.snapshot.pendingCleanup.size(), reconnect ? 1 : 0);
-        if (reconnect) QCOMPARE(visible.snapshot.pendingCleanup[0].generation, priorGeneration);
+        QCOMPARE(visible.snapshot.cleanupRecords.size(), reconnect ? 1 : 0);
+        if (reconnect) QCOMPARE(visible.snapshot.cleanupRecords[0].credential.generation, priorGeneration);
         {
             QMutexLocker lock(&vault_->mutex);
             const auto retained = vault_->items.value(FakeVault::key({active.id, active.credentialGeneration}));
@@ -1027,20 +1438,23 @@ private slots:
     void reconnectRetainsIdAndReplacesOnlyAfterSameIdentityValidation() {
         add();
         const auto id = accounts()[0].toObject()["id"].toString();
-        const auto generation = AccountStore(path_).load().snapshot.accounts[0].credentialGeneration;
+        auto current = AccountStore(path_).load().snapshot;
+        const auto generation = resolved(current, 0).credentialGeneration;
         QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
         QVERIFY(service_->BeginNextcloud(requestId(), "https://cloud.example/nextcloud", id));
         QTRY_VERIFY(provider_->busy()); provider_->cancel();
         emit provider_->authenticated("https://cloud.example/nextcloud", "other", "wrong", "bob", "Bob");
         QCOMPARE(completed.size(), 1);
         QCOMPARE(completed[0][2].toString(), QString("identity-mismatch"));
-        QCOMPARE(AccountStore(path_).load().snapshot.accounts[0].credentialGeneration, generation);
+        current = AccountStore(path_).load().snapshot;
+        QCOMPARE(resolved(current, 0).credentialGeneration, generation);
         QCOMPARE(vault_->size(), 1);
         add("alice", id);
         QCOMPARE(accounts()[0].toObject()["id"].toString(), id);
-        QVERIFY(AccountStore(path_).load().snapshot.accounts[0].credentialGeneration != generation);
+        current = AccountStore(path_).load().snapshot;
+        QVERIFY(resolved(current, 0).credentialGeneration != generation);
         QCOMPARE(vault_->size(), 1);
-        QVERIFY(AccountStore(path_).load().snapshot.pendingCleanup.isEmpty());
+        QVERIFY(current.cleanupRecords.isEmpty());
     }
     void duplicateDoesNotOverwriteAndTwoAccountsStayIndependent() {
         add();
@@ -1113,7 +1527,7 @@ private slots:
         const auto saved = AccountStore(path_).load().snapshot;
         QCOMPARE(saved.accounts[2].providerId, QString("microsoft"));
         QCOMPARE(saved.accounts[2].server, microsoftCredential().issuer);
-        QCOMPARE(saved.accounts[2].clientId, microsoft_->clientId());
+        QCOMPARE(resolved(saved, 2).clientId, microsoft_->clientId());
         QVERIFY(!saved.accounts[2].emailVerified);
         QFile file(path_); QVERIFY(file.open(QIODevice::ReadOnly));
         const auto bytes = file.readAll();
@@ -1156,7 +1570,8 @@ private slots:
     }
     void microsoftRenewalPublishesOnlyAfterSecureSave() {
         addMicrosoft();
-        const auto prior = AccountStore(path_).load().snapshot.accounts[0];
+        const auto priorSnapshot = AccountStore(path_).load().snapshot;
+        const auto prior = resolved(priorSnapshot, 0);
         QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
         QVERIFY(service_->CheckAccount(requestId(), prior.id));
         QVERIFY(!service_->CheckAccount(requestId(), prior.id));
@@ -1166,16 +1581,17 @@ private slots:
         emit microsoft_->authenticated(prior.identity, "Changed label", false, {"openid", "profile", "email"}, credential);
         QTRY_VERIFY(vault_->writing.load());
         QCOMPARE(completed.size(), 0);
-        QCOMPARE(AccountStore(path_).load().snapshot.accounts[0], prior);
+        QCOMPARE(resolved(AccountStore(path_).load().snapshot, 0), prior);
         vault_->holdWrite = false;
         QTRY_COMPARE(completed.size(), 1);
         QCOMPARE(completed[0][2].toString(), QString());
         const auto after = AccountStore(path_).load().snapshot;
-        QCOMPARE(after.accounts[0].id, prior.id);
-        QVERIFY(after.accounts[0].credentialGeneration != prior.credentialGeneration);
-        QVERIFY(after.pendingCleanup.isEmpty());
+        const auto afterAccount = resolved(after, 0);
+        QCOMPARE(afterAccount.id, prior.id);
+        QVERIFY(afterAccount.credentialGeneration != prior.credentialGeneration);
+        QVERIFY(after.cleanupRecords.isEmpty());
         QCOMPARE(vault_->size(), 1);
-        QCOMPARE(vault_->items.value(FakeVault::key({prior.id, after.accounts[0].credentialGeneration})), credential);
+        QCOMPARE(vault_->items.value(FakeVault::key({prior.id, afterAccount.credentialGeneration})), credential);
     }
     void microsoftCancelAndRemoveRejectLateCompletion() {
         const auto request = requestId();
@@ -1185,7 +1601,8 @@ private slots:
         emit microsoft_->authenticated("late", "late", false, {"openid", "profile", "email"}, microsoftCredential());
         QVERIFY(accounts().isEmpty());
         addMicrosoft();
-        const auto account = AccountStore(path_).load().snapshot.accounts[0];
+        const auto saved = AccountStore(path_).load().snapshot;
+        const auto account = resolved(saved, 0);
         QVERIFY(service_->CheckAccount(requestId(), account.id));
         QTRY_VERIFY(microsoft_->busy()); microsoft_->cancel();
         vault_->writing = false; vault_->holdWrite = true;
@@ -1235,7 +1652,7 @@ private slots:
     void microsoftMismatchedVaultTenantRequiresReconnectRatherThanOffline() {
         addMicrosoft();
         const auto saved = AccountStore(path_).load().snapshot;
-        const auto account = saved.accounts[0];
+        const auto account = resolved(saved, 0);
         {
             QMutexLocker lock(&vault_->mutex);
             vault_->items[FakeVault::key({account.id, account.credentialGeneration})].issuer =
@@ -1256,7 +1673,7 @@ private slots:
         QCOMPARE(vault_->size(), 2);
         const auto saved = AccountStore(path_).load().snapshot;
         QCOMPARE(saved.accounts[1].providerId, QString("google"));
-        QCOMPARE(saved.accounts[1].clientId, google_->clientId());
+        QCOMPARE(resolved(saved, 1).clientId, google_->clientId());
         QVERIFY(saved.accounts[1].emailVerified);
         QFile file(path_); QVERIFY(file.open(QIODevice::ReadOnly));
         const auto bytes = file.readAll();
@@ -1295,7 +1712,8 @@ private slots:
     }
     void googleRefreshReplacesCredentialBeforePublishingSuccess() {
         addGoogle();
-        const auto prior = AccountStore(path_).load().snapshot.accounts[0];
+        const auto priorSnapshot = AccountStore(path_).load().snapshot;
+        const auto prior = resolved(priorSnapshot, 0);
         QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
         QVERIFY(service_->CheckAccount(requestId(), prior.id));
         QTRY_VERIFY(google_->busy()); google_->cancel();
@@ -1304,20 +1722,22 @@ private slots:
         emit google_->authenticated(prior.identity, "renamed@example.test", true, {"openid", "email"}, refreshed);
         QTRY_VERIFY(vault_->writing.load());
         QCOMPARE(completed.size(), 0);
-        QCOMPARE(AccountStore(path_).load().snapshot.accounts[0], prior);
+        QCOMPARE(resolved(AccountStore(path_).load().snapshot, 0), prior);
         vault_->holdWrite = false;
         QTRY_COMPARE(completed.size(), 1);
         QCOMPARE(completed[0][2].toString(), QString());
         const auto after = AccountStore(path_).load().snapshot;
-        QCOMPARE(after.accounts[0].id, prior.id);
-        QVERIFY(after.accounts[0].credentialGeneration != prior.credentialGeneration);
-        QVERIFY(after.pendingCleanup.isEmpty());
+        const auto afterAccount = resolved(after, 0);
+        QCOMPARE(afterAccount.id, prior.id);
+        QVERIFY(afterAccount.credentialGeneration != prior.credentialGeneration);
+        QVERIFY(after.cleanupRecords.isEmpty());
         QCOMPARE(vault_->size(), 1);
-        QCOMPARE(vault_->items.value(FakeVault::key({prior.id, after.accounts[0].credentialGeneration})), refreshed);
+        QCOMPARE(vault_->items.value(FakeVault::key({prior.id, afterAccount.credentialGeneration})), refreshed);
     }
     void googleRemovalDuringRefreshWritePreventsResurrection() {
         addGoogle();
-        const auto account = AccountStore(path_).load().snapshot.accounts[0];
+        const auto saved = AccountStore(path_).load().snapshot;
+        const auto account = resolved(saved, 0);
         QVERIFY(service_->CheckAccount(requestId(), account.id));
         QTRY_VERIFY(google_->busy()); google_->cancel();
         vault_->writing = false; vault_->holdWrite = true;

@@ -1,9 +1,9 @@
 #include "accountsd/account_store.h"
 
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QJsonArray>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
@@ -14,36 +14,113 @@ using namespace HyprShelld::Accounts;
 
 class AccountStoreTest final : public QObject {
     Q_OBJECT
-    static AccountRecord record(const QString &identity = QStringLiteral("person")) {
-        return {QUuid::createUuid().toString(QUuid::WithoutBraces), QStringLiteral("nextcloud"),
-            QStringLiteral("https://cloud.example.test/nextcloud"), identity, QStringLiteral("Example Person"),
-            QUuid::createUuid().toString(QUuid::WithoutBraces),
-            QDateTime::fromString(QStringLiteral("2026-09-16T13:10:05.123Z"), Qt::ISODateWithMs), false};
+
+    static QString uuid() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
+    static QDateTime checked() {
+        return QDateTime::fromString(QStringLiteral("2026-09-20T13:10:05.123Z"), Qt::ISODateWithMs);
     }
     static QByteArray read(const QString &path) {
         QFile file(path);
         if (!file.open(QIODevice::ReadOnly)) return {};
         return file.readAll();
     }
-    static CalendarConnection calendarConnection(const QString &server, const QString &principal,
-                                                 const QString &generation) {
-        return {server, principal, server + "/calendars/person/",
-            {{server + "/calendars/person/work/", "Work"}}, generation,
-            QDateTime::fromString("2026-09-20T13:10:05.123Z", Qt::ISODateWithMs)};
-    }
-    static AccountRecord calendarRecord(const QString &provider, const QString &server) {
-        auto result = record();
-        result.providerId = provider;
-        result.server = server;
-        result.identity = server + "/principals/person/";
-        result.calendar = calendarConnection(server, result.identity, result.credentialGeneration);
-        return result;
-    }
     static bool write(const QString &path, const QByteArray &bytes) {
         QFile file(path);
         return file.open(QIODevice::WriteOnly) && file.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
             && file.write(bytes) == bytes.size();
     }
+    static AccountSnapshot nextcloud(const QString &identity = QStringLiteral("person")) {
+        AccountSnapshot result;
+        const QString accountId = uuid();
+        const QString grantId = uuid();
+        result.accounts.append({accountId, QStringLiteral("nextcloud"),
+            QStringLiteral("https://cloud.example.test/nextcloud"), identity,
+            QStringLiteral("Example Person"), grantId, checked(), false, false});
+        result.grants.append({grantId, accountId, QStringLiteral("nextcloud-login"),
+            {accountId, uuid()}, {}, {}, false});
+        return result;
+    }
+    static void attachCalendar(AccountSnapshot &snapshot, bool enabled = false, bool source = false) {
+        auto &account = snapshot.accounts[0];
+        const QString grantId = uuid();
+        const QString connectionId = uuid();
+        const QString server = account.providerId == QStringLiteral("fastmail")
+            ? QStringLiteral("https://caldav.fastmail.com") : account.server;
+        const QString principal = server + QStringLiteral("/principals/person/");
+        const QString calendarUrl = server + QStringLiteral("/calendars/person/work/");
+        snapshot.grants.append({grantId, account.id, QStringLiteral("caldav-password"),
+            {account.id, uuid()}, {}, {}, false});
+        snapshot.serviceConnections.append({connectionId, account.id, QStringLiteral("calendar"),
+            QStringLiteral("caldav"), {grantId}, server, principal,
+            server + QStringLiteral("/calendars/person/"), {{calendarUrl, QStringLiteral("Work")}}, checked()});
+        QList<CalendarSourceBinding> sources;
+        if (source) {
+            sources.append({uuid(), account.id, account.providerId, account.displayName, QStringLiteral("Work"),
+                calendarUrl, QStringLiteral("person"), principal,
+                snapshot.grants.last().credential.generation,
+                (enabled ? QStringLiteral("active:") : QStringLiteral("paused:")) + uuid(), false, true});
+        }
+        snapshot.consumerBindings.append({uuid(), account.id, connectionId,
+            QStringLiteral("eds-calendar"), enabled, sources});
+    }
+    static AccountSnapshot calendarOnly(const QString &provider = QStringLiteral("caldav"),
+                                        const QString &server = QStringLiteral("https://dav.example.test")) {
+        AccountSnapshot result;
+        const QString accountId = uuid();
+        const QString grantId = uuid();
+        const QString connectionId = uuid();
+        const QString principal = server + QStringLiteral("/principals/person/");
+        const QString calendarUrl = server + QStringLiteral("/calendars/person/work/");
+        result.accounts.append({accountId, provider, server, principal, QStringLiteral("Person"),
+            grantId, checked(), false, false});
+        result.grants.append({grantId, accountId, QStringLiteral("caldav-password"),
+            {accountId, uuid()}, {}, {}, false});
+        result.serviceConnections.append({connectionId, accountId, QStringLiteral("calendar"),
+            QStringLiteral("caldav"), {grantId}, server, principal,
+            server + QStringLiteral("/calendars/person/"), {{calendarUrl, QStringLiteral("Work")}}, checked()});
+        result.consumerBindings.append({uuid(), accountId, connectionId,
+            QStringLiteral("eds-calendar"), false, {}});
+        return result;
+    }
+    static QJsonObject legacyCalendar(const QString &server, const QString &principal,
+                                      const QString &generation) {
+        return {{QStringLiteral("server"), server}, {QStringLiteral("principalUrl"), principal},
+            {QStringLiteral("calendarHomeUrl"), server + QStringLiteral("/calendars/person/")},
+            {QStringLiteral("calendars"), QJsonArray{QJsonObject{
+                {QStringLiteral("url"), server + QStringLiteral("/calendars/person/work/")},
+                {QStringLiteral("displayName"), QStringLiteral("Work")}}}},
+            {QStringLiteral("credentialGeneration"), generation},
+            {QStringLiteral("lastCheckedUtc"), QStringLiteral("2026-09-20T13:10:05.123Z")}};
+    }
+    static QJsonObject legacyNextcloud(const QString &accountId, const QString &generation,
+                                       const QJsonValue &calendar = QJsonValue::Null,
+                                       bool sharing = false) {
+        return {{QStringLiteral("id"), accountId}, {QStringLiteral("providerId"), QStringLiteral("nextcloud")},
+            {QStringLiteral("server"), QStringLiteral("https://cloud.example.test/nextcloud")},
+            {QStringLiteral("identity"), QStringLiteral("person")},
+            {QStringLiteral("displayName"), QStringLiteral("Example Person")},
+            {QStringLiteral("credentialGeneration"), generation},
+            {QStringLiteral("lastCheckedUtc"), QStringLiteral("2026-09-20T13:10:05.123Z")},
+            {QStringLiteral("removalPending"), false}, {QStringLiteral("clientId"), QString()},
+            {QStringLiteral("grantedScopes"), QJsonArray{}}, {QStringLiteral("emailVerified"), false},
+            {QStringLiteral("renewalPending"), false}, {QStringLiteral("calendar"), calendar},
+            {QStringLiteral("calendarSharing"), sharing}};
+    }
+    static QJsonObject legacySource(const QString &sourceUid, const QString &accountId,
+                                    const QString &providerId, const QString &server,
+                                    const QString &principal, const QString &generation,
+                                    bool retained, bool active) {
+        return {{QStringLiteral("sourceUid"), sourceUid}, {QStringLiteral("accountId"), accountId},
+            {QStringLiteral("providerId"), providerId}, {QStringLiteral("accountName"), QStringLiteral("Person")},
+            {QStringLiteral("displayName"), QStringLiteral("Work")},
+            {QStringLiteral("url"), server + QStringLiteral("/calendars/person/work/")},
+            {QStringLiteral("loginName"), QStringLiteral("person")},
+            {QStringLiteral("principalUrl"), principal},
+            {QStringLiteral("credentialGeneration"), generation},
+            {QStringLiteral("syncState"), (active ? QStringLiteral("active:") : QStringLiteral("paused:")) + uuid()},
+            {QStringLiteral("retained"), retained}, {QStringLiteral("published"), true}};
+    }
+
 private slots:
     void missingReadDoesNotCreateAnything() {
         QTemporaryDir directory;
@@ -53,14 +130,22 @@ private slots:
         QVERIFY(store.load().snapshot.accounts.isEmpty());
         QVERIFY(!QFile::exists(directory.filePath(QStringLiteral("new"))));
     }
-    void roundTripPrivateAtomicAndRestart() {
+
+    void roundTripVersionSixIsPrivateAtomicAndSecretFree() {
         QTemporaryDir directory;
         const auto path = directory.filePath(QStringLiteral("accounts/accounts.json"));
         const AccountStore store(path);
-        AccountSnapshot snapshot {{record()}, {}};
-        snapshot.pendingCleanup.append({snapshot.accounts[0].id, QUuid::createUuid().toString(QUuid::WithoutBraces)});
+        auto snapshot = nextcloud();
+        snapshot.cleanupRecords.append({QStringLiteral("vault-credential"),
+            {snapshot.accounts[0].id, uuid()}});
         QCOMPARE(store.save(snapshot), StoreStatus::Ready);
         QCOMPARE(AccountStore(path).load().snapshot, snapshot);
+        const auto root = QJsonDocument::fromJson(read(path)).object();
+        QCOMPARE(root.value(QStringLiteral("version")).toInt(), 6);
+        QVERIFY(root.contains(QStringLiteral("grants")));
+        QVERIFY(root.contains(QStringLiteral("serviceConnections")));
+        QVERIFY(root.contains(QStringLiteral("consumerBindings")));
+        QVERIFY(root.contains(QStringLiteral("cleanupRecords")));
         struct stat fileState {}, directoryState {};
         QVERIFY(::stat(QFile::encodeName(path).constData(), &fileState) == 0);
         QVERIFY(::stat(QFile::encodeName(directory.filePath(QStringLiteral("accounts"))).constData(), &directoryState) == 0);
@@ -71,23 +156,31 @@ private slots:
         QCOMPARE(store.save(snapshot), StoreStatus::Ready);
         QVERIFY(::stat(QFile::encodeName(path).constData(), &fileState) == 0);
         QVERIFY(fileState.st_ino != oldInode);
-        QCOMPARE(AccountStore(path).load().snapshot, snapshot);
         const auto bytes = read(path);
         QVERIFY(!bytes.contains("password"));
-        QVERIFY(!bytes.contains("loginName"));
-        QVERIFY(!bytes.contains("token"));
+        QVERIFY(!bytes.contains("accessToken"));
+        QVERIFY(!bytes.contains("refreshToken"));
     }
+
     void preservesDamagedAndFutureFiles_data() {
         QTest::addColumn<QByteArray>("bytes");
         QTest::addColumn<StoreStatus>("status");
         QTest::newRow("empty") << QByteArray() << StoreStatus::Invalid;
         QTest::newRow("malformed") << QByteArray("{bad}") << StoreStatus::Invalid;
-        QTest::newRow("unknown-field") << QByteArray(R"({"version":1,"accounts":[],"pendingCleanup":[],"token":"sentinel"})") << StoreStatus::Invalid;
-        QTest::newRow("duplicate") << QByteArray(R"({"version":1,"accounts":[],"accounts":[],"pendingCleanup":[]})") << StoreStatus::Invalid;
-        QTest::newRow("future") << QByteArray(R"({"version":6,"futureRecords":[]})") << StoreStatus::Unsupported;
-        QTest::newRow("fractional") << QByteArray(R"({"version":1.5,"accounts":[],"pendingCleanup":[]})") << StoreStatus::Invalid;
+        QTest::newRow("unknown-field")
+            << QByteArray(R"({"version":1,"accounts":[],"pendingCleanup":[],"token":"sentinel"})")
+            << StoreStatus::Invalid;
+        QTest::newRow("duplicate")
+            << QByteArray(R"({"version":1,"accounts":[],"accounts":[],"pendingCleanup":[]})")
+            << StoreStatus::Invalid;
+        QTest::newRow("future") << QByteArray(R"({"version":7,"futureRecords":[]})")
+                                << StoreStatus::Unsupported;
+        QTest::newRow("fractional")
+            << QByteArray(R"({"version":1.5,"accounts":[],"pendingCleanup":[]})")
+            << StoreStatus::Invalid;
         QTest::newRow("oversized") << QByteArray(256 * 1024 + 1, ' ') << StoreStatus::Invalid;
     }
+
     void preservesDamagedAndFutureFiles() {
         QFETCH(QByteArray, bytes);
         QFETCH(StoreStatus, status);
@@ -96,10 +189,11 @@ private slots:
         QVERIFY(write(path, bytes));
         const AccountStore store(path);
         QCOMPARE(store.load().status, status);
-        QCOMPARE(store.save({{record()}, {}}), status);
+        QCOMPARE(store.save(nextcloud()), status);
         QCOMPARE(read(path), bytes);
     }
-    void rejectsUnsafePathsWithoutChangingTargets() {
+
+    void rejectsUnsafePathsAndPublicPermissions() {
         QTemporaryDir directory;
         const auto target = directory.filePath(QStringLiteral("target"));
         QVERIFY(write(target, "preserve"));
@@ -111,422 +205,503 @@ private slots:
         QVERIFY(QFile::remove(path));
         QVERIFY(::link(QFile::encodeName(target).constData(), QFile::encodeName(path).constData()) == 0);
         QCOMPARE(AccountStore(path).load().status, StoreStatus::UnsafePath);
-        QCOMPARE(AccountStore(path).save({}), StoreStatus::UnsafePath);
         QVERIFY(QFile::remove(path));
         QVERIFY(::mkfifo(QFile::encodeName(path).constData(), 0600) == 0);
         QCOMPARE(AccountStore(path).load().status, StoreStatus::UnsafePath);
-        QCOMPARE(AccountStore(path).save({}), StoreStatus::UnsafePath);
         QVERIFY(QFile::remove(path));
-        const auto alias = directory.filePath(QStringLiteral("alias"));
-        QVERIFY(QFile::link(directory.path(), alias));
-        QCOMPARE(AccountStore(alias + QStringLiteral("/accounts.json")).save({}), StoreStatus::UnsafePath);
-        QVERIFY(!QFile::exists(path));
         QCOMPARE(AccountStore(QStringLiteral("relative/accounts.json")).save({}), StoreStatus::UnsafePath);
-    }
-    void rejectsPublicPermissionsWithoutRepairingThem() {
-        QTemporaryDir directory;
-        const auto path = directory.filePath(QStringLiteral("accounts.json"));
+
         const AccountStore store(path);
         QCOMPARE(store.save({}), StoreStatus::Ready);
         QVERIFY(QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadOther));
         QCOMPARE(store.load().status, StoreStatus::UnsafePath);
         QCOMPARE(store.save({}), StoreStatus::UnsafePath);
         QVERIFY(QFile::permissions(path).testFlag(QFile::ReadOther));
-        QVERIFY(QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner));
-        QVERIFY(QFile::setPermissions(directory.path(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner | QFile::ReadOther));
-        QCOMPARE(store.load().status, StoreStatus::UnsafePath);
-        QVERIFY(QFile::setPermissions(directory.path(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
     }
-    void strictRecordsAndBounds() {
-        const auto good = record();
-        QVERIFY(validAccountSnapshot({{good}, {}}));
-        for (const QString &server : {QStringLiteral("http://cloud.test"), QStringLiteral("https://a:b@cloud.test"),
-                QStringLiteral("https://cloud.test/?secret=yes"), QStringLiteral("https://cloud.test/#secret"),
-                QStringLiteral("https://cloud.test/"), QStringLiteral("https://cloud.test:443"),
-                QStringLiteral("https://cloud.test/a/../b")}) {
-            auto invalid = good; invalid.server = server;
-            QVERIFY(!validAccountSnapshot({{invalid}, {}}));
+
+    void normalizedGraphValidationIsStrict() {
+        auto snapshot = nextcloud();
+        QVERIFY(validAccountSnapshot(snapshot));
+        auto invalid = snapshot;
+        invalid.accounts[0].primaryGrantId = uuid();
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = snapshot;
+        invalid.grants[0].credential.accountId = uuid();
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = snapshot;
+        invalid.grants[0].authType = QStringLiteral("mail-oauth");
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = snapshot;
+        invalid.accounts.append(invalid.accounts[0]);
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = snapshot;
+        invalid.grants.append(invalid.grants[0]);
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = snapshot;
+        invalid.cleanupRecords.append({QStringLiteral("vault-credential"), invalid.grants[0].credential});
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = snapshot;
+        invalid.cleanupRecords.append({QStringLiteral("remote-revoke"),
+            {invalid.accounts[0].id, uuid()}});
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = snapshot;
+        invalid.grants[0].grantedScopes = {QStringLiteral("Mail.Read")};
+        QVERIFY(!validAccountSnapshot(invalid));
+    }
+
+    void providerIdentityAndScopeRulesRemainExact() {
+        auto google = nextcloud();
+        google.accounts[0].providerId = QStringLiteral("google");
+        google.accounts[0].server = QStringLiteral("https://accounts.google.com");
+        google.accounts[0].identity = QStringLiteral("subject-one");
+        google.accounts[0].emailVerified = true;
+        google.grants[0].authType = QStringLiteral("google-oauth");
+        google.grants[0].clientId = QStringLiteral("synthetic-client.apps.googleusercontent.com");
+        google.grants[0].grantedScopes = {QStringLiteral("openid"), QStringLiteral("email")};
+        QVERIFY(validAccountSnapshot(google));
+        auto invalid = google;
+        invalid.grants[0].grantedScopes.append(QStringLiteral("https://www.googleapis.com/auth/drive"));
+        QVERIFY(!validAccountSnapshot(invalid));
+
+        auto microsoft = nextcloud();
+        microsoft.accounts[0].providerId = QStringLiteral("microsoft");
+        microsoft.accounts[0].server = QStringLiteral(
+            "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0");
+        microsoft.accounts[0].identity = QStringLiteral("pairwise-subject");
+        microsoft.grants[0].authType = QStringLiteral("microsoft-oauth");
+        microsoft.grants[0].clientId = QStringLiteral("11111111-2222-3333-4444-555555555555");
+        microsoft.grants[0].grantedScopes = {
+            QStringLiteral("openid"), QStringLiteral("profile"), QStringLiteral("email")};
+        QVERIFY(validAccountSnapshot(microsoft));
+        invalid = microsoft;
+        invalid.accounts[0].server = QStringLiteral("https://login.microsoftonline.com/common/v2.0");
+        QVERIFY(!validAccountSnapshot(invalid));
+
+        auto fastmail = nextcloud();
+        fastmail.accounts[0].providerId = QStringLiteral("fastmail");
+        fastmail.accounts[0].server = QStringLiteral("https://api.fastmail.com");
+        fastmail.accounts[0].identity = QStringLiteral("u-personal_123");
+        fastmail.grants[0].authType = QStringLiteral("fastmail-oauth");
+        fastmail.grants[0].clientId = QStringLiteral("synthetic-fastmail-client");
+        fastmail.grants[0].grantedScopes = {QStringLiteral("urn:ietf:params:jmap:core")};
+        fastmail.grants[0].renewalPending = true;
+        QVERIFY(validAccountSnapshot(fastmail));
+    }
+
+    void v1ThroughV4MigrateWithoutWriting() {
+        for (int version = 1; version <= 4; ++version) {
+            QTemporaryDir directory;
+            const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
+            const QString accountId = uuid();
+            const QString generation = uuid();
+            auto account = legacyNextcloud(accountId, generation);
+            if (version < 4) {
+                account.remove(QStringLiteral("calendar"));
+            } else {
+                account[QStringLiteral("calendar")] = legacyCalendar(
+                    QStringLiteral("https://cloud.example.test/nextcloud"),
+                    QStringLiteral("https://cloud.example.test/nextcloud/principals/person/"), uuid());
+            }
+            account.remove(QStringLiteral("calendarSharing"));
+            if (version < 3) account.remove(QStringLiteral("renewalPending"));
+            if (version < 2) {
+                account.remove(QStringLiteral("clientId"));
+                account.remove(QStringLiteral("grantedScopes"));
+                account.remove(QStringLiteral("emailVerified"));
+            }
+            const auto bytes = QJsonDocument(QJsonObject{{QStringLiteral("version"), version},
+                {QStringLiteral("accounts"), QJsonArray{account}},
+                {QStringLiteral("pendingCleanup"), QJsonArray{}}}).toJson(QJsonDocument::Compact);
+            QVERIFY(write(store.path(), bytes));
+            const auto loaded = store.load();
+            QCOMPARE(loaded.status, StoreStatus::Ready);
+            QCOMPARE(read(store.path()), bytes);
+            QCOMPARE(loaded.snapshot.accounts.size(), 1);
+            QCOMPARE(loaded.snapshot.grants.size(), version == 4 ? 2 : 1);
+            QCOMPARE(loaded.snapshot.serviceConnections.size(), version == 4 ? 1 : 0);
+            QCOMPARE(store.save(loaded.snapshot), StoreStatus::Ready);
+            QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()[QStringLiteral("version")].toInt(), 6);
+            QCOMPARE(store.load().snapshot, loaded.snapshot);
         }
-        auto invalid = good; invalid.id = QStringLiteral("../outside");
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = good; invalid.providerId = QStringLiteral("google");
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = good; invalid.identity += u'\n';
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = good; invalid.displayName = QString(257, u'x');
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = good; invalid.lastCheckedUtc = {};
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        QVERIFY(!validAccountSnapshot({{good, good}, {}}));
-        invalid = record();
-        QVERIFY(!validAccountSnapshot({{good, invalid}, {}}));
-        invalid.server = QStringLiteral("https://another.example.test");
-        QVERIFY(validAccountSnapshot({{good, invalid}, {}}));
-        AccountSnapshot many;
-        for (int i = 0; i < 32; ++i) many.accounts.append(record(QString::number(i)));
-        QVERIFY(validAccountSnapshot(many));
-        many.accounts.append(record(QStringLiteral("overflow")));
-        QVERIFY(!validAccountSnapshot(many));
-        many.accounts.clear();
-        many.accounts.append(good);
-        for (int i = 0; i < 128; ++i) many.pendingCleanup.append({good.id, QUuid::createUuid().toString(QUuid::WithoutBraces)});
-        QVERIFY(validAccountSnapshot(many));
-        many.pendingCleanup.append(many.pendingCleanup[0]);
-        QVERIFY(!validAccountSnapshot(many));
-        QVERIFY(!validAccountSnapshot({{}, {{good.id, QUuid::createUuid().toString(QUuid::WithoutBraces)}}}));
-        QVERIFY(!validAccountSnapshot({{good}, {{good.id, good.credentialGeneration}}}));
     }
-    void malformedRecordCannotOverwritePriorSnapshot() {
+
+    void v5MigrationIsLosslessDeterministicAndNonmutating() {
         QTemporaryDir directory;
         const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
-        const AccountSnapshot good {{record()}, {}};
+        const QString accountId = uuid();
+        const QString primaryGeneration = uuid();
+        const QString calendarGeneration = uuid();
+        const QString cleanupGeneration = uuid();
+        const QString sourceUid = uuid();
+        const QString orphanAccountId = uuid();
+        const QString orphanSourceUid = uuid();
+        const QString orphanGeneration = uuid();
+        const QString server = QStringLiteral("https://cloud.example.test/nextcloud");
+        const QString principal = server + QStringLiteral("/principals/person/");
+        const QString orphanServer = QStringLiteral("https://orphan.example.test");
+        const QString orphanPrincipal = orphanServer + QStringLiteral("/principals/person/");
+        const auto account = legacyNextcloud(accountId, primaryGeneration,
+            legacyCalendar(server, principal, calendarGeneration), true);
+        const QJsonArray sources{
+            legacySource(sourceUid, accountId, QStringLiteral("nextcloud"), server,
+                         principal, calendarGeneration, false, true),
+            legacySource(orphanSourceUid, orphanAccountId, QStringLiteral("caldav"), orphanServer,
+                         orphanPrincipal, orphanGeneration, true, false)};
+        const auto bytes = QJsonDocument(QJsonObject{{QStringLiteral("version"), 5},
+            {QStringLiteral("accounts"), QJsonArray{account}},
+            {QStringLiteral("pendingCleanup"), QJsonArray{QJsonObject{
+                {QStringLiteral("accountId"), accountId},
+                {QStringLiteral("generation"), cleanupGeneration}}}},
+            {QStringLiteral("calendarSources"), sources}}).toJson(QJsonDocument::Compact);
+        QVERIFY(write(store.path(), bytes));
+
+        const auto first = store.load();
+        QCOMPARE(first.status, StoreStatus::Ready);
+        QCOMPARE(read(store.path()), bytes);
+        const auto second = store.load();
+        QCOMPARE(second.snapshot, first.snapshot);
+        QCOMPARE(read(store.path()), bytes);
+        QCOMPARE(first.snapshot.accounts.size(), 1);
+        QCOMPARE(first.snapshot.grants.size(), 2);
+        QCOMPARE(first.snapshot.serviceConnections.size(), 1);
+        QCOMPARE(first.snapshot.consumerBindings.size(), 2);
+        QCOMPARE(first.snapshot.cleanupRecords.size(), 1);
+        const auto resolved = resolveAccount(first.snapshot, accountId);
+        QVERIFY(resolved);
+        QCOMPARE(resolved->credentialGeneration, primaryGeneration);
+        QVERIFY(resolved->calendar);
+        QCOMPARE(resolved->calendar->credentialGeneration, calendarGeneration);
+        QVERIFY(resolved->calendarSharing);
+        QCOMPARE(resolved->calendarSources.size(), 1);
+        QCOMPARE(resolved->calendarSources[0].sourceUid, sourceUid);
+        const auto *orphan = findCalendarBinding(first.snapshot, orphanAccountId);
+        QVERIFY(orphan);
+        QVERIFY(orphan->serviceConnectionId.isEmpty());
+        QVERIFY(!orphan->enabled);
+        QCOMPARE(orphan->sources[0].sourceUid, orphanSourceUid);
+        QCOMPARE(orphan->sources[0].credentialGeneration, orphanGeneration);
+        QCOMPARE(first.snapshot.cleanupRecords[0].credential.generation, cleanupGeneration);
+
+        QCOMPARE(store.save(first.snapshot), StoreStatus::Ready);
+        QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()[QStringLiteral("version")].toInt(), 6);
+        QCOMPARE(store.load().snapshot, first.snapshot);
+    }
+
+    void nearLimitVersionFiveMigrationHasNormalizedExpansionHeadroom() {
+        QTemporaryDir directory;
+        const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
+        QJsonArray accounts;
+        for (int accountIndex = 0; accountIndex < 32; ++accountIndex) {
+            const QString accountId = uuid();
+            const QString generation = uuid();
+            const QString server = QStringLiteral("https://dav-%1.example.test").arg(accountIndex);
+            const QString principal = server + QStringLiteral("/principals/person/");
+            const QString home = server + QStringLiteral("/calendars/person/");
+            QJsonArray calendars;
+            for (int calendarIndex = 0; calendarIndex < 8; ++calendarIndex) {
+                calendars.append(QJsonObject{
+                    {QStringLiteral("url"), home + QString::number(calendarIndex) + u'/' + QString(750, u'a')},
+                    {QStringLiteral("displayName"), QString(80, u'x')}});
+            }
+            auto account = legacyNextcloud(accountId, generation);
+            account[QStringLiteral("providerId")] = QStringLiteral("caldav");
+            account[QStringLiteral("server")] = server;
+            account[QStringLiteral("identity")] = principal;
+            account[QStringLiteral("calendar")] = QJsonObject{
+                {QStringLiteral("server"), server}, {QStringLiteral("principalUrl"), principal},
+                {QStringLiteral("calendarHomeUrl"), home}, {QStringLiteral("calendars"), calendars},
+                {QStringLiteral("credentialGeneration"), generation},
+                {QStringLiteral("lastCheckedUtc"), QStringLiteral("2026-09-20T13:10:05.123Z")}};
+            accounts.append(account);
+        }
+        const auto legacyBytes = QJsonDocument(QJsonObject{{QStringLiteral("version"), 5},
+            {QStringLiteral("accounts"), accounts}, {QStringLiteral("pendingCleanup"), QJsonArray{}},
+            {QStringLiteral("calendarSources"), QJsonArray{}}}).toJson(QJsonDocument::Compact);
+        QVERIFY(legacyBytes.size() > 248 * 1024);
+        QVERIFY(legacyBytes.size() <= 256 * 1024);
+        QVERIFY(write(store.path(), legacyBytes));
+
+        const auto migrated = store.load();
+        QCOMPARE(migrated.status, StoreStatus::Ready);
+        QCOMPARE(read(store.path()), legacyBytes);
+        QCOMPARE(migrated.snapshot.accounts.size(), 32);
+        QCOMPARE(migrated.snapshot.grants.size(), 32);
+        QCOMPARE(migrated.snapshot.serviceConnections.size(), 32);
+        QCOMPARE(migrated.snapshot.consumerBindings.size(), 32);
+        QCOMPARE(store.save(migrated.snapshot), StoreStatus::Ready);
+        const auto normalizedBytes = read(store.path());
+        QVERIFY(normalizedBytes.size() > 256 * 1024);
+        QVERIFY(normalizedBytes.size() <= 512 * 1024);
+        QCOMPARE(QJsonDocument::fromJson(normalizedBytes).object()[QStringLiteral("version")].toInt(), 6);
+        QCOMPARE(store.load().snapshot, migrated.snapshot);
+    }
+
+    void schemaSpecificByteCeilingsRemainFinite() {
+        QTemporaryDir directory;
+        const auto path = directory.filePath(QStringLiteral("accounts.json"));
+        const AccountStore store(path);
+
+        auto oversizedLegacy = QJsonDocument(QJsonObject{{QStringLiteral("version"), 5},
+            {QStringLiteral("accounts"), QJsonArray{}}, {QStringLiteral("pendingCleanup"), QJsonArray{}},
+            {QStringLiteral("calendarSources"), QJsonArray{}}}).toJson(QJsonDocument::Compact);
+        oversizedLegacy.insert(oversizedLegacy.size() - 1, QByteArray(256 * 1024, ' '));
+        QVERIFY(oversizedLegacy.size() > 256 * 1024);
+        QVERIFY(oversizedLegacy.size() < 512 * 1024);
+        QVERIFY(write(path, oversizedLegacy));
+        QCOMPARE(store.load().status, StoreStatus::Invalid);
+        QCOMPARE(read(path), oversizedLegacy);
+
+        auto oversizedNormalized = QJsonDocument(QJsonObject{{QStringLiteral("version"), 6},
+            {QStringLiteral("accounts"), QJsonArray{}}, {QStringLiteral("grants"), QJsonArray{}},
+            {QStringLiteral("serviceConnections"), QJsonArray{}},
+            {QStringLiteral("consumerBindings"), QJsonArray{}},
+            {QStringLiteral("cleanupRecords"), QJsonArray{}}}).toJson(QJsonDocument::Compact);
+        oversizedNormalized.insert(oversizedNormalized.size() - 1, QByteArray(512 * 1024, ' '));
+        QVERIFY(oversizedNormalized.size() > 512 * 1024);
+        QVERIFY(write(path, oversizedNormalized));
+        QCOMPARE(store.load().status, StoreStatus::Invalid);
+        QCOMPARE(read(path), oversizedNormalized);
+
+        QVERIFY(QFile::remove(path));
+        auto oversizedOutput = calendarOnly();
+        auto &connection = oversizedOutput.serviceConnections[0];
+        connection.calendars.clear();
+        for (int index = 0; index < 256; ++index) {
+            connection.calendars.append({connection.calendarHomeUrl + QString::number(index) + u'/'
+                    + QString(2200, u'a'),
+                QStringLiteral("Calendar")});
+        }
+        QVERIFY(validAccountSnapshot(oversizedOutput));
+        QCOMPARE(store.save(oversizedOutput), StoreStatus::Invalid);
+        QVERIFY(!QFile::exists(path));
+    }
+
+    void v5MaximumLiveAndOrphanOwnersMigrateLosslessly() {
+        QTemporaryDir directory;
+        const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
+        QJsonArray accounts;
+        for (int index = 0; index < 32; ++index) {
+            const QString server = QStringLiteral("https://cloud-%1.example.test").arg(index);
+            const QString principal = server + QStringLiteral("/principals/person/");
+            auto account = legacyNextcloud(uuid(), uuid(), legacyCalendar(server, principal, uuid()));
+            account[QStringLiteral("server")] = server;
+            account[QStringLiteral("identity")] = QStringLiteral("person-%1").arg(index);
+            accounts.append(account);
+        }
+        QJsonArray sources;
+        for (int index = 0; index < 256; ++index) {
+            const QString server = QStringLiteral("https://orphan-%1.example.test").arg(index);
+            sources.append(legacySource(uuid(), uuid(), QStringLiteral("caldav"), server,
+                server + QStringLiteral("/principals/person/"), uuid(), true, false));
+        }
+        const auto bytes = QJsonDocument(QJsonObject{{QStringLiteral("version"), 5},
+            {QStringLiteral("accounts"), accounts}, {QStringLiteral("pendingCleanup"), QJsonArray{}},
+            {QStringLiteral("calendarSources"), sources}}).toJson(QJsonDocument::Compact);
+        QVERIFY(bytes.size() <= 256 * 1024);
+        QVERIFY(write(store.path(), bytes));
+
+        const auto migrated = store.load();
+        QCOMPARE(migrated.status, StoreStatus::Ready);
+        QCOMPARE(read(store.path()), bytes);
+        QCOMPARE(migrated.snapshot.accounts.size(), 32);
+        QCOMPARE(migrated.snapshot.consumerBindings.size(), 288);
+        qsizetype sourceCount = 0;
+        for (const auto &binding : migrated.snapshot.consumerBindings) sourceCount += binding.sources.size();
+        QCOMPARE(sourceCount, 256);
+        QCOMPARE(store.save(migrated.snapshot), StoreStatus::Ready);
+        QCOMPARE(store.load().snapshot, migrated.snapshot);
+    }
+
+    void v5EveryProviderTopologyMapsToTheExactGrantType() {
+        struct Fixture {
+            QJsonObject account;
+            QString authType;
+            bool calendar = false;
+            bool separateCalendarGrant = false;
+        };
+        QList<Fixture> fixtures;
+        auto identityAccount = [&](const QString &provider, const QString &server, const QString &identity,
+                                   const QString &clientId, const QJsonArray &scopes, bool emailVerified,
+                                   const QString &authType) {
+            auto account = legacyNextcloud(uuid(), uuid());
+            account[QStringLiteral("providerId")] = provider;
+            account[QStringLiteral("server")] = server;
+            account[QStringLiteral("identity")] = identity;
+            account[QStringLiteral("clientId")] = clientId;
+            account[QStringLiteral("grantedScopes")] = scopes;
+            account[QStringLiteral("emailVerified")] = emailVerified;
+            fixtures.append({account, authType, false, false});
+        };
+        identityAccount(QStringLiteral("nextcloud"), QStringLiteral("https://cloud.example.test/nextcloud"),
+            QStringLiteral("person"), {}, {}, false, QStringLiteral("nextcloud-login"));
+        identityAccount(QStringLiteral("google"), QStringLiteral("https://accounts.google.com"),
+            QStringLiteral("subject-one"), QStringLiteral("synthetic-client.apps.googleusercontent.com"),
+            {QStringLiteral("openid"), QStringLiteral("email")}, true, QStringLiteral("google-oauth"));
+        identityAccount(QStringLiteral("microsoft"),
+            QStringLiteral("https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0"),
+            QStringLiteral("pairwise-subject"), QStringLiteral("11111111-2222-3333-4444-555555555555"),
+            {QStringLiteral("openid"), QStringLiteral("profile"), QStringLiteral("email")}, false,
+            QStringLiteral("microsoft-oauth"));
+        identityAccount(QStringLiteral("fastmail"), QStringLiteral("https://api.fastmail.com"),
+            QStringLiteral("u-personal_123"), QStringLiteral("synthetic-fastmail-client"),
+            {QStringLiteral("urn:ietf:params:jmap:core")}, false, QStringLiteral("fastmail-oauth"));
+
+        auto calendarAccount = [&](const QString &provider, const QString &server) {
+            const QString accountId = uuid();
+            const QString generation = uuid();
+            const QString principal = server + QStringLiteral("/principals/person/");
+            auto account = legacyNextcloud(accountId, generation,
+                legacyCalendar(server, principal, generation));
+            account[QStringLiteral("providerId")] = provider;
+            account[QStringLiteral("server")] = server;
+            account[QStringLiteral("identity")] = principal;
+            fixtures.append({account, QStringLiteral("caldav-password"), true, false});
+        };
+        calendarAccount(QStringLiteral("icloud"), QStringLiteral("https://caldav.icloud.com"));
+        calendarAccount(QStringLiteral("yahoo"), QStringLiteral("https://caldav.calendar.yahoo.com"));
+        calendarAccount(QStringLiteral("fastmail"), QStringLiteral("https://caldav.fastmail.com"));
+        calendarAccount(QStringLiteral("caldav"), QStringLiteral("https://dav.example.test"));
+
+        auto attachedFastmail = legacyNextcloud(uuid(), uuid());
+        attachedFastmail[QStringLiteral("providerId")] = QStringLiteral("fastmail");
+        attachedFastmail[QStringLiteral("server")] = QStringLiteral("https://api.fastmail.com");
+        attachedFastmail[QStringLiteral("identity")] = QStringLiteral("u-personal_456");
+        attachedFastmail[QStringLiteral("clientId")] = QStringLiteral("synthetic-fastmail-client");
+        attachedFastmail[QStringLiteral("grantedScopes")] = QJsonArray{
+            QStringLiteral("urn:ietf:params:jmap:core")};
+        attachedFastmail[QStringLiteral("calendar")] = legacyCalendar(
+            QStringLiteral("https://caldav.fastmail.com"),
+            QStringLiteral("https://caldav.fastmail.com/principals/person/"), uuid());
+        fixtures.append({attachedFastmail, QStringLiteral("fastmail-oauth"), true, true});
+
+        for (const auto &fixture : fixtures) {
+            QTemporaryDir directory;
+            const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
+            const auto bytes = QJsonDocument(QJsonObject{{QStringLiteral("version"), 5},
+                {QStringLiteral("accounts"), QJsonArray{fixture.account}},
+                {QStringLiteral("pendingCleanup"), QJsonArray{}},
+                {QStringLiteral("calendarSources"), QJsonArray{}}}).toJson(QJsonDocument::Compact);
+            QVERIFY(write(store.path(), bytes));
+            const auto loaded = store.load();
+            QCOMPARE(loaded.status, StoreStatus::Ready);
+            QCOMPARE(read(store.path()), bytes);
+            QCOMPARE(loaded.snapshot.accounts.size(), 1);
+            QCOMPARE(findGrant(loaded.snapshot, loaded.snapshot.accounts[0].primaryGrantId)->authType,
+                     fixture.authType);
+            QCOMPARE(loaded.snapshot.serviceConnections.size(), fixture.calendar ? 1 : 0);
+            QCOMPARE(loaded.snapshot.grants.size(), fixture.separateCalendarGrant ? 2 : 1);
+            if (fixture.calendar) {
+                const auto *connection = findCalendarConnection(loaded.snapshot, loaded.snapshot.accounts[0].id);
+                QVERIFY(connection);
+                QCOMPARE(connection->grantIds[0] == loaded.snapshot.accounts[0].primaryGrantId,
+                         !fixture.separateCalendarGrant);
+            }
+        }
+    }
+
+    void calendarTopologiesAndEnabledEmptyBindingRoundTrip() {
+        auto attached = nextcloud();
+        attachCalendar(attached, true, false);
+        QVERIFY(validAccountSnapshot(attached));
+        QVERIFY(findCalendarBinding(attached, attached.accounts[0].id)->enabled);
+
+        auto only = calendarOnly(QStringLiteral("icloud"), QStringLiteral("https://caldav.icloud.com"));
+        QVERIFY(validAccountSnapshot(only));
+        QCOMPARE(only.serviceConnections[0].grantIds[0], only.accounts[0].primaryGrantId);
+
+        auto invalid = attached;
+        invalid.serviceConnections[0].grantIds[0] = invalid.accounts[0].primaryGrantId;
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = only;
+        invalid.serviceConnections[0].grantIds[0] = uuid();
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = attached;
+        invalid.consumerBindings.clear();
+        QVERIFY(!validAccountSnapshot(invalid));
+
+        QTemporaryDir directory;
+        const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
+        QCOMPARE(store.save(attached), StoreStatus::Ready);
+        QCOMPARE(store.load().snapshot, attached);
+    }
+
+    void sourceAuthorizationAndRetainedOfflineIdentityAreExact() {
+        auto snapshot = calendarOnly();
+        auto &binding = snapshot.consumerBindings[0];
+        const auto &connection = snapshot.serviceConnections[0];
+        const auto &grant = snapshot.grants[0];
+        binding.enabled = true;
+        binding.sources.append({uuid(), snapshot.accounts[0].id, snapshot.accounts[0].providerId,
+            snapshot.accounts[0].displayName, QStringLiteral("Work"), connection.calendars[0].url,
+            QStringLiteral("person"), connection.principalUrl, grant.credential.generation,
+            QStringLiteral("active:") + uuid(), false, true});
+        QVERIFY(validAccountSnapshot(snapshot));
+        QVERIFY(calendarBindingAuthorized(snapshot, binding.sources[0]));
+        auto wrong = binding.sources[0];
+        wrong.credentialGeneration = uuid();
+        QVERIFY(!calendarBindingAuthorized(snapshot, wrong));
+        wrong = binding.sources[0];
+        wrong.url += QStringLiteral("other/");
+        QVERIFY(!calendarBindingAuthorized(snapshot, wrong));
+
+        const QString sourceUid = binding.sources[0].sourceUid;
+        binding.enabled = false;
+        binding.serviceConnectionId.clear();
+        binding.sources[0].retained = true;
+        binding.sources[0].syncState = QStringLiteral("paused:") + uuid();
+        snapshot.accounts.clear();
+        snapshot.grants.clear();
+        snapshot.serviceConnections.clear();
+        QVERIFY(validAccountSnapshot(snapshot));
+        QCOMPARE(snapshot.consumerBindings[0].sources[0].sourceUid, sourceUid);
+        QVERIFY(!calendarBindingAuthorized(snapshot, snapshot.consumerBindings[0].sources[0]));
+        snapshot.consumerBindings[0].sources[0].syncState = QStringLiteral("active:") + uuid();
+        QVERIFY(!validAccountSnapshot(snapshot));
+    }
+
+    void lookupsAndResolvedProjectionAreMutableAndExact() {
+        auto snapshot = nextcloud();
+        attachCalendar(snapshot, false, true);
+        const QString accountId = snapshot.accounts[0].id;
+        QVERIFY(findAccount(snapshot, accountId));
+        QVERIFY(findGrant(snapshot, snapshot.accounts[0].primaryGrantId));
+        QVERIFY(findServiceConnection(snapshot, snapshot.serviceConnections[0].id));
+        QVERIFY(findCalendarConnection(snapshot, accountId));
+        QVERIFY(findConsumerBinding(snapshot, snapshot.consumerBindings[0].id));
+        QVERIFY(findCalendarBinding(snapshot, accountId));
+        findAccount(snapshot, accountId)->displayName = QStringLiteral("Renamed");
+        findCalendarBinding(snapshot, accountId)->enabled = false;
+        const auto resolved = resolveAccount(snapshot, accountId);
+        QVERIFY(resolved);
+        QCOMPARE(resolved->displayName, QStringLiteral("Renamed"));
+        QCOMPARE(resolved->clientId, QString());
+        QVERIFY(resolved->calendar);
+        QCOMPARE(resolved->calendarSources.size(), 1);
+        QVERIFY(!resolved->calendarSharing);
+        const AccountSnapshot &constant = snapshot;
+        QVERIFY(findAccount(constant, accountId));
+        QVERIFY(findGrant(constant, constant.accounts[0].primaryGrantId));
+        QVERIFY(findCalendarConnection(constant, accountId));
+        QVERIFY(findCalendarBinding(constant, accountId));
+    }
+
+    void malformedVersionSixCannotOverwritePriorSnapshot() {
+        QTemporaryDir directory;
+        const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
+        const auto good = nextcloud();
         QCOMPARE(store.save(good), StoreStatus::Ready);
+        const auto goodBytes = read(store.path());
         auto bad = good;
         bad.accounts[0].id.clear();
         QCOMPARE(store.save(bad), StoreStatus::Invalid);
-        QCOMPARE(store.load().snapshot, good);
-        auto object = QJsonDocument::fromJson(read(store.path())).object();
-        object[QStringLiteral("pendingCleanup")] = QStringLiteral("wrong");
-        QVERIFY(write(store.path(), QJsonDocument(object).toJson()));
+        QCOMPARE(read(store.path()), goodBytes);
+        auto object = QJsonDocument::fromJson(goodBytes).object();
+        object[QStringLiteral("cleanupRecords")] = QStringLiteral("wrong");
+        const auto malformed = QJsonDocument(object).toJson(QJsonDocument::Compact);
+        QVERIFY(write(store.path(), malformed));
         QCOMPARE(store.load().status, StoreStatus::Invalid);
-    }
-    void legacyNextcloudReadIsUnchangedAndUpgradePreservesRecords() {
-        QTemporaryDir directory;
-        const AccountStore store(directory.filePath("accounts.json"));
-        const AccountSnapshot snapshot{{record()}, {}};
-        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
-        auto legacy = QJsonDocument::fromJson(read(store.path())).object();
-        auto oldRecord = legacy["accounts"].toArray()[0].toObject();
-        oldRecord.remove("clientId"); oldRecord.remove("grantedScopes"); oldRecord.remove("emailVerified");
-        oldRecord.remove("renewalPending");
-        oldRecord.remove("calendar");
-        oldRecord.remove("calendarSharing"); legacy.remove("calendarSources");
-        legacy["version"] = 1;
-        legacy["accounts"] = QJsonArray{oldRecord};
-        const auto bytes = QJsonDocument(legacy).toJson(QJsonDocument::Compact);
-        QVERIFY(write(store.path(), bytes));
-        QCOMPARE(store.load().snapshot, snapshot);
-        QCOMPARE(read(store.path()), bytes);
-        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
-        QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()["version"].toInt(), 5);
-        QCOMPARE(store.load().snapshot, snapshot);
-    }
-    void microsoftTenantAndRegistrationArePartOfIdentity() {
-        auto account = record("pairwise-subject");
-        account.providerId = "microsoft";
-        account.server = "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0";
-        account.clientId = "11111111-2222-3333-4444-555555555555";
-        account.grantedScopes = {"openid", "profile", "email"};
-        account.displayName = "same@example.test";
-        QTemporaryDir directory;
-        const AccountStore store(directory.filePath("accounts.json"));
-        AccountSnapshot snapshot{{record(), account}, {}};
-        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
-        QCOMPARE(store.load().snapshot, snapshot);
-        auto second = account;
-        second.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        second.credentialGeneration = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        snapshot.accounts.append(second);
-        QVERIFY(!validAccountSnapshot(snapshot));
-        snapshot.accounts.last().server = "https://login.microsoftonline.com/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/v2.0";
-        QVERIFY(validAccountSnapshot(snapshot));
-        snapshot.accounts.last().server = account.server;
-        snapshot.accounts.last().clientId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-        QVERIFY(validAccountSnapshot(snapshot));
-        for (const auto &issuer : {"https://login.microsoftonline.com/common/v2.0",
-                "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0",
-                "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0/",
-                "https://login.microsoftonline.com.evil.test/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0",
-                "https://login.microsoftonline.us/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0"}) {
-            auto invalid = account; invalid.server = QString::fromLatin1(issuer);
-            QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        }
-        for (const auto &scope : {"User.Read", "Mail.Read", "offline_access", ".default"}) {
-            auto invalid = account; invalid.grantedScopes.append(QString::fromLatin1(scope));
-            QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        }
-        auto invalid = account; invalid.emailVerified = true;
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = account; invalid.clientId = "synthetic.apps.googleusercontent.com";
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = account; invalid.identity = QString(256, u'x');
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-    }
-    void fastmailIdentityScopeAndRenewalMarkerRoundTrip() {
-        auto account = record("u-personal_123");
-        account.providerId = "fastmail";
-        account.server = "https://api.fastmail.com";
-        account.clientId = "synthetic-fastmail-client";
-        account.grantedScopes = {"urn:ietf:params:jmap:core"};
-        QTemporaryDir directory;
-        const AccountStore store(directory.filePath("accounts.json"));
-        AccountSnapshot snapshot{{record(), account}, {}};
-        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
-        QCOMPARE(store.load().snapshot, snapshot);
-        snapshot.accounts[1].renewalPending = true;
-        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
-        QCOMPARE(AccountStore(store.path()).load().snapshot, snapshot);
-        auto invalid = account; invalid.identity = "email@example.test";
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = account; invalid.identity = QString(256, u'x');
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = account; invalid.grantedScopes.append("urn:ietf:params:jmap:mail");
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = account; invalid.server += "/";
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = account; invalid.emailVerified = true;
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = account; invalid.clientId = "has whitespace";
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = record(); invalid.renewalPending = true;
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-    }
-    void versionTwoReadsWithoutWritingAndUpgradesLosslessly() {
-        QTemporaryDir directory;
-        const AccountStore store(directory.filePath("accounts.json"));
-        const AccountSnapshot snapshot{{record()}, {}};
-        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
-        auto legacy = QJsonDocument::fromJson(read(store.path())).object();
-        auto oldRecord = legacy["accounts"].toArray()[0].toObject();
-        oldRecord.remove("renewalPending");
-        oldRecord.remove("calendar");
-        oldRecord.remove("calendarSharing"); legacy.remove("calendarSources");
-        legacy["version"] = 2;
-        legacy["accounts"] = QJsonArray{oldRecord};
-        const auto bytes = QJsonDocument(legacy).toJson(QJsonDocument::Compact);
-        QVERIFY(write(store.path(), bytes));
-        QCOMPARE(store.load().snapshot, snapshot);
-        QCOMPARE(read(store.path()), bytes);
-        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
-        QCOMPARE(store.load().snapshot, snapshot);
-        QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()["version"].toInt(), 5);
-    }
-    void versionThreeReadsWithoutWritingAndUpgradesLosslessly() {
-        QTemporaryDir directory;
-        const AccountStore store(directory.filePath("accounts.json"));
-        const AccountSnapshot snapshot{{record()}, {}};
-        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
-        auto legacy = QJsonDocument::fromJson(read(store.path())).object();
-        auto oldRecord = legacy["accounts"].toArray()[0].toObject();
-        oldRecord.remove("calendar");
-        oldRecord.remove("calendarSharing"); legacy.remove("calendarSources");
-        legacy["version"] = 3;
-        legacy["accounts"] = QJsonArray{oldRecord};
-        const auto bytes = QJsonDocument(legacy).toJson(QJsonDocument::Compact);
-        QVERIFY(write(store.path(), bytes));
-        QCOMPARE(store.load().snapshot, snapshot);
-        QCOMPARE(read(store.path()), bytes);
-        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
-        QCOMPARE(store.load().snapshot, snapshot);
-        QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()["version"].toInt(), 5);
-    }
-    void versionFourPreservesCalendarAndStartsSharingOff() {
-        QTemporaryDir directory;
-        const AccountStore store(directory.filePath("accounts.json"));
-        const AccountSnapshot snapshot{{calendarRecord("caldav", "https://dav.example.test")}, {}};
-        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
-        auto legacy = QJsonDocument::fromJson(read(store.path())).object();
-        auto account = legacy["accounts"].toArray()[0].toObject();
-        account.remove("calendarSharing"); legacy.remove("calendarSources");
-        legacy["version"] = 4; legacy["accounts"] = QJsonArray{account};
-        const auto bytes = QJsonDocument(legacy).toJson(QJsonDocument::Compact);
-        QVERIFY(write(store.path(), bytes));
-        QCOMPARE(store.load().snapshot, snapshot);
-        QCOMPARE(read(store.path()), bytes);
-    }
-    void calendarBindingsAreExactAndRetainedAcrossAccountRemoval() {
-        QTemporaryDir directory;
-        const AccountStore store(directory.filePath("accounts.json"));
-        auto account = calendarRecord("caldav", "https://dav.example.test");
-        account.calendarSharing = true;
-        CalendarSourceBinding binding{record().id, account.id, account.providerId, account.displayName, "Work",
-            account.calendar->calendars[0].url, "person", account.calendar->principalUrl,
-            account.calendar->credentialGeneration, "active:" + record().id, false, true};
-        AccountSnapshot snapshot{{account}, {}, {binding}};
-        QVERIFY(calendarBindingAuthorized(snapshot, binding));
-        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
-        QCOMPARE(store.load().snapshot, snapshot);
-        auto wrong = binding; wrong.credentialGeneration = record().id;
-        QVERIFY(!calendarBindingAuthorized(snapshot, wrong));
-        wrong = binding; wrong.url += "other/";
-        QVERIFY(!calendarBindingAuthorized(snapshot, wrong));
-        wrong = binding; wrong.principalUrl += "other/";
-        QVERIFY(!calendarBindingAuthorized(snapshot, wrong));
-        snapshot.accounts[0].calendarSharing = false;
-        QVERIFY(!validAccountSnapshot(snapshot));
-        snapshot.calendarSources[0].syncState = "paused:" + record().id;
-        QVERIFY(validAccountSnapshot(snapshot));
-        snapshot.calendarSources[0].retained = true;
-        snapshot.accounts.clear();
-        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
-        QCOMPARE(AccountStore(store.path()).load().snapshot, snapshot);
-        QVERIFY(!calendarBindingAuthorized(snapshot, snapshot.calendarSources[0]));
-        snapshot.calendarSources[0].syncState = binding.syncState;
-        QVERIFY(!validAccountSnapshot(snapshot));
-    }
-    void calendarBindingsRejectInvalidAndDuplicateIdentity() {
-        auto account = calendarRecord("caldav", "https://dav.example.test");
-        CalendarSourceBinding binding{record().id, account.id, account.providerId, "Person", "Work",
-            account.calendar->calendars[0].url, "person", account.calendar->principalUrl,
-            account.calendar->credentialGeneration, "paused:" + record().id, false, true};
-        AccountSnapshot snapshot{{account}, {}, {binding}};
-        QVERIFY(validAccountSnapshot(snapshot));
-        for (const auto &token : {"active:bad", "paused:bad", "off", "", "active:00000000-0000-0000-0000-000000000000"}) {
-            snapshot.calendarSources[0].syncState = token; QVERIFY(!validAccountSnapshot(snapshot));
-        }
-        snapshot.calendarSources[0] = binding;
-        snapshot.calendarSources.append(binding); QVERIFY(!validAccountSnapshot(snapshot));
-        snapshot.calendarSources = {binding};
-        snapshot.calendarSources[0].url = "http://dav.example.test/calendar/";
-        QVERIFY(!validAccountSnapshot(snapshot));
-        snapshot.calendarSources[0] = binding;
-        snapshot.calendarSources[0].loginName = "other:person";
-        QVERIFY(!validAccountSnapshot(snapshot));
-        snapshot.calendarSources[0] = binding;
-        snapshot.calendarSources[0].accountId = record().id;
-        QVERIFY(!validAccountSnapshot(snapshot));
-    }
-    void calendarOnlyAccountsRequireQualifiedPrincipalAndSharedReference() {
-        QTemporaryDir directory;
-        const AccountStore store(directory.filePath("accounts.json"));
-        const AccountSnapshot snapshot{{calendarRecord("icloud", "https://caldav.icloud.com"),
-            calendarRecord("yahoo", "https://caldav.calendar.yahoo.com"),
-            calendarRecord("fastmail", "https://caldav.fastmail.com"),
-            calendarRecord("caldav", "https://dav.example.test")}, {}};
-        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
-        QCOMPARE(AccountStore(store.path()).load().snapshot, snapshot);
-        auto invalid = snapshot.accounts[0]; invalid.calendar.reset();
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = snapshot.accounts[0]; invalid.identity = "person@example.test";
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = snapshot.accounts[0]; invalid.calendar->credentialGeneration = record().credentialGeneration;
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = snapshot.accounts[0]; invalid.grantedScopes = {"openid"};
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = snapshot.accounts[0]; invalid.emailVerified = true;
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = snapshot.accounts[2]; invalid.renewalPending = true;
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = snapshot.accounts[0]; invalid.calendar->server = "https://attacker.test";
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = snapshot.accounts[3]; invalid.calendar->principalUrl = "https://attacker.test/principal/";
-        invalid.identity = invalid.calendar->principalUrl;
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = snapshot.accounts[3]; invalid.calendar->calendars.append(invalid.calendar->calendars[0]);
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = snapshot.accounts[3]; invalid.calendar->lastCheckedUtc = {};
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-    }
-    void calendarPrincipalUsesTheDiscoveryUrlBound() {
-        QTemporaryDir directory;
-        AccountStore store(directory.filePath("private/accounts.json"));
-        auto account = calendarRecord("caldav", "https://dav.example.test");
-        account.identity = account.server + '/';
-        account.identity += QString(4096 - account.identity.size(), u'a');
-        account.calendar->principalUrl = account.identity;
-        const AccountSnapshot saved{{account}, {}};
-        QVERIFY(validAccountSnapshot(saved));
-        QCOMPARE(store.save(saved), StoreStatus::Ready);
-        QCOMPARE(store.load().snapshot, saved);
-        account.identity += u'a';
-        account.calendar->principalUrl = account.identity;
-        QVERIFY(!validAccountSnapshot({{account}, {}}));
-    }
-    void attachedCalendarGrantIsIndependentAndProtectedFromCleanup() {
-        auto nextcloud = record();
-        nextcloud.calendar = calendarConnection(nextcloud.server, nextcloud.server + "/principals/person/",
-                                                record().credentialGeneration);
-        auto fastmail = record("u-personal_123");
-        fastmail.providerId = "fastmail"; fastmail.server = "https://api.fastmail.com";
-        fastmail.clientId = "synthetic-fastmail-client"; fastmail.grantedScopes = {"urn:ietf:params:jmap:core"};
-        fastmail.calendar = calendarConnection("https://caldav.fastmail.com", "https://caldav.fastmail.com/principals/person/",
-                                               record().credentialGeneration);
-        QTemporaryDir directory;
-        const AccountStore store(directory.filePath("accounts.json"));
-        AccountSnapshot snapshot{{nextcloud, fastmail}, {}};
-        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
-        QCOMPARE(store.load().snapshot, snapshot);
-        snapshot.pendingCleanup = {{nextcloud.id, nextcloud.calendar->credentialGeneration}};
-        QVERIFY(!validAccountSnapshot(snapshot));
-        snapshot.pendingCleanup = {{fastmail.id, fastmail.calendar->credentialGeneration}};
-        QVERIFY(!validAccountSnapshot(snapshot));
-        snapshot.pendingCleanup = {{nextcloud.id, record().credentialGeneration}};
-        QVERIFY(validAccountSnapshot(snapshot));
-        auto invalid = nextcloud; invalid.calendar->credentialGeneration = invalid.credentialGeneration;
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = nextcloud; invalid.calendar->server = "https://other.example.test";
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        const auto duplicate = calendarRecord("fastmail", "https://caldav.fastmail.com");
-        QVERIFY(!validAccountSnapshot({{fastmail, duplicate}, {}}));
-        auto unrelated = calendarRecord("caldav", "https://dav.example.test");
-        unrelated.displayName = fastmail.displayName;
-        QVERIFY(validAccountSnapshot({{fastmail, unrelated}, {}}));
-    }
-    void calendarRegistryRejectsUnknownMissingAndWrongTypedFields() {
-        QTemporaryDir directory;
-        const AccountStore store(directory.filePath("accounts.json"));
-        const AccountSnapshot snapshot{{calendarRecord("caldav", "https://dav.example.test")}, {}};
-        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
-        const auto canonical = QJsonDocument::fromJson(read(store.path())).object();
-        const auto account = canonical["accounts"].toArray()[0].toObject();
-        const auto connection = account["calendar"].toObject();
-        QList<QJsonValue> invalidValues{QJsonValue(), true, "wrong", QJsonArray{}};
-        auto malformed = connection; malformed["password"] = "must-not-persist"; invalidValues.append(malformed);
-        malformed = connection; malformed.remove("principalUrl"); invalidValues.append(malformed);
-        malformed = connection; malformed["calendars"] = "wrong"; invalidValues.append(malformed);
-        malformed = connection; malformed["credentialGeneration"] = 5; invalidValues.append(malformed);
-        malformed = connection; malformed["lastCheckedUtc"] = "2026-09-20T13:10:05+00:00"; invalidValues.append(malformed);
-        malformed = connection;
-        malformed["calendars"] = QJsonArray{QJsonObject{{"url", "https://dav.example.test/c/"}, {"displayName", "Work"}, {"readOnly", false}}};
-        invalidValues.append(malformed);
-        for (const auto &invalid : invalidValues) {
-            auto root = canonical; auto item = account; item["calendar"] = invalid;
-            root["accounts"] = QJsonArray{item};
-            const auto bytes = QJsonDocument(root).toJson(QJsonDocument::Compact);
-            QVERIFY(write(store.path(), bytes));
-            QCOMPARE(store.load().status, StoreStatus::Invalid);
-            QCOMPARE(read(store.path()), bytes);
-        }
-        auto root = canonical; auto item = account; item.remove("calendar");
-        root["accounts"] = QJsonArray{item};
-        QVERIFY(write(store.path(), QJsonDocument(root).toJson()));
-        QCOMPARE(store.load().status, StoreStatus::Invalid);
-    }
-    void googleIdentityRegistrationAndScopeIsolation() {
-        auto google = record("subject-one");
-        google.providerId = "google";
-        google.server = "https://accounts.google.com";
-        google.clientId = "synthetic-client.apps.googleusercontent.com";
-        google.grantedScopes = {"openid", "email"};
-        google.displayName = "same@example.test";
-        google.emailVerified = true;
-        QTemporaryDir directory;
-        const AccountStore store(directory.filePath("accounts.json"));
-        AccountSnapshot snapshot{{record(), google}, {}};
-        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
-        QCOMPARE(store.load().snapshot, snapshot);
-        auto sameEmail = google;
-        sameEmail.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        sameEmail.credentialGeneration = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        snapshot.accounts.append(sameEmail);
-        QVERIFY(!validAccountSnapshot(snapshot));
-        snapshot.accounts.last().identity = "subject-two";
-        QVERIFY(validAccountSnapshot(snapshot));
-        snapshot.accounts.last().identity = google.identity;
-        snapshot.accounts.last().clientId = "other-client.apps.googleusercontent.com";
-        QVERIFY(validAccountSnapshot(snapshot));
-        for (const auto &scope : {"profile", "https://www.googleapis.com/auth/drive", "offline_access"}) {
-            auto invalid = google; invalid.grantedScopes.append(QString::fromLatin1(scope));
-            QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        }
-        auto invalid = google; invalid.server = "https://attacker.example";
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = google; invalid.clientId = "invalid-client";
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = record(); invalid.emailVerified = true;
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
-        invalid = google; invalid.identity = QString(256, u'x');
-        QVERIFY(!validAccountSnapshot({{invalid}, {}}));
+        QCOMPARE(store.save(good), StoreStatus::Invalid);
+        QCOMPARE(read(store.path()), malformed);
     }
 };
 

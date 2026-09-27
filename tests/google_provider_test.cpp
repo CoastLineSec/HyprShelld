@@ -167,8 +167,8 @@ QByteArray userInfo(const QString &id = subject) {
   return json({{QStringLiteral("sub"), id}, {QStringLiteral("email"), email},
                 {QStringLiteral("email_verified"), true}});
 }
-Accounts::AccountRecord account() {
-  Accounts::AccountRecord value;
+Accounts::ResolvedAccount account() {
+  Accounts::ResolvedAccount value;
   value.providerId = QStringLiteral("google");
   value.server = QStringLiteral("https://accounts.google.com");
   value.identity = subject;

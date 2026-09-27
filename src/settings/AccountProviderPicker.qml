@@ -23,6 +23,18 @@ FocusScope {
     function available(index) {
         return index === 0 || (index === 1 ? googleAvailable : index === 2 ? microsoftAvailable : index === 3 ? fastmailAvailable || caldavAvailable : caldavAvailable);
     }
+    function methodText(index) {
+        if (!available(index)) return qsTr("Build setup needed");
+        if (index === 3 && fastmailAvailable && caldavAvailable) return qsTr("App password or browser sign-in");
+        if ((index === 3 && caldavAvailable) || index >= 4) return qsTr("App password");
+        return qsTr("Browser sign-in");
+    }
+    function methodDescription(index) {
+        if (!available(index)) return qsTr("Connection unavailable in this build; select for details");
+        if (index === 3 && fastmailAvailable && caldavAvailable) return qsTr("Calendar app password or browser sign-in available");
+        if ((index === 3 && caldavAvailable) || index >= 4) return qsTr("Calendar connection with an app password");
+        return qsTr("Browser sign-in available");
+    }
     function select(index) {
         currentIndex = Math.max(0, Math.min(providers.length - 1, index));
         choices.itemAt(currentIndex).forceActiveFocus();
@@ -65,7 +77,7 @@ FocusScope {
                 onActiveFocusChanged: if (activeFocus) root.focused(this)
                 Accessible.role: Accessible.RadioButton
                 Accessible.name: root.names[index]
-                Accessible.description: root.available(index) ? index >= 3 && root.caldavAvailable ? qsTr("Calendar connection with an app password") : qsTr("Browser sign-in available") : qsTr("Connection unavailable in this build; select for details")
+                Accessible.description: root.methodDescription(index)
                 onClicked: root.select(index)
                 background: Rectangle {
                     radius: 12
@@ -93,9 +105,9 @@ FocusScope {
                             wrapMode: Text.Wrap
                         }
                         Label {
+                            objectName: "accountProviderMethod-" + choice.modelData
                             Layout.fillWidth: true
-                            text: !root.available(choice.index) ? qsTr("Build setup needed")
-                                : choice.index >= 3 && root.caldavAvailable ? qsTr("App password") : qsTr("Browser sign-in")
+                            text: root.methodText(choice.index)
                             font.pixelSize: 11
                             color: choice.checked ? ShellTheme.primaryContainerForeground : ShellTheme.onSurfaceMuted
                             wrapMode: Text.Wrap

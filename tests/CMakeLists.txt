@@ -329,6 +329,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/OnlineAccountsPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/AccountProviderIcon.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/AccountProviderPicker.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/AccountServiceCard.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/PermissionsPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/RuleDecimalField.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/RuleOptionalField.qml"

@@ -118,7 +118,7 @@ void GoogleProvider::begin() {
   emit authorizationRequired(url);
 }
 
-void GoogleProvider::check(const Accounts::AccountRecord &account,
+void GoogleProvider::check(const Accounts::ResolvedAccount &account,
                            const Accounts::Credential &credential) {
   cancel();
   if (!configured() || account.clientId != options_.clientId) {

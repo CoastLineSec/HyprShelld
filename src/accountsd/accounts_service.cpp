@@ -11,6 +11,7 @@
 #include <QJsonObject>
 #include <QRunnable>
 #include <QUuid>
+#include <utility>
 
 namespace HyprShelld {
 using namespace Accounts;
@@ -25,7 +26,7 @@ bool calendarAccount(const QString &provider) {
 bool calendarProvider(const QString &provider) {
     return calendarAccount(provider) || provider == "nextcloud" || provider == "fastmail";
 }
-bool calendarAccount(const AccountRecord &account) {
+bool calendarAccount(const ResolvedAccount &account) {
     return calendarAccount(account.providerId) || (account.providerId == "fastmail" && account.clientId.isEmpty());
 }
 bool calendarInput(const QString &login, const QString &password) {
@@ -37,14 +38,154 @@ bool calendarInput(const QString &login, const QString &password) {
             || character == QChar::ParagraphSeparator) return false;
     return true;
 }
+
+QList<CalendarSourceBinding> calendarSources(const AccountSnapshot &snapshot) {
+    QList<CalendarSourceBinding> result;
+    for (const auto &binding : snapshot.consumerBindings)
+        if (binding.consumer == "eds-calendar") result.append(binding.sources);
+    return result;
+}
+
+qsizetype calendarSourceCount(const AccountSnapshot &snapshot) {
+    qsizetype result = 0;
+    for (const auto &binding : snapshot.consumerBindings)
+        if (binding.consumer == "eds-calendar") result += binding.sources.size();
+    return result;
+}
+
+QString authTypeFor(const QString &provider, bool calendarCredential) {
+    if (calendarCredential) return QStringLiteral("caldav-password");
+    if (provider == "nextcloud") return QStringLiteral("nextcloud-login");
+    if (provider == "google") return QStringLiteral("google-oauth");
+    if (provider == "microsoft") return QStringLiteral("microsoft-oauth");
+    if (provider == "fastmail") return QStringLiteral("fastmail-oauth");
+    return QStringLiteral("caldav-password");
+}
+
+void eraseAccountGraph(AccountSnapshot &snapshot, const QString &accountId) {
+    snapshot.accounts.removeIf([&](const AccountRecord &value) { return value.id == accountId; });
+    snapshot.grants.removeIf([&](const AuthorizationGrant &value) { return value.accountId == accountId; });
+    snapshot.serviceConnections.removeIf([&](const ServiceConnection &value) { return value.accountId == accountId; });
+    snapshot.consumerBindings.removeIf([&](const ConsumerBinding &value) { return value.accountId == accountId; });
+    snapshot.cleanupRecords.removeIf([&](const CleanupRecord &value) { return value.credential.accountId == accountId; });
+}
+
+void detachAccountGraph(AccountSnapshot &snapshot, const QString &accountId) {
+    snapshot.accounts.removeIf([&](const AccountRecord &value) { return value.id == accountId; });
+    snapshot.grants.removeIf([&](const AuthorizationGrant &value) { return value.accountId == accountId; });
+    snapshot.serviceConnections.removeIf([&](const ServiceConnection &value) { return value.accountId == accountId; });
+    snapshot.cleanupRecords.removeIf([&](const CleanupRecord &value) { return value.credential.accountId == accountId; });
+    for (auto &binding : snapshot.consumerBindings) if (binding.accountId == accountId) {
+        binding.enabled = false;
+        binding.serviceConnectionId.clear();
+        for (auto &source : binding.sources) source.retained = true;
+    }
+    snapshot.consumerBindings.removeIf([&](const ConsumerBinding &binding) {
+        return binding.accountId == accountId && binding.sources.isEmpty();
+    });
+}
+
+struct ServiceState {
+    QString providerCapability = QStringLiteral("unknown");
+    QString implementation = QStringLiteral("not-implemented");
+    QString readiness = QStringLiteral("not-applicable");
+    QString authorization = QStringLiteral("not-applicable");
+    QString validation = QStringLiteral("not-checked");
+    QString lastValidated;
+    QString connectionErrorCode;
+    bool consumerEnabled = false;
+    QString consumerState = QStringLiteral("unavailable");
+    QString syncHealth = QStringLiteral("not-running");
+    QString consumerErrorCode;
+
+    QJsonObject json() const {
+        return {{"providerCapability", providerCapability}, {"implementation", implementation},
+            {"readiness", readiness}, {"authorization", authorization}, {"validation", validation},
+            {"lastValidated", lastValidated}, {"connectionErrorCode", connectionErrorCode},
+            {"consumerEnabled", consumerEnabled}, {"consumerState", consumerState},
+            {"syncHealth", syncHealth}, {"consumerErrorCode", consumerErrorCode}};
+    }
+};
+
+QString offeredService(const QString &provider, const QString &kind) {
+    if (kind == "calendar") return QStringLiteral("available");
+    if (kind == "email") {
+        if (provider == "caldav") return QStringLiteral("not-offered");
+        if (provider == "nextcloud") return QStringLiteral("conditional");
+        return QStringLiteral("available");
+    }
+    if (provider == "yahoo" || provider == "caldav") return QStringLiteral("not-offered");
+    return provider == "icloud" ? QStringLiteral("conditional") : QStringLiteral("available");
+}
+
+QJsonObject serviceStates(const ResolvedAccount &account, const QString &calendarState,
+                          const QString &sharingState, const QString &sharingError,
+                          bool storeReady, bool caldavReady, bool sharingReady) {
+    ServiceState calendar;
+    calendar.providerCapability = offeredService(account.providerId, QStringLiteral("calendar"));
+    const bool calendarImplemented = calendarProvider(account.providerId);
+    calendar.implementation = calendarImplemented ? QStringLiteral("implemented") : QStringLiteral("not-implemented");
+    calendar.readiness = calendarImplemented ? (storeReady && caldavReady ? QStringLiteral("ready")
+                                                                            : QStringLiteral("dependency-unavailable"))
+                                               : QStringLiteral("not-applicable");
+    if (!storeReady) calendar.authorization = QStringLiteral("unknown");
+    else if (account.removalPending) calendar.authorization = QStringLiteral("removal-pending");
+    else if (account.calendar) calendar.authorization = calendarState == "reconnect-required"
+        ? QStringLiteral("reconnect-required") : QStringLiteral("authorized");
+    else calendar.authorization = calendar.providerCapability == "not-offered"
+        ? QStringLiteral("not-applicable") : QStringLiteral("not-authorized");
+    if (account.calendar) {
+        calendar.lastValidated = account.calendar->lastCheckedUtc.toUTC().toString(Qt::ISODateWithMs);
+        calendar.validation = !storeReady ? QStringLiteral("failed")
+            : calendarState == "connected" ? QStringLiteral("valid")
+            : calendarState == "offline" ? QStringLiteral("offline")
+            : calendarState == "vault-locked" || calendarState == "reconnect-required" ? QStringLiteral("blocked")
+            : calendarState == "storage-error" ? QStringLiteral("failed") : QStringLiteral("not-checked");
+        if (!storeReady) calendar.connectionErrorCode = QStringLiteral("storage-error");
+        else if (calendarState == "offline" || calendarState == "vault-locked"
+            || calendarState == "reconnect-required" || calendarState == "storage-error")
+            calendar.connectionErrorCode = calendarState;
+        calendar.consumerEnabled = account.calendarSharing;
+        calendar.consumerState = storeReady && sharingReady ? sharingState : QStringLiteral("unavailable");
+        calendar.consumerErrorCode = storeReady && sharingReady ? sharingError
+            : account.calendarSharing ? QStringLiteral("storage-error") : QString();
+        calendar.syncHealth = !storeReady || !sharingReady
+            ? (account.calendarSharing ? QStringLiteral("blocked") : QStringLiteral("not-running"))
+            : sharingState == "active" ? QStringLiteral("unknown")
+            : sharingState == "offline" ? QStringLiteral("offline")
+            : sharingState == "pause-unconfirmed" ? QStringLiteral("degraded")
+            : sharingState == "backend-unavailable" || sharingState == "vault-locked"
+                || sharingState == "binding-changed" || sharingState == "reconnect-required"
+                ? QStringLiteral("blocked")
+            : sharingState == "starting" || sharingState == "pausing" ? QStringLiteral("unknown")
+            : QStringLiteral("not-running");
+    } else {
+        calendar.consumerState = storeReady && sharingReady && calendarImplemented
+            ? QStringLiteral("off") : QStringLiteral("unavailable");
+    }
+
+    auto unavailable = [&](const QString &kind) {
+        ServiceState value;
+        value.providerCapability = offeredService(account.providerId, kind);
+        value.authorization = !storeReady && value.providerCapability != "not-offered" ? QStringLiteral("unknown")
+            : account.removalPending ? QStringLiteral("removal-pending")
+            : value.providerCapability == "not-offered" ? QStringLiteral("not-applicable")
+            : QStringLiteral("not-authorized");
+        return value;
+    };
+    return {{"calendar", calendar.json()}, {"email", unavailable(QStringLiteral("email")).json()},
+        {"files", unavailable(QStringLiteral("files")).json()}};
+}
 }
 
 struct AccountsService::Operation {
     quint64 generation = 0;
     QString id, owner, kind, accountId, server, providerId;
-    AccountRecord candidate;
+    ResolvedAccount candidate;
+    AccountSnapshot candidateSnapshot;
     Credential calendarCredential;
     CredentialReference stagedReference;
+    QString replacedGeneration;
     bool staged = false;
     bool committed = false;
     bool cancelled = false;
@@ -72,15 +213,27 @@ AccountsService::AccountsService(QDBusConnection bus, QString registry,
     sharingDeadline_.setInterval(50000);
     connect(&sharingDeadline_, &QTimer::timeout, this, [this] {
         if (operation_ && operation_->sharingWait) {
-            const int index = indexOf(operation_->accountId);
-            finish(index >= 0 && saved_.accounts[index].calendarSharing ? "backend-unavailable" : "pause-unconfirmed");
+            const auto account = resolveAccount(saved_, operation_->accountId);
+            finish(account && account->calendarSharing ? "backend-unavailable" : "pause-unconfirmed");
         }
     });
-    if (storeReady_ && !saved_.calendarSources.isEmpty()) {
-        auto resumed = saved_;
-        for (auto &source : resumed.calendarSources)
-            source.syncState = (calendarBindingAuthorized(resumed, source) ? "active:" : "paused:") + uuid();
-        if (save(resumed)) calendarBridge_->update(saved_);
+    if (storeReady_) {
+        sharingReady_ = calendarSourceCount(saved_) == 0;
+        if (!sharingReady_) {
+            auto resumed = saved_;
+            for (auto &binding : resumed.consumerBindings) for (auto &source : binding.sources)
+                source.syncState = (calendarBindingAuthorized(resumed, source) ? "active:" : "paused:") + uuid();
+            if (save(resumed)) {
+                sharingReady_ = true;
+                calendarBridge_->update(saved_);
+            } else {
+                // The cross-restart request tokens were not durably rotated.
+                // Keep accounts readable after ordinary I/O failures, but never
+                // seed the bridge with the stale persisted authorization tuple.
+                sharingReady_ = false;
+                calendarBridge_->deny();
+            }
+        }
     }
     workers_.setMaxThreadCount(1);
     vaultDeadline_.setSingleShot(true);
@@ -173,26 +326,32 @@ bool AccountsService::save(const AccountSnapshot &candidate) {
         saved_ = candidate;
         lastSaveMayHaveCommitted_ = true;
         storeReady_ = false;
+        sharingReady_ = false;
         if (calendarBridge_) calendarBridge_->deny();
         return false;
     }
     if (result != StoreStatus::Ready) return false;
     saved_ = candidate;
-    if (calendarBridge_) calendarBridge_->update(saved_);
+    // A failed startup rotation remains fail closed for this process. An
+    // unrelated later save must not revive the bridge with stale tokens.
+    if (calendarBridge_ && sharingReady_) calendarBridge_->update(saved_);
     return true;
 }
 
 QString AccountsService::GetSnapshot() const {
     QJsonArray rows;
-    for (const auto &account : saved_.accounts) {
+    for (const auto &storedAccount : saved_.accounts) {
+        const auto resolved = resolveAccount(saved_, storedAccount.id);
+        if (!resolved) continue; // A valid normalized snapshot always resolves.
+        const auto &account = *resolved;
         // A new account is not published as saved before its vault write commits.
         if (operation_ && operation_->kind == "add" && operation_->staged &&
             !operation_->committed && account.id == operation_->accountId) continue;
         QString state = status_.value(account.id, "saved");
         if (account.removalPending) state = "removal-pending";
         else if (account.renewalPending) state = "reconnect-required";
-        else for (const auto &reference : saved_.pendingCleanup)
-            if (reference.accountId == account.id) { state = "cleanup-required"; break; }
+        else for (const auto &cleanup : saved_.cleanupRecords)
+            if (cleanup.credential.accountId == account.id) { state = "cleanup-required"; break; }
         if (!storeReady_) state = "storage-error";
         QJsonValue calendar = QJsonValue::Null;
         if (account.calendar) {
@@ -216,7 +375,7 @@ QString AccountsService::GetSnapshot() const {
         QString sharingError;
         bool anySource = false;
         int sharingPriority = -1;
-        for (const auto &source : saved_.calendarSources) {
+        for (const auto &source : calendarSources(saved_)) {
             if (source.accountId != account.id) continue;
             anySource = true;
             const auto state = sourceReceipts_.value(source.sourceUid) == source.syncState
@@ -231,25 +390,37 @@ QString AccountsService::GetSnapshot() const {
             }
         }
         if (!anySource) sharingStatus = "off";
+        if (account.calendarSharing && (!storeReady_ || !sharingReady_)) {
+            sharingStatus = "unavailable";
+            sharingError = "storage-error";
+        }
         auto row = rows.takeAt(rows.size() - 1).toObject();
         row.insert("calendarSharing", QJsonObject{{"enabled", account.calendarSharing}, {"status", sharingStatus}, {"errorCode", sharingError}});
+        row.insert("services", serviceStates(account,
+            calendarStatus_.value(account.id, account.calendar ? "saved" : "not-connected"),
+            sharingStatus, sharingError, storeReady_, true, sharingReady_));
         rows.append(row);
     }
     QJsonArray sources;
-    for (const auto &source : saved_.calendarSources) {
+    for (const auto &source : calendarSources(saved_)) {
         const bool current = sourceReceipts_.value(source.sourceUid) == source.syncState;
+        const bool bridgeReady = storeReady_ && sharingReady_;
         sources.append(QJsonObject{{"sourceUid", source.sourceUid}, {"accountId", source.accountId},
             {"accountName", source.accountName}, {"displayName", source.displayName}, {"provider", source.providerId},
             {"url", source.url}, {"loginName", source.loginName}, {"syncState", source.syncState}, {"retained", source.retained},
-            {"status", current ? sourceStatus_.value(source.sourceUid) : source.syncState.startsWith("active:") ? "starting" : "pausing"},
-            {"errorCode", current ? sourceErrors_.value(source.sourceUid) : QString()}});
+            {"status", !bridgeReady ? (source.syncState.startsWith("active:") ? "backend-unavailable" : "pause-unconfirmed")
+                                     : current ? sourceStatus_.value(source.sourceUid)
+                                               : source.syncState.startsWith("active:") ? "starting" : "pausing"},
+            {"errorCode", !bridgeReady ? QStringLiteral("storage-error")
+                                        : current ? sourceErrors_.value(source.sourceUid) : QString()}});
     }
-    return QString::fromUtf8(QJsonDocument(QJsonObject{{"version", 1},
+    return QString::fromUtf8(QJsonDocument(QJsonObject{{"version", 1}, {"serviceModelVersion", 1},
         {"storeState", storeReady_ ? "ready" : "unavailable"},
         {"errorCode", storeReady_ ? "" : "store-unavailable"},
         {"accounts", rows}, {"busy", bool(operation_)}, {"googleAvailable", google_->configured()},
         {"microsoftAvailable", microsoft_->configured()}, {"fastmailAvailable", fastmail_->configured()},
-        {"caldavAvailable", true}, {"calendarSharingAvailable", true}, {"calendarSources", sources}}).toJson(QJsonDocument::Compact));
+        {"caldavAvailable", true}, {"calendarSharingAvailable", storeReady_ && sharingReady_},
+        {"calendarSources", sources}}).toJson(QJsonDocument::Compact));
 }
 void AccountsService::publish() { emit SnapshotChanged(GetSnapshot()); }
 
@@ -306,8 +477,8 @@ bool AccountsService::BeginNextcloud(const QString &id, const QString &server, c
 bool AccountsService::BeginGoogle(const QString &id, const QString &reconnect) {
     if (!google_->configured()) return reject("ProviderUnavailable", "Google sign-in is not configured in this build.");
     const int index = indexOf(reconnect);
-    if (index >= 0 && saved_.accounts[index].providerId == "google"
-        && saved_.accounts[index].clientId != google_->clientId())
+    const auto account = index >= 0 ? resolveAccount(saved_, reconnect) : std::optional<ResolvedAccount>{};
+    if (account && account->providerId == "google" && account->clientId != google_->clientId())
         return reject("ProviderUnavailable", "The saved Google client registration is unavailable in this build.");
     return beginSignIn(id, "google", "https://accounts.google.com", reconnect);
 }
@@ -315,19 +486,19 @@ bool AccountsService::BeginGoogle(const QString &id, const QString &reconnect) {
 bool AccountsService::BeginMicrosoft(const QString &id, const QString &reconnect) {
     if (!microsoft_->configured()) return reject("ProviderUnavailable", "Microsoft sign-in is not configured in this build.");
     const int index = indexOf(reconnect);
-    if (index >= 0 && saved_.accounts[index].providerId == "microsoft"
-        && saved_.accounts[index].clientId != microsoft_->clientId())
+    const auto account = index >= 0 ? resolveAccount(saved_, reconnect) : std::optional<ResolvedAccount>{};
+    if (account && account->providerId == "microsoft" && account->clientId != microsoft_->clientId())
         return reject("ProviderUnavailable", "The saved Microsoft client registration is unavailable in this build.");
     // A newly verified ID token supplies the tenant issuer. Reconnect retains
     // the original tenant binding; the common authority is not an identity.
-    return beginSignIn(id, "microsoft", index >= 0 ? saved_.accounts[index].server : QString(), reconnect);
+    return beginSignIn(id, "microsoft", account ? account->server : QString(), reconnect);
 }
 
 bool AccountsService::BeginFastmail(const QString &id, const QString &reconnect) {
     if (!fastmail_->configured()) return reject("ProviderUnavailable", "Fastmail sign-in is not configured in this build.");
     const int index = indexOf(reconnect);
-    if (index >= 0 && saved_.accounts[index].providerId == "fastmail"
-        && saved_.accounts[index].clientId != fastmail_->clientId())
+    const auto account = index >= 0 ? resolveAccount(saved_, reconnect) : std::optional<ResolvedAccount>{};
+    if (account && account->providerId == "fastmail" && account->clientId != fastmail_->clientId())
         return reject("ProviderUnavailable", "The saved Fastmail client registration is unavailable in this build.");
     return beginSignIn(id, "fastmail", "https://api.fastmail.com", reconnect);
 }
@@ -339,9 +510,9 @@ bool AccountsService::BeginCalDav(const QString &id, const QString &preset, cons
     const auto canonical = CalDavProvider::canonicalServer(preset, server);
     if (canonical.isEmpty()) return reject("InvalidRequest", "Use the calendar provider's HTTPS address.");
     const int index = indexOf(reconnect);
-    if (!reconnect.isEmpty() && (index < 0 || !calendarAccount(saved_.accounts[index])
-        || saved_.accounts[index].providerId != preset || saved_.accounts[index].server != canonical
-        || saved_.accounts[index].removalPending))
+    const auto account = index >= 0 ? resolveAccount(saved_, reconnect) : std::optional<ResolvedAccount>{};
+    if (!reconnect.isEmpty() && (!account || !calendarAccount(*account)
+        || account->providerId != preset || account->server != canonical || account->removalPending))
         return reject("InvalidRequest", "Choose the original calendar account to reconnect.");
     if (reconnect.isEmpty() && saved_.accounts.size() >= 32)
         return reject("InvalidRequest", "The account limit has been reached.");
@@ -378,17 +549,30 @@ bool AccountsService::CheckCalendars(const QString &id, const QString &accountId
     return calendarOperation(id, accountId, {}, {}, true);
 }
 
-void AccountsService::rebuildCalendarBindings(AccountSnapshot &snapshot, const QString &accountId, const QString &loginName) {
-    const AccountRecord *account = nullptr;
-    for (const auto &value : snapshot.accounts) if (value.id == accountId) account = &value;
-    for (auto &source : snapshot.calendarSources) {
-        if (source.accountId != accountId) continue;
+bool AccountsService::rebuildCalendarBindings(AccountSnapshot &snapshot, const QString &accountId, const QString &loginName) {
+    const auto account = resolveAccount(snapshot, accountId);
+    auto *binding = findCalendarBinding(snapshot, accountId);
+    if (!binding) return true;
+
+    QList<CalendarSourceBinding> currentSources;
+    QList<CalendarSourceBinding> detachedSources;
+    for (auto source : std::as_const(binding->sources)) {
         bool discovered = false;
         if (account && account->calendar && !account->removalPending)
             for (const auto &calendar : account->calendar->calendars) if (calendar.url == source.url) {
                 discovered = true;
-                source.displayName = calendar.displayName;
+                if (loginName.isEmpty() || source.loginName == loginName)
+                    source.displayName = calendar.displayName;
             }
+        if (discovered && !loginName.isEmpty() && source.loginName != loginName) {
+            // The EDS source UID owns its cache. Never retarget it to a
+            // different DAV identity: park the exact old source under an
+            // unprivileged orphan owner and create a fresh live source below.
+            source.retained = true;
+            source.syncState = "paused:" + uuid();
+            detachedSources.append(std::move(source));
+            continue;
+        }
         // Metadata-only account renewal has no independently checked DAV
         // login. It must not reactivate a cache parked by a prior login change.
         source.retained = !discovered || (source.retained && loginName.isEmpty());
@@ -396,43 +580,64 @@ void AccountsService::rebuildCalendarBindings(AccountSnapshot &snapshot, const Q
             source.accountName = account->displayName;
             source.credentialGeneration = account->calendar->credentialGeneration;
             source.principalUrl = account->calendar->principalUrl;
-            if (!loginName.isEmpty() && source.loginName != loginName) {
-                // Do not retarget a cache to a new DAV login. Keep its old
-                // binding parked until explicitly managed by a later workflow.
-                source.retained = true;
-            }
         }
-        source.syncState = (discovered && !source.retained && account->calendarSharing ? "active:" : "paused:") + uuid();
+        source.syncState = (discovered && !source.retained && binding->enabled ? "active:" : "paused:") + uuid();
+        currentSources.append(std::move(source));
     }
-    if (!account || !account->calendarSharing || !account->calendar || loginName.isEmpty()) return;
-    for (const auto &calendar : account->calendar->calendars) {
-        bool exists = false;
-        for (const auto &source : snapshot.calendarSources)
-            if (source.accountId == accountId && source.url == calendar.url) { exists = true; break; }
-        if (!exists) snapshot.calendarSources.append({uuid(), accountId, account->providerId, account->displayName,
-            calendar.displayName, calendar.url, loginName, account->calendar->principalUrl,
-            account->calendar->credentialGeneration, "active:" + uuid(), false, false});
+
+    qsizetype freshSourceCount = 0;
+    if (account && binding->enabled && account->calendar && !loginName.isEmpty()) {
+        for (const auto &calendar : account->calendar->calendars) {
+            bool exists = false;
+            for (const auto &source : std::as_const(currentSources))
+                if (source.accountId == accountId && source.url == calendar.url) { exists = true; break; }
+            if (!exists) ++freshSourceCount;
+        }
     }
+    if (calendarSourceCount(snapshot) + freshSourceCount > 256
+        || (!detachedSources.isEmpty() && snapshot.consumerBindings.size() >= 288)) return false;
+
+    binding->sources = std::move(currentSources);
+    if (account && binding->enabled && account->calendar && !loginName.isEmpty()) {
+        for (const auto &calendar : account->calendar->calendars) {
+            bool exists = false;
+            for (const auto &source : std::as_const(binding->sources))
+                if (source.accountId == accountId && source.url == calendar.url) { exists = true; break; }
+            if (!exists) binding->sources.append({uuid(), accountId, account->providerId, account->displayName,
+                calendar.displayName, calendar.url, loginName, account->calendar->principalUrl,
+                account->calendar->credentialGeneration, "active:" + uuid(), false, false});
+        }
+    }
+
+    if (!detachedSources.isEmpty()) {
+        const auto orphanAccountId = uuid();
+        for (auto &source : detachedSources) source.accountId = orphanAccountId;
+        snapshot.consumerBindings.append({uuid(), orphanAccountId, {}, QStringLiteral("eds-calendar"), false,
+                                           std::move(detachedSources)});
+    }
+    return true;
 }
 
 bool AccountsService::SetCalendarSharing(const QString &id, const QString &accountId, bool enabled) {
+    if (!storeReady_ || !sharingReady_)
+        return reject("Unavailable", "Calendar sharing is unavailable until the account store is safely reloaded.");
     const int index = indexOf(accountId);
-    if (index < 0 || saved_.accounts[index].removalPending || !saved_.accounts[index].calendar)
+    const auto resolved = index >= 0 ? resolveAccount(saved_, accountId) : std::optional<ResolvedAccount>{};
+    if (!resolved || resolved->removalPending || !resolved->calendar)
         return reject("InvalidRequest", "Choose a saved calendar connection.");
-    if (enabled && saved_.accounts[index].calendar->calendars.isEmpty())
+    if (enabled && resolved->calendar->calendars.isEmpty())
         return reject("InvalidRequest", "No calendars have been discovered for this account yet.");
     if (!admit(id, "calendar-sharing", accountId)) return false;
-    const auto account = saved_.accounts[index];
+    const auto account = *resolved;
     const auto generation = operation_->generation;
     QTimer::singleShot(0, this, [this, generation, account, enabled] {
         if (!operation_ || operation_->generation != generation) return;
         auto persist = [this, account, enabled](const QString &login) {
             auto candidate = saved_;
-            const int index = indexOf(account.id);
-            if (index < 0) { finish("storage-error"); return; }
-            candidate.accounts[index].calendarSharing = enabled;
-            rebuildCalendarBindings(candidate, account.id, login);
-            if (candidate.calendarSources.size() > 256) { finish("calendar-source-limit"); return; }
+            auto *binding = findCalendarBinding(candidate, account.id);
+            if (!binding) { finish("storage-error"); return; }
+            binding->enabled = enabled;
+            if (!rebuildCalendarBindings(candidate, account.id, login)) { finish("calendar-source-limit"); return; }
             operation_->committed = true;
             operation_->sharingWait = true;
             if (!save(candidate)) { finish("storage-error"); return; }
@@ -460,8 +665,8 @@ bool AccountsService::SetCalendarSharing(const QString &id, const QString &accou
 }
 
 bool AccountsService::RequestCalendarAuthentication(const QString &sourceUid) {
-    if (!storeReady_ || !validAccountId(sourceUid)) return false;
-    for (const auto &source : saved_.calendarSources) {
+    if (!storeReady_ || !sharingReady_ || !validAccountId(sourceUid)) return false;
+    for (const auto &source : calendarSources(saved_)) {
         if (source.sourceUid != sourceUid || !calendarBindingAuthorized(saved_, source)) continue;
         calendarBridge_->requestAuthentication(sourceUid);
         return true;
@@ -471,10 +676,11 @@ bool AccountsService::RequestCalendarAuthentication(const QString &sourceUid) {
 
 void AccountsService::calendarSourceChanged(const QString &uid, const QString &token, const QString &status,
                                            const QString &error, bool published) {
+    if (!sharingReady_) return;
     bool found = false;
     auto candidate = saved_;
     bool persist = false;
-    for (auto &source : candidate.calendarSources) {
+    for (auto &binding : candidate.consumerBindings) for (auto &source : binding.sources) {
         if (source.sourceUid != uid || source.syncState != token) continue;
         found = true;
         if (published && !source.published) { source.published = true; persist = true; }
@@ -493,14 +699,20 @@ void AccountsService::finishCalendarSharing() {
     if (!operation_ || !operation_->sharingWait) return;
     QString error;
     bool pending = false;
-    for (const auto &source : saved_.calendarSources) {
+    bool activeSource = false;
+    for (const auto &source : calendarSources(saved_)) {
         if (source.accountId != operation_->accountId) continue;
+        activeSource = activeSource || source.syncState.startsWith("active:");
         if (sourceReceipts_.value(source.sourceUid) != source.syncState) { pending = true; continue; }
         const auto status = sourceStatus_.value(source.sourceUid);
         if (source.syncState.startsWith("paused:") && status != "paused") error = "pause-unconfirmed";
-        else if (status != "active" && status != "paused") error = sourceErrors_.value(source.sourceUid, "offline");
+        else if (source.syncState.startsWith("active:") && status != "active")
+            error = sourceErrors_.value(source.sourceUid, "offline");
     }
     if (pending) return;
+    const auto account = resolveAccount(saved_, operation_->accountId);
+    if (operation_->kind == "calendar-sharing" && account && account->calendarSharing && !activeSource)
+        error = "backend-unavailable";
     sharingDeadline_.stop();
     operation_->sharingWait = false;
     if (operation_->kind == "remove" && error.isEmpty()) removeCredentials();
@@ -510,9 +722,10 @@ void AccountsService::finishCalendarSharing() {
 bool AccountsService::calendarOperation(const QString &id, const QString &accountId,
         const QString &loginName, const QString &appPassword, bool checkOnly) {
     const int index = indexOf(accountId);
-    if (index < 0 || saved_.accounts[index].removalPending || !calendarProvider(saved_.accounts[index].providerId))
+    const auto resolved = index >= 0 ? resolveAccount(saved_, accountId) : std::optional<ResolvedAccount>{};
+    if (!resolved || resolved->removalPending || !calendarProvider(resolved->providerId))
         return reject("InvalidRequest", "Choose an account with a supported calendar connection.");
-    const auto account = saved_.accounts[index];
+    const auto account = *resolved;
     if (checkOnly && !account.calendar)
         return reject("InvalidRequest", "Connect this account's calendars first.");
     if (!checkOnly && calendarAccount(account))
@@ -560,7 +773,7 @@ bool AccountsService::calendarOperation(const QString &id, const QString &accoun
     return true;
 }
 
-void AccountsService::beginCalendarDiscovery(const AccountRecord &account, const Credential &credential) {
+void AccountsService::beginCalendarDiscovery(const ResolvedAccount &account, const Credential &credential) {
     if (!operation_) return;
     const bool nextcloudCredential = operation_->kind == "connect-calendars" && account.providerId == "nextcloud"
         && credential.providerId == "nextcloud";
@@ -582,25 +795,28 @@ void AccountsService::calendarDiscovered(const CalDavDiscovery &discovery) {
         || (operation_->kind != "add" && index < 0)) {
         providerFailed("invalid-response"); return;
     }
-    if (index >= 0 && ((calendarAccount(saved_.accounts[index]) && saved_.accounts[index].identity != discovery.principalUrl)
-        || (saved_.accounts[index].calendar && saved_.accounts[index].calendar->principalUrl != discovery.principalUrl))) {
+    const auto existing = index >= 0 ? resolveAccount(saved_, operation_->accountId) : std::optional<ResolvedAccount>{};
+    if (existing && ((calendarAccount(*existing) && existing->identity != discovery.principalUrl)
+        || (existing->calendar && existing->calendar->principalUrl != discovery.principalUrl))) {
         providerFailed("identity-mismatch"); return;
     }
-    if (!calendarOnly) for (const auto &account : saved_.accounts) {
-        if (account.providerId == operation_->providerId && account.server == discovery.server
-            && account.identity == discovery.principalUrl && account.id != operation_->accountId) {
-            operation_->accountId = account.id;
+    if (!calendarOnly) for (const auto &stored : saved_.accounts) {
+        const auto account = resolveAccount(saved_, stored.id);
+        if (account && account->providerId == operation_->providerId && account->server == discovery.server
+            && account->identity == discovery.principalUrl && account->id != operation_->accountId) {
+            operation_->accountId = account->id;
             finish("duplicate-account"); return;
         }
     }
-    for (const auto &account : saved_.accounts) {
-        if (account.id != operation_->accountId && account.calendar
-            && account.calendar->server == discovery.server && account.calendar->principalUrl == discovery.principalUrl) {
-            operation_->accountId = account.id;
+    for (const auto &stored : saved_.accounts) {
+        const auto account = resolveAccount(saved_, stored.id);
+        if (account && account->id != operation_->accountId && account->calendar
+            && account->calendar->server == discovery.server && account->calendar->principalUrl == discovery.principalUrl) {
+            operation_->accountId = account->id;
             finish("duplicate-account"); return;
         }
     }
-    AccountRecord candidate = index >= 0 ? saved_.accounts[index] : AccountRecord{};
+    ResolvedAccount candidate = existing.value_or(ResolvedAccount{});
     if (!calendarOnly) {
         candidate.id = index >= 0 ? operation_->accountId : uuid();
         candidate.providerId = operation_->providerId;
@@ -619,9 +835,19 @@ void AccountsService::calendarDiscovered(const CalDavDiscovery &discovery) {
     candidate.calendar = connection;
     if (operation_->kind == "check-calendars") {
         auto checked = saved_;
-        if (calendarAccount(candidate)) candidate.lastCheckedUtc = connection.lastCheckedUtc;
-        checked.accounts[index] = candidate;
-        rebuildCalendarBindings(checked, candidate.id, operation_->calendarCredential.loginName);
+        auto *storedConnection = findCalendarConnection(checked, candidate.id);
+        auto *storedAccount = findAccount(checked, candidate.id);
+        if (!storedConnection || !storedAccount) { finish("storage-error"); return; }
+        storedConnection->server = connection.server;
+        storedConnection->principalUrl = connection.principalUrl;
+        storedConnection->calendarHomeUrl = connection.calendarHomeUrl;
+        storedConnection->calendars = connection.calendars;
+        storedConnection->lastCheckedUtc = connection.lastCheckedUtc;
+        if (calendarAccount(candidate)) storedAccount->lastCheckedUtc = connection.lastCheckedUtc;
+        if (!rebuildCalendarBindings(checked, candidate.id, operation_->calendarCredential.loginName)) {
+            finish("calendar-source-limit");
+            return;
+        }
         const bool stored = save(checked);
         calendarStatus_[candidate.id] = stored ? "connected" : "storage-error";
         if (calendarAccount(candidate)) status_[candidate.id] = stored ? "connected" : "storage-error";
@@ -634,11 +860,12 @@ void AccountsService::calendarDiscovered(const CalDavDiscovery &discovery) {
 bool AccountsService::beginSignIn(const QString &id, const QString &providerId, const QString &canonical,
                                 const QString &reconnect) {
     const int index = indexOf(reconnect);
-    if (!reconnect.isEmpty() && (index < 0 || saved_.accounts[index].providerId != providerId ||
-        saved_.accounts[index].server != canonical || saved_.accounts[index].removalPending ||
-        (providerId == "google" && saved_.accounts[index].clientId != google_->clientId()) ||
-        (providerId == "microsoft" && saved_.accounts[index].clientId != microsoft_->clientId()) ||
-        (providerId == "fastmail" && saved_.accounts[index].clientId != fastmail_->clientId())))
+    const auto account = index >= 0 ? resolveAccount(saved_, reconnect) : std::optional<ResolvedAccount>{};
+    if (!reconnect.isEmpty() && (!account || account->providerId != providerId ||
+        account->server != canonical || account->removalPending ||
+        (providerId == "google" && account->clientId != google_->clientId()) ||
+        (providerId == "microsoft" && account->clientId != microsoft_->clientId()) ||
+        (providerId == "fastmail" && account->clientId != fastmail_->clientId())))
         return reject("InvalidRequest", "Use the account's HTTPS server address.");
     if (reconnect.isEmpty() && saved_.accounts.size() >= 32)
         return reject("InvalidRequest", "The account limit has been reached.");
@@ -682,24 +909,24 @@ void AccountsService::loginAuthenticated(const QString &server, const QString &l
         || (operation_->kind != "add" && operation_->kind != "reconnect")) return;
     if (server != operation_->server || identity.isEmpty()) { finish("identity-mismatch"); return; }
     int index = indexOf(operation_->accountId);
-    if (operation_->kind == "reconnect" && (index < 0 || saved_.accounts[index].identity != identity)) {
+    const auto existing = index >= 0 ? resolveAccount(saved_, operation_->accountId) : std::optional<ResolvedAccount>{};
+    if (operation_->kind == "reconnect" && (!existing || existing->identity != identity)) {
         finish("identity-mismatch"); return;
     }
-    for (const auto &account : saved_.accounts) {
-        if (account.providerId == "nextcloud" && account.server == server && account.identity == identity && account.id != operation_->accountId) {
-            operation_->accountId = account.id;
+    for (const auto &stored : saved_.accounts) {
+        const auto account = resolveAccount(saved_, stored.id);
+        if (account && account->providerId == "nextcloud" && account->server == server
+            && account->identity == identity && account->id != operation_->accountId) {
+            operation_->accountId = account->id;
             finish("duplicate-account"); return;
         }
     }
-    AccountRecord candidate;
+    ResolvedAccount candidate = existing.value_or(ResolvedAccount{});
     candidate.id = index >= 0 ? operation_->accountId : uuid();
+    candidate.providerId = QStringLiteral("nextcloud");
     candidate.server = server;
     candidate.identity = identity;
     candidate.displayName = displayName;
-    if (index >= 0) {
-        candidate.calendar = saved_.accounts[index].calendar;
-        candidate.calendarSharing = saved_.accounts[index].calendarSharing;
-    }
     retainCredential(candidate, Credential{loginName, password.toUtf8()});
 }
 
@@ -712,24 +939,26 @@ void AccountsService::oauthAuthenticated(const QString &providerId, const QStrin
     const bool fastmail = providerId == "fastmail";
     const auto clientId = google ? google_->clientId() : fastmail ? fastmail_->clientId() : microsoft_->clientId();
     const auto issuer = google ? QStringLiteral("https://accounts.google.com") : credential.issuer;
+    const auto existing = index >= 0 ? resolveAccount(saved_, operation_->accountId) : std::optional<ResolvedAccount>{};
     if (credential.providerId != providerId || serializeCredential(credential).isEmpty()
         || !(google ? validGoogleScopes(scopes) : fastmail ? validFastmailScopes(scopes) : validMicrosoftScopes(scopes))
         || (fastmail && !validFastmailIdentity(identity))
         || (!google && emailVerified)) {
         providerFailed("invalid-response"); return;
     }
-    if (operation_->kind != "add" && (index < 0 || saved_.accounts[index].identity != identity
-        || saved_.accounts[index].clientId != clientId || saved_.accounts[index].server != issuer)) {
+    if (operation_->kind != "add" && (!existing || existing->identity != identity
+        || existing->clientId != clientId || existing->server != issuer)) {
         providerFailed("identity-mismatch"); return;
     }
-    for (const auto &account : saved_.accounts) {
-        if (account.providerId == providerId && account.clientId == clientId && account.server == issuer
-            && account.identity == identity && account.id != operation_->accountId) {
-            operation_->accountId = account.id;
+    for (const auto &stored : saved_.accounts) {
+        const auto account = resolveAccount(saved_, stored.id);
+        if (account && account->providerId == providerId && account->clientId == clientId && account->server == issuer
+            && account->identity == identity && account->id != operation_->accountId) {
+            operation_->accountId = account->id;
             finish("duplicate-account"); return;
         }
     }
-    AccountRecord candidate;
+    ResolvedAccount candidate = existing.value_or(ResolvedAccount{});
     candidate.id = index >= 0 ? operation_->accountId : uuid();
     candidate.providerId = providerId;
     candidate.server = issuer;
@@ -738,33 +967,101 @@ void AccountsService::oauthAuthenticated(const QString &providerId, const QStrin
     candidate.clientId = clientId;
     candidate.grantedScopes = scopes;
     candidate.emailVerified = emailVerified;
-    if (index >= 0) {
-        candidate.calendar = saved_.accounts[index].calendar;
-        candidate.calendarSharing = saved_.accounts[index].calendarSharing;
-    }
+    candidate.renewalPending = false;
     retainCredential(candidate, credential);
 }
 
-void AccountsService::retainCredential(AccountRecord candidate, const Credential &credential) {
+void AccountsService::retainCredential(ResolvedAccount candidate, const Credential &credential) {
     const int index = indexOf(operation_->accountId);
-    const bool calendarOnly = operation_->kind == "connect-calendars";
+    const bool attachingCalendar = operation_->kind == "connect-calendars";
+    const bool calendarOnly = calendarAccount(candidate);
+    const bool calendarCredentialFlow = attachingCalendar || calendarOnly;
     const auto generation = uuid();
-    if (calendarOnly) candidate.calendar->credentialGeneration = generation;
-    else {
-        candidate.credentialGeneration = generation;
-        candidate.lastCheckedUtc = QDateTime::currentDateTimeUtc();
-        if (calendarAccount(candidate)) candidate.calendar->credentialGeneration = generation;
+    auto committed = saved_;
+    AccountRecord *storedAccount = index >= 0 ? findAccount(committed, operation_->accountId) : nullptr;
+    if (!storedAccount) {
+        candidate.id = candidate.id.isEmpty() ? uuid() : candidate.id;
+        AccountRecord account;
+        account.id = candidate.id;
+        account.providerId = candidate.providerId;
+        account.server = candidate.server;
+        account.identity = candidate.identity;
+        account.displayName = candidate.displayName;
+        account.primaryGrantId = uuid();
+        account.lastCheckedUtc = QDateTime::currentDateTimeUtc();
+        account.emailVerified = candidate.emailVerified;
+        committed.accounts.append(account);
+        storedAccount = &committed.accounts.last();
+        committed.grants.append({account.primaryGrantId, account.id,
+            authTypeFor(account.providerId, calendarOnly), {account.id, generation},
+            candidate.clientId, candidate.grantedScopes, candidate.renewalPending});
+    } else if (!attachingCalendar) {
+        storedAccount->providerId = candidate.providerId;
+        storedAccount->server = candidate.server;
+        storedAccount->identity = candidate.identity;
+        storedAccount->displayName = candidate.displayName;
+        storedAccount->lastCheckedUtc = QDateTime::currentDateTimeUtc();
+        storedAccount->removalPending = false;
+        storedAccount->emailVerified = candidate.emailVerified;
     }
-    operation_->accountId = candidate.id;
-    operation_->candidate = candidate;
-    const CredentialReference reference{candidate.id, generation};
+
+    QString targetGrantId = storedAccount->primaryGrantId;
+    ServiceConnection *calendarConnection = findCalendarConnection(committed, storedAccount->id);
+    if (attachingCalendar) {
+        if (calendarConnection && calendarConnection->grantIds.size() == 1
+            && calendarConnection->grantIds.constFirst() != storedAccount->primaryGrantId)
+            targetGrantId = calendarConnection->grantIds.constFirst();
+        else targetGrantId = uuid();
+    }
+    auto *targetGrant = findGrant(committed, targetGrantId);
+    if (!targetGrant) {
+        committed.grants.append({targetGrantId, storedAccount->id, QStringLiteral("caldav-password"),
+            {storedAccount->id, generation}, {}, {}, false});
+        targetGrant = &committed.grants.last();
+    }
+    operation_->replacedGeneration = targetGrant->credential.generation;
+    targetGrant->accountId = storedAccount->id;
+    targetGrant->authType = authTypeFor(candidate.providerId, calendarCredentialFlow);
+    targetGrant->credential = {storedAccount->id, generation};
+    targetGrant->clientId = calendarCredentialFlow ? QString{} : candidate.clientId;
+    targetGrant->grantedScopes = calendarCredentialFlow ? QStringList{} : candidate.grantedScopes;
+    targetGrant->renewalPending = calendarCredentialFlow ? false : candidate.renewalPending;
+
+    if (calendarCredentialFlow && candidate.calendar) {
+        if (!calendarConnection) {
+            committed.serviceConnections.append({uuid(), storedAccount->id, QStringLiteral("calendar"),
+                QStringLiteral("caldav"), {targetGrantId}});
+            calendarConnection = &committed.serviceConnections.last();
+        }
+        calendarConnection->grantIds = {targetGrantId};
+        calendarConnection->server = candidate.calendar->server;
+        calendarConnection->principalUrl = candidate.calendar->principalUrl;
+        calendarConnection->calendarHomeUrl = candidate.calendar->calendarHomeUrl;
+        calendarConnection->calendars = candidate.calendar->calendars;
+        calendarConnection->lastCheckedUtc = candidate.calendar->lastCheckedUtc;
+        auto *binding = findCalendarBinding(committed, storedAccount->id);
+        if (!binding) {
+            committed.consumerBindings.append({uuid(), storedAccount->id, calendarConnection->id,
+                QStringLiteral("eds-calendar"), candidate.calendarSharing, {}});
+        } else {
+            binding->serviceConnectionId = calendarConnection->id;
+        }
+    }
+
+    operation_->accountId = storedAccount->id;
+    const auto resolvedCandidate = resolveAccount(committed, storedAccount->id);
+    if (!resolvedCandidate) { finish("storage-error"); return; }
+    operation_->candidate = *resolvedCandidate;
+    operation_->candidateSnapshot = committed;
+    const CredentialReference reference{storedAccount->id, generation};
     operation_->stagedReference = reference;
     auto staged = saved_;
     if (index < 0) {
-        auto incomplete = candidate;
-        incomplete.removalPending = true;
-        staged.accounts.append(incomplete);
-    } else staged.pendingCleanup.append(reference);
+        staged = committed;
+        auto *incomplete = findAccount(staged, storedAccount->id);
+        if (!incomplete) { finish("storage-error"); return; }
+        incomplete->removalPending = true;
+    } else staged.cleanupRecords.append({QStringLiteral("vault-credential"), reference});
     if (!save(staged)) { finish("storage-error"); return; }
     operation_->staged = true;
     publish();
@@ -773,24 +1070,20 @@ void AccountsService::retainCredential(AccountRecord candidate, const Credential
     }, [this, reference](VaultResult value) {
         const QString failure = operation_->cancelled ? "cancelled" : operation_->timedOut ? "timed-out" : vaultError(value.status);
         if (!failure.isEmpty()) { abandonCandidate(failure); return; }
-        auto committed = saved_;
-        const int index = indexOf(operation_->accountId);
-        if (index < 0) { abandonCandidate("storage-error"); return; }
-        if (operation_->kind != "add") {
-            const auto &previous = committed.accounts[index];
-            const auto oldGeneration = operation_->kind == "connect-calendars"
-                ? (previous.calendar ? previous.calendar->credentialGeneration : QString())
-                : previous.credentialGeneration;
-            const auto &next = operation_->candidate;
-            if (!oldGeneration.isEmpty() && oldGeneration != next.credentialGeneration
-                && (!next.calendar || oldGeneration != next.calendar->credentialGeneration))
-                committed.pendingCleanup.append({previous.id, oldGeneration});
+        auto committed = operation_->candidateSnapshot;
+        if (!operation_->replacedGeneration.isEmpty() && operation_->replacedGeneration != reference.generation) {
+            const CredentialReference old{reference.accountId, operation_->replacedGeneration};
+            bool stillLive = false;
+            for (const auto &grant : committed.grants) if (grant.credential == old) { stillLive = true; break; }
+            if (!stillLive) committed.cleanupRecords.append({QStringLiteral("vault-credential"), old});
         }
-        committed.accounts[index] = operation_->candidate;
-        committed.pendingCleanup.removeAll(reference);
-        if (operation_->candidate.calendar)
-            rebuildCalendarBindings(committed, operation_->candidate.id,
-                operation_->calendarCredential.providerId == "caldav" ? operation_->calendarCredential.loginName : QString());
+        committed.cleanupRecords.removeIf([&](const CleanupRecord &cleanup) { return cleanup.credential == reference; });
+        if (operation_->candidate.calendar
+            && !rebuildCalendarBindings(committed, operation_->candidate.id,
+                operation_->calendarCredential.providerId == "caldav" ? operation_->calendarCredential.loginName : QString())) {
+            abandonCandidate("calendar-source-limit");
+            return;
+        }
         if (!save(committed)) {
             if (lastSaveMayHaveCommitted_) {
                 operation_->committed = true;
@@ -813,10 +1106,9 @@ void AccountsService::abandonCandidate(const QString &code) {
     }, [this, reference, code](VaultResult value) {
         if (value.status != VaultStatus::Ready && value.status != VaultStatus::NotFound) { finish("cleanup-required"); return; }
         auto candidate = saved_;
-        candidate.pendingCleanup.removeAll(reference);
+        candidate.cleanupRecords.removeIf([&](const CleanupRecord &cleanup) { return cleanup.credential == reference; });
         if (operation_->kind == "add" && !queuedRemoval_) {
-            const int index = indexOf(operation_->accountId);
-            if (index >= 0) candidate.accounts.removeAt(index);
+            eraseAccountGraph(candidate, operation_->accountId);
         }
         finish(save(candidate) ? code : QString("storage-error"));
     });
@@ -824,7 +1116,8 @@ void AccountsService::abandonCandidate(const QString &code) {
 
 void AccountsService::cleanReferences(const QString &id, bool allowPrompt, std::function<void(QString)> completed) {
     QList<CredentialReference> references;
-    for (const auto &reference : saved_.pendingCleanup) if (reference.accountId == id) references.append(reference);
+    for (const auto &cleanup : saved_.cleanupRecords)
+        if (cleanup.credential.accountId == id) references.append(cleanup.credential);
     if (references.isEmpty()) { completed({}); return; }
     vaultWork([references, allowPrompt](CredentialVault &vault, GCancellable *cancel) {
         for (const auto &reference : references) {
@@ -835,40 +1128,40 @@ void AccountsService::cleanReferences(const QString &id, bool allowPrompt, std::
     }, [this, references, completed = std::move(completed)](VaultResult value) {
         if (value.status != VaultStatus::Ready) { completed(vaultError(value.status)); return; }
         auto candidate = saved_;
-        for (const auto &reference : references) candidate.pendingCleanup.removeAll(reference);
+        for (const auto &reference : references)
+            candidate.cleanupRecords.removeIf([&](const CleanupRecord &cleanup) { return cleanup.credential == reference; });
         completed(save(candidate) ? QString() : QString("storage-error"));
     });
 }
 
 bool AccountsService::CheckAccount(const QString &id, const QString &accountId) {
     const int index = indexOf(accountId);
-    if (index < 0 || saved_.accounts[index].removalPending)
+    const auto resolved = index >= 0 ? resolveAccount(saved_, accountId) : std::optional<ResolvedAccount>{};
+    if (!resolved || resolved->removalPending)
         return reject("InvalidRequest", "Choose a saved account that is not being removed.");
-    if (calendarAccount(saved_.accounts[index])) return CheckCalendars(id, accountId);
-    if (saved_.accounts[index].providerId == "google" && (!google_->configured()
-        || saved_.accounts[index].clientId != google_->clientId()))
+    if (calendarAccount(*resolved)) return CheckCalendars(id, accountId);
+    if (resolved->providerId == "google" && (!google_->configured() || resolved->clientId != google_->clientId()))
         return reject("ProviderUnavailable", "The saved Google client registration is unavailable in this build.");
-    if (saved_.accounts[index].providerId == "microsoft" && (!microsoft_->configured()
-        || saved_.accounts[index].clientId != microsoft_->clientId()))
+    if (resolved->providerId == "microsoft" && (!microsoft_->configured() || resolved->clientId != microsoft_->clientId()))
         return reject("ProviderUnavailable", "The saved Microsoft client registration is unavailable in this build.");
-    if (saved_.accounts[index].providerId == "fastmail" && (!fastmail_->configured()
-        || saved_.accounts[index].clientId != fastmail_->clientId()))
+    if (resolved->providerId == "fastmail" && (!fastmail_->configured() || resolved->clientId != fastmail_->clientId()))
         return reject("ProviderUnavailable", "The saved Fastmail client registration is unavailable in this build.");
-    if (saved_.accounts[index].renewalPending)
+    if (resolved->renewalPending)
         return reject("ReconnectRequired", "Fastmail renewal was interrupted. Reconnect before checking this account.");
     if (!admit(id, "check", accountId)) return false;
-    operation_->providerId = saved_.accounts[index].providerId;
-    operation_->server = saved_.accounts[index].server;
+    operation_->providerId = resolved->providerId;
+    operation_->server = resolved->server;
     const auto generation = operation_->generation;
     QTimer::singleShot(0, this, [this, generation] {
         if (!operation_ || operation_->generation != generation) return;
         cleanReferences(operation_->accountId, true, [this](QString error) {
             if (operation_->cancelled || operation_->timedOut) { finish(operation_->timedOut ? "timed-out" : "cancelled"); return; }
             if (!error.isEmpty()) { finish(error); return; }
-            const auto account = saved_.accounts[indexOf(operation_->accountId)];
-            const CredentialReference reference{account.id, account.credentialGeneration};
+            const auto account = resolveAccount(saved_, operation_->accountId);
+            if (!account) { finish("storage-error"); return; }
+            const CredentialReference reference{account->id, account->credentialGeneration};
             vaultWork([reference](CredentialVault &vault, GCancellable *cancel) { return vault.read(reference, true, cancel); },
-                [this, account](VaultResult value) {
+                [this, account = *account](VaultResult value) {
                     if (operation_->cancelled || operation_->timedOut) { finish(operation_->timedOut ? "timed-out" : "cancelled"); return; }
                     const auto error = vaultError(value.status);
                     if (!error.isEmpty()) {
@@ -886,11 +1179,15 @@ bool AccountsService::CheckAccount(const QString &id, const QString &accountId) 
                         // consumed token revokes the grant. Persist uncertainty
                         // before transport can send, including across restart.
                         auto pending = saved_;
-                        const int index = indexOf(account.id);
-                        pending.accounts[index].renewalPending = true;
+                        const auto *storedAccount = findAccount(pending, account.id);
+                        auto *grant = storedAccount ? findGrant(pending, storedAccount->primaryGrantId) : nullptr;
+                        if (!grant) { finish("storage-error"); return; }
+                        grant->renewalPending = true;
                         if (!save(pending)) { finish("storage-error"); return; }
                         publish();
-                        fastmail_->check(pending.accounts[index], value.credential);
+                        const auto pendingAccount = resolveAccount(pending, account.id);
+                        if (!pendingAccount) { finish("storage-error"); return; }
+                        fastmail_->check(*pendingAccount, value.credential);
                     }
                     else provider_->check(account.server, value.credential.loginName, QString::fromUtf8(value.credential.password));
                     value.credential.password.fill('\0');
@@ -922,14 +1219,16 @@ void AccountsService::providerFailed(const QString &code) {
         if (!operation_->accountId.isEmpty()) {
             calendarStatus_[operation_->accountId] = reconnect ? "reconnect-required" : "offline";
             const int index = indexOf(operation_->accountId);
-            if (index >= 0 && calendarAccount(saved_.accounts[index]))
+            const auto account = index >= 0 ? resolveAccount(saved_, operation_->accountId) : std::optional<ResolvedAccount>{};
+            if (account && calendarAccount(*account))
                 status_[operation_->accountId] = reconnect ? "reconnect-required" : "offline";
         }
         finish(code);
         return;
     }
     const int index = indexOf(operation_->accountId);
-    if (operation_->kind == "check" && index >= 0 && saved_.accounts[index].renewalPending) {
+    const auto account = index >= 0 ? resolveAccount(saved_, operation_->accountId) : std::optional<ResolvedAccount>{};
+    if (operation_->kind == "check" && account && account->renewalPending) {
         status_[operation_->accountId] = "reconnect-required";
         finish("fastmail-renewal-uncertain");
         return;
@@ -950,7 +1249,7 @@ bool AccountsService::RemoveAccount(const QString &id, const QString &accountId)
         return reject("Busy", "An account operation is already running.");
     auto candidate = saved_;
     candidate.accounts[indexOf(accountId)].removalPending = true;
-    candidate.accounts[indexOf(accountId)].calendarSharing = false;
+    if (auto *binding = findCalendarBinding(candidate, accountId)) binding->enabled = false;
     rebuildCalendarBindings(candidate, accountId);
     if (!save(candidate)) {
         publish();
@@ -995,9 +1294,7 @@ void AccountsService::removeCredentials() {
             [this, accountId](VaultResult value) {
                 if (value.status != VaultStatus::Ready && value.status != VaultStatus::NotFound) { finish(vaultError(value.status)); return; }
                 auto candidate = saved_;
-                const int index = indexOf(accountId);
-                if (index >= 0) candidate.accounts.removeAt(index);
-                candidate.pendingCleanup.removeIf([&](const CredentialReference &reference) { return reference.accountId == accountId; });
+                detachAccountGraph(candidate, accountId);
                 const bool removed = save(candidate);
                 if (removed) { status_.remove(accountId); calendarStatus_.remove(accountId); }
                 finish(removed ? QString() : QString("storage-error"));

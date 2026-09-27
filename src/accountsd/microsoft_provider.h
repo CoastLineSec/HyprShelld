@@ -33,7 +33,7 @@ public:
   QString clientId() const { return options_.clientId; }
   bool busy() const;
   void begin();
-  void check(const Accounts::AccountRecord &, const Accounts::Credential &);
+  void check(const Accounts::ResolvedAccount &, const Accounts::Credential &);
   void cancel();
 
 signals:

@@ -94,6 +94,27 @@ QJsonObject sharedSnapshot() {
     object.insert("calendarSources", QJsonArray{sharedSource()});
     return object;
 }
+QJsonObject serviceState(const QString &capability = "unknown", const QString &implementation = "not-implemented",
+                         const QString &readiness = "not-applicable") {
+    return {{"providerCapability", capability}, {"implementation", implementation}, {"readiness", readiness},
+        {"authorization", implementation == "not-implemented" ? "not-applicable" : "not-authorized"},
+        {"validation", "not-checked"}, {"lastValidated", ""}, {"connectionErrorCode", ""},
+        {"consumerEnabled", false}, {"consumerState", implementation == "not-implemented" ? "unavailable" : "off"},
+        {"syncHealth", "not-running"}, {"consumerErrorCode", ""}};
+}
+QJsonObject accountWithServices() {
+    auto row = account();
+    auto calendar = serviceState("conditional", "implemented", "ready");
+    auto email = serviceState("available");
+    auto files = serviceState("conditional");
+    row.insert("services", QJsonObject{{"calendar", calendar}, {"email", email}, {"files", files}});
+    return row;
+}
+QString serviceSnapshot(QJsonArray accounts = {accountWithServices()}) {
+    auto object = QJsonDocument::fromJson(snapshot(accounts).toUtf8()).object();
+    object.insert("serviceModelVersion", 1);
+    return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+}
 QString encoded(const QJsonObject &value) {
     return QString::fromUtf8(QJsonDocument(value).toJson(QJsonDocument::Compact));
 }
@@ -156,6 +177,221 @@ class AccountsClientTest final : public QObject {
     QList<QUrl> opened_;
     bool open(const QUrl &url) { opened_.append(url); return true; }
 private slots:
+    void legacySnapshotSynthesizesConservativeServices() {
+        auto object = sharedSnapshot();
+        auto rows = object.value("accounts").toArray();
+        auto row = rows.first().toObject();
+        row.insert("services", QJsonObject{{"email", QJsonObject{{"token", "PRIVATE_SENTINEL"}}}});
+        rows.replace(0, row); object.insert("accounts", rows);
+        service_.current = encoded(object);
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        QCOMPARE(client.serviceModelVersion(), 0);
+        QCOMPARE(client.metaObject()->indexOfProperty("serviceModelVersion") >= 0, true);
+        const auto services = client.accounts().first().toMap().value("services").toMap();
+        QCOMPARE(services.keys(), QStringList({"calendar", "email", "files"}));
+        const auto calendar = services.value("calendar").toMap();
+        QCOMPARE(calendar.value("implementation").toString(), QString("implemented"));
+        QCOMPARE(calendar.value("authorization").toString(), QString("authorized"));
+        QVERIFY(calendar.value("consumerEnabled").toBool());
+        QCOMPARE(calendar.value("consumerState").toString(), QString("active"));
+        QCOMPARE(calendar.value("syncHealth").toString(), QString("unknown"));
+        const auto email = services.value("email").toMap();
+        QCOMPARE(email.value("implementation").toString(), QString("not-implemented"));
+        QCOMPARE(email.value("consumerState").toString(), QString("unavailable"));
+        QVERIFY(!QJsonDocument::fromVariant(client.accounts()).toJson().contains("PRIVATE_SENTINEL"));
+    }
+    void legacySnapshotMapsSavedAndTransientStatesConservatively_data() {
+        QTest::addColumn<QString>("sharingState");
+        QTest::newRow("starting") << QStringLiteral("starting");
+        QTest::newRow("pausing") << QStringLiteral("pausing");
+    }
+    void legacySnapshotMapsSavedAndTransientStatesConservatively() {
+        QFETCH(QString, sharingState);
+        auto row = calendarAccount();
+        row.insert("calendarSharing", QJsonObject{{"enabled", true}, {"status", sharingState},
+            {"errorCode", ""}});
+        auto object = QJsonDocument::fromJson(calendarSnapshot({row}).toUtf8()).object();
+        object.insert("caldavAvailable", false);
+        object.insert("calendarSharingAvailable", true);
+        service_.current = encoded(object);
+
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        QCOMPARE(client.serviceModelVersion(), 0);
+        const auto calendar = client.accounts().first().toMap().value("services").toMap()
+            .value("calendar").toMap();
+        QCOMPARE(calendar.value("readiness").toString(), QString("dependency-unavailable"));
+        QCOMPARE(calendar.value("validation").toString(), QString("not-checked"));
+        QCOMPARE(calendar.value("consumerState").toString(), sharingState);
+        QCOMPARE(calendar.value("syncHealth").toString(), QString("unknown"));
+    }
+    void typedServiceModelIsStrictlyProjectedAndSecretFree() {
+        auto row = accountWithServices();
+        auto services = row.value("services").toObject();
+        auto calendar = services.value("calendar").toObject();
+        calendar.insert("authorization", "authorized");
+        calendar.insert("validation", "valid");
+        calendar.insert("lastValidated", "2026-09-20T12:00:00.000Z");
+        calendar.insert("consumerEnabled", true);
+        calendar.insert("consumerState", "active");
+        calendar.insert("syncHealth", "unknown");
+        calendar.insert("credentialGeneration", "PRIVATE_SENTINEL");
+        services.insert("calendar", calendar);
+        auto email = services.value("email").toObject();
+        email.insert("grantId", "PRIVATE_SENTINEL"); services.insert("email", email);
+        services.insert("contacts", QJsonObject{{"token", "PRIVATE_SENTINEL"}});
+        row.insert("services", services);
+        service_.current = serviceSnapshot({row});
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        QCOMPARE(client.serviceModelVersion(), 1);
+        const auto projected = client.accounts().first().toMap().value("services").toMap();
+        QCOMPARE(projected.keys(), QStringList({"calendar", "email", "files"}));
+        QCOMPARE(projected.value("calendar").toMap().size(), 11);
+        QCOMPARE(projected.value("calendar").toMap().value("authorization").toString(), QString("authorized"));
+        QCOMPARE(projected.value("calendar").toMap().value("syncHealth").toString(), QString("unknown"));
+        QVERIFY(!QJsonDocument::fromVariant(client.accounts()).toJson().contains("PRIVATE_SENTINEL"));
+        QVERIFY(service_.methods.isEmpty()); QVERIFY(opened_.isEmpty());
+    }
+    void typedServiceErrorCodesUseClosedVocabulary_data() {
+        QTest::addColumn<QString>("field");
+        QTest::addColumn<QString>("code");
+        for (const auto &code : QStringList{"", "offline", "vault-locked", "reconnect-required", "storage-error"})
+            QTest::newRow(qPrintable(QStringLiteral("connection-%1").arg(code.isEmpty() ? "empty" : code)))
+                << QStringLiteral("connectionErrorCode") << code;
+        for (const auto &code : QStringList{"", "offline", "backend-unavailable", "vault-locked",
+                 "binding-changed", "reconnect-required", "pause-unconfirmed", "storage-error"})
+            QTest::newRow(qPrintable(QStringLiteral("consumer-%1").arg(code.isEmpty() ? "empty" : code)))
+                << QStringLiteral("consumerErrorCode") << code;
+    }
+    void typedServiceErrorCodesUseClosedVocabulary() {
+        QFETCH(QString, field);
+        QFETCH(QString, code);
+        auto row = accountWithServices();
+        auto services = row.value("services").toObject();
+        auto calendar = services.value("calendar").toObject();
+        calendar.insert(field, code);
+        services.insert("calendar", calendar);
+        row.insert("services", services);
+        service_.current = serviceSnapshot({row});
+
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        const auto projected = client.accounts().first().toMap().value("services").toMap()
+            .value("calendar").toMap();
+        QCOMPARE(projected.value(field).toString(), code);
+    }
+    void maximumNormalizedRegistryProjectionFitsTheBoundedEnvelope() {
+        QJsonArray rows;
+        for (int accountIndex = 0; accountIndex < 32; ++accountIndex) {
+            const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            const auto server = QStringLiteral("https://dav%1.example.test").arg(accountIndex);
+            const auto principal = server + QStringLiteral("/principals/person/");
+            const auto home = server + QStringLiteral("/calendars/person/");
+            QJsonArray calendars;
+            for (int calendarIndex = 0; calendarIndex < 8; ++calendarIndex) {
+                calendars.append(QJsonObject{
+                    {"url", home + QString::number(calendarIndex) + u'/' + QString(1710, u'a')},
+                    {"displayName", QString(80, u'x')}});
+            }
+            auto calendarService = serviceState("available", "implemented", "ready");
+            calendarService.insert("authorization", "authorized");
+            calendarService.insert("lastValidated", "2026-09-20T12:00:00.000Z");
+            auto row = QJsonObject{{"id", id}, {"provider", "caldav"}, {"server", server},
+                {"identity", principal}, {"displayName", "Example User"}, {"status", "saved"},
+                {"lastChecked", "2026-09-20T12:00:00.000Z"}, {"busy", false},
+                {"removalPending", false}, {"calendarOnly", true}, {"calendarStatus", "saved"},
+                {"calendar", QJsonObject{{"server", server}, {"principal", principal}, {"home", home},
+                    {"lastChecked", "2026-09-20T12:00:00.000Z"}, {"calendars", calendars}}},
+                {"services", QJsonObject{{"calendar", calendarService},
+                    {"email", serviceState("not-offered")}, {"files", serviceState("not-offered")}}}};
+            rows.append(row);
+        }
+        service_.current = serviceSnapshot(rows);
+        QVERIFY(service_.current.toUtf8().size() > 512 * 1024);
+        QVERIFY(service_.current.toUtf8().size() < 1024 * 1024);
+
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true);
+        QTRY_VERIFY(client.available());
+        QCOMPARE(client.serviceModelVersion(), 1);
+        QCOMPARE(client.accounts().size(), 32);
+        const auto retained = client.accounts();
+
+        auto oversized = QJsonDocument::fromJson(service_.current.toUtf8()).object();
+        oversized.insert("ignoredPadding", QString(1024 * 1024, u'x'));
+        service_.current = encoded(oversized);
+        QVERIFY(service_.current.toUtf8().size() > 1024 * 1024);
+        QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(!client.available());
+        QCOMPARE(client.accounts(), retained);
+    }
+    void malformedTypedServiceFieldRetainsLastGoodSnapshot_data() {
+        QTest::addColumn<QString>("field"); QTest::addColumn<QJsonValue>("value");
+        QTest::newRow("capability-enum") << QString("providerCapability") << QJsonValue("maybe");
+        QTest::newRow("capability-type") << QString("providerCapability") << QJsonValue(true);
+        QTest::newRow("implementation-enum") << QString("implementation") << QJsonValue("planned");
+        QTest::newRow("readiness-enum") << QString("readiness") << QJsonValue("almost-ready");
+        QTest::newRow("authorization-enum") << QString("authorization") << QJsonValue("has-token");
+        QTest::newRow("validation-enum") << QString("validation") << QJsonValue("healthy");
+        QTest::newRow("last-validated-type") << QString("lastValidated") << QJsonValue(42);
+        QTest::newRow("last-validated-value") << QString("lastValidated") << QJsonValue("yesterday");
+        QTest::newRow("connection-error-type") << QString("connectionErrorCode") << QJsonValue(false);
+        QTest::newRow("connection-error-value") << QString("connectionErrorCode") << QJsonValue("PRIVATE_SENTINEL");
+        QTest::newRow("consumer-enabled-type") << QString("consumerEnabled") << QJsonValue("false");
+        QTest::newRow("consumer-state-enum") << QString("consumerState") << QJsonValue("synchronizing");
+        QTest::newRow("sync-health-enum") << QString("syncHealth") << QJsonValue("perfect");
+        QTest::newRow("consumer-error-type") << QString("consumerErrorCode") << QJsonValue(QJsonObject{});
+        QTest::newRow("consumer-error-value") << QString("consumerErrorCode") << QJsonValue("PRIVATE_SENTINEL");
+        QTest::newRow("missing-known-field") << QString("authorization") << QJsonValue(QJsonValue::Undefined);
+    }
+    void malformedTypedServiceFieldRetainsLastGoodSnapshot() {
+        QFETCH(QString, field); QFETCH(QJsonValue, value);
+        service_.current = serviceSnapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        QCOMPARE(client.serviceModelVersion(), 1);
+        const auto retained = client.accounts();
+        auto object = QJsonDocument::fromJson(service_.current.toUtf8()).object();
+        auto rows = object.value("accounts").toArray(); auto row = rows.first().toObject();
+        auto services = row.value("services").toObject(); auto calendar = services.value("calendar").toObject();
+        if (value.isUndefined()) calendar.remove(field); else calendar.insert(field, value);
+        services.insert("calendar", calendar); row.insert("services", services); rows.replace(0, row); object.insert("accounts", rows);
+        service_.current = encoded(object); QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(!client.available());
+        QCOMPARE(client.serviceModelVersion(), 1);
+        QCOMPARE(client.accounts(), retained);
+        QVERIFY(service_.methods.isEmpty()); QVERIFY(opened_.isEmpty());
+    }
+    void malformedServiceModelEnvelopeRetainsLastGoodSnapshot_data() {
+        QTest::addColumn<QString>("kind");
+        for (const auto *kind : {"version-type", "version-value", "services-type", "missing-calendar", "missing-email", "missing-files"})
+            QTest::newRow(kind) << QString::fromLatin1(kind);
+    }
+    void malformedServiceModelEnvelopeRetainsLastGoodSnapshot() {
+        QFETCH(QString, kind);
+        service_.current = serviceSnapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        const auto retained = client.accounts();
+        auto object = QJsonDocument::fromJson(service_.current.toUtf8()).object();
+        if (kind == "version-type") object.insert("serviceModelVersion", "1");
+        else if (kind == "version-value") object.insert("serviceModelVersion", 2);
+        else {
+            auto rows = object.value("accounts").toArray(); auto row = rows.first().toObject();
+            if (kind == "services-type") row.insert("services", QJsonArray{});
+            else {
+                auto services = row.value("services").toObject();
+                services.remove(kind.mid(QString("missing-").size())); row.insert("services", services);
+            }
+            rows.replace(0, row); object.insert("accounts", rows);
+        }
+        service_.current = encoded(object); QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(!client.available());
+        QCOMPARE(client.serviceModelVersion(), 1);
+        QCOMPARE(client.accounts(), retained);
+    }
     void sharingProjectionIsBoundedNativeOnlyAndSecretFree() {
         service_.current = encoded(sharedSnapshot());
         AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
@@ -172,6 +408,43 @@ private slots:
         QVERIFY(server_.unregisterService(name)); QTRY_VERIFY(!client.available());
         QVERIFY(!client.calendarSharingAvailable());
         QCOMPARE(client.calendarSources().size(), 1); // Retained, but no longer authoritative.
+    }
+    void failClosedSharingUnavailableSnapshotIsAcceptedAndMalformedFollowupRetainsIt() {
+        auto row = calendarAccount();
+        row.insert("calendarSharing", QJsonObject{{"enabled", true}, {"status", "unavailable"},
+            {"errorCode", "storage-error"}});
+        auto calendar = serviceState("available", "implemented", "ready");
+        calendar.insert("authorization", "authorized");
+        calendar.insert("validation", "blocked");
+        calendar.insert("connectionErrorCode", "storage-error");
+        calendar.insert("consumerEnabled", true);
+        calendar.insert("consumerState", "unavailable");
+        calendar.insert("syncHealth", "blocked");
+        calendar.insert("consumerErrorCode", "storage-error");
+        row.insert("services", QJsonObject{{"calendar", calendar},
+            {"email", serviceState("available")}, {"files", serviceState("conditional")}});
+        auto object = QJsonDocument::fromJson(calendarSnapshot({row}).toUtf8()).object();
+        object.insert("serviceModelVersion", 1);
+        object.insert("calendarSharingAvailable", false);
+        service_.current = encoded(object);
+
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        QVERIFY(!client.calendarSharingAvailable());
+        const auto projected = client.accounts().first().toMap();
+        QCOMPARE(projected.value("calendarSharing").toMap().value("status").toString(),
+            QString("unavailable"));
+        QCOMPARE(projected.value("services").toMap().value("calendar").toMap()
+            .value("consumerState").toString(), QString("unavailable"));
+        const auto retained = client.accounts();
+
+        row.insert("calendarSharing", QJsonObject{{"enabled", true}, {"status", "unexpected"},
+            {"errorCode", "storage-error"}});
+        object.insert("accounts", QJsonArray{row});
+        service_.current = encoded(object); QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(!client.available());
+        QCOMPARE(client.accounts(), retained);
+        QVERIFY(service_.methods.isEmpty()); QVERIFY(opened_.isEmpty());
     }
     void sharingUsesExactAccountAndIsNotCancelledByPageClosure() {
         service_.current = encoded(sharedSnapshot());
@@ -247,6 +520,7 @@ private slots:
         QTest::newRow("invalid-token") << QString("syncState") << QJsonValue("active:bad");
         QTest::newRow("mismatched-receipt") << QString("status") << QJsonValue("paused");
         QTest::newRow("unknown-status") << QString("status") << QJsonValue("uploaded");
+        QTest::newRow("account-only-unavailable-status") << QString("status") << QJsonValue("unavailable");
         QTest::newRow("retained-type") << QString("retained") << QJsonValue("true");
         QTest::newRow("unsupported-provider") << QString("provider") << QJsonValue("google");
         QTest::newRow("label-control") << QString("displayName") << QJsonValue("name\ncontrol");

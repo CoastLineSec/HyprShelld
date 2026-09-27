@@ -30,6 +30,7 @@ qt_add_qml_module(
         Main.qml
         AccountProviderIcon.qml
         AccountProviderPicker.qml
+        AccountServiceCard.qml
         AdvancedPage.qml
         AnimationCollectionsSummary.qml
         AnimationCurveEditor.qml
