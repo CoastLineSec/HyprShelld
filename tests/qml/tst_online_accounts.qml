@@ -45,6 +45,8 @@ TestCase {
     SignalSpy { id: microsoftAddSpy; signalName: "microsoftAddRequested" }
     SignalSpy { id: fastmailAddSpy; signalName: "fastmailAddRequested" }
     SignalSpy { id: dropboxAddSpy; signalName: "dropboxAddRequested" }
+    SignalSpy { id: protonMailConnectSpy; signalName: "protonMailConnectRequested" }
+    SignalSpy { id: protonDriveConnectSpy; signalName: "protonDriveConnectRequested" }
     SignalSpy { id: serviceAuthorizationSpy; signalName: "serviceAuthorizationRequested" }
     SignalSpy { id: checkSpy; signalName: "checkRequested" }
     SignalSpy { id: removeSpy; signalName: "removeRequested" }
@@ -181,12 +183,48 @@ TestCase {
         }
         return value;
     }
+    function protonAccount(kind = "email", connected = true) {
+        const linked = service({providerCapability: "available", implementation: "implemented", readiness: "ready",
+            authorization: connected ? "authorized" : "not-authorized", validation: connected ? "valid" : "not-checked",
+            lastValidated: connected ? "2026-09-27T16:30:00.000Z" : ""});
+        const idle = service({providerCapability: "available", implementation: "implemented", readiness: "ready",
+            authorization: "not-authorized", validation: "not-checked"});
+        const value = {id: "proton", provider: "proton", server: "",
+            identity: kind === "email" ? "sample@example.invalid"
+                : "ABCDEFGHIJKLMNOPQRSTUV~abcdefghijklmnopqrstuv",
+            displayName: kind === "email" ? "Proton Mail" : "Proton Drive", status: "saved",
+            lastChecked: "2026-09-27T16:30:00.000Z", busy: false, removalPending: false,
+            services: serviceSet(service({providerCapability: "not-offered"}),
+                kind === "email" ? linked : idle, kind === "files" ? linked : idle)};
+        if (connected) {
+            const common = {connectionMethod: "official-companion",
+                adapter: kind === "email" ? "proton-mail-bridge" : "proton-drive-cli",
+                companionId: kind === "email" ? "proton-mail-bridge" : "proton-drive-cli",
+                version: kind === "email" ? "3.27.0" : "0.8.0", sessionOwnerUid: "1000",
+                sessionSlot: kind === "email" ? "default" : "auth-session",
+                credentialOwner: "external-companion",
+                resourceId: kind === "email" ? "sample@example.invalid"
+                    : "ABCDEFGHIJKLMNOPQRSTUV~abcdefghijklmnopqrstuv",
+                displayName: kind === "email" ? "Proton Mail Bridge" : "Proton Drive",
+                accountBinding: kind === "email" ? "verified-mailbox" : "identity-unavailable",
+                lastChecked: "2026-09-27T16:30:00.000Z"};
+            if (kind === "email") {
+                common.incoming = {protocol: "imap", host: "127.0.0.1", port: 1143,
+                    security: "starttls-required", loginName: "sample@example.invalid", authentication: "password"};
+                common.outgoing = {protocol: "smtp", host: "127.0.0.1", port: 1025,
+                    security: "starttls-required", loginName: "sample@example.invalid", authentication: "password"};
+            }
+            value[kind] = common;
+        }
+        return value;
+    }
     function make(properties = {}) {
         const window = createTemporaryObject(harness, testCase, properties);
         verify(window !== null);
         addSpy.target = window.page; googleAddSpy.target = window.page; microsoftAddSpy.target = window.page; checkSpy.target = window.page;
         removeSpy.target = window.page; cancelSpy.target = window.page; fastmailAddSpy.target = window.page;
         dropboxAddSpy.target = window.page; serviceAuthorizationSpy.target = window.page;
+        protonMailConnectSpy.target = window.page; protonDriveConnectSpy.target = window.page;
         caldavAddSpy.target = window.page; calendarsConnectSpy.target = window.page; calendarsCheckSpy.target = window.page;
         calendarsDisconnectSpy.target = window.page;
         sharingSpy.target = window.page;
@@ -230,6 +268,14 @@ TestCase {
         }
         return null;
     }
+    function textChildContaining(item, needle) {
+        if (item && item.text !== undefined && item.text.indexOf(needle) >= 0) return item;
+        for (const child of item.children || []) {
+            const found = textChildContaining(child, needle);
+            if (found) return found;
+        }
+        return null;
+    }
     function init() {
         ShellTime.preferenceProvider = preferences;
         preferences.timeHourCycle = "24h";
@@ -240,6 +286,8 @@ TestCase {
         addSpy.clear(); googleAddSpy.clear(); microsoftAddSpy.clear(); checkSpy.clear(); removeSpy.clear(); cancelSpy.clear();
         fastmailAddSpy.target = null; fastmailAddSpy.clear();
         dropboxAddSpy.target = null; dropboxAddSpy.clear();
+        protonMailConnectSpy.target = null; protonMailConnectSpy.clear();
+        protonDriveConnectSpy.target = null; protonDriveConnectSpy.clear();
         serviceAuthorizationSpy.target = null; serviceAuthorizationSpy.clear();
         caldavAddSpy.target = null; caldavAddSpy.clear();
         calendarsConnectSpy.target = null; calendarsConnectSpy.clear();
@@ -258,7 +306,7 @@ TestCase {
     }
     function test_providerGraphics_data() {
         const rows = [];
-        for (const provider of ["nextcloud", "google", "microsoft", "fastmail", "icloud", "yahoo", "mailbox", "synology", "custom", "caldav", "dropbox"])
+        for (const provider of ["nextcloud", "google", "microsoft", "fastmail", "icloud", "yahoo", "mailbox", "synology", "custom", "caldav", "dropbox", "proton"])
             for (const mode of ["light", "dark"])
                 for (const size of [32, 40])
                     rows.push({tag: provider + "-" + mode + "-" + size, provider, mode, size});
@@ -276,6 +324,7 @@ TestCase {
         const calendar = findChild(icon, "accountProviderCalDav");
         const standards = findChild(icon, "accountProviderStandards");
         const dropbox = findChild(icon, "accountProviderDropbox");
+        const proton = findChild(icon, "accountProviderProton");
         const fallback = findChild(icon, "accountProviderFallback");
         const tile = findChild(icon, "accountProviderTile");
         const artwork = findChild(icon, "accountProviderArtwork");
@@ -287,8 +336,9 @@ TestCase {
         compare(calendar.active, data.provider === "caldav");
         compare(standards.active, ["mailbox", "synology", "custom"].indexOf(data.provider) >= 0);
         compare(dropbox.active, data.provider === "dropbox");
+        compare(proton.active, data.provider === "proton");
         compare(image.visible, false);
-        compare(artwork.visible, ["caldav", "mailbox", "synology", "custom", "dropbox"].indexOf(data.provider) < 0);
+        compare(artwork.visible, ["caldav", "mailbox", "synology", "custom", "dropbox", "proton"].indexOf(data.provider) < 0);
         if (data.provider === "caldav") {
             tryCompare(calendar, "status", Loader.Ready);
             compare(calendar.item.color, ShellTheme.primaryContainer);
@@ -298,6 +348,10 @@ TestCase {
         } else if (data.provider === "dropbox") {
             tryCompare(dropbox, "status", Loader.Ready);
             verify(dropbox.item !== null);
+            verify(icon.logoSource.toString().length === 0);
+        } else if (data.provider === "proton") {
+            tryCompare(proton, "status", Loader.Ready);
+            verify(proton.item !== null);
             verify(icon.logoSource.toString().length === 0);
         } else if (["mailbox", "synology", "custom"].indexOf(data.provider) >= 0) {
             tryCompare(standards, "status", Loader.Ready);
@@ -914,6 +968,160 @@ TestCase {
         window.page.serviceModelVersion = 2;
         compare(window.page.providerKinds("dropbox", false).length, 0);
     }
+    function test_protonPickerAvailabilityAndServiceKinds() {
+        const window = make(); window.page.serviceModelVersion = 4;
+        window.page.openAdd("");
+        const dialog = control(window, "onlineAccountsAddDialog"); tryCompare(dialog, "opened", true);
+        const picker = control(window, "onlineAccountsProvider");
+        picker.currentIndex = picker.providers.indexOf("proton");
+        tryCompare(picker, "currentProvider", "proton");
+        compare(window.page.providerKinds("proton", false).join(","), "email,files");
+        tryCompare(dialog, "selectedKind", "email");
+        const method = visualChild(picker, "accountProviderMethod-proton"); verify(method !== null);
+        compare(method.text, "Install an official companion");
+        verify(control(window, "onlineAccountsReview").enabled,
+            "The setup dialog must remain inspectable when a companion is unavailable");
+        window.page.protonMailAvailable = true;
+        compare(method.text, "Mail Bridge");
+        window.page.protonDriveAvailable = true;
+        compare(method.text, "Mail Bridge or Drive CLI");
+        window.page.protonMailAvailable = false;
+        compare(method.text, "Drive CLI");
+        window.page.serviceModelVersion = 3;
+        compare(window.page.providerKinds("proton", false).length, 0);
+    }
+    function test_protonMailChooserSubmissionNormalizesFingerprintAndClearsSecrets() {
+        const window = make(); window.page.serviceModelVersion = 4; window.page.protonMailAvailable = true;
+        window.page.openAdd("");
+        const picker = control(window, "onlineAccountsProvider");
+        picker.currentIndex = picker.providers.indexOf("proton");
+        mouseClick(control(window, "onlineAccountsReview"));
+        const dialog = control(window, "onlineAccountsProtonDialog"); tryCompare(dialog, "opened", true);
+        compare(dialog.serviceKind, "email"); compare(dialog.reconnectAccountId, "");
+        const mailbox = control(window, "onlineAccountsProtonMailbox");
+        const password = control(window, "onlineAccountsProtonBridgePassword");
+        const certificate = control(window, "onlineAccountsProtonCertificate");
+        const imapPort = control(window, "onlineAccountsProtonImapPort");
+        const smtpPort = control(window, "onlineAccountsProtonSmtpPort");
+        const imapSecurity = control(window, "onlineAccountsProtonImapSecurity");
+        const smtpSecurity = control(window, "onlineAccountsProtonSmtpSecurity");
+        compare(password.echoMode, TextInput.Password);
+        compare(imapPort.value, 1143); compare(smtpPort.value, 1025);
+        compare(imapSecurity.currentIndex, 1); compare(smtpSecurity.currentIndex, 1);
+        mailbox.text = " sample@example.invalid "; password.text = "synthetic-bridge-password";
+        certificate.text = "AA:".repeat(31) + "AA";
+        const submit = control(window, "onlineAccountsProtonConnect"); verify(submit.enabled);
+        mouseClick(submit);
+        compare(protonMailConnectSpy.count, 1);
+        compare(Array.from(protonMailConnectSpy.signalArguments[0]), ["", "sample@example.invalid",
+            "synthetic-bridge-password", 1143, "starttls-required", 1025,
+            "starttls-required", "aa".repeat(32)]);
+        compare(protonDriveConnectSpy.count, 0);
+        tryCompare(dialog, "opened", false);
+        compare(mailbox.text, ""); compare(password.text, ""); compare(certificate.text, "");
+    }
+    function test_protonDriveChooserRoutesOnlyDriveSignal() {
+        const window = make(); window.page.serviceModelVersion = 4; window.page.protonDriveAvailable = true;
+        window.page.openAdd("");
+        const addDialog = control(window, "onlineAccountsAddDialog");
+        const picker = control(window, "onlineAccountsProvider");
+        picker.currentIndex = picker.providers.indexOf("proton");
+        tryVerify(() => visualChild(addDialog.contentItem, "onlineAccountsKind-files") !== null);
+        visualChild(addDialog.contentItem, "onlineAccountsKind-files").clicked();
+        tryCompare(addDialog, "selectedKind", "files");
+        mouseClick(control(window, "onlineAccountsReview"));
+        const dialog = control(window, "onlineAccountsProtonDialog"); tryCompare(dialog, "opened", true);
+        compare(dialog.serviceKind, "files"); compare(dialog.reconnectAccountId, "");
+        const submit = control(window, "onlineAccountsProtonConnect"); verify(submit.enabled);
+        mouseClick(submit);
+        compare(protonDriveConnectSpy.count, 1);
+        compare(Array.from(protonDriveConnectSpy.signalArguments[0]), [""]);
+        compare(protonMailConnectSpy.count, 0);
+        tryCompare(dialog, "opened", false);
+    }
+    function test_protonSecretsClearOnEveryDismissal_data() {
+        return ["reject", "escape", "hide", "outage", "version", "account-loss", "companion-loss"]
+            .map(tag => ({tag}));
+    }
+    function test_protonSecretsClearOnEveryDismissal(data) {
+        const window = make(); window.page.serviceModelVersion = 4; window.page.protonMailAvailable = true;
+        window.page.accounts = [protonAccount("email", true)];
+        window.page.openEmail(window.page.accounts[0]);
+        const dialog = control(window, "onlineAccountsProtonDialog"); tryCompare(dialog, "opened", true);
+        const mailbox = control(window, "onlineAccountsProtonMailbox");
+        const password = control(window, "onlineAccountsProtonBridgePassword");
+        const certificate = control(window, "onlineAccountsProtonCertificate");
+        mailbox.text = "sample@example.invalid"; password.text = "synthetic-bridge-password";
+        certificate.text = "aa".repeat(32);
+        if (data.tag === "reject") dialog.reject();
+        else if (data.tag === "escape") keyClick(Qt.Key_Escape);
+        else if (data.tag === "hide") window.page.visible = false;
+        else if (data.tag === "outage") window.page.serviceAvailable = false;
+        else if (data.tag === "version") window.page.serviceModelVersion = 3;
+        else if (data.tag === "account-loss") window.page.accounts = [];
+        else window.page.protonMailAvailable = false;
+        tryCompare(dialog, "opened", false);
+        compare(mailbox.text, ""); compare(password.text, ""); compare(certificate.text, "");
+        compare(protonMailConnectSpy.count, 0); compare(protonDriveConnectSpy.count, 0);
+    }
+    function test_protonCompanionDetailsAndScopedActions_data() {
+        return [{tag: "mail", kind: "email"}, {tag: "drive", kind: "files"}];
+    }
+    function test_protonCompanionDetailsAndScopedActions(data) {
+        const window = make(); window.page.serviceModelVersion = 4;
+        window.page.protonMailAvailable = true; window.page.protonDriveAvailable = true;
+        window.page.accounts = [protonAccount(data.kind, true)];
+        verify(control(window, "onlineAccountsConnectionMethod").text.toLowerCase().indexOf("official") >= 0);
+        verify(control(window, "onlineAccountsConnectionMethod").text.toLowerCase().indexOf("companion") >= 0);
+        verify(control(window, "onlineAccountsCompanionVersion").text.indexOf(data.kind === "email" ? "3.27.0" : "0.8.0") >= 0);
+        verify(control(window, "onlineAccountsSecretStorage").text.indexOf(data.kind === "email" ? "Bridge" : "Drive CLI") >= 0);
+        const relinkName = data.kind === "email" ? "onlineAccountsEmailConnect" : "onlineAccountsFilesOpen";
+        compare(control(window, relinkName).text, data.kind === "email" ? "Relink Bridge" : "Relink CLI");
+        clickPage(window, relinkName);
+        const protonDialog = control(window, "onlineAccountsProtonDialog");
+        tryCompare(protonDialog, "opened", true); compare(protonDialog.reconnectAccountId, "proton");
+        compare(protonDialog.serviceKind, data.kind); protonDialog.reject();
+        tryCompare(protonDialog, "opened", false);
+
+        clickPage(window, data.kind === "email" ? "onlineAccountsEmailCheck" : "onlineAccountsFilesCheck");
+        const check = data.kind === "email" ? emailCheckSpy : filesCheckSpy;
+        compare(check.count, 1); compare(check.signalArguments[0][0], "proton");
+        clickPage(window, data.kind === "email" ? "onlineAccountsEmailDisconnect" : "onlineAccountsFilesDisconnect");
+        const disconnect = control(window, "onlineAccountsServiceDisconnectDialog");
+        tryCompare(disconnect, "opened", true); compare(disconnect.kind, data.kind);
+        verify(textChildContaining(disconnect.contentItem, data.kind === "email"
+            ? "does not log out" : "does not run CLI logout") !== null,
+            "The disconnect disclosure must explain the selected Proton companion boundary");
+        mouseClick(control(window, "onlineAccountsServiceDisconnectConfirm"));
+        const disconnected = data.kind === "email" ? emailDisconnectSpy : filesDisconnectSpy;
+        compare(disconnected.count, 1); compare(disconnected.signalArguments[0][0], "proton");
+    }
+    function test_protonDialogCompactAndMirrored_data() {
+        return [{tag: "mail-ltr", kind: "email", rtl: false}, {tag: "mail-rtl", kind: "email", rtl: true},
+            {tag: "drive-ltr", kind: "files", rtl: false}, {tag: "drive-rtl", kind: "files", rtl: true}];
+    }
+    function test_protonDialogCompactAndMirrored(data) {
+        const window = make(); window.page.serviceModelVersion = 4;
+        window.page.protonMailAvailable = true; window.page.protonDriveAvailable = true;
+        window.page.LayoutMirroring.enabled = data.rtl; window.page.LayoutMirroring.childrenInherit = true;
+        window.page.accounts = [protonAccount(data.kind, true)];
+        if (data.kind === "email") window.page.openEmail(window.page.accounts[0]);
+        else window.page.openFiles(window.page.accounts[0]);
+        const dialog = control(window, "onlineAccountsProtonDialog"); tryCompare(dialog, "opened", true);
+        verify(dialog.width <= window.width); verify(dialog.height <= window.height);
+        const submit = control(window, "onlineAccountsProtonConnect"); verify(submit.height >= 44);
+        const point = submit.mapToItem(window.contentItem, 0, 0);
+        verify(point.x >= -1 && point.x + submit.width <= window.width + 1);
+        verify(point.y >= -1 && point.y + submit.height <= window.height + 1);
+        verify(dialog.contentItem.contentItem.contentWidth <= dialog.contentItem.availableWidth + 1,
+            "Proton fields must not create horizontal overflow in compact or RTL layouts");
+        if (data.kind === "email") {
+            for (const name of ["onlineAccountsProtonMailbox", "onlineAccountsProtonBridgePassword",
+                     "onlineAccountsProtonImapPort", "onlineAccountsProtonSmtpPort",
+                     "onlineAccountsProtonCertificate"])
+                verify(control(window, name).width <= dialog.contentItem.availableWidth + 1, name);
+        }
+    }
     function test_registeredConsentCompactAndMirrored_data() {
         return [{tag: "ltr", rtl: false}, {tag: "rtl", rtl: true}];
     }
@@ -1182,15 +1390,15 @@ TestCase {
         window.page.LayoutMirroring.enabled = data.rtl; window.page.LayoutMirroring.childrenInherit = true;
         window.page.openAdd(""); const dialog = control(window, "onlineAccountsAddDialog"); tryCompare(dialog, "opened", true);
         const picker = control(window, "onlineAccountsProvider"); tryVerify(() => picker.activeFocus);
-        compare(picker.providers.length, 11);
+        compare(picker.providers.length, 12);
         for (const provider of ["nextcloud", "google", "microsoft", "fastmail", "icloud"]) {
             const card = visualChild(picker, "accountProviderChoice-" + provider); verify(card !== null, provider);
             const image = visualChild(card, "accountProviderImage"); verify(image !== null);
             tryCompare(image, "status", Image.Ready);
             verify(card.height >= 44); verify(card.width <= picker.width);
         }
-        keyClick(Qt.Key_End); compare(picker.currentProvider, "dropbox");
-        const target = visualChild(picker, "accountProviderChoice-dropbox"); verify(target !== null);
+        keyClick(Qt.Key_End); compare(picker.currentProvider, "proton");
+        const target = visualChild(picker, "accountProviderChoice-proton"); verify(target !== null);
         tryVerify(() => target.activeFocus);
         const scroll = control(window, "onlineAccountsAddScroll");
         tryVerify(() => { const p = target.mapToItem(scroll, 0, 0); return p.y >= 0 && p.y + target.height <= scroll.height; });

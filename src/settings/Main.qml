@@ -3324,6 +3324,8 @@ ApplicationWindow {
                     microsoftAvailable: AccountsClient.microsoftAvailable
                     fastmailAvailable: AccountsClient.fastmailAvailable
                     dropboxAvailable: AccountsClient.dropboxAvailable
+                    protonMailAvailable: AccountsClient.protonMailAvailable
+                    protonDriveAvailable: AccountsClient.protonDriveAvailable
                     caldavAvailable: AccountsClient.caldavAvailable
                     calendarSharingAvailable: AccountsClient.calendarSharingAvailable
                     serviceModelVersion: AccountsClient.serviceModelVersion
@@ -3340,6 +3342,11 @@ ApplicationWindow {
                     onMicrosoftAddRequested: accountId => AccountsClient.beginMicrosoft(accountId)
                     onFastmailAddRequested: accountId => AccountsClient.beginFastmail(accountId)
                     onDropboxAddRequested: accountId => AccountsClient.beginDropboxFiles(accountId)
+                    onProtonMailConnectRequested: (accountId, mailboxIdentity, bridgePassword,
+                        imapPort, imapSecurity, smtpPort, smtpSecurity, certificateSha256) =>
+                        AccountsClient.beginProtonBridgeEmail(accountId, mailboxIdentity, bridgePassword,
+                            imapPort, imapSecurity, smtpPort, smtpSecurity, certificateSha256)
+                    onProtonDriveConnectRequested: accountId => AccountsClient.beginProtonDriveFiles(accountId)
                     onServiceAuthorizationRequested: (accountId, serviceKind) => AccountsClient.authorizeService(accountId, serviceKind)
                     onCaldavAddRequested: (provider, server, loginName, appPassword, accountId) => AccountsClient.beginCalDav(provider, server, loginName, appPassword, accountId)
                     onCalendarsConnectRequested: (accountId, loginName, appPassword) => AccountsClient.connectCalendars(accountId, loginName, appPassword)

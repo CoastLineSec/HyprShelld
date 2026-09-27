@@ -159,7 +159,7 @@ private slots:
             } else if (xml.isEndElement() && xml.name() == u"interface") currentInterface.clear();
         }
         QVERIFY(!xml.hasError());
-        QCOMPARE(methods, QSet<QString>({"GetSnapshot", "BeginNextcloud", "BeginGoogle", "BeginMicrosoft", "BeginFastmail", "BeginServiceAuthorization", "BeginDropboxFiles", "BeginCalDav", "ConnectCalendars", "CheckCalendars", "DisconnectCalendars", "BeginMailPassword", "CheckEmail", "DisconnectEmail", "ConnectFiles", "CheckFiles", "DisconnectFiles", "CheckAccount", "SetCalendarSharing", "RequestCalendarAuthentication", "RemoveAccount", "Cancel"}));
+        QCOMPARE(methods, QSet<QString>({"GetSnapshot", "BeginNextcloud", "BeginGoogle", "BeginMicrosoft", "BeginFastmail", "BeginServiceAuthorization", "BeginDropboxFiles", "BeginProtonBridgeEmail", "BeginProtonDriveFiles", "BeginCalDav", "ConnectCalendars", "CheckCalendars", "DisconnectCalendars", "BeginMailPassword", "CheckEmail", "DisconnectEmail", "ConnectFiles", "CheckFiles", "DisconnectFiles", "CheckAccount", "SetCalendarSharing", "RequestCalendarAuthentication", "RemoveAccount", "Cancel"}));
         QCOMPARE(signalNames, QSet<QString>({"SnapshotChanged", "AuthorizationRequired", "OperationFinished"}));
         QVERIFY(properties.isEmpty());
         QCOMPARE(arguments["GetSnapshot"], QStringList({"s:out"}));
@@ -171,6 +171,13 @@ private slots:
         QCOMPARE(argumentNames["BeginServiceAuthorization"], QStringList({"requestId", "accountId", "serviceKind", "accepted"}));
         QCOMPARE(arguments["BeginDropboxFiles"], QStringList({"s:in", "s:in", "b:out"}));
         QCOMPARE(argumentNames["BeginDropboxFiles"], QStringList({"requestId", "reconnectAccountId", "accepted"}));
+        QCOMPARE(arguments["BeginProtonBridgeEmail"], QStringList({"s:in", "s:in", "s:in", "s:in",
+            "i:in", "s:in", "i:in", "s:in", "s:in", "b:out"}));
+        QCOMPARE(argumentNames["BeginProtonBridgeEmail"], QStringList({"requestId", "reconnectAccountId",
+            "mailboxIdentity", "bridgePassword", "imapPort", "imapSecurity", "smtpPort",
+            "smtpSecurity", "certificateSha256", "accepted"}));
+        QCOMPARE(arguments["BeginProtonDriveFiles"], QStringList({"s:in", "s:in", "b:out"}));
+        QCOMPARE(argumentNames["BeginProtonDriveFiles"], QStringList({"requestId", "reconnectAccountId", "accepted"}));
         QCOMPARE(arguments["BeginCalDav"], QStringList({"s:in", "s:in", "s:in", "s:in", "s:in", "s:in", "b:out"}));
         QCOMPARE(arguments["ConnectCalendars"], QStringList({"s:in", "s:in", "s:in", "s:in", "b:out"}));
         QCOMPARE(arguments["CheckCalendars"], QStringList({"s:in", "s:in", "b:out"}));
@@ -202,8 +209,9 @@ private slots:
             QVERIFY(!reply.value().contains(member));
         const auto first = snapshot();
         QCOMPARE(first.value("version").toInt(), 1);
-        QCOMPARE(first.value("serviceModelVersion").toInt(), 3);
-        for (const auto &key : {"googleAvailable", "microsoftAvailable", "fastmailAvailable", "dropboxAvailable"})
+        QCOMPARE(first.value("serviceModelVersion").toInt(), 4);
+        for (const auto &key : {"googleAvailable", "microsoftAvailable", "fastmailAvailable", "dropboxAvailable",
+                 "protonMailAvailable", "protonDriveAvailable"})
             QVERIFY(first.value(key).isBool());
         QVERIFY(first.value("accounts").toArray().isEmpty());
         QVERIFY(!first.value("busy").toBool());
@@ -252,6 +260,35 @@ private slots:
         QVERIFY(!QFileInfo::exists(registry()));
         QVERIFY(snapshot().value("accounts").toArray().isEmpty());
         QVERIFY(!snapshot().value("busy").toBool());
+    }
+
+    void protonMethodsFailClosedBeforeAnyAccountOrAuthorizationSideEffect() {
+        QSignalSpy browser(&ownerSignals_, &AccountsSignalReceiver::browser);
+        QSignalSpy finished(&ownerSignals_, &AccountsSignalReceiver::operation);
+        const auto before = snapshot();
+        const auto invalidId = QStringLiteral("invalid-private-sentinel");
+        const auto bridge = invoke("BeginProtonBridgeEmail", {invalidId, "", "sample@example.invalid",
+            "private-secret", 1143, "starttls-required", 1025, "starttls-required", QString(64, u'a')});
+        QCOMPARE(bridge.type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(bridge.errorName(), service + (before.value("protonMailAvailable").toBool()
+            ? ".Error.InvalidRequest" : ".Error.ProviderUnavailable"));
+        QVERIFY(!bridge.errorMessage().contains("private"));
+
+        const auto drive = invoke("BeginProtonDriveFiles", {invalidId, ""});
+        QCOMPARE(drive.type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(drive.errorName(), service + (before.value("protonDriveAvailable").toBool()
+            ? ".Error.InvalidRequest" : ".Error.ProviderUnavailable"));
+        QVERIFY(!drive.errorMessage().contains("private"));
+
+        const auto malformed = invoke("BeginProtonBridgeEmail", {uuid(), "", "sample@example.invalid",
+            "private-secret", 1143, "starttls-required", 1025, "starttls-required", QString(63, u'a')});
+        QCOMPARE(malformed.type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(malformed.errorName(), service + (before.value("protonMailAvailable").toBool()
+            ? ".Error.InvalidRequest" : ".Error.ProviderUnavailable"));
+        QVERIFY(!malformed.errorMessage().contains("private"));
+
+        QCOMPARE(browser.size(), 0); QCOMPARE(finished.size(), 0);
+        QCOMPARE(snapshot(), before); QVERIFY(!QFileInfo::exists(registry()));
     }
 
     void unconfiguredGoogleNeverOpensVaultOrBrowser_data() {

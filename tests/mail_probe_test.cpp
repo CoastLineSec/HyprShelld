@@ -128,6 +128,28 @@ private slots:
         QVERIFY(!validMailConnection(value));
     }
 
+    void certificatePinIsLimitedToExplicitIpv4Loopback()
+    {
+        const QByteArray pin(32, '\x5a');
+        auto value = connection();
+        value.host = QStringLiteral("127.0.0.1");
+        value.certificateSha256 = pin;
+        value.allowPinnedSelfSignedLoopback = true;
+        QVERIFY(validMailConnection(value));
+        QCOMPARE(canonicalMailAuthority(value), QStringLiteral("imaps://127.0.0.1:993"));
+
+        value.host = QStringLiteral("localhost");
+        QVERIFY(!validMailConnection(value));
+        value.host = QStringLiteral("127.0.0.1");
+        value.certificateSha256.clear();
+        QVERIFY(!validMailConnection(value));
+        value.certificateSha256 = QByteArray(31, '\x5a');
+        QVERIFY(!validMailConnection(value));
+        value.certificateSha256 = pin;
+        value.allowPinnedSelfSignedLoopback = false;
+        QVERIFY(!validMailConnection(value));
+    }
+
     void fixedProviderPresets()
     {
         const auto icloud = mailProviderPreset(QStringLiteral("icloud"));
@@ -168,6 +190,23 @@ private slots:
         QCOMPARE(backend->lastTimeoutMs, 1234);
     }
 
+    void pinnedLoopbackProbeForwardsOnlyTheExpectedPinPolicy()
+    {
+        auto backend = std::make_shared<SyntheticBackend>();
+        auto value = connection();
+        value.host = QStringLiteral("127.0.0.1");
+        value.certificateSha256 = QByteArray(32, '\x31');
+        value.allowPinnedSelfSignedLoopback = true;
+
+        const auto output = MailProbe(backend).probe(value, QByteArray("bridge-password"));
+        QCOMPARE(output.status, MailProbeStatus::Ready);
+        QCOMPARE(backend->calls, 1);
+        QCOMPARE(backend->lastConnection, value);
+        QCOMPARE(backend->lastConnection.certificateSha256, QByteArray(32, '\x31'));
+        QVERIFY(backend->lastConnection.allowPinnedSelfSignedLoopback);
+        QCOMPARE(output.authenticationMechanism, QStringLiteral("PLAIN"));
+    }
+
     void invalidInputNeverReachesBackend()
     {
         auto backend = std::make_shared<SyntheticBackend>();
@@ -179,6 +218,10 @@ private slots:
         value = connection();
         QCOMPARE(probe.probe(value, QByteArray()).status, MailProbeStatus::Invalid);
         QCOMPARE(probe.probe(value, QByteArray("bad\0secret", 10)).status,
+                 MailProbeStatus::Invalid);
+        value = connection();
+        value.certificateSha256 = QByteArray(32, '\x42');
+        QCOMPARE(probe.probe(value, QByteArray("secret")).status,
                  MailProbeStatus::Invalid);
         QCOMPARE(backend->calls, 0);
     }
@@ -254,6 +297,7 @@ private slots:
             {MailProbeStatus::DependencyUnavailable, QStringLiteral("dependency-unavailable")},
             {MailProbeStatus::Offline, QStringLiteral("offline")},
             {MailProbeStatus::TlsFailed, QStringLiteral("tls-error")},
+            {MailProbeStatus::CertificateChanged, QStringLiteral("certificate-changed")},
             {MailProbeStatus::StartTlsUnavailable, QStringLiteral("starttls-unavailable")},
             {MailProbeStatus::AuthenticationRejected, QStringLiteral("authentication-rejected")},
             {MailProbeStatus::AuthenticationUnavailable, QStringLiteral("authentication-method-unavailable")},

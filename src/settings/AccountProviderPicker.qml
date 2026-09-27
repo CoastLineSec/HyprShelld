@@ -11,10 +11,12 @@ FocusScope {
     property bool microsoftAvailable: false
     property bool fastmailAvailable: false
     property bool dropboxAvailable: false
+    property bool protonMailAvailable: false
+    property bool protonDriveAvailable: false
     property bool caldavAvailable: false
     property bool standardsAvailable: false
-    readonly property var providers: ["nextcloud", "google", "microsoft", "fastmail", "icloud", "yahoo", "mailbox", "synology", "custom", "caldav", "dropbox"]
-    readonly property var names: [qsTr("Nextcloud"), qsTr("Google"), qsTr("Microsoft"), qsTr("Fastmail"), qsTr("iCloud"), qsTr("Yahoo"), qsTr("mailbox.org"), qsTr("Synology NAS"), qsTr("Custom server"), qsTr("CalDAV"), qsTr("Dropbox")]
+    readonly property var providers: ["nextcloud", "google", "microsoft", "fastmail", "icloud", "yahoo", "mailbox", "synology", "custom", "caldav", "dropbox", "proton"]
+    readonly property var names: [qsTr("Nextcloud"), qsTr("Google"), qsTr("Microsoft"), qsTr("Fastmail"), qsTr("iCloud"), qsTr("Yahoo"), qsTr("mailbox.org"), qsTr("Synology NAS"), qsTr("Custom server"), qsTr("CalDAV"), qsTr("Dropbox"), qsTr("Proton")]
     readonly property string currentText: names[currentIndex] || ""
     readonly property string currentProvider: providers[currentIndex] || ""
     signal focused(var item)
@@ -29,13 +31,15 @@ FocusScope {
         if (provider === "microsoft") return microsoftAvailable;
         if (provider === "fastmail") return fastmailAvailable || caldavAvailable || standardsAvailable;
         if (provider === "dropbox") return dropboxAvailable;
+        if (provider === "proton") return protonMailAvailable || protonDriveAvailable;
         if (provider === "icloud" || provider === "yahoo") return caldavAvailable || standardsAvailable;
         if (provider === "mailbox" || provider === "synology") return standardsAvailable;
         if (provider === "custom") return standardsAvailable || caldavAvailable;
         return caldavAvailable;
     }
     function methodText(index) {
-        if (!available(index)) return qsTr("Build setup needed");
+        if (!available(index)) return providers[index] === "proton"
+            ? qsTr("Install an official companion") : qsTr("Build setup needed");
         const provider = providers[index];
         if (provider === "fastmail") {
             if (standardsAvailable && fastmailAvailable && caldavAvailable)
@@ -47,6 +51,9 @@ FocusScope {
             return fastmailAvailable ? qsTr("Account sign-in") : qsTr("Calendar app password");
         }
         if (provider === "dropbox") return qsTr("Files browser sign-in");
+        if (provider === "proton") return protonMailAvailable && protonDriveAvailable
+            ? qsTr("Mail Bridge or Drive CLI")
+            : protonMailAvailable ? qsTr("Mail Bridge") : qsTr("Drive CLI");
         if (provider === "icloud" || provider === "yahoo")
             return standardsAvailable && caldavAvailable ? qsTr("Calendar or email")
                 : standardsAvailable ? qsTr("Email app password") : qsTr("Calendar app password");
@@ -59,7 +66,9 @@ FocusScope {
     }
     function methodDescription(index) {
         const provider = providers[index];
-        if (!available(index)) return ["google", "microsoft", "fastmail", "icloud", "yahoo", "custom", "caldav"].indexOf(provider) >= 0
+        if (!available(index)) return provider === "proton"
+            ? qsTr("Install and sign in through Proton's official Bridge or Drive CLI, then link it here")
+            : ["google", "microsoft", "fastmail", "icloud", "yahoo", "custom", "caldav"].indexOf(provider) >= 0
             ? qsTr("Connection unavailable in this build; select for details")
             : qsTr("Connection unavailable in this build");
         if (provider === "fastmail") return standardsAvailable
@@ -71,6 +80,7 @@ FocusScope {
                 : fastmailAvailable ? qsTr("Sign in to the account in your browser")
                 : qsTr("Connect Calendar with a dedicated app password");
         if (provider === "dropbox") return qsTr("Connect Files with a dedicated provider authorization");
+        if (provider === "proton") return qsTr("Link an existing official companion without copying its cloud session");
         if (provider === "icloud" || provider === "yahoo") return standardsAvailable && caldavAvailable
             ? qsTr("Choose Calendar or Email with a dedicated app password")
             : standardsAvailable ? qsTr("Connect Email with a dedicated app password")

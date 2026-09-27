@@ -4,7 +4,7 @@ qt_add_executable(
 )
 
 qt_add_executable(hyprshelld-color-config-test color_config_test.cpp)
-foreach(accounts_test IN ITEMS account_store accounts_provider accounts_service google_crypto google_callback google_provider microsoft_crypto microsoft_provider fastmail_provider dropbox_provider caldav_provider mail_probe webdav_provider)
+foreach(accounts_test IN ITEMS account_store accounts_provider accounts_service google_crypto google_callback google_provider microsoft_crypto microsoft_provider fastmail_provider dropbox_provider caldav_provider mail_probe webdav_provider proton_bridge_companion proton_drive_companion)
     string(REPLACE "_" "-" accounts_test_name "${accounts_test}")
     qt_add_executable(hyprshelld-${accounts_test_name}-test ${accounts_test}_test.cpp)
     target_link_libraries(hyprshelld-${accounts_test_name}-test PRIVATE hyprshelld-accounts-core Qt6::Test)
@@ -328,6 +328,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/SharedTypographyCard.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/NightLightCard.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/OnlineAccountsPage.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/AccountProtonDialog.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/AccountProviderIcon.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/AccountProviderPicker.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/AccountServiceCard.qml"
@@ -1568,7 +1569,7 @@ target_include_directories(hyprshelld-accounts-client-test PRIVATE "${PROJECT_SO
 add_test(NAME accounts-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
     -- "$<TARGET_FILE:hyprshelld-accounts-client-test>")
-set_tests_properties(accounts-client PROPERTIES TIMEOUT 35 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(accounts-client PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 qt_add_executable(hyprshelld-accounts-eds-module-test accounts_eds_module_test.cpp)
 target_link_libraries(hyprshelld-accounts-eds-module-test PRIVATE Qt6::Core Qt6::DBus Qt6::Test PkgConfig::CALENDAR_EDS)

@@ -109,6 +109,27 @@
       <arg name="reconnectAccountId" type="s" direction="in"/>
       <arg name="accepted" type="b" direction="out"/>
     </method>
+    <!-- Link Proton's official local companions without importing or taking
+         ownership of their cloud sessions. Bridge inputs are its generated
+         local mail credential and exact certificate pin, never the Proton
+         account password. Drive links only an already signed-in CLI session. -->
+    <method name="BeginProtonBridgeEmail">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="reconnectAccountId" type="s" direction="in"/>
+      <arg name="mailboxIdentity" type="s" direction="in"/>
+      <arg name="bridgePassword" type="s" direction="in"/>
+      <arg name="imapPort" type="i" direction="in"/>
+      <arg name="imapSecurity" type="s" direction="in"/>
+      <arg name="smtpPort" type="i" direction="in"/>
+      <arg name="smtpSecurity" type="s" direction="in"/>
+      <arg name="certificateSha256" type="s" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
+    <method name="BeginProtonDriveFiles">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="reconnectAccountId" type="s" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
     <!-- Credentials supplied by Settings are operation inputs, never returned
          in snapshots or signals. CalDAV discovery retrieves collection metadata
          only, not events. Fixed provider presets cannot override their server. -->

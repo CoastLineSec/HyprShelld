@@ -10,12 +10,17 @@
 #include "webdav_provider.h"
 #include "webdav_types.h"
 #include "dropbox_provider.h"
+#include "proton_bridge_companion.h"
+#include "proton_drive_companion.h"
 #include <QDBusMessage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRunnable>
 #include <QUuid>
+#include <QRegularExpression>
+#include <unistd.h>
+#include <algorithm>
 #include <utility>
 
 namespace HyprShelld {
@@ -123,13 +128,45 @@ MailConnection mailConnection(const StoredMailEndpoint &endpoint) {
     result.host = endpoint.host;
     result.port = endpoint.port;
     result.loginName = endpoint.loginName;
+    result.certificateSha256 = QByteArray::fromHex(endpoint.certificateSha256.toLatin1());
+    result.allowPinnedSelfSignedLoopback = !endpoint.certificateSha256.isEmpty();
     return result;
 }
 
 StoredMailEndpoint storedMailEndpoint(const MailConnection &connection, const QString &authentication) {
     return {connection.protocol == MailProtocol::Imap ? QStringLiteral("imap") : QStringLiteral("smtp"),
         connection.host, connection.port, storedMailTransport(connection.security), authentication,
-        connection.loginName};
+        connection.loginName, QString::fromLatin1(connection.certificateSha256.toHex())};
+}
+
+QJsonObject companionProjection(const ServiceConnection &connection) {
+    const auto &details = *connection.companion;
+    const QString binding = connection.kind == QStringLiteral("email")
+        ? QStringLiteral("verified-mailbox") : QStringLiteral("identity-unavailable");
+    return {{"connectionMethod", QStringLiteral("official-companion")},
+        {"adapter", connection.adapter}, {"companionId", details.companionId},
+        {"version", details.version}, {"sessionOwnerUid", details.sessionOwnerUid},
+        {"sessionSlot", details.sessionSlot}, {"credentialOwner", details.credentialOwner},
+        {"resourceId", details.resourceId}, {"displayName", details.displayName},
+        {"accountBinding", binding},
+        {"lastChecked", connection.lastCheckedUtc.toUTC().toString(Qt::ISODateWithMs)}};
+}
+
+QString bridgeFailure(ProtonBridgeCompanionError error) {
+    switch (error) {
+    case ProtonBridgeCompanionError::None: return {};
+    case ProtonBridgeCompanionError::Cancelled: return QStringLiteral("cancelled");
+    case ProtonBridgeCompanionError::NotInstalled: return QStringLiteral("companion-unavailable");
+    case ProtonBridgeCompanionError::UnsafeExecutable: return QStringLiteral("unsafe-executable");
+    case ProtonBridgeCompanionError::SessionOwnerMismatch: return QStringLiteral("session-owner-mismatch");
+    case ProtonBridgeCompanionError::TimedOut: return QStringLiteral("timed-out");
+    case ProtonBridgeCompanionError::UnsupportedVersion: return QStringLiteral("unsupported-version");
+    case ProtonBridgeCompanionError::Busy: return QStringLiteral("companion-busy");
+    case ProtonBridgeCompanionError::FailedToStart:
+    case ProtonBridgeCompanionError::MalformedVersion:
+        return QStringLiteral("invalid-response");
+    }
+    return QStringLiteral("invalid-response");
 }
 
 bool exactMailCredential(const Credential &credential, const MailConnection &connection,
@@ -191,6 +228,7 @@ bool reconnectFailure(const QString &code) {
         || code == QStringLiteral("credentials-rejected")
         || code == QStringLiteral("invalid-credentials")
         || code == QStringLiteral("identity-mismatch")
+        || code == QStringLiteral("certificate-changed")
         || code == QStringLiteral("insufficient-scope")
         || code == QStringLiteral("credentials-missing");
 }
@@ -265,7 +303,7 @@ struct ServiceState {
 
 QString offeredService(const QString &provider, const QString &kind) {
     if (kind == "calendar") {
-        if (provider == "webdav" || provider == "dropbox") return QStringLiteral("not-offered");
+        if (provider == "webdav" || provider == "dropbox" || provider == "proton") return QStringLiteral("not-offered");
         if (provider == "synology" || provider == "custom") return QStringLiteral("conditional");
         return QStringLiteral("available");
     }
@@ -287,6 +325,7 @@ QJsonObject serviceStates(const ResolvedAccount &account, const QString &calenda
                           const QString &sharingState, const QString &sharingError,
                           bool storeReady, bool caldavReady, bool mailReady,
                           bool webDavReady, bool sharingReady, bool registrationReady,
+                          bool protonMailReady, bool protonDriveReady,
                           const QDateTime &registeredCalendarChecked,
                           const QDateTime &registeredEmailChecked,
                           const QDateTime &registeredFilesChecked) {
@@ -391,13 +430,14 @@ QJsonObject serviceStates(const ResolvedAccount &account, const QString &calenda
     };
     const bool emailRegistered = registeredKind(account.providerId, QStringLiteral("email"));
     const bool filesRegistered = registeredKind(account.providerId, QStringLiteral("files"));
-    auto email = service(QStringLiteral("email"), mailProvider(account.providerId) || emailRegistered,
-        emailRegistered ? registrationReady : mailReady,
-        account.email.has_value() || account.registeredEmail.has_value(),
+    const bool proton = account.providerId == QStringLiteral("proton");
+    auto email = service(QStringLiteral("email"), mailProvider(account.providerId) || emailRegistered || proton,
+        emailRegistered ? registrationReady : account.providerId == QStringLiteral("proton") ? protonMailReady : mailReady,
+        account.email.has_value() || account.registeredEmail.has_value() || account.companionEmail.has_value(),
         account.email ? account.email->lastCheckedUtc : registeredEmailChecked, emailState);
-    auto files = service(QStringLiteral("files"), filesProvider(account.providerId) || filesRegistered,
-        filesRegistered ? registrationReady : webDavReady,
-        account.files.has_value() || account.registeredFiles.has_value(),
+    auto files = service(QStringLiteral("files"), filesProvider(account.providerId) || filesRegistered || proton,
+        filesRegistered ? registrationReady : account.providerId == QStringLiteral("proton") ? protonDriveReady : webDavReady,
+        account.files.has_value() || account.registeredFiles.has_value() || account.companionFiles.has_value(),
         account.files ? account.files->lastCheckedUtc : registeredFilesChecked, filesState);
     if (emailRegistered && !registrationReady) email.readiness = QStringLiteral("registration-unavailable");
     if (filesRegistered && !registrationReady) files.readiness = QStringLiteral("registration-unavailable");
@@ -419,6 +459,7 @@ struct AccountsService::Operation {
     MailProbeResult outgoingProbe;
     QString filesPreset;
     Credential filesCredential;
+    CompanionServiceDetails companion;
     QList<CredentialReference> stagedReferences;
     QList<CredentialReference> replacedReferences;
     QList<CredentialReference> readReferences;
@@ -448,7 +489,8 @@ struct AccountsService::Operation {
 AccountsService::AccountsService(QDBusConnection bus, QString registry,
         std::shared_ptr<CredentialVault> vault, NextcloudProvider *provider, QObject *parent, GoogleProvider *google,
         MicrosoftProvider *microsoft, FastmailProvider *fastmail, CalDavProvider *caldav,
-        std::shared_ptr<MailProbe> mailProbe, WebDavProvider *webdav, DropboxProvider *dropbox)
+        std::shared_ptr<MailProbe> mailProbe, WebDavProvider *webdav, DropboxProvider *dropbox,
+        ProtonBridgeCompanion *protonBridge, ProtonDriveCompanion *protonDrive)
     : QObject(parent), bus_(std::move(bus)), store_(std::move(registry)),
       vault_(vault ? std::move(vault) : std::make_shared<SecretServiceVault>()),
       provider_(provider ? provider : new NextcloudProvider(this)),
@@ -458,7 +500,9 @@ AccountsService::AccountsService(QDBusConnection bus, QString registry,
       caldav_(caldav ? caldav : new CalDavProvider(this)),
       mailProbe_(mailProbe ? std::move(mailProbe) : std::make_shared<MailProbe>()),
       webdav_(webdav ? webdav : new WebDavProvider(this)),
-      dropbox_(dropbox ? dropbox : new DropboxProvider(this)) {
+      dropbox_(dropbox ? dropbox : new DropboxProvider(this)),
+      protonBridge_(protonBridge ? protonBridge : new ProtonBridgeCompanion({}, this)),
+      protonDrive_(protonDrive ? protonDrive : new ProtonDriveCompanion(this)) {
     const auto loaded = store_.load();
     storeReady_ = loaded.status == StoreStatus::Ready;
     if (storeReady_) saved_ = loaded.snapshot;
@@ -540,6 +584,10 @@ AccountsService::AccountsService(QDBusConnection bus, QString registry,
     });
     connect(dropbox_, &DropboxProvider::serviceAuthorized, this, &AccountsService::registeredServiceAuthorized);
     connect(dropbox_, &DropboxProvider::failed, this, &AccountsService::providerFailed);
+    connect(protonBridge_, &ProtonBridgeCompanion::qualificationFinished,
+        this, &AccountsService::protonBridgeQualified);
+    connect(protonDrive_, &ProtonDriveCompanion::checked, this, &AccountsService::protonDriveChecked);
+    connect(protonDrive_, &ProtonDriveCompanion::failed, this, &AccountsService::protonDriveFailed);
     connect(caldav_, &CalDavProvider::discovered, this, &AccountsService::calendarDiscovered);
     connect(caldav_, &CalDavProvider::failed, this, &AccountsService::providerFailed);
     connect(webdav_, &WebDavProvider::discovered, this, &AccountsService::webDavDiscovered);
@@ -571,6 +619,8 @@ AccountsService::~AccountsService() {
     caldav_->cancel();
     webdav_->cancel();
     dropbox_->cancel();
+    protonBridge_->cancel();
+    protonDrive_->cancel();
     cancelVaultOperation(cancellation_);
     workers_.waitForDone();
 }
@@ -646,6 +696,19 @@ QString AccountsService::GetSnapshot() const {
         }
         if (const auto *connection = findEmailConnection(saved_, account.id);
             connection && connection->registered) email = registeredProjection(*connection);
+        if (const auto *connection = findEmailConnection(saved_, account.id);
+            connection && connection->companion && connection->email) {
+            auto projected = companionProjection(*connection);
+            const auto endpoint = [](const StoredMailEndpoint &value) {
+                return QJsonObject{{"protocol", value.protocol}, {"host", value.host},
+                    {"port", value.port}, {"security", value.transport == QStringLiteral("tls")
+                        ? QStringLiteral("implicit-tls") : QStringLiteral("starttls-required")},
+                    {"loginName", value.loginName}, {"authentication", QStringLiteral("password")}};
+            };
+            projected.insert(QStringLiteral("incoming"), endpoint(connection->email->incoming));
+            projected.insert(QStringLiteral("outgoing"), endpoint(connection->email->outgoing));
+            email = projected;
+        }
         QJsonValue files = QJsonValue::Null;
         if (account.files) {
             const auto quota = [](const std::optional<quint64> &value) {
@@ -662,6 +725,8 @@ QString AccountsService::GetSnapshot() const {
         }
         if (const auto *connection = findFilesConnection(saved_, account.id);
             connection && connection->registered) files = registeredProjection(*connection);
+        if (const auto *connection = findFilesConnection(saved_, account.id);
+            connection && connection->companion) files = companionProjection(*connection);
         rows.append(QJsonObject{{"id", account.id}, {"provider", account.providerId},
             {"server", account.server}, {"identity", account.identity}, {"displayName", account.displayName},
             {"emailVerified", account.emailVerified},
@@ -704,10 +769,10 @@ QString AccountsService::GetSnapshot() const {
                 : calendarStatus_.value(account.id, account.calendar || account.registeredCalendar ? "saved" : "not-connected"),
             registeredRenewalPending(saved_, findEmailConnection(saved_, account.id))
                 ? QStringLiteral("reconnect-required")
-                : emailStatus_.value(account.id, account.email || account.registeredEmail ? "saved" : "not-connected"),
+                : emailStatus_.value(account.id, account.email || account.registeredEmail || account.companionEmail ? "saved" : "not-connected"),
             registeredRenewalPending(saved_, findFilesConnection(saved_, account.id))
                 ? QStringLiteral("reconnect-required")
-                : filesStatus_.value(account.id, account.files || account.registeredFiles ? "saved" : "not-connected"),
+                : filesStatus_.value(account.id, account.files || account.registeredFiles || account.companionFiles ? "saved" : "not-connected"),
             sharingStatus, sharingError, storeReady_, true, bool(mailProbe_), bool(webdav_), sharingReady_,
             account.providerId == QStringLiteral("google") ? google_->configured() && account.clientId == google_->clientId()
                 : account.providerId == QStringLiteral("microsoft") ? microsoft_->configured() && account.clientId == microsoft_->clientId()
@@ -715,11 +780,12 @@ QString AccountsService::GetSnapshot() const {
                 : account.providerId == QStringLiteral("dropbox") ? dropbox_->configured()
                     && validDropboxClientId(dropbox_->clientId()) && account.clientId == dropbox_->clientId()
                 : true,
+            protonBridge_->available(), protonDrive_->available(),
             account.registeredCalendar && findCalendarConnection(saved_, account.id)
                 ? findCalendarConnection(saved_, account.id)->lastCheckedUtc : QDateTime{},
-            account.registeredEmail && findEmailConnection(saved_, account.id)
+            (account.registeredEmail || account.companionEmail) && findEmailConnection(saved_, account.id)
                 ? findEmailConnection(saved_, account.id)->lastCheckedUtc : QDateTime{},
-            account.registeredFiles && findFilesConnection(saved_, account.id)
+            (account.registeredFiles || account.companionFiles) && findFilesConnection(saved_, account.id)
                 ? findFilesConnection(saved_, account.id)->lastCheckedUtc : QDateTime{}));
         rows.append(row);
     }
@@ -736,12 +802,14 @@ QString AccountsService::GetSnapshot() const {
             {"errorCode", !bridgeReady ? QStringLiteral("storage-error")
                                         : current ? sourceErrors_.value(source.sourceUid) : QString()}});
     }
-    return QString::fromUtf8(QJsonDocument(QJsonObject{{"version", 1}, {"serviceModelVersion", 3},
+    return QString::fromUtf8(QJsonDocument(QJsonObject{{"version", 1}, {"serviceModelVersion", 4},
         {"storeState", storeReady_ ? "ready" : "unavailable"},
         {"errorCode", storeReady_ ? "" : "store-unavailable"},
         {"accounts", rows}, {"busy", bool(operation_)}, {"googleAvailable", google_->configured()},
         {"microsoftAvailable", microsoft_->configured()}, {"fastmailAvailable", fastmail_->configured()},
         {"dropboxAvailable", dropbox_->configured() && validDropboxClientId(dropbox_->clientId())},
+        {"protonMailAvailable", protonBridge_->available()},
+        {"protonDriveAvailable", protonDrive_->available()},
         {"caldavAvailable", true}, {"calendarSharingAvailable", storeReady_ && sharingReady_},
         {"calendarSources", sources}}).toJson(QJsonDocument::Compact));
 }
@@ -883,6 +951,100 @@ bool AccountsService::BeginMailPassword(const QString &id, const QString &accoun
     return true;
 }
 
+bool AccountsService::BeginProtonBridgeEmail(const QString &id, const QString &reconnect,
+        const QString &mailboxIdentity, const QString &bridgePassword,
+        int imapPort, const QString &imapSecurity, int smtpPort, const QString &smtpSecurity,
+        const QString &certificateSha256) {
+    static const QRegularExpression fingerprint(QStringLiteral("\\A[0-9a-f]{64}\\z"));
+    if (!protonBridge_->available())
+        return reject("ProviderUnavailable", "The supported Proton Mail Bridge executable is unavailable.");
+    if (!credentialInput(mailboxIdentity, bridgePassword) || imapPort < 1 || imapPort > 65535
+        || smtpPort < 1 || smtpPort > 65535 || !fingerprint.match(certificateSha256).hasMatch())
+        return reject("InvalidRequest", "Enter Bridge's generated local credential, ports and exact certificate fingerprint.");
+    const auto incomingTls = mailSecurity(imapSecurity);
+    const auto outgoingTls = mailSecurity(smtpSecurity);
+    const QByteArray pin = QByteArray::fromHex(certificateSha256.toLatin1());
+    MailConnection incoming{MailProtocol::Imap, incomingTls.value_or(MailTransportSecurity::ImplicitTls),
+        QStringLiteral("127.0.0.1"), quint16(imapPort), mailboxIdentity, pin, true};
+    MailConnection outgoing{MailProtocol::Smtp, outgoingTls.value_or(MailTransportSecurity::ImplicitTls),
+        QStringLiteral("127.0.0.1"), quint16(smtpPort), mailboxIdentity, pin, true};
+    if (!incomingTls || !outgoingTls || !validMailConnection(incoming) || !validMailConnection(outgoing))
+        return reject("InvalidRequest", "Use Bridge's TLS-protected numeric loopback endpoints.");
+
+    const auto existing = reconnect.isEmpty() ? std::optional<ResolvedAccount>{}
+        : resolveAccount(saved_, reconnect);
+    if (!reconnect.isEmpty() && (!existing || existing->providerId != QStringLiteral("proton")
+        || !existing->email || !existing->companionEmail || existing->removalPending))
+        return reject("InvalidRequest", "Choose the original Proton Mail Bridge connection to relink.");
+    if (existing && existing->identity != mailboxIdentity)
+        return reject("InvalidRequest", "Relink with the original Bridge mailbox identity.");
+    if (reconnect.isEmpty()) {
+        if (saved_.accounts.size() >= 32)
+            return reject("InvalidRequest", "The account limit has been reached.");
+        for (const auto &stored : saved_.accounts) {
+            const auto account = resolveAccount(saved_, stored.id);
+            if (account && account->providerId == QStringLiteral("proton")
+                && account->companionEmail && account->identity == mailboxIdentity)
+                return reject("DuplicateAccount", "That Proton Mail Bridge mailbox is already linked.");
+        }
+    }
+    if (!admit(id, QStringLiteral("connect-email"), reconnect)) return false;
+    operation_->providerId = QStringLiteral("proton");
+    operation_->createdAccount = reconnect.isEmpty();
+    operation_->incomingMail = incoming;
+    operation_->outgoingMail = outgoing;
+    operation_->mailShared = true;
+    Credential credential;
+    credential.providerId = QStringLiteral("mail-password");
+    credential.loginName = mailboxIdentity;
+    credential.password = bridgePassword.toUtf8();
+    credential.authorities = {canonicalMailAuthority(incoming), canonicalMailAuthority(outgoing)};
+    // Keep the two-input shape until both endpoint probes succeed; the mail
+    // candidate path then reduces it to one shared vault credential.
+    operation_->serviceCredentials = {credential, credential};
+    protonBridge_->qualify(static_cast<uint>(::geteuid()));
+    return true;
+}
+
+void AccountsService::protonBridgeQualified(const ProtonBridgeCompanionResult &bridgeResult) {
+    if (!operation_ || operation_->providerId != QStringLiteral("proton")
+        || (operation_->kind != QStringLiteral("connect-email")
+            && operation_->kind != QStringLiteral("check-email"))) return;
+    if (operation_->cancelled || operation_->timedOut) {
+        finish(operation_->timedOut ? QStringLiteral("timed-out") : QStringLiteral("cancelled"));
+        return;
+    }
+    const QString failure = bridgeFailure(bridgeResult.error);
+    if (!failure.isEmpty()) {
+        if (!operation_->accountId.isEmpty()) emailStatus_[operation_->accountId] = failure;
+        finish(failure);
+        return;
+    }
+    operation_->companion = {QStringLiteral("proton-mail-bridge"), bridgeResult.version,
+        QString::number(bridgeResult.sessionOwnerUid), bridgeResult.sessionSlot,
+        QStringLiteral("external-companion"), operation_->incomingMail.loginName, bridgeResult.displayName};
+    if (operation_->kind == QStringLiteral("check-email")) {
+        cleanReferences(operation_->accountId, true, [this](QString error) {
+            if (operation_->cancelled || operation_->timedOut) {
+                finish(operation_->timedOut ? QStringLiteral("timed-out") : QStringLiteral("cancelled")); return;
+            }
+            if (!error.isEmpty()) { emailStatus_[operation_->accountId] = error; finish(error); return; }
+            readEmailCredential(0);
+        });
+        return;
+    }
+    vaultWork([](CredentialVault &vault, GCancellable *cancel) {
+        return result(vault.ensureReady(true, cancel));
+    }, [this](VaultResult value) {
+        if (operation_->cancelled || operation_->timedOut) {
+            finish(operation_->timedOut ? QStringLiteral("timed-out") : QStringLiteral("cancelled")); return;
+        }
+        const auto error = vaultError(value.status);
+        if (!error.isEmpty()) { finish(error); return; }
+        beginMailProbes();
+    });
+}
+
 bool AccountsService::CheckEmail(const QString &id, const QString &accountId) {
     const auto account = resolveAccount(saved_, accountId);
     const auto *connection = account ? findEmailConnection(saved_, accountId) : nullptr;
@@ -898,6 +1060,14 @@ bool AccountsService::CheckEmail(const QString &id, const QString &accountId) {
         const auto *grant = findGrant(saved_, grantId);
         if (!grant) { finish("storage-error"); return true; }
         operation_->readReferences.append(grant->credential);
+    }
+    if (connection->companion) {
+        if (account->providerId != QStringLiteral("proton")
+            || connection->adapter != QStringLiteral("proton-mail-bridge")) {
+            finish(QStringLiteral("storage-error")); return true;
+        }
+        protonBridge_->qualify(static_cast<uint>(::geteuid()));
+        return true;
     }
     const auto generation = operation_->generation;
     QTimer::singleShot(0, this, [this, generation] {
@@ -997,6 +1167,7 @@ void AccountsService::mailProbeCompleted(bool incoming, const MailProbeResult &p
     connection->email->incoming.authentication = operation_->incomingProbe.authenticationMechanism;
     connection->email->outgoing.authentication = operation_->outgoingProbe.authenticationMechanism;
     connection->lastCheckedUtc = QDateTime::currentDateTimeUtc();
+    if (operation_->providerId == QStringLiteral("proton")) connection->companion = operation_->companion;
     if (connection->grantIds.contains(account->primaryGrantId)) account->lastCheckedUtc = connection->lastCheckedUtc;
     const bool stored = save(candidate);
     emailStatus_[operation_->accountId] = stored ? QStringLiteral("connected") : QStringLiteral("storage-error");
@@ -1085,12 +1256,14 @@ void AccountsService::prepareMailCandidate() {
     connection.id = connectionId;
     connection.accountId = accountId;
     connection.kind = QStringLiteral("email");
-    connection.adapter = QStringLiteral("imap-smtp");
+    connection.adapter = operation_->providerId == QStringLiteral("proton")
+        ? QStringLiteral("proton-mail-bridge") : QStringLiteral("imap-smtp");
     connection.grantIds = newGrantIds;
     connection.lastCheckedUtc = QDateTime::currentDateTimeUtc();
     connection.email = EmailServiceDetails{
         storedMailEndpoint(operation_->incomingMail, operation_->incomingProbe.authenticationMechanism),
         storedMailEndpoint(operation_->outgoingMail, operation_->outgoingProbe.authenticationMechanism)};
+    if (operation_->providerId == QStringLiteral("proton")) connection.companion = operation_->companion;
     candidate.serviceConnections.append(connection);
     operation_->replacedReferences.removeIf([&](const CredentialReference &reference) {
         return credentialReferenced(candidate, reference);
@@ -1278,6 +1451,16 @@ bool AccountsService::CheckFiles(const QString &id, const QString &accountId) {
     const auto account = resolveAccount(saved_, accountId);
     const auto *connection = account ? findFilesConnection(saved_, accountId) : nullptr;
     if (connection && connection->registered) return checkRegisteredService(id, accountId, QStringLiteral("files"));
+    if (connection && connection->companion) {
+        if (!account || account->providerId != QStringLiteral("proton") || account->removalPending
+            || connection->adapter != QStringLiteral("proton-drive-cli") || !connection->grantIds.isEmpty())
+            return reject("InvalidRequest", "Choose a valid linked Proton Drive CLI session.");
+        if (!admit(id, QStringLiteral("check-proton-files"), accountId)) return false;
+        operation_->providerId = QStringLiteral("proton");
+        operation_->serviceKind = QStringLiteral("files");
+        protonDrive_->checkSession();
+        return true;
+    }
     if (!account || account->removalPending || !account->files || !connection
         || connection->grantIds.size() != 1)
         return reject("InvalidRequest", "Choose an account with connected files.");
@@ -1513,6 +1696,24 @@ bool AccountsService::disconnectService(const QString &id, const QString &accoun
     candidate.serviceConnections.removeIf([&](const ServiceConnection &connection) {
         return connection.accountId == accountId && connection.kind == kind;
     });
+    if (storedConnection->companion && storedConnection->grantIds.isEmpty()
+        && std::none_of(candidate.serviceConnections.cbegin(), candidate.serviceConnections.cend(),
+            [&accountId](const ServiceConnection &connection) {
+                return connection.accountId == accountId;
+            })) {
+        detachAccountGraph(candidate, accountId);
+        if (!validAccountSnapshot(candidate) || !save(candidate)) {
+            finish(QStringLiteral("storage-error"));
+            return true;
+        }
+        operation_->committed = true;
+        status_.remove(accountId);
+        calendarStatus_.remove(accountId);
+        emailStatus_.remove(accountId);
+        filesStatus_.remove(accountId);
+        finish();
+        return true;
+    }
     QList<CredentialReference> removedReferences;
     for (const auto &grantId : targetGrantIds) {
         const auto *grant = findGrant(candidate, grantId);
@@ -1696,6 +1897,112 @@ bool AccountsService::BeginDropboxFiles(const QString &id, const QString &reconn
         });
     });
     return true;
+}
+
+bool AccountsService::BeginProtonDriveFiles(const QString &id, const QString &reconnect) {
+    if (!protonDrive_->available())
+        return reject("ProviderUnavailable", "The supported Proton Drive CLI executable is unavailable.");
+    const auto account = reconnect.isEmpty() ? std::optional<ResolvedAccount>{}
+        : resolveAccount(saved_, reconnect);
+    if (!reconnect.isEmpty() && (!account || account->providerId != QStringLiteral("proton")
+        || !account->companionFiles || account->removalPending))
+        return reject("InvalidRequest", "Choose the original Proton Drive CLI connection to relink.");
+    if (reconnect.isEmpty()) {
+        if (saved_.accounts.size() >= 32)
+            return reject("InvalidRequest", "The account limit has been reached.");
+        for (const auto &stored : saved_.accounts) {
+            const auto existing = resolveAccount(saved_, stored.id);
+            if (existing && existing->providerId == QStringLiteral("proton") && existing->companionFiles)
+                return reject("DuplicateAccount", "The current user's single Proton Drive CLI session is already linked.");
+        }
+    }
+    if (!admit(id, QStringLiteral("connect-proton-files"), reconnect)) return false;
+    operation_->providerId = QStringLiteral("proton");
+    operation_->serviceKind = QStringLiteral("files");
+    operation_->createdAccount = reconnect.isEmpty();
+    protonDrive_->checkSession();
+    return true;
+}
+
+void AccountsService::protonDriveChecked(const ProtonDriveCompanionResult &result) {
+    if (!operation_ || operation_->providerId != QStringLiteral("proton")
+        || (operation_->kind != QStringLiteral("connect-proton-files")
+            && operation_->kind != QStringLiteral("check-proton-files"))) return;
+    if (operation_->cancelled || operation_->timedOut) {
+        finish(operation_->timedOut ? QStringLiteral("timed-out") : QStringLiteral("cancelled"));
+        return;
+    }
+    const auto existing = operation_->accountId.isEmpty() ? std::optional<ResolvedAccount>{}
+        : resolveAccount(saved_, operation_->accountId);
+    if (result.version != QStringLiteral("0.8.0") || result.sessionSlot != QStringLiteral("auth-session")
+        || result.sessionOwnerUid != static_cast<quint64>(::geteuid()) || result.resourceId.isEmpty()) {
+        protonDriveFailed(QStringLiteral("invalid-response")); return;
+    }
+    if (existing && existing->identity != result.resourceId) {
+        protonDriveFailed(QStringLiteral("identity-mismatch")); return;
+    }
+    if (!existing) for (const auto &stored : saved_.accounts) {
+        const auto duplicate = resolveAccount(saved_, stored.id);
+        if (duplicate && duplicate->providerId == QStringLiteral("proton") && duplicate->companionFiles) {
+            protonDriveFailed(QStringLiteral("duplicate-account")); return;
+        }
+    }
+    auto candidate = saved_;
+    QString accountId = existing ? existing->id : uuid();
+    AccountRecord *record = existing ? findAccount(candidate, accountId) : nullptr;
+    if (!record) {
+        AccountRecord created;
+        created.id = accountId;
+        created.providerId = QStringLiteral("proton");
+        created.identity = result.resourceId;
+        created.displayName = result.displayName;
+        created.lastCheckedUtc = QDateTime::currentDateTimeUtc();
+        candidate.accounts.append(created);
+        record = &candidate.accounts.last();
+    }
+    const auto *old = findFilesConnection(candidate, accountId);
+    const QString connectionId = old ? old->id : uuid();
+    candidate.serviceConnections.removeIf([&](const ServiceConnection &connection) {
+        return connection.accountId == accountId && connection.kind == QStringLiteral("files");
+    });
+    const QDateTime checked = QDateTime::currentDateTimeUtc();
+    ServiceConnection connection;
+    connection.id = connectionId;
+    connection.accountId = accountId;
+    connection.kind = QStringLiteral("files");
+    connection.adapter = QStringLiteral("proton-drive-cli");
+    connection.lastCheckedUtc = checked;
+    connection.companion = CompanionServiceDetails{QStringLiteral("proton-drive-cli"), result.version,
+        QString::number(result.sessionOwnerUid), result.sessionSlot, QStringLiteral("external-companion"),
+        result.resourceId, result.displayName};
+    candidate.serviceConnections.append(connection);
+    record->identity = result.resourceId;
+    record->displayName = result.displayName;
+    record->lastCheckedUtc = checked;
+    record->removalPending = false;
+    if (!validAccountSnapshot(candidate) || !save(candidate)) {
+        protonDriveFailed(QStringLiteral("storage-error")); return;
+    }
+    operation_->accountId = accountId;
+    operation_->committed = true;
+    filesStatus_[accountId] = QStringLiteral("connected");
+    status_[accountId] = QStringLiteral("connected");
+    finish();
+}
+
+void AccountsService::protonDriveFailed(const QString &code) {
+    if (!operation_ || operation_->providerId != QStringLiteral("proton")
+        || (operation_->kind != QStringLiteral("connect-proton-files")
+            && operation_->kind != QStringLiteral("check-proton-files"))) return;
+    const QString projectedCode = code == QStringLiteral("executable-changed")
+        ? QStringLiteral("unsafe-executable") : code;
+    if (!operation_->accountId.isEmpty()) {
+        filesStatus_[operation_->accountId] = projectedCode;
+        status_[operation_->accountId] = code == QStringLiteral("session-not-connected")
+            || code == QStringLiteral("identity-mismatch") ? QStringLiteral("reconnect-required")
+                                                           : QStringLiteral("offline");
+    }
+    finish(projectedCode);
 }
 
 bool AccountsService::BeginCalDav(const QString &id, const QString &preset, const QString &server,
@@ -2534,6 +2841,8 @@ bool AccountsService::CheckAccount(const QString &id, const QString &accountId) 
     if (!resolved || resolved->removalPending)
         return reject("InvalidRequest", "Choose a saved account that is not being removed.");
     if (calendarAccount(*resolved)) return CheckCalendars(id, accountId);
+    if (resolved->companionEmail) return CheckEmail(id, accountId);
+    if (resolved->companionFiles) return CheckFiles(id, accountId);
     const auto *record = findAccount(saved_, accountId);
     const auto *primary = record ? findGrant(saved_, record->primaryGrantId) : nullptr;
     if (primary && primary->authType == QStringLiteral("mail-password")) return CheckEmail(id, accountId);
@@ -2688,6 +2997,8 @@ bool AccountsService::RemoveAccount(const QString &id, const QString &accountId)
         caldav_->cancel();
         webdav_->cancel();
         dropbox_->cancel();
+        protonBridge_->cancel();
+        protonDrive_->cancel();
         publish();
         if (vaultBusy_) cancelVaultOperation(cancellation_);
         else finish("cancelled");
@@ -2711,6 +3022,26 @@ void AccountsService::removeCredentials() {
     publish();
     QTimer::singleShot(0, this, [this, generation, accountId] {
         if (!operation_ || operation_->generation != generation) return;
+        const bool hasOwnedCredentials = std::any_of(saved_.grants.cbegin(), saved_.grants.cend(),
+            [&accountId](const AuthorizationGrant &grant) {
+                return grant.accountId == accountId;
+            }) || std::any_of(saved_.cleanupRecords.cbegin(), saved_.cleanupRecords.cend(),
+            [&accountId](const CleanupRecord &cleanup) {
+                return cleanup.credential.accountId == accountId;
+            });
+        if (!hasOwnedCredentials) {
+            auto candidate = saved_;
+            detachAccountGraph(candidate, accountId);
+            const bool removed = save(candidate);
+            if (removed) {
+                status_.remove(accountId);
+                calendarStatus_.remove(accountId);
+                emailStatus_.remove(accountId);
+                filesStatus_.remove(accountId);
+            }
+            finish(removed ? QString() : QStringLiteral("storage-error"));
+            return;
+        }
         vaultWork([accountId](CredentialVault &vault, GCancellable *cancel) { return result(vault.removeAccount(accountId, true, cancel)); },
             [this, accountId](VaultResult value) {
                 if (value.status != VaultStatus::Ready && value.status != VaultStatus::NotFound) { finish(vaultError(value.status)); return; }
@@ -2738,6 +3069,8 @@ void AccountsService::cancelOperation() {
     caldav_->cancel();
     webdav_->cancel();
     dropbox_->cancel();
+    protonBridge_->cancel();
+    protonDrive_->cancel();
     if (vaultBusy_) cancelVaultOperation(cancellation_);
     else finish("cancelled");
 }

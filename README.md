@@ -104,9 +104,10 @@ others, while reusable credentials remain in your system keyring.
 
 Provider-aware setup covers Nextcloud, iCloud, Yahoo, Fastmail, mailbox.org,
 Synology, custom standards-based servers, Google Calendar/Gmail/Drive,
-Microsoft Calendar/Mail/Files, and Dropbox Files. Registered provider access is
-authorized one service at a time, with metadata-only connection checks and no
-automatic event, message or file consumer.
+Microsoft Calendar/Mail/Files, Dropbox Files, and separately managed Proton Mail
+Bridge and Proton Drive CLI companions. Registered and companion-backed provider
+access remains service-specific, with bounded connection checks and no automatic
+event, message or file consumer.
 
 [Connect Online Accounts](docs/online-accounts.md) · [Use Calendard](docs/calendard.md)
 

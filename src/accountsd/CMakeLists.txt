@@ -64,6 +64,8 @@ qt_add_library(hyprshelld-accounts-core STATIC
     caldav_types.cpp caldav_types.h caldav_provider.cpp caldav_provider.h
     mail_types.cpp mail_types.h mail_probe.cpp mail_probe.h
     webdav_types.cpp webdav_types.h webdav_provider.cpp webdav_provider.h
+    proton_bridge_companion.cpp proton_bridge_companion.h
+    proton_drive_companion.cpp proton_drive_companion.h
     calendar_bridge.cpp calendar_bridge.h)
 set_target_properties(hyprshelld-accounts-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hyprshelld-accounts-core PUBLIC "${PROJECT_SOURCE_DIR}/src" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

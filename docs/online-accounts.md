@@ -22,6 +22,7 @@ before connecting. Account identity, Calendar, Email and Files are independent:
 | Google | Registration-gated identity sign-in; a saved account can separately authorize Calendar. | Separate Gmail authorization. | Separate Google Drive authorization. |
 | Microsoft | Registration-gated identity sign-in; a saved account can separately authorize Graph Calendar. | Separate Microsoft Graph Mail authorization. | Separate Microsoft Graph Files authorization. |
 | Dropbox | No Calendar service. | No Email service. | Registration-gated Dropbox Files authorization. |
+| Proton | Proton Calendar is not connected. | Link a separately signed-in, official Proton Mail Bridge installation. | Link an existing session in the official Proton Drive CLI. |
 
 Each saved account has separate **Calendar**, **Email** and **Files** service
 cards. These cards distinguish what the provider offers from what this build
@@ -79,6 +80,13 @@ Email endpoint checks use Evolution Data Server's Camel library. This is a
 protocol dependency, not the Evolution Mail application, and connecting Email
 does not create a mail cache. WebDAV Files checks use the account service's
 bounded HTTPS client and do not require or create a desktop filesystem mount.
+
+Proton Email and Files are optional companion connections. Install and sign in
+to Proton's official Bridge or Drive CLI yourself before linking it in Settings.
+HyprShelld does not install, start, stop, sign in to, sign out of, update or
+remove either companion. The two companions retain separate sessions and appear
+as separate local accounts; HyprShelld does not infer that they belong to the
+same person.
 
 If you change the default keyring, unlock the previous keyring before checking
 or removing a connection. HyprShelld will not report a credential as absent or
@@ -246,6 +254,100 @@ HTTPS address; QuickConnect is not a WebDAV collection URL. DSM two-factor
 protection may not cover protocol access, so use a least-privileged account and
 the server's documented controls. HyprShelld does not weaken TLS verification to
 accept a misconfigured certificate.
+
+## Connect Proton Mail Bridge
+
+HyprShelld connects only to a separately installed, official Proton Mail Bridge.
+The qualified versions are **3.26.0** and **3.27.0**, with the trusted core
+executable at `/usr/lib/protonmail/bridge/bridge`. On Arch, install the official
+[`protonmail-bridge` GUI package](https://archlinux.org/packages/extra/x86_64/protonmail-bridge/)
+so you can sign in and export its certificate. That package depends on the core
+package; `/usr/bin/protonmail-bridge-core` is a package symlink to the canonical
+executable and HyprShelld does not qualify through that symlink.
+Bridge requires a paid Proton Mail plan and its own supported credential store;
+read [Proton's Linux Bridge guide](https://proton.me/support/bridge-for-linux).
+
+1. Open Bridge, sign in there and keep it running. Passwords, two-factor codes
+   and the Proton cloud session remain in Bridge; never enter them in Settings.
+2. In Bridge, select the mailbox and copy its generated username or mailbox
+   address, generated password, IMAP and SMTP ports, and connection mode.
+3. In Bridge's advanced settings, use **Export TLS certificates** and retain the
+   exported certificate. Do not give HyprShelld the exported private key.
+4. Calculate the certificate's SHA-256 fingerprint:
+
+   ```sh
+   openssl x509 -in /absolute/path/to/cert.pem -noout -fingerprint -sha256
+   ```
+
+   Copy only the 64 hexadecimal characters after `=`. Separators and letter
+   case are accepted, but do not paste the `sha256 Fingerprint=` label.
+5. Open **Settings → Online Accounts → Add account → Proton → Email**, enter the
+   Bridge-generated details, choose the matching TLS mode, then choose **Check
+   and connect**.
+
+Both endpoints are fixed to encrypted numeric loopback (`127.0.0.1`). The exact
+certificate pin permits Bridge's local self-signed certificate without disabling
+normal certificate verification elsewhere. HyprShelld authenticates to the
+local IMAP and SMTP endpoints once; it does not list mailboxes, download messages
+or send a test message. It stores the Bridge-generated local password in the
+system keyring and stores the exact certificate fingerprint and endpoint details
+as non-secret account metadata. Bridge retains the Proton login, message cache
+and cloud credentials.
+
+Use **Check email** while Bridge is running to repeat version, executable,
+certificate and local endpoint checks. If Bridge changes its generated password,
+ports, connection mode or certificate, choose **Reconnect email** and copy the
+new complete set. Any other Bridge release is intentionally unavailable until
+that exact version is qualified.
+
+Disconnecting Email or removing this local account deletes HyprShelld's Bridge
+credential and connection record. It does not stop Bridge, remove its account or
+cache, sign out of Proton, or revoke the Bridge session. Manage those separately
+in Bridge and your Proton account.
+
+## Link Proton Drive CLI
+
+HyprShelld links an existing session in the official **Proton Drive CLI 0.8.0**.
+It does not bundle the CLI, and this project does not claim an Arch package for
+it. Download the official Linux executable from
+[Proton's Drive CLI guide](https://proton.me/support/drive-cli), verify that
+`proton-drive version` reports the qualified version, and place the real
+executable—not a symbolic link—in a trusted directory on the account service's
+`PATH`. The executable and every parent directory must be owned by you or root
+and must not be writable by other users.
+
+Sign in yourself from a terminal, using the default Linux secret store:
+
+```sh
+proton-drive auth login
+```
+
+Complete Proton's browser flow, then open **Settings → Online Accounts → Add
+account → Proton → Files** and choose **Check and link**. HyprShelld never sees
+your Proton password or two-factor code and does not copy the CLI's token. It
+runs the CLI only to confirm version 0.8.0 and read bounded metadata for the
+`/my-files` root. It does not list filenames, upload or download a file, mount
+the Drive, start synchronization, or enable Searchd indexing.
+
+Version 0.8.0 exposes one `auth-session` credential slot per Linux user. The
+saved connection represents that current-user CLI slot and its Drive root, not
+a verified Proton person identity. Proton Drive and Proton Mail Bridge therefore
+remain separate accounts in Settings even when you signed in to both with the
+same Proton account.
+
+Use **Check files** to test the same CLI session again. If you sign the CLI out
+or replace its session, Settings asks you to link it again. **Reconnect files**
+accepts only the original Drive root; after signing the CLI in as a different
+account, remove the old local connection and add a new one. If you installed the
+CLI after opening Settings and it is still unavailable, sign out and back in or
+restart `hyprshelld-accountsd.service` so the user service receives the updated
+`PATH`.
+
+Disconnecting Files or removing the account only removes HyprShelld's local
+reference. It does not run `auth logout`, delete the CLI's keyring entry, remove
+its cache, stop a process or revoke the Proton session. Use the CLI and Proton's
+account controls when you intend to do those things. Any other CLI release
+remains unavailable until its exact behavior is qualified.
 
 ## Add a Google account
 
@@ -454,6 +556,15 @@ as its core account authorization. Dropbox Files checks validate the same
 `dbid:` identity and root namespace before accepting renewed authorization.
 Neither check lists content.
 
+Proton companion checks never create or renew a Proton session. Bridge checks
+qualify its fixed executable and version, then authenticate to the exact pinned
+local mail endpoints with the saved Bridge credential. Drive checks qualify the
+current `proton-drive` executable and version, then ask the existing current-user
+CLI session for the saved root's metadata. A changed Bridge certificate is not
+trusted automatically, and a different Drive root cannot replace the original
+connection. Use the matching **Reconnect** action after correcting the companion,
+or remove the local entry before linking another identity.
+
 Calendar credentials do not use OAuth refresh tokens. **Check calendars**
 repeats discovery with the saved credential. **Reconnect calendars** replaces an
 attached calendar credential only after the same calendar principal is verified;
@@ -514,6 +625,12 @@ provider-side authorization. Revoke that access separately:
 - For Dropbox, open the connected-app section of Dropbox account security and
   remove HyprShelld. Local removal does not delete remote files or revoke an
   authorization that Dropbox still lists.
+- For Proton Mail Bridge, local removal deletes HyprShelld's retained
+  Bridge-generated local credential and endpoint record only. Remove the mailbox
+  from Bridge or sign Bridge out separately if that is your intent.
+- For Proton Drive CLI, local removal deletes only HyprShelld's reference to the
+  CLI session. Run the CLI's own logout command and use Proton's account controls
+  separately when you want to end or revoke that session.
 
 Do the same if you approved a browser flow but cancelled before HyprShelld saved
 it; local cancellation cannot guarantee remote revocation.
@@ -548,9 +665,10 @@ as your Unix user.
 Only the implemented providers appear in **Add account**. An email address or
 an unchecked password is never saved as a successful connection.
 
-- **Proton:** [Proton Calendar does not support CalDAV](https://proton.me/support/subscribe-to-external-calendar).
+- **Proton Calendar:** [Proton Calendar does not support CalDAV](https://proton.me/support/subscribe-to-external-calendar).
   A read-only shared calendar link is not an authenticated two-way calendar
-  account. Proton Mail Bridge does not provide this calendar connection.
+  account. Proton Mail Bridge does not provide this calendar connection; its
+  separate Email companion setup is described above.
 - **Generic IMAP/SMTP and WebDAV:** these are independent service connections.
   Successful Calendar discovery never authorizes them, and successful endpoint
   authentication never enables a mail or file consumer.

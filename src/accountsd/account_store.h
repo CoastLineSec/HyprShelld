@@ -1,6 +1,7 @@
 #pragma once
 
 #include "caldav_types.h"
+#include "companion_service_types.h"
 #include "registered_service_types.h"
 
 #include <QDateTime>
@@ -65,6 +66,9 @@ struct StoredMailEndpoint {
     QString transport;
     QString authentication;
     QString loginName;
+    // Lower-case SHA-256 fingerprint of the exact TLS certificate accepted
+    // for a local companion endpoint. Empty for ordinary Internet mail.
+    QString certificateSha256;
     bool operator==(const StoredMailEndpoint &) const = default;
 };
 
@@ -101,6 +105,7 @@ struct ServiceConnection {
     std::optional<EmailServiceDetails> email;
     std::optional<FilesServiceDetails> files;
     std::optional<RegisteredServiceDetails> registered;
+    std::optional<CompanionServiceDetails> companion;
     bool operator==(const ServiceConnection &) const = default;
 };
 
@@ -199,6 +204,8 @@ struct ResolvedAccount {
     std::optional<RegisteredServiceDetails> registeredCalendar;
     std::optional<RegisteredServiceDetails> registeredEmail;
     std::optional<RegisteredServiceDetails> registeredFiles;
+    std::optional<CompanionServiceDetails> companionEmail;
+    std::optional<CompanionServiceDetails> companionFiles;
     bool calendarSharing = false;
     QList<CalendarSourceBinding> calendarSources;
     bool operator==(const ResolvedAccount &) const = default;

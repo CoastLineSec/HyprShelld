@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Window
@@ -16,6 +18,7 @@ Item {
     readonly property int rasterSize: Math.ceil(tileSize * Math.max(1, Screen.devicePixelRatio))
     readonly property color tileColor: provider === "nextcloud" ? "#0082c9"
         : provider === "dropbox" ? "#0061ff"
+        : provider === "proton" ? "#5d45de"
         : provider === "yahoo" ? "#6001d2"
         : provider === "mailbox" ? "#f2a900"
         : provider === "synology" ? "#465461"
@@ -100,6 +103,39 @@ Item {
             const w = logo.implicitWidth * factor;
             const h = logo.implicitHeight * factor;
             ctx.drawImage(root.logoSource, (width - w) / 2, (height - h) / 2, w, h);
+        }
+    }
+    Loader {
+        objectName: "accountProviderProton"
+        anchors.centerIn: parent
+        width: 40
+        height: 40
+        scale: root.tileSize / 40
+        active: root.provider === "proton"
+        visible: active
+        sourceComponent: Component {
+            Item {
+                Accessible.ignored: true
+                Rectangle {
+                    x: 9; y: 7; width: 22; height: 26
+                    radius: 7
+                    color: "transparent"
+                    border.width: 2.4
+                    border.color: "#ffffff"
+                }
+                Rectangle {
+                    x: 14; y: 12; width: 11; height: 8
+                    radius: 4
+                    color: "transparent"
+                    border.width: 2.4
+                    border.color: "#ffffff"
+                }
+                Rectangle {
+                    x: 14; y: 18; width: 2.4; height: 10
+                    radius: 1.2
+                    color: "#ffffff"
+                }
+            }
         }
     }
     Loader {
@@ -262,6 +298,7 @@ Item {
         objectName: "accountProviderFallback"
         anchors.fill: tile
         visible: root.logoSource.toString().length === 0 && root.provider !== "caldav" && root.provider !== "dropbox"
+            && root.provider !== "proton"
             && root.provider !== "mailbox" && root.provider !== "synology" && root.provider !== "custom"
             && root.provider !== "webdav"
         radius: root.tileRadius

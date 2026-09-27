@@ -58,6 +58,11 @@ GeoClue (`geoclue`) is optional for permission-aware current-location schedules.
 Fixed-time schedules and manually entered coordinates do not require it.
 WirePlumber (`wireplumber`, including `wpctl`) is optional for lock-screen
 volume controls in an existing PipeWire user session.
+Proton Email and Files use optional official companions at runtime. Arch's
+`protonmail-bridge` package supplies the Bridge core executable. Proton Drive
+CLI is distributed by Proton as a standalone executable; no Arch package name
+is declared by this project. Neither companion is a build dependency, and the
+build does not download, install, start or sign in to one.
 
 ## Configure, build, and test
 
@@ -177,6 +182,50 @@ distributing a Dropbox-enabled build. See Dropbox's
 [port-matching clarification](https://community.dropbox.com/en/discussion/717835/api-redirect-uri-allow-multiple-ports-on-localhost).
 Synthetic fixtures do not prove live-provider interoperability; building never
 registers an app or contacts Dropbox.
+
+Proton companion integrations do not use OAuth registration in HyprShelld.
+They attach to sessions created and owned by the separately installed official
+applications:
+
+- Proton Mail accepts only Bridge **3.26.0** or **3.27.0** at the fixed canonical
+  path `/usr/lib/protonmail/bridge/bridge`. The Arch optional dependency remains
+  the `protonmail-bridge` GUI package because users need its sign-in and
+  certificate-export interface; it supplies the core through its packaged
+  dependency. Arch's `/usr/bin/protonmail-bridge-core` entry is a symbolic link
+  to the canonical binary and is intentionally not used for qualification.
+  Accountsd qualifies the executable with `--version`, then probes only the
+  user-entered Bridge IMAP and SMTP endpoints on numeric IPv4 loopback. Both
+  endpoints require TLS and the same exact SHA-256 certificate pin. The single
+  retained secret is Bridge's generated local mail password, not a Proton
+  password, two-factor code or cloud token.
+- Proton Drive accepts only official CLI **0.8.0**. It resolves the real
+  `proton-drive` executable from Accountsd's `PATH`, rejects a symbolic link or
+  an executable/directory chain writable by another user, and rechecks the
+  executable identity for every operation. It runs exactly `version` followed
+  by `filesystem info /my-files --json` in a sanitized environment with the OS
+  keychain credential store. It retains only the root resource identifier and
+  bounded display metadata; it never copies the CLI token, lists children,
+  transfers files, creates a mount or enables synchronization/indexing.
+
+Drive CLI 0.8.0 has one current-user credential slot, recorded as
+`auth-session`. A saved Drive connection is bound to that slot's root resource,
+not to a verified person identity. Bridge mailbox identities and Drive roots
+therefore remain separate account records even if the user chose the same
+Proton account in both applications. Accountsd never invokes either companion's
+login or logout flow, starts or stops its process, deletes its cache/keyring
+state, or revokes its remote session. Disconnect/remove deletes only HyprShelld's
+own Bridge secret and metadata or Drive reference. A changed Drive root requires
+removing the old entry before adding the new one.
+
+The companion tests use controlled executables and synthetic local endpoints.
+They verify exact command bounds, version rejection, certificate pinning,
+identity continuity, cancellation and local removal semantics; they do not
+prove a real Proton login, Bridge release, Drive keyring session or provider
+interoperability. Qualify both supported companions with an authorized account
+before describing a distributed build as live-provider tested. The end-user
+[Bridge](../docs/online-accounts.md#connect-proton-mail-bridge) and
+[Drive CLI](../docs/online-accounts.md#link-proton-drive-cli) instructions cover
+the separately owned sign-in steps.
 
 Connected sharing requires the actual EDS CalDAV backend to implement the
 [managed calendar protocol](../packaging/eds/README.md). Stock EDS remains usable

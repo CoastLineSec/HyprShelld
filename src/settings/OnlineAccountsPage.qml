@@ -15,11 +15,14 @@ Page {
     property bool microsoftAvailable: false
     property bool fastmailAvailable: false
     property bool dropboxAvailable: false
+    property bool protonMailAvailable: false
+    property bool protonDriveAvailable: false
     property bool caldavAvailable: false
     property bool calendarSharingAvailable: false
     property int serviceModelVersion: 0
     readonly property bool standardsAvailable: serviceModelVersion >= 2
     readonly property bool registeredServicesAvailable: serviceModelVersion >= 3
+    readonly property bool companionServicesAvailable: serviceModelVersion >= 4
     property bool busy: false
     property var accounts: []
     property string errorText: ""
@@ -40,6 +43,10 @@ Page {
     signal microsoftAddRequested(string reconnectAccountId)
     signal fastmailAddRequested(string reconnectAccountId)
     signal dropboxAddRequested(string reconnectAccountId)
+    signal protonMailConnectRequested(string reconnectAccountId, string mailboxIdentity,
+        string bridgePassword, int imapPort, string imapSecurity,
+        int smtpPort, string smtpSecurity, string certificateSha256)
+    signal protonDriveConnectRequested(string reconnectAccountId)
     signal serviceAuthorizationRequested(string accountId, string serviceKind)
     signal caldavAddRequested(string provider, string server, string loginName, string appPassword, string reconnectAccountId)
     signal calendarsConnectRequested(string accountId, string loginName, string appPassword)
@@ -79,6 +86,9 @@ Page {
     function providerApi(connection) {
         return connection && connection.connectionMethod === "provider-api";
     }
+    function officialCompanion(connection) {
+        return connection && connection.connectionMethod === "official-companion";
+    }
     function browserService(account, kind) {
         if (!registeredServicesAvailable || !account) return false;
         if (account.provider === "google" || account.provider === "microsoft") return true;
@@ -98,6 +108,7 @@ Page {
             return kinds;
         }
         case "dropbox": return registeredServicesAvailable ? ["files"] : [];
+        case "proton": return companionServicesAvailable ? ["email", "files"] : [];
         case "icloud": case "yahoo": {
             const kinds = [];
             if (caldavAvailable) kinds.push("calendar");
@@ -164,6 +175,11 @@ Page {
     function openEmail(account) {
         if (!standardsAvailable) return;
         const target = account || null;
+        const provider = target ? target.provider : providerPicker.currentProvider;
+        if (provider === "proton") {
+            protonDialog.openFor("email", target ? target.id : "");
+            return;
+        }
         mailDialog.openFor(target ? target.id : "", target ? target.provider : providerPicker.currentProvider,
             providerName(target ? target.provider : providerPicker.currentProvider),
             target ? target.email : null, accountLogin(target));
@@ -171,6 +187,11 @@ Page {
     function openFiles(account) {
         if (!standardsAvailable) return;
         const target = account || null;
+        const provider = target ? target.provider : providerPicker.currentProvider;
+        if (provider === "proton") {
+            protonDialog.openFor("files", target ? target.id : "");
+            return;
+        }
         filesDialog.openFor(target ? target.id : "", target ? target.provider : providerPicker.currentProvider,
             providerName(target ? target.provider : providerPicker.currentProvider),
             target ? target.server : "", target ? target.files : null, accountLogin(target));
@@ -262,6 +283,9 @@ Page {
     function emailServiceSummary(account, service) {
         if (!service) return qsTr("Email service details are unavailable for this saved account.");
         if (serviceImplemented(service)) {
+            if (account && officialCompanion(account.email)) return service.authorization === "not-authorized"
+                ? qsTr("Link an existing Proton Mail Bridge connection. Bridge keeps ownership of the Proton cloud session.")
+                : qsTr("Bridge's local encrypted IMAP and SMTP endpoints were authenticated without reading messages or sending mail. Bridge remains the cloud-session owner.");
             if (account && providerApi(account.email))
                 return qsTr("Provider Email access was verified without reading messages or sending mail. No mail application or background sync was enabled.");
             return service.authorization === "not-authorized"
@@ -286,6 +310,9 @@ Page {
     function filesServiceSummary(account, service) {
         if (!service) return qsTr("Files service details are unavailable for this saved account.");
         if (serviceImplemented(service)) {
+            if (account && officialCompanion(account.files)) return service.authorization === "not-authorized"
+                ? qsTr("Link the current user's existing Proton Drive CLI session.")
+                : qsTr("The official CLI session passed a bounded root check. No files were listed, transferred, mounted, synchronized or indexed.");
             if (account && providerApi(account.files))
                 return qsTr("Provider Files access was verified with a bounded metadata check. No files were listed, downloaded, mounted, synchronized or indexed.");
             return service.authorization === "not-authorized"
@@ -308,6 +335,11 @@ Page {
     }
     function connectionMethodText(account) {
         if (!account) return "";
+        if (account.provider === "proton") {
+            if (officialCompanion(account.email)) return qsTr("Official Proton Mail Bridge companion");
+            if (officialCompanion(account.files)) return qsTr("Official Proton Drive CLI companion");
+            return qsTr("Official Proton companion");
+        }
         if (account.provider === "dropbox") return qsTr("Dropbox Files provider authorization");
         if (account.calendarOnly) return qsTr("Calendar app password over HTTPS");
         if (!account.server && account.email && account.files) return qsTr("Email and WebDAV app passwords");
@@ -336,6 +368,7 @@ Page {
         case "nextcloud": return qsTr("Nextcloud");
         case "fastmail": return qsTr("Fastmail");
         case "dropbox": return qsTr("Dropbox");
+        case "proton": return qsTr("Proton");
         case "icloud": return qsTr("iCloud");
         case "yahoo": return qsTr("Yahoo");
         case "mailbox": return qsTr("mailbox.org");
@@ -430,6 +463,9 @@ Page {
                 && (!accountForId(mailDialog.accountId) || accountForId(mailDialog.accountId).removalPending)) mailDialog.close();
         if (filesDialog.opened && filesDialog.accountId.length > 0
                 && (!accountForId(filesDialog.accountId) || accountForId(filesDialog.accountId).removalPending)) filesDialog.close();
+        if (protonDialog.opened && protonDialog.reconnectAccountId.length > 0
+                && (!accountForId(protonDialog.reconnectAccountId)
+                    || accountForId(protonDialog.reconnectAccountId).removalPending)) protonDialog.close();
         if (disconnectDialog.opened && (!accountForId(disconnectDialog.accountId)
                 || accountForId(disconnectDialog.accountId).removalPending)) disconnectDialog.close();
         if (serviceAuthorizationDialog.opened && (!accountForId(serviceAuthorizationDialog.accountId)
@@ -438,17 +474,22 @@ Page {
     onControlsEnabledChanged: {
         if (!controlsEnabled) {
             addDialog.close(); removeDialog.close(); sharingDialog.close();
-            mailDialog.close(); filesDialog.close(); disconnectDialog.close();
+            mailDialog.close(); filesDialog.close(); protonDialog.close(); disconnectDialog.close();
             serviceAuthorizationDialog.close();
         }
     }
     onStandardsAvailableChanged: if (!standardsAvailable) {
-        mailDialog.close(); filesDialog.close(); disconnectDialog.close();
+        mailDialog.close(); filesDialog.close(); protonDialog.close(); disconnectDialog.close();
     }
+    onCompanionServicesAvailableChanged: if (!companionServicesAvailable) protonDialog.close()
+    onProtonMailAvailableChanged: if (!protonMailAvailable && protonDialog.opened
+            && protonDialog.emailMode) protonDialog.close()
+    onProtonDriveAvailableChanged: if (!protonDriveAvailable && protonDialog.opened
+            && !protonDialog.emailMode) protonDialog.close()
     onCalendarSharingAvailableChanged: if (!calendarSharingAvailable) sharingDialog.close()
     onVisibleChanged: if (!visible) {
         addDialog.close(); removeDialog.close(); sharingDialog.close();
-        mailDialog.close(); filesDialog.close(); disconnectDialog.close(); serviceAuthorizationDialog.close();
+        mailDialog.close(); filesDialog.close(); protonDialog.close(); disconnectDialog.close(); serviceAuthorizationDialog.close();
     }
     function revealStatus() {
         Qt.callLater(() => {
@@ -922,7 +963,9 @@ Page {
                             Label {
                                 Layout.fillWidth: true
                                 visible: Boolean(root.selectedAccount && root.selectedAccount.email)
-                                text: root.selectedAccount && root.providerApi(root.selectedAccount.email)
+                                text: root.selectedAccount && root.officialCompanion(root.selectedAccount.email)
+                                    ? qsTr("Official companion · local Bridge authentication only · no messages retrieved or sent")
+                                    : root.selectedAccount && root.providerApi(root.selectedAccount.email)
                                     ? qsTr("Provider API · %1 access · no messages retrieved or sent").arg(root.authorizedOperationsText(root.selectedAccount.email))
                                     : qsTr("Authentication only · messages were not downloaded and no test mail was sent")
                                 color: ShellTheme.onSurfaceMuted
@@ -935,7 +978,9 @@ Page {
                                 visible: root.serviceImplemented(root.selectedEmailService)
                                 Button {
                                     objectName: "onlineAccountsEmailConnect"
-                                    text: root.selectedAccount && root.selectedAccount.email ? qsTr("Reauthorize Email") : qsTr("Connect Email")
+                                    text: root.selectedAccount && root.selectedAccount.email
+                                        ? root.officialCompanion(root.selectedAccount.email) ? qsTr("Relink Bridge") : qsTr("Reauthorize Email")
+                                        : qsTr("Connect Email")
                                     implicitHeight: 44
                                     enabled: root.selectedUsable && (!root.browserService(root.selectedAccount, "email")
                                         || (root.selectedEmailService && root.selectedEmailService.readiness === "ready"))
@@ -982,7 +1027,9 @@ Page {
                                 Layout.fillWidth: true
                                 visible: Boolean(root.selectedAccount && root.selectedAccount.files)
                                 text: root.selectedAccount && root.selectedAccount.files
-                                    ? root.providerApi(root.selectedAccount.files)
+                                    ? root.officialCompanion(root.selectedAccount.files)
+                                        ? (root.selectedAccount.files.displayName || qsTr("Proton Drive CLI session"))
+                                        : root.providerApi(root.selectedAccount.files)
                                         ? (root.selectedAccount.files.displayName || qsTr("Provider Files root"))
                                         : (root.selectedAccount.files.displayName
                                             ? qsTr("%1 · %2").arg(root.selectedAccount.files.displayName).arg(root.selectedAccount.files.root)
@@ -998,6 +1045,8 @@ Page {
                                 text: {
                                     const files = root.selectedAccount ? root.selectedAccount.files : null;
                                     if (!files) return "";
+                                    if (root.officialCompanion(files))
+                                        return qsTr("Official CLI · bounded root validation only · one session per Linux user");
                                     if (root.providerApi(files))
                                         return qsTr("Provider API access: %1 · bounded metadata validation only").arg(root.authorizedOperationsText(files));
                                     const capabilities = files.davCompliance && files.davCompliance.length > 0
@@ -1027,7 +1076,9 @@ Page {
                                 visible: root.serviceImplemented(root.selectedFilesService)
                                 Button {
                                     objectName: "onlineAccountsFilesOpen"
-                                    text: root.selectedAccount && root.selectedAccount.files ? qsTr("Reauthorize Files") : qsTr("Connect Files")
+                                    text: root.selectedAccount && root.selectedAccount.files
+                                        ? root.officialCompanion(root.selectedAccount.files) ? qsTr("Relink CLI") : qsTr("Reauthorize Files")
+                                        : qsTr("Connect Files")
                                     implicitHeight: 44
                                     enabled: root.selectedUsable && (!root.browserService(root.selectedAccount, "files")
                                         || (root.selectedFilesService && root.selectedFilesService.readiness === "ready"))
@@ -1101,6 +1152,8 @@ Page {
                                 text: root.selectedAccount ? (root.selectedAccount.calendarOnly ? qsTr("Calendar principal: %1")
                                     : root.selectedAccount.provider === "fastmail" ? qsTr("Fastmail personal account ID: %1")
                                     : root.selectedAccount.provider === "dropbox" ? qsTr("Dropbox account ID: %1")
+                                    : root.selectedAccount.provider === "proton" && root.officialCompanion(root.selectedAccount.files)
+                                        ? qsTr("Remote account identity: unavailable from the official CLI (%1)")
                                     : root.selectedAccount.provider === "microsoft" ? qsTr("Microsoft account ID: %1")
                                     : root.selectedAccount.provider === "google" ? qsTr("Google account ID: %1") : qsTr("Account ID: %1")).arg(root.selectedAccount.identity) : ""
                                 textFormat: Text.PlainText
@@ -1124,9 +1177,30 @@ Page {
                                 wrapMode: Text.Wrap
                             }
                             Label {
+                                objectName: "onlineAccountsCompanionVersion"
+                                Layout.fillWidth: true
+                                readonly property var companion: root.selectedAccount
+                                    ? root.officialCompanion(root.selectedAccount.email) ? root.selectedAccount.email
+                                        : root.officialCompanion(root.selectedAccount.files) ? root.selectedAccount.files : null
+                                    : null
+                                visible: companion !== null
+                                text: companion ? qsTr("Qualified companion: %1 %2 · Linux user %3 · session slot %4")
+                                    .arg(companion.displayName || companion.companionId)
+                                    .arg(companion.version).arg(companion.sessionOwnerUid).arg(companion.sessionSlot) : ""
+                                textFormat: Text.PlainText
+                                color: ShellTheme.onSurfaceMuted
+                                wrapMode: Text.WrapAnywhere
+                            }
+                            Label {
                                 objectName: "onlineAccountsSecretStorage"
                                 Layout.fillWidth: true
-                                text: qsTr("Secret storage: System keyring")
+                                text: root.selectedAccount && root.selectedAccount.provider === "proton"
+                                    && root.officialCompanion(root.selectedAccount.files)
+                                    ? qsTr("Secret storage: Proton Drive CLI keyring (owned by the companion)")
+                                    : root.selectedAccount && root.selectedAccount.provider === "proton"
+                                        && root.officialCompanion(root.selectedAccount.email)
+                                    ? qsTr("Secret storage: Bridge cloud session plus HyprShelld keyring for its generated local password")
+                                    : qsTr("Secret storage: System keyring")
                                 color: ShellTheme.onSurfaceMuted
                                 wrapMode: Text.Wrap
                             }
@@ -1173,6 +1247,10 @@ Page {
                                 objectName: "onlineAccountsValidationMeaning"
                                 text: root.selectedAccount && root.selectedAccount.calendarOnly
                                     ? qsTr("This connection verifies access to the provider's CalDAV calendar collection, not an OIDC identity or verified email address. Use Check calendars in the Calendar card to validate it.")
+                                    : root.selectedAccount && root.selectedAccount.provider === "proton"
+                                    ? root.officialCompanion(root.selectedAccount.files)
+                                        ? qsTr("Check connection qualifies the official CLI and its current-user session with one bounded root request. The CLI does not expose a stable account identity, so this entry is deliberately not merged with Proton Mail.")
+                                        : qsTr("Check connection qualifies Bridge, its pinned local certificate, and both local mail endpoints. It does not inspect Bridge's cloud token or read or send mail.")
                                     : root.selectedAccount && !root.selectedAccount.server
                                         && (root.selectedAccount.email || root.selectedAccount.files)
                                     ? qsTr("Connection checks authenticate only to the saved standards-based endpoints. Email checks do not read or send messages; Files checks read only root metadata and never list or transfer files.")
@@ -1188,6 +1266,11 @@ Page {
                                 objectName: "onlineAccountsAccessManagement"
                                 Layout.fillWidth: true
                                 text: root.selectedAccount && !root.selectedAccount.server
+                                        && root.selectedAccount.provider === "proton"
+                                    ? root.officialCompanion(root.selectedAccount.files)
+                                        ? qsTr("Removing or unlinking this entry never runs Proton Drive logout, clears its cache, deletes its keyring entry, or changes remote files. Manage the CLI session separately.")
+                                        : qsTr("Removing or unlinking this entry deletes only HyprShelld's local Bridge password and metadata. It never logs out, stops, disables, or deletes Bridge state.")
+                                    : root.selectedAccount && !root.selectedAccount.server
                                         && (root.selectedAccount.email || root.selectedAccount.files)
                                     ? qsTr("Removing this local connection deletes its dedicated credentials from the system keyring. It does not delete provider mail or files. Revoke the app password in your provider's security settings to remove provider-side access.")
                                     : root.selectedAccount && root.selectedAccount.calendarOnly
@@ -1247,6 +1330,7 @@ Page {
         readonly property bool microsoft: providerPicker.currentProvider === "microsoft"
         readonly property bool fastmail: providerPicker.currentProvider === "fastmail"
         readonly property bool dropbox: providerPicker.currentProvider === "dropbox"
+        readonly property bool proton: providerPicker.currentProvider === "proton"
         readonly property bool caldav: selectedKind === "calendar"
         readonly property bool customServer: caldav
             && (providerPicker.currentProvider === "caldav" || providerPicker.currentProvider === "custom")
@@ -1332,6 +1416,8 @@ Page {
                     microsoftAvailable: root.microsoftAvailable
                     fastmailAvailable: root.fastmailAvailable
                     dropboxAvailable: root.dropboxAvailable
+                    protonMailAvailable: root.protonMailAvailable
+                    protonDriveAvailable: root.protonDriveAvailable
                     caldavAvailable: root.caldavAvailable
                     standardsAvailable: root.standardsAvailable
                     visible: !addDialog.reviewing
@@ -1374,9 +1460,13 @@ Page {
                     Layout.fillWidth: true
                     visible: !addDialog.reviewing
                     text: addDialog.selectedKind === "email"
-                        ? qsTr("Email checks encrypted IMAP and SMTP authentication only. It does not read messages or send mail.")
+                        ? addDialog.proton
+                            ? qsTr("Proton Mail links the official Bridge's local encrypted endpoints. Bridge continues to own the Proton cloud session.")
+                            : qsTr("Email checks encrypted IMAP and SMTP authentication only. It does not read messages or send mail.")
                         : addDialog.selectedKind === "files"
-                        ? addDialog.dropbox
+                        ? addDialog.proton
+                            ? qsTr("Proton Drive links the official CLI's existing current-user session. It does not list or transfer files.")
+                            : addDialog.dropbox
                             ? qsTr("Dropbox Files sign-in validates your account and root metadata only. It does not list, transfer, synchronize or index files.")
                             : qsTr("Files checks one HTTPS WebDAV collection root only. It does not list or transfer files.")
                         : qsTr("Choose a provider to review its sign-in method and access. No connection is made until you continue on the next step.")
@@ -1644,9 +1734,13 @@ Page {
                     if (!enabled) return;
                     if (addDialog.selectedKind === "email") {
                         addDialog.close();
-                        root.openEmail(null);
+                        if (addDialog.proton) protonDialog.openFor("email", "");
+                        else root.openEmail(null);
                     } else if (addDialog.selectedKind === "files") {
-                        if (addDialog.dropbox) addDialog.reviewing = true;
+                        if (addDialog.proton) {
+                            addDialog.close();
+                            protonDialog.openFor("files", "");
+                        } else if (addDialog.dropbox) addDialog.reviewing = true;
                         else {
                             addDialog.close();
                             root.openFiles(null);
@@ -1706,6 +1800,19 @@ Page {
             outgoingLogin, outgoingPassword) => root.mailConnectRequested(accountId, provider,
                 incomingHost, incomingPort, incomingSecurity, incomingLogin, incomingPassword,
                 outgoingHost, outgoingPort, outgoingSecurity, outgoingLogin, outgoingPassword)
+    }
+
+    AccountProtonDialog {
+        id: protonDialog
+        controlsEnabled: root.controlsEnabled && root.companionServicesAvailable
+        mailAvailable: root.protonMailAvailable
+        driveAvailable: root.protonDriveAvailable
+        mirrorLayout: root.LayoutMirroring.enabled
+        onMailConnectRequested: (reconnectAccountId, mailboxIdentity, bridgePassword,
+            imapPort, imapSecurity, smtpPort, smtpSecurity, certificateSha256) =>
+            root.protonMailConnectRequested(reconnectAccountId, mailboxIdentity, bridgePassword,
+                imapPort, imapSecurity, smtpPort, smtpSecurity, certificateSha256)
+        onDriveConnectRequested: reconnectAccountId => root.protonDriveConnectRequested(reconnectAccountId)
     }
 
     AccountFilesDialog {
@@ -1847,6 +1954,7 @@ Page {
         closePolicy: Popup.CloseOnEscape
         property string accountId: ""
         property string kind: ""
+        readonly property var account: root.accountForId(accountId)
         title: kind === "calendar" ? qsTr("Disconnect Calendar?")
             : kind === "email" ? qsTr("Disconnect Email?") : qsTr("Disconnect Files?")
         onOpened: Qt.callLater(() => { if (opened) disconnectCancel.forceActiveFocus(); })
@@ -1859,7 +1967,11 @@ Page {
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
             Label {
                 width: disconnectScroll.availableWidth
-                text: disconnectDialog.kind === "calendar"
+                text: disconnectDialog.account && disconnectDialog.account.provider === "proton"
+                    ? disconnectDialog.kind === "email"
+                        ? qsTr("This unlinks HyprShelld from the local Bridge endpoints and deletes its retained Bridge-generated password and certificate pin. It does not log out, stop, disable, or alter Proton Mail Bridge, and it does not delete messages.")
+                        : qsTr("This removes only HyprShelld's reference to the current Proton Drive CLI session. It does not run CLI logout, clear its cache, delete its keyring entry, list or change remote files, or affect Proton Mail Bridge.")
+                    : disconnectDialog.kind === "calendar"
                     ? qsTr("This removes only the saved Calendar authorization and its dedicated keyring credential. It does not delete provider events or remove independent Email or Files access. HyprShelld has not enabled event synchronization for this provider connection. Provider-side authorization may still need to be revoked in your provider's security settings.")
                     : disconnectDialog.kind === "email"
                     ? qsTr("This removes only the saved Email connection and its dedicated keyring credential. It does not delete provider messages, change your mailbox, or remove independent Calendar or Files connections. If Email is the account's only service, the empty local account entry is also removed.")
@@ -1920,7 +2032,12 @@ Page {
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
             Label {
                 width: removeScroll.availableWidth
-                text: qsTr("This removes the account and its retained credential from this computer. Your provider account, remote data and browser session are unchanged. Provider-side access is not revoked. If the keyring cannot delete the credential, removal stays pending until you retry.")
+                text: root.accountForId(removeDialog.accountId)
+                        && root.accountForId(removeDialog.accountId).provider === "proton"
+                    ? (root.officialCompanion(root.accountForId(removeDialog.accountId).files)
+                        ? qsTr("This removes only HyprShelld's local reference. The Proton Drive CLI stays signed in; its keyring entry, cache and data remain untouched. No remote files are listed, changed or deleted.")
+                        : qsTr("This removes HyprShelld's local Bridge connection and retained Bridge-generated password. Proton Mail Bridge stays signed in and running; its cloud session, keyring, cache and messages remain untouched."))
+                    : qsTr("This removes the account and its retained credential from this computer. Your provider account, remote data and browser session are unchanged. Provider-side access is not revoked. If the keyring cannot delete the credential, removal stays pending until you retry.")
                     + (root.accountForId(removeDialog.accountId) && root.accountForId(removeDialog.accountId).calendar
                         && !root.providerApi(root.accountForId(removeDialog.accountId).calendar)
                         ? "\n\n" + qsTr("Calendar sharing must pause before removal finishes. Downloaded events and offline changes remain on this computer and can still be accessed by compatible calendar apps. Removal does not erase this cache or undo a request already sent to the provider.") : "")

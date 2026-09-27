@@ -2,6 +2,8 @@
 
 #include <QDir>
 #include <QFile>
+#include <QCryptographicHash>
+#include <QSslCertificate>
 #include <QTemporaryDir>
 #include <QStringDecoder>
 
@@ -11,6 +13,7 @@
 #include <camel/camel.h>
 
 #include <atomic>
+#include <cstring>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -26,6 +29,10 @@ struct _HsdMailProbeSession {
     guint authentication_attempts;
     CamelAuthenticationResult authentication_result;
     gboolean repeated_attempt;
+    gboolean require_pinned_self_signed_loopback;
+    gboolean certificate_prompted;
+    gboolean certificate_match;
+    guint8 certificate_sha256[32];
 };
 
 struct _HsdMailProbeSessionClass {
@@ -57,12 +64,41 @@ gboolean hsdMailProbeForgetPassword(CamelSession *, CamelService *service,
     return TRUE;
 }
 
-CamelCertTrust hsdMailProbeTrustPrompt(CamelSession *, CamelService *,
-                                      GTlsCertificate *, GTlsCertificateFlags)
+QByteArray certificateSha256(GTlsCertificate *certificate)
 {
-    // System trust is accepted before this callback. Every exception is denied;
-    // the probe never asks a user or retains an accepted certificate override.
-    return CAMEL_CERT_TRUST_NEVER;
+    if (!certificate)
+        return {};
+
+    gchar *rawPem = nullptr;
+    g_object_get(G_OBJECT(certificate), "certificate-pem", &rawPem, nullptr);
+    std::unique_ptr<gchar, decltype(&g_free)> pem(rawPem, &g_free);
+    if (!pem)
+        return {};
+
+    const QSslCertificate parsed(QByteArray(pem.get()), QSsl::Pem);
+    if (parsed.isNull())
+        return {};
+    return parsed.digest(QCryptographicHash::Sha256);
+}
+
+CamelCertTrust hsdMailProbeTrustPrompt(CamelSession *base, CamelService *,
+                                      GTlsCertificate *certificate,
+                                      GTlsCertificateFlags errors)
+{
+    auto *session = reinterpret_cast<HsdMailProbeSession *>(base);
+    if (!session->require_pinned_self_signed_loopback)
+        return CAMEL_CERT_TRUST_NEVER;
+
+    session->certificate_prompted = TRUE;
+    constexpr auto allowedErrors = static_cast<GTlsCertificateFlags>(
+        G_TLS_CERTIFICATE_UNKNOWN_CA | G_TLS_CERTIFICATE_BAD_IDENTITY);
+    const auto unexpectedErrors = static_cast<GTlsCertificateFlags>(errors & ~allowedErrors);
+    const auto digest = certificateSha256(certificate);
+    const bool matches = unexpectedErrors == 0 && digest.size() == 32
+        && std::memcmp(digest.constData(), session->certificate_sha256, 32) == 0;
+    if (!matches)
+        session->certificate_match = FALSE;
+    return matches ? CAMEL_CERT_TRUST_TEMPORARY : CAMEL_CERT_TRUST_NEVER;
 }
 
 gboolean hsdMailProbeAuthenticate(CamelSession *base, CamelService *service,
@@ -101,6 +137,10 @@ void hsd_mail_probe_session_init(HsdMailProbeSession *session)
     session->authentication_attempts = 0;
     session->authentication_result = CAMEL_AUTHENTICATION_ERROR;
     session->repeated_attempt = FALSE;
+    session->require_pinned_self_signed_loopback = FALSE;
+    session->certificate_prompted = FALSE;
+    session->certificate_match = TRUE;
+    std::memset(session->certificate_sha256, 0, sizeof(session->certificate_sha256));
 }
 
 template<typename T>
@@ -300,6 +340,11 @@ public:
                              "online", TRUE, nullptr)));
         if (!session)
             return result(MailProbeStatus::DependencyUnavailable);
+        if (connection.allowPinnedSelfSignedLoopback) {
+            session->require_pinned_self_signed_loopback = TRUE;
+            std::memcpy(session->certificate_sha256,
+                        connection.certificateSha256.constData(), 32);
+        }
 
         GError *rawError = nullptr;
         const char *protocol = connection.protocol == MailProtocol::Imap ? "imapx" : "smtp";
@@ -331,6 +376,9 @@ public:
             service.get(), cancel, &rawError);
         error.reset(rawError);
         if (error) {
+            if (connection.allowPinnedSelfSignedLoopback
+                && session->certificate_prompted && !session->certificate_match)
+                return result(MailProbeStatus::CertificateChanged);
             return result(mapError(error.get(), connection.security, false, false, true));
         }
         const auto mechanism = chooseMechanism(authTypes, connection.protocol);
@@ -353,6 +401,11 @@ public:
         const bool repeated = session->repeated_attempt;
 
         if (connected) {
+            if (connection.allowPinnedSelfSignedLoopback
+                && (!session->certificate_prompted || !session->certificate_match)) {
+                camel_service_disconnect_sync(service.get(), FALSE, cancel, nullptr);
+                return result(MailProbeStatus::CertificateChanged);
+            }
             // PREAUTH/anonymous success is not accepted as proof of the supplied
             // credential. A successful result requires exactly one real attempt.
             if (!attempted || repeated
@@ -364,6 +417,9 @@ public:
             return result(MailProbeStatus::Ready, QString::fromLatin1(mechanism));
         }
 
+        if (connection.allowPinnedSelfSignedLoopback
+            && session->certificate_prompted && !session->certificate_match)
+            return result(MailProbeStatus::CertificateChanged);
         return result(mapError(error.get(), connection.security, rejected, repeated, false));
     }
 };

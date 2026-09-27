@@ -49,6 +49,21 @@ account, it also needs a persistent Secret Service keyring such as GNOME Keyring
 create a keyring or change login/PAM settings. Keep an existing compatible
 keyring provider rather than running two; see [Online Accounts](online-accounts.md).
 
+Proton connections use optional official companions that you install and manage
+separately. On Arch, install the `protonmail-bridge` GUI package for sign-in and
+certificate export. Its core dependency installs the canonical executable that
+HyprShelld qualifies at `/usr/lib/protonmail/bridge/bridge`; the `/usr/bin`
+command is a package symlink and is not used for qualification. HyprShelld
+currently qualifies Bridge **3.26.0** and **3.27.0**. Proton Drive uses Proton's
+standalone `proton-drive` **0.8.0** executable on the account service's `PATH`.
+No Proton Drive package name is declared because this integration has not
+established one.
+Install and sign in to either companion yourself; HyprShelld never owns its
+login, logout, process, cache, keyring entry or update lifecycle. Follow the
+[Proton Mail](online-accounts.md#connect-proton-mail-bridge) or
+[Proton Drive](online-accounts.md#link-proton-drive-cli) connection guide before
+linking one in Settings.
+
 The local package recipe leaves Google, Microsoft, Fastmail and Dropbox browser
 sign-in unavailable unless its packager supplies project-owned OAuth client
 registration at build time. Dropbox additionally requires its packager to

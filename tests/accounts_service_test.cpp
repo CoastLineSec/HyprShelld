@@ -7,9 +7,12 @@
 #include "accountsd/caldav_provider.h"
 #include "accountsd/mail_probe.h"
 #include "accountsd/mail_types.h"
+#include "accountsd/proton_bridge_companion.h"
+#include "accountsd/proton_drive_companion.h"
 #include "accountsd/webdav_provider.h"
 #include "accountsd/webdav_types.h"
 #include "accountsd/dropbox_provider.h"
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -26,6 +29,7 @@
 #include <atomic>
 #include <cerrno>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace {
 std::atomic<bool> failNextDirectorySync{false};
@@ -48,6 +52,82 @@ using namespace HyprShelld;
 using namespace HyprShelld::Accounts;
 namespace {
 QString requestId() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
+constexpr auto protonDriveRoot = "ABCDEFGHIJKLMNOPQRSTUV~abcdefghijklmnopqrstuv";
+
+QString shellQuote(const QString &value) {
+    auto quoted = value;
+    quoted.replace(u'\'', QStringLiteral("'\\''"));
+    return u'\'' + quoted + u'\'';
+}
+
+QString writeCompanionExecutable(const QString &directory, const QString &name,
+                                 const QByteArray &body) {
+    const auto path = QDir(directory).filePath(name + u'-' + requestId());
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)
+        || file.write("#!/bin/sh\nset -eu\n") != 18
+        || file.write(body) != body.size() || !file.flush())
+        return {};
+    file.close();
+    if (!QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+            | QFileDevice::ExeOwner))
+        return {};
+    return path;
+}
+
+QByteArray commandLogPreamble(const QString &logPath) {
+    return QByteArray("printf '%s\\n' \"$*\" >> ")
+        + shellQuote(logPath).toUtf8() + '\n';
+}
+
+QByteArray bridgeScript(const QString &logPath,
+                        const QByteArray &version = "3.27.0",
+                        bool hold = false) {
+    auto script = commandLogPreamble(logPath);
+    if (hold) return script + "while :; do :; done\n";
+    return script
+        + "[ \"$#\" -eq 1 ] && [ \"$1\" = \"--version\" ] || exit 64\n"
+          "printf '%s\\n' 'Proton Mail Bridge " + version + "'\n";
+}
+
+QByteArray driveScript(const QString &logPath,
+                       const QByteArray &root = protonDriveRoot,
+                       bool loggedOut = false, bool hold = false) {
+    auto script = commandLogPreamble(logPath);
+    if (hold) return script + "while :; do :; done\n";
+    script +=
+        "if [ \"$#\" -eq 1 ] && [ \"$1\" = version ]; then\n"
+        "  printf '%s\\n' 'Proton Drive CLI cli-drive@0.8.0'\n"
+        "  printf '%s\\n' 'Proton Drive SDK js@0.21.0'\n"
+        "  exit 0\n"
+        "fi\n"
+        "if [ \"$#\" -eq 4 ] && [ \"$1\" = filesystem ] && [ \"$2\" = info ]"
+        " && [ \"$3\" = /my-files ] && [ \"$4\" = --json ]; then\n";
+    if (loggedOut) {
+        script += "  printf '%s\\n' 'You need to login first' >&2\n  exit 1\n";
+    } else {
+        script += "  printf '%s\\n' '{\"uid\":\"" + root
+            + "\",\"type\":\"folder\",\"name\":{\"ok\":true,\"value\":\"PRIVATE NAME\"},"
+              "\"ownedBy\":{\"email\":\"private@example.test\"}}'\n  exit 0\n";
+    }
+    return script + "fi\nexit 88\n";
+}
+
+QStringList commandLog(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    return QString::fromUtf8(file.readAll()).split(u'\n', Qt::SkipEmptyParts);
+}
+
+bool containsSessionMutation(const QStringList &commands) {
+    for (const auto &command : commands) {
+        const auto words = command.split(u' ', Qt::SkipEmptyParts);
+        if (words.contains(QStringLiteral("login")) || words.contains(QStringLiteral("logout")))
+            return true;
+    }
+    return false;
+}
+
 quint16 availableLoopbackPort() {
     QTcpServer reservation;
     if (!reservation.listen(QHostAddress::LocalHost, 0)) return 0;
@@ -146,6 +226,9 @@ class AccountsServiceTest final : public QObject {
     std::shared_ptr<MailProbe> mailProbe_;
     std::unique_ptr<WebDavProvider> webdav_;
     std::unique_ptr<DropboxProvider> dropbox_;
+    std::unique_ptr<ProtonBridgeCompanion> protonBridge_;
+    std::unique_ptr<ProtonDriveCompanion> protonDrive_;
+    std::unique_ptr<QTemporaryDir> companionDirectory_;
     std::shared_ptr<FakeVault> vault_;
     std::unique_ptr<AccountsService> service_;
     QString path_;
@@ -170,8 +253,17 @@ class AccountsServiceTest final : public QObject {
         Q_ASSERT(binding);
         return *binding;
     }
-    void createService() {
-        service_ = std::make_unique<AccountsService>(QDBusConnection("no-session"), path_, vault_, provider_.get(), nullptr, google_.get(), microsoft_.get(), fastmail_.get(), caldav_.get(), mailProbe_, webdav_.get(), dropbox_.get());
+    void createService(const QString &bridgePath = {}, const QString &drivePath = {}) {
+        service_.reset();
+        protonBridge_.reset();
+        protonDrive_.reset();
+        const auto missingBridge = companionDirectory_->filePath(QStringLiteral("missing-bridge"));
+        const auto missingDrive = companionDirectory_->filePath(QStringLiteral("missing-drive"));
+        protonBridge_ = std::make_unique<ProtonBridgeCompanion>(
+            bridgePath.isEmpty() ? missingBridge : bridgePath);
+        protonDrive_ = std::make_unique<ProtonDriveCompanion>(
+            drivePath.isEmpty() ? missingDrive : drivePath);
+        service_ = std::make_unique<AccountsService>(QDBusConnection("no-session"), path_, vault_, provider_.get(), nullptr, google_.get(), microsoft_.get(), fastmail_.get(), caldav_.get(), mailProbe_, webdav_.get(), dropbox_.get(), protonBridge_.get(), protonDrive_.get());
     }
     static CalDavDiscovery calendarDiscovery(const QString &preset = "caldav", const QString &identity = "alice") {
         const auto server = CalDavProvider::canonicalServer(preset,
@@ -340,6 +432,9 @@ private slots:
         failNextDirectorySync = false;
         injectedDirectoryFailures = 0;
         QVERIFY(directory_.isValid());
+        companionDirectory_ = std::make_unique<QTemporaryDir>(
+            QDir::currentPath() + QStringLiteral("/accounts-service-companions-XXXXXX"));
+        QVERIFY(companionDirectory_->isValid());
         path_ = directory_.filePath(requestId() + "/accounts.json");
         network_ = std::make_unique<NoNetwork>();
         provider_ = std::make_unique<NextcloudProvider>(network_.get(), NextcloudProvider::Options{});
@@ -368,13 +463,15 @@ private slots:
     void cleanup() {
         failNextDirectorySync = false;
         vault_->holdWrite = false;
-        service_.reset(); provider_.reset(); google_.reset(); microsoft_.reset(); fastmail_.reset();
+        service_.reset(); protonBridge_.reset(); protonDrive_.reset();
+        provider_.reset(); google_.reset(); microsoft_.reset(); fastmail_.reset();
         caldav_.reset(); webdav_.reset(); dropbox_.reset(); mailProbe_.reset(); mailBackend_.reset(); network_.reset();
+        companionDirectory_.reset();
     }
 
     void readsNeverTouchVaultOrProvider() {
         const auto snapshot = QJsonDocument::fromJson(service_->GetSnapshot().toUtf8()).object();
-        QCOMPARE(snapshot.value("serviceModelVersion").toInt(), 3);
+        QCOMPARE(snapshot.value("serviceModelVersion").toInt(), 4);
         QVERIFY(snapshot.value("dropboxAvailable").toBool());
         QCOMPARE(snapshot.value("accounts").toArray().size(), 0);
         QCOMPARE(vault_->calls.load(), 0);
@@ -2425,6 +2522,398 @@ private slots:
         QCOMPARE(completed[0][2].toString(), QString());
         QVERIFY(accounts().isEmpty());
         QCOMPARE(vault_->size(), 0);
+    }
+
+    void protonRejectsGenericPasswordAndWebDavAdmissionsBeforeAnySideEffect() {
+        const auto bridgeLog = companionDirectory_->filePath(QStringLiteral("bridge-boundary.log"));
+        const auto driveLog = companionDirectory_->filePath(QStringLiteral("drive-boundary.log"));
+        const auto bridgePath = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("protonmail-bridge-core"), bridgeScript(bridgeLog));
+        const auto drivePath = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("proton-drive"), driveScript(driveLog));
+        QVERIFY(!bridgePath.isEmpty());
+        QVERIFY(!drivePath.isEmpty());
+        createService(bridgePath, drivePath);
+
+        const int vaultCalls = vault_->calls.load();
+        const int mailCalls = mailBackend_->count();
+        const int networkCalls = network_->requests.size();
+        QVERIFY(!service_->BeginMailPassword(requestId(), {}, QStringLiteral("proton"),
+            QStringLiteral("imap.attacker.invalid"), 993, QStringLiteral("implicit-tls"),
+            QStringLiteral("person@example.test"), QStringLiteral("PRIVATE_PASSWORD"),
+            QStringLiteral("smtp.attacker.invalid"), 465, QStringLiteral("implicit-tls"),
+            QStringLiteral("person@example.test"), QStringLiteral("PRIVATE_PASSWORD")));
+        QVERIFY(!service_->ConnectFiles(requestId(), {}, QStringLiteral("proton"),
+            QStringLiteral("https://attacker.invalid/dav/"),
+            QStringLiteral("person@example.test"), QStringLiteral("PRIVATE_PASSWORD")));
+
+        QCOMPARE(vault_->calls.load(), vaultCalls);
+        QCOMPARE(mailBackend_->count(), mailCalls);
+        QCOMPARE(network_->requests.size(), networkCalls);
+        QVERIFY(!webdav_->busy());
+        QVERIFY(commandLog(bridgeLog).isEmpty());
+        QVERIFY(commandLog(driveLog).isEmpty());
+        QVERIFY(accounts().isEmpty());
+    }
+
+    void protonBridgeConnectCheckRestartDisconnectUsesPinnedLocalCredential() {
+        const auto logPath = companionDirectory_->filePath(QStringLiteral("bridge-commands.log"));
+        const auto bridgePath = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("protonmail-bridge-core"), bridgeScript(logPath));
+        QVERIFY(!bridgePath.isEmpty());
+        createService(bridgePath, {});
+
+        const QString mailbox = QStringLiteral("bridge-user@example.test");
+        const QString password = QStringLiteral("sentinel-bridge-local-password");
+        const QString fingerprint(64, u'a');
+        QSignalSpy connected(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginProtonBridgeEmail(requestId(), {}, mailbox, password,
+            1143, QStringLiteral("implicit-tls"), 1025,
+            QStringLiteral("starttls-required"), fingerprint));
+        QTRY_COMPARE(connected.size(), 1);
+        QCOMPARE(connected[0][2].toString(), QString());
+
+        const auto saved = AccountStore(path_).load().snapshot;
+        QVERIFY(validAccountSnapshot(saved));
+        QCOMPARE(saved.accounts.size(), 1);
+        QCOMPARE(saved.grants.size(), 1);
+        QCOMPARE(saved.serviceConnections.size(), 1);
+        const auto account = resolved(saved, 0);
+        QCOMPARE(account.providerId, QStringLiteral("proton"));
+        QCOMPARE(account.identity, mailbox);
+        QVERIFY(account.companionEmail.has_value());
+        QVERIFY(!account.companionFiles.has_value());
+        const auto *connection = findEmailConnection(saved, account.id);
+        QVERIFY(connection && connection->email && connection->companion);
+        QCOMPARE(connection->adapter, QStringLiteral("proton-mail-bridge"));
+        QCOMPARE(connection->grantIds.size(), 1);
+        QCOMPARE(connection->companion->companionId, QStringLiteral("proton-mail-bridge"));
+        QCOMPARE(connection->companion->version, QStringLiteral("3.27.0"));
+        QCOMPARE(connection->companion->sessionOwnerUid, QString::number(::geteuid()));
+        QCOMPARE(connection->companion->sessionSlot, QStringLiteral("default"));
+        QCOMPARE(connection->companion->credentialOwner, QStringLiteral("external-companion"));
+        QCOMPARE(connection->companion->resourceId, mailbox);
+        QCOMPARE(connection->email->incoming.host, QStringLiteral("127.0.0.1"));
+        QCOMPARE(connection->email->outgoing.host, QStringLiteral("127.0.0.1"));
+        QCOMPARE(connection->email->incoming.certificateSha256, fingerprint);
+        QCOMPARE(connection->email->outgoing.certificateSha256, fingerprint);
+
+        const auto *grant = findGrant(saved, connection->grantIds.constFirst());
+        QVERIFY(grant);
+        QCOMPARE(saved.accounts.constFirst().primaryGrantId, grant->id);
+        QCOMPARE(grant->authType, QStringLiteral("mail-password"));
+        QCOMPARE(grant->roles, QStringList({QStringLiteral("incoming"), QStringLiteral("outgoing")}));
+        QCOMPARE(vault_->size(), 1);
+        const auto credential = vault_->items.value(FakeVault::key(grant->credential));
+        QCOMPARE(credential.providerId, QStringLiteral("mail-password"));
+        QCOMPARE(credential.loginName, mailbox);
+        QCOMPARE(credential.password, password.toUtf8());
+        QCOMPARE(credential.authorities, grant->audiences);
+
+        QCOMPARE(mailBackend_->count(), 2);
+        {
+            QMutexLocker lock(&mailBackend_->mutex);
+            QCOMPARE(mailBackend_->requests.size(), 2);
+            for (const auto &request : std::as_const(mailBackend_->requests)) {
+                QCOMPARE(request.host, QStringLiteral("127.0.0.1"));
+                QCOMPARE(request.certificateSha256, QByteArray(32, char(0xaa)));
+                QVERIFY(request.allowPinnedSelfSignedLoopback);
+            }
+            QCOMPARE(mailBackend_->passwords, QList<QByteArray>({password.toUtf8(), password.toUtf8()}));
+        }
+
+        const auto snapshotText = service_->GetSnapshot();
+        QVERIFY(!snapshotText.contains(password));
+        QVERIFY(!snapshotText.contains(grant->credential.generation));
+        QVERIFY(!snapshotText.contains(fingerprint));
+        const auto projected = accounts().first().toObject();
+        const auto email = projected.value(QStringLiteral("email")).toObject();
+        QCOMPARE(email.value(QStringLiteral("connectionMethod")).toString(),
+                 QStringLiteral("official-companion"));
+        QCOMPARE(email.value(QStringLiteral("accountBinding")).toString(),
+                 QStringLiteral("verified-mailbox"));
+        QCOMPARE(email.value(QStringLiteral("credentialOwner")).toString(),
+                 QStringLiteral("external-companion"));
+        QCOMPARE(email.value(QStringLiteral("sessionOwnerUid")).toString(),
+                 QString::number(::geteuid()));
+        QCOMPARE(email.value(QStringLiteral("incoming")).toObject()
+                     .value(QStringLiteral("host")).toString(), QStringLiteral("127.0.0.1"));
+
+        const int callsBeforeRestart = vault_->calls.load();
+        service_.reset();
+        createService(bridgePath, {});
+        QCOMPARE(vault_->calls.load(), callsBeforeRestart);
+        QCOMPARE(accounts().size(), 1);
+        QSignalSpy checked(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->CheckAccount(requestId(), account.id));
+        QTRY_COMPARE(checked.size(), 1);
+        QCOMPARE(checked[0][2].toString(), QString());
+        QCOMPARE(mailBackend_->count(), 4);
+        QCOMPARE(AccountStore(path_).load().snapshot.accounts.size(), 1);
+
+        QSignalSpy disconnected(service_.get(), &AccountsService::operationCompleted);
+        const auto commandsBeforeDisconnect = commandLog(logPath);
+        QVERIFY(service_->DisconnectEmail(requestId(), account.id));
+        QTRY_COMPARE(disconnected.size(), 1);
+        QCOMPARE(disconnected[0][2].toString(), QString());
+        QVERIFY(AccountStore(path_).load().snapshot.accounts.isEmpty());
+        QCOMPARE(vault_->size(), 0);
+        QCOMPARE(commandLog(logPath), commandsBeforeDisconnect);
+        const auto commands = commandLog(logPath);
+        QCOMPARE(commands, QStringList({QStringLiteral("--version"), QStringLiteral("--version")}));
+        QVERIFY(!containsSessionMutation(commands));
+    }
+
+    void protonBridgeRemoveCancelAndErrorsNeverMutateTheCompanionSession() {
+        const QString mailbox = QStringLiteral("bridge-user@example.test");
+        const QString password = QStringLiteral("sentinel-bridge-local-password");
+        const QString fingerprint(64, u'b');
+
+        const auto removeLog = companionDirectory_->filePath(QStringLiteral("bridge-remove.log"));
+        const auto removeBridge = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("protonmail-bridge-core"), bridgeScript(removeLog));
+        QVERIFY(!removeBridge.isEmpty());
+        createService(removeBridge, {});
+        QSignalSpy added(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginProtonBridgeEmail(requestId(), {}, mailbox, password,
+            1143, QStringLiteral("implicit-tls"), 1025,
+            QStringLiteral("starttls-required"), fingerprint));
+        QTRY_COMPARE(added.size(), 1);
+        QCOMPARE(added[0][2].toString(), QString());
+        const auto accountId = AccountStore(path_).load().snapshot.accounts.constFirst().id;
+        const auto commandsBeforeRemove = commandLog(removeLog);
+        QSignalSpy removed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->RemoveAccount(requestId(), accountId));
+        QTRY_COMPARE(removed.size(), 1);
+        QCOMPARE(removed[0][2].toString(), QString());
+        QVERIFY(AccountStore(path_).load().snapshot.accounts.isEmpty());
+        QCOMPARE(vault_->size(), 0);
+        QCOMPARE(commandLog(removeLog), commandsBeforeRemove);
+        QVERIFY(!containsSessionMutation(commandLog(removeLog)));
+
+        service_.reset();
+        path_ = directory_.filePath(requestId() + QStringLiteral("/accounts.json"));
+        const auto errorLog = companionDirectory_->filePath(QStringLiteral("bridge-error.log"));
+        const auto unsupportedBridge = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("protonmail-bridge-core"), bridgeScript(errorLog, QByteArray("3.28.0")));
+        QVERIFY(!unsupportedBridge.isEmpty());
+        createService(unsupportedBridge, {});
+        const int vaultCalls = vault_->calls.load();
+        QSignalSpy failed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginProtonBridgeEmail(requestId(), {}, mailbox, password,
+            1143, QStringLiteral("implicit-tls"), 1025,
+            QStringLiteral("starttls-required"), fingerprint));
+        QTRY_COMPARE(failed.size(), 1);
+        QCOMPARE(failed[0][2].toString(), QStringLiteral("unsupported-version"));
+        QVERIFY(accounts().isEmpty());
+        QCOMPARE(vault_->calls.load(), vaultCalls);
+
+        service_.reset();
+        path_ = directory_.filePath(requestId() + QStringLiteral("/accounts.json"));
+        const auto cancelLog = companionDirectory_->filePath(QStringLiteral("bridge-cancel.log"));
+        const auto heldBridge = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("protonmail-bridge-core"), bridgeScript(cancelLog, QByteArray("3.27.0"), true));
+        QVERIFY(!heldBridge.isEmpty());
+        createService(heldBridge, {});
+        const auto operation = requestId();
+        QSignalSpy cancelled(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginProtonBridgeEmail(operation, {}, mailbox, password,
+            1143, QStringLiteral("implicit-tls"), 1025,
+            QStringLiteral("starttls-required"), fingerprint));
+        QTRY_VERIFY(protonBridge_->busy());
+        QVERIFY(service_->Cancel(operation));
+        QTRY_COMPARE(cancelled.size(), 1);
+        QCOMPARE(cancelled[0][2].toString(), QStringLiteral("cancelled"));
+        QVERIFY(accounts().isEmpty());
+        QCOMPARE(vault_->size(), 0);
+        QVERIFY(!containsSessionMutation(commandLog(cancelLog)));
+        QVERIFY(!containsSessionMutation(commandLog(errorLog)));
+
+        service_.reset();
+        path_ = directory_.filePath(requestId() + QStringLiteral("/accounts.json"));
+        createService({}, {});
+        QVERIFY(!service_->BeginProtonBridgeEmail(requestId(), {}, mailbox, password,
+            1143, QStringLiteral("implicit-tls"), 1025,
+            QStringLiteral("starttls-required"), fingerprint));
+    }
+
+    void protonDriveConnectCheckRestartDisconnectIsGrantlessAndIdentityBound() {
+        const auto logPath = companionDirectory_->filePath(QStringLiteral("drive-commands.log"));
+        const auto drivePath = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("proton-drive"), driveScript(logPath));
+        QVERIFY(!drivePath.isEmpty());
+        createService({}, drivePath);
+
+        const int vaultCalls = vault_->calls.load();
+        QSignalSpy connected(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginProtonDriveFiles(requestId(), {}));
+        QTRY_COMPARE(connected.size(), 1);
+        QCOMPARE(connected[0][2].toString(), QString());
+        QCOMPARE(vault_->calls.load(), vaultCalls);
+        QCOMPARE(vault_->size(), 0);
+
+        const auto saved = AccountStore(path_).load().snapshot;
+        QVERIFY(validAccountSnapshot(saved));
+        QCOMPARE(saved.accounts.size(), 1);
+        QVERIFY(saved.grants.isEmpty());
+        QCOMPARE(saved.serviceConnections.size(), 1);
+        QVERIFY(saved.accounts.constFirst().primaryGrantId.isEmpty());
+        const auto account = resolved(saved, 0);
+        QCOMPARE(account.providerId, QStringLiteral("proton"));
+        QCOMPARE(account.identity, QString::fromLatin1(protonDriveRoot));
+        QVERIFY(account.companionFiles.has_value());
+        QVERIFY(!account.companionEmail.has_value());
+        const auto *connection = findFilesConnection(saved, account.id);
+        QVERIFY(connection && connection->companion);
+        QCOMPARE(connection->adapter, QStringLiteral("proton-drive-cli"));
+        QVERIFY(connection->grantIds.isEmpty());
+        QVERIFY(!connection->files.has_value());
+        QCOMPARE(connection->companion->version, QStringLiteral("0.8.0"));
+        QCOMPARE(connection->companion->sessionOwnerUid, QString::number(::geteuid()));
+        QCOMPARE(connection->companion->sessionSlot, QStringLiteral("auth-session"));
+        QCOMPARE(connection->companion->credentialOwner, QStringLiteral("external-companion"));
+        QCOMPARE(connection->companion->resourceId, QString::fromLatin1(protonDriveRoot));
+
+        const auto snapshotText = service_->GetSnapshot();
+        QVERIFY(!snapshotText.contains(QStringLiteral("PRIVATE NAME")));
+        QVERIFY(!snapshotText.contains(QStringLiteral("private@example.test")));
+        QVERIFY(!snapshotText.contains(QStringLiteral("credentialGeneration")));
+        const auto files = accounts().first().toObject().value(QStringLiteral("files")).toObject();
+        QCOMPARE(files.value(QStringLiteral("connectionMethod")).toString(),
+                 QStringLiteral("official-companion"));
+        QCOMPARE(files.value(QStringLiteral("accountBinding")).toString(),
+                 QStringLiteral("identity-unavailable"));
+        QCOMPARE(files.value(QStringLiteral("credentialOwner")).toString(),
+                 QStringLiteral("external-companion"));
+        QCOMPARE(files.value(QStringLiteral("resourceId")).toString(),
+                 QString::fromLatin1(protonDriveRoot));
+
+        service_.reset();
+        createService({}, drivePath);
+        QCOMPARE(vault_->calls.load(), vaultCalls);
+        QSignalSpy checked(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->CheckAccount(requestId(), account.id));
+        QTRY_COMPARE(checked.size(), 1);
+        QCOMPARE(checked[0][2].toString(), QString());
+        QCOMPARE(vault_->calls.load(), vaultCalls);
+        const auto checkedSnapshot = AccountStore(path_).load().snapshot;
+        QVERIFY(validAccountSnapshot(checkedSnapshot));
+        QCOMPARE(checkedSnapshot.accounts.constFirst().id, saved.accounts.constFirst().id);
+        QCOMPARE(checkedSnapshot.accounts.constFirst().identity,
+                 saved.accounts.constFirst().identity);
+        QVERIFY(checkedSnapshot.grants.isEmpty());
+        QCOMPARE(findFilesConnection(checkedSnapshot, account.id)->companion,
+                 findFilesConnection(saved, account.id)->companion);
+
+        const auto loggedOutLog = companionDirectory_->filePath(QStringLiteral("drive-logged-out.log"));
+        const auto loggedOutDrive = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("proton-drive"), driveScript(loggedOutLog, protonDriveRoot, true));
+        QVERIFY(!loggedOutDrive.isEmpty());
+        service_.reset();
+        createService({}, loggedOutDrive);
+        QSignalSpy unavailable(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->CheckFiles(requestId(), account.id));
+        QTRY_COMPARE(unavailable.size(), 1);
+        QCOMPARE(unavailable[0][2].toString(), QStringLiteral("session-not-connected"));
+        QCOMPARE(AccountStore(path_).load().snapshot, checkedSnapshot);
+        QCOMPARE(vault_->calls.load(), vaultCalls);
+
+        const auto mismatchLog = companionDirectory_->filePath(QStringLiteral("drive-mismatch.log"));
+        const QByteArray otherRoot = "ABCDEFGHIJKLMNOPQRSTUV~abcdefghijklmnopqrstuW";
+        const auto mismatchDrive = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("proton-drive"), driveScript(mismatchLog, otherRoot));
+        QVERIFY(!mismatchDrive.isEmpty());
+        service_.reset();
+        createService({}, mismatchDrive);
+        QSignalSpy mismatched(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginProtonDriveFiles(requestId(), account.id));
+        QTRY_COMPARE(mismatched.size(), 1);
+        QCOMPARE(mismatched[0][2].toString(), QStringLiteral("identity-mismatch"));
+        QCOMPARE(AccountStore(path_).load().snapshot, checkedSnapshot);
+        QCOMPARE(vault_->calls.load(), vaultCalls);
+
+        service_.reset();
+        createService({}, drivePath);
+        QSignalSpy disconnected(service_.get(), &AccountsService::operationCompleted);
+        const auto commandsBeforeDisconnect = commandLog(logPath);
+        QVERIFY(service_->DisconnectFiles(requestId(), account.id));
+        QTRY_COMPARE(disconnected.size(), 1);
+        QCOMPARE(disconnected[0][2].toString(), QString());
+        QVERIFY(AccountStore(path_).load().snapshot.accounts.isEmpty());
+        QCOMPARE(vault_->calls.load(), vaultCalls);
+        QCOMPARE(commandLog(logPath), commandsBeforeDisconnect);
+
+        for (const auto &commands : {commandLog(logPath), commandLog(loggedOutLog), commandLog(mismatchLog)}) {
+            QVERIFY(!containsSessionMutation(commands));
+            for (const auto &command : commands)
+                QVERIFY(command == QStringLiteral("version")
+                    || command == QStringLiteral("filesystem info /my-files --json"));
+        }
+    }
+
+    void protonDriveRemoveCancelAndErrorsNeverTouchVaultOrCompanionCredentials() {
+        const auto removeLog = companionDirectory_->filePath(QStringLiteral("drive-remove.log"));
+        const auto removeDrive = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("proton-drive"), driveScript(removeLog));
+        QVERIFY(!removeDrive.isEmpty());
+        createService({}, removeDrive);
+        const int vaultCalls = vault_->calls.load();
+        QSignalSpy added(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginProtonDriveFiles(requestId(), {}));
+        QTRY_COMPARE(added.size(), 1);
+        QCOMPARE(added[0][2].toString(), QString());
+        QCOMPARE(vault_->calls.load(), vaultCalls);
+        const auto accountId = AccountStore(path_).load().snapshot.accounts.constFirst().id;
+        const auto commandsBeforeRemove = commandLog(removeLog);
+        QSignalSpy removed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->RemoveAccount(requestId(), accountId));
+        QTRY_COMPARE(removed.size(), 1);
+        QCOMPARE(removed[0][2].toString(), QString());
+        QVERIFY(AccountStore(path_).load().snapshot.accounts.isEmpty());
+        QCOMPARE(vault_->calls.load(), vaultCalls);
+        QCOMPARE(vault_->size(), 0);
+        QCOMPARE(commandLog(removeLog), commandsBeforeRemove);
+
+        service_.reset();
+        path_ = directory_.filePath(requestId() + QStringLiteral("/accounts.json"));
+        const auto loggedOutLog = companionDirectory_->filePath(QStringLiteral("drive-error.log"));
+        const auto loggedOutDrive = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("proton-drive"), driveScript(loggedOutLog, protonDriveRoot, true));
+        QVERIFY(!loggedOutDrive.isEmpty());
+        createService({}, loggedOutDrive);
+        QSignalSpy failed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginProtonDriveFiles(requestId(), {}));
+        QTRY_COMPARE(failed.size(), 1);
+        QCOMPARE(failed[0][2].toString(), QStringLiteral("session-not-connected"));
+        QVERIFY(accounts().isEmpty());
+        QCOMPARE(vault_->calls.load(), vaultCalls);
+
+        service_.reset();
+        path_ = directory_.filePath(requestId() + QStringLiteral("/accounts.json"));
+        const auto cancelLog = companionDirectory_->filePath(QStringLiteral("drive-cancel.log"));
+        const auto heldDrive = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("proton-drive"), driveScript(cancelLog, protonDriveRoot, false, true));
+        QVERIFY(!heldDrive.isEmpty());
+        createService({}, heldDrive);
+        const auto operation = requestId();
+        QSignalSpy cancelled(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginProtonDriveFiles(operation, {}));
+        QTRY_VERIFY(protonDrive_->busy());
+        QVERIFY(service_->Cancel(operation));
+        QTRY_COMPARE(cancelled.size(), 1);
+        QCOMPARE(cancelled[0][2].toString(), QStringLiteral("cancelled"));
+        QVERIFY(accounts().isEmpty());
+        QCOMPARE(vault_->calls.load(), vaultCalls);
+        QCOMPARE(vault_->size(), 0);
+        QVERIFY(!containsSessionMutation(commandLog(removeLog)));
+        QVERIFY(!containsSessionMutation(commandLog(loggedOutLog)));
+        QVERIFY(!containsSessionMutation(commandLog(cancelLog)));
+
+        service_.reset();
+        path_ = directory_.filePath(requestId() + QStringLiteral("/accounts.json"));
+        createService({}, {});
+        QVERIFY(!service_->BeginProtonDriveFiles(requestId(), {}));
+        QCOMPARE(vault_->calls.load(), vaultCalls);
     }
 };
 QTEST_GUILESS_MAIN(AccountsServiceTest)

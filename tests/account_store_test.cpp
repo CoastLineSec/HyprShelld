@@ -276,6 +276,60 @@ class AccountStoreTest final : public QObject {
             quint64(4096), quint64(1024)};
         snapshot.serviceConnections.append(connection);
     }
+    static CompanionServiceDetails companion(const QString &id, const QString &version,
+                                             const QString &resourceId = {}) {
+        return {id, version, QString::number(::getuid()),
+            id == QStringLiteral("proton-mail-bridge")
+                ? QStringLiteral("default") : QStringLiteral("auth-session"),
+            QStringLiteral("external-companion"), resourceId,
+            id == QStringLiteral("proton-mail-bridge")
+                ? QStringLiteral("Proton Mail Bridge") : QStringLiteral("Proton Drive")};
+    }
+    static AccountSnapshot protonMailBridge() {
+        AccountSnapshot result;
+        const QString accountId = uuid();
+        const QString grantId = uuid();
+        const QString login = QStringLiteral("bridge-user");
+        const QString fingerprint(64, u'a');
+        StoredMailEndpoint in{QStringLiteral("imap"), QStringLiteral("127.0.0.1"), 1143,
+            QStringLiteral("starttls"), QStringLiteral("PLAIN"), login, fingerprint};
+        StoredMailEndpoint out{QStringLiteral("smtp"), QStringLiteral("127.0.0.1"), 1025,
+            QStringLiteral("starttls"), QStringLiteral("PLAIN"), login, fingerprint};
+        result.accounts.append({accountId, QStringLiteral("proton"), {}, login,
+            QStringLiteral("Proton Mail"), grantId, checked(), false, false});
+        AuthorizationGrant grant{grantId, accountId, QStringLiteral("mail-password"),
+            {accountId, uuid()}, {}, {}, false};
+        grant.roles = {QStringLiteral("incoming"), QStringLiteral("outgoing")};
+        grant.audiences = {canonicalMailAuthority(in), canonicalMailAuthority(out)};
+        result.grants.append(grant);
+        ServiceConnection connection;
+        connection.id = uuid();
+        connection.accountId = accountId;
+        connection.kind = QStringLiteral("email");
+        connection.adapter = QStringLiteral("proton-mail-bridge");
+        connection.grantIds = {grantId};
+        connection.lastCheckedUtc = checked();
+        connection.email = EmailServiceDetails{in, out};
+        connection.companion = companion(connection.adapter, QStringLiteral("3.27.0"), login);
+        result.serviceConnections.append(connection);
+        return result;
+    }
+    static AccountSnapshot protonDriveCli() {
+        AccountSnapshot result;
+        const QString accountId = uuid();
+        const QString opaqueResource = QString(22, u'A') + u'~' + QString(22, u'b');
+        result.accounts.append({accountId, QStringLiteral("proton"), {}, opaqueResource,
+            QStringLiteral("Proton Drive"), {}, checked(), false, false});
+        ServiceConnection connection;
+        connection.id = uuid();
+        connection.accountId = accountId;
+        connection.kind = QStringLiteral("files");
+        connection.adapter = QStringLiteral("proton-drive-cli");
+        connection.lastCheckedUtc = checked();
+        connection.companion = companion(connection.adapter, QStringLiteral("0.8.0"), opaqueResource);
+        result.serviceConnections.append(connection);
+        return result;
+    }
     static QJsonObject legacyCalendar(const QString &server, const QString &principal,
                                       const QString &generation) {
         return {{QStringLiteral("server"), server}, {QStringLiteral("principalUrl"), principal},
@@ -325,7 +379,7 @@ private slots:
         QVERIFY(!QFile::exists(directory.filePath(QStringLiteral("new"))));
     }
 
-    void roundTripVersionEightIsPrivateAtomicAndSecretFree() {
+    void roundTripVersionNineIsPrivateAtomicAndSecretFree() {
         QTemporaryDir directory;
         const auto path = directory.filePath(QStringLiteral("accounts/accounts.json"));
         const AccountStore store(path);
@@ -335,7 +389,7 @@ private slots:
         QCOMPARE(store.save(snapshot), StoreStatus::Ready);
         QCOMPARE(AccountStore(path).load().snapshot, snapshot);
         const auto root = QJsonDocument::fromJson(read(path)).object();
-        QCOMPARE(root.value(QStringLiteral("version")).toInt(), 8);
+        QCOMPARE(root.value(QStringLiteral("version")).toInt(), 9);
         QVERIFY(root.contains(QStringLiteral("grants")));
         QVERIFY(root.contains(QStringLiteral("serviceConnections")));
         QVERIFY(root.contains(QStringLiteral("consumerBindings")));
@@ -367,7 +421,7 @@ private slots:
         QTest::newRow("duplicate")
             << QByteArray(R"({"version":1,"accounts":[],"accounts":[],"pendingCleanup":[]})")
             << StoreStatus::Invalid;
-        QTest::newRow("future") << QByteArray(R"({"version":9,"futureRecords":[]})")
+        QTest::newRow("future") << QByteArray(R"({"version":10,"futureRecords":[]})")
                                 << StoreStatus::Unsupported;
         QTest::newRow("fractional")
             << QByteArray(R"({"version":1.5,"accounts":[],"pendingCleanup":[]})")
@@ -514,7 +568,7 @@ private slots:
             QCOMPARE(loaded.snapshot.grants.size(), version == 4 ? 2 : 1);
             QCOMPARE(loaded.snapshot.serviceConnections.size(), version == 4 ? 1 : 0);
             QCOMPARE(store.save(loaded.snapshot), StoreStatus::Ready);
-            QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()[QStringLiteral("version")].toInt(), 8);
+            QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()[QStringLiteral("version")].toInt(), 9);
             QCOMPARE(store.load().snapshot, loaded.snapshot);
         }
     }
@@ -577,7 +631,7 @@ private slots:
         QCOMPARE(first.snapshot.cleanupRecords[0].credential.generation, cleanupGeneration);
 
         QCOMPARE(store.save(first.snapshot), StoreStatus::Ready);
-        QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()[QStringLiteral("version")].toInt(), 8);
+        QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()[QStringLiteral("version")].toInt(), 9);
         QCOMPARE(store.load().snapshot, first.snapshot);
     }
 
@@ -618,7 +672,7 @@ private slots:
         QCOMPARE(read(store.path()), versionSix);
         QCOMPARE(store.save(loaded.snapshot), StoreStatus::Ready);
         QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()
-            .value(QStringLiteral("version")).toInt(), 8);
+            .value(QStringLiteral("version")).toInt(), 9);
         QCOMPARE(store.load().snapshot, expected);
 
         QJsonArray excessiveCleanup;
@@ -680,7 +734,7 @@ private slots:
         const auto normalizedBytes = read(store.path());
         QVERIFY(normalizedBytes.size() > 256 * 1024);
         QVERIFY(normalizedBytes.size() <= 2 * 1024 * 1024);
-        QCOMPARE(QJsonDocument::fromJson(normalizedBytes).object()[QStringLiteral("version")].toInt(), 8);
+        QCOMPARE(QJsonDocument::fromJson(normalizedBytes).object()[QStringLiteral("version")].toInt(), 9);
         QCOMPARE(store.load().snapshot, migrated.snapshot);
     }
 
@@ -1182,7 +1236,7 @@ private slots:
         QCOMPARE(store.save(snapshot), StoreStatus::Ready);
         QCOMPARE(store.load().snapshot, snapshot);
         const auto bytes = read(store.path());
-        QCOMPARE(QJsonDocument::fromJson(bytes).object().value(QStringLiteral("version")).toInt(), 8);
+        QCOMPARE(QJsonDocument::fromJson(bytes).object().value(QStringLiteral("version")).toInt(), 9);
         QVERIFY(!bytes.contains("accessToken"));
         QVERIFY(!bytes.contains("refreshToken"));
         if (kind == QStringLiteral("files")) QVERIFY(bytes.contains("18446744073709551615"));
@@ -1247,7 +1301,7 @@ private slots:
         QVERIFY(!validAccountSnapshot(invalid));
     }
 
-    void versionSevenLoadsWithoutRewriteAndUpgradesToEight() {
+    void versionSevenLoadsWithoutRewriteAndUpgradesToNine() {
         auto snapshot = nextcloud();
         attachCalendar(snapshot, false, true);
         const auto sourceUid = snapshot.consumerBindings[0].sources[0].sourceUid;
@@ -1264,7 +1318,7 @@ private slots:
         QCOMPARE(read(store.path()), oldBytes);
         QCOMPARE(loaded.snapshot.consumerBindings[0].sources[0].sourceUid, sourceUid);
         QCOMPARE(store.save(loaded.snapshot), StoreStatus::Ready);
-        QCOMPARE(QJsonDocument::fromJson(read(store.path())).object().value(QStringLiteral("version")).toInt(), 8);
+        QCOMPARE(QJsonDocument::fromJson(read(store.path())).object().value(QStringLiteral("version")).toInt(), 9);
 
         auto registeredSnapshot = registered(QStringLiteral("google"));
         attachRegistered(registeredSnapshot, QStringLiteral("calendar"));
@@ -1275,7 +1329,7 @@ private slots:
         QCOMPARE(store.load().status, StoreStatus::Invalid);
     }
 
-    void versionEightRegisteredDetailsRejectUnknownAndLossyFields() {
+    void versionNineRegisteredDetailsRejectUnknownAndLossyFields() {
         QTemporaryDir directory;
         const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
         auto snapshot = registered(QStringLiteral("dropbox"));
@@ -1312,6 +1366,174 @@ private slots:
         malformed[QStringLiteral("serviceConnections")] = connections;
         QVERIFY(write(store.path(), QJsonDocument(malformed).toJson(QJsonDocument::Compact)));
         QCOMPARE(store.load().status, StoreStatus::Invalid);
+    }
+
+    void versionNineCompanionsRoundTripAndResolveWithoutCloudCredentials() {
+        for (const auto &snapshot : {protonMailBridge(), protonDriveCli()}) {
+            QVERIFY(validAccountSnapshot(snapshot));
+            const auto resolved = resolveAccount(snapshot, snapshot.accounts[0].id);
+            QVERIFY(resolved);
+            QTemporaryDir directory;
+            const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
+            QCOMPARE(store.save(snapshot), StoreStatus::Ready);
+            QCOMPARE(store.load().status, StoreStatus::Ready);
+            QCOMPARE(store.load().snapshot, snapshot);
+            const auto bytes = read(store.path());
+            QCOMPARE(QJsonDocument::fromJson(bytes).object().value(QStringLiteral("version")).toInt(), 9);
+            QVERIFY(!bytes.contains("\"password\""));
+            QVERIFY(!bytes.contains("accessToken"));
+            QVERIFY(!bytes.contains("refreshToken"));
+            if (snapshot.accounts[0].primaryGrantId.isEmpty()) {
+                QVERIFY(resolved->companionFiles);
+                QVERIFY(!resolved->files);
+                QVERIFY(resolved->credentialGeneration.isEmpty());
+                QVERIFY(snapshot.grants.isEmpty());
+            } else {
+                QVERIFY(resolved->companionEmail);
+                QVERIFY(resolved->email);
+                QCOMPARE(resolved->credentialGeneration, snapshot.grants[0].credential.generation);
+                QCOMPARE(resolved->email->incoming.endpoint.certificateSha256, QString(64, u'a'));
+            }
+        }
+    }
+
+    void companionGraphRejectsCredentialCopyAndAmbiguousAuthority() {
+        auto mail = protonMailBridge();
+        QVERIFY(validAccountSnapshot(mail));
+        auto invalid = mail;
+        invalid.serviceConnections[0].email->incoming.host = QStringLiteral("localhost");
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = mail;
+        invalid.serviceConnections[0].email->outgoing.certificateSha256 = QString(64, u'b');
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = mail;
+        invalid.serviceConnections[0].email->incoming.certificateSha256 = QString(64, u'A');
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = mail;
+        invalid.serviceConnections[0].companion->credentialOwner = QStringLiteral("hyprshelld");
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = mail;
+        invalid.serviceConnections[0].companion->resourceId = QStringLiteral("different-mailbox");
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = mail;
+        invalid.serviceConnections[0].companion->sessionOwnerUid.prepend(u'0');
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = mail;
+        invalid.serviceConnections[0].grantIds.clear();
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = mail;
+        invalid.serviceConnections[0].adapter = QStringLiteral("imap-smtp");
+        QVERIFY(!validAccountSnapshot(invalid));
+
+        auto drive = protonDriveCli();
+        QVERIFY(validAccountSnapshot(drive));
+        invalid = drive;
+        invalid.accounts[0].primaryGrantId = uuid();
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = drive;
+        invalid.serviceConnections[0].companion->resourceId = QStringLiteral("https://drive.proton.me/?token=secret");
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = drive;
+        invalid.serviceConnections[0].companion->version = QStringLiteral("0.8.1");
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = drive;
+        invalid.serviceConnections[0].files = FilesServiceDetails{};
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = drive;
+        invalid.cleanupRecords.append({QStringLiteral("vault-credential"),
+            {invalid.accounts[0].id, uuid()}});
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = drive;
+        auto duplicateAccount = drive.accounts[0];
+        duplicateAccount.id = uuid();
+        duplicateAccount.identity = QString(22, u'C') + u'~' + QString(22, u'd');
+        auto duplicateConnection = drive.serviceConnections[0];
+        duplicateConnection.id = uuid();
+        duplicateConnection.accountId = duplicateAccount.id;
+        duplicateConnection.companion->resourceId = duplicateAccount.identity;
+        drive.accounts.append(duplicateAccount);
+        drive.serviceConnections.append(duplicateConnection);
+        QVERIFY(!validAccountSnapshot(drive));
+    }
+
+    void versionEightMailLoadsWithoutRewriteAndUpgradesToNine() {
+        auto snapshot = fastmail();
+        attachEmail(snapshot, true);
+        QTemporaryDir directory;
+        const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
+        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
+        auto root = QJsonDocument::fromJson(read(store.path())).object();
+        root[QStringLiteral("version")] = 8;
+        auto connections = root.value(QStringLiteral("serviceConnections")).toArray();
+        auto connection = connections[0].toObject();
+        auto details = connection.value(QStringLiteral("details")).toObject();
+        for (const auto &name : {QStringLiteral("incoming"), QStringLiteral("outgoing")}) {
+            auto endpoint = details.value(name).toObject();
+            endpoint.remove(QStringLiteral("certificateSha256"));
+            details[name] = endpoint;
+        }
+        connection[QStringLiteral("details")] = details;
+        connections[0] = connection;
+        root[QStringLiteral("serviceConnections")] = connections;
+        const auto versionEight = QJsonDocument(root).toJson(QJsonDocument::Compact);
+        QVERIFY(write(store.path(), versionEight));
+        const auto loaded = store.load();
+        QCOMPARE(loaded.status, StoreStatus::Ready);
+        QCOMPARE(loaded.snapshot, snapshot);
+        QCOMPARE(read(store.path()), versionEight);
+        QCOMPARE(store.save(loaded.snapshot), StoreStatus::Ready);
+        root = QJsonDocument::fromJson(read(store.path())).object();
+        QCOMPARE(root.value(QStringLiteral("version")).toInt(), 9);
+        details = root.value(QStringLiteral("serviceConnections")).toArray()[0]
+            .toObject().value(QStringLiteral("details")).toObject();
+        QVERIFY(details.value(QStringLiteral("incoming")).toObject()
+            .contains(QStringLiteral("certificateSha256")));
+    }
+
+    void versionNineCompanionJsonRejectsUnknownSecretAndMissingPinFields() {
+        QTemporaryDir directory;
+        const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
+        QCOMPARE(store.save(protonMailBridge()), StoreStatus::Ready);
+        const auto goodMail = QJsonDocument::fromJson(read(store.path())).object();
+        auto malformed = goodMail;
+        auto connections = malformed.value(QStringLiteral("serviceConnections")).toArray();
+        auto connection = connections[0].toObject();
+        auto details = connection.value(QStringLiteral("details")).toObject();
+        auto companionDetails = details.value(QStringLiteral("companion")).toObject();
+        companionDetails[QStringLiteral("refreshToken")] = QStringLiteral("secret-sentinel");
+        details[QStringLiteral("companion")] = companionDetails;
+        connection[QStringLiteral("details")] = details;
+        connections[0] = connection;
+        malformed[QStringLiteral("serviceConnections")] = connections;
+        QVERIFY(write(store.path(), QJsonDocument(malformed).toJson(QJsonDocument::Compact)));
+        QCOMPARE(store.load().status, StoreStatus::Invalid);
+
+        malformed = goodMail;
+        connections = malformed.value(QStringLiteral("serviceConnections")).toArray();
+        connection = connections[0].toObject();
+        details = connection.value(QStringLiteral("details")).toObject();
+        auto incomingDetails = details.value(QStringLiteral("incoming")).toObject();
+        incomingDetails.remove(QStringLiteral("certificateSha256"));
+        details[QStringLiteral("incoming")] = incomingDetails;
+        connection[QStringLiteral("details")] = details;
+        connections[0] = connection;
+        malformed[QStringLiteral("serviceConnections")] = connections;
+        QVERIFY(write(store.path(), QJsonDocument(malformed).toJson(QJsonDocument::Compact)));
+        QCOMPARE(store.load().status, StoreStatus::Invalid);
+
+        QTemporaryDir driveDirectory;
+        const AccountStore driveStore(driveDirectory.filePath(QStringLiteral("accounts.json")));
+        QCOMPARE(driveStore.save(protonDriveCli()), StoreStatus::Ready);
+        malformed = QJsonDocument::fromJson(read(driveStore.path())).object();
+        connections = malformed.value(QStringLiteral("serviceConnections")).toArray();
+        connection = connections[0].toObject();
+        details = connection.value(QStringLiteral("details")).toObject();
+        details[QStringLiteral("credential")] = QStringLiteral("secret-sentinel");
+        connection[QStringLiteral("details")] = details;
+        connections[0] = connection;
+        malformed[QStringLiteral("serviceConnections")] = connections;
+        QVERIFY(write(driveStore.path(), QJsonDocument(malformed).toJson(QJsonDocument::Compact)));
+        QCOMPARE(driveStore.load().status, StoreStatus::Invalid);
     }
 
     void versionSevenParserRejectsUnknownAndLossyServiceMetadata() {

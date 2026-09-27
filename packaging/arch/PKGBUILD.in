@@ -26,6 +26,7 @@ makedepends=('cmake>=3.27' 'ninja' 'gcc' 'pkgconf' 'qt6-shadertools>=6.8'
 checkdepends=('python-jsonschema' 'nodejs' 'lua' 'desktop-file-utils')
 optdepends=('geoclue: permission-aware automatic location for solar schedules'
   'gnome-keyring: persistent Secret Service vault for Online Accounts (or a compatible provider)'
+  'protonmail-bridge: optional official Proton Mail companion for Proton Email connections'
   'wireplumber: lock-screen volume controls for an existing PipeWire session'
   'hyprshelld-login: optional native machine login; explicit administrator enablement')
 source=('hyprshelld-source.tar.gz'

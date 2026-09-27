@@ -74,6 +74,14 @@ bool validMailConnection(const MailConnection &connection)
         || !safeText(connection.loginName, 1024))
         return false;
 
+    const bool hasCertificatePin = !connection.certificateSha256.isEmpty();
+    if (hasCertificatePin != connection.allowPinnedSelfSignedLoopback)
+        return false;
+    if (hasCertificatePin
+        && (connection.host != QStringLiteral("127.0.0.1")
+            || connection.certificateSha256.size() != 32))
+        return false;
+
     switch (connection.protocol) {
     case MailProtocol::Imap:
     case MailProtocol::Smtp:
@@ -143,6 +151,7 @@ QString mailProbeStatusCode(MailProbeStatus status)
     case MailProbeStatus::DependencyUnavailable: return QStringLiteral("dependency-unavailable");
     case MailProbeStatus::Offline: return QStringLiteral("offline");
     case MailProbeStatus::TlsFailed: return QStringLiteral("tls-error");
+    case MailProbeStatus::CertificateChanged: return QStringLiteral("certificate-changed");
     case MailProbeStatus::StartTlsUnavailable: return QStringLiteral("starttls-unavailable");
     case MailProbeStatus::AuthenticationRejected: return QStringLiteral("authentication-rejected");
     case MailProbeStatus::AuthenticationUnavailable: return QStringLiteral("authentication-method-unavailable");

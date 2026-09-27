@@ -130,6 +130,37 @@ TestCase {
         }
         return value;
     }
+    function protonAccount(kind = "email", rtl = false) {
+        const linked = service({providerCapability: "available", implementation: "implemented", readiness: "ready",
+            authorization: "authorized", validation: "valid", lastValidated: "2026-09-27T16:30:00.000Z"});
+        const idle = service({providerCapability: "available", implementation: "implemented", readiness: "ready",
+            authorization: "not-authorized", validation: "not-checked"});
+        const rootUid = "ABCDEFGHIJKLMNOPQRSTUV~abcdefghijklmnopqrstuv";
+        const value = {id: "proton", provider: "proton", server: "",
+            identity: kind === "email" ? "sample@example.invalid" : rootUid,
+            displayName: rtl ? "حساب بروتون" : kind === "email" ? "Proton Mail" : "Proton Drive",
+            status: "saved", lastChecked: "2026-09-27T16:30:00.000Z", busy: false, removalPending: false,
+            services: {calendar: service({providerCapability: "not-offered"}),
+                email: kind === "email" ? linked : idle, files: kind === "files" ? linked : idle}};
+        const common = {connectionMethod: "official-companion",
+            adapter: kind === "email" ? "proton-mail-bridge" : "proton-drive-cli",
+            companionId: kind === "email" ? "proton-mail-bridge" : "proton-drive-cli",
+            version: kind === "email" ? "3.27.0" : "0.8.0", sessionOwnerUid: "1000",
+            sessionSlot: kind === "email" ? "default" : "auth-session",
+            credentialOwner: "external-companion",
+            resourceId: kind === "email" ? "sample@example.invalid" : rootUid,
+            displayName: kind === "email" ? "Proton Mail Bridge" : "Proton Drive",
+            accountBinding: kind === "email" ? "verified-mailbox" : "identity-unavailable",
+            lastChecked: "2026-09-27T16:30:00.000Z"};
+        if (kind === "email") {
+            common.incoming = {protocol: "imap", host: "127.0.0.1", port: 1143,
+                security: "starttls-required", loginName: "sample@example.invalid", authentication: "password"};
+            common.outgoing = {protocol: "smtp", host: "127.0.0.1", port: 1025,
+                security: "starttls-required", loginName: "sample@example.invalid", authentication: "password"};
+        }
+        value[kind] = common;
+        return value;
+    }
     function test_capture_data() {
         const rows = [];
         for (const mode of ["light", "dark"])
@@ -143,7 +174,9 @@ TestCase {
                 "v3-google-calendar", "v3-google-email", "v3-microsoft-files", "v3-fastmail-email",
                 "v3-dropbox-details", "v3-calendar-no-sharing", "v3-google-consent", "v3-microsoft-consent",
                 "v3-fastmail-consent", "v3-dropbox-choose", "v3-dropbox-review", "v3-dropbox-unavailable",
-                "v3-dropbox-disconnect"])
+                "v3-dropbox-disconnect", "v4-proton-choose", "v4-proton-mail", "v4-proton-mail-unavailable",
+                "v4-proton-drive", "v4-proton-drive-unavailable", "v4-proton-mail-details",
+                "v4-proton-drive-details", "v4-proton-mail-disconnect", "v4-proton-disconnect"])
                 for (const rtl of [false, true])
                     rows.push({tag: mode + "-" + state + (rtl ? "-rtl" : "-ltr"), mode, state, rtl});
         return rows;
@@ -163,7 +196,8 @@ TestCase {
         window.page.calendarSharingAvailable = true;
         const standardsState = ["standards-overview", "standards-choose", "email-connect", "email-separate", "email-details",
             "files-connect", "files-nextcloud", "files-details", "service-disconnect"].indexOf(data.state) >= 0;
-        window.page.serviceModelVersion = data.state.indexOf("v3-") === 0 ? 3 : standardsState ? 2 : 1;
+        const companionState = data.state.indexOf("v4-proton-") === 0;
+        window.page.serviceModelVersion = companionState ? 4 : data.state.indexOf("v3-") === 0 ? 3 : standardsState ? 2 : 1;
         if (data.state !== "empty") window.page.accounts = [{
             id: "example", provider: "nextcloud", identity: data.rtl ? "مستخدم-تجريبي" : "sample-user",
             displayName: data.rtl ? "حساب تجريبي" : "Sample User", server: "https://cloud.example.com/nextcloud",
@@ -240,8 +274,45 @@ TestCase {
                 window.page.accounts = [registeredAccount("dropbox", "files", data.rtl)];
             else window.page.accounts = [];
         }
+        if (companionState) {
+            window.page.protonMailAvailable = data.state !== "v4-proton-mail-unavailable";
+            window.page.protonDriveAvailable = data.state !== "v4-proton-drive-unavailable";
+            if (data.state === "v4-proton-mail-details" || data.state === "v4-proton-mail-disconnect")
+                window.page.accounts = [protonAccount("email", data.rtl)];
+            else if (data.state === "v4-proton-drive-details" || data.state === "v4-proton-disconnect")
+                window.page.accounts = [protonAccount("files", data.rtl)];
+            else window.page.accounts = [];
+        }
         waitForRendering(window.page); wait(100);
-        if (data.state.indexOf("v3-") === 0) {
+        if (companionState) {
+            if (data.state === "v4-proton-choose" || data.state === "v4-proton-mail"
+                    || data.state === "v4-proton-mail-unavailable" || data.state === "v4-proton-drive"
+                    || data.state === "v4-proton-drive-unavailable") {
+                window.page.openAdd("");
+                const addDialog = findChild(window, "onlineAccountsAddDialog"); tryCompare(addDialog, "opened", true);
+                const picker = findChild(window, "onlineAccountsProvider");
+                picker.currentIndex = picker.providers.indexOf("proton");
+                if (data.state.indexOf("drive") >= 0) addDialog.selectedKind = "files";
+                if (data.state !== "v4-proton-choose") {
+                    findChild(window, "onlineAccountsReview").clicked();
+                    const protonDialog = findChild(window, "onlineAccountsProtonDialog");
+                    tryCompare(protonDialog, "opened", true);
+                    if (data.state.indexOf("mail") >= 0) {
+                        findChild(window, "onlineAccountsProtonMailbox").text = "sample@example.invalid";
+                        findChild(window, "onlineAccountsProtonBridgePassword").text = "synthetic-bridge-password";
+                        findChild(window, "onlineAccountsProtonCertificate").text = "aa".repeat(32);
+                    }
+                }
+            } else if (data.state === "v4-proton-disconnect" || data.state === "v4-proton-mail-disconnect") {
+                window.page.requestServiceDisconnect(data.state === "v4-proton-mail-disconnect" ? "email" : "files");
+                tryCompare(findChild(window, "onlineAccountsServiceDisconnectDialog"), "opened", true);
+            } else {
+                const scroll = findChild(window, "onlineAccountsScroll");
+                const card = findChild(window, data.state === "v4-proton-mail-details"
+                    ? "onlineAccountsEmailService" : "onlineAccountsFilesService");
+                scroll.contentItem.contentY = Math.max(0, card.mapToItem(scroll.contentItem.contentItem, 0, 0).y - 48);
+            }
+        } else if (data.state.indexOf("v3-") === 0) {
             if (data.state === "v3-dropbox-choose" || data.state === "v3-dropbox-review"
                     || data.state === "v3-dropbox-unavailable") {
                 window.page.openAdd("");

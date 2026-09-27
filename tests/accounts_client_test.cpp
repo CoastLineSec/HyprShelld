@@ -222,6 +222,61 @@ QString v3Snapshot(QJsonArray accounts = {v3Account()}) {
     object.insert("fastmailAvailable", true); object.insert("dropboxAvailable", true);
     return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
 }
+QJsonObject companionConnection(const QString &kind) {
+    QJsonObject connection{{"connectionMethod", "official-companion"},
+        {"adapter", kind == "email" ? "proton-mail-bridge" : "proton-drive-cli"},
+        {"companionId", kind == "email" ? "proton-mail-bridge" : "proton-drive-cli"},
+        {"version", kind == "email" ? "3.27.0" : "0.8.0"},
+        {"sessionOwnerUid", "1000"},
+        {"sessionSlot", kind == "email" ? "default" : "auth-session"},
+        {"credentialOwner", "external-companion"},
+        {"resourceId", kind == "email" ? "sample@example.invalid"
+                                          : "ABCDEFGHIJKLMNOPQRSTUV~abcdefghijklmnopqrstuv"},
+        {"displayName", kind == "email" ? "Proton Mail Bridge" : "Proton Drive"},
+        {"accountBinding", kind == "email" ? "verified-mailbox" : "identity-unavailable"},
+        {"lastChecked", "2026-09-27T12:00:00.000Z"},
+        {"cloudToken", "PRIVATE_SENTINEL"}};
+    if (kind == "email") {
+        connection.insert("incoming", QJsonObject{{"protocol", "imap"}, {"host", "127.0.0.1"},
+            {"port", 1143}, {"security", "starttls-required"},
+            {"loginName", "sample@example.invalid"}, {"authentication", "password"},
+            {"password", "PRIVATE_SENTINEL"}});
+        connection.insert("outgoing", QJsonObject{{"protocol", "smtp"}, {"host", "127.0.0.1"},
+            {"port", 1025}, {"security", "starttls-required"},
+            {"loginName", "sample@example.invalid"}, {"authentication", "password"},
+            {"password", "PRIVATE_SENTINEL"}});
+    }
+    return connection;
+}
+QJsonObject v4Account(const QString &kind = "email", const QString &id = accountId) {
+    auto row = account();
+    row.insert("id", id); row.insert("provider", "proton"); row.insert("server", "");
+    row.insert("identity", kind == "email" ? "sample@example.invalid"
+                                             : "ABCDEFGHIJKLMNOPQRSTUV~abcdefghijklmnopqrstuv");
+    row.insert("displayName", kind == "email" ? "Proton Mail" : "Proton Drive");
+    row.insert("calendar", QJsonValue(QJsonValue::Null));
+    row.insert("email", kind == "email" ? QJsonValue(companionConnection("email"))
+                                          : QJsonValue(QJsonValue::Null));
+    row.insert("files", kind == "files" ? QJsonValue(companionConnection("files"))
+                                          : QJsonValue(QJsonValue::Null));
+    auto linked = serviceState("available", "implemented", "ready");
+    linked.insert("authorization", "authorized"); linked.insert("validation", "valid");
+    linked.insert("lastValidated", "2026-09-27T12:00:00.000Z"); linked.insert("consumerState", "off");
+    auto idle = serviceState("available"); idle.insert("consumerState", "off");
+    row.insert("services", QJsonObject{{"calendar", serviceState("not-offered")},
+        {"email", kind == "email" ? linked : idle},
+        {"files", kind == "files" ? linked : idle}});
+    row.insert("privateSession", "PRIVATE_SENTINEL");
+    return row;
+}
+QString v4Snapshot(QJsonArray accounts = {v4Account()}, bool mailAvailable = true,
+                   bool driveAvailable = true) {
+    auto object = QJsonDocument::fromJson(snapshot(accounts).toUtf8()).object();
+    object.insert("serviceModelVersion", 4);
+    object.insert("protonMailAvailable", mailAvailable);
+    object.insert("protonDriveAvailable", driveAvailable);
+    return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+}
 QString encoded(const QJsonObject &value) {
     return QString::fromUtf8(QJsonDocument(value).toJson(QJsonDocument::Compact));
 }
@@ -260,7 +315,7 @@ public:
             if (cancellationAccepted && cancellationCompletes) complete(bus, "cancelled");
             bus.send(message.createReply(QVariantList{cancellationAccepted})); return true;
         }
-        if (QStringList{"BeginNextcloud", "BeginGoogle", "BeginMicrosoft", "BeginFastmail", "BeginDropboxFiles", "BeginServiceAuthorization", "BeginCalDav",
+        if (QStringList{"BeginNextcloud", "BeginGoogle", "BeginMicrosoft", "BeginFastmail", "BeginDropboxFiles", "BeginProtonBridgeEmail", "BeginProtonDriveFiles", "BeginServiceAuthorization", "BeginCalDav",
                 "ConnectCalendars", "CheckCalendars", "DisconnectCalendars", "SetCalendarSharing", "BeginMailPassword", "CheckEmail",
                 "DisconnectEmail", "ConnectFiles", "CheckFiles", "DisconnectFiles", "CheckAccount", "RemoveAccount"}
                 .contains(message.member())) {
@@ -430,9 +485,9 @@ private slots:
         const auto retained = client.accounts();
 
         auto oversized = QJsonDocument::fromJson(service_.current.toUtf8()).object();
-        oversized.insert("ignoredPadding", QString(1024 * 1024, u'x'));
+        oversized.insert("ignoredPadding", QString(3 * 1024 * 1024, u'x'));
         service_.current = encoded(oversized);
-        QVERIFY(service_.current.toUtf8().size() > 1024 * 1024);
+        QVERIFY(service_.current.toUtf8().size() > 3 * 1024 * 1024);
         QVERIFY(service_.publish(server_));
         QTRY_VERIFY(!client.available());
         QCOMPARE(client.accounts(), retained);
@@ -1675,6 +1730,188 @@ private slots:
         client.removeAccount(accountId);
         QTRY_COMPARE(service_.methods, QStringList{"RemoveAccount"});
         QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+    }
+    void companionV4ProjectionIsStrictBoundedAndSecretFree() {
+        const QString driveId = QStringLiteral("be13cfcf-1d50-49f9-ae5b-9b1bfbc946ae");
+        service_.current = v4Snapshot({v4Account("email")});
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        QCOMPARE(client.serviceModelVersion(), 4);
+        QVERIFY(client.protonMailAvailable()); QVERIFY(client.protonDriveAvailable());
+        QCOMPARE(client.accounts().size(), 1);
+        const auto mail = client.accounts().first().toMap();
+        QCOMPARE(mail.value("provider").toString(), QString("proton"));
+        QCOMPARE(mail.value("server").toString(), QString{});
+        const auto email = mail.value("email").toMap();
+        QCOMPARE(email.value("connectionMethod").toString(), QString("official-companion"));
+        QCOMPARE(email.value("adapter").toString(), QString("proton-mail-bridge"));
+        QCOMPARE(email.value("companionId").toString(), QString("proton-mail-bridge"));
+        QCOMPARE(email.value("version").toString(), QString("3.27.0"));
+        QCOMPARE(email.value("sessionOwnerUid").toString(), QString("1000"));
+        QCOMPARE(email.value("sessionSlot").toString(), QString("default"));
+        QCOMPARE(email.value("credentialOwner").toString(), QString("external-companion"));
+        QCOMPARE(email.value("accountBinding").toString(), QString("verified-mailbox"));
+        QCOMPARE(email.value("incoming").toMap().value("host").toString(), QString("127.0.0.1"));
+        QCOMPARE(email.value("outgoing").toMap().value("host").toString(), QString("127.0.0.1"));
+        auto mail326 = v4Account("email");
+        auto mail326Connection = mail326.value("email").toObject();
+        mail326Connection.insert("version", "3.26.0"); mail326.insert("email", mail326Connection);
+        service_.current = v4Snapshot({mail326}); QVERIFY(service_.publish(server_));
+        QTRY_COMPARE(client.accounts().first().toMap().value("email").toMap()
+            .value("version").toString(), QString("3.26.0"));
+        service_.current = v4Snapshot({v4Account("files", driveId)}); QVERIFY(service_.publish(server_));
+        QTRY_COMPARE(client.accounts().first().toMap().value("id").toString(), driveId);
+        const auto files = client.accounts().first().toMap().value("files").toMap();
+        QCOMPARE(files.value("adapter").toString(), QString("proton-drive-cli"));
+        QCOMPARE(files.value("version").toString(), QString("0.8.0"));
+        QCOMPARE(files.value("sessionSlot").toString(), QString("auth-session"));
+        QCOMPARE(files.value("accountBinding").toString(), QString("identity-unavailable"));
+        QVERIFY(!files.value("resourceId").toString().isEmpty());
+        QVERIFY(!QJsonDocument::fromVariant(client.accounts()).toJson().contains("PRIVATE_SENTINEL"));
+        QVERIFY(!email.contains("cloudToken")); QVERIFY(!email.value("incoming").toMap().contains("password"));
+    }
+    void malformedCompanionV4ProjectionRetainsLastGoodSnapshot_data() {
+        QTest::addColumn<QString>("kind");
+        for (const auto *kind : {"method", "adapter", "companion", "version", "owner-type",
+                 "owner-canonical", "owner-range", "slot", "credential", "resource-url", "mail-resource-mismatch",
+                 "display-control", "display-mismatch", "binding", "date", "incoming-host", "incoming-protocol", "outgoing-login",
+                 "drive-empty-resource", "drive-malformed-resource"})
+            QTest::newRow(kind) << QString::fromLatin1(kind);
+    }
+    void malformedCompanionV4ProjectionRetainsLastGoodSnapshot() {
+        QFETCH(QString, kind);
+        service_.current = v4Snapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        const auto retained = client.accounts();
+        const bool drive = kind == "drive-empty-resource" || kind == "drive-malformed-resource";
+        auto row = v4Account(drive ? "files" : "email");
+        auto connection = row.value(drive ? "files" : "email").toObject();
+        if (kind == "method") connection.insert("connectionMethod", "provider-api");
+        else if (kind == "adapter") connection.insert("adapter", "unqualified-bridge");
+        else if (kind == "companion") connection.insert("companionId", "other-companion");
+        else if (kind == "version") connection.insert("version", "99.0.0");
+        else if (kind == "owner-type") connection.insert("sessionOwnerUid", 1000);
+        else if (kind == "owner-canonical") connection.insert("sessionOwnerUid", "01000");
+        else if (kind == "owner-range") connection.insert("sessionOwnerUid", "42949672960");
+        else if (kind == "slot") connection.insert("sessionSlot", "other");
+        else if (kind == "credential") connection.insert("credentialOwner", "hyprshelld");
+        else if (kind == "resource-url") connection.insert("resourceId", "https://proton.example/private");
+        else if (kind == "mail-resource-mismatch") connection.insert("resourceId", "other@example.invalid");
+        else if (kind == "display-control") connection.insert("displayName", "Proton\nMail");
+        else if (kind == "display-mismatch") connection.insert("displayName", "Unofficial Proton Helper");
+        else if (kind == "binding") connection.insert("accountBinding", "unverified");
+        else if (kind == "date") connection.insert("lastChecked", "recently");
+        else if (kind == "incoming-host") {
+            auto incoming = connection.value("incoming").toObject(); incoming.insert("host", "localhost");
+            connection.insert("incoming", incoming);
+        } else if (kind == "incoming-protocol") {
+            auto incoming = connection.value("incoming").toObject(); incoming.insert("protocol", "pop3");
+            connection.insert("incoming", incoming);
+        } else if (kind == "outgoing-login") {
+            auto outgoing = connection.value("outgoing").toObject(); outgoing.insert("loginName", "other@example.invalid");
+            connection.insert("outgoing", outgoing);
+        } else if (kind == "drive-malformed-resource") connection.insert("resourceId", "proton-drive-root");
+        else connection.insert("resourceId", "");
+        row.insert(drive ? "files" : "email", connection);
+        service_.current = v4Snapshot({row}); QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(!client.available());
+        QCOMPARE(client.accounts(), retained); QCOMPARE(client.serviceModelVersion(), 4);
+        QVERIFY(!client.protonMailAvailable()); QVERIFY(!client.protonDriveAvailable());
+    }
+    void companionV4ClosedErrorVocabularyIsAccepted() {
+        service_.current = v4Snapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        for (const auto *code : {"companion-unavailable", "unsafe-executable", "unsupported-version",
+                 "session-not-connected", "session-unavailable", "session-owner-mismatch",
+                 "keyring-unavailable", "keyring-locked", "certificate-changed", "companion-busy"}) {
+            auto row = v4Account();
+            auto services = row.value("services").toObject();
+            auto email = services.value("email").toObject(); email.insert("connectionErrorCode", code);
+            services.insert("email", email); row.insert("services", services);
+            service_.current = v4Snapshot({row}); QVERIFY(service_.publish(server_));
+            QTRY_COMPARE(client.accounts().first().toMap().value("services").toMap()
+                .value("email").toMap().value("connectionErrorCode").toString(), QString::fromLatin1(code));
+        }
+        const auto retained = client.accounts();
+        auto row = v4Account(); auto services = row.value("services").toObject();
+        auto email = services.value("email").toObject(); email.insert("connectionErrorCode", "unknown-companion-error");
+        services.insert("email", email); row.insert("services", services);
+        service_.current = v4Snapshot({row}); QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(!client.available()); QCOMPARE(client.accounts(), retained);
+    }
+    void companionAvailabilityIsOptionalButMustBeBoolean() {
+        auto object = QJsonDocument::fromJson(v4Snapshot().toUtf8()).object();
+        object.remove("protonMailAvailable"); object.remove("protonDriveAvailable");
+        service_.current = encoded(object);
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        QVERIFY(!client.protonMailAvailable()); QVERIFY(!client.protonDriveAvailable());
+        const auto retained = client.accounts();
+        object.insert("protonMailAvailable", "true");
+        service_.current = encoded(object); QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(!client.available()); QCOMPARE(client.accounts(), retained);
+        QVERIFY(!client.protonMailAvailable()); QVERIFY(!client.protonDriveAvailable());
+    }
+    void companionV4MethodsRouteTypedArgumentsAndReconnectOnlyProton() {
+        service_.current = v4Snapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.protonMailAvailable());
+        const QString fingerprint(64, u'a');
+        client.beginProtonBridgeEmail({}, "sample@example.invalid", "BRIDGE_PRIVATE_SENTINEL",
+            1143, "starttls-required", 1025, "implicit-tls", fingerprint);
+        QTRY_COMPARE(service_.methods, QStringList{"BeginProtonBridgeEmail"});
+        QCOMPARE(service_.args.mid(1), QVariantList({QString{}, QString("sample@example.invalid"),
+            QString("BRIDGE_PRIVATE_SENTINEL"), 1143, QString("starttls-required"), 1025,
+            QString("implicit-tls"), fingerprint}));
+        QCOMPARE(client.operation(), QString("connect-proton-email"));
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+
+        client.beginProtonBridgeEmail(accountId, "sample@example.invalid", "BRIDGE_PRIVATE_SENTINEL",
+            1143, "starttls-required", 1025, "starttls-required", fingerprint);
+        QTRY_COMPARE(service_.methods.size(), 2);
+        QCOMPARE(service_.args.at(1).toString(), accountId);
+        QCOMPARE(client.operation(), QString("reconnect-proton-email"));
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+
+        client.beginProtonDriveFiles(accountId);
+        QTRY_COMPARE(service_.methods.last(), QString("BeginProtonDriveFiles"));
+        QCOMPARE(service_.args.mid(1), QVariantList({accountId}));
+        QCOMPARE(client.operation(), QString("reconnect-proton-files"));
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+
+        service_.current = v4Snapshot({v3Account("google")}); QVERIFY(service_.publish(server_));
+        QTRY_COMPARE(client.accounts().first().toMap().value("provider").toString(), QString("google"));
+        const auto count = service_.methods.size();
+        client.beginProtonDriveFiles(accountId); client.beginProtonBridgeEmail(accountId,
+            "sample@example.invalid", "BRIDGE_PRIVATE_SENTINEL", 1143, "starttls-required",
+            1025, "starttls-required", fingerprint);
+        QTest::qWait(20); QCOMPARE(service_.methods.size(), count);
+    }
+    void companionV4InputAndAvailabilityGuardsNeverDispatchSecrets() {
+        service_.current = v4Snapshot({}, false, false);
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        const QString fingerprint(64, u'a');
+        client.beginProtonDriveFiles();
+        client.beginProtonBridgeEmail({}, "sample@example.invalid", "BRIDGE_PRIVATE_SENTINEL",
+            1143, "starttls-required", 1025, "starttls-required", fingerprint);
+        QTest::qWait(20); QVERIFY(service_.methods.isEmpty());
+        QVERIFY(client.errorMessage().contains("companion", Qt::CaseInsensitive));
+
+        service_.current = v4Snapshot({}, true, true); QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(client.protonMailAvailable());
+        client.beginProtonBridgeEmail({}, "bad:identity", "BRIDGE_PRIVATE_SENTINEL",
+            1143, "starttls-required", 1025, "starttls-required", fingerprint);
+        client.beginProtonBridgeEmail({}, "sample@example.invalid", "BRIDGE_PRIVATE_SENTINEL",
+            0, "starttls-required", 1025, "starttls-required", fingerprint);
+        client.beginProtonBridgeEmail({}, "sample@example.invalid", "BRIDGE_PRIVATE_SENTINEL",
+            1143, "plaintext", 1025, "starttls-required", fingerprint);
+        client.beginProtonBridgeEmail({}, "sample@example.invalid", "BRIDGE_PRIVATE_SENTINEL",
+            1143, "starttls-required", 1025, "starttls-required", QString(63, u'a'));
+        QTest::qWait(20); QVERIFY(service_.methods.isEmpty());
+        QVERIFY(!client.errorMessage().contains("BRIDGE_PRIVATE_SENTINEL"));
     }
 };
 QTEST_GUILESS_MAIN(AccountsClientTest)

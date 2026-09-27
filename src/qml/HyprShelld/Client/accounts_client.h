@@ -22,6 +22,8 @@ class AccountsClient final : public QObject {
     Q_PROPERTY(bool microsoftAvailable READ microsoftAvailable NOTIFY changed)
     Q_PROPERTY(bool fastmailAvailable READ fastmailAvailable NOTIFY changed)
     Q_PROPERTY(bool dropboxAvailable READ dropboxAvailable NOTIFY changed)
+    Q_PROPERTY(bool protonMailAvailable READ protonMailAvailable NOTIFY changed)
+    Q_PROPERTY(bool protonDriveAvailable READ protonDriveAvailable NOTIFY changed)
     Q_PROPERTY(bool caldavAvailable READ caldavAvailable NOTIFY changed)
     Q_PROPERTY(bool calendarSharingAvailable READ calendarSharingAvailable NOTIFY changed)
     Q_PROPERTY(int serviceModelVersion READ serviceModelVersion NOTIFY changed)
@@ -43,6 +45,8 @@ public:
     bool microsoftAvailable() const { return available_ && microsoftAvailable_; }
     bool fastmailAvailable() const { return available_ && fastmailAvailable_; }
     bool dropboxAvailable() const { return available_ && dropboxAvailable_; }
+    bool protonMailAvailable() const { return available_ && protonMailAvailable_; }
+    bool protonDriveAvailable() const { return available_ && protonDriveAvailable_; }
     bool caldavAvailable() const { return available_ && caldavAvailable_; }
     bool calendarSharingAvailable() const { return available_ && calendarSharingAvailable_; }
     int serviceModelVersion() const { return serviceModelVersion_; }
@@ -62,6 +66,13 @@ public:
     Q_INVOKABLE void beginFastmail(const QString &reconnectAccountId = {});
     Q_INVOKABLE void authorizeService(const QString &accountId, const QString &serviceKind);
     Q_INVOKABLE void beginDropboxFiles(const QString &reconnectAccountId = {});
+    Q_INVOKABLE void beginProtonBridgeEmail(const QString &reconnectAccountId,
+                                            const QString &mailboxIdentity,
+                                            const QString &bridgePassword,
+                                            int imapPort, const QString &imapSecurity,
+                                            int smtpPort, const QString &smtpSecurity,
+                                            const QString &certificateSha256);
+    Q_INVOKABLE void beginProtonDriveFiles(const QString &reconnectAccountId = {});
     Q_INVOKABLE void beginCalDav(const QString &provider, const QString &server, const QString &loginName,
                                 const QString &appPassword, const QString &reconnectAccountId = {});
     Q_INVOKABLE void connectCalendars(const QString &accountId, const QString &loginName = {}, const QString &appPassword = {});
@@ -112,6 +123,8 @@ private:
     bool microsoftAvailable_ = false;
     bool fastmailAvailable_ = false;
     bool dropboxAvailable_ = false;
+    bool protonMailAvailable_ = false;
+    bool protonDriveAvailable_ = false;
     bool caldavAvailable_ = false;
     bool calendarSharingAvailable_ = false;
     int serviceModelVersion_ = 0;

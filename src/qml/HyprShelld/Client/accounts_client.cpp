@@ -17,13 +17,13 @@ namespace HyprShelld {
 namespace {
 const QString name = QStringLiteral("org.hyprshelld.Accounts1");
 const QString path = QStringLiteral("/org/hyprshelld/Accounts1");
-// The normalized account registry is capped at 512 KiB. Accounts1 projects its
+// The normalized v8+ account registry is capped at 2 MiB. Accounts1 projects its
 // variable-sized values at most once, then adds bounded state for at most 32
 // accounts and 256 sources. A second registry-sized budget is a conservative
 // typed-projection allowance while keeping untrusted D-Bus input finite before
 // JSON parsing.
-constexpr qsizetype maximumNormalizedRegistryBytes = 512 * 1024;
-constexpr qsizetype maximumTypedProjectionOverheadBytes = 512 * 1024;
+constexpr qsizetype maximumNormalizedRegistryBytes = 2 * 1024 * 1024;
+constexpr qsizetype maximumTypedProjectionOverheadBytes = 1024 * 1024;
 constexpr qsizetype maximumSnapshotBytes = maximumNormalizedRegistryBytes + maximumTypedProjectionOverheadBytes;
 QDBusMessage request(const QString &owner, const QString &method, const QVariantList &arguments = {}) {
     auto message = QDBusMessage::createMethodCall(owner.isEmpty() ? name : owner, path, name, method);
@@ -72,7 +72,7 @@ bool memberOf(const QJsonValue &value, const QStringList &allowed) {
     return value.isString() && allowed.contains(value.toString());
 }
 bool serviceProjection(const QJsonValue &value, QVariantMap &result, bool v2Connection = false,
-                       bool v3Connection = false) {
+                       bool v3Connection = false, bool v4Connection = false) {
     if (!value.isObject()) return false;
     const auto object = value.toObject();
     QStringList connectionErrors{"", "offline", "vault-locked", "reconnect-required", "storage-error"};
@@ -86,6 +86,10 @@ bool serviceProjection(const QJsonValue &value, QVariantMap &result, bool v2Conn
     if (v3Connection) connectionErrors.append({"provider-unavailable", "insufficient-scope",
         "identity-mismatch", "microsoft-policy-blocked", "microsoft-interaction-required",
         "fastmail-renewal-uncertain"});
+    if (v4Connection) connectionErrors.append({"companion-unavailable", "unsafe-executable",
+        "unsupported-version", "session-not-connected", "session-unavailable",
+        "session-owner-mismatch", "keyring-unavailable", "keyring-locked",
+        "certificate-changed", "companion-busy"});
     if (!memberOf(object.value("providerCapability"), {"available", "conditional", "not-offered", "unknown"})
         || !memberOf(object.value("implementation"), {"implemented", "experimental", "not-implemented"})
         || !memberOf(object.value("readiness"), {"ready", "registration-unavailable", "dependency-unavailable", "policy-blocked", "not-applicable"})
@@ -331,6 +335,61 @@ bool registeredServiceProjection(const QJsonValue &value, const QString &provide
         {"lastChecked", object.value("lastChecked").toString()}};
     return true;
 }
+
+bool companionServiceProjection(const QJsonValue &value, const QString &provider,
+                                const QString &serviceKind, QVariantMap &result) {
+    if (provider != QStringLiteral("proton") || !value.isObject()) return false;
+    const auto object = value.toObject();
+    const bool mail = serviceKind == QStringLiteral("email");
+    const bool files = serviceKind == QStringLiteral("files");
+    if (!mail && !files) return false;
+    const QString adapter = object.value(QStringLiteral("adapter")).toString();
+    const QString companionId = object.value(QStringLiteral("companionId")).toString();
+    const QString version = object.value(QStringLiteral("version")).toString();
+    const QString owner = object.value(QStringLiteral("sessionOwnerUid")).toString();
+    const QString slot = object.value(QStringLiteral("sessionSlot")).toString();
+    const QString binding = object.value(QStringLiteral("accountBinding")).toString();
+    const QString resourceId = object.value(QStringLiteral("resourceId")).toString();
+    static const QRegularExpression uidPattern(QStringLiteral("\\A(?:0|[1-9][0-9]{0,9})\\z"));
+    static const QRegularExpression driveRootUid(QStringLiteral(
+        "\\A(?:[A-Za-z0-9=_-]{88,108}|[A-Za-z0-9_-]{22})~"
+        "(?:[A-Za-z0-9=_-]{88,108}|[A-Za-z0-9_-]{22})\\z"));
+    bool ownerOk = false;
+    owner.toULongLong(&ownerOk, 10);
+    if (object.value(QStringLiteral("connectionMethod")) != QStringLiteral("official-companion")
+        || object.value(QStringLiteral("credentialOwner")) != QStringLiteral("external-companion")
+        || !ownerOk || !uidPattern.match(owner).hasMatch()
+        || !safeText(object.value(QStringLiteral("resourceId")), 1024)
+        || resourceId.contains(QStringLiteral("://"))
+        || !safeText(object.value(QStringLiteral("displayName")), 256)
+        || !safeText(object.value(QStringLiteral("lastChecked")), 64)
+        || !QDateTime::fromString(object.value(QStringLiteral("lastChecked")).toString(), Qt::ISODateWithMs).isValid())
+        return false;
+    if (mail) {
+        if (adapter != QStringLiteral("proton-mail-bridge") || companionId != adapter
+            || !QStringList{QStringLiteral("3.26.0"), QStringLiteral("3.27.0")}.contains(version)
+            || slot != QStringLiteral("default") || binding != QStringLiteral("verified-mailbox")
+            || object.value(QStringLiteral("displayName")) != QStringLiteral("Proton Mail Bridge")) return false;
+        QVariantMap incoming, outgoing;
+        if (!mailEndpointProjection(object.value(QStringLiteral("incoming")), QStringLiteral("imap"), incoming)
+            || !mailEndpointProjection(object.value(QStringLiteral("outgoing")), QStringLiteral("smtp"), outgoing)
+            || incoming.value(QStringLiteral("host")) != QStringLiteral("127.0.0.1")
+            || outgoing.value(QStringLiteral("host")) != QStringLiteral("127.0.0.1")
+            || incoming.value(QStringLiteral("loginName")) != outgoing.value(QStringLiteral("loginName"))
+            || resourceId != incoming.value(QStringLiteral("loginName"))) return false;
+        result.insert(QStringLiteral("incoming"), incoming);
+        result.insert(QStringLiteral("outgoing"), outgoing);
+    } else if (adapter != QStringLiteral("proton-drive-cli") || companionId != adapter
+        || version != QStringLiteral("0.8.0") || slot != QStringLiteral("auth-session")
+        || binding != QStringLiteral("identity-unavailable")
+        || object.value(QStringLiteral("displayName")) != QStringLiteral("Proton Drive")
+        || !driveRootUid.match(resourceId).hasMatch()) return false;
+    for (const auto &key : {"connectionMethod", "adapter", "companionId", "version",
+             "sessionOwnerUid", "sessionSlot", "credentialOwner", "resourceId",
+             "displayName", "accountBinding", "lastChecked"})
+        result.insert(QString::fromLatin1(key), object.value(QLatin1String(key)).toVariant());
+    return true;
+}
 QVariantMap unavailableLegacyService() {
     return {{"providerCapability", "unknown"}, {"implementation", "not-implemented"}, {"readiness", "not-applicable"},
         {"authorization", "not-applicable"}, {"validation", "not-checked"}, {"lastValidated", ""},
@@ -490,7 +549,7 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
     if (object.contains("serviceModelVersion")) {
         const auto version = object.value("serviceModelVersion");
         if (!version.isDouble() || (version.toDouble() != 1.0 && version.toDouble() != 2.0
-                && version.toDouble() != 3.0)) return false;
+                && version.toDouble() != 3.0 && version.toDouble() != 4.0)) return false;
         acceptedServiceModelVersion = version.toInt();
     }
     if (object.value("version").toInt() != 1 || (state != "ready" && state != "unavailable")
@@ -498,6 +557,8 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
         || (object.contains("microsoftAvailable") && !object.value("microsoftAvailable").isBool())
         || (object.contains("fastmailAvailable") && !object.value("fastmailAvailable").isBool())
         || (object.contains("dropboxAvailable") && !object.value("dropboxAvailable").isBool())
+        || (object.contains("protonMailAvailable") && !object.value("protonMailAvailable").isBool())
+        || (object.contains("protonDriveAvailable") && !object.value("protonDriveAvailable").isBool())
         || (object.contains("caldavAvailable") && !object.value("caldavAvailable").isBool())
         || (object.contains("calendarSharingAvailable") && !object.value("calendarSharingAvailable").isBool())
         || (object.contains("calendarSources") && (!object.value("calendarSources").isArray()
@@ -516,13 +577,16 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
         const bool calendarOnly = account.value("calendarOnly").toBool();
         const bool v2 = acceptedServiceModelVersion >= 2;
         const bool v3 = acceptedServiceModelVersion >= 3;
+        const bool v4 = acceptedServiceModelVersion >= 4;
         const bool calendarProvider = QStringList{"nextcloud", "icloud", "yahoo", "fastmail", "caldav"}.contains(provider);
         const bool v2Provider = QStringList{"mailbox", "synology", "custom", "webdav"}.contains(provider);
         const bool servicePrimary = v2 && account.value("server").toString().isEmpty()
-            && QStringList{"icloud", "yahoo", "fastmail", "mailbox", "synology", "custom", "webdav"}.contains(provider);
+            && (QStringList{"icloud", "yahoo", "fastmail", "mailbox", "synology", "custom", "webdav"}.contains(provider)
+                || (v4 && provider == QStringLiteral("proton")));
         if (QUuid(id).isNull() || ids.contains(id)
             || (!QStringList{"nextcloud", "google", "microsoft", "fastmail", "icloud", "yahoo", "caldav"}.contains(provider)
-                && !(v2 && v2Provider) && !(v3 && provider == "dropbox"))
+                && !(v2 && v2Provider) && !(v3 && provider == "dropbox")
+                && !(v4 && provider == "proton"))
             || (account.contains("calendarOnly") && !account.value("calendarOnly").isBool())
             || (calendarOnly && !calendarProvider) || (servicePrimary && calendarOnly)
             || (!safeText(account.value("server"), 2048, servicePrimary)
@@ -592,10 +656,15 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
             const bool hasEmail = !email.isNull() && !email.isUndefined();
             if (hasEmail) {
                 QVariantMap projection;
+                const bool companion = v4 && email.isObject()
+                    && email.toObject().value("connectionMethod") == "official-companion";
                 const bool registered = v3 && email.isObject()
                     && email.toObject().value("connectionMethod") == "provider-api";
-                if (registered ? !registeredServiceProjection(email, provider, "email", projection)
-                               : !emailProjection(email, provider, projection)) return false;
+                if (companion ? !companionServiceProjection(email, provider, "email", projection)
+                    : registered ? !registeredServiceProjection(email, provider, "email", projection)
+                                 : !emailProjection(email, provider, projection)) return false;
+                if (companion && projection.value(QStringLiteral("resourceId")).toString()
+                        != account.value(QStringLiteral("identity")).toString()) return false;
                 row.insert("email", projection);
             } else {
                 row.insert("email", QVariant());
@@ -604,10 +673,15 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
             const bool hasFiles = !files.isNull() && !files.isUndefined();
             if (hasFiles) {
                 QVariantMap projection;
+                const bool companion = v4 && files.isObject()
+                    && files.toObject().value("connectionMethod") == "official-companion";
                 const bool registered = v3 && files.isObject()
                     && files.toObject().value("connectionMethod") == "provider-api";
-                if (registered ? !registeredServiceProjection(files, provider, "files", projection)
-                               : !filesProjection(files, provider, account.value("server").toString(), projection)) return false;
+                if (companion ? !companionServiceProjection(files, provider, "files", projection)
+                    : registered ? !registeredServiceProjection(files, provider, "files", projection)
+                                 : !filesProjection(files, provider, account.value("server").toString(), projection)) return false;
+                if (companion && projection.value(QStringLiteral("resourceId")).toString()
+                        != account.value(QStringLiteral("identity")).toString()) return false;
                 row.insert("files", projection);
             } else {
                 row.insert("files", QVariant());
@@ -625,7 +699,8 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
                 QVariantMap service;
                 if (!serviceProjection(serviceObject.value(QLatin1String(serviceName)), service,
                         acceptedServiceModelVersion >= 2 && (QString::fromLatin1(serviceName) != "calendar"
-                            || registeredCalendar), acceptedServiceModelVersion >= 3)) return false;
+                            || registeredCalendar), acceptedServiceModelVersion >= 3,
+                        acceptedServiceModelVersion >= 4)) return false;
                 services.insert(QString::fromLatin1(serviceName), service);
             }
         } else {
@@ -688,6 +763,8 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
     microsoftAvailable_ = object.value("microsoftAvailable").toBool();
     fastmailAvailable_ = object.value("fastmailAvailable").toBool();
     dropboxAvailable_ = object.value("dropboxAvailable").toBool();
+    protonMailAvailable_ = object.value("protonMailAvailable").toBool();
+    protonDriveAvailable_ = object.value("protonDriveAvailable").toBool();
     caldavAvailable_ = object.value("caldavAvailable").toBool();
     calendarSharingAvailable_ = object.value("calendarSharingAvailable").toBool();
     serviceModelVersion_ = acceptedServiceModelVersion;
@@ -824,6 +901,47 @@ void AccountsClient::beginDropboxFiles(const QString &reconnectAccountId) {
     if (!reconnectAccountId.isEmpty() && !hasAccount(reconnectAccountId, false, "dropbox")) return;
     beginOperation(reconnectAccountId.isEmpty() ? "add-dropbox" : "reconnect-dropbox",
                    "BeginDropboxFiles", {reconnectAccountId}, "dropbox");
+}
+
+void AccountsClient::beginProtonBridgeEmail(const QString &reconnectAccountId,
+                                            const QString &mailboxIdentity,
+                                            const QString &bridgePassword,
+                                            int imapPort, const QString &imapSecurity,
+                                            int smtpPort, const QString &smtpSecurity,
+                                            const QString &certificateSha256) {
+    if (!canOperate()) return;
+    static const QRegularExpression fingerprint(QStringLiteral("\\A[0-9a-f]{64}\\z"));
+    if (!protonMailAvailable() || !safeText(mailboxIdentity, 1024)
+        || mailboxIdentity.contains(u':') || !safeText(bridgePassword, 4096)
+        || imapPort < 1 || imapPort > 65535 || smtpPort < 1 || smtpPort > 65535
+        || !QStringList{QStringLiteral("implicit-tls"), QStringLiteral("starttls-required")}.contains(imapSecurity)
+        || !QStringList{QStringLiteral("implicit-tls"), QStringLiteral("starttls-required")}.contains(smtpSecurity)
+        || !fingerprint.match(certificateSha256).hasMatch()) {
+        error_ = protonMailAvailable()
+            ? tr("Enter the Bridge mailbox, generated password, exact ports, encryption modes and complete certificate fingerprint.")
+            : errorMessageFor(QStringLiteral("companion-unavailable"));
+        emit changed();
+        return;
+    }
+    if (!reconnectAccountId.isEmpty() && !hasAccount(reconnectAccountId, false, QStringLiteral("proton"))) return;
+    beginOperation(reconnectAccountId.isEmpty() ? QStringLiteral("connect-proton-email")
+                                                : QStringLiteral("reconnect-proton-email"),
+        QStringLiteral("BeginProtonBridgeEmail"), {reconnectAccountId, mailboxIdentity,
+            bridgePassword, imapPort, imapSecurity, smtpPort, smtpSecurity, certificateSha256},
+        QStringLiteral("proton"));
+}
+
+void AccountsClient::beginProtonDriveFiles(const QString &reconnectAccountId) {
+    if (!canOperate()) return;
+    if (!protonDriveAvailable()) {
+        error_ = errorMessageFor(QStringLiteral("companion-unavailable"));
+        emit changed();
+        return;
+    }
+    if (!reconnectAccountId.isEmpty() && !hasAccount(reconnectAccountId, false, QStringLiteral("proton"))) return;
+    beginOperation(reconnectAccountId.isEmpty() ? QStringLiteral("connect-proton-files")
+                                                : QStringLiteral("reconnect-proton-files"),
+        QStringLiteral("BeginProtonDriveFiles"), {reconnectAccountId}, QStringLiteral("proton"));
 }
 
 void AccountsClient::checkAccount(const QString &accountId) {
@@ -1200,6 +1318,14 @@ QString AccountsClient::errorMessageFor(const QString &code) {
     if (code == "offline" || code == "network-error" || code == "network" || code == "server-unavailable") return tr("The server could not be reached. Your saved account has been retained; check your connection and try again.");
     if (code == "timeout" || code == "timed-out") return tr("The account operation timed out. Check the saved state before trying again.");
     if (code == "dependency-unavailable") return tr("The required local protocol support is unavailable. Install the complete HyprShelld dependencies and try again.");
+    if (code == "companion-unavailable") return tr("The required official Proton companion was not found as a trusted supported executable. Install it from Proton, sign in there, and try again.");
+    if (code == "unsafe-executable") return tr("The Proton companion executable failed ownership or permission checks. Install an unmodified trusted package before linking it.");
+    if (code == "unsupported-version") return tr("This Proton companion version has not been qualified with HyprShelld. Install a supported version and try again.");
+    if (code == "session-not-connected") return tr("The Proton Drive CLI is not signed in. Run its official login command yourself, finish browser sign-in, then return here.");
+    if (code == "session-unavailable" || code == "session-owner-mismatch") return tr("The companion session could not be safely associated with the current Linux user. Its existing session was not changed.");
+    if (code == "keyring-unavailable" || code == "keyring-locked") return tr("The companion could not use its system keyring. Unlock or configure the keyring in the companion, then try again.");
+    if (code == "certificate-changed") return tr("Proton Mail Bridge presented a different local certificate. Confirm the new fingerprint in Bridge before reconnecting; it was not trusted automatically.");
+    if (code == "companion-busy") return tr("The Proton companion is still finishing an earlier check. Wait a moment and try again.");
     if (code == "starttls-unavailable") return tr("The mail server did not offer the required STARTTLS encryption. The connection was not saved; insecure fallback is not allowed.");
     if (code == "authentication-method-unavailable") return tr("The server does not offer a supported password authentication method over the required encrypted connection.");
     if (code == "protocol-error") return tr("The server returned an invalid protocol response. Check the endpoint and try again.");

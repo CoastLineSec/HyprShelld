@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArray>
 #include <QDateTime>
 #include <QString>
 
@@ -18,6 +19,11 @@ struct MailConnection final {
     QString host;
     quint16 port = 0;
     QString loginName;
+    // Ordinary mail leaves both fields at their defaults and uses normal
+    // system trust. The explicit exception is a pinned, self-signed local
+    // companion certificate on numeric IPv4 loopback.
+    QByteArray certificateSha256;
+    bool allowPinnedSelfSignedLoopback = false;
     bool operator==(const MailConnection &) const = default;
 };
 
@@ -27,6 +33,7 @@ enum class MailProbeStatus {
     DependencyUnavailable,
     Offline,
     TlsFailed,
+    CertificateChanged,
     StartTlsUnavailable,
     AuthenticationRejected,
     AuthenticationUnavailable,
