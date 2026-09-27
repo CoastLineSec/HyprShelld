@@ -43,8 +43,9 @@ off. Build and check dependencies are listed in the recipe and
 GeoClue is optional for permission-aware current-location schedules. Fixed-time
 schedules and manually entered coordinates do not need it.
 
-Online Accounts requires `libsecret` and OpenSSL and, when connecting an account, a
-persistent Secret Service keyring such as GNOME Keyring. The package does not
+Online Accounts requires `libsecret`, OpenSSL and Evolution Data Server's Camel
+library for its bounded IMAP/SMTP authentication checks. When connecting an
+account, it also needs a persistent Secret Service keyring such as GNOME Keyring. The package does not
 create a keyring or change login/PAM settings. Keep an existing compatible
 keyring provider rather than running two; see [Online Accounts](online-accounts.md).
 
@@ -53,7 +54,9 @@ user session. Without it, locking and the other available controls still work.
 
 Calendard uses Evolution Data Server 3.50 or newer and libical 4.0 or newer for
 local calendar storage.
-The package includes these dependencies, not the Evolution mail application.
+The package includes these libraries, not the Evolution mail application.
+Connecting Email does not create a mail cache or start a mail client; connecting
+Files checks only one WebDAV collection root and does not create a mount or sync.
 Online calendar sharing additionally needs a compatible HyprShelld-enabled EDS
 backend supplied by your distribution or packager. Settings reports an unavailable
 backend instead of sending credentials to an incompatible one. Installing the

@@ -3325,6 +3325,7 @@ ApplicationWindow {
                     fastmailAvailable: AccountsClient.fastmailAvailable
                     caldavAvailable: AccountsClient.caldavAvailable
                     calendarSharingAvailable: AccountsClient.calendarSharingAvailable
+                    serviceModelVersion: AccountsClient.serviceModelVersion
                     storeReady: AccountsClient.storeReady
                     busy: AccountsClient.busy
                     accounts: AccountsClient.accounts
@@ -3341,6 +3342,17 @@ ApplicationWindow {
                     onCalendarsConnectRequested: (accountId, loginName, appPassword) => AccountsClient.connectCalendars(accountId, loginName, appPassword)
                     onCalendarsCheckRequested: accountId => AccountsClient.checkCalendars(accountId)
                     onCalendarSharingRequested: (accountId, enabled) => AccountsClient.setCalendarSharing(accountId, enabled)
+                    onMailConnectRequested: (accountId, provider, incomingHost, incomingPort, incomingSecurity,
+                        incomingLogin, incomingPassword, outgoingHost, outgoingPort, outgoingSecurity,
+                        outgoingLogin, outgoingPassword) => AccountsClient.beginMailPassword(accountId, provider,
+                            incomingHost, incomingPort, incomingSecurity, incomingLogin, incomingPassword,
+                            outgoingHost, outgoingPort, outgoingSecurity, outgoingLogin, outgoingPassword)
+                    onEmailCheckRequested: accountId => AccountsClient.checkEmail(accountId)
+                    onEmailDisconnectRequested: accountId => AccountsClient.disconnectEmail(accountId)
+                    onFilesConnectRequested: (accountId, provider, server, loginName, appPassword) =>
+                        AccountsClient.connectFiles(accountId, provider, server, loginName, appPassword)
+                    onFilesCheckRequested: accountId => AccountsClient.checkFiles(accountId)
+                    onFilesDisconnectRequested: accountId => AccountsClient.disconnectFiles(accountId)
                     onCheckRequested: accountId => AccountsClient.checkAccount(accountId)
                     onRemoveRequested: accountId => AccountsClient.removeAccount(accountId)
                     onCancelRequested: AccountsClient.cancel()

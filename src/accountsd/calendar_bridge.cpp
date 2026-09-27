@@ -85,7 +85,7 @@ std::optional<CalendarGrant> resolveCalendarGrant(const AccountSnapshot &snapsho
     if (!grant || grant->authType != "caldav-password" || grant->accountId != source.accountId
         || grant->credential.accountId != source.accountId
         || grant->credential.generation != source.credentialGeneration) return std::nullopt;
-    return CalendarGrant{grant->credential, connection->server};
+    return CalendarGrant{grant->credential, connection->calendar->server};
 }
 }
 

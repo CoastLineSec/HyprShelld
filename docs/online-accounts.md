@@ -7,18 +7,20 @@ HyprShelld verifies the account and retains its sign-in credential securely on
 this computer. You can connect several accounts, including accounts on different
 Nextcloud servers.
 
-Choose a provider card, then review the sign-in method and access before
-connecting. Browser sign-in and calendar connections are separate capabilities:
+Choose a provider card, then choose the service you want and review its access
+before connecting. Account identity, Calendar, Email and Files are independent:
 
-| Provider | Connection method | Calendar connection |
-| --- | --- | --- |
-| Nextcloud | Browser sign-in | Choose **Connect calendars** on a saved account. |
-| Apple / iCloud | Apple Account login and app-specific password | Validates CalDAV access and discovers calendars. |
-| Yahoo | Yahoo login and app password | Validates CalDAV access and discovers calendars. |
-| Fastmail | Calendar app password, or optional browser account sign-in | Calendar access does not require HyprShelld OAuth registration; account-only browser sign-in does. |
-| Custom CalDAV | HTTPS server, login and dedicated password | Validates a compatible server and discovers calendars. |
-| Google | Registration-gated browser sign-in | Account identity only; calendar authorization is not available here. |
-| Microsoft | Registration-gated browser sign-in | Account identity only; calendar authorization is not available here. |
+| Provider | Account / Calendar | Email | Files |
+| --- | --- | --- | --- |
+| Nextcloud | Browser sign-in; saved accounts can discover CalDAV calendars. | Explicit IMAP and SMTP servers for the actual mailbox host. | WebDAV root check using the retained Nextcloud authorization. |
+| Apple / iCloud | CalDAV with an app-specific password. | Fixed iCloud IMAP/SMTP endpoints with an app-specific password. | iCloud Drive is not connected. |
+| Yahoo | CalDAV with an app password. | Fixed Yahoo IMAP/SMTP endpoints with an app password. | Yahoo Files is not offered. |
+| Fastmail | CalDAV app password, or optional browser account sign-in. | Fixed Fastmail IMAP/SMTP endpoints with an app password. | Fixed Fastmail Files WebDAV root with an app password. |
+| mailbox.org | No dedicated Calendar path in this slice; Custom CalDAV remains available. | Fixed mailbox.org IMAP/SMTP endpoints. | Fixed mailbox.org WebDAV root. |
+| Synology NAS | Calendar is not inferred from NAS login. | Explicit IMAP/SMTP endpoints from an installed mail package. | Explicit HTTPS root from an installed WebDAV Server package. |
+| Custom server | Explicit CalDAV connection when supported. | Explicit IMAP/SMTP endpoints. | Explicit HTTPS WebDAV collection root. |
+| Google | Registration-gated browser identity sign-in only. | Gmail permission is not requested. | Google Drive permission is not requested. |
+| Microsoft | Registration-gated browser identity sign-in only. | Microsoft Mail permission is not requested. | OneDrive permission is not requested. |
 
 Each saved account has separate **Calendar**, **Email** and **Files** service
 cards. These cards distinguish what the provider offers from what this build
@@ -26,10 +28,13 @@ implements, what you authorized, whether the connection was checked, and
 whether an application is using it. A successful account sign-in is therefore
 not shown as blanket access to every provider service.
 
-Calendar keeps its existing connection, check and sharing controls. Email and
-Files are informational in this release: they explain why access is unavailable
-or not provided and contain no inactive connection or synchronization switches.
-No mail or drive permission is requested by displaying those cards. The
+Calendar keeps its existing connection, check and sharing controls. Supported
+Email and Files cards provide explicit **Connect**, **Check**, **Reconnect** and
+**Disconnect** actions. Connecting Email authenticates the configured IMAP and
+SMTP endpoints once; connecting Files reads only the configured WebDAV root's
+metadata and advertised capabilities. Neither action enables a consumer: no
+mail is downloaded or sent, no files are listed or transferred, and no mail
+service, mount, offline sync or Searchd indexing is started. The
 **Security & connection** card identifies the sign-in method, server, local
 secret-storage state and last successful check.
 
@@ -42,9 +47,10 @@ interoperability still requires qualification with an authorized account.
 the authenticated calendar principal, calendar home and available calendar names;
 event downloading requires a separate **Enable calendar sharing** confirmation.
 With the qualified calendar backend, shared sources are available to
-[Calendard](calendard.md) and compatible same-user EDS calendar clients. Email,
-online drives and contacts are not accessed. You do not need a separate
-HyprShelld cloud account.
+[Calendard](calendard.md) and compatible same-user EDS calendar clients. Email
+and Files connection checks remain metadata/authentication probes until a future
+consumer is separately enabled; contacts are not accessed. You do not need a
+separate HyprShelld cloud account.
 
 ## Before connecting
 
@@ -59,6 +65,11 @@ passwordless keyring, alter your login/PAM configuration, or fall back to a
 plaintext credential file. Your desktop may ask you to unlock the keyring,
 especially after automatic login. Cancelling that prompt does not connect the
 account.
+
+Email endpoint checks use Evolution Data Server's Camel library. This is a
+protocol dependency, not the Evolution Mail application, and connecting Email
+does not create a mail cache. WebDAV Files checks use the account service's
+bounded HTTPS client and do not require or create a desktop filesystem mount.
 
 If you change the default keyring, unlock the previous keyring before checking
 or removing a connection. HyprShelld will not report a credential as absent or
@@ -162,6 +173,71 @@ recursively nested calendar layouts. No insecure HTTP or certificate bypass is
 provided. Redirects to unrelated servers are refused; check the advertised public
 address with the administrator if discovery fails.
 
+## Connect Email
+
+Choose **Add account**, select a provider, then choose **Email**. A saved
+Nextcloud account can instead use **Connect email** on its Email card. Enter the
+mailbox login and a dedicated app password. iCloud, Yahoo, Fastmail and
+mailbox.org use fixed provider endpoints. Nextcloud, Synology and Custom server
+connections require the actual IMAP and SMTP host, port and transport settings.
+Nextcloud itself is not assumed to host the mailbox.
+
+Both incoming and outgoing endpoints must use either implicit TLS or mandatory
+STARTTLS. Opportunistic plaintext fallback and certificate bypass are not
+offered. The outgoing server can use a different login or app password. When
+both endpoints use the same credential, HyprShelld retains one typed keyring
+secret bound to both exact transport-qualified endpoints; otherwise each gets
+its own bound secret.
+
+**Connect email** authenticates once to IMAP and SMTP. It does not select a
+mailbox, fetch a folder list, download headers or bodies, send a test message,
+validate every possible sender address, create a mail cache, or start a
+background mail service. A successful SMTP login is not proof that a later
+message will be delivered. The saved metadata is preparation for a future mail
+consumer, not an enabled mail application.
+
+Use **Check email** to repeat the same bounded authentication probes. An offline,
+TLS or authentication failure leaves the existing saved connection intact and
+reports the service-specific problem. **Reconnect email** verifies a replacement
+before committing it. **Disconnect** removes only Email and its dedicated local
+credentials; independent Calendar and Files connections remain. Revoke the app
+password separately at the provider when you also want server-side access
+removed.
+
+For Synology, use the direct or VPN-accessible servers configured by MailPlus or
+Mail Server. A Synology account or QuickConnect label is not an IMAP/SMTP
+endpoint. For Custom server, copy settings from the provider or administrator;
+HyprShelld does not scan the local network or guess alternate mail hosts.
+
+## Connect Files over WebDAV
+
+Choose **Add account**, select Fastmail, mailbox.org, Synology or Custom server,
+then choose **Files**. For a saved Nextcloud account, choose **Connect files** on
+its Files card; HyprShelld derives that user's Files collection and reuses only
+the retained Nextcloud authorization for that account. Fastmail and mailbox.org
+use fixed WebDAV roots. Synology and Custom server require the exact HTTPS
+collection address and dedicated credentials.
+
+The Files check sends only `OPTIONS` and a depth-zero `PROPFIND` to the approved
+collection root. Settings can retain its display name, advertised DAV classes
+and methods, and quota metadata when the server supplies them. It does not list
+children, follow a recursive tree, download or upload a file, make a folder,
+move, rename or delete anything. It also does not create a mount, offline copy,
+two-way synchronization job, or Searchd index.
+
+Use **Check files** to refresh that root-only metadata. **Reconnect files**
+verifies a replacement connection before committing it. **Disconnect** removes
+only the Files connection and its dedicated local credential; it does not delete
+remote files or affect independent Calendar and Email connections. Nextcloud
+Files reuses the account's primary authorization, so disconnecting Files removes
+only the service binding and leaves the Nextcloud account credential in place.
+
+Synology WebDAV requires its WebDAV Server package and a direct or VPN-accessible
+HTTPS address; QuickConnect is not a WebDAV collection URL. DSM two-factor
+protection may not cover protocol access, so use a least-privileged account and
+the server's documented controls. HyprShelld does not weaken TLS verification to
+accept a misconfigured certificate.
+
 ## Add a Google account
 
 In a build configured for Google sign-in:
@@ -247,15 +323,15 @@ Fastmail revoked an authorization already approved in the browser.
 
 ## Check or reconnect
 
-Select an account to view its server, account identity and last verification
-time. **Check connection** unlocks the keyring if needed and validates the
-saved authorization against the same account. For browser accounts it verifies
-account identity/session only. For calendar-only accounts it rechecks calendar
-discovery. Accounts with an attached calendar connection have a separate **Check
-calendars** action. These checks validate account or calendar metadata; they do
-not enable event sharing. Previously enabled calendar synchronization can
-continue, and discovery can update which calendars are shared. Mailboxes and
-files are not retrieved.
+Select an account to view its identity and per-service details. **Check
+connection** validates the account's primary saved authorization; for a
+standards-only Email or Files account, it delegates to that primary service.
+Browser accounts verify identity/session only. Calendar-only accounts repeat
+calendar discovery. Attached services have their own **Check calendars**,
+**Check email** and **Check files** actions so one unavailable endpoint does not
+hide the state of the others. These checks do not enable a consumer. Previously
+enabled calendar synchronization can continue, while Email never retrieves
+messages and Files never enumerates or transfers content.
 
 | Status | What it means |
 | --- | --- |
@@ -269,7 +345,8 @@ files are not retrieved.
 | Account storage needs attention | The local record could not be safely read or saved. Follow the storage troubleshooting below. |
 
 **Reconnect** opens the same provider's browser flow or asks for replacement
-app credentials for a calendar account. Sign in to the original account.
+app credentials for the selected Calendar, Email or Files service. Sign in to
+the original account.
 Choosing a different account or CalDAV principal is rejected as a replacement; use **Add
 account** instead. A failed reconnection preserves the previous saved credential
 until a same-identity replacement is verified and securely committed.
@@ -313,11 +390,17 @@ account through its browser flow, then reconnect its calendars.
 
 ## Remove a local connection
 
+To remove only Email or Files, use **Disconnect** in that service card and
+confirm. HyprShelld deletes only that service binding and credentials no longer
+referenced by another connection. Other services under the account remain. If
+the disconnected service was the only reason for a standards-only local account
+entry, that now-empty entry is also removed. Remote mail and files are unchanged.
+
 If another operation is pending, use **Cancel** when offered, or wait for it to
 finish safely. Sharing changes and removal cannot be cancelled after acceptance.
 Then choose **Remove from this computer** and
 confirm. All saved credentials belonging to that connection—including separate
-calendar credentials—and its account record are
+Calendar, Email and Files credentials—and its account record are
 deleted. A keyring failure leaves **Removal pending** visible instead of claiming
 that deletion succeeded. Removing an account is not cancelled by leaving its page.
 
@@ -387,15 +470,21 @@ an unchecked password is never saved as a successful connection.
 - **Proton:** [Proton Calendar does not support CalDAV](https://proton.me/support/subscribe-to-external-calendar).
   A read-only shared calendar link is not an authenticated two-way calendar
   account. Proton Mail Bridge does not provide this calendar connection.
-- **Generic IMAP/WebDAV:** calendar discovery does not imply email or online-drive
-  support. These need their own service-specific validation.
+- **Generic IMAP/SMTP and WebDAV:** these are independent service connections.
+  Successful Calendar discovery never authorizes them, and successful endpoint
+  authentication never enables a mail or file consumer.
+- **Dropbox, Google Drive, OneDrive and iCloud Drive:** their native or
+  provider-specific Files authorization is not part of this standards slice.
+  No generic WebDAV badge is shown for a service that does not offer WebDAV.
 - **GNOME Calendar and other clients:** saving a HyprShelld connection does not
   enable event sharing. After explicit sharing and successful backend setup,
   compatible applications using the same user's EDS registry can access those
   sources. This is not a guarantee for every sandboxed build or another calendar
   application's independent backend.
 
-No placeholder sign-in buttons or unimplemented sync switches are shown.
+No placeholder sign-in buttons or unimplemented sync switches are shown. Email
+and Files cards expose connection checks only where the build implements the
+adapter and the provider offers a supported standards route.
 
 ## Share calendars with applications
 

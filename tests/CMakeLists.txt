@@ -4,7 +4,7 @@ qt_add_executable(
 )
 
 qt_add_executable(hyprshelld-color-config-test color_config_test.cpp)
-foreach(accounts_test IN ITEMS account_store accounts_provider accounts_service google_crypto google_callback google_provider microsoft_crypto microsoft_provider fastmail_provider caldav_provider)
+foreach(accounts_test IN ITEMS account_store accounts_provider accounts_service google_crypto google_callback google_provider microsoft_crypto microsoft_provider fastmail_provider caldav_provider mail_probe webdav_provider)
     string(REPLACE "_" "-" accounts_test_name "${accounts_test}")
     qt_add_executable(hyprshelld-${accounts_test_name}-test ${accounts_test}_test.cpp)
     target_link_libraries(hyprshelld-${accounts_test_name}-test PRIVATE hyprshelld-accounts-core Qt6::Test)
@@ -16,6 +16,7 @@ target_link_libraries(hyprshelld-google-crypto-test PRIVATE hyprshelld-jwt-cpp)
 target_link_libraries(hyprshelld-google-provider-test PRIVATE hyprshelld-jwt-cpp)
 target_link_libraries(hyprshelld-microsoft-crypto-test PRIVATE hyprshelld-jwt-cpp)
 target_link_libraries(hyprshelld-microsoft-provider-test PRIVATE hyprshelld-jwt-cpp)
+target_link_libraries(hyprshelld-mail-probe-test PRIVATE PkgConfig::ACCOUNTS_CAMEL)
 qt_add_executable(hyprshelld-lock-presentation-test lock_presentation_test.cpp)
 pkg_check_modules(Fontconfig REQUIRED IMPORTED_TARGET fontconfig)
 qt_add_executable(hyprshelld-appearance-identity-test

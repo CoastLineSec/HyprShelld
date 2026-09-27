@@ -1,9 +1,13 @@
 #include "credential_vault.h"
 #include "component/strict_json.h"
 #include "google_crypto.h"
+#include "mail_types.h"
+#include "webdav_types.h"
 
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
+#include <QUrl>
 #include <QStringDecoder>
 #include <QRegularExpression>
 
@@ -70,6 +74,55 @@ VaultStatus errorStatus(const Error &error)
 
 bool cancelled(GCancellable *cancel) { return cancel && g_cancellable_is_cancelled(cancel); }
 
+bool validPasswordText(const QString &text, qsizetype maximum, bool colonAllowed)
+{
+    if (text.trimmed().isEmpty() || text.size() > maximum || !text.isValidUtf16()
+        || (!colonAllowed && text.contains(u':'))) return false;
+    for (const auto character : text)
+        if (character.isNull() || character.category() == QChar::Other_Control
+            || character.category() == QChar::Other_Format || character == QChar::LineSeparator
+            || character == QChar::ParagraphSeparator) return false;
+    return true;
+}
+
+bool validPasswordPair(const Credential &credential, bool colonAllowed,
+                       qsizetype maximumBytes = 16384)
+{
+    if (credential.password.isEmpty() || credential.password.size() > maximumBytes) return false;
+    const auto password = QString::fromUtf8(credential.password);
+    return validPasswordText(credential.loginName, 1024, colonAllowed)
+        && validPasswordText(password, 4096, true) && password.toUtf8() == credential.password;
+}
+
+bool validMailAuthority(const QString &authority)
+{
+    if (authority.size() > 1024) return false;
+    const QUrl url(authority, QUrl::StrictMode);
+    if (!url.isValid() || url.host().isEmpty() || url.port() < 1 || url.port() > 65535
+        || !url.userInfo().isEmpty() || url.hasQuery() || url.hasFragment()
+        || (!url.path().isEmpty() && url.path() != QStringLiteral("/"))) return false;
+    MailConnection connection;
+    if (url.scheme() == QStringLiteral("imaps")) {
+        connection.protocol = MailProtocol::Imap;
+        connection.security = MailTransportSecurity::ImplicitTls;
+    } else if (url.scheme() == QStringLiteral("imap+starttls")) {
+        connection.protocol = MailProtocol::Imap;
+        connection.security = MailTransportSecurity::StartTlsRequired;
+    } else if (url.scheme() == QStringLiteral("smtps")) {
+        connection.protocol = MailProtocol::Smtp;
+        connection.security = MailTransportSecurity::ImplicitTls;
+    } else if (url.scheme() == QStringLiteral("smtp+starttls")) {
+        connection.protocol = MailProtocol::Smtp;
+        connection.security = MailTransportSecurity::StartTlsRequired;
+    } else {
+        return false;
+    }
+    connection.host = url.host();
+    connection.port = static_cast<quint16>(url.port());
+    connection.loginName = QStringLiteral("validation-only");
+    return validMailConnection(connection) && canonicalMailAuthority(connection) == authority;
+}
+
 Attributes attributes(const QString &account, const QString &generation = {})
 {
     Attributes result(g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free), &g_hash_table_unref);
@@ -84,22 +137,32 @@ Attributes attributes(const QString &account, const QString &generation = {})
 
 bool validCredential(const Credential &credential)
 {
+    if (credential.providerId == "mail-password") {
+        if (!credential.refreshToken.isEmpty() || !credential.dpopKey.isEmpty() || !credential.nonce.isEmpty()
+            || !credential.oidcNonce.isEmpty() || !credential.issuer.isEmpty()
+            || credential.authorities.isEmpty() || credential.authorities.size() > 2
+            || !validPasswordPair(credential, true, 4096)) return false;
+        QStringList seen;
+        for (const auto &authority : credential.authorities) {
+            if (!validMailAuthority(authority) || seen.contains(authority)) return false;
+            seen.append(authority);
+        }
+        return true;
+    }
+    if (credential.providerId == "webdav-password") {
+        return credential.authorities.isEmpty() && !credential.issuer.isEmpty()
+            && validWebDavRoot(QStringLiteral("webdav"), credential.issuer)
+            && credential.refreshToken.isEmpty() && credential.dpopKey.isEmpty()
+            && credential.nonce.isEmpty() && credential.oidcNonce.isEmpty()
+            && validPasswordPair(credential, false);
+    }
+    if (!credential.authorities.isEmpty()) return false;
     if (credential.providerId == "caldav") {
         if (credential.issuer.isEmpty() || canonicalCalDavServer(QStringLiteral("caldav"), credential.issuer) != credential.issuer
             || !credential.refreshToken.isEmpty() || !credential.dpopKey.isEmpty() || !credential.nonce.isEmpty()
             || !credential.oidcNonce.isEmpty() || credential.loginName.contains(u':')
             || credential.password.isEmpty() || credential.password.size() > 16384) return false;
-        const auto validText = [](const QString &text, qsizetype maximum) {
-            if (text.trimmed().isEmpty() || text.size() > maximum || !text.isValidUtf16()) return false;
-            for (const auto character : text)
-                if (character.isNull() || character.category() == QChar::Other_Control
-                    || character.category() == QChar::Other_Format || character == QChar::LineSeparator
-                    || character == QChar::ParagraphSeparator) return false;
-            return true;
-        };
-        const auto password = QString::fromUtf8(credential.password);
-        return validText(credential.loginName, 1024) && validText(password, 4096)
-            && password.toUtf8() == credential.password;
+        return validPasswordPair(credential, false);
     }
     if (credential.providerId == "fastmail") {
         if (!credential.loginName.isEmpty() || !credential.password.isEmpty()
@@ -303,6 +366,38 @@ VaultResult parseCredential(const QByteArray &bytes)
     const auto parsed = Components::parseStrictJsonObject(bytes, {32768, 2});
     if (!parsed) return {VaultStatus::Invalid, {}};
     const auto &object = *parsed.value;
+    if (object.value("version") == QJsonValue(7)) {
+        if (object.size() != 6 || object.value("provider") != QJsonValue("mail-password")
+            || !object.value("loginName").isString() || !object.value("passwordBase64").isString()
+            || !object.value("authorities").isArray() || !object.value("issuer").isString()
+            || !object.value("issuer").toString().isEmpty()) return {VaultStatus::Invalid, {}};
+        const auto encoded = object.value("passwordBase64").toString().toLatin1();
+        const auto decoded = QByteArray::fromBase64Encoding(encoded, QByteArray::AbortOnBase64DecodingErrors);
+        if (!decoded || decoded.decoded.toBase64() != encoded) return {VaultStatus::Invalid, {}};
+        Credential credential{object.value("loginName").toString(), decoded.decoded};
+        credential.providerId = "mail-password";
+        const auto values = object.value("authorities").toArray();
+        if (values.isEmpty() || values.size() > 2) return {VaultStatus::Invalid, {}};
+        for (const auto &value : values) {
+            if (!value.isString()) return {VaultStatus::Invalid, {}};
+            credential.authorities.append(value.toString());
+        }
+        return validCredential(credential) ? VaultResult{VaultStatus::Ready, credential}
+                                           : VaultResult{VaultStatus::Invalid, {}};
+    }
+    if (object.value("version") == QJsonValue(6)) {
+        if (object.size() != 5 || object.value("provider") != QJsonValue("webdav-password")
+            || !object.value("loginName").isString() || !object.value("passwordBase64").isString()
+            || !object.value("issuer").isString()) return {VaultStatus::Invalid, {}};
+        const auto encoded = object.value("passwordBase64").toString().toLatin1();
+        const auto decoded = QByteArray::fromBase64Encoding(encoded, QByteArray::AbortOnBase64DecodingErrors);
+        if (!decoded || decoded.decoded.toBase64() != encoded) return {VaultStatus::Invalid, {}};
+        Credential credential{object.value("loginName").toString(), decoded.decoded};
+        credential.providerId = "webdav-password";
+        credential.issuer = object.value("issuer").toString();
+        return validCredential(credential) ? VaultResult{VaultStatus::Ready, credential}
+                                           : VaultResult{VaultStatus::Invalid, {}};
+    }
     if (object.value("version") == QJsonValue(5)) {
         if (object.size() != 5 || object.value("provider") != QJsonValue("caldav")
             || !object.value("loginName").isString() || !object.value("passwordBase64").isString()
@@ -367,7 +462,16 @@ QByteArray serializeCredential(const Credential &credential)
 {
     if (!validCredential(credential)) return {};
     QJsonObject object;
-    if (credential.providerId == "caldav") {
+    if (credential.providerId == "mail-password") {
+        QJsonArray authorities;
+        for (const auto &authority : credential.authorities) authorities.append(authority);
+        object = {{"version", 7}, {"provider", "mail-password"}, {"loginName", credential.loginName},
+            {"passwordBase64", QString::fromLatin1(credential.password.toBase64())},
+            {"authorities", authorities}, {"issuer", ""}};
+    } else if (credential.providerId == "webdav-password") {
+        object = {{"version", 6}, {"provider", "webdav-password"}, {"loginName", credential.loginName},
+            {"passwordBase64", QString::fromLatin1(credential.password.toBase64())}, {"issuer", credential.issuer}};
+    } else if (credential.providerId == "caldav") {
         object = {{"version", 5}, {"provider", "caldav"}, {"loginName", credential.loginName},
             {"passwordBase64", QString::fromLatin1(credential.password.toBase64())}, {"issuer", credential.issuer}};
     } else if (credential.providerId == "fastmail") {

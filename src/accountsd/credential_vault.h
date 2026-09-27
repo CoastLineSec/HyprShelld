@@ -3,6 +3,7 @@
 #include "account_store.h"
 
 #include <QByteArray>
+#include <QStringList>
 #include <memory>
 
 typedef struct _GCancellable GCancellable;
@@ -18,6 +19,9 @@ struct Credential {
     QString nonce;
     QString oidcNonce;
     QString issuer;
+    // Exact, transport-qualified service authorities for a password grant.
+    // Empty for every legacy/identity credential and for single-root DAV.
+    QStringList authorities;
     bool operator==(const Credential &) const = default;
 };
 

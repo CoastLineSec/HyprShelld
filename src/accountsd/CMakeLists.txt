@@ -1,5 +1,6 @@
 pkg_check_modules(Secret REQUIRED IMPORTED_TARGET GLOBAL libsecret-1>=0.21)
 pkg_check_modules(ACCOUNTS_EDS REQUIRED IMPORTED_TARGET GLOBAL libecal-2.0>=3.50 libedataserver-1.2>=3.50)
+pkg_check_modules(ACCOUNTS_CAMEL REQUIRED IMPORTED_TARGET GLOBAL camel-1.2>=3.50)
 find_package(OpenSSL 3.0 REQUIRED GLOBAL COMPONENTS Crypto)
 set(HYPRSHELLD_GOOGLE_CLIENT_ID "" CACHE STRING "Project-owned Google Desktop application client ID")
 set(HYPRSHELLD_GOOGLE_CLIENT_SECRET "" CACHE STRING "Google Desktop client secret (public client metadata, not confidential)")
@@ -43,11 +44,14 @@ qt_add_library(hyprshelld-accounts-core STATIC
     microsoft_crypto.cpp microsoft_crypto.h microsoft_provider.cpp microsoft_provider.h
     fastmail_provider.cpp fastmail_provider.h
     caldav_types.cpp caldav_types.h caldav_provider.cpp caldav_provider.h
+    mail_types.cpp mail_types.h mail_probe.cpp mail_probe.h
+    webdav_types.cpp webdav_types.h webdav_provider.cpp webdav_provider.h
     calendar_bridge.cpp calendar_bridge.h)
 set_target_properties(hyprshelld-accounts-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hyprshelld-accounts-core PUBLIC "${PROJECT_SOURCE_DIR}/src" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(hyprshelld-accounts-core PUBLIC Qt6::Core Qt6::DBus Qt6::Network
-    hyprshelld-component-core PRIVATE PkgConfig::Secret PkgConfig::ACCOUNTS_EDS OpenSSL::Crypto hyprshelld-jwt-cpp)
+    hyprshelld-component-core PRIVATE PkgConfig::Secret PkgConfig::ACCOUNTS_EDS
+    PkgConfig::ACCOUNTS_CAMEL OpenSSL::Crypto hyprshelld-jwt-cpp)
 qt_add_dbus_adaptor(accounts_adaptor_sources
     "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Accounts1.xml"
     accounts_service.h HyprShelld::AccountsService accounts1_adaptor Accounts1Adaptor)

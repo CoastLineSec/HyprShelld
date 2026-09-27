@@ -2,6 +2,7 @@
 #include "accountsd/google_crypto.h"
 
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QDir>
@@ -610,6 +611,78 @@ private slots:
         object = QJsonDocument::fromJson(bytes).object(); object.remove("issuer");
         QCOMPARE(parseCredential(QJsonDocument(object).toJson()).status, VaultStatus::Invalid);
     }
+    void mailPasswordEnvelopeBindsExactTransportAuthorities() {
+        Credential credential{"mail-user@example.test", "mail-app-password-sentinel"};
+        credential.providerId = "mail-password";
+        credential.authorities = {"imaps://imap.example.test:993", "smtp+starttls://smtp.example.test:587"};
+        const auto bytes = serializeCredential(credential);
+        QVERIFY(!bytes.isEmpty());
+        QCOMPARE(parseCredential(bytes).credential, credential);
+        const auto ref = reference();
+        SecretServiceVault vault;
+        QCOMPARE(vault.write(ref, credential, false, nullptr), VaultStatus::Ready);
+        QCOMPARE(vault.read(ref, false, nullptr).credential, credential);
+        QVERIFY(service_->opaqueAttributes);
+
+        for (const auto &authority : {QStringLiteral("imap://imap.example.test:143"),
+                 QStringLiteral("imaps://imap.example.test"),
+                 QStringLiteral("imaps://user@imap.example.test:993"),
+                 QStringLiteral("imaps://imap.example.test:993/path"),
+                 QStringLiteral("imaps://IMAP.example.test:993"),
+                 QStringLiteral("smtp+starttls://smtp.example.test:0")}) {
+            auto invalid = credential;
+            invalid.authorities = {authority};
+            QVERIFY2(serializeCredential(invalid).isEmpty(), qPrintable(authority));
+        }
+        auto invalid = credential; invalid.authorities.clear();
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = credential; invalid.authorities.append(credential.authorities.constFirst());
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = credential; invalid.issuer = "https://mail.example.test/";
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = credential; invalid.refreshToken = "confused";
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        auto object = QJsonDocument::fromJson(bytes).object();
+        object["provider"] = "webdav-password";
+        QCOMPARE(parseCredential(QJsonDocument(object).toJson()).status, VaultStatus::Invalid);
+        object = QJsonDocument::fromJson(bytes).object();
+        object["authorities"] = QJsonArray::fromStringList(
+            {"imaps://imap.example.test:993", "imaps://imap.example.test:993"});
+        QCOMPARE(parseCredential(QJsonDocument(object).toJson()).status, VaultStatus::Invalid);
+        QCOMPARE(vault.removeAccount(ref.accountId, false, nullptr), VaultStatus::Ready);
+    }
+    void webDavPasswordEnvelopeBindsExactCanonicalRoot() {
+        Credential credential{"files-user@example.test", "webdav-app-password-sentinel"};
+        credential.providerId = "webdav-password";
+        credential.issuer = "https://files.example.test/dav/root/";
+        const auto bytes = serializeCredential(credential);
+        QVERIFY(!bytes.isEmpty());
+        QCOMPARE(parseCredential(bytes).credential, credential);
+        const auto ref = reference();
+        SecretServiceVault vault;
+        QCOMPARE(vault.write(ref, credential, false, nullptr), VaultStatus::Ready);
+        QCOMPARE(vault.read(ref, false, nullptr).credential, credential);
+        QVERIFY(service_->opaqueAttributes);
+
+        for (const auto &issuer : {QStringLiteral("http://files.example.test/dav/root/"),
+                 QStringLiteral("https://user@files.example.test/dav/root/"),
+                 QStringLiteral("https://files.example.test/dav/root"),
+                 QStringLiteral("https://files.example.test/dav/root/?token=secret"),
+                 QStringLiteral("https://FILES.example.test/dav/root/")}) {
+            auto invalid = credential; invalid.issuer = issuer;
+            QVERIFY2(serializeCredential(invalid).isEmpty(), qPrintable(issuer));
+        }
+        auto invalid = credential; invalid.authorities = {"imaps://imap.example.test:993"};
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = credential; invalid.refreshToken = "confused";
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = credential; invalid.loginName = "bad:user";
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        auto object = QJsonDocument::fromJson(bytes).object();
+        object["provider"] = "mail-password";
+        QCOMPARE(parseCredential(QJsonDocument(object).toJson()).status, VaultStatus::Invalid);
+        QCOMPARE(vault.removeAccount(ref.accountId, false, nullptr), VaultStatus::Ready);
+    }
     void calendarGrantCoexistsWithPrimaryAndScopedCleanup() {
         SecretServiceVault vault;
         const auto primary = reference();
@@ -821,6 +894,18 @@ private slots:
         calendar.issuer = "https://caldav.fastmail.com";
         QCOMPARE(vault.write(calendarRef, calendar, false, nullptr), VaultStatus::Ready);
         QCOMPARE(vault.read(calendarRef, false, nullptr).credential, calendar);
+        const CredentialReference mailRef{fastmailRef.accountId, reference().generation};
+        Credential mail{"private-mail@example.test", "mail-real-vault-password-sentinel"};
+        mail.providerId = "mail-password";
+        mail.authorities = {"imaps://imap.fastmail.com:993", "smtps://smtp.fastmail.com:465"};
+        QCOMPARE(vault.write(mailRef, mail, false, nullptr), VaultStatus::Ready);
+        QCOMPARE(vault.read(mailRef, false, nullptr).credential, mail);
+        const CredentialReference filesRef{fastmailRef.accountId, reference().generation};
+        Credential webdavCredential{"private-files@example.test", "webdav-real-vault-password-sentinel"};
+        webdavCredential.providerId = "webdav-password";
+        webdavCredential.issuer = "https://myfiles.fastmail.com/";
+        QCOMPARE(vault.write(filesRef, webdavCredential, false, nullptr), VaultStatus::Ready);
+        QCOMPARE(vault.read(filesRef, false, nullptr).credential, webdavCredential);
         stop();
         const QDir keyrings(root + QStringLiteral("/data/keyrings"));
         const auto files = keyrings.entryList(QDir::Files);
@@ -840,6 +925,12 @@ private slots:
             QVERIFY(!bytes.contains(calendar.loginName.toUtf8()));
             QVERIFY(!bytes.contains(calendar.password));
             QVERIFY(!bytes.contains(calendar.password.toBase64()));
+            QVERIFY(!bytes.contains(mail.loginName.toUtf8()));
+            QVERIFY(!bytes.contains(mail.password));
+            QVERIFY(!bytes.contains(mail.password.toBase64()));
+            QVERIFY(!bytes.contains(webdavCredential.loginName.toUtf8()));
+            QVERIFY(!bytes.contains(webdavCredential.password));
+            QVERIFY(!bytes.contains(webdavCredential.password.toBase64()));
         }
         daemon.start(executable, arguments);
         QVERIFY(daemon.waitForStarted());
@@ -854,6 +945,10 @@ private slots:
         QCOMPARE(vault.remove(fastmailRef, false, nullptr), VaultStatus::Locked);
         QCOMPARE(vault.read(calendarRef, false, nullptr).status, VaultStatus::Locked);
         QCOMPARE(vault.remove(calendarRef, false, nullptr), VaultStatus::Locked);
+        QCOMPARE(vault.read(mailRef, false, nullptr).status, VaultStatus::Locked);
+        QCOMPARE(vault.remove(mailRef, false, nullptr), VaultStatus::Locked);
+        QCOMPARE(vault.read(filesRef, false, nullptr).status, VaultStatus::Locked);
+        QCOMPARE(vault.remove(filesRef, false, nullptr), VaultStatus::Locked);
         stop();
         daemon.start(executable, arguments + QStringList{QStringLiteral("--unlock")});
         QVERIFY(daemon.waitForStarted());
@@ -865,6 +960,8 @@ private slots:
         QCOMPARE(vault.read(microsoftRef, false, nullptr).credential, microsoft);
         QCOMPARE(vault.read(fastmailRef, false, nullptr).credential, fastmail);
         QCOMPARE(vault.read(calendarRef, false, nullptr).credential, calendar);
+        QCOMPARE(vault.read(mailRef, false, nullptr).credential, mail);
+        QCOMPARE(vault.read(filesRef, false, nullptr).credential, webdavCredential);
         // Match service renewal: a separate generation is written before the
         // consumed generation is removed. Other providers remain untouched.
         const CredentialReference rotatedFastmailRef{fastmailRef.accountId, reference().generation};
@@ -899,6 +996,8 @@ private slots:
         QCOMPARE(vault.write(rotatedCalendarRef, rotatedCalendar, false, nullptr), VaultStatus::Ready);
         QCOMPARE(vault.read(calendarRef, false, nullptr).credential, calendar);
         QCOMPARE(vault.read(rotatedCalendarRef, false, nullptr).credential, rotatedCalendar);
+        QCOMPARE(vault.read(mailRef, false, nullptr).credential, mail);
+        QCOMPARE(vault.read(filesRef, false, nullptr).credential, webdavCredential);
         QCOMPARE(vault.remove(calendarRef, false, nullptr), VaultStatus::Ready);
         QCOMPARE(vault.read(rotatedFastmailRef, false, nullptr).credential, rotatedFastmail);
         stop();
@@ -911,12 +1010,16 @@ private slots:
         QCOMPARE(vault.read(rotatedFastmailRef, false, nullptr).credential, rotatedFastmail);
         QCOMPARE(vault.read(calendarRef, false, nullptr).status, VaultStatus::NotFound);
         QCOMPARE(vault.read(rotatedCalendarRef, false, nullptr).credential, rotatedCalendar);
+        QCOMPARE(vault.read(mailRef, false, nullptr).credential, mail);
+        QCOMPARE(vault.read(filesRef, false, nullptr).credential, webdavCredential);
         QCOMPARE(vault.read(ref, false, nullptr).status, VaultStatus::NotFound);
         QCOMPARE(vault.read(googleRef, false, nullptr).status, VaultStatus::NotFound);
         QCOMPARE(vault.read(microsoftRef, false, nullptr).status, VaultStatus::NotFound);
         QCOMPARE(vault.removeAccount(fastmailRef.accountId, false, nullptr), VaultStatus::Ready);
         QCOMPARE(vault.read(rotatedFastmailRef, false, nullptr).status, VaultStatus::NotFound);
         QCOMPARE(vault.read(rotatedCalendarRef, false, nullptr).status, VaultStatus::NotFound);
+        QCOMPARE(vault.read(mailRef, false, nullptr).status, VaultStatus::NotFound);
+        QCOMPARE(vault.read(filesRef, false, nullptr).status, VaultStatus::NotFound);
         stop();
     }
 };

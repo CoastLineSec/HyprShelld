@@ -115,6 +115,73 @@ QString serviceSnapshot(QJsonArray accounts = {accountWithServices()}) {
     object.insert("serviceModelVersion", 1);
     return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
 }
+QJsonObject emailConnection(const QString &provider = "mailbox") {
+    QString incomingHost = "imap.mailbox.org";
+    QString outgoingHost = "smtp.mailbox.org";
+    int outgoingPort = 465;
+    QString outgoingSecurity = "implicit-tls";
+    if (provider == "icloud") {
+        incomingHost = "imap.mail.me.com";
+        outgoingHost = "smtp.mail.me.com";
+        outgoingPort = 587;
+        outgoingSecurity = "starttls-required";
+    } else if (provider == "nextcloud") {
+        incomingHost = "imap.example.test";
+        outgoingHost = "smtp.example.test";
+        outgoingPort = 587;
+        outgoingSecurity = "starttls-required";
+    }
+    return {{"incoming", QJsonObject{{"protocol", "imap"}, {"host", incomingHost}, {"port", 993},
+                 {"security", "implicit-tls"}, {"loginName", "person@example.test"},
+                 {"authentication", "password"}, {"password", "PRIVATE_SENTINEL"}}},
+        {"outgoing", QJsonObject{{"protocol", "smtp"}, {"host", outgoingHost}, {"port", outgoingPort},
+                 {"security", outgoingSecurity}, {"loginName", "person@example.test"},
+                 {"authentication", "password"}, {"token", "PRIVATE_SENTINEL"}}},
+        {"lastChecked", "2026-09-27T12:00:00.000Z"}, {"grantId", "PRIVATE_SENTINEL"}};
+}
+QJsonObject filesConnection(const QString &provider = "mailbox") {
+    const auto root = provider == "nextcloud"
+        ? QStringLiteral("https://cloud.example.test/remote.php/dav/files/person/")
+        : QStringLiteral("https://dav.mailbox.org/servlet/webdav.infostore/Userstore/");
+    return {{"root", root}, {"loginName", "person@example.test"}, {"displayName", "Files"},
+        {"davCompliance", QJsonArray{"1", "2"}},
+        {"methods", QJsonArray{"GET", "OPTIONS", "PROPFIND"}},
+        {"quotaAvailableBytes", QJsonValue(QJsonValue::Null)},
+        {"quotaUsedBytes", "18446744073709551615"},
+        {"lastChecked", "2026-09-27T12:00:00.000Z"}, {"appPassword", "PRIVATE_SENTINEL"}};
+}
+QJsonObject v2Account(const QString &provider = "mailbox", bool connected = true) {
+    auto row = account();
+    if (provider != "nextcloud") {
+        row.insert("provider", provider);
+        row.insert("server", "");
+        row.insert("identity", "person@example.test");
+        row.insert("displayName", "Service account");
+    }
+    auto emailService = provider == "webdav" ? serviceState("available")
+                                                : serviceState("available", "implemented", "ready");
+    auto filesService = serviceState("available", "implemented", "ready");
+    emailService.insert("consumerState", "off");
+    filesService.insert("consumerState", "off");
+    if (connected) {
+        for (auto *service : {&emailService, &filesService}) {
+            service->insert("authorization", "authorized");
+            service->insert("validation", "valid");
+            service->insert("lastValidated", "2026-09-27T12:00:00.000Z");
+        }
+    }
+    row.insert("services", QJsonObject{{"calendar", serviceState()},
+        {"email", emailService}, {"files", filesService}});
+    row.insert("email", connected ? QJsonValue(emailConnection(provider)) : QJsonValue(QJsonValue::Null));
+    row.insert("files", connected ? QJsonValue(filesConnection(provider)) : QJsonValue(QJsonValue::Null));
+    row.insert("privateGrant", "PRIVATE_SENTINEL");
+    return row;
+}
+QString v2Snapshot(QJsonArray accounts = {v2Account()}) {
+    auto object = QJsonDocument::fromJson(snapshot(accounts).toUtf8()).object();
+    object.insert("serviceModelVersion", 2);
+    return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+}
 QString encoded(const QJsonObject &value) {
     return QString::fromUtf8(QJsonDocument(value).toJson(QJsonDocument::Compact));
 }
@@ -153,7 +220,10 @@ public:
             if (cancellationAccepted && cancellationCompletes) complete(bus, "cancelled");
             bus.send(message.createReply(QVariantList{cancellationAccepted})); return true;
         }
-        if (QStringList{"BeginNextcloud", "BeginGoogle", "BeginMicrosoft", "BeginFastmail", "BeginCalDav", "ConnectCalendars", "CheckCalendars", "SetCalendarSharing", "CheckAccount", "RemoveAccount"}.contains(message.member())) {
+        if (QStringList{"BeginNextcloud", "BeginGoogle", "BeginMicrosoft", "BeginFastmail", "BeginCalDav",
+                "ConnectCalendars", "CheckCalendars", "SetCalendarSharing", "BeginMailPassword", "CheckEmail",
+                "DisconnectEmail", "ConnectFiles", "CheckFiles", "DisconnectFiles", "CheckAccount", "RemoveAccount"}
+                .contains(message.member())) {
             args = message.arguments(); requestId = args.value(0).toString(); owner = message.service();
             if (!admissionError.isEmpty()) {
                 bus.send(message.createErrorReply(name + "." + admissionError, "PRIVATE_ERROR_SENTINEL"));
@@ -377,7 +447,7 @@ private slots:
         const auto retained = client.accounts();
         auto object = QJsonDocument::fromJson(service_.current.toUtf8()).object();
         if (kind == "version-type") object.insert("serviceModelVersion", "1");
-        else if (kind == "version-value") object.insert("serviceModelVersion", 2);
+        else if (kind == "version-value") object.insert("serviceModelVersion", 3);
         else {
             auto rows = object.value("accounts").toArray(); auto row = rows.first().toObject();
             if (kind == "services-type") row.insert("services", QJsonArray{});
@@ -391,6 +461,311 @@ private slots:
         QTRY_VERIFY(!client.available());
         QCOMPARE(client.serviceModelVersion(), 1);
         QCOMPARE(client.accounts(), retained);
+    }
+    void serviceModelV2ProjectsMailAndFilesWithoutSecrets() {
+        service_.current = v2Snapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        QCOMPARE(client.serviceModelVersion(), 2);
+        const auto projected = client.accounts().first().toMap();
+        const auto email = projected.value("email").toMap();
+        QCOMPARE(email.size(), 3);
+        QCOMPARE(email.value("incoming").toMap().value("protocol").toString(), QString("imap"));
+        QCOMPARE(email.value("incoming").toMap().value("port").toInt(), 993);
+        QCOMPARE(email.value("outgoing").toMap().value("host").toString(), QString("smtp.mailbox.org"));
+        QVERIFY(!email.value("incoming").toMap().contains("password"));
+        QVERIFY(!email.value("outgoing").toMap().contains("token"));
+        const auto files = projected.value("files").toMap();
+        QCOMPARE(files.size(), 8);
+        QCOMPARE(files.value("root").toString(),
+            QString("https://dav.mailbox.org/servlet/webdav.infostore/Userstore/"));
+        QCOMPARE(files.value("quotaAvailableBytes").toString(), QString{});
+        QCOMPARE(files.value("quotaUsedBytes").toString(), QString("18446744073709551615"));
+        QVERIFY(!files.contains("appPassword"));
+        const auto services = projected.value("services").toMap();
+        for (const auto &serviceName : {QStringLiteral("email"), QStringLiteral("files")}) {
+            const auto service = services.value(serviceName).toMap();
+            QVERIFY(!service.value("consumerEnabled").toBool());
+            QCOMPARE(service.value("consumerState").toString(), QString("off"));
+            QCOMPARE(service.value("syncHealth").toString(), QString("not-running"));
+        }
+        const auto serialized = QJsonDocument::fromVariant(client.accounts()).toJson();
+        QVERIFY(!serialized.contains("PRIVATE_SENTINEL"));
+        QVERIFY(service_.methods.isEmpty()); QVERIFY(opened_.isEmpty());
+    }
+    void serviceModelV2AcceptsTheClosedConnectionErrorVocabulary() {
+        service_.current = v2Snapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        for (const auto &code : QStringList{"dependency-unavailable", "tls-error", "starttls-unavailable",
+                 "authentication-rejected", "authentication-method-unavailable", "protocol-error", "timed-out",
+                 "credentials-rejected", "access-denied", "discovery-unavailable", "network", "tls",
+                 "invalid-response", "unsafe-endpoint", "server-unavailable", "invalid-credentials",
+                 "invalid-server", "credentials-missing", "cleanup-required", "vault-unavailable",
+                 "vault-cancelled", "vault-error", "invalid-request", "cancelled"}) {
+            auto object = QJsonDocument::fromJson(v2Snapshot().toUtf8()).object();
+            auto rows = object.value("accounts").toArray();
+            auto row = rows.first().toObject();
+            auto services = row.value("services").toObject();
+            auto email = services.value("email").toObject();
+            email.insert("connectionErrorCode", code);
+            services.insert("email", email); row.insert("services", services);
+            rows.replace(0, row); object.insert("accounts", rows);
+            service_.current = encoded(object); QVERIFY(service_.publish(server_));
+            QTRY_COMPARE(client.accounts().first().toMap().value("services").toMap()
+                .value("email").toMap().value("connectionErrorCode").toString(), code);
+            QVERIFY(client.available());
+        }
+    }
+    void serviceModelV2AddsOnlyTheApprovedProviderIdentities() {
+        service_.current = v2Snapshot({v2Account("synology")});
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        for (const auto &provider : QStringList{"synology", "custom", "webdav"}) {
+            auto row = v2Account(provider);
+            if (provider == "webdav") row.insert("email", QJsonValue(QJsonValue::Null));
+            service_.current = v2Snapshot({row});
+            QVERIFY(service_.publish(server_));
+            QTRY_COMPARE(client.accounts().first().toMap().value("provider").toString(), provider);
+            QVERIFY(!client.accounts().first().toMap().value("files").toMap().isEmpty());
+        }
+        const auto retained = client.accounts();
+        auto row = v2Account("synology", false);
+        row.insert("calendarOnly", true);
+        service_.current = v2Snapshot({row}); QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(!client.available());
+        QCOMPARE(client.accounts(), retained);
+    }
+    void malformedServiceModelV2ConnectionRetainsLastGoodSnapshot() {
+        service_.current = v2Snapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        const auto retained = client.accounts();
+        for (const auto &kind : QStringList{"missing-email", "missing-files", "email-protocol", "email-host",
+                 "email-port-zero", "email-port-fraction", "email-security", "email-authentication",
+                 "email-login-control", "email-time", "files-http", "files-credentials", "files-oversized",
+                 "files-quota-number", "files-quota-overflow", "files-quota-leading-zero",
+                 "files-quota-missing", "files-method-order", "files-method-unknown", "files-compliance-control", "files-time",
+                 "email-consumer-enabled", "files-consumer-state", "empty-service-primary",
+                 "nextcloud-files-login-mismatch", "calendar-probe-error", "legacy-email-probe-error"}) {
+            if (!client.available()) {
+                service_.current = v2Snapshot(); QVERIFY(service_.publish(server_));
+                QTRY_VERIFY(client.available());
+            }
+            auto object = QJsonDocument::fromJson(v2Snapshot().toUtf8()).object();
+            auto rows = object.value("accounts").toArray();
+            auto row = rows.first().toObject();
+            if (kind == "legacy-email-probe-error") {
+                object = QJsonDocument::fromJson(serviceSnapshot().toUtf8()).object();
+                rows = object.value("accounts").toArray();
+                row = rows.first().toObject();
+                auto services = row.value("services").toObject();
+                auto email = services.value("email").toObject();
+                email.insert("connectionErrorCode", "unsafe-endpoint");
+                services.insert("email", email);
+                row.insert("services", services);
+            } else if (kind == "calendar-probe-error") {
+                auto services = row.value("services").toObject();
+                auto calendar = services.value("calendar").toObject();
+                calendar.insert("connectionErrorCode", "protocol-error");
+                services.insert("calendar", calendar);
+                row.insert("services", services);
+            } else if (kind == "empty-service-primary") {
+                row.insert("email", QJsonValue(QJsonValue::Null));
+                row.insert("files", QJsonValue(QJsonValue::Null));
+            } else if (kind == "nextcloud-files-login-mismatch") {
+                row = v2Account("nextcloud");
+                auto files = row.value("files").toObject();
+                files.insert("loginName", "another-person");
+                row.insert("files", files);
+            } else if (kind == "missing-email" || kind == "missing-files") {
+                row.remove(kind.mid(QStringLiteral("missing-").size()));
+            } else if (kind.startsWith("email-consumer") || kind.startsWith("files-consumer")) {
+                auto services = row.value("services").toObject();
+                const auto serviceName = kind.startsWith("email") ? QStringLiteral("email") : QStringLiteral("files");
+                auto service = services.value(serviceName).toObject();
+                if (kind == "email-consumer-enabled") service.insert("consumerEnabled", true);
+                else service.insert("consumerState", "active");
+                services.insert(serviceName, service);
+                row.insert("services", services);
+            } else if (kind.startsWith("email-")) {
+                auto email = row.value("email").toObject();
+                auto incoming = email.value("incoming").toObject();
+                if (kind == "email-protocol") incoming.insert("protocol", "pop3");
+                else if (kind == "email-host") incoming.insert("host", QString(254, u'a'));
+                else if (kind == "email-port-zero") incoming.insert("port", 0);
+                else if (kind == "email-port-fraction") incoming.insert("port", 993.5);
+                else if (kind == "email-security") incoming.insert("security", "none");
+                else if (kind == "email-authentication") incoming.insert("authentication", "oauth2");
+                else if (kind == "email-login-control") incoming.insert("loginName", "person\nsecret");
+                else if (kind == "email-time") email.insert("lastChecked", "yesterday");
+                email.insert("incoming", incoming);
+                row.insert("email", email);
+            } else {
+                auto files = row.value("files").toObject();
+                if (kind == "files-http") files.insert("root", "http://dav.mailbox.org/");
+                else if (kind == "files-credentials") files.insert("root", "https://user:secret@dav.mailbox.org/");
+                else if (kind == "files-oversized") files.insert("root", "https://dav.example.test/" + QString(4096, u'a'));
+                else if (kind == "files-quota-number") files.insert("quotaAvailableBytes", 42);
+                else if (kind == "files-quota-overflow") files.insert("quotaAvailableBytes", "18446744073709551616");
+                else if (kind == "files-quota-leading-zero") files.insert("quotaAvailableBytes", "01");
+                else if (kind == "files-quota-missing") files.remove("quotaAvailableBytes");
+                else if (kind == "files-method-order") files.insert("methods", QJsonArray{"PROPFIND", "GET"});
+                else if (kind == "files-method-unknown") files.insert("methods", QJsonArray{"CONNECT"});
+                else if (kind == "files-compliance-control") files.insert("davCompliance", QJsonArray{"1\nsecret"});
+                else if (kind == "files-time") files.insert("lastChecked", "tomorrow");
+                row.insert("files", files);
+            }
+            rows.replace(0, row); object.insert("accounts", rows);
+            service_.current = encoded(object); QVERIFY(service_.publish(server_));
+            QTRY_VERIFY(!client.available());
+            QCOMPARE(client.serviceModelVersion(), 2);
+            QCOMPARE(client.accounts(), retained);
+            QVERIFY2(!client.errorMessage().contains("secret", Qt::CaseInsensitive), qPrintable(kind));
+        }
+        QVERIFY(service_.methods.isEmpty()); QVERIFY(opened_.isEmpty());
+    }
+    void mailPasswordDispatchIsTypedSecretSafeAndOwnerBound() {
+        service_.current = v2Snapshot({});
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        client.beginMailPassword({}, "icloud", "imap.mail.me.com", 993, "implicit-tls",
+            "person@example.test", "INCOMING_PRIVATE_SENTINEL", "smtp.mail.me.com", 587,
+            "starttls-required", "person@example.test", "OUTGOING_PRIVATE_SENTINEL");
+        QTRY_COMPARE(service_.methods, QStringList{"BeginMailPassword"});
+        QCOMPARE(service_.args.mid(1), QVariantList({QString{}, QString("icloud"), QString("imap.mail.me.com"),
+            993, QString("implicit-tls"), QString("person@example.test"), QString("INCOMING_PRIVATE_SENTINEL"),
+            QString("smtp.mail.me.com"), 587, QString("starttls-required"),
+            QString("person@example.test"), QString("OUTGOING_PRIVATE_SENTINEL")}));
+        QVERIFY(service_.complete(bus_)); QTest::qWait(20);
+        QVERIFY(client.busy()); QVERIFY(client.notice().isEmpty());
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.notice().contains("No messages were downloaded"));
+        QVERIFY(!client.notice().contains("SENTINEL"));
+        QVERIFY(!client.errorMessage().contains("SENTINEL"));
+    }
+    void mailPasswordValidationRejectsUnsafeOrMismatchedRequests() {
+        service_.current = v2Snapshot({});
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        client.beginMailPassword({}, "nextcloud", "imap.example.test", 993, "implicit-tls", "user", "secret",
+            "smtp.example.test", 587, "starttls-required", "user", "secret");
+        client.beginMailPassword({}, "icloud", "imap.mail.me.com", 0, "implicit-tls", "user", "secret",
+            "smtp.mail.me.com", 587, "starttls-required", "user", "secret");
+        client.beginMailPassword({}, "icloud", "user@imap.mail.me.com", 993, "implicit-tls", "user", "secret",
+            "smtp.mail.me.com", 587, "starttls-required", "user", "secret");
+        client.beginMailPassword({}, "icloud", "imap.mail.me.com", 993, "none", "user", "secret",
+            "smtp.mail.me.com", 587, "starttls-required", "user", "secret");
+        client.beginMailPassword({}, "icloud", "imap.mail.me.com", 993, "implicit-tls", "user:secret", "secret",
+            "smtp.mail.me.com", 587, "starttls-required", "user", "secret");
+        client.beginMailPassword({}, "icloud", "imap.mail.me.com", 993, "implicit-tls", "user", "secret",
+            "smtp.mail.me.com", 465, "implicit-tls", "user", "secret");
+        QTest::qWait(20); QVERIFY(service_.methods.isEmpty());
+
+        service_.current = v2Snapshot({v2Account("nextcloud", false)}); QVERIFY(service_.publish(server_));
+        QTRY_COMPARE(client.accounts().size(), 1);
+        QTRY_COMPARE(client.accounts().first().toMap().value("provider").toString(), QString("nextcloud"));
+        client.beginMailPassword(accountId, "nextcloud", "imap.example.test", 993, "implicit-tls",
+            "person@example.test", "INCOMING_PRIVATE_SENTINEL", "smtp.example.test", 587,
+            "starttls-required", "person@example.test", "OUTGOING_PRIVATE_SENTINEL");
+        QTRY_COMPARE(service_.methods, QStringList{"BeginMailPassword"});
+        QCOMPARE(service_.args.at(1).toString(), accountId);
+        QCOMPARE(service_.args.at(2).toString(), QString("nextcloud"));
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+    }
+    void filesConnectionDispatchNormalizesEndpointsAndRejectsUnsafeInput() {
+        service_.current = v2Snapshot({});
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        for (const auto &endpoint : {QString("http://dav.example.test/root"),
+                 QString("https://user:secret@dav.example.test/root"),
+                 QString("https://dav.example.test/root?token=secret"),
+                 QString("https://dav.example.test/root%2fsecret"),
+                 QString("https://dav.example.test/") + QString(4096, u'a')})
+            client.connectFiles({}, "custom", endpoint, "person@example.test", "PRIVATE_SENTINEL");
+        client.connectFiles({}, "custom", "https://dav.example.test/root", "person:secret", "PRIVATE_SENTINEL");
+        client.connectFiles({}, "nextcloud", {}, {}, {});
+        QTest::qWait(20); QVERIFY(service_.methods.isEmpty());
+
+        client.connectFiles({}, "custom", "https://DAV.example.test/root", "person@example.test", "PRIVATE_SENTINEL");
+        QTRY_COMPARE(service_.methods, QStringList{"ConnectFiles"});
+        QCOMPARE(service_.args.mid(1), QVariantList({QString{}, QString("webdav"),
+            QString("https://dav.example.test/root/"), QString("person@example.test"), QString("PRIVATE_SENTINEL")}));
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.notice().contains("No files were listed"));
+        QVERIFY(!client.notice().contains("PRIVATE_SENTINEL"));
+
+        client.connectFiles({}, "mailbox", {}, "person@example.test", "PRIVATE_SENTINEL");
+        QTRY_COMPARE(service_.methods.size(), 2);
+        QCOMPARE(service_.args.mid(1), QVariantList({QString{}, QString("mailbox"), QString{},
+            QString("person@example.test"), QString("PRIVATE_SENTINEL")}));
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+
+        service_.current = v2Snapshot({v2Account("nextcloud", false)}); QVERIFY(service_.publish(server_));
+        QTRY_COMPARE(client.accounts().size(), 1);
+        QTRY_COMPARE(client.accounts().first().toMap().value("provider").toString(), QString("nextcloud"));
+        client.connectFiles(accountId, "nextcloud", {}, {}, {});
+        QTRY_COMPARE(service_.methods.size(), 3);
+        QCOMPARE(service_.args.mid(1), QVariantList({accountId, QString("nextcloud"), QString{}, QString{}, QString{}}));
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+    }
+    void serviceConnectionChecksAndDisconnectsUseSavedState() {
+        service_.current = v2Snapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        client.checkEmail(accountId); QTRY_COMPARE(service_.methods, QStringList{"CheckEmail"});
+        QCOMPARE(service_.args.mid(1), QVariantList({accountId}));
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.notice().contains("No messages were downloaded"));
+
+        client.checkFiles(accountId); QTRY_COMPARE(service_.methods.size(), 2);
+        QCOMPARE(service_.args.mid(1), QVariantList({accountId}));
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.notice().contains("No files were listed"));
+
+        client.disconnectEmail(accountId); QTRY_COMPARE(service_.methods.size(), 3);
+        QCOMPARE(service_.methods.last(), QString("DisconnectEmail"));
+        client.cancel(); client.setActive(false); QTest::qWait(20);
+        QVERIFY(!service_.methods.contains("Cancel")); QVERIFY(client.busy());
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.notice().contains("No messages or provider data were deleted"));
+
+        client.setActive(true); QTRY_VERIFY(client.available());
+        client.disconnectFiles(accountId); QTRY_COMPARE(service_.methods.last(), QString("DisconnectFiles"));
+        const auto calls = service_.snapshotCalls;
+        auto *deadline = client.findChild<QTimer *>("accountOperationDeadline");
+        QVERIFY(deadline); QVERIFY(QMetaObject::invokeMethod(deadline, "timeout", Qt::DirectConnection));
+        QTRY_VERIFY(service_.snapshotCalls > calls); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.errorMessage().contains("not cancelled"));
+        QVERIFY(!service_.methods.contains("Cancel"));
+        QVERIFY(service_.complete(server_)); QTest::qWait(20);
+        QVERIFY(client.notice().isEmpty());
+    }
+    void serviceProbeErrorsAreSpecificAndSecretFree() {
+        service_.current = v2Snapshot({});
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        const QList<QPair<QString, QString>> cases{
+            {"starttls-unavailable", "STARTTLS"},
+            {"authentication-method-unavailable", "password authentication"},
+            {"authentication-rejected", "app password"},
+            {"protocol-error", "protocol response"},
+            {"tls", "certificate"},
+            {"unsafe-endpoint", "unsafe sign-in endpoint"},
+            {"discovery-unavailable", "service collection"},
+            {"invalid-response", "server response"}};
+        for (const auto &[code, expected] : cases) {
+            client.beginMailPassword({}, "icloud", "imap.mail.me.com", 993, "implicit-tls",
+                "person@example.test", "PRIVATE_SENTINEL", "smtp.mail.me.com", 587,
+                "starttls-required", "person@example.test", "PRIVATE_SENTINEL");
+            QTRY_VERIFY(!service_.requestId.isEmpty());
+            QVERIFY(service_.complete(server_, code)); QTRY_VERIFY(!client.busy());
+            QVERIFY2(client.errorMessage().contains(expected, Qt::CaseInsensitive),
+                qPrintable(client.errorMessage()));
+            QVERIFY(!client.errorMessage().contains("PRIVATE_SENTINEL"));
+            QVERIFY(client.notice().isEmpty());
+            service_.requestId.clear();
+        }
     }
     void sharingProjectionIsBoundedNativeOnlyAndSecretFree() {
         service_.current = encoded(sharedSnapshot());

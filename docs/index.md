@@ -25,9 +25,8 @@ already installed, open [Settings basics](settings.md) or choose a topic below.
 - [Bar](bar.md) — size, borders, spacing, and workspace-switcher presentation.
 - [Time](time.md) — shared 12/24-hour and regional formatting, AM/PM, and
   seconds together on one page.
-- [Online Accounts](online-accounts.md) — connect, verify, retain and remove
-  accounts and supported calendar connections securely, with provider availability
-  explained in Settings.
+- [Online Accounts](online-accounts.md) — connect provider accounts and manage
+  independent Calendar, Email and WebDAV Files access securely.
 - [Lock & Login](lock-login.md) — a coordinated layout, background treatment,
   shared typography, manual/automatic locking and optional public login appearance.
 - [Searchd](launcher.md) — Full launcher and Search bar, applications,

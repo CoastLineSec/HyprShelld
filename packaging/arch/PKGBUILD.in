@@ -79,7 +79,7 @@ check() {
   ctest --test-dir "$srcdir/native-login-build" --output-on-failure
   QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
     ctest --test-dir "$srcdir/build" --output-on-failure \
-    -R '^(account-store|accounts-provider|accounts-service|accounts-client|accounts-dbus|accounts-eds-module|credential-vault|google-crypto|google-callback|google-provider|microsoft-crypto|microsoft-provider|fastmail-provider|caldav-provider|calendar-event|config-store|lock-presentation|lock-controls|lock-process|lock-request|idle-lock|login-.*|color-core|color-config|color-picker|color-service|color-client|colord-dbus|colors-cli|searchd-core|searchd-extraction-process|dbus-contract|systemd-unit-contract|systemd-unit-syntax|hyprland-contract-schema|hyprland-settings-coverage|arch-package-contract|manual-install|staged-install)$'
+    -R '^(account-store|accounts-provider|accounts-service|accounts-client|accounts-dbus|accounts-eds-module|credential-vault|google-crypto|google-callback|google-provider|microsoft-crypto|microsoft-provider|fastmail-provider|caldav-provider|mail-probe|webdav-provider|calendar-event|config-store|lock-presentation|lock-controls|lock-process|lock-request|idle-lock|login-.*|color-core|color-config|color-picker|color-service|color-client|colord-dbus|colors-cli|searchd-core|searchd-extraction-process|dbus-contract|systemd-unit-contract|systemd-unit-syntax|hyprland-contract-schema|hyprland-settings-coverage|arch-package-contract|manual-install|staged-install)$'
 }
 
 package_hyprshelld() {

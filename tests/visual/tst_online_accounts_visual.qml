@@ -69,6 +69,35 @@ TestCase {
                 syncHealth: consumerState === "active" ? "unknown" : consumerState === "pause-unconfirmed" ? "degraded" : "not-running"}),
             email: service({providerCapability: "available"}), files: service({providerCapability: "conditional"})};
     }
+    function standardsServices(connected = false) {
+        return {calendar: service({providerCapability: "not-offered"}),
+            email: service({providerCapability: "available", implementation: "implemented", readiness: "ready",
+                authorization: connected ? "authorized" : "not-authorized", validation: connected ? "valid" : "not-checked",
+                lastValidated: connected ? "2026-09-27T16:30:00.000Z" : ""}),
+            files: service({providerCapability: "available", implementation: "implemented", readiness: "ready",
+                authorization: connected ? "authorized" : "not-authorized", validation: connected ? "valid" : "not-checked",
+                lastValidated: connected ? "2026-09-27T16:31:00.000Z" : ""})};
+    }
+    function standardsAccount(provider = "mailbox", connected = false, rtl = false) {
+        const value = {id: "standards", provider,
+            identity: "sample@example.invalid", displayName: rtl ? "حساب تجريبي" : "sample@example.invalid",
+            server: provider === "nextcloud" ? "https://cloud.example.com/nextcloud" : "",
+            status: "saved", lastChecked: "2026-09-27T16:30:00.000Z", busy: false, removalPending: false,
+            services: standardsServices(connected)};
+        if (connected) {
+            value.email = {incoming: {protocol: "imap", host: "imap.mailbox.org", port: 993,
+                    security: "implicit-tls", loginName: "sample@example.invalid", authentication: "PLAIN"},
+                outgoing: {protocol: "smtp", host: "smtp.mailbox.org", port: 465,
+                    security: "implicit-tls", loginName: "sample@example.invalid", authentication: "LOGIN"},
+                lastChecked: "2026-09-27T16:30:00.000Z"};
+            value.files = {root: "https://dav.mailbox.org/servlet/webdav.infostore/Userstore/",
+                loginName: "sample@example.invalid", displayName: rtl ? "ملفات الحساب" : "Account files",
+                davCompliance: ["1", "3", "extended-mkcol"], methods: ["OPTIONS", "PROPFIND"],
+                quotaAvailableBytes: "9007199254740993", quotaUsedBytes: "34359738368",
+                lastChecked: "2026-09-27T16:31:00.000Z"};
+        }
+        return value;
+    }
     function test_capture_data() {
         const rows = [];
         for (const mode of ["light", "dark"])
@@ -76,7 +105,9 @@ TestCase {
                 "microsoft-add", "microsoft-unavailable", "microsoft-details", "microsoft-policy",
                 "fastmail-add", "fastmail-unavailable", "fastmail-details", "fastmail-renewal", "choose", "choose-compact",
                 "icloud-add", "yahoo-add", "caldav-add", "calendar-details", "calendar-working", "calendar-unavailable", "fastmail-calendar",
-                "sharing-disclosure", "sharing-pause", "sharing-unconfirmed", "sharing-backend", "sharing-storage", "sharing-active"])
+                "sharing-disclosure", "sharing-pause", "sharing-unconfirmed", "sharing-backend", "sharing-storage", "sharing-active",
+                "standards-overview", "standards-choose", "email-connect", "email-separate", "email-details",
+                "files-connect", "files-nextcloud", "files-details", "service-disconnect"])
                 for (const rtl of [false, true])
                     rows.push({tag: mode + "-" + state + (rtl ? "-rtl" : "-ltr"), mode, state, rtl});
         return rows;
@@ -84,14 +115,19 @@ TestCase {
     function test_capture(data) {
         ShellTheme.previewMode = data.mode;
         const window = createTemporaryObject(harness, testCase, {
-            width: data.state === "empty" || data.state === "accounts" || data.state === "choose" || data.state === "services-overview" ? 720 : 423,
-            height: data.state === "empty" || data.state === "accounts" || data.state === "choose" || data.state === "services-overview" ? 900 : 480
+            width: data.state === "empty" || data.state === "accounts" || data.state === "choose" || data.state === "services-overview"
+                || data.state === "standards-overview" || data.state === "standards-choose" ? 720 : 423,
+            height: data.state === "empty" || data.state === "accounts" || data.state === "choose" || data.state === "services-overview"
+                || data.state === "standards-overview" || data.state === "standards-choose" ? 900 : 480
         });
         verify(window !== null);
         window.page.LayoutMirroring.enabled = data.rtl;
         window.page.LayoutMirroring.childrenInherit = true;
         window.page.caldavAvailable = true;
         window.page.calendarSharingAvailable = true;
+        const standardsState = ["standards-overview", "standards-choose", "email-connect", "email-separate", "email-details",
+            "files-connect", "files-nextcloud", "files-details", "service-disconnect"].indexOf(data.state) >= 0;
+        window.page.serviceModelVersion = standardsState ? 2 : 1;
         if (data.state !== "empty") window.page.accounts = [{
             id: "example", provider: "nextcloud", identity: data.rtl ? "مستخدم-تجريبي" : "sample-user",
             displayName: data.rtl ? "حساب تجريبي" : "Sample User", server: "https://cloud.example.com/nextcloud",
@@ -147,8 +183,36 @@ TestCase {
             });
             window.page.accounts = [stored];
         }
+        if (standardsState && data.state !== "standards-choose") {
+            const provider = data.state === "files-nextcloud" ? "nextcloud" : "mailbox";
+            const connected = ["standards-overview", "email-details", "files-details", "service-disconnect"].indexOf(data.state) >= 0;
+            window.page.accounts = [standardsAccount(provider, connected, data.rtl)];
+        }
         waitForRendering(window.page); wait(100);
-        if (data.state === "details" || data.state === "google-details" || data.state === "microsoft-details" || data.state === "fastmail-details") {
+        if (data.state === "standards-overview" || data.state === "email-details" || data.state === "files-details") {
+            const scroll = findChild(window, "onlineAccountsScroll");
+            const card = findChild(window, data.state === "files-details" ? "onlineAccountsFilesService" : "onlineAccountsEmailService");
+            scroll.contentItem.contentY = Math.max(0, card.mapToItem(scroll.contentItem.contentItem, 0, 0).y - 48);
+        } else if (data.state === "standards-choose") {
+            window.page.openAdd("");
+            tryCompare(findChild(window, "onlineAccountsAddDialog"), "opened", true);
+        } else if (data.state === "email-connect" || data.state === "email-separate") {
+            window.page.openEmail(window.page.accounts[0]);
+            const dialog = findChild(window, "onlineAccountsMailDialog"); tryCompare(dialog, "opened", true);
+            findChild(window, "onlineAccountsIncomingPassword").text = "synthetic-app-password";
+            if (data.state === "email-separate") {
+                findChild(window, "onlineAccountsSeparateOutgoing").checked = true;
+                findChild(window, "onlineAccountsOutgoingLogin").text = "smtp-user@example.invalid";
+                findChild(window, "onlineAccountsOutgoingPassword").text = "synthetic-smtp-password";
+            }
+        } else if (data.state === "files-connect" || data.state === "files-nextcloud") {
+            window.page.openFiles(window.page.accounts[0]);
+            const dialog = findChild(window, "onlineAccountsFilesDialog"); tryCompare(dialog, "opened", true);
+            if (data.state === "files-connect") findChild(window, "onlineAccountsWebDavPassword").text = "synthetic-app-password";
+        } else if (data.state === "service-disconnect") {
+            window.page.requestServiceDisconnect("email");
+            tryCompare(findChild(window, "onlineAccountsServiceDisconnectDialog"), "opened", true);
+        } else if (data.state === "details" || data.state === "google-details" || data.state === "microsoft-details" || data.state === "fastmail-details") {
             const scroll = findChild(window, "onlineAccountsScroll");
             scroll.contentItem.contentY = scroll.contentItem.contentHeight - scroll.availableHeight;
         } else if (data.state === "services-overview") {
@@ -179,7 +243,7 @@ TestCase {
             window.page.openAdd("");
             findChild(window, "onlineAccountsProvider").currentIndex = 3;
             tryCompare(findChild(window, "onlineAccountsAddDialog"), "opened", true);
-            findChild(window, "onlineAccountsAddDialog").fastmailCalendar = false;
+            findChild(window, "onlineAccountsAddDialog").selectedKind = "account";
             findChild(window, "onlineAccountsAddDialog").reviewing = true;
         } else if (data.state === "choose" || data.state === "choose-compact") {
             window.page.openAdd("");
@@ -188,7 +252,8 @@ TestCase {
             window.page.caldavAvailable = data.state !== "calendar-unavailable";
             window.page.openAdd("");
             const dialog = findChild(window, "onlineAccountsAddDialog"); tryCompare(dialog, "opened", true);
-            findChild(window, "onlineAccountsProvider").currentIndex = data.state === "fastmail-calendar" ? 3 : data.state === "yahoo-add" ? 5 : data.state === "caldav-add" ? 6 : 4;
+            findChild(window, "onlineAccountsProvider").currentIndex = data.state === "fastmail-calendar" ? 3 : data.state === "yahoo-add" ? 5 : data.state === "caldav-add" ? 9 : 4;
+            if (data.state === "fastmail-calendar") dialog.selectedKind = "calendar";
             dialog.reviewing = true;
             findChild(window, "onlineAccountsCalDavLogin").text = "sample@example.invalid";
             findChild(window, "onlineAccountsServerInput").text = "https://calendar.example.test/dav";

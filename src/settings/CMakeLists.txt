@@ -28,6 +28,8 @@ qt_add_qml_module(
     URI HyprShelld.Settings
     QML_FILES
         Main.qml
+        AccountFilesDialog.qml
+        AccountMailDialog.qml
         AccountProviderIcon.qml
         AccountProviderPicker.qml
         AccountServiceCard.qml

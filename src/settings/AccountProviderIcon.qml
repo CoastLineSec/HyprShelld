@@ -16,6 +16,8 @@ Item {
     readonly property int rasterSize: Math.ceil(tileSize * Math.max(1, Screen.devicePixelRatio))
     readonly property color tileColor: provider === "nextcloud" ? "#0082c9"
         : provider === "yahoo" ? "#6001d2"
+        : provider === "mailbox" ? "#f2a900"
+        : provider === "synology" ? "#465461"
         : provider === "caldav" || logoSource.toString().length === 0 ? ShellTheme.primaryContainer : "#ffffff"
     // Raster assets already include clear space. Transparent marks need an inset.
     readonly property real logoInset: provider === "google" || provider === "microsoft" ? 0.2
@@ -161,10 +163,75 @@ Item {
             }
         }
     }
+    Loader {
+        objectName: "accountProviderStandards"
+        anchors.centerIn: parent
+        width: 40
+        height: 40
+        scale: root.tileSize / 40
+        active: root.provider === "mailbox" || root.provider === "synology"
+            || root.provider === "custom" || root.provider === "webdav"
+        visible: active
+        sourceComponent: Component {
+            Item {
+                Accessible.ignored: true
+                // The cards already carry provider text. These simple marks
+                // identify the service class without pretending to be an
+                // upstream trademark asset.
+                Rectangle {
+                    visible: root.provider === "mailbox"
+                    x: 7; y: 11; width: 26; height: 19; radius: 4
+                    color: "transparent"; border.width: 2.2; border.color: "#ffffff"
+                    Rectangle {
+                        x: 3; y: 4; width: 18; height: 2; radius: 1
+                        rotation: 29; transformOrigin: Item.Left
+                        color: "#ffffff"
+                    }
+                    Rectangle {
+                        x: 21; y: 4; width: 18; height: 2; radius: 1
+                        rotation: 151; transformOrigin: Item.Left
+                        color: "#ffffff"
+                    }
+                }
+                Item {
+                    visible: root.provider === "synology"
+                    anchors.fill: parent
+                    Repeater {
+                        model: 2
+                        Rectangle {
+                            required property int index
+                            x: 7; y: 8 + index * 13; width: 26; height: 10; radius: 3
+                            color: "transparent"; border.width: 2; border.color: "#ffffff"
+                            Rectangle { x: 5; anchors.verticalCenter: parent.verticalCenter; width: 4; height: 4; radius: 2; color: "#62d7e8" }
+                            Rectangle { x: 13; anchors.verticalCenter: parent.verticalCenter; width: 8; height: 2; radius: 1; color: "#ffffff" }
+                        }
+                    }
+                }
+                Item {
+                    visible: root.provider === "custom" || root.provider === "webdav"
+                    anchors.fill: parent
+                    Repeater {
+                        model: 3
+                        Rectangle {
+                            required property int index
+                            x: index === 0 ? 6 : 27; y: index === 2 ? 27 : 8
+                            width: 8; height: 8; radius: 4
+                            color: ShellTheme.primaryContainerForeground
+                        }
+                    }
+                    Rectangle { x: 12; y: 11; width: 17; height: 2; rotation: 18; color: ShellTheme.primaryContainerForeground }
+                    Rectangle { x: 12; y: 25; width: 17; height: 2; rotation: -27; color: ShellTheme.primaryContainerForeground }
+                    Rectangle { x: 29; y: 14; width: 2; height: 15; color: ShellTheme.primaryContainerForeground }
+                }
+            }
+        }
+    }
     Rectangle {
         objectName: "accountProviderFallback"
         anchors.fill: tile
         visible: root.logoSource.toString().length === 0 && root.provider !== "caldav"
+            && root.provider !== "mailbox" && root.provider !== "synology" && root.provider !== "custom"
+            && root.provider !== "webdav"
         radius: root.tileRadius
         color: ShellTheme.primaryContainer
         Label {

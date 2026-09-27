@@ -5,6 +5,10 @@
 #include "accountsd/microsoft_provider.h"
 #include "accountsd/fastmail_provider.h"
 #include "accountsd/caldav_provider.h"
+#include "accountsd/mail_probe.h"
+#include "accountsd/mail_types.h"
+#include "accountsd/webdav_provider.h"
+#include "accountsd/webdav_types.h"
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -97,6 +101,29 @@ public:
     }
     int size() { QMutexLocker lock(&mutex); return items.size(); }
 };
+class FakeMailProbeBackend final : public MailProbeBackend {
+public:
+    std::atomic<MailProbeStatus> status{MailProbeStatus::Ready};
+    std::atomic<bool> hold{false}, entered{false};
+    QMutex mutex;
+    QList<MailConnection> requests;
+    QList<QByteArray> passwords;
+
+    MailProbeResult probe(const MailConnection &connection, QByteArrayView password,
+                          GCancellable *, int) override {
+        {
+            QMutexLocker lock(&mutex);
+            requests.append(connection);
+            passwords.append(password.toByteArray());
+        }
+        entered = true;
+        while (hold) QThread::msleep(1);
+        const auto result = status.load();
+        return {result, result == MailProbeStatus::Ready ? QStringLiteral("PLAIN") : QString(),
+                QDateTime::currentDateTimeUtc()};
+    }
+    int count() { QMutexLocker lock(&mutex); return requests.size(); }
+};
 }
 
 class AccountsServiceTest final : public QObject {
@@ -108,6 +135,9 @@ class AccountsServiceTest final : public QObject {
     std::unique_ptr<MicrosoftProvider> microsoft_;
     std::unique_ptr<FastmailProvider> fastmail_;
     std::unique_ptr<CalDavProvider> caldav_;
+    std::shared_ptr<FakeMailProbeBackend> mailBackend_;
+    std::shared_ptr<MailProbe> mailProbe_;
+    std::unique_ptr<WebDavProvider> webdav_;
     std::shared_ptr<FakeVault> vault_;
     std::unique_ptr<AccountsService> service_;
     QString path_;
@@ -133,7 +163,7 @@ class AccountsServiceTest final : public QObject {
         return *binding;
     }
     void createService() {
-        service_ = std::make_unique<AccountsService>(QDBusConnection("no-session"), path_, vault_, provider_.get(), nullptr, google_.get(), microsoft_.get(), fastmail_.get(), caldav_.get());
+        service_ = std::make_unique<AccountsService>(QDBusConnection("no-session"), path_, vault_, provider_.get(), nullptr, google_.get(), microsoft_.get(), fastmail_.get(), caldav_.get(), mailProbe_, webdav_.get());
     }
     static CalDavDiscovery calendarDiscovery(const QString &preset = "caldav", const QString &identity = "alice") {
         const auto server = CalDavProvider::canonicalServer(preset,
@@ -225,6 +255,30 @@ class AccountsServiceTest final : public QObject {
         QTRY_COMPARE(completed.size(), 1);
         QCOMPARE(completed[0][2].toString(), QString());
     }
+    void addFastmailMail(const QString &accountId = {}, bool shared = true,
+                         const QString &incomingPassword = "sentinel-mail-password",
+                         const QString &outgoingPassword = "sentinel-mail-password") {
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginMailPassword(requestId(), accountId, "fastmail",
+            "imap.fastmail.com", 993, "implicit-tls", "alice@example.test", incomingPassword,
+            "smtp.fastmail.com", 465, "implicit-tls",
+            shared ? "alice@example.test" : "sender@example.test", outgoingPassword));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+    }
+    void addFastmailFiles(const QString &accountId = {},
+                          const QString &login = "alice@example.test") {
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->ConnectFiles(requestId(), accountId, "fastmail", {}, login,
+            "sentinel-webdav-password"));
+        QTRY_VERIFY(webdav_->busy());
+        const auto root = WebDavProvider::canonicalRoot("fastmail", {}, login);
+        webdav_->cancel();
+        emit webdav_->discovered({root, "Alice Files", {"1", "3"},
+            {"GET", "OPTIONS", "PROPFIND", "PUT"}, quint64(2048), quint64(512)});
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+    }
 
 private slots:
     void init() {
@@ -244,18 +298,22 @@ private slots:
         fastmailOptions.clientId = "synthetic-fastmail-client";
         fastmail_ = std::make_unique<FastmailProvider>(network_.get(), fastmailOptions);
         caldav_ = std::make_unique<CalDavProvider>(network_.get(), CalDavProvider::Options{});
+        mailBackend_ = std::make_shared<FakeMailProbeBackend>();
+        mailProbe_ = std::make_shared<MailProbe>(mailBackend_);
+        webdav_ = std::make_unique<WebDavProvider>(network_.get(), WebDavProvider::Options{});
         vault_ = std::make_shared<FakeVault>();
         createService();
     }
     void cleanup() {
         failNextDirectorySync = false;
         vault_->holdWrite = false;
-        service_.reset(); provider_.reset(); google_.reset(); microsoft_.reset(); fastmail_.reset(); caldav_.reset(); network_.reset();
+        service_.reset(); provider_.reset(); google_.reset(); microsoft_.reset(); fastmail_.reset();
+        caldav_.reset(); webdav_.reset(); mailProbe_.reset(); mailBackend_.reset(); network_.reset();
     }
 
     void readsNeverTouchVaultOrProvider() {
         const auto snapshot = QJsonDocument::fromJson(service_->GetSnapshot().toUtf8()).object();
-        QCOMPARE(snapshot.value("serviceModelVersion").toInt(), 1);
+        QCOMPARE(snapshot.value("serviceModelVersion").toInt(), 2);
         QCOMPARE(snapshot.value("accounts").toArray().size(), 0);
         QCOMPARE(vault_->calls.load(), 0);
         QVERIFY(!provider_->busy());
@@ -278,14 +336,16 @@ private slots:
 
         const auto email = services.value("email").toObject();
         QCOMPARE(email.value("providerCapability").toString(), QString("conditional"));
-        QCOMPARE(email.value("implementation").toString(), QString("not-implemented"));
+        QCOMPARE(email.value("implementation").toString(), QString("implemented"));
+        QCOMPARE(email.value("readiness").toString(), QString("ready"));
         QCOMPARE(email.value("authorization").toString(), QString("not-authorized"));
         QVERIFY(!email.value("consumerEnabled").toBool());
-        QCOMPARE(email.value("consumerState").toString(), QString("unavailable"));
+        QCOMPARE(email.value("consumerState").toString(), QString("off"));
 
         const auto files = services.value("files").toObject();
         QCOMPARE(files.value("providerCapability").toString(), QString("available"));
-        QCOMPARE(files.value("implementation").toString(), QString("not-implemented"));
+        QCOMPARE(files.value("implementation").toString(), QString("implemented"));
+        QCOMPARE(files.value("readiness").toString(), QString("ready"));
         QCOMPARE(files.value("authorization").toString(), QString("not-authorized"));
         QVERIFY(!files.value("consumerEnabled").toBool());
         QVERIFY(!service_->GetSnapshot().contains("credentialGeneration"));
@@ -315,17 +375,19 @@ private slots:
             QString calendarImplementation;
             QString calendarAuthorization;
             QString emailCapability;
+            QString emailImplementation;
             QString filesCapability;
+            QString filesImplementation;
         };
         const QList<Expected> expected{
-            {"nextcloud/0", "implemented", "not-authorized", "conditional", "available"},
-            {"google/0", "not-implemented", "not-authorized", "available", "available"},
-            {"microsoft/0", "not-implemented", "not-authorized", "available", "available"},
-            {"fastmail/0", "implemented", "not-authorized", "available", "available"},
-            {"icloud/1", "implemented", "authorized", "available", "conditional"},
-            {"yahoo/1", "implemented", "authorized", "available", "not-offered"},
-            {"fastmail/1", "implemented", "authorized", "available", "available"},
-            {"caldav/1", "implemented", "authorized", "not-offered", "not-offered"},
+            {"nextcloud/0", "implemented", "not-authorized", "conditional", "implemented", "available", "implemented"},
+            {"google/0", "not-implemented", "not-authorized", "available", "not-implemented", "available", "not-implemented"},
+            {"microsoft/0", "not-implemented", "not-authorized", "available", "not-implemented", "available", "not-implemented"},
+            {"fastmail/0", "implemented", "not-authorized", "available", "implemented", "available", "implemented"},
+            {"icloud/1", "implemented", "authorized", "available", "implemented", "conditional", "not-implemented"},
+            {"yahoo/1", "implemented", "authorized", "available", "implemented", "not-offered", "not-implemented"},
+            {"fastmail/1", "implemented", "authorized", "available", "implemented", "available", "implemented"},
+            {"caldav/1", "implemented", "authorized", "not-offered", "not-implemented", "not-offered", "not-implemented"},
         };
         for (const auto &entry : expected) {
             QVERIFY2(projected.contains(entry.key), qPrintable(entry.key));
@@ -338,15 +400,344 @@ private slots:
                 entry.calendarImplementation == "implemented" ? QString("ready") : QString("not-applicable"));
             const auto email = services.value("email").toObject();
             QCOMPARE(email.value("providerCapability").toString(), entry.emailCapability);
-            QCOMPARE(email.value("implementation").toString(), QString("not-implemented"));
+            QCOMPARE(email.value("implementation").toString(), entry.emailImplementation);
             QVERIFY(!email.value("consumerEnabled").toBool());
-            QCOMPARE(email.value("consumerState").toString(), QString("unavailable"));
+            QCOMPARE(email.value("consumerState").toString(), QString("off"));
             const auto files = services.value("files").toObject();
             QCOMPARE(files.value("providerCapability").toString(), entry.filesCapability);
-            QCOMPARE(files.value("implementation").toString(), QString("not-implemented"));
+            QCOMPARE(files.value("implementation").toString(), entry.filesImplementation);
             QVERIFY(!files.value("consumerEnabled").toBool());
-            QCOMPARE(files.value("consumerState").toString(), QString("unavailable"));
+            QCOMPARE(files.value("consumerState").toString(), QString("off"));
         }
+    }
+    void passwordMailCreateCheckRestartDisconnectAndSnapshotStaySecretFree() {
+        addFastmailMail();
+        auto saved = AccountStore(path_).load().snapshot;
+        QVERIFY(validAccountSnapshot(saved));
+        QCOMPARE(saved.accounts.size(), 1);
+        QCOMPARE(saved.grants.size(), 1);
+        QCOMPARE(saved.serviceConnections.size(), 1);
+        const auto account = resolved(saved, 0);
+        QVERIFY(account.email);
+        const auto &grant = saved.grants.constFirst();
+        QCOMPARE(saved.accounts[0].primaryGrantId, grant.id);
+        QCOMPARE(grant.authType, QString("mail-password"));
+        QCOMPARE(grant.roles, QStringList({"incoming", "outgoing"}));
+        QCOMPARE(grant.audiences, QStringList({"imaps://imap.fastmail.com:993",
+                                               "smtps://smtp.fastmail.com:465"}));
+        QCOMPARE(vault_->size(), 1);
+        const auto credential = vault_->items.value(FakeVault::key(grant.credential));
+        QCOMPARE(credential.providerId, QString("mail-password"));
+        QCOMPARE(credential.authorities, grant.audiences);
+
+        auto row = accounts().first().toObject();
+        const auto email = row.value("email").toObject();
+        QCOMPARE(email.value("incoming").toObject().value("security").toString(), QString("implicit-tls"));
+        QCOMPARE(email.value("incoming").toObject().value("authentication").toString(), QString("password"));
+        const auto state = row.value("services").toObject().value("email").toObject();
+        QCOMPARE(state.value("authorization").toString(), QString("authorized"));
+        QCOMPARE(state.value("validation").toString(), QString("valid"));
+        QCOMPARE(state.value("consumerState").toString(), QString("off"));
+        QVERIFY(!service_->GetSnapshot().contains("sentinel-mail-password"));
+        QVERIFY(!service_->GetSnapshot().contains(grant.credential.generation));
+
+        const int probes = mailBackend_->count();
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->CheckEmail(requestId(), account.id));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+        QCOMPARE(mailBackend_->count(), probes + 2);
+
+        const int calls = vault_->calls;
+        service_.reset(); createService();
+        QCOMPARE(vault_->calls.load(), calls);
+        row = accounts().first().toObject();
+        QCOMPARE(row.value("services").toObject().value("email").toObject()
+                     .value("validation").toString(), QString("not-checked"));
+        QSignalSpy disconnected(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->DisconnectEmail(requestId(), account.id));
+        QTRY_COMPARE(disconnected.size(), 1);
+        QCOMPARE(disconnected[0][2].toString(), QString());
+        QVERIFY(accounts().isEmpty());
+        QCOMPARE(vault_->size(), 0);
+    }
+    void distinctMailAttachFailureAndDisconnectPreserveCalendarAndUnrelatedCredentials() {
+        addCalendar("fastmail");
+        const auto calendarSnapshot = AccountStore(path_).load().snapshot;
+        const auto calendar = resolved(calendarSnapshot, 0);
+        addFastmailMail(calendar.id, false, "sentinel-incoming-password", "sentinel-outgoing-password");
+        auto attached = AccountStore(path_).load().snapshot;
+        QVERIFY(validAccountSnapshot(attached));
+        const auto attachedAccount = resolved(attached, 0);
+        QCOMPARE(attachedAccount.calendar, calendar.calendar);
+        QVERIFY(attachedAccount.email);
+        const auto *mail = findEmailConnection(attached, calendar.id);
+        QVERIFY(mail);
+        QCOMPARE(mail->grantIds.size(), 2);
+        QCOMPARE(vault_->size(), 3);
+
+        mailBackend_->status = MailProbeStatus::AuthenticationRejected;
+        QSignalSpy failed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginMailPassword(requestId(), calendar.id, "fastmail",
+            "imap.fastmail.com", 993, "implicit-tls", "alice@example.test", "replacement-incoming",
+            "smtp.fastmail.com", 465, "implicit-tls", "sender@example.test", "replacement-outgoing"));
+        QTRY_COMPARE(failed.size(), 1);
+        QCOMPARE(failed[0][2].toString(), QString("authentication-rejected"));
+        QCOMPARE(AccountStore(path_).load().snapshot, attached);
+        QCOMPARE(vault_->size(), 3);
+        QVERIFY(!service_->GetSnapshot().contains("replacement-incoming"));
+        mailBackend_->status = MailProbeStatus::Ready;
+
+        QSignalSpy disconnected(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->DisconnectEmail(requestId(), calendar.id));
+        QTRY_COMPARE(disconnected.size(), 1);
+        QCOMPARE(disconnected[0][2].toString(), QString());
+        const auto after = AccountStore(path_).load().snapshot;
+        QCOMPARE(after.accounts.size(), 1);
+        QCOMPARE(resolved(after, 0).calendar, calendar.calendar);
+        QVERIFY(!resolved(after, 0).email);
+        QCOMPARE(vault_->size(), 1);
+    }
+    void webDavCreateCheckRestartDisconnectUsesMetadataOnlyProjection() {
+        addFastmailFiles();
+        auto saved = AccountStore(path_).load().snapshot;
+        QVERIFY(validAccountSnapshot(saved));
+        const auto account = resolved(saved, 0);
+        QVERIFY(account.files);
+        QCOMPARE(saved.grants.size(), 1);
+        QCOMPARE(saved.grants[0].roles, QStringList({"files"}));
+        QCOMPARE(saved.grants[0].audiences, QStringList({"https://myfiles.fastmail.com/"}));
+        QCOMPARE(vault_->size(), 1);
+        auto files = accounts().first().toObject().value("files").toObject();
+        QCOMPARE(files.value("quotaAvailableBytes").toString(), QString("2048"));
+        QCOMPARE(files.value("quotaUsedBytes").toString(), QString("512"));
+        QVERIFY(!files.contains("entries"));
+        QVERIFY(!service_->GetSnapshot().contains("sentinel-webdav-password"));
+
+        QSignalSpy checked(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->CheckFiles(requestId(), account.id));
+        QTRY_VERIFY(webdav_->busy());
+        const auto root = account.files->details.endpoint.server;
+        webdav_->cancel();
+        emit webdav_->discovered({root, "Renamed Files", {"1"}, {"OPTIONS", "PROPFIND"}, {}, {}});
+        QTRY_COMPARE(checked.size(), 1);
+        QCOMPARE(checked[0][2].toString(), QString());
+        files = accounts().first().toObject().value("files").toObject();
+        QCOMPARE(files.value("quotaAvailableBytes").toString(), QString());
+        QCOMPARE(files.value("quotaUsedBytes").toString(), QString());
+        QCOMPARE(files.value("displayName").toString(), QString("Renamed Files"));
+
+        const int calls = vault_->calls;
+        service_.reset(); createService();
+        QCOMPARE(vault_->calls.load(), calls);
+        QSignalSpy disconnected(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->DisconnectFiles(requestId(), account.id));
+        QTRY_COMPARE(disconnected.size(), 1);
+        QCOMPARE(disconnected[0][2].toString(), QString());
+        QVERIFY(accounts().isEmpty());
+        QCOMPARE(vault_->size(), 0);
+    }
+    void nextcloudFilesReuseExactPrimaryGrantAndDisconnectKeepsIdentity() {
+        add();
+        const auto before = AccountStore(path_).load().snapshot;
+        const auto account = resolved(before, 0);
+        const auto primary = before.accounts[0].primaryGrantId;
+        const auto generation = account.credentialGeneration;
+        QSignalSpy connected(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->ConnectFiles(requestId(), account.id, "nextcloud", {}, {}, {}));
+        QTRY_VERIFY(webdav_->busy());
+        const auto root = WebDavProvider::canonicalRoot("nextcloud", account.server, "login-alice");
+        webdav_->cancel();
+        emit webdav_->discovered({root, "Nextcloud Files", {"1"}, {"OPTIONS", "PROPFIND"}, {}, {}});
+        QTRY_COMPARE(connected.size(), 1);
+        QCOMPARE(connected[0][2].toString(), QString());
+        const auto attached = AccountStore(path_).load().snapshot;
+        const auto *files = findFilesConnection(attached, account.id);
+        QVERIFY(files);
+        QCOMPARE(files->grantIds, QStringList({primary}));
+        QCOMPARE(attached.grants.size(), 1);
+        QCOMPARE(resolved(attached, 0).credentialGeneration, generation);
+        QCOMPARE(vault_->size(), 1);
+
+        QSignalSpy disconnected(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->DisconnectFiles(requestId(), account.id));
+        QTRY_COMPARE(disconnected.size(), 1);
+        QCOMPARE(disconnected[0][2].toString(), QString());
+        const auto after = AccountStore(path_).load().snapshot;
+        QCOMPARE(after.accounts.size(), 1);
+        QVERIFY(!resolved(after, 0).files);
+        QCOMPARE(after.accounts[0].primaryGrantId, primary);
+        QCOMPARE(vault_->size(), 1);
+    }
+    void webDavOnlyAccountDoesNotAdvertiseMailAndFixedPresetsRejectServerInput() {
+        const int calls = vault_->calls;
+        QVERIFY(!service_->ConnectFiles(requestId(), {}, "fastmail",
+            "https://myfiles.fastmail.com/", "alice@example.test", "fixed-preset-password"));
+        QCOMPARE(vault_->calls.load(), calls);
+        QVERIFY(accounts().isEmpty());
+
+        QSignalSpy connected(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->ConnectFiles(requestId(), {}, "webdav",
+            "https://dav.example.test/files/alice/", "alice@example.test", "webdav-only-password"));
+        QTRY_VERIFY(webdav_->busy());
+        webdav_->cancel();
+        emit webdav_->discovered({"https://dav.example.test/files/alice/", "WebDAV Files",
+            {"1"}, {"OPTIONS", "PROPFIND"}, {}, {}});
+        QTRY_COMPARE(connected.size(), 1);
+        QCOMPARE(connected[0][2].toString(), QString());
+        const auto row = accounts().first().toObject();
+        QCOMPARE(row.value("provider").toString(), QString("webdav"));
+        const auto email = row.value("services").toObject().value("email").toObject();
+        const auto calendar = row.value("services").toObject().value("calendar").toObject();
+        QCOMPARE(calendar.value("providerCapability").toString(), QString("not-offered"));
+        QCOMPARE(calendar.value("implementation").toString(), QString("not-implemented"));
+        QCOMPARE(calendar.value("readiness").toString(), QString("not-applicable"));
+        QCOMPARE(calendar.value("authorization").toString(), QString("not-applicable"));
+        QCOMPARE(email.value("providerCapability").toString(), QString("not-offered"));
+        QCOMPARE(email.value("implementation").toString(), QString("not-implemented"));
+        QCOMPARE(email.value("authorization").toString(), QString("not-applicable"));
+        const auto files = row.value("services").toObject().value("files").toObject();
+        QCOMPARE(files.value("providerCapability").toString(), QString("available"));
+        QCOMPARE(files.value("implementation").toString(), QString("implemented"));
+        QCOMPARE(files.value("authorization").toString(), QString("authorized"));
+    }
+    void webDavWireAliasAttachesToCustomAccountWithoutChangingProviderIdentity() {
+        QSignalSpy mailConnected(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginMailPassword(requestId(), {}, "custom",
+            "imap.example.test", 993, "implicit-tls", "alice@example.test", "custom-mail-password",
+            "smtp.example.test", 587, "starttls-required", "alice@example.test", "custom-mail-password"));
+        QTRY_COMPARE(mailConnected.size(), 1);
+        QCOMPARE(mailConnected[0][2].toString(), QString());
+        const auto mailAccount = resolved(AccountStore(path_).load().snapshot, 0);
+        QCOMPARE(mailAccount.providerId, QString("custom"));
+
+        QSignalSpy filesConnected(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->ConnectFiles(requestId(), mailAccount.id, "webdav",
+            "https://dav.example.test/files/alice/", "alice@example.test", "custom-files-password"));
+        QTRY_VERIFY(webdav_->busy());
+        webdav_->cancel();
+        emit webdav_->discovered({"https://dav.example.test/files/alice/", "Custom Files",
+            {"1"}, {"OPTIONS", "PROPFIND"}, {}, {}});
+        QTRY_COMPARE(filesConnected.size(), 1);
+        QCOMPARE(filesConnected[0][2].toString(), QString());
+        const auto attached = resolved(AccountStore(path_).load().snapshot, 0);
+        QCOMPARE(attached.providerId, QString("custom"));
+        QVERIFY(attached.email);
+        QVERIFY(attached.files);
+
+        const auto services = accounts().first().toObject().value("services").toObject();
+        const auto calendar = services.value("calendar").toObject();
+        QCOMPARE(calendar.value("providerCapability").toString(), QString("conditional"));
+        QCOMPARE(calendar.value("implementation").toString(), QString("not-implemented"));
+        QCOMPARE(calendar.value("readiness").toString(), QString("not-applicable"));
+        QCOMPARE(calendar.value("authorization").toString(), QString("not-authorized"));
+        QCOMPARE(calendar.value("consumerState").toString(), QString("unavailable"));
+        const auto email = services.value("email").toObject();
+        QCOMPARE(email.value("providerCapability").toString(), QString("conditional"));
+        QCOMPARE(email.value("implementation").toString(), QString("implemented"));
+        QCOMPARE(email.value("authorization").toString(), QString("authorized"));
+        const auto files = services.value("files").toObject();
+        QCOMPARE(files.value("providerCapability").toString(), QString("conditional"));
+        QCOMPARE(files.value("implementation").toString(), QString("implemented"));
+        QCOMPARE(files.value("authorization").toString(), QString("authorized"));
+    }
+    void conditionalSynologyProjectionKeepsUnsupportedCalendarSeparateFromMailAndFiles() {
+        QSignalSpy connected(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginMailPassword(requestId(), {}, "synology",
+            "imap.nas.example.test", 993, "implicit-tls", "alice", "synology-mail-password",
+            "smtp.nas.example.test", 587, "starttls-required", "alice", "synology-mail-password"));
+        QTRY_COMPARE(connected.size(), 1);
+        QCOMPARE(connected[0][2].toString(), QString());
+
+        const auto services = accounts().first().toObject().value("services").toObject();
+        const auto calendar = services.value("calendar").toObject();
+        QCOMPARE(calendar.value("providerCapability").toString(), QString("conditional"));
+        QCOMPARE(calendar.value("implementation").toString(), QString("not-implemented"));
+        QCOMPARE(calendar.value("readiness").toString(), QString("not-applicable"));
+        QCOMPARE(calendar.value("authorization").toString(), QString("not-authorized"));
+        const auto email = services.value("email").toObject();
+        QCOMPARE(email.value("providerCapability").toString(), QString("conditional"));
+        QCOMPARE(email.value("implementation").toString(), QString("implemented"));
+        QCOMPARE(email.value("authorization").toString(), QString("authorized"));
+        const auto files = services.value("files").toObject();
+        QCOMPARE(files.value("providerCapability").toString(), QString("conditional"));
+        QCOMPARE(files.value("implementation").toString(), QString("implemented"));
+        QCOMPARE(files.value("authorization").toString(), QString("not-authorized"));
+    }
+    void typedServiceCredentialsRejectForeignOAuthFieldsBeforeNetworkUse() {
+        addFastmailMail();
+        auto saved = AccountStore(path_).load().snapshot;
+        const auto mailAccount = resolved(saved, 0);
+        const auto mailReference = findEmailConnection(saved, mailAccount.id)->grantIds.constFirst();
+        const auto *mailGrant = findGrant(saved, mailReference);
+        QVERIFY(mailGrant);
+        vault_->items[FakeVault::key(mailGrant->credential)].refreshToken = "foreign-oauth-token";
+        const int mailProbes = mailBackend_->count();
+        QSignalSpy mailChecked(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->CheckEmail(requestId(), mailAccount.id));
+        QTRY_COMPARE(mailChecked.size(), 1);
+        QCOMPARE(mailChecked[0][2].toString(), QString("invalid-credentials"));
+        QCOMPARE(mailBackend_->count(), mailProbes);
+
+        service_.reset();
+        path_ = directory_.filePath(requestId() + "/accounts.json");
+        vault_ = std::make_shared<FakeVault>();
+        createService();
+        addFastmailFiles();
+        saved = AccountStore(path_).load().snapshot;
+        const auto filesAccount = resolved(saved, 0);
+        const auto *filesConnection = findFilesConnection(saved, filesAccount.id);
+        QVERIFY(filesConnection);
+        const auto *filesGrant = findGrant(saved, filesConnection->grantIds.constFirst());
+        QVERIFY(filesGrant);
+        vault_->items[FakeVault::key(filesGrant->credential)].nonce = "foreign-oauth-nonce";
+        QSignalSpy filesChecked(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->CheckFiles(requestId(), filesAccount.id));
+        QTRY_COMPARE(filesChecked.size(), 1);
+        QCOMPARE(filesChecked[0][2].toString(), QString("invalid-credentials"));
+        QVERIFY(!webdav_->busy());
+
+        service_.reset();
+        path_ = directory_.filePath(requestId() + "/accounts.json");
+        vault_ = std::make_shared<FakeVault>();
+        createService();
+        add();
+        saved = AccountStore(path_).load().snapshot;
+        const auto nextcloudAccount = resolved(saved, 0);
+        vault_->items[FakeVault::key({nextcloudAccount.id,
+            nextcloudAccount.credentialGeneration})].authorities = {"https://foreign.example/"};
+        QSignalSpy filesConnected(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->ConnectFiles(requestId(), nextcloudAccount.id, "nextcloud", {}, {}, {}));
+        QTRY_COMPARE(filesConnected.size(), 1);
+        QCOMPARE(filesConnected[0][2].toString(), QString("invalid-credentials"));
+        QVERIFY(!webdav_->busy());
+    }
+    void mailVaultGateAndCancellationCannotPublishPartialAccount() {
+        vault_->state = VaultStatus::Locked;
+        QSignalSpy locked(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginMailPassword(requestId(), {}, "fastmail",
+            "imap.fastmail.com", 993, "implicit-tls", "alice@example.test", "locked-password",
+            "smtp.fastmail.com", 465, "implicit-tls", "alice@example.test", "locked-password"));
+        QTRY_COMPARE(locked.size(), 1);
+        QCOMPARE(locked[0][2].toString(), QString("vault-locked"));
+        QCOMPARE(mailBackend_->count(), 0);
+        QVERIFY(accounts().isEmpty());
+
+        vault_->state = VaultStatus::Ready;
+        mailBackend_->entered = false;
+        mailBackend_->hold = true;
+        const auto id = requestId();
+        QSignalSpy cancelled(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginMailPassword(id, {}, "fastmail",
+            "imap.fastmail.com", 993, "implicit-tls", "alice@example.test", "cancel-password",
+            "smtp.fastmail.com", 465, "implicit-tls", "alice@example.test", "cancel-password"));
+        QTRY_VERIFY(mailBackend_->entered.load());
+        QVERIFY(service_->Cancel(id));
+        mailBackend_->hold = false;
+        QTRY_COMPARE(cancelled.size(), 1);
+        QCOMPARE(cancelled[0][2].toString(), QString("cancelled"));
+        QVERIFY(accounts().isEmpty());
+        QCOMPARE(vault_->size(), 0);
     }
     void durabilityUnknownFailsClosedEveryTypedCalendarAxis() {
         addCalendar();
@@ -915,7 +1306,8 @@ private slots:
         addCalendar();
         service_.reset();
         auto saved = AccountStore(path_).load().snapshot;
-        calendarConnection(saved, 0).calendars.clear();
+        QVERIFY(calendarConnection(saved, 0).calendar);
+        calendarConnection(saved, 0).calendar->calendars.clear();
         QCOMPARE(AccountStore(path_).save(saved), StoreStatus::Ready);
         createService();
         const int calls = vault_->calls;

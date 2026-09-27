@@ -49,7 +49,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | --- | --- |
 | Bar size, shared borders, spacing, workspace-switcher labels and icons | **Bar** |
 | Shared 12/24-hour format, region, 12-hour leading zero and AM/PM, and seconds | **Time** |
-| Account sign-in, calendar connection discovery, secure retention, reconnect and local removal | **[Online Accounts](online-accounts.md)** |
+| Account sign-in, Calendar sharing, Email endpoint checks, WebDAV Files checks, secure retention and local removal | **[Online Accounts](online-accounts.md)** |
 | Shared lock/login layout, manual/automatic locking, login appearance sharing and next-boot login selection | **Lock & Login** |
 | Launcher mode, Favorites, file indexing, Web provider | **Searchd** |
 | Images, folders, rotation, transitions, per-display wallpaper | **Wallpaper** |

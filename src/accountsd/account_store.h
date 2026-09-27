@@ -41,7 +41,52 @@ struct AuthorizationGrant {
     // Fastmail refresh credentials are single-use. Persist before sending a
     // refresh so an interrupted operation cannot replay the old credential.
     bool renewalPending = false;
+    // Password grants are bound to exact transport-qualified endpoint
+    // authorities and closed service roles. Identity and CalDAV grants keep
+    // both lists empty for version-six compatibility.
+    QStringList audiences;
+    QStringList roles;
     bool operator==(const AuthorizationGrant &) const = default;
+};
+
+struct CalendarServiceDetails {
+    QString server;
+    QString principalUrl;
+    QString calendarHomeUrl;
+    QList<CalDavCalendar> calendars;
+    bool operator==(const CalendarServiceDetails &) const = default;
+};
+
+struct StoredMailEndpoint {
+    QString protocol;
+    QString host;
+    quint16 port = 0;
+    QString transport;
+    QString authentication;
+    QString loginName;
+    bool operator==(const StoredMailEndpoint &) const = default;
+};
+
+struct EmailServiceDetails {
+    StoredMailEndpoint incoming;
+    StoredMailEndpoint outgoing;
+    bool operator==(const EmailServiceDetails &) const = default;
+};
+
+struct StoredWebDavEndpoint {
+    QString server;
+    QString loginName;
+    bool operator==(const StoredWebDavEndpoint &) const = default;
+};
+
+struct FilesServiceDetails {
+    StoredWebDavEndpoint endpoint;
+    QString displayName;
+    QStringList davCompliance;
+    QStringList methods;
+    std::optional<quint64> quotaAvailable;
+    std::optional<quint64> quotaUsed;
+    bool operator==(const FilesServiceDetails &) const = default;
 };
 
 struct ServiceConnection {
@@ -50,11 +95,10 @@ struct ServiceConnection {
     QString kind = QStringLiteral("calendar");
     QString adapter = QStringLiteral("caldav");
     QStringList grantIds;
-    QString server;
-    QString principalUrl;
-    QString calendarHomeUrl;
-    QList<CalDavCalendar> calendars;
     QDateTime lastCheckedUtc;
+    std::optional<CalendarServiceDetails> calendar;
+    std::optional<EmailServiceDetails> email;
+    std::optional<FilesServiceDetails> files;
     bool operator==(const ServiceConnection &) const = default;
 };
 
@@ -114,6 +158,26 @@ struct CalendarConnection {
     bool operator==(const CalendarConnection &) const = default;
 };
 
+struct ResolvedMailEndpoint {
+    StoredMailEndpoint endpoint;
+    QString credentialGeneration;
+    bool operator==(const ResolvedMailEndpoint &) const = default;
+};
+
+struct EmailConnection {
+    ResolvedMailEndpoint incoming;
+    ResolvedMailEndpoint outgoing;
+    QDateTime lastCheckedUtc;
+    bool operator==(const EmailConnection &) const = default;
+};
+
+struct FilesConnection {
+    FilesServiceDetails details;
+    QString credentialGeneration;
+    QDateTime lastCheckedUtc;
+    bool operator==(const FilesConnection &) const = default;
+};
+
 struct ResolvedAccount {
     QString id;
     QString providerId;
@@ -128,6 +192,8 @@ struct ResolvedAccount {
     bool emailVerified = false;
     bool renewalPending = false;
     std::optional<CalendarConnection> calendar;
+    std::optional<EmailConnection> email;
+    std::optional<FilesConnection> files;
     bool calendarSharing = false;
     QList<CalendarSourceBinding> calendarSources;
     bool operator==(const ResolvedAccount &) const = default;
@@ -143,6 +209,9 @@ bool validAccountId(const QString &value);
 bool validCredentialReference(const CredentialReference &reference);
 bool validAccountSnapshot(const AccountSnapshot &snapshot);
 bool validCalendarSyncState(const QString &value);
+QString canonicalMailAuthority(const StoredMailEndpoint &endpoint);
+bool validStoredMailEndpoint(const StoredMailEndpoint &endpoint, const QString &role);
+bool validStoredWebDavEndpoint(const StoredWebDavEndpoint &endpoint);
 bool calendarBindingAuthorized(const AccountSnapshot &snapshot, const CalendarSourceBinding &source);
 bool validGoogleClientId(const QString &value);
 bool validGoogleScopes(const QStringList &scopes);
@@ -161,6 +230,10 @@ ServiceConnection *findServiceConnection(AccountSnapshot &snapshot, const QStrin
 const ServiceConnection *findServiceConnection(const AccountSnapshot &snapshot, const QString &id);
 ServiceConnection *findCalendarConnection(AccountSnapshot &snapshot, const QString &accountId);
 const ServiceConnection *findCalendarConnection(const AccountSnapshot &snapshot, const QString &accountId);
+ServiceConnection *findEmailConnection(AccountSnapshot &snapshot, const QString &accountId);
+const ServiceConnection *findEmailConnection(const AccountSnapshot &snapshot, const QString &accountId);
+ServiceConnection *findFilesConnection(AccountSnapshot &snapshot, const QString &accountId);
+const ServiceConnection *findFilesConnection(const AccountSnapshot &snapshot, const QString &accountId);
 ConsumerBinding *findConsumerBinding(AccountSnapshot &snapshot, const QString &id);
 const ConsumerBinding *findConsumerBinding(const AccountSnapshot &snapshot, const QString &id);
 ConsumerBinding *findCalendarBinding(AccountSnapshot &snapshot, const QString &accountId);

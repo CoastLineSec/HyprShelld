@@ -137,7 +137,7 @@ private slots:
         QXmlStreamReader xml(reply.value());
         QString currentInterface;
         QSet<QString> methods, signalNames, properties;
-        QMap<QString, QStringList> arguments;
+        QMap<QString, QStringList> arguments, argumentNames;
         QString currentMember;
         while (!xml.atEnd()) {
             xml.readNext();
@@ -153,11 +153,13 @@ private slots:
                 } else if (tag == u"arg") {
                     arguments[currentMember].append(xml.attributes().value("type").toString()
                         + ':' + xml.attributes().value("direction").toString());
+                    argumentNames[currentMember].append(
+                        xml.attributes().value("name").toString());
                 }
             } else if (xml.isEndElement() && xml.name() == u"interface") currentInterface.clear();
         }
         QVERIFY(!xml.hasError());
-        QCOMPARE(methods, QSet<QString>({"GetSnapshot", "BeginNextcloud", "BeginGoogle", "BeginMicrosoft", "BeginFastmail", "BeginCalDav", "ConnectCalendars", "CheckCalendars", "CheckAccount", "SetCalendarSharing", "RequestCalendarAuthentication", "RemoveAccount", "Cancel"}));
+        QCOMPARE(methods, QSet<QString>({"GetSnapshot", "BeginNextcloud", "BeginGoogle", "BeginMicrosoft", "BeginFastmail", "BeginCalDav", "ConnectCalendars", "CheckCalendars", "BeginMailPassword", "CheckEmail", "DisconnectEmail", "ConnectFiles", "CheckFiles", "DisconnectFiles", "CheckAccount", "SetCalendarSharing", "RequestCalendarAuthentication", "RemoveAccount", "Cancel"}));
         QCOMPARE(signalNames, QSet<QString>({"SnapshotChanged", "AuthorizationRequired", "OperationFinished"}));
         QVERIFY(properties.isEmpty());
         QCOMPARE(arguments["GetSnapshot"], QStringList({"s:out"}));
@@ -168,6 +170,22 @@ private slots:
         QCOMPARE(arguments["BeginCalDav"], QStringList({"s:in", "s:in", "s:in", "s:in", "s:in", "s:in", "b:out"}));
         QCOMPARE(arguments["ConnectCalendars"], QStringList({"s:in", "s:in", "s:in", "s:in", "b:out"}));
         QCOMPARE(arguments["CheckCalendars"], QStringList({"s:in", "s:in", "b:out"}));
+        QCOMPARE(arguments["BeginMailPassword"], QStringList({"s:in", "s:in", "s:in", "s:in", "i:in", "s:in", "s:in", "s:in", "s:in", "i:in", "s:in", "s:in", "s:in", "b:out"}));
+        QCOMPARE(arguments["CheckEmail"], QStringList({"s:in", "s:in", "b:out"}));
+        QCOMPARE(arguments["DisconnectEmail"], QStringList({"s:in", "s:in", "b:out"}));
+        QCOMPARE(arguments["ConnectFiles"], QStringList({"s:in", "s:in", "s:in", "s:in", "s:in", "s:in", "b:out"}));
+        QCOMPARE(arguments["CheckFiles"], QStringList({"s:in", "s:in", "b:out"}));
+        QCOMPARE(arguments["DisconnectFiles"], QStringList({"s:in", "s:in", "b:out"}));
+        QCOMPARE(argumentNames["BeginMailPassword"], QStringList({"requestId", "accountId",
+            "provider", "incomingHost", "incomingPort", "incomingSecurity", "incomingLogin",
+            "incomingPassword", "outgoingHost", "outgoingPort", "outgoingSecurity",
+            "outgoingLogin", "outgoingPassword", "accepted"}));
+        QCOMPARE(argumentNames["CheckEmail"], QStringList({"requestId", "accountId", "accepted"}));
+        QCOMPARE(argumentNames["DisconnectEmail"], QStringList({"requestId", "accountId", "accepted"}));
+        QCOMPARE(argumentNames["ConnectFiles"], QStringList({"requestId", "accountId", "provider",
+            "server", "loginName", "appPassword", "accepted"}));
+        QCOMPARE(argumentNames["CheckFiles"], QStringList({"requestId", "accountId", "accepted"}));
+        QCOMPARE(argumentNames["DisconnectFiles"], QStringList({"requestId", "accountId", "accepted"}));
         QCOMPARE(arguments["CheckAccount"], QStringList({"s:in", "s:in", "b:out"}));
         QCOMPARE(arguments["RemoveAccount"], QStringList({"s:in", "s:in", "b:out"}));
         QCOMPARE(arguments["Cancel"], QStringList({"s:in", "b:out"}));
@@ -178,6 +196,7 @@ private slots:
             QVERIFY(!reply.value().contains(member));
         const auto first = snapshot();
         QCOMPARE(first.value("version").toInt(), 1);
+        QCOMPARE(first.value("serviceModelVersion").toInt(), 2);
         QVERIFY(first.value("accounts").toArray().isEmpty());
         QVERIFY(!first.value("busy").toBool());
         QCOMPARE(first, snapshot());
@@ -200,6 +219,14 @@ private slots:
                  {"BeginCalDav", {uuid(), "yahoo", "", "user", "", ""}},
                  {"ConnectCalendars", {uuid(), uuid(), "", ""}},
                  {"CheckCalendars", {uuid(), uuid()}},
+                 {"BeginMailPassword", {invalidId, "", "fastmail", "imap.fastmail.com", 993,
+                     "implicit-tls", "user", "private-secret", "smtp.fastmail.com", 465,
+                     "implicit-tls", "user", "private-secret"}},
+                 {"CheckEmail", {uuid(), uuid()}},
+                 {"DisconnectEmail", {uuid(), uuid()}},
+                 {"ConnectFiles", {invalidId, "", "fastmail", "", "user", "private-secret"}},
+                 {"CheckFiles", {uuid(), uuid()}},
+                 {"DisconnectFiles", {uuid(), uuid()}},
                  {"CheckAccount", {uuid(), uuid()}}, {"RemoveAccount", {uuid(), uuid()}}}) {
             const auto reply = invoke(request.first, request.second);
             QCOMPARE(reply.type(), QDBusMessage::ErrorMessage);

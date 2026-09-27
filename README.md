@@ -93,6 +93,21 @@ schedules.
 [Choose wallpapers](docs/wallpaper.md) ·
 [Set up appearance schedules and Night Light](docs/appearance-automation.md)
 
+## Connect only what you use
+
+Online Accounts keeps Calendar, Email, and Files authorization independent.
+Connect calendars to Calendard and compatible EDS applications, validate
+encrypted IMAP/SMTP access without downloading or sending mail, or check a
+WebDAV collection without mounting, indexing, or transferring files. Each
+service can be checked, reconnected, or disconnected without tearing down the
+others, while reusable credentials remain in your system keyring.
+
+Provider-aware setup covers Nextcloud, iCloud, Yahoo, Fastmail, mailbox.org,
+Synology, and custom standards-based servers. Google and Microsoft identity
+sign-in remain deliberately separate from future content permissions.
+
+[Connect Online Accounts](docs/online-accounts.md) · [Use Calendard](docs/calendard.md)
+
 ## Get started
 
 HyprShelld targets Arch Linux and Hyprland's Lua configuration. The source and

@@ -51,6 +51,12 @@ TestCase {
     SignalSpy { id: calendarsConnectSpy; signalName: "calendarsConnectRequested" }
     SignalSpy { id: calendarsCheckSpy; signalName: "calendarsCheckRequested" }
     SignalSpy { id: sharingSpy; signalName: "calendarSharingRequested" }
+    SignalSpy { id: mailConnectSpy; signalName: "mailConnectRequested" }
+    SignalSpy { id: emailCheckSpy; signalName: "emailCheckRequested" }
+    SignalSpy { id: emailDisconnectSpy; signalName: "emailDisconnectRequested" }
+    SignalSpy { id: filesConnectSpy; signalName: "filesConnectRequested" }
+    SignalSpy { id: filesCheckSpy; signalName: "filesCheckRequested" }
+    SignalSpy { id: filesDisconnectSpy; signalName: "filesDisconnectRequested" }
     SignalSpy { id: iconPaintSpy; signalName: "painted" }
     function service(properties = {}) {
         const value = {providerCapability: "unknown", implementation: "not-implemented", readiness: "not-applicable",
@@ -109,6 +115,37 @@ TestCase {
                     validation: "valid", lastValidated: "2026-09-20T16:30:00.000Z", consumerState: "off"}),
                 service({providerCapability: emailCapability}), service({providerCapability: filesCapability}))};
     }
+    function standardsAccount(provider = "mailbox", connected = false) {
+        const emailService = service({providerCapability: "available", implementation: "implemented", readiness: "ready",
+            authorization: connected ? "authorized" : "not-authorized", validation: connected ? "valid" : "not-checked",
+            lastValidated: connected ? "2026-09-27T16:30:00.000Z" : ""});
+        const filesService = service({providerCapability: "available", implementation: "implemented", readiness: "ready",
+            authorization: connected ? "authorized" : "not-authorized", validation: connected ? "valid" : "not-checked",
+            lastValidated: connected ? "2026-09-27T16:31:00.000Z" : ""});
+        const value = {
+            id: "standards", provider, server: provider === "nextcloud" ? "https://cloud.example.test/nextcloud" : "",
+            identity: "sample@example.invalid", displayName: "sample@example.invalid", status: "saved",
+            lastChecked: "2026-09-27T16:30:00.000Z", busy: false, removalPending: false,
+            services: serviceSet(service({providerCapability: "not-offered"}), emailService, filesService)
+        };
+        if (connected) {
+            value.email = {
+                incoming: {protocol: "imap", host: "imap.mailbox.org", port: 993, security: "implicit-tls",
+                    loginName: "sample@example.invalid", authentication: "PLAIN"},
+                outgoing: {protocol: "smtp", host: "smtp.mailbox.org", port: 465, security: "implicit-tls",
+                    loginName: "sample@example.invalid", authentication: "LOGIN"},
+                lastChecked: "2026-09-27T16:30:00.000Z"
+            };
+            value.files = {
+                root: "https://dav.mailbox.org/servlet/webdav.infostore/Userstore/",
+                loginName: "sample@example.invalid", displayName: "User store",
+                davCompliance: ["1", "3"], methods: ["OPTIONS", "PROPFIND"],
+                quotaAvailableBytes: "9007199254740993", quotaUsedBytes: "1024",
+                lastChecked: "2026-09-27T16:31:00.000Z"
+            };
+        }
+        return value;
+    }
     function make(properties = {}) {
         const window = createTemporaryObject(harness, testCase, properties);
         verify(window !== null);
@@ -116,6 +153,8 @@ TestCase {
         removeSpy.target = window.page; cancelSpy.target = window.page; fastmailAddSpy.target = window.page;
         caldavAddSpy.target = window.page; calendarsConnectSpy.target = window.page; calendarsCheckSpy.target = window.page;
         sharingSpy.target = window.page;
+        mailConnectSpy.target = window.page; emailCheckSpy.target = window.page; emailDisconnectSpy.target = window.page;
+        filesConnectSpy.target = window.page; filesCheckSpy.target = window.page; filesDisconnectSpy.target = window.page;
         waitForRendering(window.page);
         return window;
     }
@@ -143,7 +182,8 @@ TestCase {
         if (index >= 0) control(window, "onlineAccountsProvider").currentIndex = index;
         mouseClick(control(window, "onlineAccountsReview"));
         tryCompare(control(window, "onlineAccountsAddDialog"), "reviewing", true);
-        if (accountOnly) mouseClick(control(window, "onlineAccountsFastmailAccountMode"));
+        if (control(window, "onlineAccountsAddDialog").fastmail)
+            mouseClick(control(window, accountOnly ? "onlineAccountsFastmailAccountMode" : "onlineAccountsFastmailCalendarMode"));
     }
     function visualChild(item, name) {
         if (item.objectName === name) return item;
@@ -166,13 +206,19 @@ TestCase {
         calendarsConnectSpy.target = null; calendarsConnectSpy.clear();
         calendarsCheckSpy.target = null; calendarsCheckSpy.clear();
         sharingSpy.target = null; sharingSpy.clear();
+        mailConnectSpy.target = null; mailConnectSpy.clear();
+        emailCheckSpy.target = null; emailCheckSpy.clear();
+        emailDisconnectSpy.target = null; emailDisconnectSpy.clear();
+        filesConnectSpy.target = null; filesConnectSpy.clear();
+        filesCheckSpy.target = null; filesCheckSpy.clear();
+        filesDisconnectSpy.target = null; filesDisconnectSpy.clear();
         iconPaintSpy.target = null; iconPaintSpy.clear();
         ShellTime.preferenceProvider = null;
         ShellTheme.previewMode = "";
     }
     function test_providerGraphics_data() {
         const rows = [];
-        for (const provider of ["nextcloud", "google", "microsoft", "fastmail", "icloud", "yahoo", "caldav"])
+        for (const provider of ["nextcloud", "google", "microsoft", "fastmail", "icloud", "yahoo", "mailbox", "synology", "custom", "caldav"])
             for (const mode of ["light", "dark"])
                 for (const size of [32, 40])
                     rows.push({tag: provider + "-" + mode + "-" + size, provider, mode, size});
@@ -188,6 +234,7 @@ TestCase {
         verify(waitForRendering(icon));
         const image = findChild(icon, "accountProviderImage");
         const calendar = findChild(icon, "accountProviderCalDav");
+        const standards = findChild(icon, "accountProviderStandards");
         const fallback = findChild(icon, "accountProviderFallback");
         const tile = findChild(icon, "accountProviderTile");
         const artwork = findChild(icon, "accountProviderArtwork");
@@ -197,13 +244,18 @@ TestCase {
         compare(tile.color, icon.tileColor);
         compare(fallback.visible, false);
         compare(calendar.active, data.provider === "caldav");
+        compare(standards.active, ["mailbox", "synology", "custom"].indexOf(data.provider) >= 0);
         compare(image.visible, false);
-        compare(artwork.visible, data.provider !== "caldav");
+        compare(artwork.visible, ["caldav", "mailbox", "synology", "custom"].indexOf(data.provider) < 0);
         if (data.provider === "caldav") {
             tryCompare(calendar, "status", Loader.Ready);
             compare(calendar.item.color, ShellTheme.primaryContainer);
             compare(calendar.width * calendar.scale, data.size);
             compare(calendar.height * calendar.scale, data.size);
+            verify(icon.logoSource.toString().length === 0);
+        } else if (["mailbox", "synology", "custom"].indexOf(data.provider) >= 0) {
+            tryCompare(standards, "status", Loader.Ready);
+            verify(standards.item !== null);
             verify(icon.logoSource.toString().length === 0);
         } else {
             tryCompare(image, "status", Image.Ready);
@@ -670,8 +722,9 @@ TestCase {
         verify(control(window, "onlineAccountsRemoveCancel").height >= 44);
         verify(control(window, "onlineAccountsRemoveConfirm").height >= 44);
     }
-    function test_serviceCardsExposeIndependentTypedStateWithoutFakeActions() {
+    function test_serviceModelV1KeepsStandardsActionsUnavailable() {
         const window = make();
+        window.page.serviceModelVersion = 1;
         window.page.accounts = [googleAccount()];
         const calendar = control(window, "onlineAccountsCalendars");
         const email = control(window, "onlineAccountsEmailService");
@@ -682,8 +735,12 @@ TestCase {
         compare(control(window, "onlineAccountsFilesServiceStatus").text, "Unavailable in this build");
         verify(control(window, "onlineAccountsEmailServiceSummary").text.indexOf("Gmail permission was not requested") >= 0);
         verify(control(window, "onlineAccountsFilesServiceSummary").text.indexOf("Google Drive permission was not requested") >= 0);
-        compare(email.bodyContentCount, 0);
-        compare(files.bodyContentCount, 0);
+        verify(!control(window, "onlineAccountsEmailConnect").visible);
+        verify(!control(window, "onlineAccountsEmailCheck").visible);
+        verify(!control(window, "onlineAccountsEmailDisconnect").visible);
+        verify(!control(window, "onlineAccountsFilesOpen").visible);
+        verify(!control(window, "onlineAccountsFilesCheck").visible);
+        verify(!control(window, "onlineAccountsFilesDisconnect").visible);
         verify(!email.activeFocusOnTab);
         verify(!files.activeFocusOnTab);
         verify(calendar.Accessible.name.indexOf("Calendar") >= 0);
@@ -691,19 +748,32 @@ TestCase {
         verify(files.Accessible.name.indexOf("Unavailable in this build") >= 0);
         verify(security.Accessible.name.indexOf("Security & connection") >= 0);
 
-        const connected = googleAccount();
-        connected.services.email = service({providerCapability: "available", implementation: "implemented", readiness: "ready",
-            authorization: "authorized", validation: "valid", lastValidated: "2026-09-20T16:30:00.000Z",
-            consumerState: "active", syncHealth: "healthy"});
-        window.page.accounts = [connected];
-        compare(control(window, "onlineAccountsEmailServiceStatus").text, "Available to applications");
-        verify(control(window, "onlineAccountsEmailServiceSummary").text.indexOf("reported independently") >= 0);
+    }
+    function test_serviceModelV2ShowsIndependentConnectionDetails() {
+        const window = make();
+        window.page.serviceModelVersion = 2;
+        window.page.accounts = [standardsAccount("mailbox", true)];
+        compare(control(window, "onlineAccountsEmailServiceStatus").text, "Connected");
+        compare(control(window, "onlineAccountsFilesServiceStatus").text, "Connected");
+        verify(control(window, "onlineAccountsEmailServiceSummary").text.indexOf("without reading messages") >= 0);
+        verify(control(window, "onlineAccountsFilesServiceSummary").text.indexOf("without listing or transferring files") >= 0);
+        verify(control(window, "onlineAccountsEmailIncoming").text.indexOf("imap.mailbox.org:993") >= 0);
+        verify(control(window, "onlineAccountsEmailIncoming").text.indexOf("implicit TLS") >= 0);
+        verify(control(window, "onlineAccountsEmailOutgoing").text.indexOf("smtp.mailbox.org:465") >= 0);
+        verify(control(window, "onlineAccountsFilesRoot").text.indexOf("User store") >= 0);
+        verify(control(window, "onlineAccountsFilesRoot").text.indexOf("https://dav.mailbox.org/") >= 0);
+        verify(control(window, "onlineAccountsFilesCapabilities").text.indexOf("1, 3") >= 0);
+        verify(control(window, "onlineAccountsFilesQuota").text.indexOf("9007199254740993") >= 0,
+            "Lossless quota strings must reach the UI without JavaScript number conversion");
+        for (const name of ["onlineAccountsEmailConnect", "onlineAccountsEmailCheck", "onlineAccountsEmailDisconnect",
+                            "onlineAccountsFilesOpen", "onlineAccountsFilesCheck", "onlineAccountsFilesDisconnect"])
+            verify(control(window, name).visible, name);
     }
     function test_serviceCardsResponsiveAndContained_data() {
         return [{tag: "ltr", rtl: false}, {tag: "rtl", rtl: true}];
     }
     function test_serviceCardsResponsiveAndContained(data) {
-        const window = make(); window.page.accounts = [account()];
+        const window = make(); window.page.serviceModelVersion = 2; window.page.accounts = [standardsAccount("mailbox", true)];
         window.page.LayoutMirroring.enabled = data.rtl; window.page.LayoutMirroring.childrenInherit = true;
         const grid = control(window, "onlineAccountsServicesGrid");
         const email = control(window, "onlineAccountsEmailService");
@@ -721,17 +791,226 @@ TestCase {
         verify(email.width > 0); verify(files.width > 0);
         verify(Math.abs(email.width - files.width) < 2);
     }
+    function test_mailPresetSubmissionUsesTypedSignalAndClearsSecrets() {
+        const window = make(); window.page.serviceModelVersion = 2; window.page.accounts = [standardsAccount()];
+        clickPage(window, "onlineAccountsEmailConnect");
+        const dialog = control(window, "onlineAccountsMailDialog"); tryCompare(dialog, "opened", true);
+        const incomingHost = control(window, "onlineAccountsIncomingHost");
+        const incomingPort = control(window, "onlineAccountsIncomingPort");
+        const incomingSecurity = control(window, "onlineAccountsIncomingSecurity");
+        const incomingLogin = control(window, "onlineAccountsIncomingLogin");
+        const incomingPassword = control(window, "onlineAccountsIncomingPassword");
+        const outgoingHost = control(window, "onlineAccountsOutgoingHost");
+        const outgoingPort = control(window, "onlineAccountsOutgoingPort");
+        const outgoingSecurity = control(window, "onlineAccountsOutgoingSecurity");
+        const separate = control(window, "onlineAccountsSeparateOutgoing");
+        const outgoingLogin = control(window, "onlineAccountsOutgoingLogin");
+        const outgoingPassword = control(window, "onlineAccountsOutgoingPassword");
+        compare(incomingHost.text, "imap.mailbox.org"); compare(incomingPort.text, "993");
+        compare(incomingSecurity.securityValue, "implicit-tls");
+        compare(outgoingHost.text, "smtp.mailbox.org"); compare(outgoingPort.text, "465");
+        compare(outgoingSecurity.securityValue, "implicit-tls");
+        verify(incomingHost.readOnly); verify(outgoingHost.readOnly);
+        compare(incomingLogin.text, "sample@example.invalid");
+        compare(incomingPassword.echoMode, TextInput.Password);
+        compare(outgoingPassword.echoMode, TextInput.Password);
+        incomingPassword.text = "synthetic-incoming-secret";
+        separate.checked = true;
+        outgoingLogin.text = "smtp-user@example.invalid";
+        outgoingPassword.text = "synthetic-outgoing-secret";
+        const submit = control(window, "onlineAccountsMailConnect"); verify(submit.enabled);
+        mouseClick(submit);
+        compare(mailConnectSpy.count, 1);
+        compare(Array.from(mailConnectSpy.signalArguments[0]), ["standards", "mailbox",
+            "imap.mailbox.org", 993, "implicit-tls", "sample@example.invalid", "synthetic-incoming-secret",
+            "smtp.mailbox.org", 465, "implicit-tls", "smtp-user@example.invalid", "synthetic-outgoing-secret"]);
+        tryCompare(dialog, "opened", false);
+        compare(incomingPassword.text, ""); compare(outgoingPassword.text, "");
+    }
+    function test_mailSecretsClearOnEveryDismissal_data() {
+        return ["reject", "escape", "hide", "outage", "version", "account-loss"].map(tag => ({tag}));
+    }
+    function test_mailSecretsClearOnEveryDismissal(data) {
+        const window = make(); window.page.serviceModelVersion = 2; window.page.accounts = [standardsAccount()];
+        window.page.openEmail(window.page.accounts[0]);
+        const dialog = control(window, "onlineAccountsMailDialog"); tryCompare(dialog, "opened", true);
+        const incoming = control(window, "onlineAccountsIncomingPassword");
+        const outgoing = control(window, "onlineAccountsOutgoingPassword");
+        control(window, "onlineAccountsSeparateOutgoing").checked = true;
+        incoming.text = "synthetic-incoming-secret"; outgoing.text = "synthetic-outgoing-secret";
+        if (data.tag === "reject") dialog.reject();
+        else if (data.tag === "escape") keyClick(Qt.Key_Escape);
+        else if (data.tag === "hide") window.page.visible = false;
+        else if (data.tag === "outage") window.page.serviceAvailable = false;
+        else if (data.tag === "version") window.page.serviceModelVersion = 1;
+        else window.page.accounts = [];
+        tryCompare(dialog, "opened", false);
+        compare(incoming.text, ""); compare(outgoing.text, ""); compare(mailConnectSpy.count, 0);
+    }
+    function test_webDavSubmissionUsesTypedSignalAndClearsSecret() {
+        const window = make(); window.page.serviceModelVersion = 2; window.page.accounts = [standardsAccount()];
+        clickPage(window, "onlineAccountsFilesOpen");
+        const dialog = control(window, "onlineAccountsFilesDialog"); tryCompare(dialog, "opened", true);
+        const rootField = control(window, "onlineAccountsWebDavRoot");
+        const login = control(window, "onlineAccountsWebDavLogin");
+        const password = control(window, "onlineAccountsWebDavPassword");
+        compare(rootField.text, "https://dav.mailbox.org/servlet/webdav.infostore/Userstore/");
+        verify(rootField.readOnly); compare(rootField.cursorPosition, 0);
+        compare(login.text, "sample@example.invalid");
+        compare(password.echoMode, TextInput.Password); password.text = "synthetic-webdav-secret";
+        const submit = control(window, "onlineAccountsFilesConnect"); verify(submit.enabled);
+        mouseClick(submit);
+        compare(filesConnectSpy.count, 1);
+        compare(Array.from(filesConnectSpy.signalArguments[0]), ["standards", "mailbox",
+            "", "sample@example.invalid", "synthetic-webdav-secret"]);
+        tryCompare(dialog, "opened", false); compare(password.text, "");
+    }
+    function test_nextcloudFilesExplicitlyReuseRetainedCredential() {
+        const window = make(); window.page.serviceModelVersion = 2;
+        window.page.accounts = [standardsAccount("nextcloud")];
+        clickPage(window, "onlineAccountsFilesOpen");
+        const dialog = control(window, "onlineAccountsFilesDialog"); tryCompare(dialog, "opened", true);
+        verify(dialog.nextcloud);
+        verify(!control(window, "onlineAccountsWebDavRoot").visible);
+        verify(!control(window, "onlineAccountsWebDavLogin").visible);
+        verify(!control(window, "onlineAccountsWebDavPassword").visible);
+        compare(dialog.accountServer, "https://cloud.example.test/nextcloud");
+        mouseClick(control(window, "onlineAccountsFilesConnect"));
+        compare(filesConnectSpy.count, 1);
+        compare(Array.from(filesConnectSpy.signalArguments[0]), ["standards", "nextcloud",
+            "", "", ""]);
+    }
+    function test_webDavSecretsClearOnEveryDismissal_data() {
+        return ["reject", "escape", "hide", "outage", "version", "account-loss"].map(tag => ({tag}));
+    }
+    function test_webDavSecretsClearOnEveryDismissal(data) {
+        const window = make(); window.page.serviceModelVersion = 2; window.page.accounts = [standardsAccount()];
+        window.page.openFiles(window.page.accounts[0]);
+        const dialog = control(window, "onlineAccountsFilesDialog"); tryCompare(dialog, "opened", true);
+        const password = control(window, "onlineAccountsWebDavPassword"); password.text = "synthetic-webdav-secret";
+        if (data.tag === "reject") dialog.reject();
+        else if (data.tag === "escape") keyClick(Qt.Key_Escape);
+        else if (data.tag === "hide") window.page.visible = false;
+        else if (data.tag === "outage") window.page.serviceAvailable = false;
+        else if (data.tag === "version") window.page.serviceModelVersion = 1;
+        else window.page.accounts = [];
+        tryCompare(dialog, "opened", false);
+        compare(password.text, ""); compare(filesConnectSpy.count, 0);
+    }
+    function test_standardsCheckAndDisconnectAreServiceScoped() {
+        const window = make(); window.page.serviceModelVersion = 2; window.page.accounts = [standardsAccount("mailbox", true)];
+        clickPage(window, "onlineAccountsEmailCheck"); compare(emailCheckSpy.count, 1);
+        compare(emailCheckSpy.signalArguments[0][0], "standards");
+        clickPage(window, "onlineAccountsFilesCheck"); compare(filesCheckSpy.count, 1);
+        compare(filesCheckSpy.signalArguments[0][0], "standards");
+
+        clickPage(window, "onlineAccountsEmailDisconnect");
+        const dialog = control(window, "onlineAccountsServiceDisconnectDialog"); tryCompare(dialog, "opened", true);
+        compare(dialog.kind, "email"); tryVerify(() => control(window, "onlineAccountsServiceDisconnectCancel").activeFocus);
+        keyClick(Qt.Key_Escape); tryCompare(dialog, "opened", false); compare(emailDisconnectSpy.count, 0);
+        clickPage(window, "onlineAccountsEmailDisconnect"); tryCompare(dialog, "opened", true);
+        mouseClick(control(window, "onlineAccountsServiceDisconnectConfirm"));
+        compare(emailDisconnectSpy.count, 1); compare(emailDisconnectSpy.signalArguments[0][0], "standards");
+        compare(filesDisconnectSpy.count, 0);
+
+        clickPage(window, "onlineAccountsFilesDisconnect"); tryCompare(dialog, "opened", true);
+        compare(dialog.kind, "files"); mouseClick(control(window, "onlineAccountsServiceDisconnectConfirm"));
+        compare(filesDisconnectSpy.count, 1); compare(filesDisconnectSpy.signalArguments[0][0], "standards");
+    }
+    function test_serviceDisconnectClosesWhenAccountOrCapabilityDisappears_data() {
+        return [{tag: "account", reason: "account"}, {tag: "service", reason: "service"},
+            {tag: "version", reason: "version"}, {tag: "removal", reason: "removal"}];
+    }
+    function test_serviceDisconnectClosesWhenAccountOrCapabilityDisappears(data) {
+        const window = make(); window.page.serviceModelVersion = 2; window.page.accounts = [standardsAccount("mailbox", true)];
+        clickPage(window, "onlineAccountsEmailDisconnect");
+        const dialog = control(window, "onlineAccountsServiceDisconnectDialog"); tryCompare(dialog, "opened", true);
+        if (data.reason === "account") window.page.accounts = [];
+        else if (data.reason === "service") window.page.serviceAvailable = false;
+        else if (data.reason === "version") window.page.serviceModelVersion = 1;
+        else {
+            const pending = standardsAccount("mailbox", true); pending.removalPending = true; window.page.accounts = [pending];
+        }
+        tryCompare(dialog, "opened", false);
+        control(window, "onlineAccountsServiceDisconnectConfirm").clicked();
+        compare(emailDisconnectSpy.count, 0); compare(filesDisconnectSpy.count, 0);
+    }
+    function test_standardsDialogsStayContainedInCompactLayouts_data() {
+        return [{tag: "mail-ltr", kind: "mail", rtl: false}, {tag: "mail-rtl", kind: "mail", rtl: true},
+            {tag: "files-ltr", kind: "files", rtl: false}, {tag: "files-rtl", kind: "files", rtl: true}];
+    }
+    function test_standardsDialogsStayContainedInCompactLayouts(data) {
+        const window = make(); window.page.serviceModelVersion = 2; window.page.accounts = [standardsAccount()];
+        window.page.LayoutMirroring.enabled = data.rtl; window.page.LayoutMirroring.childrenInherit = true;
+        if (data.kind === "mail") window.page.openEmail(window.page.accounts[0]);
+        else window.page.openFiles(window.page.accounts[0]);
+        const dialog = control(window, data.kind === "mail" ? "onlineAccountsMailDialog" : "onlineAccountsFilesDialog");
+        tryCompare(dialog, "opened", true);
+        verify(dialog.width <= window.width); verify(dialog.height <= window.height);
+        const submit = control(window, data.kind === "mail" ? "onlineAccountsMailConnect" : "onlineAccountsFilesConnect");
+        verify(submit.height >= 44);
+        const point = submit.mapToItem(window.contentItem, 0, 0);
+        verify(point.x >= -1 && point.x + submit.width <= window.width + 1, "Footer action must stay inside the window");
+        verify(point.y >= -1 && point.y + submit.height <= window.height + 1, "Footer action must stay inside the window");
+        const content = dialog.contentItem;
+        verify(content.contentItem.contentWidth <= content.availableWidth + 1,
+            "Dialog fields must not create horizontal overflow in compact or RTL layouts");
+    }
+    function test_addChooserRoutesStandardsServicesToDedicatedDialogs() {
+        const window = make(); window.page.serviceModelVersion = 2;
+        window.page.openAdd("");
+        const addDialog = control(window, "onlineAccountsAddDialog"); tryCompare(addDialog, "opened", true);
+        const picker = control(window, "onlineAccountsProvider"); picker.currentIndex = 6;
+        tryCompare(addDialog, "selectedKind", "email");
+        compare(control(window, "onlineAccountsReview").text, "Set up email");
+        mouseClick(control(window, "onlineAccountsReview"));
+        tryCompare(addDialog, "opened", false);
+        const mailDialog = control(window, "onlineAccountsMailDialog"); tryCompare(mailDialog, "opened", true);
+        compare(mailDialog.provider, "mailbox"); compare(mailDialog.accountId, "");
+        mailDialog.reject(); tryCompare(mailDialog, "opened", false);
+
+        const filesWindow = make(); filesWindow.page.serviceModelVersion = 2;
+        filesWindow.page.openAdd("");
+        const filesAddDialog = control(filesWindow, "onlineAccountsAddDialog");
+        tryCompare(filesAddDialog, "opened", true);
+        const filesPicker = control(filesWindow, "onlineAccountsProvider"); filesPicker.currentIndex = 6;
+        tryCompare(filesPicker, "currentProvider", "mailbox");
+        tryVerify(() => visualChild(filesAddDialog.contentItem, "onlineAccountsKind-files") !== null,
+            1000, "Mailbox service choices must be instantiated after opening the chooser");
+        const filesKind = visualChild(filesAddDialog.contentItem, "onlineAccountsKind-files");
+        const addScroll = control(filesWindow, "onlineAccountsAddScroll");
+        wait(100);
+        filesKind.forceActiveFocus();
+        tryCompare(filesKind, "activeFocus", true);
+        wait(100);
+        const point = filesKind.mapToItem(addScroll, filesKind.width / 2, filesKind.height / 2);
+        verify(point.y >= 0 && point.y < addScroll.height,
+            "The focused Files choice must scroll into the chooser viewport: y=" + point.y
+            + ", viewportHeight=" + addScroll.height + ", contentY=" + addScroll.contentItem.contentY
+            + ", contentHeight=" + addScroll.contentItem.contentHeight
+            + ", flickHeight=" + addScroll.contentItem.height + ", availableHeight=" + addScroll.availableHeight);
+        mouseClick(filesKind);
+        tryCompare(filesAddDialog, "selectedKind", "files");
+        compare(control(filesWindow, "onlineAccountsReview").text, "Set up files");
+        mouseClick(control(filesWindow, "onlineAccountsReview"));
+        tryCompare(filesAddDialog, "opened", false);
+        const filesDialog = control(filesWindow, "onlineAccountsFilesDialog"); tryCompare(filesDialog, "opened", true);
+        compare(filesDialog.provider, "mailbox"); compare(filesDialog.accountId, "");
+    }
     function test_fastmailPickerDescribesBothConnectionMethods() {
         const window = make();
+        window.page.serviceModelVersion = 2;
         window.page.fastmailAvailable = true; window.page.caldavAvailable = true;
         window.page.openAdd("");
         const method = visualChild(control(window, "onlineAccountsProvider"), "accountProviderMethod-fastmail");
         verify(method !== null);
-        compare(method.text, "App password or browser sign-in");
+        compare(method.text, "Account, calendar, email or files");
+        window.page.serviceModelVersion = 1;
+        compare(method.text, "Account or calendar");
         window.page.fastmailAvailable = false;
-        compare(method.text, "App password");
+        compare(method.text, "Calendar app password");
         window.page.fastmailAvailable = true; window.page.caldavAvailable = false;
-        compare(method.text, "Browser sign-in");
+        compare(method.text, "Account sign-in");
     }
     function test_providerCardsHaveAssetsAndKeyboardNavigation_data() {
         return [{tag: "ltr", rtl: false}, {tag: "rtl", rtl: true}];
@@ -741,7 +1020,7 @@ TestCase {
         window.page.LayoutMirroring.enabled = data.rtl; window.page.LayoutMirroring.childrenInherit = true;
         window.page.openAdd(""); const dialog = control(window, "onlineAccountsAddDialog"); tryCompare(dialog, "opened", true);
         const picker = control(window, "onlineAccountsProvider"); tryVerify(() => picker.activeFocus);
-        compare(picker.providers.length, 7);
+        compare(picker.providers.length, 10);
         for (const provider of ["nextcloud", "google", "microsoft", "fastmail", "icloud"]) {
             const card = visualChild(picker, "accountProviderChoice-" + provider); verify(card !== null, provider);
             const image = visualChild(card, "accountProviderImage"); verify(image !== null);
@@ -760,7 +1039,7 @@ TestCase {
     }
     function test_calendarPresetsMaskAndClearCredentials_data() {
         return [{tag: "fastmail", index: 3, provider: "fastmail"}, {tag: "icloud", index: 4, provider: "icloud"},
-            {tag: "yahoo", index: 5, provider: "yahoo"}, {tag: "caldav", index: 6, provider: "caldav"}];
+            {tag: "yahoo", index: 5, provider: "yahoo"}, {tag: "caldav", index: 9, provider: "caldav"}];
     }
     function test_calendarPresetsMaskAndClearCredentials(data) {
         const window = make(); window.page.caldavAvailable = true; window.page.openAdd("");
@@ -872,7 +1151,7 @@ TestCase {
         compare(window.page.calendarStatusText("vault-locked"), "Keyring locked · unlock to check calendars");
         for (const entry of [[4, "https://support.apple.com/en-us/102654"],
             [5, "https://help.yahoo.com/kb/technical-support/generate-password-access-yahoo-mail-sln15241.html"],
-            [3, "https://www.fastmail.help/hc/en-us/articles/360058752854-App-passwords"], [6, ""]]) {
+            [3, "https://www.fastmail.help/hc/en-us/articles/360058752854-App-passwords"], [9, ""]]) {
             window.page.openAdd(""); const dialog = control(window, "onlineAccountsAddDialog"); tryCompare(dialog, "opened", true);
             reviewProvider(window, entry[0]);
             const help = control(window, "onlineAccountsAppPasswordHelpLink");

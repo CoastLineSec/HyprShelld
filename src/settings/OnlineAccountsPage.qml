@@ -16,6 +16,8 @@ Page {
     property bool fastmailAvailable: false
     property bool caldavAvailable: false
     property bool calendarSharingAvailable: false
+    property int serviceModelVersion: 0
+    readonly property bool standardsAvailable: serviceModelVersion >= 2
     property bool busy: false
     property var accounts: []
     property string errorText: ""
@@ -39,6 +41,17 @@ Page {
     signal calendarsConnectRequested(string accountId, string loginName, string appPassword)
     signal calendarsCheckRequested(string accountId)
     signal calendarSharingRequested(string accountId, bool enabled)
+    signal mailConnectRequested(string accountId, string provider,
+        string incomingHost, int incomingPort, string incomingSecurity,
+        string incomingLogin, string incomingPassword,
+        string outgoingHost, int outgoingPort, string outgoingSecurity,
+        string outgoingLogin, string outgoingPassword)
+    signal emailCheckRequested(string accountId)
+    signal emailDisconnectRequested(string accountId)
+    signal filesConnectRequested(string accountId, string provider, string server,
+                                 string loginName, string appPassword)
+    signal filesCheckRequested(string accountId)
+    signal filesDisconnectRequested(string accountId)
     signal checkRequested(string accountId)
     signal removeRequested(string accountId)
     signal cancelRequested()
@@ -53,6 +66,91 @@ Page {
     function serviceFor(account, name) {
         if (!account || !account.services || typeof account.services !== "object") return null;
         return account.services[name] || null;
+    }
+    function serviceImplemented(service) {
+        return standardsAvailable && service && service.implementation !== "not-implemented"
+            && service.providerCapability !== "not-offered";
+    }
+    function providerKinds(provider, existingAccount) {
+        switch (provider) {
+        case "nextcloud": return existingAccount && standardsAvailable ? ["email", "files"] : ["account"];
+        case "google": case "microsoft": return ["account"];
+        case "fastmail": {
+            const kinds = [];
+            if (fastmailAvailable) kinds.push("account");
+            if (caldavAvailable) kinds.push("calendar");
+            if (standardsAvailable) kinds.push("email", "files");
+            if (kinds.length === 0) kinds.push("account");
+            return kinds;
+        }
+        case "icloud": case "yahoo": {
+            const kinds = [];
+            if (caldavAvailable) kinds.push("calendar");
+            if (standardsAvailable) kinds.push("email");
+            if (kinds.length === 0) kinds.push("calendar");
+            return kinds;
+        }
+        case "mailbox": case "synology": return standardsAvailable ? ["email", "files"] : [];
+        case "custom": {
+            const kinds = [];
+            if (caldavAvailable) kinds.push("calendar");
+            if (standardsAvailable) kinds.push("email", "files");
+            if (kinds.length === 0) kinds.push("calendar");
+            return kinds;
+        }
+        case "caldav": return ["calendar"];
+        default: return [];
+        }
+    }
+    function kindName(kind) {
+        switch (kind) {
+        case "account": return qsTr("Account");
+        case "calendar": return qsTr("Calendar");
+        case "email": return qsTr("Email");
+        case "files": return qsTr("Files");
+        default: return "";
+        }
+    }
+    function accountLogin(account) {
+        if (!account) return "";
+        if (account.email && account.email.incoming) return account.email.incoming.loginName || "";
+        if (account.files) return account.files.loginName || "";
+        return account.displayName || "";
+    }
+    function mailEndpointText(endpoint) {
+        if (!endpoint) return "";
+        const security = endpoint.security === "starttls-required" ? qsTr("required STARTTLS") : qsTr("implicit TLS");
+        return qsTr("%1:%2 · %3").arg(endpoint.host).arg(endpoint.port).arg(security);
+    }
+    function filesQuotaText(connection) {
+        if (!connection) return "";
+        const used = connection.quotaUsedBytes || "";
+        const available = connection.quotaAvailableBytes || "";
+        if (used.length > 0 && available.length > 0)
+            return qsTr("Provider quota metadata: %1 bytes used · %2 bytes available").arg(used).arg(available);
+        if (used.length > 0) return qsTr("Provider quota metadata: %1 bytes used").arg(used);
+        if (available.length > 0) return qsTr("Provider quota metadata: %1 bytes available").arg(available);
+        return "";
+    }
+    function openEmail(account) {
+        if (!standardsAvailable) return;
+        const target = account || null;
+        mailDialog.openFor(target ? target.id : "", target ? target.provider : providerPicker.currentProvider,
+            providerName(target ? target.provider : providerPicker.currentProvider),
+            target ? target.email : null, accountLogin(target));
+    }
+    function openFiles(account) {
+        if (!standardsAvailable) return;
+        const target = account || null;
+        filesDialog.openFor(target ? target.id : "", target ? target.provider : providerPicker.currentProvider,
+            providerName(target ? target.provider : providerPicker.currentProvider),
+            target ? target.server : "", target ? target.files : null, accountLogin(target));
+    }
+    function requestServiceDisconnect(kind) {
+        if (!selectedUsable || (kind !== "email" && kind !== "files")) return;
+        disconnectDialog.accountId = selectedAccountId;
+        disconnectDialog.kind = kind;
+        disconnectDialog.open();
     }
     function serviceStatusText(service, name) {
         if (!service) return qsTr("Status unavailable");
@@ -123,9 +221,10 @@ Page {
     }
     function emailServiceSummary(account, service) {
         if (!service) return qsTr("Email service details are unavailable for this saved account.");
-        if (service.implementation !== "not-implemented" && service.providerCapability !== "not-offered")
-            return service.authorization === "not-authorized" ? qsTr("Email access has not been connected for this account.")
-                : qsTr("Email access is reported independently from Calendar and Files access.");
+        if (serviceImplemented(service))
+            return service.authorization === "not-authorized"
+                ? qsTr("Connect encrypted IMAP and SMTP independently from Calendar and Files.")
+                : qsTr("The saved endpoints were authenticated without reading messages or sending mail. No mail application or background mail service was enabled.");
         if (!account) return qsTr("Email access is unavailable in this build.");
         switch (account.provider) {
         case "google": return qsTr("This sign-in requested identity access only; Gmail permission was not requested.");
@@ -141,9 +240,10 @@ Page {
     }
     function filesServiceSummary(account, service) {
         if (!service) return qsTr("Files service details are unavailable for this saved account.");
-        if (service.implementation !== "not-implemented" && service.providerCapability !== "not-offered")
-            return service.authorization === "not-authorized" ? qsTr("Files access has not been connected for this account.")
-                : qsTr("Files access is reported independently from Calendar and Email access.");
+        if (serviceImplemented(service))
+            return service.authorization === "not-authorized"
+                ? qsTr("Connect one HTTPS WebDAV collection independently from Calendar and Email.")
+                : qsTr("The saved WebDAV root was checked without listing or transferring files. No mount, sync job or Searchd indexing was enabled.");
         if (!account) return qsTr("Files access is unavailable in this build.");
         switch (account.provider) {
         case "google": return qsTr("This sign-in requested identity access only; Google Drive permission was not requested.");
@@ -159,6 +259,9 @@ Page {
     function connectionMethodText(account) {
         if (!account) return "";
         if (account.calendarOnly) return qsTr("Calendar app password over HTTPS");
+        if (!account.server && account.email && account.files) return qsTr("Email and WebDAV app passwords");
+        if (!account.server && account.email) return qsTr("IMAP and SMTP app password");
+        if (!account.server && account.files) return qsTr("WebDAV app password over HTTPS");
         if (account.provider === "fastmail") return qsTr("Browser authorization");
         return qsTr("Provider browser sign-in");
     }
@@ -183,6 +286,10 @@ Page {
         case "fastmail": return qsTr("Fastmail");
         case "icloud": return qsTr("iCloud");
         case "yahoo": return qsTr("Yahoo");
+        case "mailbox": return qsTr("mailbox.org");
+        case "synology": return qsTr("Synology NAS");
+        case "custom": return qsTr("Custom server");
+        case "webdav": return qsTr("WebDAV");
         case "caldav": return qsTr("CalDAV");
         default: return qsTr("Unknown provider");
         }
@@ -194,7 +301,8 @@ Page {
         addDialog.reconnectId = reconnectId;
         addDialog.calendarAccountId = "";
         providerPicker.currentIndex = account ? Math.max(0, providerPicker.providers.indexOf(account.provider)) : 0;
-        addDialog.fastmailCalendar = !account || Boolean(account.calendarOnly);
+        addDialog.selectedKind = account && account.calendarOnly ? "calendar" : "account";
+        addDialog.syncKind();
         addDialog.reviewing = reconnectId.length > 0;
         serverField.text = account ? account.server : "";
         addDialog.clearCredentials();
@@ -208,7 +316,7 @@ Page {
             openAdd("");
             addDialog.calendarAccountId = selectedAccountId;
             providerPicker.currentIndex = 3;
-            addDialog.fastmailCalendar = true;
+            addDialog.selectedKind = "calendar";
             addDialog.reviewing = true;
             addDialog.focusReview();
         }
@@ -265,12 +373,27 @@ Page {
                 && (!accountForId(addDialog.reconnectId) || accountForId(addDialog.reconnectId).removalPending)) addDialog.close();
         if (addDialog.opened && addDialog.calendarAccountId.length > 0
                 && (!accountForId(addDialog.calendarAccountId) || accountForId(addDialog.calendarAccountId).removalPending)) addDialog.close();
+        if (mailDialog.opened && mailDialog.accountId.length > 0
+                && (!accountForId(mailDialog.accountId) || accountForId(mailDialog.accountId).removalPending)) mailDialog.close();
+        if (filesDialog.opened && filesDialog.accountId.length > 0
+                && (!accountForId(filesDialog.accountId) || accountForId(filesDialog.accountId).removalPending)) filesDialog.close();
+        if (disconnectDialog.opened && (!accountForId(disconnectDialog.accountId)
+                || accountForId(disconnectDialog.accountId).removalPending)) disconnectDialog.close();
     }
     onControlsEnabledChanged: {
-        if (!controlsEnabled) { addDialog.close(); removeDialog.close(); sharingDialog.close(); }
+        if (!controlsEnabled) {
+            addDialog.close(); removeDialog.close(); sharingDialog.close();
+            mailDialog.close(); filesDialog.close(); disconnectDialog.close();
+        }
+    }
+    onStandardsAvailableChanged: if (!standardsAvailable) {
+        mailDialog.close(); filesDialog.close(); disconnectDialog.close();
     }
     onCalendarSharingAvailableChanged: if (!calendarSharingAvailable) sharingDialog.close()
-    onVisibleChanged: if (!visible) { addDialog.close(); removeDialog.close(); sharingDialog.close(); }
+    onVisibleChanged: if (!visible) {
+        addDialog.close(); removeDialog.close(); sharingDialog.close();
+        mailDialog.close(); filesDialog.close(); disconnectDialog.close();
+    }
     function revealStatus() {
         Qt.callLater(() => {
             if (root.visible && (root.errorText.length > 0 || root.notice.length > 0 || root.operation.length > 0))
@@ -684,6 +807,66 @@ Page {
                             statusText: root.serviceStatusText(root.selectedEmailService, "email")
                             statusTone: root.serviceStatusTone(root.selectedEmailService)
                             summaryText: root.emailServiceSummary(root.selectedAccount, root.selectedEmailService)
+
+                            Label {
+                                objectName: "onlineAccountsEmailIncoming"
+                                Layout.fillWidth: true
+                                visible: Boolean(root.selectedAccount && root.selectedAccount.email)
+                                text: root.selectedAccount && root.selectedAccount.email
+                                    ? qsTr("Incoming · %1").arg(root.mailEndpointText(root.selectedAccount.email.incoming)) : ""
+                                textFormat: Text.PlainText
+                                color: ShellTheme.onSurface
+                                wrapMode: Text.WrapAnywhere
+                            }
+                            Label {
+                                objectName: "onlineAccountsEmailOutgoing"
+                                Layout.fillWidth: true
+                                visible: Boolean(root.selectedAccount && root.selectedAccount.email)
+                                text: root.selectedAccount && root.selectedAccount.email
+                                    ? qsTr("Outgoing · %1").arg(root.mailEndpointText(root.selectedAccount.email.outgoing)) : ""
+                                textFormat: Text.PlainText
+                                color: ShellTheme.onSurface
+                                wrapMode: Text.WrapAnywhere
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                visible: Boolean(root.selectedAccount && root.selectedAccount.email)
+                                text: qsTr("Authentication only · messages were not downloaded and no test mail was sent")
+                                color: ShellTheme.onSurfaceMuted
+                                font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                visible: root.serviceImplemented(root.selectedEmailService)
+                                Button {
+                                    objectName: "onlineAccountsEmailConnect"
+                                    text: root.selectedAccount && root.selectedAccount.email ? qsTr("Reconnect email") : qsTr("Connect email")
+                                    implicitHeight: 44
+                                    enabled: root.selectedUsable
+                                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                                    onClicked: if (enabled) root.openEmail(root.selectedAccount)
+                                }
+                                Button {
+                                    objectName: "onlineAccountsEmailCheck"
+                                    visible: Boolean(root.selectedAccount && root.selectedAccount.email)
+                                    text: qsTr("Check email")
+                                    implicitHeight: 44
+                                    enabled: root.selectedUsable
+                                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                                    onClicked: if (enabled) root.emailCheckRequested(root.selectedAccountId)
+                                }
+                                Button {
+                                    objectName: "onlineAccountsEmailDisconnect"
+                                    visible: Boolean(root.selectedAccount && root.selectedAccount.email)
+                                    text: qsTr("Disconnect")
+                                    implicitHeight: 44
+                                    enabled: root.selectedUsable
+                                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                                    onClicked: if (enabled) root.requestServiceDisconnect("email")
+                                }
+                            }
                         }
 
                         AccountServiceCard {
@@ -696,6 +879,78 @@ Page {
                             statusText: root.serviceStatusText(root.selectedFilesService, "files")
                             statusTone: root.serviceStatusTone(root.selectedFilesService)
                             summaryText: root.filesServiceSummary(root.selectedAccount, root.selectedFilesService)
+
+                            Label {
+                                objectName: "onlineAccountsFilesRoot"
+                                Layout.fillWidth: true
+                                visible: Boolean(root.selectedAccount && root.selectedAccount.files)
+                                text: root.selectedAccount && root.selectedAccount.files
+                                    ? (root.selectedAccount.files.displayName
+                                        ? qsTr("%1 · %2").arg(root.selectedAccount.files.displayName).arg(root.selectedAccount.files.root)
+                                        : root.selectedAccount.files.root) : ""
+                                textFormat: Text.PlainText
+                                color: ShellTheme.onSurface
+                                wrapMode: Text.WrapAnywhere
+                            }
+                            Label {
+                                objectName: "onlineAccountsFilesCapabilities"
+                                Layout.fillWidth: true
+                                visible: Boolean(root.selectedAccount && root.selectedAccount.files)
+                                text: {
+                                    const files = root.selectedAccount ? root.selectedAccount.files : null;
+                                    if (!files) return "";
+                                    const capabilities = files.davCompliance && files.davCompliance.length > 0
+                                        ? files.davCompliance.join(", ") : qsTr("No DAV capability labels reported");
+                                    return qsTr("Advertised WebDAV capabilities: %1").arg(capabilities);
+                                }
+                                textFormat: Text.PlainText
+                                color: ShellTheme.onSurfaceMuted
+                                font.pixelSize: 12
+                                wrapMode: Text.WrapAnywhere
+                            }
+                            Label {
+                                objectName: "onlineAccountsFilesQuota"
+                                Layout.fillWidth: true
+                                visible: root.selectedAccount && root.selectedAccount.files
+                                    ? root.filesQuotaText(root.selectedAccount.files).length > 0 : false
+                                text: root.selectedAccount && root.selectedAccount.files
+                                    ? root.filesQuotaText(root.selectedAccount.files) : ""
+                                textFormat: Text.PlainText
+                                color: ShellTheme.onSurfaceMuted
+                                font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                visible: root.serviceImplemented(root.selectedFilesService)
+                                Button {
+                                    objectName: "onlineAccountsFilesOpen"
+                                    text: root.selectedAccount && root.selectedAccount.files ? qsTr("Reconnect files") : qsTr("Connect files")
+                                    implicitHeight: 44
+                                    enabled: root.selectedUsable
+                                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                                    onClicked: if (enabled) root.openFiles(root.selectedAccount)
+                                }
+                                Button {
+                                    objectName: "onlineAccountsFilesCheck"
+                                    visible: Boolean(root.selectedAccount && root.selectedAccount.files)
+                                    text: qsTr("Check files")
+                                    implicitHeight: 44
+                                    enabled: root.selectedUsable
+                                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                                    onClicked: if (enabled) root.filesCheckRequested(root.selectedAccountId)
+                                }
+                                Button {
+                                    objectName: "onlineAccountsFilesDisconnect"
+                                    visible: Boolean(root.selectedAccount && root.selectedAccount.files)
+                                    text: qsTr("Disconnect")
+                                    implicitHeight: 44
+                                    enabled: root.selectedUsable
+                                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                                    onClicked: if (enabled) root.requestServiceDisconnect("files")
+                                }
+                            }
                         }
 
                         AccountServiceCard {
@@ -749,6 +1004,7 @@ Page {
                             Label {
                                 objectName: "onlineAccountsServer"
                                 Layout.fillWidth: true
+                                visible: Boolean(root.selectedAccount && root.selectedAccount.server)
                                 text: root.selectedAccount ? qsTr("Server: %1").arg(root.selectedAccount.server) : ""
                                 textFormat: Text.PlainText
                                 color: ShellTheme.onSurface
@@ -791,11 +1047,19 @@ Page {
                                 }
                                 Button {
                                     objectName: "onlineAccountsReconnect"
+                                    visible: Boolean(root.selectedAccount && root.selectedAccount.server)
                                     text: qsTr("Reconnect")
                                     implicitHeight: 44
                                     enabled: root.selectedUsable
                                     onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
-                                    onClicked: root.openAdd(root.selectedAccountId)
+                                    onClicked: {
+                                        if (!root.selectedAccount) return;
+                                        if (!root.selectedAccount.server && root.selectedAccount.email)
+                                            root.openEmail(root.selectedAccount);
+                                        else if (!root.selectedAccount.server && root.selectedAccount.files)
+                                            root.openFiles(root.selectedAccount);
+                                        else root.openAdd(root.selectedAccountId);
+                                    }
                                 }
                             }
                             Label {
@@ -803,6 +1067,9 @@ Page {
                                 objectName: "onlineAccountsValidationMeaning"
                                 text: root.selectedAccount && root.selectedAccount.calendarOnly
                                     ? qsTr("This connection verifies access to the provider's CalDAV calendar collection, not an OIDC identity or verified email address. Use Check calendars in the Calendar card to validate it.")
+                                    : root.selectedAccount && !root.selectedAccount.server
+                                        && (root.selectedAccount.email || root.selectedAccount.files)
+                                    ? qsTr("Connection checks authenticate only to the saved standards-based endpoints. Email checks do not read or send messages; Files checks read only root metadata and never list or transfer files.")
                                     : root.selectedAccount && root.selectedAccount.provider === "fastmail"
                                     ? qsTr("Check connection validates your Fastmail session and its personal account ID, not an OIDC identity or a verified email address. No Calendar, Mail or Files data is requested. Fastmail replaces its refresh credential on each check; interrupted or unconfirmed renewal requires Reconnect.")
                                     : qsTr("Check connection verifies your account identity, not Calendar, Mail or Files access. A saved connection may need a keyring unlock or fresh authorization after a restart.")
@@ -812,7 +1079,10 @@ Page {
                             Label {
                                 objectName: "onlineAccountsAccessManagement"
                                 Layout.fillWidth: true
-                                text: root.selectedAccount && root.selectedAccount.calendarOnly
+                                text: root.selectedAccount && !root.selectedAccount.server
+                                        && (root.selectedAccount.email || root.selectedAccount.files)
+                                    ? qsTr("Removing this local connection deletes its dedicated credentials from the system keyring. It does not delete provider mail or files. Revoke the app password in your provider's security settings to remove provider-side access.")
+                                    : root.selectedAccount && root.selectedAccount.calendarOnly
                                     ? qsTr("Removing this connection deletes its locally retained app password, not your provider account or remote calendars. Revoke the app password in your provider's security settings to remove remote access.")
                                     : root.selectedAccount && root.selectedAccount.provider === "fastmail" && root.selectedAccount.calendar
                                     ? qsTr("To revoke all access at Fastmail, remove HyprShelld's authorization from connected apps and separately revoke the calendar app password in your Fastmail security settings. Removing it here only removes the local connection and retained credentials; it does not sign your browser out.")
@@ -861,17 +1131,28 @@ Page {
         property string reconnectId: ""
         property string calendarAccountId: ""
         property bool reviewing: false
-        property bool fastmailCalendar: true
-        readonly property bool google: providerPicker.currentIndex === 1
-        readonly property bool microsoft: providerPicker.currentIndex === 2
-        readonly property bool fastmail: providerPicker.currentIndex === 3
-        readonly property bool caldav: providerPicker.currentIndex >= 4 || (fastmail && fastmailCalendar)
-        readonly property bool customServer: providerPicker.currentProvider === "caldav"
-        readonly property bool browserProvider: google || microsoft || (fastmail && !fastmailCalendar)
+        property string selectedKind: "account"
+        readonly property bool fastmailCalendar: fastmail && selectedKind === "calendar"
+        readonly property bool google: providerPicker.currentProvider === "google"
+        readonly property bool microsoft: providerPicker.currentProvider === "microsoft"
+        readonly property bool fastmail: providerPicker.currentProvider === "fastmail"
+        readonly property bool caldav: selectedKind === "calendar"
+        readonly property bool customServer: caldav
+            && (providerPicker.currentProvider === "caldav" || providerPicker.currentProvider === "custom")
+        readonly property bool browserProvider: selectedKind === "account"
+            && (google || microsoft || fastmail)
         readonly property string appPasswordHelpUrl: providerPicker.currentProvider === "icloud" ? "https://support.apple.com/en-us/102654"
             : providerPicker.currentProvider === "yahoo" ? "https://help.yahoo.com/kb/technical-support/generate-password-access-yahoo-mail-sln15241.html"
             : fastmail ? "https://www.fastmail.help/hc/en-us/articles/360058752854-App-passwords" : ""
         function clearCredentials() { loginField.text = ""; passwordField.text = ""; }
+        function defaultKind() {
+            const kinds = root.providerKinds(providerPicker.currentProvider, false);
+            return kinds.length > 0 ? kinds[0] : "";
+        }
+        function syncKind() {
+            const kinds = root.providerKinds(providerPicker.currentProvider, false);
+            if (kinds.indexOf(selectedKind) < 0) selectedKind = kinds.length > 0 ? kinds[0] : "";
+        }
         function focusReview() {
             Qt.callLater(() => {
                 if (!addDialog || !addDialog.opened) return;
@@ -892,10 +1173,12 @@ Page {
             Qt.callLater(() => {
                 if (!addDialog || !item || !addDialog.opened || !item.activeFocus) return;
                 const flick = addScroll.contentItem;
-                const y = item.mapToItem(flick.contentItem, 0, 0).y;
-                if (y < flick.contentY) flick.contentY = Math.max(0, y - 8);
-                else if (y + item.height > flick.contentY + flick.height)
-                    flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, y + item.height - flick.height + 8));
+                const viewportY = item.mapToItem(flick, 0, 0).y;
+                if (viewportY < 8)
+                    flick.contentY = Math.max(0, flick.contentY + viewportY - 8);
+                else if (viewportY + item.height > flick.height - 8)
+                    flick.contentY = Math.max(0, Math.min(Math.max(0, flick.contentHeight - flick.height),
+                        flick.contentY + viewportY + item.height - flick.height + 8));
             });
         }
         title: calendarAccountId.length > 0 ? qsTr("Connect Fastmail calendars")
@@ -938,14 +1221,51 @@ Page {
                     microsoftAvailable: root.microsoftAvailable
                     fastmailAvailable: root.fastmailAvailable
                     caldavAvailable: root.caldavAvailable
+                    standardsAvailable: root.standardsAvailable
                     visible: !addDialog.reviewing
                     enabled: !addDialog.reviewing
+                    onCurrentProviderChanged: addDialog.syncKind()
                     onFocused: item => addDialog.revealFocused(item)
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: !addDialog.reviewing
+                        && root.providerKinds(providerPicker.currentProvider, false).length > 1
+                    spacing: 8
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("What would you like to connect?")
+                        color: ShellTheme.onSurface
+                        font.weight: Font.DemiBold
+                        wrapMode: Text.Wrap
+                    }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Repeater {
+                            model: root.providerKinds(providerPicker.currentProvider, false)
+                            delegate: Button {
+                                required property string modelData
+                                objectName: "onlineAccountsKind-" + modelData
+                                text: root.kindName(modelData)
+                                checkable: true
+                                checked: addDialog.selectedKind === modelData
+                                implicitHeight: 44
+                                onClicked: addDialog.selectedKind = modelData
+                                onActiveFocusChanged: if (activeFocus) addDialog.revealFocused(this)
+                                Accessible.role: Accessible.RadioButton
+                            }
+                        }
+                    }
                 }
                 Label {
                     Layout.fillWidth: true
                     visible: !addDialog.reviewing
-                    text: qsTr("Choose a provider to review its sign-in method and access. No connection is made until you continue on the next step.")
+                    text: addDialog.selectedKind === "email"
+                        ? qsTr("Email checks encrypted IMAP and SMTP authentication only. It does not read messages or send mail.")
+                        : addDialog.selectedKind === "files"
+                        ? qsTr("Files checks one HTTPS WebDAV collection root only. It does not list or transfer files.")
+                        : qsTr("Choose a provider to review its sign-in method and access. No connection is made until you continue on the next step.")
                     color: ShellTheme.onSurfaceMuted
                     wrapMode: Text.Wrap
                 }
@@ -988,16 +1308,16 @@ Page {
                         objectName: "onlineAccountsFastmailCalendarMode"
                         text: qsTr("Calendar connection")
                         implicitHeight: 44
-                        checked: addDialog.fastmailCalendar
-                        onClicked: addDialog.fastmailCalendar = true
+                        checked: addDialog.selectedKind === "calendar"
+                        onClicked: addDialog.selectedKind = "calendar"
                         onActiveFocusChanged: if (activeFocus) addDialog.revealFocused(this)
                     }
                     RadioButton {
                         objectName: "onlineAccountsFastmailAccountMode"
                         text: qsTr("Account sign-in only")
                         implicitHeight: 44
-                        checked: !addDialog.fastmailCalendar
-                        onClicked: addDialog.fastmailCalendar = false
+                        checked: addDialog.selectedKind === "account"
+                        onClicked: addDialog.selectedKind = "account"
                         onActiveFocusChanged: if (activeFocus) addDialog.revealFocused(this)
                     }
                 }
@@ -1189,12 +1509,22 @@ Page {
             }
             Button {
                 objectName: "onlineAccountsReview"
-                text: qsTr("Review access")
+                text: addDialog.selectedKind === "email" ? qsTr("Set up email")
+                    : addDialog.selectedKind === "files" ? qsTr("Set up files") : qsTr("Review access")
                 implicitHeight: 44
                 visible: !addDialog.reviewing
-                enabled: root.controlsEnabled
+                enabled: root.controlsEnabled && addDialog.selectedKind.length > 0
                 highlighted: true
-                onClicked: addDialog.reviewing = true
+                onClicked: {
+                    if (!enabled) return;
+                    if (addDialog.selectedKind === "email") {
+                        addDialog.close();
+                        root.openEmail(null);
+                    } else if (addDialog.selectedKind === "files") {
+                        addDialog.close();
+                        root.openFiles(null);
+                    } else addDialog.reviewing = true;
+                }
             }
             Button {
                 id: continueButton
@@ -1218,19 +1548,98 @@ Page {
                     const caldav = addDialog.caldav;
                     const calendarAccount = addDialog.calendarAccountId;
                     const provider = providerPicker.currentProvider;
+                    const calendarProvider = provider === "custom" ? "caldav" : provider;
                     const login = loginField.text.trim();
                     const password = passwordField.text;
                     const calendarServer = addDialog.customServer ? server : "";
                     addDialog.clearCredentials();
                     addDialog.close();
                     if (calendarAccount.length > 0) root.calendarsConnectRequested(calendarAccount, login, password);
-                    else if (caldav) root.caldavAddRequested(provider, calendarServer, login, password, account);
+                    else if (caldav) root.caldavAddRequested(calendarProvider, calendarServer, login, password, account);
                     else if (fastmail) root.fastmailAddRequested(account);
                     else if (microsoft) root.microsoftAddRequested(account);
                     else if (google) root.googleAddRequested(account);
                     else root.addRequested(server, account);
                 }
             }
+            }
+        }
+    }
+
+    AccountMailDialog {
+        id: mailDialog
+        controlsEnabled: root.controlsEnabled && root.standardsAvailable
+        mirrorLayout: root.LayoutMirroring.enabled
+        onConnectRequested: (accountId, provider, incomingHost, incomingPort, incomingSecurity,
+            incomingLogin, incomingPassword, outgoingHost, outgoingPort, outgoingSecurity,
+            outgoingLogin, outgoingPassword) => root.mailConnectRequested(accountId, provider,
+                incomingHost, incomingPort, incomingSecurity, incomingLogin, incomingPassword,
+                outgoingHost, outgoingPort, outgoingSecurity, outgoingLogin, outgoingPassword)
+    }
+
+    AccountFilesDialog {
+        id: filesDialog
+        controlsEnabled: root.controlsEnabled && root.standardsAvailable
+        mirrorLayout: root.LayoutMirroring.enabled
+        onConnectRequested: (accountId, provider, server, loginName, appPassword) =>
+            root.filesConnectRequested(accountId, provider, server, loginName, appPassword)
+    }
+
+    Dialog {
+        id: disconnectDialog
+        objectName: "onlineAccountsServiceDisconnectDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(500, Math.max(280, parent ? parent.width - 32 : 500))
+        height: Math.min(360, Math.max(260, parent ? parent.height - 32 : 360))
+        modal: true
+        font.family: ShellTheme.fontFamily
+        closePolicy: Popup.CloseOnEscape
+        property string accountId: ""
+        property string kind: ""
+        title: kind === "email" ? qsTr("Disconnect Email?") : qsTr("Disconnect Files?")
+        onOpened: Qt.callLater(() => { if (opened) disconnectCancel.forceActiveFocus(); })
+        contentItem: ScrollView {
+            id: disconnectScroll
+            LayoutMirroring.enabled: root.LayoutMirroring.enabled
+            LayoutMirroring.childrenInherit: true
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            Label {
+                width: disconnectScroll.availableWidth
+                text: disconnectDialog.kind === "email"
+                    ? qsTr("This removes only the saved IMAP and SMTP connection and its dedicated keyring credential. It does not delete provider messages, change your mailbox, or remove independent Calendar or Files connections. If Email is the account's only service, the empty local account entry is also removed.")
+                    : qsTr("This removes only the saved WebDAV connection and its dedicated keyring credential. It does not delete provider files, unmount a filesystem, erase a local cache, or remove independent Calendar or Email connections. If Files is the account's only service, the empty local account entry is also removed.")
+                color: ShellTheme.onSurface
+                wrapMode: Text.Wrap
+            }
+        }
+        footer: DialogButtonBox {
+            LayoutMirroring.enabled: root.LayoutMirroring.enabled
+            LayoutMirroring.childrenInherit: true
+            Button {
+                id: disconnectCancel
+                objectName: "onlineAccountsServiceDisconnectCancel"
+                text: qsTr("Cancel")
+                implicitHeight: 44
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                onClicked: disconnectDialog.reject()
+            }
+            Button {
+                objectName: "onlineAccountsServiceDisconnectConfirm"
+                text: qsTr("Disconnect")
+                implicitHeight: 44
+                enabled: root.controlsEnabled && root.accountForId(disconnectDialog.accountId) !== null
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: {
+                    if (!enabled || !disconnectDialog.opened) return;
+                    const id = disconnectDialog.accountId;
+                    const kind = disconnectDialog.kind;
+                    disconnectDialog.close();
+                    if (kind === "email") root.emailDisconnectRequested(id);
+                    else if (kind === "files") root.filesDisconnectRequested(id);
+                }
             }
         }
     }

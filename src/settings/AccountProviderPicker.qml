@@ -11,8 +11,9 @@ FocusScope {
     property bool microsoftAvailable: false
     property bool fastmailAvailable: false
     property bool caldavAvailable: false
-    readonly property var providers: ["nextcloud", "google", "microsoft", "fastmail", "icloud", "yahoo", "caldav"]
-    readonly property var names: [qsTr("Nextcloud"), qsTr("Google"), qsTr("Microsoft"), qsTr("Fastmail"), qsTr("iCloud"), qsTr("Yahoo"), qsTr("CalDAV")]
+    property bool standardsAvailable: false
+    readonly property var providers: ["nextcloud", "google", "microsoft", "fastmail", "icloud", "yahoo", "mailbox", "synology", "custom", "caldav"]
+    readonly property var names: [qsTr("Nextcloud"), qsTr("Google"), qsTr("Microsoft"), qsTr("Fastmail"), qsTr("iCloud"), qsTr("Yahoo"), qsTr("mailbox.org"), qsTr("Synology NAS"), qsTr("Custom server"), qsTr("CalDAV")]
     readonly property string currentText: names[currentIndex] || ""
     readonly property string currentProvider: providers[currentIndex] || ""
     signal focused(var item)
@@ -21,18 +22,59 @@ FocusScope {
     Accessible.name: qsTr("Account provider")
 
     function available(index) {
-        return index === 0 || (index === 1 ? googleAvailable : index === 2 ? microsoftAvailable : index === 3 ? fastmailAvailable || caldavAvailable : caldavAvailable);
+        const provider = providers[index];
+        if (provider === "nextcloud") return true;
+        if (provider === "google") return googleAvailable;
+        if (provider === "microsoft") return microsoftAvailable;
+        if (provider === "fastmail") return fastmailAvailable || caldavAvailable || standardsAvailable;
+        if (provider === "icloud" || provider === "yahoo") return caldavAvailable || standardsAvailable;
+        if (provider === "mailbox" || provider === "synology") return standardsAvailable;
+        if (provider === "custom") return standardsAvailable || caldavAvailable;
+        return caldavAvailable;
     }
     function methodText(index) {
         if (!available(index)) return qsTr("Build setup needed");
-        if (index === 3 && fastmailAvailable && caldavAvailable) return qsTr("App password or browser sign-in");
-        if ((index === 3 && caldavAvailable) || index >= 4) return qsTr("App password");
+        const provider = providers[index];
+        if (provider === "fastmail") {
+            if (standardsAvailable && fastmailAvailable && caldavAvailable)
+                return qsTr("Account, calendar, email or files");
+            if (standardsAvailable && fastmailAvailable) return qsTr("Account, email or files");
+            if (standardsAvailable && caldavAvailable) return qsTr("Calendar, email or files");
+            if (standardsAvailable) return qsTr("Email or files");
+            if (fastmailAvailable && caldavAvailable) return qsTr("Account or calendar");
+            return fastmailAvailable ? qsTr("Account sign-in") : qsTr("Calendar app password");
+        }
+        if (provider === "icloud" || provider === "yahoo")
+            return standardsAvailable && caldavAvailable ? qsTr("Calendar or email")
+                : standardsAvailable ? qsTr("Email app password") : qsTr("Calendar app password");
+        if (provider === "mailbox") return qsTr("Email or files");
+        if (provider === "synology") return qsTr("Configured email or files");
+        if (provider === "custom") return caldavAvailable
+            ? qsTr("Calendar, email or WebDAV") : qsTr("Email or WebDAV");
+        if (provider === "caldav") return qsTr("Calendar app password");
         return qsTr("Browser sign-in");
     }
     function methodDescription(index) {
-        if (!available(index)) return qsTr("Connection unavailable in this build; select for details");
-        if (index === 3 && fastmailAvailable && caldavAvailable) return qsTr("Calendar app password or browser sign-in available");
-        if ((index === 3 && caldavAvailable) || index >= 4) return qsTr("Calendar connection with an app password");
+        const provider = providers[index];
+        if (!available(index)) return ["google", "microsoft", "fastmail", "icloud", "yahoo", "custom", "caldav"].indexOf(provider) >= 0
+            ? qsTr("Connection unavailable in this build; select for details")
+            : qsTr("Connection unavailable in this build");
+        if (provider === "fastmail") return standardsAvailable
+            ? fastmailAvailable || caldavAvailable
+                ? qsTr("Choose an available sign-in or independently authorized service")
+                : qsTr("Choose Email or Files with dedicated app credentials")
+            : fastmailAvailable && caldavAvailable
+                ? qsTr("Choose browser account sign-in or a separate Calendar app password")
+                : fastmailAvailable ? qsTr("Sign in to the account in your browser")
+                : qsTr("Connect Calendar with a dedicated app password");
+        if (provider === "icloud" || provider === "yahoo") return standardsAvailable && caldavAvailable
+            ? qsTr("Choose Calendar or Email with a dedicated app password")
+            : standardsAvailable ? qsTr("Connect Email with a dedicated app password")
+            : qsTr("Connect Calendar with a dedicated app password");
+        if (provider === "mailbox") return qsTr("Choose Email or Files with dedicated app credentials");
+        if (provider === "synology") return qsTr("Connect explicitly configured NAS mail or WebDAV services");
+        if (provider === "custom") return qsTr("Enter explicit standards-based server details for each available service");
+        if (provider === "caldav") return qsTr("Calendar connection with an app password");
         return qsTr("Browser sign-in available");
     }
     function select(index) {

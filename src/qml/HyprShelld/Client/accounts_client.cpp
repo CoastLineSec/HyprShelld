@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QHostAddress>
 #include <QRegularExpression>
 #include <QSet>
 #include <QUuid>
@@ -30,11 +31,16 @@ QDBusMessage request(const QString &owner, const QString &method, const QVariant
     return message;
 }
 bool safeText(const QJsonValue &value, int maximum, bool empty = false) {
-    if (!value.isString() || !value.toString().isValidUtf16() || value.toString().size() > maximum || (!empty && value.toString().isEmpty())) return false;
-    for (const auto ch : value.toString())
+    if (!value.isString()) return false;
+    const auto text = value.toString();
+    if (!text.isValidUtf16() || text.size() > maximum || (!empty && text.isEmpty())) return false;
+    for (const auto ch : text)
         if (ch.isNull() || ch.category() == QChar::Other_Control || ch.category() == QChar::Other_Format || ch.category() == QChar::Separator_Line
             || ch.category() == QChar::Separator_Paragraph) return false;
     return true;
+}
+bool safeText(const QString &text, int maximum, bool empty = false) {
+    return safeText(QJsonValue(text), maximum, empty);
 }
 bool safeHttps(const QString &text, bool queryAllowed) {
     const QUrl url(text, QUrl::StrictMode);
@@ -65,9 +71,17 @@ bool accountSharingStatus(const QString &value) {
 bool memberOf(const QJsonValue &value, const QStringList &allowed) {
     return value.isString() && allowed.contains(value.toString());
 }
-bool serviceProjection(const QJsonValue &value, QVariantMap &result) {
+bool serviceProjection(const QJsonValue &value, QVariantMap &result, bool v2Connection = false) {
     if (!value.isObject()) return false;
     const auto object = value.toObject();
+    QStringList connectionErrors{"", "offline", "vault-locked", "reconnect-required", "storage-error"};
+    if (v2Connection) connectionErrors.append({"dependency-unavailable", "tls-error",
+        "starttls-unavailable", "authentication-rejected", "authentication-method-unavailable",
+        "protocol-error", "timed-out", "credentials-rejected", "access-denied",
+        "discovery-unavailable", "network", "tls", "invalid-response", "unsafe-endpoint",
+        "server-unavailable", "invalid-credentials", "invalid-server", "credentials-missing",
+        "cleanup-required", "vault-unavailable", "vault-cancelled", "vault-error",
+        "invalid-request", "cancelled"});
     if (!memberOf(object.value("providerCapability"), {"available", "conditional", "not-offered", "unknown"})
         || !memberOf(object.value("implementation"), {"implemented", "experimental", "not-implemented"})
         || !memberOf(object.value("readiness"), {"ready", "registration-unavailable", "dependency-unavailable", "policy-blocked", "not-applicable"})
@@ -76,8 +90,7 @@ bool serviceProjection(const QJsonValue &value, QVariantMap &result) {
         || !safeText(object.value("lastValidated"), 64, true)
         || (!object.value("lastValidated").toString().isEmpty()
             && !QDateTime::fromString(object.value("lastValidated").toString(), Qt::ISODateWithMs).isValid())
-        || !memberOf(object.value("connectionErrorCode"), {"", "offline", "vault-locked",
-            "reconnect-required", "storage-error"})
+        || !memberOf(object.value("connectionErrorCode"), connectionErrors)
         || !object.value("consumerEnabled").isBool()
         || !memberOf(object.value("consumerState"), {"off", "starting", "active", "pausing", "paused", "pause-unconfirmed",
             "offline", "backend-unavailable", "vault-locked", "binding-changed", "reconnect-required", "unavailable", "error"})
@@ -85,9 +98,181 @@ bool serviceProjection(const QJsonValue &value, QVariantMap &result) {
         || !memberOf(object.value("consumerErrorCode"), {"", "offline", "backend-unavailable",
             "vault-locked", "binding-changed", "reconnect-required", "pause-unconfirmed",
             "storage-error"})) return false;
+    if (v2Connection && (object.value("consumerEnabled").toBool()
+            || object.value("consumerState").toString() != "off"
+            || object.value("syncHealth").toString() != "not-running"
+            || !object.value("consumerErrorCode").toString().isEmpty())) return false;
     for (const auto &key : {"providerCapability", "implementation", "readiness", "authorization", "validation",
              "lastValidated", "connectionErrorCode", "consumerEnabled", "consumerState", "syncHealth", "consumerErrorCode"})
         result.insert(QString::fromLatin1(key), object.value(QLatin1String(key)).toVariant());
+    return true;
+}
+
+QString canonicalMailHost(QString host) {
+    if (host.isEmpty() || host.size() > 253 || host != host.trimmed()
+        || host.contains('/') || host.contains('\\') || host.contains('@')
+        || host.contains('[') || host.contains(']')) return {};
+    QHostAddress address;
+    if (address.setAddress(host)) return address.scopeId().isEmpty() ? address.toString().toLower() : QString{};
+    if (host.endsWith('.')) host.chop(1);
+    const auto encoded = QUrl::toAce(host);
+    if (encoded.isEmpty() || encoded.size() > 253) return {};
+    const auto result = QString::fromLatin1(encoded).toLower();
+    for (const auto &label : result.split('.', Qt::KeepEmptyParts)) {
+        if (label.isEmpty() || label.size() > 63 || label.startsWith('-') || label.endsWith('-')) return {};
+        for (const auto ch : label) if (!ch.isLetterOrNumber() && ch != '-') return {};
+    }
+    return result;
+}
+
+bool jsonPort(const QJsonValue &value, int &port) {
+    if (!value.isDouble() || value.toDouble() < 1 || value.toDouble() > 65535
+        || value.toDouble() != static_cast<int>(value.toDouble())) return false;
+    port = value.toInt();
+    return true;
+}
+
+bool mailEndpointProjection(const QJsonValue &value, const QString &protocol, QVariantMap &result) {
+    if (!value.isObject()) return false;
+    const auto object = value.toObject();
+    int port = 0;
+    const auto host = object.value("host").toString();
+    if (object.value("protocol") != protocol || !safeText(object.value("host"), 253)
+        || canonicalMailHost(host) != host || !jsonPort(object.value("port"), port)
+        || !memberOf(object.value("security"), {"implicit-tls", "starttls-required"})
+        || !safeText(object.value("loginName"), 1024) || object.value("loginName").toString().contains(':')
+        || object.value("authentication") != "password") return false;
+    result = {{"protocol", protocol}, {"host", host}, {"port", port},
+        {"security", object.value("security").toString()}, {"loginName", object.value("loginName").toString()},
+        {"authentication", QStringLiteral("password")}};
+    return true;
+}
+
+bool fixedMailEndpoints(const QString &provider, const QVariantMap &incoming, const QVariantMap &outgoing) {
+    QString incomingHost, outgoingHost, outgoingSecurity;
+    int outgoingPort = 465;
+    if (provider == "icloud") {
+        incomingHost = "imap.mail.me.com"; outgoingHost = "smtp.mail.me.com";
+        outgoingPort = 587; outgoingSecurity = "starttls-required";
+    } else if (provider == "yahoo") {
+        incomingHost = "imap.mail.yahoo.com"; outgoingHost = "smtp.mail.yahoo.com";
+        outgoingSecurity = "implicit-tls";
+    } else if (provider == "fastmail") {
+        incomingHost = "imap.fastmail.com"; outgoingHost = "smtp.fastmail.com";
+        outgoingSecurity = "implicit-tls";
+    } else if (provider == "mailbox") {
+        incomingHost = "imap.mailbox.org"; outgoingHost = "smtp.mailbox.org";
+        outgoingSecurity = "implicit-tls";
+    } else {
+        return QStringList{"nextcloud", "synology", "custom"}.contains(provider);
+    }
+    return incoming.value("host") == incomingHost && incoming.value("port") == 993
+        && incoming.value("security") == "implicit-tls" && outgoing.value("host") == outgoingHost
+        && outgoing.value("port") == outgoingPort && outgoing.value("security") == outgoingSecurity;
+}
+
+bool emailProjection(const QJsonValue &value, const QString &provider, QVariantMap &result) {
+    if (!value.isObject()) return false;
+    const auto object = value.toObject();
+    QVariantMap incoming, outgoing;
+    if (!mailEndpointProjection(object.value("incoming"), "imap", incoming)
+        || !mailEndpointProjection(object.value("outgoing"), "smtp", outgoing)
+        || !fixedMailEndpoints(provider, incoming, outgoing)
+        || !safeText(object.value("lastChecked"), 64)
+        || !QDateTime::fromString(object.value("lastChecked").toString(), Qt::ISODateWithMs).isValid()) return false;
+    result = {{"incoming", incoming}, {"outgoing", outgoing},
+        {"lastChecked", object.value("lastChecked").toString()}};
+    return true;
+}
+
+QString canonicalCollection(const QString &text) {
+    if (text.isEmpty() || text.size() > 4096 || text != text.trimmed()) return {};
+    QUrl url(text, QUrl::StrictMode);
+    if (!safeHttps(text, false) || url.port(443) < 1 || url.port(443) > 65535
+        || url.toEncoded().size() > 4096) return {};
+    const auto encoded = url.path(QUrl::FullyEncoded).toLower();
+    auto path = url.path(QUrl::FullyDecoded);
+    if (!safeText(path, 4096, true) || path.contains('\\') || path.contains("//")
+        || encoded.contains("%2f") || encoded.contains("%5c") || encoded.contains("%25")) return {};
+    for (const auto &segment : path.split('/')) if (segment == "." || segment == "..") return {};
+    if (path.isEmpty()) path = "/";
+    else if (!path.endsWith('/')) path += '/';
+    url.setPath(path);
+    if (url.port() == 443) url.setPort(-1);
+    const auto result = url.toString(QUrl::FullyEncoded);
+    return safeHttps(result, false) && result.size() <= 4096 ? result : QString{};
+}
+
+bool decimalUint64(const QJsonValue &value) {
+    if (value.isNull()) return true;
+    if (!value.isString()) return false;
+    const auto text = value.toString();
+    if (text.isEmpty()) return true;
+    static const QRegularExpression pattern(QStringLiteral("\\A(?:0|[1-9][0-9]{0,19})\\z"));
+    if (!pattern.match(text).hasMatch()) return false;
+    bool ok = false;
+    text.toULongLong(&ok);
+    return ok;
+}
+
+bool capabilityList(const QJsonValue &value, bool methods, QStringList &result) {
+    if (!value.isArray() || value.toArray().size() > 32) return false;
+    static const QRegularExpression compliance(QStringLiteral("\\A[!-~]{1,256}\\z"));
+    static const QRegularExpression method(QStringLiteral("\\A[A-Z][A-Z0-9-]{0,31}\\z"));
+    static const QSet<QString> allowedMethods{"COPY", "DELETE", "GET", "HEAD", "LOCK", "MKCOL",
+        "MOVE", "OPTIONS", "PROPFIND", "PROPPATCH", "PUT", "UNLOCK"};
+    for (const auto &entry : value.toArray()) {
+        if (!entry.isString() || !(methods ? method : compliance).match(entry.toString()).hasMatch()
+            || entry.toString().contains(',') || (!result.isEmpty() && result.last() >= entry.toString())
+            || (methods && !allowedMethods.contains(entry.toString()))) return false;
+        result.append(entry.toString());
+    }
+    return true;
+}
+
+bool filesRoot(const QString &provider, const QString &root, const QString &accountServer,
+               const QString &loginName) {
+    if (canonicalCollection(root) != root) return false;
+    if (provider == "fastmail") return root == "https://myfiles.fastmail.com/";
+    if (provider == "mailbox")
+        return root == "https://dav.mailbox.org/servlet/webdav.infostore/Userstore/";
+    if (provider == "nextcloud") {
+        if (!safeText(loginName, 1024) || loginName.contains(':') || loginName.contains('/')
+            || loginName.contains('\\') || loginName.contains('%') || loginName == "." || loginName == "..") return false;
+        const QUrl base(accountServer, QUrl::StrictMode), endpoint(root, QUrl::StrictMode);
+        auto basePath = base.path(QUrl::FullyDecoded);
+        if (basePath.endsWith('/')) basePath.chop(1);
+        const auto prefix = basePath + "/remote.php/dav/files/";
+        const auto endpointPath = endpoint.path(QUrl::FullyDecoded);
+        return !accountServer.isEmpty() && base.scheme() == endpoint.scheme() && base.host() == endpoint.host()
+            && base.port(443) == endpoint.port(443) && endpointPath == prefix + loginName + '/';
+    }
+    return QStringList{"synology", "custom", "webdav"}.contains(provider);
+}
+
+bool filesProjection(const QJsonValue &value, const QString &provider, const QString &accountServer,
+                     QVariantMap &result) {
+    if (!value.isObject()) return false;
+    const auto object = value.toObject();
+    const auto root = object.value("root").toString();
+    const auto loginName = object.value("loginName").toString();
+    QStringList compliance, methods;
+    if (!safeText(object.value("root"), 4096) || !filesRoot(provider, root, accountServer, loginName)
+        || !safeText(object.value("loginName"), 1024) || loginName.contains(':')
+        || !safeText(object.value("displayName"), 256, true)
+        || !capabilityList(object.value("davCompliance"), false, compliance)
+        || !capabilityList(object.value("methods"), true, methods)
+        || !decimalUint64(object.value("quotaAvailableBytes"))
+        || !decimalUint64(object.value("quotaUsedBytes"))
+        || !safeText(object.value("lastChecked"), 64)
+        || !QDateTime::fromString(object.value("lastChecked").toString(), Qt::ISODateWithMs).isValid()) return false;
+    result = {{"root", root}, {"loginName", loginName},
+        {"displayName", object.value("displayName").toString()}, {"davCompliance", compliance},
+        {"methods", methods}, {"quotaAvailableBytes", object.value("quotaAvailableBytes").isString()
+            ? object.value("quotaAvailableBytes").toString() : QString{}},
+        {"quotaUsedBytes", object.value("quotaUsedBytes").isString()
+            ? object.value("quotaUsedBytes").toString() : QString{}},
+        {"lastChecked", object.value("lastChecked").toString()}};
     return true;
 }
 QVariantMap unavailableLegacyService() {
@@ -129,6 +314,10 @@ QVariantMap legacyServices(const QVariantMap &account, bool caldavAvailable, boo
 }
 bool sharingOperation(const QString &operation) {
     return operation == "enable-calendar-sharing" || operation == "pause-calendar-sharing";
+}
+bool persistentOperation(const QString &operation) {
+    return operation == "remove" || operation == "disconnect-email" || operation == "disconnect-files"
+        || sharingOperation(operation);
 }
 bool calendarEndpoint(const QString &provider, const QString &text, const QString &server) {
     if (!safeHttps(text, false) || text.size() > 4096) return false;
@@ -208,7 +397,7 @@ AccountsClient::AccountsClient(QDBusConnection connection, std::function<bool(co
     deadline_.setObjectName(QStringLiteral("accountOperationDeadline"));
     deadline_.setSingleShot(true);
     connect(&deadline_, &QTimer::timeout, this, [this] {
-        if (operation_ == "remove" || sharingOperation(operation_)) {
+        if (persistentOperation(operation_)) {
             // A persisted policy/removal must not be undone or left waiting
             // forever for a lost completion signal. Re-read saved service
             // state, keeping an explicit unconfirmed-outcome warning.
@@ -223,12 +412,12 @@ AccountsClient::AccountsClient(QDBusConnection connection, std::function<bool(co
     });
 }
 
-AccountsClient::~AccountsClient() { if (operation_ != "remove" && !sharingOperation(operation_)) cancelRemote(); }
+AccountsClient::~AccountsClient() { if (!persistentOperation(operation_)) cancelRemote(); }
 
 void AccountsClient::setActive(bool active) {
     if (active_ == active) return;
     active_ = active;
-    if (!active_ && operation_ != "remove" && !sharingOperation(operation_)) cancel();
+    if (!active_ && !persistentOperation(operation_)) cancel();
     emit changed();
     if (active_) refresh();
 }
@@ -243,8 +432,8 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
     int acceptedServiceModelVersion = 0;
     if (object.contains("serviceModelVersion")) {
         const auto version = object.value("serviceModelVersion");
-        if (!version.isDouble() || version.toDouble() != 1.0) return false;
-        acceptedServiceModelVersion = 1;
+        if (!version.isDouble() || (version.toDouble() != 1.0 && version.toDouble() != 2.0)) return false;
+        acceptedServiceModelVersion = version.toInt();
     }
     if (object.value("version").toInt() != 1 || (state != "ready" && state != "unavailable")
         || (object.contains("googleAvailable") && !object.value("googleAvailable").isBool())
@@ -266,17 +455,30 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
         const auto checked = account.value("lastChecked").toString();
         const auto provider = account.value("provider").toString();
         const bool calendarOnly = account.value("calendarOnly").toBool();
-        const bool davProvider = provider == "icloud" || provider == "yahoo" || provider == "caldav";
-        if (QUuid(id).isNull() || ids.contains(id) || (!davProvider && provider != "nextcloud" && provider != "google" && provider != "microsoft" && provider != "fastmail")
+        const bool v2 = acceptedServiceModelVersion == 2;
+        const bool calendarProvider = QStringList{"nextcloud", "icloud", "yahoo", "fastmail", "caldav"}.contains(provider);
+        const bool v2Provider = QStringList{"mailbox", "synology", "custom", "webdav"}.contains(provider);
+        const bool servicePrimary = v2 && account.value("server").toString().isEmpty()
+            && QStringList{"icloud", "yahoo", "fastmail", "mailbox", "synology", "custom", "webdav"}.contains(provider);
+        if (QUuid(id).isNull() || ids.contains(id)
+            || (!QStringList{"nextcloud", "google", "microsoft", "fastmail", "icloud", "yahoo", "caldav"}.contains(provider)
+                && !(v2 && v2Provider))
             || (account.contains("calendarOnly") && !account.value("calendarOnly").isBool())
-            || (davProvider && !calendarOnly) || (calendarOnly && !davProvider && provider != "fastmail")
-            || !safeText(account.value("server"), 2048) || !safeHttps(account.value("server").toString(), false)
+            || (calendarOnly && !calendarProvider) || (servicePrimary && calendarOnly)
+            || (!safeText(account.value("server"), 2048, servicePrimary)
+                || (!servicePrimary && !safeHttps(account.value("server").toString(), false)))
             || (provider == "google" && account.value("server") != "https://accounts.google.com")
             || (provider == "microsoft" && !microsoftIssuer(account.value("server").toString()))
-            || (provider == "fastmail" && (calendarOnly ? account.value("server") != "https://caldav.fastmail.com"
-                : account.value("server") != "https://api.fastmail.com" || !fastmailIdentity(account.value("identity").toString())))
-            || (provider == "icloud" && account.value("server") != "https://caldav.icloud.com")
-            || (provider == "yahoo" && account.value("server") != "https://caldav.calendar.yahoo.com")
+            || (provider == "fastmail" && !servicePrimary
+                && (calendarOnly ? account.value("server") != "https://caldav.fastmail.com"
+                    : account.value("server") != "https://api.fastmail.com"
+                        || !fastmailIdentity(account.value("identity").toString())))
+            || (provider == "icloud" && !servicePrimary
+                && (!calendarOnly || account.value("server") != "https://caldav.icloud.com"))
+            || (provider == "yahoo" && !servicePrimary
+                && (!calendarOnly || account.value("server") != "https://caldav.calendar.yahoo.com"))
+            || (provider == "caldav" && !calendarOnly)
+            || (v2Provider && !servicePrimary && !calendarOnly)
             || (account.contains("emailVerified") && !account.value("emailVerified").isBool())
             || !safeText(account.value("identity"), calendarOnly ? 4096 : 1024) || !safeText(account.value("displayName"), 256, true)
             || !QStringList{"saved", "connected", "offline", "reconnect-required", "vault-locked", "removal-pending", "cleanup-required", "storage-error"}.contains(status)
@@ -292,7 +494,7 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
         const auto calendar = account.value("calendar");
         if (!calendar.isNull() && !calendar.isUndefined()) {
             QVariantMap projection;
-            if ((!davProvider && provider != "fastmail" && provider != "nextcloud")
+            if (!calendarProvider
                 || !calendarProjection(calendar, provider, account.value("server").toString(), projection)
                 || (calendarOnly && projection.value("principal").toString() != account.value("identity").toString())) return false;
             row.insert("calendar", projection);
@@ -315,13 +517,39 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
                 {"errorCode", state.value("errorCode").toString()}};
         }
         row.insert("calendarSharing", sharing);
+        if (v2) {
+            if (!account.contains("email") || !account.contains("files")) return false;
+            const auto email = account.value("email");
+            const bool hasEmail = !email.isNull() && !email.isUndefined();
+            if (hasEmail) {
+                QVariantMap projection;
+                if (!emailProjection(email, provider, projection)) return false;
+                row.insert("email", projection);
+            } else {
+                row.insert("email", QVariant());
+            }
+            const auto files = account.value("files");
+            const bool hasFiles = !files.isNull() && !files.isUndefined();
+            if (hasFiles) {
+                QVariantMap projection;
+                if (!filesProjection(files, provider, account.value("server").toString(), projection)) return false;
+                row.insert("files", projection);
+            } else {
+                row.insert("files", QVariant());
+            }
+            if (servicePrimary && !hasEmail && !hasFiles) return false;
+        } else {
+            row.insert("email", QVariant());
+            row.insert("files", QVariant());
+        }
         QVariantMap services;
-        if (acceptedServiceModelVersion == 1) {
+        if (acceptedServiceModelVersion > 0) {
             if (!account.value("services").isObject()) return false;
             const auto serviceObject = account.value("services").toObject();
             for (const auto &serviceName : {"calendar", "email", "files"}) {
                 QVariantMap service;
-                if (!serviceProjection(serviceObject.value(QLatin1String(serviceName)), service)) return false;
+                if (!serviceProjection(serviceObject.value(QLatin1String(serviceName)), service,
+                        acceptedServiceModelVersion == 2 && QString::fromLatin1(serviceName) != "calendar")) return false;
                 services.insert(QString::fromLatin1(serviceName), service);
             }
         } else {
@@ -445,7 +673,7 @@ void AccountsClient::snapshotChanged(const QString &json, const QDBusMessage &me
     ++observation_;
     if (!acceptSnapshot(json)) {
         available_ = false; storeReady_ = false; error_ = errorMessageFor("incompatible");
-        if (operation_ != "remove" && !sharingOperation(operation_)) { cancelRemote(); deadline_.stop(); requestId_.clear(); operation_.clear(); operationProvider_.clear(); }
+        if (!persistentOperation(operation_)) { cancelRemote(); deadline_.stop(); requestId_.clear(); operation_.clear(); operationProvider_.clear(); }
     }
     emit changed();
 }
@@ -559,6 +787,139 @@ void AccountsClient::setCalendarSharing(const QString &accountId, bool enabled) 
     }
 }
 
+void AccountsClient::beginMailPassword(const QString &accountId, const QString &provider,
+                                       const QString &incomingHost, int incomingPort,
+                                       const QString &incomingSecurity, const QString &incomingLogin,
+                                       const QString &incomingPassword, const QString &outgoingHost,
+                                       int outgoingPort, const QString &outgoingSecurity,
+                                       const QString &outgoingLogin, const QString &outgoingPassword) {
+    if (!canOperate()) return;
+    const QStringList providers{"icloud", "yahoo", "fastmail", "mailbox", "synology", "custom", "nextcloud"};
+    const auto canonicalIncomingHost = canonicalMailHost(incomingHost);
+    const auto canonicalOutgoingHost = canonicalMailHost(outgoingHost);
+    QVariantMap incoming{{"host", canonicalIncomingHost}, {"port", incomingPort}, {"security", incomingSecurity}};
+    QVariantMap outgoing{{"host", canonicalOutgoingHost}, {"port", outgoingPort}, {"security", outgoingSecurity}};
+    if (!providers.contains(provider) || canonicalIncomingHost.isEmpty() || canonicalOutgoingHost.isEmpty()
+        || incomingPort < 1 || incomingPort > 65535 || outgoingPort < 1 || outgoingPort > 65535
+        || !QStringList{"implicit-tls", "starttls-required"}.contains(incomingSecurity)
+        || !QStringList{"implicit-tls", "starttls-required"}.contains(outgoingSecurity)
+        || !safeText(incomingLogin, 1024) || incomingLogin.contains(':')
+        || !safeText(outgoingLogin, 1024) || outgoingLogin.contains(':')
+        || !safeText(incomingPassword, 4096) || !safeText(outgoingPassword, 4096)
+        || !fixedMailEndpoints(provider, incoming, outgoing)) {
+        error_ = tr("Enter valid encrypted IMAP and SMTP settings, account logins and app passwords.");
+        emit changed();
+        return;
+    }
+    bool accountMatches = accountId.isEmpty();
+    if (!accountId.isEmpty()) {
+        for (const auto &value : accounts_) {
+            const auto row = value.toMap();
+            if (row.value("id") == accountId && row.value("provider") == provider
+                && !row.value("busy").toBool() && !row.value("removalPending").toBool()) {
+                accountMatches = true;
+                break;
+            }
+        }
+    }
+    if (!accountMatches || (provider == "nextcloud" && accountId.isEmpty())) return;
+    beginOperation("connect-email", "BeginMailPassword", {accountId, provider,
+        canonicalIncomingHost, incomingPort, incomingSecurity, incomingLogin, incomingPassword,
+        canonicalOutgoingHost, outgoingPort, outgoingSecurity, outgoingLogin, outgoingPassword});
+}
+
+void AccountsClient::checkEmail(const QString &accountId) {
+    if (!canOperate() || !hasAccount(accountId, false)) return;
+    for (const auto &value : accounts_) {
+        const auto row = value.toMap();
+        if (row.value("id") == accountId && !row.value("email").toMap().isEmpty()) {
+            beginOperation("check-email", "CheckEmail", {accountId});
+            return;
+        }
+    }
+}
+
+void AccountsClient::disconnectEmail(const QString &accountId) {
+    if (!canOperate() || !hasAccount(accountId, false)) return;
+    for (const auto &value : accounts_) {
+        const auto row = value.toMap();
+        if (row.value("id") == accountId && !row.value("email").toMap().isEmpty()) {
+            beginOperation("disconnect-email", "DisconnectEmail", {accountId});
+            return;
+        }
+    }
+}
+
+void AccountsClient::connectFiles(const QString &accountId, const QString &provider,
+                                  const QString &server, const QString &loginName,
+                                  const QString &appPassword) {
+    if (!canOperate()) return;
+    const auto canonicalProvider = provider == "custom" ? QStringLiteral("webdav") : provider;
+    if (!QStringList{"nextcloud", "fastmail", "mailbox", "synology", "webdav"}.contains(canonicalProvider)) {
+        error_ = tr("Choose a supported files provider."); emit changed(); return;
+    }
+    bool accountMatches = accountId.isEmpty();
+    if (!accountId.isEmpty()) {
+        for (const auto &value : accounts_) {
+            const auto row = value.toMap();
+            const auto accountProvider = row.value("provider").toString();
+            const bool providerMatches = accountProvider == canonicalProvider
+                || ((accountProvider == "custom" || accountProvider == "webdav") && canonicalProvider == "webdav");
+            if (row.value("id") == accountId && providerMatches && !row.value("busy").toBool()
+                && !row.value("removalPending").toBool()) {
+                accountMatches = true;
+                break;
+            }
+        }
+    }
+    if (!accountMatches || (canonicalProvider == "nextcloud" && accountId.isEmpty())) return;
+
+    QString canonicalServer;
+    if (canonicalProvider == "nextcloud") {
+        if (!server.isEmpty() || !loginName.isEmpty() || !appPassword.isEmpty()) {
+            error_ = tr("Nextcloud Files uses the saved Nextcloud sign-in. Reload the account and try again.");
+            emit changed(); return;
+        }
+    } else if (canonicalProvider == "fastmail" || canonicalProvider == "mailbox") {
+        if (!server.isEmpty() || !safeText(loginName, 1024) || loginName.contains(':')
+            || !safeText(appPassword, 4096)) {
+            error_ = tr("Enter the account login and an app password; this provider uses its fixed secure files address.");
+            emit changed(); return;
+        }
+    } else {
+        canonicalServer = canonicalCollection(server);
+        if (canonicalServer.isEmpty() || !safeText(loginName, 1024) || loginName.contains(':')
+            || !safeText(appPassword, 4096)) {
+            error_ = tr("Enter a full HTTPS WebDAV collection address, account login and app password.");
+            emit changed(); return;
+        }
+    }
+    beginOperation("connect-files", "ConnectFiles",
+        {accountId, canonicalProvider, canonicalServer, loginName, appPassword});
+}
+
+void AccountsClient::checkFiles(const QString &accountId) {
+    if (!canOperate() || !hasAccount(accountId, false)) return;
+    for (const auto &value : accounts_) {
+        const auto row = value.toMap();
+        if (row.value("id") == accountId && !row.value("files").toMap().isEmpty()) {
+            beginOperation("check-files", "CheckFiles", {accountId});
+            return;
+        }
+    }
+}
+
+void AccountsClient::disconnectFiles(const QString &accountId) {
+    if (!canOperate() || !hasAccount(accountId, false)) return;
+    for (const auto &value : accounts_) {
+        const auto row = value.toMap();
+        if (row.value("id") == accountId && !row.value("files").toMap().isEmpty()) {
+            beginOperation("disconnect-files", "DisconnectFiles", {accountId});
+            return;
+        }
+    }
+}
+
 void AccountsClient::removeAccount(const QString &accountId) {
     if (canOperate() && hasAccount(accountId, true)) beginOperation("remove", "RemoveAccount", {accountId});
 }
@@ -581,6 +942,7 @@ void AccountsClient::beginOperation(const QString &operation, const QString &met
         if (reply.isError() || !reply.value()) {
             cancelRemote();
             finish(reply.isError() && reply.error().name().endsWith(".InvalidRequest") ? "invalid-request"
+                : reply.isError() && reply.error().name().endsWith(".DuplicateAccount") ? "duplicate-account"
                 : reply.isError() && reply.error().name().endsWith(".ReconnectRequired") ? "fastmail-renewal-uncertain"
                 : reply.isError() && reply.error().name().endsWith(".ProviderUnavailable") ? "provider-unavailable"
                 : reply.isError() && reply.error().name().endsWith(".Unavailable") ? "store-unavailable"
@@ -610,6 +972,8 @@ void AccountsClient::finish(QString code) {
     deadline_.stop();
     const auto completed = operation_;
     const bool calendarOperation = completed.contains("calendar");
+    const bool emailOperation = completed.contains("email");
+    const bool filesOperation = completed.contains("files");
     requestId_.clear(); operation_.clear(); operationProvider_.clear(); browserOpened_ = false; cancellationRequested_ = false; cancellationError_.clear();
     error_ = code.isEmpty() || code == "cancelled" ? QString{} : errorMessageFor(code);
     if (code == "identity-mismatch" && calendarOperation)
@@ -618,10 +982,20 @@ void AccountsClient::finish(QString code) {
         ? tr("The calendar-sharing request stopped. Review its saved status; changes already accepted by the calendar service are not undone.")
         : completed.contains("calendar")
         ? tr("Calendar connection cancelled. Existing saved credentials are unchanged; manage app-password revocation in your provider's security settings.")
+        : emailOperation
+        ? tr("Email connection cancelled. Existing saved credentials are unchanged; manage app-password revocation in your provider's security settings.")
+        : filesOperation
+        ? tr("Files connection cancelled. Existing saved credentials are unchanged; manage app-password revocation in your provider's security settings.")
         : tr("Connection cancelled. Access already approved in your browser may still need revoking in your provider's security settings.");
     else if (code.isEmpty()) notice_ = completed == "remove" ? tr("Account removed from this computer. Previously shared calendars and cached changes are retained locally; your provider account and browser session are unchanged.")
         : completed == "enable-calendar-sharing" ? tr("Calendar sharing is enabled. Review each calendar's status; this does not confirm that pending changes have uploaded.")
         : completed == "pause-calendar-sharing" ? tr("Calendar sharing is paused. Downloaded events and accepted offline changes remain on this computer and are available to compatible calendar applications.")
+        : completed == "disconnect-email" ? tr("Email access was removed from this computer. No messages or provider data were deleted, and any app password must still be revoked with the provider.")
+        : completed == "disconnect-files" ? tr("Files access was removed from this computer. No remote files were changed, and any app password must still be revoked with the provider.")
+        : completed == "connect-email" ? tr("Email sign-in verified and securely saved. No messages were downloaded; a mail application can use this connection later.")
+        : completed == "check-email" ? tr("Email connection verified. No messages were downloaded.")
+        : completed == "connect-files" ? tr("Files access verified and securely saved. No files were listed, downloaded, mounted or indexed.")
+        : completed == "check-files" ? tr("Files connection verified. No files were listed, downloaded, mounted or indexed.")
         : completed.contains("calendar") ? tr("Calendar connection verified and available calendars discovered. Discovery alone does not enable event syncing; review calendar sharing below.")
         : completed == "check" ? tr("Account connection verified. No calendars, messages or files were retrieved.")
         : tr("Account connection verified and its sign-in credential securely saved.");
@@ -636,7 +1010,7 @@ void AccountsClient::cancelRemote() {
 }
 
 void AccountsClient::cancel() {
-    if (requestId_.isEmpty() || operation_ == "remove" || sharingOperation(operation_) || cancellationRequested_) return;
+    if (requestId_.isEmpty() || persistentOperation(operation_) || cancellationRequested_) return;
     cancellationRequested_ = true;
     emit changed();
     const auto id = requestId_;
@@ -655,15 +1029,15 @@ void AccountsClient::cancel() {
 }
 
 QString AccountsClient::errorMessageFor(const QString &code) {
-    if (code == "outcome-unconfirmed") return tr("The account service did not confirm the operation in time. Its saved request was not cancelled. Review the refreshed sharing or removal status before trying again.");
+    if (code == "outcome-unconfirmed") return tr("The account service did not confirm the saved operation in time. It was not cancelled. Review the refreshed account and service status before trying again.");
     if (code == "calendar-source-limit") return tr("The shared calendar limit has been reached. No additional calendars were enabled.");
     if (code == "backend-unavailable") return tr("Connected calendars require the compatible HyprShelld calendar backend. Sharing was not confirmed; local calendars and retained data remain available.");
     if (code == "pause-unconfirmed") return tr("Calendar sharing is set to pause, but the calendar service has not confirmed that earlier activity stopped. Cached data and offline changes are retained. Retry the pause before removing this account.");
     if (code == "binding-changed") return tr("The calendar source no longer matches its saved account connection. Credentials were not released. Cached data has been retained; review the connection before trying again.");
     if (code == "invalid-request") return tr("The account request is no longer valid. Reload accounts before trying again.");
     if (code == "invalid-server") return tr("Enter an HTTPS server address without a username, password, query or fragment.");
-    if (code == "access-denied") return tr("The account could not access calendars. Check the app password's calendar permission and try again.");
-    if (code == "discovery-unavailable") return tr("No usable calendar home was found. Check the server address and whether calendar access is enabled for this account.");
+    if (code == "access-denied") return tr("The server refused access. Check the app password's service permissions and try again.");
+    if (code == "discovery-unavailable") return tr("No usable service collection was found. Check the server address and whether access is enabled for this account.");
     if (code == "service-unavailable") return tr("The account service is unavailable. Reload accounts and review the saved state before trying again.");
     if (code == "incompatible") return tr("The account service returned incompatible data. Update the service and Settings together.");
     if (code == "busy") return tr("Another account operation is in progress. Wait for it to finish and try again.");
@@ -675,6 +1049,10 @@ QString AccountsClient::errorMessageFor(const QString &code) {
     if (code == "storage-error" || code == "store-unavailable" || code == "cleanup-required") return tr("Account storage could not be completed. Review the retained account state and retry cleanup before connecting again.");
     if (code == "offline" || code == "network-error" || code == "network" || code == "server-unavailable") return tr("The server could not be reached. Your saved account has been retained; check your connection and try again.");
     if (code == "timeout" || code == "timed-out") return tr("The account operation timed out. Check the saved state before trying again.");
+    if (code == "dependency-unavailable") return tr("The required local protocol support is unavailable. Install the complete HyprShelld dependencies and try again.");
+    if (code == "starttls-unavailable") return tr("The mail server did not offer the required STARTTLS encryption. The connection was not saved; insecure fallback is not allowed.");
+    if (code == "authentication-method-unavailable") return tr("The server does not offer a supported password authentication method over the required encrypted connection.");
+    if (code == "protocol-error") return tr("The server returned an invalid protocol response. Check the endpoint and try again.");
     if (code == "browser-unavailable") return tr("The sign-in browser could not be opened. Check your default browser and try again.");
     if (code == "provider-unavailable") return tr("This build has no app registration for this provider, or it differs from this connection's original registration. Use a build with the matching HyprShelld app registration to sign in; local removal remains available.");
     if (code == "google-registration-unavailable") return tr("This Google connection belongs to a different app registration. Use a build with its original registration to check or reconnect it, or remove the local connection.");
@@ -688,12 +1066,13 @@ QString AccountsClient::errorMessageFor(const QString &code) {
     if (code == "callback-unavailable") return tr("The local browser sign-in callback could not be opened. Close the sign-in attempt and try again.");
     if (code == "authorization-denied") return tr("Provider sign-in was declined. No new connection was saved; try again when you want to authorize it.");
     if (code == "insufficient-scope") return tr("The provider did not return the expected identity-only permission. Reconnect with this build's identity-only authorization.");
-    if (code == "invalid-response") return tr("The provider's sign-in response could not be verified. No unverified identity or credential will be accepted.");
+    if (code == "invalid-response") return tr("The server response could not be verified. No unverified connection or credential will be accepted.");
     if (code == "duplicate-account") return tr("This account is already connected. Select it below to check or reconnect it.");
     if (code == "identity-mismatch") return tr("That is a different account. Reconnect using the original account, or add the other account separately.");
-    if (code == "reconnect-required" || code == "authentication-rejected" || code == "credentials-rejected" || code == "invalid-credentials") return tr("The provider rejected the saved credential. Reconnect this account to authorize a new one.");
+    if (code == "reconnect-required") return tr("The saved credential is no longer accepted. Reconnect this account to authorize a new one.");
+    if (code == "authentication-rejected" || code == "credentials-rejected" || code == "invalid-credentials") return tr("The provider rejected the account login or app password. Check the credential and try again.");
     if (code == "removal-pending") return tr("Removal is pending. No further account access will occur; retry removal to finish deleting the local credential.");
-    if (code == "tls-error" || code == "tls") return tr("The server's secure connection could not be verified. Check its HTTPS certificate; insecure connections are not allowed.");
+    if (code == "tls-error" || code == "tls") return tr("The server's secure connection could not be verified. Check its certificate; insecure connections are not allowed.");
     if (code == "unsafe-endpoint") return tr("The server returned an unsafe sign-in endpoint. Check its HTTPS configuration; credentials will not be sent there.");
     return tr("The account operation could not be completed. Check the account status and try again.");
 }

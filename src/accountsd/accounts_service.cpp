@@ -5,6 +5,10 @@
 #include "fastmail_provider.h"
 #include "caldav_provider.h"
 #include "calendar_bridge.h"
+#include "mail_probe.h"
+#include "mail_types.h"
+#include "webdav_provider.h"
+#include "webdav_types.h"
 #include <QDBusMessage>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -27,9 +31,9 @@ bool calendarProvider(const QString &provider) {
     return calendarAccount(provider) || provider == "nextcloud" || provider == "fastmail";
 }
 bool calendarAccount(const ResolvedAccount &account) {
-    return calendarAccount(account.providerId) || (account.providerId == "fastmail" && account.clientId.isEmpty());
+    return account.calendar && account.credentialGeneration == account.calendar->credentialGeneration;
 }
-bool calendarInput(const QString &login, const QString &password) {
+bool credentialInput(const QString &login, const QString &password) {
     if (login.isEmpty() || login.size() > 1024 || password.isEmpty() || password.size() > 4096
         || !login.isValidUtf16() || !password.isValidUtf16() || login.contains(u':')) return false;
     for (const auto &text : {login, password}) for (const auto character : text)
@@ -37,6 +41,112 @@ bool calendarInput(const QString &login, const QString &password) {
             || character.category() == QChar::Other_Format || character == QChar::LineSeparator
             || character == QChar::ParagraphSeparator) return false;
     return true;
+}
+bool calendarInput(const QString &login, const QString &password) {
+    return credentialInput(login, password);
+}
+
+bool mailProvider(const QString &provider) {
+    return QStringList{QStringLiteral("icloud"), QStringLiteral("yahoo"),
+        QStringLiteral("fastmail"), QStringLiteral("mailbox"), QStringLiteral("nextcloud"),
+        QStringLiteral("synology"), QStringLiteral("custom")}.contains(provider);
+}
+
+bool filesProvider(const QString &provider) {
+    return QStringList{QStringLiteral("fastmail"), QStringLiteral("mailbox"),
+        QStringLiteral("nextcloud"), QStringLiteral("synology"), QStringLiteral("custom"),
+        QStringLiteral("webdav")}.contains(provider);
+}
+
+QString webDavPreset(const QString &provider) {
+    return provider == QStringLiteral("custom") ? QStringLiteral("webdav") : provider;
+}
+
+std::optional<MailTransportSecurity> mailSecurity(const QString &security) {
+    if (security == QStringLiteral("implicit-tls")) return MailTransportSecurity::ImplicitTls;
+    if (security == QStringLiteral("starttls-required")) return MailTransportSecurity::StartTlsRequired;
+    return std::nullopt;
+}
+
+QString externalMailSecurity(MailTransportSecurity security) {
+    return security == MailTransportSecurity::ImplicitTls
+        ? QStringLiteral("implicit-tls") : QStringLiteral("starttls-required");
+}
+
+QString storedMailTransport(MailTransportSecurity security) {
+    return security == MailTransportSecurity::ImplicitTls
+        ? QStringLiteral("tls") : QStringLiteral("starttls");
+}
+
+MailConnection mailConnection(const StoredMailEndpoint &endpoint) {
+    MailConnection result;
+    result.protocol = endpoint.protocol == QStringLiteral("imap") ? MailProtocol::Imap : MailProtocol::Smtp;
+    result.security = endpoint.transport == QStringLiteral("tls")
+        ? MailTransportSecurity::ImplicitTls : MailTransportSecurity::StartTlsRequired;
+    result.host = endpoint.host;
+    result.port = endpoint.port;
+    result.loginName = endpoint.loginName;
+    return result;
+}
+
+StoredMailEndpoint storedMailEndpoint(const MailConnection &connection, const QString &authentication) {
+    return {connection.protocol == MailProtocol::Imap ? QStringLiteral("imap") : QStringLiteral("smtp"),
+        connection.host, connection.port, storedMailTransport(connection.security), authentication,
+        connection.loginName};
+}
+
+bool exactMailCredential(const Credential &credential, const MailConnection &connection,
+                         const QStringList &authorities) {
+    const auto password = QString::fromUtf8(credential.password);
+    return credential.providerId == QStringLiteral("mail-password")
+        && credential.loginName == connection.loginName && !credential.password.isEmpty()
+        && credential.password.size() <= 4096 && password.toUtf8() == credential.password
+        && credential.refreshToken.isEmpty() && credential.dpopKey.isEmpty()
+        && credential.nonce.isEmpty() && credential.oidcNonce.isEmpty()
+        && credential.issuer.isEmpty() && credential.authorities == authorities
+        && credentialInput(credential.loginName, password);
+}
+
+bool exactWebDavCredential(const Credential &credential, const QString &loginName,
+                           const QString &root) {
+    const auto password = QString::fromUtf8(credential.password);
+    return credential.providerId == QStringLiteral("webdav-password")
+        && credential.loginName == loginName && credential.issuer == root
+        && credential.authorities.isEmpty() && !credential.password.isEmpty()
+        && credential.password.size() <= 4096 && password.toUtf8() == credential.password
+        && credential.refreshToken.isEmpty() && credential.dpopKey.isEmpty()
+        && credential.nonce.isEmpty() && credential.oidcNonce.isEmpty()
+        && credentialInput(credential.loginName, password);
+}
+
+bool exactNextcloudCredential(const Credential &credential) {
+    const auto password = QString::fromUtf8(credential.password);
+    return credential.providerId == QStringLiteral("nextcloud")
+        && credential.authorities.isEmpty() && credential.issuer.isEmpty()
+        && credential.refreshToken.isEmpty() && credential.dpopKey.isEmpty()
+        && credential.nonce.isEmpty() && credential.oidcNonce.isEmpty()
+        && !credential.password.isEmpty() && credential.password.size() <= 16384
+        && password.toUtf8() == credential.password
+        && credentialInput(credential.loginName, password);
+}
+
+bool credentialReferenced(const AccountSnapshot &snapshot, const CredentialReference &reference) {
+    for (const auto &grant : snapshot.grants) if (grant.credential == reference) return true;
+    return false;
+}
+
+void appendCleanup(AccountSnapshot &snapshot, const CredentialReference &reference) {
+    if (!validCredentialReference(reference) || credentialReferenced(snapshot, reference)) return;
+    for (const auto &cleanup : snapshot.cleanupRecords)
+        if (cleanup.credential == reference) return;
+    snapshot.cleanupRecords.append({QStringLiteral("vault-credential"), reference});
+}
+
+bool reconnectFailure(const QString &code) {
+    return code == QStringLiteral("authentication-rejected")
+        || code == QStringLiteral("credentials-rejected")
+        || code == QStringLiteral("invalid-credentials")
+        || code == QStringLiteral("credentials-missing");
 }
 
 QList<CalendarSourceBinding> calendarSources(const AccountSnapshot &snapshot) {
@@ -108,19 +218,28 @@ struct ServiceState {
 };
 
 QString offeredService(const QString &provider, const QString &kind) {
-    if (kind == "calendar") return QStringLiteral("available");
+    if (kind == "calendar") {
+        if (provider == "webdav") return QStringLiteral("not-offered");
+        if (provider == "synology" || provider == "custom") return QStringLiteral("conditional");
+        return QStringLiteral("available");
+    }
     if (kind == "email") {
-        if (provider == "caldav") return QStringLiteral("not-offered");
-        if (provider == "nextcloud") return QStringLiteral("conditional");
+        if (provider == "caldav" || provider == "webdav") return QStringLiteral("not-offered");
+        if (provider == "nextcloud" || provider == "synology" || provider == "custom")
+            return QStringLiteral("conditional");
         return QStringLiteral("available");
     }
     if (provider == "yahoo" || provider == "caldav") return QStringLiteral("not-offered");
-    return provider == "icloud" ? QStringLiteral("conditional") : QStringLiteral("available");
+    if (provider == "icloud" || provider == "synology" || provider == "custom")
+        return QStringLiteral("conditional");
+    return QStringLiteral("available");
 }
 
 QJsonObject serviceStates(const ResolvedAccount &account, const QString &calendarState,
+                          const QString &emailState, const QString &filesState,
                           const QString &sharingState, const QString &sharingError,
-                          bool storeReady, bool caldavReady, bool sharingReady) {
+                          bool storeReady, bool caldavReady, bool mailReady,
+                          bool webDavReady, bool sharingReady) {
     ServiceState calendar;
     calendar.providerCapability = offeredService(account.providerId, QStringLiteral("calendar"));
     const bool calendarImplemented = calendarProvider(account.providerId);
@@ -164,46 +283,102 @@ QJsonObject serviceStates(const ResolvedAccount &account, const QString &calenda
             ? QStringLiteral("off") : QStringLiteral("unavailable");
     }
 
-    auto unavailable = [&](const QString &kind) {
+    auto service = [&](const QString &kind, bool implemented, bool dependencyReady,
+                       bool connected, const QDateTime &lastChecked, const QString &state) {
         ServiceState value;
         value.providerCapability = offeredService(account.providerId, kind);
+        value.implementation = implemented ? QStringLiteral("implemented") : QStringLiteral("not-implemented");
+        value.readiness = !implemented ? QStringLiteral("not-applicable")
+            : storeReady && dependencyReady ? QStringLiteral("ready") : QStringLiteral("dependency-unavailable");
         value.authorization = !storeReady && value.providerCapability != "not-offered" ? QStringLiteral("unknown")
             : account.removalPending ? QStringLiteral("removal-pending")
             : value.providerCapability == "not-offered" ? QStringLiteral("not-applicable")
+            : connected ? (reconnectFailure(state) ? QStringLiteral("reconnect-required")
+                                                   : QStringLiteral("authorized"))
             : QStringLiteral("not-authorized");
+        if (connected) {
+            value.lastValidated = lastChecked.toUTC().toString(Qt::ISODateWithMs);
+            if (!storeReady) value.validation = QStringLiteral("failed");
+            else if (state == QStringLiteral("connected")) value.validation = QStringLiteral("valid");
+            else if (state == QStringLiteral("saved")) value.validation = QStringLiteral("not-checked");
+            else if (state == QStringLiteral("offline") || state == QStringLiteral("network")
+                || state == QStringLiteral("tls") || state == QStringLiteral("tls-error")
+                || state == QStringLiteral("server-unavailable") || state == QStringLiteral("timed-out"))
+                value.validation = QStringLiteral("offline");
+            else if (state == QStringLiteral("vault-locked") || reconnectFailure(state)
+                || state == QStringLiteral("authentication-method-unavailable")
+                || state == QStringLiteral("starttls-unavailable"))
+                value.validation = QStringLiteral("blocked");
+            else value.validation = QStringLiteral("failed");
+            if (!storeReady) value.connectionErrorCode = QStringLiteral("storage-error");
+            else if (state != QStringLiteral("saved") && state != QStringLiteral("connected")
+                     && state != QStringLiteral("not-connected")) value.connectionErrorCode = state;
+        }
+        // Email and files are connection foundations in this slice. No
+        // consumer has been enabled, so report the deliberate off state
+        // without implying mail sync or a mounted filesystem exists.
+        value.consumerEnabled = false;
+        value.consumerState = QStringLiteral("off");
+        value.syncHealth = QStringLiteral("not-running");
         return value;
     };
-    return {{"calendar", calendar.json()}, {"email", unavailable(QStringLiteral("email")).json()},
-        {"files", unavailable(QStringLiteral("files")).json()}};
+    const bool emailImplemented = mailProvider(account.providerId);
+    const bool filesImplemented = filesProvider(account.providerId);
+    const auto email = service(QStringLiteral("email"), emailImplemented, mailReady,
+        account.email.has_value(), account.email ? account.email->lastCheckedUtc : QDateTime{}, emailState);
+    const auto files = service(QStringLiteral("files"), filesImplemented, webDavReady,
+        account.files.has_value(), account.files ? account.files->lastCheckedUtc : QDateTime{}, filesState);
+    return {{"calendar", calendar.json()}, {"email", email.json()}, {"files", files.json()}};
 }
 }
 
 struct AccountsService::Operation {
     quint64 generation = 0;
-    QString id, owner, kind, accountId, server, providerId;
+    QString id, owner, kind, accountId, server, providerId, endpointInput;
     ResolvedAccount candidate;
     AccountSnapshot candidateSnapshot;
     Credential calendarCredential;
     CredentialReference stagedReference;
     QString replacedGeneration;
+    MailConnection incomingMail;
+    MailConnection outgoingMail;
+    MailProbeResult incomingProbe;
+    MailProbeResult outgoingProbe;
+    QString filesPreset;
+    Credential filesCredential;
+    QList<CredentialReference> stagedReferences;
+    QList<CredentialReference> replacedReferences;
+    QList<CredentialReference> readReferences;
+    QList<Credential> serviceCredentials;
     bool staged = false;
     bool committed = false;
     bool cancelled = false;
     bool timedOut = false;
     bool sharingWait = false;
-    ~Operation() { calendarCredential.password.fill('\0'); }
+    bool createdAccount = false;
+    bool reusePrimary = false;
+    bool incomingReady = false;
+    bool mailShared = false;
+    ~Operation() {
+        calendarCredential.password.fill('\0');
+        filesCredential.password.fill('\0');
+        for (auto &credential : serviceCredentials) credential.password.fill('\0');
+    }
 };
 
 AccountsService::AccountsService(QDBusConnection bus, QString registry,
         std::shared_ptr<CredentialVault> vault, NextcloudProvider *provider, QObject *parent, GoogleProvider *google,
-        MicrosoftProvider *microsoft, FastmailProvider *fastmail, CalDavProvider *caldav)
+        MicrosoftProvider *microsoft, FastmailProvider *fastmail, CalDavProvider *caldav,
+        std::shared_ptr<MailProbe> mailProbe, WebDavProvider *webdav)
     : QObject(parent), bus_(std::move(bus)), store_(std::move(registry)),
       vault_(vault ? std::move(vault) : std::make_shared<SecretServiceVault>()),
       provider_(provider ? provider : new NextcloudProvider(this)),
       google_(google ? google : new GoogleProvider(this)),
       microsoft_(microsoft ? microsoft : new MicrosoftProvider(this)),
       fastmail_(fastmail ? fastmail : new FastmailProvider(this)),
-      caldav_(caldav ? caldav : new CalDavProvider(this)) {
+      caldav_(caldav ? caldav : new CalDavProvider(this)),
+      mailProbe_(mailProbe ? std::move(mailProbe) : std::make_shared<MailProbe>()),
+      webdav_(webdav ? webdav : new WebDavProvider(this)) {
     const auto loaded = store_.load();
     storeReady_ = loaded.status == StoreStatus::Ready;
     if (storeReady_) saved_ = loaded.snapshot;
@@ -278,6 +453,8 @@ AccountsService::AccountsService(QDBusConnection bus, QString registry,
     connect(fastmail_, &FastmailProvider::failed, this, &AccountsService::providerFailed);
     connect(caldav_, &CalDavProvider::discovered, this, &AccountsService::calendarDiscovered);
     connect(caldav_, &CalDavProvider::failed, this, &AccountsService::providerFailed);
+    connect(webdav_, &WebDavProvider::discovered, this, &AccountsService::webDavDiscovered);
+    connect(webdav_, &WebDavProvider::failed, this, &AccountsService::webDavFailed);
     connect(this, &AccountsService::authorizationRequested, this,
         [this](const QString &owner, const QString &id, const QString &url) {
             if (owner == "local") return;
@@ -303,6 +480,7 @@ AccountsService::~AccountsService() {
     microsoft_->cancel();
     fastmail_->cancel();
     caldav_->cancel();
+    webdav_->cancel();
     cancelVaultOperation(cancellation_);
     workers_.waitForDone();
 }
@@ -345,7 +523,7 @@ QString AccountsService::GetSnapshot() const {
         if (!resolved) continue; // A valid normalized snapshot always resolves.
         const auto &account = *resolved;
         // A new account is not published as saved before its vault write commits.
-        if (operation_ && operation_->kind == "add" && operation_->staged &&
+        if (operation_ && (operation_->kind == "add" || operation_->createdAccount) && operation_->staged &&
             !operation_->committed && account.id == operation_->accountId) continue;
         QString state = status_.value(account.id, "saved");
         if (account.removalPending) state = "removal-pending";
@@ -362,13 +540,40 @@ QString AccountsService::GetSnapshot() const {
                 {"home", account.calendar->calendarHomeUrl}, {"calendars", calendars},
                 {"lastChecked", account.calendar->lastCheckedUtc.toUTC().toString(Qt::ISODateWithMs)}};
         }
+        QJsonValue email = QJsonValue::Null;
+        if (account.email) {
+            const auto endpoint = [](const StoredMailEndpoint &value) {
+                return QJsonObject{{"protocol", value.protocol}, {"host", value.host},
+                    {"port", value.port}, {"security", value.transport == QStringLiteral("tls")
+                        ? QStringLiteral("implicit-tls") : QStringLiteral("starttls-required")},
+                    {"loginName", value.loginName}, {"authentication", QStringLiteral("password")}};
+            };
+            email = QJsonObject{{"incoming", endpoint(account.email->incoming.endpoint)},
+                {"outgoing", endpoint(account.email->outgoing.endpoint)},
+                {"lastChecked", account.email->lastCheckedUtc.toUTC().toString(Qt::ISODateWithMs)}};
+        }
+        QJsonValue files = QJsonValue::Null;
+        if (account.files) {
+            const auto quota = [](const std::optional<quint64> &value) {
+                return QJsonValue(value ? QString::number(*value) : QString());
+            };
+            files = QJsonObject{{"root", account.files->details.endpoint.server},
+                {"loginName", account.files->details.endpoint.loginName},
+                {"displayName", account.files->details.displayName},
+                {"davCompliance", QJsonArray::fromStringList(account.files->details.davCompliance)},
+                {"methods", QJsonArray::fromStringList(account.files->details.methods)},
+                {"quotaAvailableBytes", quota(account.files->details.quotaAvailable)},
+                {"quotaUsedBytes", quota(account.files->details.quotaUsed)},
+                {"lastChecked", account.files->lastCheckedUtc.toUTC().toString(Qt::ISODateWithMs)}};
+        }
         rows.append(QJsonObject{{"id", account.id}, {"provider", account.providerId},
             {"server", account.server}, {"identity", account.identity}, {"displayName", account.displayName},
             {"emailVerified", account.emailVerified},
             {"status", state}, {"lastChecked", account.lastCheckedUtc.isValid()
                 ? account.lastCheckedUtc.toUTC().toString(Qt::ISODateWithMs) : QString()},
             {"busy", operation_ && operation_->accountId == account.id},
-            {"removalPending", account.removalPending}, {"calendar", calendar},
+            {"removalPending", account.removalPending}, {"calendar", calendar}, {"email", email},
+            {"files", files},
             {"calendarStatus", account.calendar ? calendarStatus_.value(account.id, "saved") : "not-connected"},
             {"calendarOnly", calendarAccount(account)}});
         QString sharingStatus = account.calendarSharing ? "starting" : "off";
@@ -398,7 +603,9 @@ QString AccountsService::GetSnapshot() const {
         row.insert("calendarSharing", QJsonObject{{"enabled", account.calendarSharing}, {"status", sharingStatus}, {"errorCode", sharingError}});
         row.insert("services", serviceStates(account,
             calendarStatus_.value(account.id, account.calendar ? "saved" : "not-connected"),
-            sharingStatus, sharingError, storeReady_, true, sharingReady_));
+            emailStatus_.value(account.id, account.email ? "saved" : "not-connected"),
+            filesStatus_.value(account.id, account.files ? "saved" : "not-connected"),
+            sharingStatus, sharingError, storeReady_, true, bool(mailProbe_), bool(webdav_), sharingReady_));
         rows.append(row);
     }
     QJsonArray sources;
@@ -414,7 +621,7 @@ QString AccountsService::GetSnapshot() const {
             {"errorCode", !bridgeReady ? QStringLiteral("storage-error")
                                         : current ? sourceErrors_.value(source.sourceUid) : QString()}});
     }
-    return QString::fromUtf8(QJsonDocument(QJsonObject{{"version", 1}, {"serviceModelVersion", 1},
+    return QString::fromUtf8(QJsonDocument(QJsonObject{{"version", 1}, {"serviceModelVersion", 2},
         {"storeState", storeReady_ ? "ready" : "unavailable"},
         {"errorCode", storeReady_ ? "" : "store-unavailable"},
         {"accounts", rows}, {"busy", bool(operation_)}, {"googleAvailable", google_->configured()},
@@ -466,6 +673,785 @@ void AccountsService::vaultWork(std::function<VaultResult(CredentialVault &, GCa
             if (operation_) completed(std::move(value));
         }, Qt::QueuedConnection);
     }));
+}
+
+void AccountsService::mailWork(const MailConnection &connection, QByteArray password,
+                               std::function<void(MailProbeResult)> completed) {
+    Q_ASSERT(!vaultBusy_ && operation_ && mailProbe_);
+    vaultBusy_ = true;
+    cancellation_ = makeVaultCancellation();
+    const auto cancellation = cancellation_;
+    const auto probe = mailProbe_;
+    vaultDeadline_.start();
+    workers_.start(QRunnable::create([this, probe, cancellation, connection, password = std::move(password),
+                                      completed = std::move(completed)]() mutable {
+        auto value = probe->probe(connection, std::move(password), cancellation.get());
+        QMetaObject::invokeMethod(this, [this, completed = std::move(completed), value = std::move(value)]() mutable {
+            vaultDeadline_.stop();
+            vaultBusy_ = false;
+            cancellation_.reset();
+            if (operation_) completed(std::move(value));
+        }, Qt::QueuedConnection);
+    }));
+}
+
+bool AccountsService::BeginMailPassword(const QString &id, const QString &accountId,
+        const QString &providerId, const QString &incomingHost, int incomingPort,
+        const QString &incomingSecurity, const QString &incomingLogin, const QString &incomingPassword,
+        const QString &outgoingHost, int outgoingPort, const QString &outgoingSecurity,
+        const QString &outgoingLogin, const QString &outgoingPassword) {
+    if (!mailProvider(providerId) || !credentialInput(incomingLogin, incomingPassword)
+        || !credentialInput(outgoingLogin, outgoingPassword) || incomingPort < 1 || incomingPort > 65535
+        || outgoingPort < 1 || outgoingPort > 65535)
+        return reject("InvalidRequest", "Choose a supported mail provider and enter dedicated mail credentials.");
+    const auto incomingTls = mailSecurity(incomingSecurity);
+    const auto outgoingTls = mailSecurity(outgoingSecurity);
+    MailConnection incoming{MailProtocol::Imap, incomingTls.value_or(MailTransportSecurity::ImplicitTls),
+        canonicalMailHost(incomingHost), quint16(incomingPort), incomingLogin};
+    MailConnection outgoing{MailProtocol::Smtp, outgoingTls.value_or(MailTransportSecurity::ImplicitTls),
+        canonicalMailHost(outgoingHost), quint16(outgoingPort), outgoingLogin};
+    if (!incomingTls || !outgoingTls || !validMailConnection(incoming) || !validMailConnection(outgoing))
+        return reject("InvalidRequest", "Use valid TLS-protected IMAP and SMTP endpoints.");
+    if (const auto preset = mailProviderPreset(providerId)) {
+        const MailConnection fixedIncoming{MailProtocol::Imap, preset->incoming.security, preset->incoming.host,
+            preset->incoming.port, incomingLogin};
+        const MailConnection fixedOutgoing{MailProtocol::Smtp, preset->outgoing.security, preset->outgoing.host,
+            preset->outgoing.port, outgoingLogin};
+        if (incoming != fixedIncoming || outgoing != fixedOutgoing)
+            return reject("InvalidRequest", "The selected provider uses fixed mail endpoints.");
+    }
+
+    const int accountIndex = indexOf(accountId);
+    const auto account = accountIndex >= 0 ? resolveAccount(saved_, accountId) : std::optional<ResolvedAccount>{};
+    if ((!accountId.isEmpty() && (!account || account->providerId != providerId || account->removalPending))
+        || (accountId.isEmpty() && providerId == QStringLiteral("nextcloud")))
+        return reject("InvalidRequest", "Choose a compatible saved account for this mail connection.");
+    if (accountId.isEmpty()) {
+        if (saved_.accounts.size() >= 32)
+            return reject("InvalidRequest", "The account limit has been reached.");
+        for (const auto &stored : saved_.accounts)
+            if (stored.providerId == providerId && stored.server.isEmpty() && stored.identity == incomingLogin)
+                return reject("DuplicateAccount", "That mail identity is already saved.");
+    }
+    if (!admit(id, QStringLiteral("connect-email"), accountId)) return false;
+    operation_->providerId = providerId;
+    operation_->createdAccount = accountId.isEmpty();
+    operation_->incomingMail = incoming;
+    operation_->outgoingMail = outgoing;
+    operation_->mailShared = incomingLogin == outgoingLogin && incomingPassword == outgoingPassword;
+    Credential incomingCredential;
+    incomingCredential.providerId = QStringLiteral("mail-password");
+    incomingCredential.loginName = incomingLogin;
+    incomingCredential.password = incomingPassword.toUtf8();
+    incomingCredential.authorities = {canonicalMailAuthority(incoming)};
+    Credential outgoingCredential;
+    outgoingCredential.providerId = QStringLiteral("mail-password");
+    outgoingCredential.loginName = outgoingLogin;
+    outgoingCredential.password = outgoingPassword.toUtf8();
+    outgoingCredential.authorities = {canonicalMailAuthority(outgoing)};
+    operation_->serviceCredentials = {std::move(incomingCredential), std::move(outgoingCredential)};
+    const auto generation = operation_->generation;
+    QTimer::singleShot(0, this, [this, generation] {
+        if (!operation_ || operation_->generation != generation) return;
+        vaultWork([](CredentialVault &vault, GCancellable *cancel) {
+            return result(vault.ensureReady(true, cancel));
+        }, [this](VaultResult value) {
+            if (operation_->cancelled || operation_->timedOut) {
+                finish(operation_->timedOut ? "timed-out" : "cancelled"); return;
+            }
+            const auto error = vaultError(value.status);
+            if (!error.isEmpty()) { finish(error); return; }
+            beginMailProbes();
+        });
+    });
+    return true;
+}
+
+bool AccountsService::CheckEmail(const QString &id, const QString &accountId) {
+    const auto account = resolveAccount(saved_, accountId);
+    const auto *connection = account ? findEmailConnection(saved_, accountId) : nullptr;
+    if (!account || account->removalPending || !account->email || !connection)
+        return reject("InvalidRequest", "Choose an account with connected mail.");
+    if (!admit(id, QStringLiteral("check-email"), accountId)) return false;
+    operation_->providerId = account->providerId;
+    operation_->incomingMail = mailConnection(account->email->incoming.endpoint);
+    operation_->outgoingMail = mailConnection(account->email->outgoing.endpoint);
+    operation_->mailShared = connection->grantIds.size() == 1;
+    for (const auto &grantId : connection->grantIds) {
+        const auto *grant = findGrant(saved_, grantId);
+        if (!grant) { finish("storage-error"); return true; }
+        operation_->readReferences.append(grant->credential);
+    }
+    const auto generation = operation_->generation;
+    QTimer::singleShot(0, this, [this, generation] {
+        if (!operation_ || operation_->generation != generation) return;
+        cleanReferences(operation_->accountId, true, [this](QString error) {
+            if (operation_->cancelled || operation_->timedOut) {
+                finish(operation_->timedOut ? "timed-out" : "cancelled"); return;
+            }
+            if (!error.isEmpty()) { emailStatus_[operation_->accountId] = error; finish(error); return; }
+            readEmailCredential(0);
+        });
+    });
+    return true;
+}
+
+void AccountsService::readEmailCredential(qsizetype index) {
+    if (!operation_ || index >= operation_->readReferences.size()) { beginMailProbes(); return; }
+    const auto reference = operation_->readReferences.at(index);
+    vaultWork([reference](CredentialVault &vault, GCancellable *cancel) {
+        return vault.read(reference, true, cancel);
+    }, [this, index](VaultResult value) mutable {
+        if (operation_->cancelled || operation_->timedOut) {
+            finish(operation_->timedOut ? "timed-out" : "cancelled"); return;
+        }
+        const auto error = vaultError(value.status);
+        if (!error.isEmpty()) {
+            emailStatus_[operation_->accountId] = error;
+            finish(error); return;
+        }
+        QStringList authorities;
+        const MailConnection *connection = nullptr;
+        if (operation_->mailShared) {
+            connection = &operation_->incomingMail;
+            authorities = {canonicalMailAuthority(operation_->incomingMail),
+                canonicalMailAuthority(operation_->outgoingMail)};
+            if (value.credential.loginName != operation_->outgoingMail.loginName) connection = nullptr;
+        } else if (index == 0) {
+            connection = &operation_->incomingMail;
+            authorities = {canonicalMailAuthority(*connection)};
+        } else {
+            connection = &operation_->outgoingMail;
+            authorities = {canonicalMailAuthority(*connection)};
+        }
+        if (!connection || !exactMailCredential(value.credential, *connection, authorities)) {
+            value.credential.password.fill('\0');
+            emailStatus_[operation_->accountId] = QStringLiteral("invalid-credentials");
+            finish("invalid-credentials"); return;
+        }
+        operation_->serviceCredentials.append(std::move(value.credential));
+        readEmailCredential(index + 1);
+    });
+}
+
+void AccountsService::beginMailProbes() {
+    if (!operation_ || operation_->serviceCredentials.isEmpty()) { finish("invalid-credentials"); return; }
+    operation_->incomingReady = false;
+    mailWork(operation_->incomingMail, operation_->serviceCredentials.constFirst().password,
+        [this](MailProbeResult result) { mailProbeCompleted(true, result); });
+}
+
+void AccountsService::mailProbeCompleted(bool incoming, const MailProbeResult &probeResult) {
+    if (!operation_ || (operation_->kind != QStringLiteral("connect-email")
+        && operation_->kind != QStringLiteral("check-email"))) return;
+    if (operation_->cancelled || operation_->timedOut) {
+        finish(operation_->timedOut ? "timed-out" : "cancelled"); return;
+    }
+    const auto code = mailProbeStatusCode(probeResult.status);
+    if (!probeResult.ready() || !QStringList{QStringLiteral("PLAIN"), QStringLiteral("LOGIN"),
+            QStringLiteral("PASSWORD")}.contains(probeResult.authenticationMechanism)) {
+        const auto failure = probeResult.ready() ? QStringLiteral("protocol-error") : code;
+        if (operation_->kind == QStringLiteral("check-email"))
+            emailStatus_[operation_->accountId] = failure;
+        finish(failure);
+        return;
+    }
+    if (incoming) {
+        operation_->incomingProbe = probeResult;
+        operation_->incomingReady = true;
+        const qsizetype outgoingCredential = operation_->mailShared ? 0 : 1;
+        if (outgoingCredential >= operation_->serviceCredentials.size()) {
+            finish("invalid-credentials"); return;
+        }
+        mailWork(operation_->outgoingMail, operation_->serviceCredentials.at(outgoingCredential).password,
+            [this](MailProbeResult result) { mailProbeCompleted(false, result); });
+        return;
+    }
+    if (!operation_->incomingReady) { finish("protocol-error"); return; }
+    operation_->outgoingProbe = probeResult;
+    if (operation_->kind == QStringLiteral("connect-email")) {
+        prepareMailCandidate();
+        return;
+    }
+    auto candidate = saved_;
+    auto *connection = findEmailConnection(candidate, operation_->accountId);
+    auto *account = findAccount(candidate, operation_->accountId);
+    if (!connection || !connection->email || !account) { finish("storage-error"); return; }
+    connection->email->incoming.authentication = operation_->incomingProbe.authenticationMechanism;
+    connection->email->outgoing.authentication = operation_->outgoingProbe.authenticationMechanism;
+    connection->lastCheckedUtc = QDateTime::currentDateTimeUtc();
+    if (connection->grantIds.contains(account->primaryGrantId)) account->lastCheckedUtc = connection->lastCheckedUtc;
+    const bool stored = save(candidate);
+    emailStatus_[operation_->accountId] = stored ? QStringLiteral("connected") : QStringLiteral("storage-error");
+    finish(stored ? QString() : QStringLiteral("storage-error"));
+}
+
+void AccountsService::prepareMailCandidate() {
+    if (!operation_ || operation_->kind != QStringLiteral("connect-email")) return;
+    auto candidate = saved_;
+    QString accountId = operation_->accountId;
+    AccountRecord *account = accountId.isEmpty() ? nullptr : findAccount(candidate, accountId);
+    if (!account) {
+        accountId = uuid();
+        AccountRecord created;
+        created.id = accountId;
+        created.providerId = operation_->providerId;
+        created.identity = operation_->incomingMail.loginName;
+        created.displayName = operation_->incomingMail.loginName.left(256);
+        if (!created.displayName.isEmpty() && created.displayName.back().isHighSurrogate()) created.displayName.chop(1);
+        created.lastCheckedUtc = QDateTime::currentDateTimeUtc();
+        candidate.accounts.append(created);
+        account = &candidate.accounts.last();
+        operation_->createdAccount = true;
+    }
+
+    QString connectionId = uuid();
+    QStringList oldGrantIds;
+    if (const auto *oldConnection = findEmailConnection(candidate, accountId)) {
+        connectionId = oldConnection->id;
+        oldGrantIds = oldConnection->grantIds;
+        for (const auto &grantId : oldGrantIds) {
+            const auto *grant = findGrant(candidate, grantId);
+            if (grant) operation_->replacedReferences.append(grant->credential);
+        }
+    }
+    candidate.serviceConnections.removeIf([&](const ServiceConnection &value) {
+        return value.accountId == accountId && value.kind == QStringLiteral("email");
+    });
+    candidate.grants.removeIf([&](const AuthorizationGrant &value) { return oldGrantIds.contains(value.id); });
+
+    if (operation_->mailShared) {
+        if (operation_->serviceCredentials.size() != 2) { finish("invalid-credentials"); return; }
+        operation_->serviceCredentials[0].authorities = {
+            canonicalMailAuthority(operation_->incomingMail), canonicalMailAuthority(operation_->outgoingMail)};
+        operation_->serviceCredentials[1].password.fill('\0');
+        operation_->serviceCredentials.removeAt(1);
+    } else {
+        if (operation_->serviceCredentials.size() != 2) { finish("invalid-credentials"); return; }
+        operation_->serviceCredentials[0].authorities = {canonicalMailAuthority(operation_->incomingMail)};
+        operation_->serviceCredentials[1].authorities = {canonicalMailAuthority(operation_->outgoingMail)};
+    }
+
+    QStringList newGrantIds;
+    operation_->stagedReferences.clear();
+    for (qsizetype index = 0; index < operation_->serviceCredentials.size(); ++index) {
+        const QString grantId = uuid();
+        const CredentialReference reference{accountId, uuid()};
+        AuthorizationGrant grant;
+        grant.id = grantId;
+        grant.accountId = accountId;
+        grant.authType = QStringLiteral("mail-password");
+        grant.credential = reference;
+        if (operation_->mailShared) {
+            grant.roles = {QStringLiteral("incoming"), QStringLiteral("outgoing")};
+            grant.audiences = operation_->serviceCredentials[index].authorities;
+        } else if (index == 0) {
+            grant.roles = {QStringLiteral("incoming")};
+            grant.audiences = operation_->serviceCredentials[index].authorities;
+        } else {
+            grant.roles = {QStringLiteral("outgoing")};
+            grant.audiences = operation_->serviceCredentials[index].authorities;
+        }
+        candidate.grants.append(grant);
+        newGrantIds.append(grantId);
+        operation_->stagedReferences.append(reference);
+    }
+    if (account->primaryGrantId.isEmpty() || oldGrantIds.contains(account->primaryGrantId)) {
+        account->primaryGrantId = newGrantIds.constFirst();
+        account->server.clear();
+        account->identity = operation_->incomingMail.loginName;
+        account->lastCheckedUtc = QDateTime::currentDateTimeUtc();
+    }
+    account->removalPending = false;
+
+    ServiceConnection connection;
+    connection.id = connectionId;
+    connection.accountId = accountId;
+    connection.kind = QStringLiteral("email");
+    connection.adapter = QStringLiteral("imap-smtp");
+    connection.grantIds = newGrantIds;
+    connection.lastCheckedUtc = QDateTime::currentDateTimeUtc();
+    connection.email = EmailServiceDetails{
+        storedMailEndpoint(operation_->incomingMail, operation_->incomingProbe.authenticationMechanism),
+        storedMailEndpoint(operation_->outgoingMail, operation_->outgoingProbe.authenticationMechanism)};
+    candidate.serviceConnections.append(connection);
+    operation_->replacedReferences.removeIf([&](const CredentialReference &reference) {
+        return credentialReferenced(candidate, reference);
+    });
+    operation_->accountId = accountId;
+    operation_->candidateSnapshot = candidate;
+    if (!validAccountSnapshot(candidate)) { finish("storage-error"); return; }
+    stageServiceCandidate();
+}
+
+void AccountsService::stageServiceCandidate() {
+    if (!operation_) return;
+    if (operation_->stagedReferences.isEmpty()) { commitServiceCandidate(); return; }
+    auto staged = saved_;
+    if (operation_->createdAccount) {
+        staged = operation_->candidateSnapshot;
+        auto *account = findAccount(staged, operation_->accountId);
+        if (!account) { finish("storage-error"); return; }
+        account->removalPending = true;
+    } else {
+        for (const auto &reference : operation_->stagedReferences) appendCleanup(staged, reference);
+    }
+    if (!save(staged)) { finish("storage-error"); return; }
+    operation_->staged = true;
+    publish();
+    writeServiceCredential(0);
+}
+
+void AccountsService::writeServiceCredential(qsizetype index) {
+    if (!operation_) return;
+    if (index >= operation_->stagedReferences.size()) { commitServiceCandidate(); return; }
+    if (index >= operation_->serviceCredentials.size()) { abandonServiceCandidate("storage-error"); return; }
+    const auto reference = operation_->stagedReferences.at(index);
+    const auto credential = operation_->serviceCredentials.at(index);
+    vaultWork([reference, credential](CredentialVault &vault, GCancellable *cancel) {
+        return result(vault.write(reference, credential, true, cancel));
+    }, [this, index](VaultResult value) {
+        const QString failure = operation_->cancelled ? QStringLiteral("cancelled")
+            : operation_->timedOut ? QStringLiteral("timed-out") : vaultError(value.status);
+        if (!failure.isEmpty()) { abandonServiceCandidate(failure); return; }
+        writeServiceCredential(index + 1);
+    });
+}
+
+void AccountsService::commitServiceCandidate() {
+    if (!operation_) return;
+    auto committed = operation_->candidateSnapshot;
+    for (const auto &reference : operation_->stagedReferences)
+        committed.cleanupRecords.removeIf([&](const CleanupRecord &cleanup) {
+            return cleanup.credential == reference;
+        });
+    for (const auto &reference : operation_->replacedReferences) appendCleanup(committed, reference);
+    if (!save(committed)) {
+        if (lastSaveMayHaveCommitted_) {
+            operation_->committed = true;
+            finish("storage-error");
+        } else if (!operation_->stagedReferences.isEmpty()) {
+            abandonServiceCandidate("storage-error");
+        } else {
+            finish("storage-error");
+        }
+        return;
+    }
+    operation_->committed = true;
+    if (operation_->kind == QStringLiteral("connect-email"))
+        emailStatus_[operation_->accountId] = QStringLiteral("connected");
+    else if (operation_->kind == QStringLiteral("connect-files"))
+        filesStatus_[operation_->accountId] = QStringLiteral("connected");
+    status_[operation_->accountId] = QStringLiteral("connected");
+    publish();
+    cleanReferences(operation_->accountId, false, [this](QString code) {
+        finish(code.isEmpty() ? QString() : QStringLiteral("cleanup-required"));
+    });
+}
+
+void AccountsService::abandonServiceCandidate(const QString &code) {
+    if (!operation_) return;
+    const auto references = operation_->stagedReferences;
+    vaultWork([references](CredentialVault &vault, GCancellable *cancel) {
+        for (const auto &reference : references) {
+            const auto status = vault.remove(reference, false, cancel);
+            if (status != VaultStatus::Ready && status != VaultStatus::NotFound) return result(status);
+        }
+        return result(VaultStatus::Ready);
+    }, [this, references, code](VaultResult value) {
+        if (value.status != VaultStatus::Ready) { finish("cleanup-required"); return; }
+        auto candidate = saved_;
+        for (const auto &reference : references)
+            candidate.cleanupRecords.removeIf([&](const CleanupRecord &cleanup) {
+                return cleanup.credential == reference;
+            });
+        if (operation_->createdAccount && !queuedRemoval_) eraseAccountGraph(candidate, operation_->accountId);
+        finish(save(candidate) ? code : QStringLiteral("storage-error"));
+    });
+}
+
+bool AccountsService::ConnectFiles(const QString &id, const QString &accountId,
+        const QString &providerId, const QString &server, const QString &loginName,
+        const QString &appPassword) {
+    if (!filesProvider(providerId))
+        return reject("InvalidRequest", "Choose a supported files provider.");
+    const auto account = resolveAccount(saved_, accountId);
+    const bool customAlias = account && (providerId == QStringLiteral("custom") || providerId == QStringLiteral("webdav"))
+        && (account->providerId == QStringLiteral("custom") || account->providerId == QStringLiteral("webdav"));
+    if ((!accountId.isEmpty() && (!account || (account->providerId != providerId && !customAlias)
+            || account->removalPending))
+        || (accountId.isEmpty() && providerId == QStringLiteral("nextcloud")))
+        return reject("InvalidRequest", "Choose a compatible saved account for this files connection.");
+    const QString effectiveProvider = account ? account->providerId : providerId;
+    if (providerId == QStringLiteral("nextcloud")) {
+        if (!server.isEmpty() || !loginName.isEmpty() || !appPassword.isEmpty())
+            return reject("InvalidRequest", "Nextcloud Files reuses the saved Nextcloud sign-in.");
+    } else if (!credentialInput(loginName, appPassword)) {
+        return reject("InvalidRequest", "Enter dedicated WebDAV credentials.");
+    }
+    const QString preset = webDavPreset(effectiveProvider);
+    if ((effectiveProvider == QStringLiteral("fastmail") || effectiveProvider == QStringLiteral("mailbox"))
+        && !server.isEmpty())
+        return reject("InvalidRequest", "The selected provider uses its fixed WebDAV endpoint.");
+    const QString root = effectiveProvider == QStringLiteral("nextcloud") ? QString()
+        : WebDavProvider::canonicalRoot(preset, server, loginName);
+    if (effectiveProvider != QStringLiteral("nextcloud") && root.isEmpty())
+        return reject("InvalidRequest", "Use the provider's HTTPS WebDAV collection root.");
+    if (accountId.isEmpty()) {
+        if (saved_.accounts.size() >= 32)
+            return reject("InvalidRequest", "The account limit has been reached.");
+        for (const auto &stored : saved_.accounts)
+            if (stored.providerId == providerId && stored.server.isEmpty() && stored.identity == loginName)
+                return reject("DuplicateAccount", "That WebDAV identity is already saved.");
+    }
+    if (!admit(id, QStringLiteral("connect-files"), accountId)) return false;
+    operation_->providerId = effectiveProvider;
+    operation_->filesPreset = preset;
+    operation_->createdAccount = accountId.isEmpty();
+    operation_->server = root;
+    operation_->endpointInput = effectiveProvider == QStringLiteral("nextcloud") ? account->server : root;
+    if (effectiveProvider == QStringLiteral("nextcloud")) {
+        const auto *record = findAccount(saved_, accountId);
+        const auto *grant = record ? findGrant(saved_, record->primaryGrantId) : nullptr;
+        if (!grant || grant->authType != QStringLiteral("nextcloud-login")) {
+            finish("invalid-credentials"); return true;
+        }
+        operation_->reusePrimary = true;
+        operation_->readReferences = {grant->credential};
+        const auto generation = operation_->generation;
+        QTimer::singleShot(0, this, [this, generation] {
+            if (!operation_ || operation_->generation != generation) return;
+            cleanReferences(operation_->accountId, true, [this](QString error) {
+                if (!error.isEmpty()) { finish(error); return; }
+                readFilesCredential();
+            });
+        });
+        return true;
+    }
+    operation_->filesCredential.providerId = QStringLiteral("webdav-password");
+    operation_->filesCredential.loginName = loginName;
+    operation_->filesCredential.password = appPassword.toUtf8();
+    operation_->filesCredential.issuer = root;
+    const auto generation = operation_->generation;
+    QTimer::singleShot(0, this, [this, generation] {
+        if (!operation_ || operation_->generation != generation) return;
+        vaultWork([](CredentialVault &vault, GCancellable *cancel) {
+            return result(vault.ensureReady(true, cancel));
+        }, [this](VaultResult value) {
+            if (operation_->cancelled || operation_->timedOut) {
+                finish(operation_->timedOut ? "timed-out" : "cancelled"); return;
+            }
+            const auto error = vaultError(value.status);
+            if (!error.isEmpty()) { finish(error); return; }
+            const auto account = operation_->accountId.isEmpty()
+                ? ResolvedAccount{} : resolveAccount(saved_, operation_->accountId).value_or(ResolvedAccount{});
+            beginFilesDiscovery(account, operation_->filesCredential, false);
+        });
+    });
+    return true;
+}
+
+bool AccountsService::CheckFiles(const QString &id, const QString &accountId) {
+    const auto account = resolveAccount(saved_, accountId);
+    const auto *connection = account ? findFilesConnection(saved_, accountId) : nullptr;
+    if (!account || account->removalPending || !account->files || !connection
+        || connection->grantIds.size() != 1)
+        return reject("InvalidRequest", "Choose an account with connected files.");
+    const auto *grant = findGrant(saved_, connection->grantIds.constFirst());
+    if (!grant) return reject("InvalidRequest", "The files authorization is unavailable.");
+    if (!admit(id, QStringLiteral("check-files"), accountId)) return false;
+    operation_->providerId = account->providerId;
+    operation_->filesPreset = webDavPreset(account->providerId);
+    operation_->server = account->files->details.endpoint.server;
+    operation_->endpointInput = account->providerId == QStringLiteral("nextcloud")
+        ? account->server : operation_->server;
+    operation_->reusePrimary = grant->authType == QStringLiteral("nextcloud-login");
+    operation_->readReferences = {grant->credential};
+    const auto generation = operation_->generation;
+    QTimer::singleShot(0, this, [this, generation] {
+        if (!operation_ || operation_->generation != generation) return;
+        cleanReferences(operation_->accountId, true, [this](QString error) {
+            if (operation_->cancelled || operation_->timedOut) {
+                finish(operation_->timedOut ? "timed-out" : "cancelled"); return;
+            }
+            if (!error.isEmpty()) { filesStatus_[operation_->accountId] = error; finish(error); return; }
+            readFilesCredential();
+        });
+    });
+    return true;
+}
+
+void AccountsService::readFilesCredential() {
+    if (!operation_ || operation_->readReferences.size() != 1) { finish("storage-error"); return; }
+    const auto reference = operation_->readReferences.constFirst();
+    vaultWork([reference](CredentialVault &vault, GCancellable *cancel) {
+        return vault.read(reference, true, cancel);
+    }, [this](VaultResult value) mutable {
+        if (operation_->cancelled || operation_->timedOut) {
+            finish(operation_->timedOut ? "timed-out" : "cancelled"); return;
+        }
+        const auto error = vaultError(value.status);
+        if (!error.isEmpty()) {
+            if (operation_->kind == QStringLiteral("check-files")) filesStatus_[operation_->accountId] = error;
+            finish(error); return;
+        }
+        const auto account = resolveAccount(saved_, operation_->accountId);
+        if (!account || !account->files && operation_->kind == QStringLiteral("check-files")) {
+            value.credential.password.fill('\0'); finish("storage-error"); return;
+        }
+        if (operation_->reusePrimary) {
+            if (account->providerId != QStringLiteral("nextcloud")
+                || !exactNextcloudCredential(value.credential)) {
+                value.credential.password.fill('\0');
+                if (operation_->kind == QStringLiteral("check-files"))
+                    filesStatus_[operation_->accountId] = QStringLiteral("invalid-credentials");
+                finish("invalid-credentials"); return;
+            }
+            const auto root = WebDavProvider::canonicalRoot(QStringLiteral("nextcloud"),
+                account->server, value.credential.loginName);
+            if (root.isEmpty() || (operation_->kind == QStringLiteral("check-files") && root != operation_->server)) {
+                value.credential.password.fill('\0'); finish("invalid-credentials"); return;
+            }
+            operation_->server = root;
+        } else if (!account->files || !exactWebDavCredential(value.credential,
+                       account->files->details.endpoint.loginName, operation_->server)) {
+            value.credential.password.fill('\0');
+            filesStatus_[operation_->accountId] = QStringLiteral("invalid-credentials");
+            finish("invalid-credentials"); return;
+        }
+        operation_->filesCredential = std::move(value.credential);
+        beginFilesDiscovery(*account, operation_->filesCredential, operation_->reusePrimary);
+    });
+}
+
+void AccountsService::beginFilesDiscovery(const ResolvedAccount &account,
+        const Credential &credential, bool reusePrimary) {
+    if (!operation_ || !credentialInput(credential.loginName, QString::fromUtf8(credential.password))) {
+        finish("invalid-credentials"); return;
+    }
+    operation_->reusePrimary = reusePrimary;
+    if (reusePrimary) {
+        operation_->server = WebDavProvider::canonicalRoot(QStringLiteral("nextcloud"),
+            account.server, credential.loginName);
+        operation_->endpointInput = account.server;
+    }
+    if (operation_->server.isEmpty()) { finish("invalid-server"); return; }
+    webdav_->start(operation_->filesPreset, operation_->endpointInput,
+        credential.loginName, QString::fromUtf8(credential.password));
+}
+
+void AccountsService::webDavFailed(const QString &code) {
+    if (!operation_ || (operation_->kind != QStringLiteral("connect-files")
+        && operation_->kind != QStringLiteral("check-files"))) return;
+    if (operation_->kind == QStringLiteral("check-files")) filesStatus_[operation_->accountId] = code;
+    finish(code);
+}
+
+void AccountsService::webDavDiscovered(const WebDavDiscovery &discovery) {
+    if (!operation_ || operation_->cancelled || (operation_->kind != QStringLiteral("connect-files")
+        && operation_->kind != QStringLiteral("check-files"))) return;
+    if (discovery.rootUrl != operation_->server
+        || !validWebDavDiscovery(operation_->filesPreset, discovery)) {
+        webDavFailed("invalid-response"); return;
+    }
+    if (operation_->kind == QStringLiteral("connect-files")) {
+        prepareFilesCandidate(discovery);
+        return;
+    }
+    auto candidate = saved_;
+    auto *connection = findFilesConnection(candidate, operation_->accountId);
+    auto *account = findAccount(candidate, operation_->accountId);
+    if (!connection || !connection->files || !account) { finish("storage-error"); return; }
+    connection->files->displayName = discovery.displayName;
+    connection->files->davCompliance = discovery.davCompliance;
+    connection->files->methods = discovery.advertisedMethods;
+    connection->files->quotaAvailable = discovery.quotaAvailableBytes;
+    connection->files->quotaUsed = discovery.quotaUsedBytes;
+    connection->lastCheckedUtc = QDateTime::currentDateTimeUtc();
+    if (connection->grantIds.contains(account->primaryGrantId)) account->lastCheckedUtc = connection->lastCheckedUtc;
+    const bool stored = save(candidate);
+    filesStatus_[operation_->accountId] = stored ? QStringLiteral("connected") : QStringLiteral("storage-error");
+    finish(stored ? QString() : QStringLiteral("storage-error"));
+}
+
+void AccountsService::prepareFilesCandidate(const WebDavDiscovery &discovery) {
+    if (!operation_ || operation_->kind != QStringLiteral("connect-files")) return;
+    auto candidate = saved_;
+    QString accountId = operation_->accountId;
+    AccountRecord *account = accountId.isEmpty() ? nullptr : findAccount(candidate, accountId);
+    if (!account) {
+        accountId = uuid();
+        AccountRecord created;
+        created.id = accountId;
+        created.providerId = operation_->providerId;
+        created.identity = operation_->filesCredential.loginName;
+        created.displayName = discovery.displayName.isEmpty()
+            ? operation_->filesCredential.loginName.left(256) : discovery.displayName;
+        if (!created.displayName.isEmpty() && created.displayName.back().isHighSurrogate()) created.displayName.chop(1);
+        created.lastCheckedUtc = QDateTime::currentDateTimeUtc();
+        candidate.accounts.append(created);
+        account = &candidate.accounts.last();
+        operation_->createdAccount = true;
+    }
+    QString connectionId = uuid();
+    QStringList oldGrantIds;
+    if (const auto *oldConnection = findFilesConnection(candidate, accountId)) {
+        connectionId = oldConnection->id;
+        oldGrantIds = oldConnection->grantIds;
+        for (const auto &grantId : oldGrantIds) {
+            const auto *grant = findGrant(candidate, grantId);
+            if (grant && grant->authType == QStringLiteral("webdav-password"))
+                operation_->replacedReferences.append(grant->credential);
+        }
+    }
+    candidate.serviceConnections.removeIf([&](const ServiceConnection &value) {
+        return value.accountId == accountId && value.kind == QStringLiteral("files");
+    });
+    candidate.grants.removeIf([&](const AuthorizationGrant &value) {
+        return oldGrantIds.contains(value.id) && value.authType == QStringLiteral("webdav-password");
+    });
+
+    QString grantId;
+    operation_->stagedReferences.clear();
+    operation_->serviceCredentials.clear();
+    if (operation_->reusePrimary) {
+        grantId = account->primaryGrantId;
+        const auto *grant = findGrant(candidate, grantId);
+        if (!grant || grant->authType != QStringLiteral("nextcloud-login")) { finish("storage-error"); return; }
+    } else {
+        grantId = uuid();
+        const CredentialReference reference{accountId, uuid()};
+        AuthorizationGrant grant;
+        grant.id = grantId;
+        grant.accountId = accountId;
+        grant.authType = QStringLiteral("webdav-password");
+        grant.credential = reference;
+        grant.audiences = {operation_->server};
+        grant.roles = {QStringLiteral("files")};
+        candidate.grants.append(grant);
+        operation_->stagedReferences = {reference};
+        operation_->serviceCredentials = {operation_->filesCredential};
+        if (account->primaryGrantId.isEmpty() || oldGrantIds.contains(account->primaryGrantId)) {
+            account->primaryGrantId = grantId;
+            account->server.clear();
+            account->identity = operation_->filesCredential.loginName;
+            account->lastCheckedUtc = QDateTime::currentDateTimeUtc();
+        }
+    }
+    account->removalPending = false;
+    ServiceConnection connection;
+    connection.id = connectionId;
+    connection.accountId = accountId;
+    connection.kind = QStringLiteral("files");
+    connection.adapter = QStringLiteral("webdav");
+    connection.grantIds = {grantId};
+    connection.lastCheckedUtc = QDateTime::currentDateTimeUtc();
+    connection.files = FilesServiceDetails{{operation_->server, operation_->filesCredential.loginName},
+        discovery.displayName, discovery.davCompliance, discovery.advertisedMethods,
+        discovery.quotaAvailableBytes, discovery.quotaUsedBytes};
+    candidate.serviceConnections.append(connection);
+    operation_->replacedReferences.removeIf([&](const CredentialReference &reference) {
+        return credentialReferenced(candidate, reference);
+    });
+    operation_->accountId = accountId;
+    operation_->candidateSnapshot = candidate;
+    if (!validAccountSnapshot(candidate)) { finish("storage-error"); return; }
+    stageServiceCandidate();
+}
+
+bool AccountsService::DisconnectEmail(const QString &id, const QString &accountId) {
+    return disconnectService(id, accountId, QStringLiteral("email"));
+}
+
+bool AccountsService::DisconnectFiles(const QString &id, const QString &accountId) {
+    return disconnectService(id, accountId, QStringLiteral("files"));
+}
+
+bool AccountsService::disconnectService(const QString &id, const QString &accountId, const QString &kind) {
+    const auto account = resolveAccount(saved_, accountId);
+    const auto *storedConnection = kind == QStringLiteral("email")
+        ? findEmailConnection(saved_, accountId) : findFilesConnection(saved_, accountId);
+    if (!account || account->removalPending || !storedConnection
+        || (kind != QStringLiteral("email") && kind != QStringLiteral("files")))
+        return reject("InvalidRequest", "Choose a connected service to disconnect.");
+    if (!admit(id, QStringLiteral("disconnect-") + kind, accountId)) return false;
+
+    auto candidate = saved_;
+    const QStringList targetGrantIds = storedConnection->grantIds;
+    candidate.serviceConnections.removeIf([&](const ServiceConnection &connection) {
+        return connection.accountId == accountId && connection.kind == kind;
+    });
+    QList<CredentialReference> removedReferences;
+    for (const auto &grantId : targetGrantIds) {
+        const auto *grant = findGrant(candidate, grantId);
+        if (!grant) continue;
+        bool serviceReferenced = false;
+        for (const auto &connection : candidate.serviceConnections)
+            if (connection.grantIds.contains(grantId)) { serviceReferenced = true; break; }
+        const bool identityGrant = grantId == candidate.accounts[indexOf(accountId)].primaryGrantId
+            && QStringList{QStringLiteral("nextcloud-login"), QStringLiteral("google-oauth"),
+                QStringLiteral("microsoft-oauth"), QStringLiteral("fastmail-oauth")}.contains(grant->authType);
+        if (!serviceReferenced && !identityGrant) {
+            removedReferences.append(grant->credential);
+            candidate.grants.removeIf([&](const AuthorizationGrant &value) { return value.id == grantId; });
+        }
+    }
+
+    auto *record = findAccount(candidate, accountId);
+    if (!record) { finish("storage-error"); return true; }
+    if (!findGrant(candidate, record->primaryGrantId)) {
+        const AuthorizationGrant *replacement = nullptr;
+        const ServiceConnection *replacementConnection = nullptr;
+        for (const auto &connection : candidate.serviceConnections) {
+            if (connection.accountId != accountId) continue;
+            for (const auto &grantId : connection.grantIds) {
+                if (const auto *grant = findGrant(candidate, grantId)) {
+                    replacement = grant;
+                    replacementConnection = &connection;
+                    break;
+                }
+            }
+            if (replacement) break;
+        }
+        if (!replacement || !replacementConnection) {
+            auto pending = saved_;
+            auto *pendingAccount = findAccount(pending, accountId);
+            if (!pendingAccount) { finish("storage-error"); return true; }
+            pendingAccount->removalPending = true;
+            if (!save(pending)) { finish("storage-error"); return true; }
+            operation_->committed = true;
+            publish();
+            removeCredentials();
+            return true;
+        }
+        record->primaryGrantId = replacement->id;
+        record->lastCheckedUtc = replacementConnection->lastCheckedUtc;
+        if (replacement->authType == QStringLiteral("caldav-password") && replacementConnection->calendar) {
+            record->server = replacementConnection->calendar->server;
+            record->identity = replacementConnection->calendar->principalUrl;
+        } else if (replacement->authType == QStringLiteral("mail-password") && replacementConnection->email) {
+            record->server.clear();
+            record->identity = replacement->roles.constFirst() == QStringLiteral("outgoing")
+                ? replacementConnection->email->outgoing.loginName
+                : replacementConnection->email->incoming.loginName;
+        } else if (replacement->authType == QStringLiteral("webdav-password") && replacementConnection->files) {
+            record->server.clear();
+            record->identity = replacementConnection->files->endpoint.loginName;
+        } else {
+            finish("storage-error"); return true;
+        }
+    }
+    for (const auto &reference : removedReferences) appendCleanup(candidate, reference);
+    if (!validAccountSnapshot(candidate) || !save(candidate)) { finish("storage-error"); return true; }
+    operation_->committed = true;
+    if (kind == QStringLiteral("email")) emailStatus_.remove(accountId);
+    else filesStatus_.remove(accountId);
+    status_[accountId] = QStringLiteral("saved");
+    publish();
+    cleanReferences(accountId, false, [this](QString code) {
+        finish(code.isEmpty() ? QString() : QStringLiteral("cleanup-required"));
+    });
+    return true;
 }
 
 bool AccountsService::BeginNextcloud(const QString &id, const QString &server, const QString &reconnect) {
@@ -837,11 +1823,14 @@ void AccountsService::calendarDiscovered(const CalDavDiscovery &discovery) {
         auto checked = saved_;
         auto *storedConnection = findCalendarConnection(checked, candidate.id);
         auto *storedAccount = findAccount(checked, candidate.id);
-        if (!storedConnection || !storedAccount) { finish("storage-error"); return; }
-        storedConnection->server = connection.server;
-        storedConnection->principalUrl = connection.principalUrl;
-        storedConnection->calendarHomeUrl = connection.calendarHomeUrl;
-        storedConnection->calendars = connection.calendars;
+        if (!storedConnection || !storedConnection->calendar || !storedAccount) {
+            finish("storage-error");
+            return;
+        }
+        storedConnection->calendar->server = connection.server;
+        storedConnection->calendar->principalUrl = connection.principalUrl;
+        storedConnection->calendar->calendarHomeUrl = connection.calendarHomeUrl;
+        storedConnection->calendar->calendars = connection.calendars;
         storedConnection->lastCheckedUtc = connection.lastCheckedUtc;
         if (calendarAccount(candidate)) storedAccount->lastCheckedUtc = connection.lastCheckedUtc;
         if (!rebuildCalendarBindings(checked, candidate.id, operation_->calendarCredential.loginName)) {
@@ -1034,10 +2023,12 @@ void AccountsService::retainCredential(ResolvedAccount candidate, const Credenti
             calendarConnection = &committed.serviceConnections.last();
         }
         calendarConnection->grantIds = {targetGrantId};
-        calendarConnection->server = candidate.calendar->server;
-        calendarConnection->principalUrl = candidate.calendar->principalUrl;
-        calendarConnection->calendarHomeUrl = candidate.calendar->calendarHomeUrl;
-        calendarConnection->calendars = candidate.calendar->calendars;
+        calendarConnection->calendar = CalendarServiceDetails{
+            candidate.calendar->server,
+            candidate.calendar->principalUrl,
+            candidate.calendar->calendarHomeUrl,
+            candidate.calendar->calendars,
+        };
         calendarConnection->lastCheckedUtc = candidate.calendar->lastCheckedUtc;
         auto *binding = findCalendarBinding(committed, storedAccount->id);
         if (!binding) {
@@ -1140,6 +2131,10 @@ bool AccountsService::CheckAccount(const QString &id, const QString &accountId) 
     if (!resolved || resolved->removalPending)
         return reject("InvalidRequest", "Choose a saved account that is not being removed.");
     if (calendarAccount(*resolved)) return CheckCalendars(id, accountId);
+    const auto *record = findAccount(saved_, accountId);
+    const auto *primary = record ? findGrant(saved_, record->primaryGrantId) : nullptr;
+    if (primary && primary->authType == QStringLiteral("mail-password")) return CheckEmail(id, accountId);
+    if (primary && primary->authType == QStringLiteral("webdav-password")) return CheckFiles(id, accountId);
     if (resolved->providerId == "google" && (!google_->configured() || resolved->clientId != google_->clientId()))
         return reject("ProviderUnavailable", "The saved Google client registration is unavailable in this build.");
     if (resolved->providerId == "microsoft" && (!microsoft_->configured() || resolved->clientId != microsoft_->clientId()))
@@ -1267,6 +2262,7 @@ bool AccountsService::RemoveAccount(const QString &id, const QString &accountId)
         microsoft_->cancel();
         fastmail_->cancel();
         caldav_->cancel();
+        webdav_->cancel();
         publish();
         if (vaultBusy_) cancelVaultOperation(cancellation_);
         else finish("cancelled");
@@ -1296,7 +2292,12 @@ void AccountsService::removeCredentials() {
                 auto candidate = saved_;
                 detachAccountGraph(candidate, accountId);
                 const bool removed = save(candidate);
-                if (removed) { status_.remove(accountId); calendarStatus_.remove(accountId); }
+                if (removed) {
+                    status_.remove(accountId);
+                    calendarStatus_.remove(accountId);
+                    emailStatus_.remove(accountId);
+                    filesStatus_.remove(accountId);
+                }
                 finish(removed ? QString() : QString("storage-error"));
             });
     });
@@ -1310,6 +2311,7 @@ void AccountsService::cancelOperation() {
     microsoft_->cancel();
     fastmail_->cancel();
     caldav_->cancel();
+    webdav_->cancel();
     if (vaultBusy_) cancelVaultOperation(cancellation_);
     else finish("cancelled");
 }

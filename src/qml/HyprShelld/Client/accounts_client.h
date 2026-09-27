@@ -63,6 +63,19 @@ public:
     Q_INVOKABLE void connectCalendars(const QString &accountId, const QString &loginName = {}, const QString &appPassword = {});
     Q_INVOKABLE void checkCalendars(const QString &accountId);
     Q_INVOKABLE void setCalendarSharing(const QString &accountId, bool enabled);
+    Q_INVOKABLE void beginMailPassword(const QString &accountId, const QString &provider,
+                                       const QString &incomingHost, int incomingPort,
+                                       const QString &incomingSecurity, const QString &incomingLogin,
+                                       const QString &incomingPassword, const QString &outgoingHost,
+                                       int outgoingPort, const QString &outgoingSecurity,
+                                       const QString &outgoingLogin, const QString &outgoingPassword);
+    Q_INVOKABLE void checkEmail(const QString &accountId);
+    Q_INVOKABLE void disconnectEmail(const QString &accountId);
+    Q_INVOKABLE void connectFiles(const QString &accountId, const QString &provider,
+                                  const QString &server, const QString &loginName,
+                                  const QString &appPassword);
+    Q_INVOKABLE void checkFiles(const QString &accountId);
+    Q_INVOKABLE void disconnectFiles(const QString &accountId);
     Q_INVOKABLE void checkAccount(const QString &accountId);
     Q_INVOKABLE void removeAccount(const QString &accountId);
     Q_INVOKABLE void cancel();

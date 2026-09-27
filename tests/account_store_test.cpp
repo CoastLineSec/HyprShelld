@@ -7,6 +7,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
+#include <limits>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -40,19 +41,36 @@ class AccountStoreTest final : public QObject {
             {accountId, uuid()}, {}, {}, false});
         return result;
     }
+    static AccountSnapshot fastmail(const QString &identity = QStringLiteral("u-personal_123")) {
+        auto result = nextcloud(identity);
+        result.accounts[0].providerId = QStringLiteral("fastmail");
+        result.accounts[0].server = QStringLiteral("https://api.fastmail.com");
+        result.grants[0].authType = QStringLiteral("fastmail-oauth");
+        result.grants[0].clientId = QStringLiteral("synthetic-fastmail-client");
+        result.grants[0].grantedScopes = {QStringLiteral("urn:ietf:params:jmap:core")};
+        return result;
+    }
     static void attachCalendar(AccountSnapshot &snapshot, bool enabled = false, bool source = false) {
         auto &account = snapshot.accounts[0];
         const QString grantId = uuid();
         const QString connectionId = uuid();
         const QString server = account.providerId == QStringLiteral("fastmail")
             ? QStringLiteral("https://caldav.fastmail.com") : account.server;
-        const QString principal = server + QStringLiteral("/principals/person/");
-        const QString calendarUrl = server + QStringLiteral("/calendars/person/work/");
+        const QString principal = server + QStringLiteral("/principals/") + account.id + u'/';
+        const QString calendarHome = server + QStringLiteral("/calendars/") + account.id + u'/';
+        const QString calendarUrl = calendarHome + QStringLiteral("work/");
         snapshot.grants.append({grantId, account.id, QStringLiteral("caldav-password"),
             {account.id, uuid()}, {}, {}, false});
-        snapshot.serviceConnections.append({connectionId, account.id, QStringLiteral("calendar"),
-            QStringLiteral("caldav"), {grantId}, server, principal,
-            server + QStringLiteral("/calendars/person/"), {{calendarUrl, QStringLiteral("Work")}}, checked()});
+        ServiceConnection connection;
+        connection.id = connectionId;
+        connection.accountId = account.id;
+        connection.kind = QStringLiteral("calendar");
+        connection.adapter = QStringLiteral("caldav");
+        connection.grantIds = {grantId};
+        connection.lastCheckedUtc = checked();
+        connection.calendar = CalendarServiceDetails{server, principal,
+            calendarHome, {{calendarUrl, QStringLiteral("Work")}}};
+        snapshot.serviceConnections.append(connection);
         QList<CalendarSourceBinding> sources;
         if (source) {
             sources.append({uuid(), account.id, account.providerId, account.displayName, QStringLiteral("Work"),
@@ -75,12 +93,105 @@ class AccountStoreTest final : public QObject {
             grantId, checked(), false, false});
         result.grants.append({grantId, accountId, QStringLiteral("caldav-password"),
             {accountId, uuid()}, {}, {}, false});
-        result.serviceConnections.append({connectionId, accountId, QStringLiteral("calendar"),
-            QStringLiteral("caldav"), {grantId}, server, principal,
-            server + QStringLiteral("/calendars/person/"), {{calendarUrl, QStringLiteral("Work")}}, checked()});
+        ServiceConnection connection;
+        connection.id = connectionId;
+        connection.accountId = accountId;
+        connection.kind = QStringLiteral("calendar");
+        connection.adapter = QStringLiteral("caldav");
+        connection.grantIds = {grantId};
+        connection.lastCheckedUtc = checked();
+        connection.calendar = CalendarServiceDetails{server, principal,
+            server + QStringLiteral("/calendars/person/"), {{calendarUrl, QStringLiteral("Work")}}};
+        result.serviceConnections.append(connection);
         result.consumerBindings.append({uuid(), accountId, connectionId,
             QStringLiteral("eds-calendar"), false, {}});
         return result;
+    }
+    static StoredMailEndpoint incoming(const QString &login = QStringLiteral("person@example.test")) {
+        return {QStringLiteral("imap"), QStringLiteral("imap.example.test"), 993,
+                QStringLiteral("tls"), QStringLiteral("PLAIN"), login};
+    }
+    static StoredMailEndpoint outgoing(const QString &login = QStringLiteral("person@example.test")) {
+        return {QStringLiteral("smtp"), QStringLiteral("smtp.example.test"), 587,
+                QStringLiteral("starttls"), QStringLiteral("LOGIN"), login};
+    }
+    static void attachEmail(AccountSnapshot &snapshot, bool sharedCredential = false) {
+        auto &account = snapshot.accounts[0];
+        auto in = incoming(account.identity);
+        auto out = outgoing(account.identity);
+        if (account.providerId == QStringLiteral("icloud")) {
+            in.host = QStringLiteral("imap.mail.me.com");
+            out.host = QStringLiteral("smtp.mail.me.com");
+        } else if (account.providerId == QStringLiteral("yahoo")) {
+            in.host = QStringLiteral("imap.mail.yahoo.com");
+            out.host = QStringLiteral("smtp.mail.yahoo.com");
+            out.port = 465;
+            out.transport = QStringLiteral("tls");
+        } else if (account.providerId == QStringLiteral("fastmail")) {
+            in.host = QStringLiteral("imap.fastmail.com");
+            out.host = QStringLiteral("smtp.fastmail.com");
+            out.port = 465;
+            out.transport = QStringLiteral("tls");
+        } else if (account.providerId == QStringLiteral("mailbox")) {
+            in.host = QStringLiteral("imap.mailbox.org");
+            out.host = QStringLiteral("smtp.mailbox.org");
+            out.port = 465;
+            out.transport = QStringLiteral("tls");
+        }
+        const QString incomingGrantId = uuid();
+        const QString outgoingGrantId = sharedCredential ? incomingGrantId : uuid();
+        AuthorizationGrant incomingGrant{incomingGrantId, account.id, QStringLiteral("mail-password"),
+            {account.id, uuid()}, {}, {}, false};
+        incomingGrant.roles = sharedCredential
+            ? QStringList{QStringLiteral("incoming"), QStringLiteral("outgoing")}
+            : QStringList{QStringLiteral("incoming")};
+        incomingGrant.audiences = sharedCredential
+            ? QStringList{canonicalMailAuthority(in), canonicalMailAuthority(out)}
+            : QStringList{canonicalMailAuthority(in)};
+        snapshot.grants.append(incomingGrant);
+        if (!sharedCredential) {
+            AuthorizationGrant outgoingGrant{outgoingGrantId, account.id, QStringLiteral("mail-password"),
+                {account.id, uuid()}, {}, {}, false};
+            outgoingGrant.roles = {QStringLiteral("outgoing")};
+            outgoingGrant.audiences = {canonicalMailAuthority(out)};
+            snapshot.grants.append(outgoingGrant);
+        }
+        ServiceConnection connection;
+        connection.id = uuid();
+        connection.accountId = account.id;
+        connection.kind = QStringLiteral("email");
+        connection.adapter = QStringLiteral("imap-smtp");
+        connection.grantIds = sharedCredential
+            ? QStringList{incomingGrantId} : QStringList{incomingGrantId, outgoingGrantId};
+        connection.lastCheckedUtc = checked();
+        connection.email = EmailServiceDetails{in, out};
+        snapshot.serviceConnections.append(connection);
+    }
+    static void attachFiles(AccountSnapshot &snapshot) {
+        auto &account = snapshot.accounts[0];
+        QString server = QStringLiteral("https://files.example.test/dav/");
+        if (account.providerId == QStringLiteral("fastmail"))
+            server = QStringLiteral("https://myfiles.fastmail.com/");
+        else if (account.providerId == QStringLiteral("mailbox"))
+            server = QStringLiteral("https://dav.mailbox.org/servlet/webdav.infostore/Userstore/");
+        const QString grantId = uuid();
+        AuthorizationGrant grant{grantId, account.id, QStringLiteral("webdav-password"),
+            {account.id, uuid()}, {}, {}, false};
+        grant.audiences = {server};
+        grant.roles = {QStringLiteral("files")};
+        snapshot.grants.append(grant);
+        ServiceConnection connection;
+        connection.id = uuid();
+        connection.accountId = account.id;
+        connection.kind = QStringLiteral("files");
+        connection.adapter = QStringLiteral("webdav");
+        connection.grantIds = {grantId};
+        connection.lastCheckedUtc = checked();
+        connection.files = FilesServiceDetails{{server, account.identity}, QStringLiteral("Files"),
+            {QStringLiteral("1"), QStringLiteral("quota")},
+            {QStringLiteral("GET"), QStringLiteral("OPTIONS"), QStringLiteral("PROPFIND")},
+            quint64(4096), quint64(1024)};
+        snapshot.serviceConnections.append(connection);
     }
     static QJsonObject legacyCalendar(const QString &server, const QString &principal,
                                       const QString &generation) {
@@ -131,7 +242,7 @@ private slots:
         QVERIFY(!QFile::exists(directory.filePath(QStringLiteral("new"))));
     }
 
-    void roundTripVersionSixIsPrivateAtomicAndSecretFree() {
+    void roundTripVersionSevenIsPrivateAtomicAndSecretFree() {
         QTemporaryDir directory;
         const auto path = directory.filePath(QStringLiteral("accounts/accounts.json"));
         const AccountStore store(path);
@@ -141,7 +252,7 @@ private slots:
         QCOMPARE(store.save(snapshot), StoreStatus::Ready);
         QCOMPARE(AccountStore(path).load().snapshot, snapshot);
         const auto root = QJsonDocument::fromJson(read(path)).object();
-        QCOMPARE(root.value(QStringLiteral("version")).toInt(), 6);
+        QCOMPARE(root.value(QStringLiteral("version")).toInt(), 7);
         QVERIFY(root.contains(QStringLiteral("grants")));
         QVERIFY(root.contains(QStringLiteral("serviceConnections")));
         QVERIFY(root.contains(QStringLiteral("consumerBindings")));
@@ -173,7 +284,7 @@ private slots:
         QTest::newRow("duplicate")
             << QByteArray(R"({"version":1,"accounts":[],"accounts":[],"pendingCleanup":[]})")
             << StoreStatus::Invalid;
-        QTest::newRow("future") << QByteArray(R"({"version":7,"futureRecords":[]})")
+        QTest::newRow("future") << QByteArray(R"({"version":8,"futureRecords":[]})")
                                 << StoreStatus::Unsupported;
         QTest::newRow("fractional")
             << QByteArray(R"({"version":1.5,"accounts":[],"pendingCleanup":[]})")
@@ -320,7 +431,7 @@ private slots:
             QCOMPARE(loaded.snapshot.grants.size(), version == 4 ? 2 : 1);
             QCOMPARE(loaded.snapshot.serviceConnections.size(), version == 4 ? 1 : 0);
             QCOMPARE(store.save(loaded.snapshot), StoreStatus::Ready);
-            QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()[QStringLiteral("version")].toInt(), 6);
+            QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()[QStringLiteral("version")].toInt(), 7);
             QCOMPARE(store.load().snapshot, loaded.snapshot);
         }
     }
@@ -383,8 +494,62 @@ private slots:
         QCOMPARE(first.snapshot.cleanupRecords[0].credential.generation, cleanupGeneration);
 
         QCOMPARE(store.save(first.snapshot), StoreStatus::Ready);
-        QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()[QStringLiteral("version")].toInt(), 6);
+        QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()[QStringLiteral("version")].toInt(), 7);
         QCOMPARE(store.load().snapshot, first.snapshot);
+    }
+
+    void v6CalendarGraphLoadsLosslesslyAndUpgradesOnlyOnSave() {
+        QTemporaryDir directory;
+        const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
+        auto expected = nextcloud();
+        attachCalendar(expected, true, true);
+        expected.cleanupRecords.append({QStringLiteral("vault-credential"),
+            {expected.accounts[0].id, uuid()}});
+        QCOMPARE(store.save(expected), StoreStatus::Ready);
+
+        auto root = QJsonDocument::fromJson(read(store.path())).object();
+        root[QStringLiteral("version")] = 6;
+        QJsonArray grants;
+        for (const auto &value : root.value(QStringLiteral("grants")).toArray()) {
+            auto grant = value.toObject();
+            grant.remove(QStringLiteral("audiences"));
+            grant.remove(QStringLiteral("roles"));
+            grants.append(grant);
+        }
+        root[QStringLiteral("grants")] = grants;
+        QJsonArray connections;
+        for (const auto &value : root.value(QStringLiteral("serviceConnections")).toArray()) {
+            auto connection = value.toObject();
+            const auto details = connection.take(QStringLiteral("details")).toObject();
+            for (auto it = details.begin(); it != details.end(); ++it)
+                connection.insert(it.key(), it.value());
+            connections.append(connection);
+        }
+        root[QStringLiteral("serviceConnections")] = connections;
+        const auto versionSix = QJsonDocument(root).toJson(QJsonDocument::Compact);
+        QVERIFY(write(store.path(), versionSix));
+
+        const auto loaded = store.load();
+        QCOMPARE(loaded.status, StoreStatus::Ready);
+        QCOMPARE(loaded.snapshot, expected);
+        QCOMPARE(read(store.path()), versionSix);
+        QCOMPARE(store.save(loaded.snapshot), StoreStatus::Ready);
+        QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()
+            .value(QStringLiteral("version")).toInt(), 7);
+        QCOMPARE(store.load().snapshot, expected);
+
+        QJsonArray excessiveCleanup;
+        for (int index = 0; index < 129; ++index) {
+            excessiveCleanup.append(QJsonObject{{QStringLiteral("kind"), QStringLiteral("vault-credential")},
+                {QStringLiteral("credential"), QJsonObject{
+                    {QStringLiteral("accountId"), expected.accounts[0].id},
+                    {QStringLiteral("generation"), uuid()}}}});
+        }
+        root[QStringLiteral("cleanupRecords")] = excessiveCleanup;
+        const auto oldEnvelopeOverflow = QJsonDocument(root).toJson(QJsonDocument::Compact);
+        QVERIFY(oldEnvelopeOverflow.size() <= 512 * 1024);
+        QVERIFY(write(store.path(), oldEnvelopeOverflow));
+        QCOMPARE(store.load().status, StoreStatus::Invalid);
     }
 
     void nearLimitVersionFiveMigrationHasNormalizedExpansionHeadroom() {
@@ -431,8 +596,8 @@ private slots:
         QCOMPARE(store.save(migrated.snapshot), StoreStatus::Ready);
         const auto normalizedBytes = read(store.path());
         QVERIFY(normalizedBytes.size() > 256 * 1024);
-        QVERIFY(normalizedBytes.size() <= 512 * 1024);
-        QCOMPARE(QJsonDocument::fromJson(normalizedBytes).object()[QStringLiteral("version")].toInt(), 6);
+        QVERIFY(normalizedBytes.size() <= 2 * 1024 * 1024);
+        QCOMPARE(QJsonDocument::fromJson(normalizedBytes).object()[QStringLiteral("version")].toInt(), 7);
         QCOMPARE(store.load().snapshot, migrated.snapshot);
     }
 
@@ -462,14 +627,33 @@ private slots:
         QCOMPARE(store.load().status, StoreStatus::Invalid);
         QCOMPARE(read(path), oversizedNormalized);
 
+        auto oversizedVersionSeven = QJsonDocument(QJsonObject{{QStringLiteral("version"), 7},
+            {QStringLiteral("accounts"), QJsonArray{}}, {QStringLiteral("grants"), QJsonArray{}},
+            {QStringLiteral("serviceConnections"), QJsonArray{}},
+            {QStringLiteral("consumerBindings"), QJsonArray{}},
+            {QStringLiteral("cleanupRecords"), QJsonArray{}}}).toJson(QJsonDocument::Compact);
+        oversizedVersionSeven.insert(oversizedVersionSeven.size() - 1,
+                                     QByteArray(2 * 1024 * 1024, ' '));
+        QVERIFY(oversizedVersionSeven.size() > 2 * 1024 * 1024);
+        QVERIFY(write(path, oversizedVersionSeven));
+        QCOMPARE(store.load().status, StoreStatus::Invalid);
+        QCOMPARE(read(path), oversizedVersionSeven);
+
         QVERIFY(QFile::remove(path));
-        auto oversizedOutput = calendarOnly();
-        auto &connection = oversizedOutput.serviceConnections[0];
-        connection.calendars.clear();
-        for (int index = 0; index < 256; ++index) {
-            connection.calendars.append({connection.calendarHomeUrl + QString::number(index) + u'/'
-                    + QString(2200, u'a'),
-                QStringLiteral("Calendar")});
+        AccountSnapshot oversizedOutput;
+        for (int accountIndex = 0; accountIndex < 4; ++accountIndex) {
+            auto part = calendarOnly(QStringLiteral("caldav"),
+                QStringLiteral("https://dav-%1.example.test").arg(accountIndex));
+            auto &connection = *part.serviceConnections[0].calendar;
+            connection.calendars.clear();
+            for (int index = 0; index < 256; ++index) {
+                connection.calendars.append({connection.calendarHomeUrl + QString::number(index) + u'/'
+                        + QString(2200, u'a'), QStringLiteral("Calendar")});
+            }
+            oversizedOutput.accounts.append(part.accounts);
+            oversizedOutput.grants.append(part.grants);
+            oversizedOutput.serviceConnections.append(part.serviceConnections);
+            oversizedOutput.consumerBindings.append(part.consumerBindings);
         }
         QVERIFY(validAccountSnapshot(oversizedOutput));
         QCOMPARE(store.save(oversizedOutput), StoreStatus::Invalid);
@@ -625,10 +809,197 @@ private slots:
         QCOMPARE(store.load().snapshot, attached);
     }
 
+    void calendarEmailAndFilesCoexistUnboundAndRoundTripLosslessly() {
+        auto snapshot = fastmail();
+        attachCalendar(snapshot, false, false);
+        attachEmail(snapshot, false);
+        attachFiles(snapshot);
+        auto *files = findFilesConnection(snapshot, snapshot.accounts[0].id);
+        QVERIFY(files && files->files);
+        files->files->quotaAvailable = std::numeric_limits<quint64>::max();
+        files->files->quotaUsed = quint64(0);
+        QVERIFY(validAccountSnapshot(snapshot));
+        QCOMPARE(snapshot.grants.size(), 5);
+        QCOMPARE(snapshot.serviceConnections.size(), 3);
+        QCOMPARE(snapshot.consumerBindings.size(), 1);
+        QCOMPARE(snapshot.consumerBindings[0].serviceConnectionId,
+                 findCalendarConnection(snapshot, snapshot.accounts[0].id)->id);
+
+        const auto resolved = resolveAccount(snapshot, snapshot.accounts[0].id);
+        QVERIFY(resolved && resolved->calendar && resolved->email && resolved->files);
+        QCOMPARE(resolved->email->incoming.endpoint.authentication, QStringLiteral("PLAIN"));
+        QCOMPARE(resolved->email->outgoing.endpoint.authentication, QStringLiteral("LOGIN"));
+        QCOMPARE(resolved->files->details.quotaAvailable,
+                 std::optional<quint64>(std::numeric_limits<quint64>::max()));
+        QCOMPARE(resolved->files->details.methods,
+                 QStringList({QStringLiteral("GET"), QStringLiteral("OPTIONS"),
+                              QStringLiteral("PROPFIND")}));
+
+        QTemporaryDir directory;
+        const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
+        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
+        QCOMPARE(store.load().snapshot, snapshot);
+        const auto bytes = read(store.path());
+        QVERIFY(bytes.contains("18446744073709551615"));
+        QVERIFY(!bytes.contains("app-password-sentinel"));
+        QVERIFY(!bytes.contains("refreshToken"));
+    }
+
+    void serviceOnlyAccountsAndNextcloudCredentialReuseAreStrict() {
+        AccountSnapshot mailOnly;
+        mailOnly.accounts.append({uuid(), QStringLiteral("custom"), {},
+            QStringLiteral("mail-user@example.test"), QStringLiteral("Mail"), uuid(),
+            checked(), false, false});
+        attachEmail(mailOnly, true);
+        mailOnly.accounts[0].primaryGrantId = mailOnly.grants[0].id;
+        QVERIFY(validAccountSnapshot(mailOnly));
+        QVERIFY(resolveAccount(mailOnly, mailOnly.accounts[0].id)->email);
+
+        AccountSnapshot filesOnly;
+        filesOnly.accounts.append({uuid(), QStringLiteral("webdav"), {},
+            QStringLiteral("files-user@example.test"), QStringLiteral("Files"), uuid(),
+            checked(), false, false});
+        attachFiles(filesOnly);
+        filesOnly.accounts[0].primaryGrantId = filesOnly.grants[0].id;
+        QVERIFY(validAccountSnapshot(filesOnly));
+        QVERIFY(resolveAccount(filesOnly, filesOnly.accounts[0].id)->files);
+
+        auto combined = mailOnly;
+        attachFiles(combined);
+        const QString filesGrantId = combined.serviceConnections.last().grantIds.first();
+        combined.accounts[0].primaryGrantId = filesGrantId;
+        QVERIFY(validAccountSnapshot(combined));
+        auto missingPromotion = combined;
+        missingPromotion.grants.removeIf([&](const AuthorizationGrant &grant) {
+            return grant.id == filesGrantId;
+        });
+        missingPromotion.serviceConnections.removeLast();
+        QVERIFY(!validAccountSnapshot(missingPromotion));
+        combined.serviceConnections.removeIf([](const ServiceConnection &connection) {
+            return connection.kind == QStringLiteral("email");
+        });
+        combined.grants.removeIf([](const AuthorizationGrant &grant) {
+            return grant.authType == QStringLiteral("mail-password");
+        });
+        QVERIFY(validAccountSnapshot(combined));
+
+        auto nextcloudSnapshot = nextcloud();
+        ServiceConnection filesConnection;
+        filesConnection.id = uuid();
+        filesConnection.accountId = nextcloudSnapshot.accounts[0].id;
+        filesConnection.kind = QStringLiteral("files");
+        filesConnection.adapter = QStringLiteral("webdav");
+        filesConnection.grantIds = {nextcloudSnapshot.accounts[0].primaryGrantId};
+        filesConnection.lastCheckedUtc = checked();
+        filesConnection.files = FilesServiceDetails{{
+            QStringLiteral("https://cloud.example.test/nextcloud/remote.php/dav/files/person/"),
+            QStringLiteral("person")}, QStringLiteral("Cloud files"),
+            {QStringLiteral("1"), QStringLiteral("quota")},
+            {QStringLiteral("GET"), QStringLiteral("OPTIONS"), QStringLiteral("PROPFIND")},
+            quint64(8192), quint64(1024)};
+        nextcloudSnapshot.serviceConnections.append(filesConnection);
+        attachEmail(nextcloudSnapshot, false);
+        QVERIFY(validAccountSnapshot(nextcloudSnapshot));
+        QCOMPARE(nextcloudSnapshot.grants[0].authType, QStringLiteral("nextcloud-login"));
+        QCOMPARE(findFilesConnection(nextcloudSnapshot, nextcloudSnapshot.accounts[0].id)
+                     ->grantIds.first(), nextcloudSnapshot.accounts[0].primaryGrantId);
+
+        auto wrongRoot = nextcloudSnapshot;
+        findFilesConnection(wrongRoot, wrongRoot.accounts[0].id)->files->endpoint.server =
+            QStringLiteral("https://cloud.example.test/remote.php/dav/files/person/");
+        QVERIFY(!validAccountSnapshot(wrongRoot));
+        auto forbiddenServicePrimary = filesOnly;
+        forbiddenServicePrimary.accounts[0].providerId = QStringLiteral("nextcloud");
+        QVERIFY(!validAccountSnapshot(forbiddenServicePrimary));
+    }
+
+    void endpointAuthoritiesAndGrantScopesFailClosed() {
+        StoredMailEndpoint ipv6{QStringLiteral("imap"), QStringLiteral("2001:db8::1"), 993,
+            QStringLiteral("tls"), QStringLiteral("PLAIN"), QStringLiteral("user:name")};
+        QCOMPARE(canonicalMailAuthority(ipv6), QStringLiteral("imaps://[2001:db8::1]:993"));
+        QVERIFY(validStoredMailEndpoint(ipv6, QStringLiteral("incoming")));
+        auto badEndpoint = ipv6;
+        badEndpoint.host = QStringLiteral("MAIL.EXAMPLE.TEST");
+        QVERIFY(canonicalMailAuthority(badEndpoint).isEmpty());
+        badEndpoint = ipv6;
+        badEndpoint.authentication = QStringLiteral("plain");
+        QVERIFY(!validStoredMailEndpoint(badEndpoint, QStringLiteral("incoming")));
+
+        auto snapshot = fastmail();
+        attachCalendar(snapshot);
+        attachEmail(snapshot, true);
+        attachFiles(snapshot);
+        QVERIFY(validAccountSnapshot(snapshot));
+        const QString accountId = snapshot.accounts[0].id;
+        const QString emailId = findEmailConnection(snapshot, accountId)->id;
+
+        auto invalid = snapshot;
+        findEmailConnection(invalid, accountId)->email->incoming.host = QStringLiteral("imap.other.test");
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = snapshot;
+        auto *sharedGrant = findGrant(invalid, findEmailConnection(invalid, accountId)->grantIds.first());
+        sharedGrant->roles = {QStringLiteral("outgoing"), QStringLiteral("incoming")};
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = snapshot;
+        sharedGrant = findGrant(invalid, findEmailConnection(invalid, accountId)->grantIds.first());
+        sharedGrant->audiences[0] = QStringLiteral("imap://imap.fastmail.com:993");
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = snapshot;
+        findFilesConnection(invalid, accountId)->files->methods = {
+            QStringLiteral("PROPFIND"), QStringLiteral("GET")};
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = snapshot;
+        findFilesConnection(invalid, accountId)->files->methods = {QStringLiteral("EXECUTE")};
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = snapshot;
+        auto duplicate = *findEmailConnection(invalid, accountId);
+        duplicate.id = uuid();
+        invalid.serviceConnections.append(duplicate);
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = snapshot;
+        invalid.consumerBindings[0].serviceConnectionId = emailId;
+        QVERIFY(!validAccountSnapshot(invalid));
+    }
+
+    void maximumThirtyTwoAccountsCarryAllThreeServicesAndFiveGrants() {
+        AccountSnapshot maximum;
+        for (int index = 0; index < 32; ++index) {
+            auto part = fastmail(QStringLiteral("u-personal_%1").arg(index));
+            attachCalendar(part);
+            attachEmail(part, false);
+            attachFiles(part);
+            maximum.accounts.append(part.accounts);
+            maximum.grants.append(part.grants);
+            maximum.serviceConnections.append(part.serviceConnections);
+            maximum.consumerBindings.append(part.consumerBindings);
+        }
+        QCOMPARE(maximum.accounts.size(), 32);
+        QCOMPARE(maximum.grants.size(), 160);
+        QCOMPARE(maximum.serviceConnections.size(), 96);
+        QCOMPARE(maximum.consumerBindings.size(), 32);
+        QVERIFY(validAccountSnapshot(maximum));
+
+        QTemporaryDir directory;
+        const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
+        QCOMPARE(store.save(maximum), StoreStatus::Ready);
+        QVERIFY(read(store.path()).size() <= 2 * 1024 * 1024);
+        QCOMPARE(store.load().snapshot, maximum);
+
+        auto tooMany = maximum;
+        tooMany.accounts.append(maximum.accounts.first());
+        QVERIFY(!validAccountSnapshot(tooMany));
+        tooMany = maximum;
+        auto extraGrant = maximum.grants.first();
+        extraGrant.id = uuid();
+        extraGrant.credential.generation = uuid();
+        tooMany.grants.append(extraGrant);
+        QVERIFY(!validAccountSnapshot(tooMany));
+    }
+
     void sourceAuthorizationAndRetainedOfflineIdentityAreExact() {
         auto snapshot = calendarOnly();
         auto &binding = snapshot.consumerBindings[0];
-        const auto &connection = snapshot.serviceConnections[0];
+        const auto &connection = *snapshot.serviceConnections[0].calendar;
         const auto &grant = snapshot.grants[0];
         binding.enabled = true;
         binding.sources.append({uuid(), snapshot.accounts[0].id, snapshot.accounts[0].providerId,
@@ -660,13 +1031,17 @@ private slots:
     }
 
     void lookupsAndResolvedProjectionAreMutableAndExact() {
-        auto snapshot = nextcloud();
+        auto snapshot = fastmail();
         attachCalendar(snapshot, false, true);
+        attachEmail(snapshot, false);
+        attachFiles(snapshot);
         const QString accountId = snapshot.accounts[0].id;
         QVERIFY(findAccount(snapshot, accountId));
         QVERIFY(findGrant(snapshot, snapshot.accounts[0].primaryGrantId));
         QVERIFY(findServiceConnection(snapshot, snapshot.serviceConnections[0].id));
         QVERIFY(findCalendarConnection(snapshot, accountId));
+        QVERIFY(findEmailConnection(snapshot, accountId));
+        QVERIFY(findFilesConnection(snapshot, accountId));
         QVERIFY(findConsumerBinding(snapshot, snapshot.consumerBindings[0].id));
         QVERIFY(findCalendarBinding(snapshot, accountId));
         findAccount(snapshot, accountId)->displayName = QStringLiteral("Renamed");
@@ -674,18 +1049,69 @@ private slots:
         const auto resolved = resolveAccount(snapshot, accountId);
         QVERIFY(resolved);
         QCOMPARE(resolved->displayName, QStringLiteral("Renamed"));
-        QCOMPARE(resolved->clientId, QString());
+        QCOMPARE(resolved->clientId, QStringLiteral("synthetic-fastmail-client"));
         QVERIFY(resolved->calendar);
+        QVERIFY(resolved->email);
+        QVERIFY(resolved->files);
+        QCOMPARE(resolved->email->incoming.credentialGeneration,
+                 findGrant(snapshot, findEmailConnection(snapshot, accountId)->grantIds.first())
+                     ->credential.generation);
+        QCOMPARE(resolved->files->credentialGeneration,
+                 findGrant(snapshot, findFilesConnection(snapshot, accountId)->grantIds.first())
+                     ->credential.generation);
         QCOMPARE(resolved->calendarSources.size(), 1);
         QVERIFY(!resolved->calendarSharing);
         const AccountSnapshot &constant = snapshot;
         QVERIFY(findAccount(constant, accountId));
         QVERIFY(findGrant(constant, constant.accounts[0].primaryGrantId));
         QVERIFY(findCalendarConnection(constant, accountId));
+        QVERIFY(findEmailConnection(constant, accountId));
+        QVERIFY(findFilesConnection(constant, accountId));
         QVERIFY(findCalendarBinding(constant, accountId));
     }
 
-    void malformedVersionSixCannotOverwritePriorSnapshot() {
+    void versionSevenParserRejectsUnknownAndLossyServiceMetadata() {
+        QTemporaryDir directory;
+        const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
+        auto snapshot = fastmail();
+        attachEmail(snapshot, false);
+        attachFiles(snapshot);
+        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
+        const auto good = QJsonDocument::fromJson(read(store.path())).object();
+
+        auto malformed = good;
+        auto connections = malformed.value(QStringLiteral("serviceConnections")).toArray();
+        auto email = connections[0].toObject();
+        auto emailDetails = email.value(QStringLiteral("details")).toObject();
+        emailDetails.insert(QStringLiteral("credential"), QStringLiteral("must-not-appear"));
+        email[QStringLiteral("details")] = emailDetails;
+        connections[0] = email;
+        malformed[QStringLiteral("serviceConnections")] = connections;
+        QVERIFY(write(store.path(), QJsonDocument(malformed).toJson(QJsonDocument::Compact)));
+        QCOMPARE(store.load().status, StoreStatus::Invalid);
+
+        malformed = good;
+        connections = malformed.value(QStringLiteral("serviceConnections")).toArray();
+        auto files = connections[1].toObject();
+        auto filesDetails = files.value(QStringLiteral("details")).toObject();
+        filesDetails[QStringLiteral("quotaAvailable")] = 4096.0;
+        files[QStringLiteral("details")] = filesDetails;
+        connections[1] = files;
+        malformed[QStringLiteral("serviceConnections")] = connections;
+        QVERIFY(write(store.path(), QJsonDocument(malformed).toJson(QJsonDocument::Compact)));
+        QCOMPARE(store.load().status, StoreStatus::Invalid);
+
+        malformed = good;
+        auto grants = malformed.value(QStringLiteral("grants")).toArray();
+        auto grant = grants[1].toObject();
+        grant[QStringLiteral("roles")] = QStringLiteral("incoming");
+        grants[1] = grant;
+        malformed[QStringLiteral("grants")] = grants;
+        QVERIFY(write(store.path(), QJsonDocument(malformed).toJson(QJsonDocument::Compact)));
+        QCOMPARE(store.load().status, StoreStatus::Invalid);
+    }
+
+    void malformedVersionSevenCannotOverwritePriorSnapshot() {
         QTemporaryDir directory;
         const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
         const auto good = nextcloud();

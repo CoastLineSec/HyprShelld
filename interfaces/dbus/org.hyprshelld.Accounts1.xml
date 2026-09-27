@@ -17,7 +17,13 @@
            validation: not-checked | valid | offline | blocked | failed | unknown
            lastValidated: an empty or ISO-8601 string
            connectionErrorCode: empty or offline | vault-locked |
-                                reconnect-required | storage-error
+                                reconnect-required | storage-error. Version 2
+                                may additionally report a closed Email or Files
+                                probe code such as dependency-unavailable,
+                                tls-error, starttls-unavailable,
+                                authentication-rejected, protocol-error,
+                                timed-out, access-denied, network,
+                                invalid-response or unsafe-endpoint
            consumerEnabled: boolean
            consumerState: off | starting | active | pausing | paused |
                           pause-unconfirmed | offline | backend-unavailable |
@@ -33,6 +39,14 @@
          local sharing state could not be secured. In that state
          calendarSharingAvailable is false and sharing operations fail closed.
 
+         serviceModelVersion 2 keeps these closed service-status objects and
+         adds optional non-secret account-level email and files projections.
+         email describes the validated IMAP and SMTP endpoints and last check.
+         files describes the exact HTTPS WebDAV root, root metadata, advertised
+         capabilities, lossless decimal quotas and last check. These projections
+         do not imply that a mail app, file browser, mount, transfer, sync job or
+         indexer is enabled.
+
          Known fields are closed and type checked. Unknown additional members or
          service names are additive: consumers ignore them and must not expose
          them as trusted fields. Missing or malformed known members are
@@ -43,8 +57,10 @@
          are UUIDs chosen by the caller; operations are bounded and cancellation
          is caller-scoped. -->
     <!-- Rejected mutating requests use org.hyprshelld.Accounts1.Error.InvalidRequest,
-         .Error.Busy, .Error.ProviderUnavailable, .Error.ReconnectRequired or .Error.Unavailable. Accepted requests finish asynchronously;
-         OperationFinished carries a closed user-safe result code, empty on success. -->
+         .Error.Busy, .Error.ProviderUnavailable, .Error.ReconnectRequired,
+         .Error.DuplicateAccount or .Error.Unavailable. Accepted requests finish
+         asynchronously; OperationFinished carries a closed user-safe result
+         code, empty on success. -->
     <method name="GetSnapshot"><arg name="snapshotJson" type="s" direction="out"/></method>
     <method name="BeginNextcloud">
       <arg name="requestId" type="s" direction="in"/>
@@ -87,6 +103,57 @@
       <arg name="accepted" type="b" direction="out"/>
     </method>
     <method name="CheckCalendars">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="accountId" type="s" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
+    <!-- Email setup authenticates once to explicit IMAP and SMTP endpoints
+         using implicit TLS or required STARTTLS. It never retrieves a message
+         or sends a test message. Passwords are never returned over D-Bus. -->
+    <method name="BeginMailPassword">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="accountId" type="s" direction="in"/>
+      <arg name="provider" type="s" direction="in"/>
+      <arg name="incomingHost" type="s" direction="in"/>
+      <arg name="incomingPort" type="i" direction="in"/>
+      <arg name="incomingSecurity" type="s" direction="in"/>
+      <arg name="incomingLogin" type="s" direction="in"/>
+      <arg name="incomingPassword" type="s" direction="in"/>
+      <arg name="outgoingHost" type="s" direction="in"/>
+      <arg name="outgoingPort" type="i" direction="in"/>
+      <arg name="outgoingSecurity" type="s" direction="in"/>
+      <arg name="outgoingLogin" type="s" direction="in"/>
+      <arg name="outgoingPassword" type="s" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
+    <method name="CheckEmail">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="accountId" type="s" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
+    <method name="DisconnectEmail">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="accountId" type="s" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
+    <!-- Files setup reads OPTIONS and depth-zero PROPFIND metadata from one
+         exact HTTPS WebDAV collection. It never enumerates children or reads,
+         transfers, changes or deletes files. -->
+    <method name="ConnectFiles">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="accountId" type="s" direction="in"/>
+      <arg name="provider" type="s" direction="in"/>
+      <arg name="server" type="s" direction="in"/>
+      <arg name="loginName" type="s" direction="in"/>
+      <arg name="appPassword" type="s" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
+    <method name="CheckFiles">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="accountId" type="s" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
+    <method name="DisconnectFiles">
       <arg name="requestId" type="s" direction="in"/>
       <arg name="accountId" type="s" direction="in"/>
       <arg name="accepted" type="b" direction="out"/>

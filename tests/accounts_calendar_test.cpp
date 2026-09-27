@@ -130,9 +130,15 @@ private slots:
         account.displayName = "Synthetic calendar"; account.primaryGrantId = grantId_ = uuid();
         account.lastCheckedUtc = QDateTime::currentDateTimeUtc();
         AuthorizationGrant grant{grantId_, account.id, "caldav-password", {account.id, uuid()}, {}, {}, false};
-        ServiceConnection connection{connectionId_ = uuid(), account.id, "calendar", "caldav", {grant.id},
-            account.server, account.identity, account.server + "/calendars/test/",
-            {{calendarUrl_, "Personal"}}, account.lastCheckedUtc};
+        ServiceConnection connection;
+        connection.id = connectionId_ = uuid();
+        connection.accountId = account.id;
+        connection.kind = "calendar";
+        connection.adapter = "caldav";
+        connection.grantIds = {grant.id};
+        connection.lastCheckedUtc = account.lastCheckedUtc;
+        connection.calendar = CalendarServiceDetails{account.server, account.identity,
+            account.server + "/calendars/test/", {{calendarUrl_, "Personal"}}};
         ConsumerBinding binding{bindingId_ = uuid(), account.id, connection.id, "eds-calendar", false, {}};
         originalSnapshot_ = {{account}, {grant}, {connection}, {binding}, {}};
         QCOMPARE(AccountStore(path_).save(originalSnapshot_), StoreStatus::Ready);
@@ -345,8 +351,9 @@ private slots:
             QCOMPARE(binding->sources[0].accountId, accountId_);
             QCOMPARE(binding->sources[0].providerId, QString("caldav"));
             QCOMPARE(binding->sources[0].url, calendarUrl_);
+            QVERIFY(originalSnapshot_.serviceConnections[0].calendar);
             QCOMPARE(binding->sources[0].principalUrl,
-                     originalSnapshot_.serviceConnections[0].principalUrl);
+                     originalSnapshot_.serviceConnections[0].calendar->principalUrl);
             QCOMPARE(binding->sources[0].credentialGeneration, vault_->reference.generation);
             QVERIFY(binding->sources[0].retained);
             QVERIFY(binding->sources[0].syncState.startsWith("paused:"));
