@@ -131,7 +131,7 @@ endforeach()
 file(READ "${list_response_file}" list_response)
 string(STRIP "${list_response}" list_response)
 if(NOT list_response MATCHES
-    "^ass 3 \"io\\.github\\.coastlinesec\\.hyprshelld\\.launcher\" \"io\\.github\\.coastlinesec\\.hyprshelld\\.time\" \"io\\.github\\.coastlinesec\\.hyprshelld\\.workspace-switcher\" \"([0-9a-f]+)\"$"
+    "^ass 4 \"io\\.github\\.coastlinesec\\.hyprshelld\\.calendard\" \"io\\.github\\.coastlinesec\\.hyprshelld\\.launcher\" \"io\\.github\\.coastlinesec\\.hyprshelld\\.time\" \"io\\.github\\.coastlinesec\\.hyprshelld\\.workspace-switcher\" \"([0-9a-f]+)\"$"
 )
     message(FATAL_ERROR
         "Unexpected activated ListComponents response: ${list_response}"

@@ -16,6 +16,8 @@ depends=(
   'hyprland=0.56.2' 'hyprland-guiutils>=0.2.2' 'hyprsunset=0.4.0' 'procps-ng'
   'hyprpaper>=0.8.4' 'hyprwire>=0.3.1' 'hyprpicker>=0.4.7' 'hyprlock>=0.9.6' 'fontconfig'
   'hypridle>=0.1.8'
+  'libsecret>=0.21' 'openssl>=3.0'
+  'evolution-data-server>=3.50' 'libical>=4.0'
 )
 makedepends=('cmake>=3.27' 'ninja' 'gcc' 'pkgconf' 'qt6-shadertools>=6.8'
   'patch' 'wayland-protocols>=1.35' 'hyprwayland-scanner' 'hyprlang>=0.6.0'
@@ -23,6 +25,7 @@ makedepends=('cmake>=3.27' 'ninja' 'gcc' 'pkgconf' 'qt6-shadertools>=6.8'
   'hyprgraphics>=0.1.6' 'pam')
 checkdepends=('python-jsonschema' 'nodejs' 'lua' 'desktop-file-utils')
 optdepends=('geoclue: permission-aware automatic location for solar schedules'
+  'gnome-keyring: persistent Secret Service vault for Online Accounts (or a compatible provider)'
   'wireplumber: lock-screen volume controls for an existing PipeWire session'
   'hyprshelld-login: optional native machine login; explicit administrator enablement')
 source=('hyprshelld-source.tar.gz'
@@ -76,7 +79,7 @@ check() {
   ctest --test-dir "$srcdir/native-login-build" --output-on-failure
   QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
     ctest --test-dir "$srcdir/build" --output-on-failure \
-    -R '^(config-store|lock-presentation|lock-controls|lock-process|lock-request|idle-lock|login-.*|color-core|color-config|color-picker|color-service|color-client|colord-dbus|colors-cli|searchd-core|searchd-extraction-process|dbus-contract|systemd-unit-contract|systemd-unit-syntax|hyprland-contract-schema|hyprland-settings-coverage|arch-package-contract|manual-install|staged-install)$'
+    -R '^(account-store|accounts-provider|accounts-service|accounts-client|accounts-dbus|accounts-eds-module|credential-vault|google-crypto|google-callback|google-provider|microsoft-crypto|microsoft-provider|fastmail-provider|caldav-provider|calendar-event|config-store|lock-presentation|lock-controls|lock-process|lock-request|idle-lock|login-.*|color-core|color-config|color-picker|color-service|color-client|colord-dbus|colors-cli|searchd-core|searchd-extraction-process|dbus-contract|systemd-unit-contract|systemd-unit-syntax|hyprland-contract-schema|hyprland-settings-coverage|arch-package-contract|manual-install|staged-install)$'
 }
 
 package_hyprshelld() {

@@ -1,6 +1,8 @@
 #include "component_config_service.h"
 
 #include <QDBusMessage>
+#include <QDBusConnectionInterface>
+#include <QDBusReply>
 #include <QVariantMap>
 
 #include <limits>
@@ -282,7 +284,35 @@ qulonglong ComponentConfigService::ReplaceSnapshot(
     auto next = std::move(*parsed.value);
     next.revision = state_.revision + 1;
     QString error;
+    // An open first-party editor must quiesce before disabling it. Refusing a
+    // dirty/busy editor leaves the entire revision unchanged; no data is lost.
+    const auto appId = QStringLiteral("io.github.coastlinesec.hyprshelld.calendard");
+    const auto appBus = QStringLiteral("org.hyprshelld.Calendard1");
+    const auto appPath = QStringLiteral("/org/hyprshelld/Calendard1");
+    QString preparedOwner;
+    if (state_.components.value(appId).enabled && !next.components.value(appId).enabled) {
+        if (!connection_.isConnected() || !connection_.interface()) {
+            reportError(errorPrefix + QStringLiteral("ApplicationUnavailable"), QStringLiteral("Could not check Calendard's unsaved changes. Try again."));
+            return revision();
+        }
+        const auto owner = connection_.interface()->serviceOwner(appBus);
+        if (owner.isValid() && !owner.value().isEmpty()) {
+            const auto call = QDBusMessage::createMethodCall(owner.value(), appPath, appBus, QStringLiteral("PrepareDisable"));
+            const QDBusReply<bool> prepared = connection_.call(call, QDBus::Block, 3000);
+            if (!prepared.isValid() || !prepared.value()) {
+                reportError(errorPrefix + QStringLiteral("ApplicationBusy"),
+                    QStringLiteral("Calendard has unsaved changes or is busy. Save or discard the event in Calendard, then try disabling it again."));
+                return revision();
+            }
+            preparedOwner = owner.value();
+        } else if (!owner.isValid() && owner.error().name() != QStringLiteral("org.freedesktop.DBus.Error.NameHasNoOwner")) {
+            reportError(errorPrefix + QStringLiteral("ApplicationUnavailable"), QStringLiteral("Could not check Calendard's unsaved changes. Try again."));
+            return revision();
+        }
+    }
     if (!store_.persist(state_, next, error)) {
+        if (!preparedOwner.isEmpty()) connection_.send(QDBusMessage::createMethodCall(
+            preparedOwner, appPath, appBus, QStringLiteral("CancelDisable")));
         reportError(
             errorPrefix + QStringLiteral("PersistenceFailed"),
             error

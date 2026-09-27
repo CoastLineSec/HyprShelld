@@ -75,6 +75,7 @@ private slots:
         QStringLiteral("settings.appearance|"),
         QStringLiteral("settings.time|"),
         QStringLiteral("settings.lock-login|"),
+        QStringLiteral("settings.online-accounts|"),
         QStringLiteral("settings.wallpaper|"),
         QStringLiteral("settings.input|"),
         QStringLiteral("settings.displays|"),
@@ -159,7 +160,7 @@ private slots:
                        "catalog-session-ecosystem"),
     };
     QCOMPARE(routeManifest(catalog), expected);
-    QCOMPARE(catalog.entries().size(), 65);
+    QCOMPARE(catalog.entries().size(), 66);
 
     QSet<QString> ids;
     for (const auto &entry : catalog.entries()) {
@@ -451,6 +452,20 @@ private slots:
     }
     QVERIFY(!catalog.exactRoute(QStringLiteral("settings.bar.time"))
                  .has_value());
+  }
+
+  void onlineAccountsHasOneAuthoredIdentityDestination() {
+    const auto &catalog = SettingsRouteCatalog::builtIn();
+    const auto account = catalog.exactRoute(QStringLiteral("settings.online-accounts"));
+    QVERIFY(account.has_value());
+    QCOMPARE(account->destination, SettingsRouteDestination::OnlineAccounts);
+    QCOMPARE(account->anchor, SettingsRouteAnchor::None);
+    for (const auto *keyword : {"nextcloud", "keyring", "reconnect", "credentials"}) {
+      const auto result = catalog.query(QString::fromLatin1(keyword), 10);
+      QVERIFY(!result.matches.isEmpty());
+      QCOMPARE(result.matches.first().route.routeId, QStringLiteral("settings.online-accounts"));
+    }
+    QVERIFY(!catalog.exactRoute(QStringLiteral("settings.online-accounts.calendar")).has_value());
   }
 
   void honorsCancellationWithoutPublishingPartialRows() {

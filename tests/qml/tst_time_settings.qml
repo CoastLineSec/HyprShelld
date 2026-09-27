@@ -19,13 +19,13 @@ TestCase {
         property bool timeShowPeriod: true
         property bool timeShowSeconds: false
     }
-    Component { id: inputComponent; Settings.TimeInput { width: 280; accessibleLabel: "Schedule"; objectName: "timeInput" } }
+    Component { id: inputComponent; TimeInput { width: 280; accessibleLabel: "Schedule"; objectName: "timeInput" } }
     Component {
         id: inputWindowComponent
         Window {
             width: 400; height: 160; visible: true
             property alias input: input
-            Settings.TimeInput {
+            TimeInput {
                 id: input
                 objectName: "timeInput"
                 width: 280
@@ -39,7 +39,7 @@ TestCase {
         Item {
             property string saved: "09:00"
             property alias input: input
-            Settings.TimeInput {
+            TimeInput {
                 id: input
                 width: 280
                 text: parent.saved

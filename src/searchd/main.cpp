@@ -1,4 +1,5 @@
 #include "application_favorites_observer.h"
+#include "application/first_party_application_gate.h"
 #include "gio_application_adapter.h"
 #include "gio_application_monitor.h"
 #include "gio_search_uri_opener.h"
@@ -94,7 +95,10 @@ int main(int argc, char *argv[]) {
   HyprShelld::Searchd::GioApplicationCatalog catalog;
   HyprShelld::Searchd::GioSystemApplicationLaunchExecutor executor;
   HyprShelld::Searchd::GioApplicationActivationBackend activation(catalog,
-                                                                  executor);
+      executor, [connection] {
+        const auto state = HyprShelld::readCalendardAvailability(connection);
+        return state.available && state.enabled;
+      });
   HyprShelld::Searchd::LauncherCore core(catalog, activation);
   HyprShelld::Searchd::GioSearchUriOpener uriOpener;
   HyprShelld::Searchd::QProcessSearchSettingsOpener settingsOpener(
@@ -169,6 +173,15 @@ int main(int argc, char *argv[]) {
   const auto initialState = wireState(monitor.status());
   static_cast<void>(service.applyCatalogState(
       initialState.status, initialState.generation, initialState.errorCode));
+
+  HyprShelld::ApplicationAvailabilityObserver calendardAvailability(connection);
+  QObject::connect(&calendardAvailability, &HyprShelld::ApplicationAvailabilityObserver::changed,
+      &application, [&] {
+        const auto &state = calendardAvailability.state();
+        catalog.setCalendardEnabled(state.available && state.enabled);
+        static_cast<void>(monitor.requestRefresh());
+      });
+  calendardAvailability.start();
 
   return application.exec();
 }

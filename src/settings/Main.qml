@@ -15,6 +15,7 @@ ApplicationWindow {
     Binding { target: LockClient; property: "active"; value: root.visible && root.currentPage === "lock-login" }
     Binding { target: IdleLockClient; property: "active"; value: root.visible && root.currentPage === "lock-login" }
     Binding { target: LoginClient; property: "active"; value: root.visible && root.currentPage === "lock-login" }
+    Binding { target: AccountsClient; property: "active"; value: root.visible && root.currentPage === "online-accounts" }
 
     width: 1080
     height: 720
@@ -285,6 +286,10 @@ ApplicationWindow {
 
     function openSettingsRoute(destination, anchor) {
         switch (destination) {
+        case "online-accounts":
+            if (anchor.length !== 0) return false;
+            root.currentPage = "online-accounts";
+            return true;
         case "lock-login":
             if (anchor.length !== 0) return false;
             root.currentPage = "lock-login";
@@ -437,6 +442,8 @@ ApplicationWindow {
     }
 
     function navigationItem(page) {
+        if (page === "online-accounts")
+            return onlineAccountsNavigationItem;
         if (page === "time")
             return timeNavigationItem;
         if (page === "lock-login")
@@ -1020,6 +1027,47 @@ ApplicationWindow {
                                     visible: root.lockLoginDraftNavigationState !== "clean"
                                     Layout.preferredWidth: 7; Layout.preferredHeight: 7; radius: 4
                                     color: root.lockLoginDraftNavigationState === "conflict" ? ShellTheme.error : ShellTheme.primary
+                                }
+                            }
+                        }
+
+                        ItemDelegate {
+                            id: onlineAccountsNavigationItem
+                            objectName: "onlineAccountsNavigationItem"
+                            Layout.fillWidth: true
+                            Layout.minimumHeight: 44
+                            Layout.preferredHeight: 44
+                            checkable: true
+                            checked: root.currentPage === "online-accounts"
+                            autoExclusive: true
+                            focusPolicy: Qt.StrongFocus
+                            leftPadding: 18
+                            rightPadding: 12
+                            Accessible.role: Accessible.PageTab
+                            Accessible.name: qsTr("Online Accounts settings")
+                            Accessible.checked: checked
+                            onClicked: root.currentPage = "online-accounts"
+                            background: Rectangle {
+                                radius: 12
+                                color: onlineAccountsNavigationItem.checked ? ShellTheme.primaryContainer
+                                    : onlineAccountsNavigationItem.hovered ? ShellTheme.surfaceHover : "transparent"
+                                border.width: onlineAccountsNavigationItem.activeFocus ? 2 : 0
+                                border.color: ShellTheme.primary
+                            }
+                            contentItem: RowLayout {
+                                spacing: 11
+                                Item {
+                                    Layout.preferredWidth: 22; Layout.preferredHeight: 22
+                                    Rectangle { x: 7; y: 1; width: 8; height: 8; radius: 4; color: ShellTheme.onSurface }
+                                    Rectangle { x: 2; y: 12; width: 18; height: 10; radius: 5; color: ShellTheme.onSurface }
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Online Accounts")
+                                    color: ShellTheme.onSurface
+                                    font.pixelSize: 14
+                                    font.weight: onlineAccountsNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    elide: Text.ElideRight
                                 }
                             }
                         }
@@ -2312,7 +2360,7 @@ ApplicationWindow {
             StackLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : 0
+                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : root.currentPage === "online-accounts" ? 16 : 0
 
                 BarSettingsPage {
                     id: barPage
@@ -3268,6 +3316,35 @@ ApplicationWindow {
                     wallpaperRuntime: WallpaperClient
                     active: root.currentPage === "lock-login"
                     onPageRequested: page => root.currentPage = page
+                }
+
+                OnlineAccountsPage {
+                    serviceAvailable: AccountsClient.available
+                    googleAvailable: AccountsClient.googleAvailable
+                    microsoftAvailable: AccountsClient.microsoftAvailable
+                    fastmailAvailable: AccountsClient.fastmailAvailable
+                    caldavAvailable: AccountsClient.caldavAvailable
+                    calendarSharingAvailable: AccountsClient.calendarSharingAvailable
+                    storeReady: AccountsClient.storeReady
+                    busy: AccountsClient.busy
+                    accounts: AccountsClient.accounts
+                    errorText: AccountsClient.errorMessage
+                    notice: AccountsClient.notice
+                    operation: AccountsClient.operation
+                    cancelling: AccountsClient.cancelling
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                    onAddRequested: (server, accountId) => AccountsClient.beginNextcloud(server, accountId)
+                    onGoogleAddRequested: accountId => AccountsClient.beginGoogle(accountId)
+                    onMicrosoftAddRequested: accountId => AccountsClient.beginMicrosoft(accountId)
+                    onFastmailAddRequested: accountId => AccountsClient.beginFastmail(accountId)
+                    onCaldavAddRequested: (provider, server, loginName, appPassword, accountId) => AccountsClient.beginCalDav(provider, server, loginName, appPassword, accountId)
+                    onCalendarsConnectRequested: (accountId, loginName, appPassword) => AccountsClient.connectCalendars(accountId, loginName, appPassword)
+                    onCalendarsCheckRequested: accountId => AccountsClient.checkCalendars(accountId)
+                    onCalendarSharingRequested: (accountId, enabled) => AccountsClient.setCalendarSharing(accountId, enabled)
+                    onCheckRequested: accountId => AccountsClient.checkAccount(accountId)
+                    onRemoveRequested: accountId => AccountsClient.removeAccount(accountId)
+                    onCancelRequested: AccountsClient.cancel()
+                    onRefreshRequested: AccountsClient.refresh()
                 }
             }
         }

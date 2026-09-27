@@ -1,0 +1,16 @@
+[Unit]
+Description=HyprShelld online accounts
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=30s
+StartLimitBurst=5
+
+[Service]
+Type=dbus
+BusName=org.hyprshelld.Accounts1
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-accountsd
+Slice=session.slice
+Restart=on-failure
+RestartSec=1s
+TimeoutStopSec=5s
+UMask=0077

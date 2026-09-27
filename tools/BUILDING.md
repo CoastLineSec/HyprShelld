@@ -24,6 +24,15 @@ The build and checks require:
 - Quickshell 0.3.1; systemd/libsystemd 257 or newer, including `busctl` and
   `systemd-analyze`; and `dbus-run-session` from `dbus`.
 - double-conversion, libzip, and SQLite with FTS5/trigram support (`sqlite`).
+- Evolution Data Server 3.50 or newer (`evolution-data-server`) with
+  `libecal-2.0`, `libedataserver-1.2` and libical for Calendard's local event store.
+  The Evolution mail application is not required.
+- libsecret 0.21 or newer (`libsecret`) for Online Accounts. Runtime account
+  connections also need a persistent Secret Service provider; GNOME Keyring is
+  the reference provider. Building does not install or unlock a keyring.
+- OpenSSL 3.0 or newer (`openssl`) for Google/Microsoft identity-token verification
+  and Google's proof-of-possession. Pinned jwt-cpp headers and their licenses are included in the
+  source; the build does not download authentication libraries.
 - poppler-cpp 26.08 or newer (`poppler`), Exiv2 0.28 or newer (`exiv2`),
   TagLib 2.0 or newer (`taglib`), and libattr 2.5 or newer (`attr`). These support
   Searchd's bounded document, media-metadata, and user-attribute extractors.
@@ -52,6 +61,94 @@ volume controls in an existing PipeWire user session.
 
 ## Configure, build, and test
 
+Google account sign-in is disabled when `HYPRSHELLD_GOOGLE_CLIENT_ID` is empty
+(the default). A project owner can configure an approved Google **Desktop app**
+client using that CMake cache variable and, if required by its registration,
+`HYPRSHELLD_GOOGLE_CLIENT_SECRET`. These are public native-client registration
+metadata, not a confidential-client security boundary. Do not use another
+project's registration or put account tokens, exported credentials files or
+personal passwords in either variable. The registration must request only
+`openid email`; no Calendar, Gmail or Drive permission is used here. Changing
+the registration makes existing Google connections unavailable for checking or
+reconnection under that build; local removal remains possible.
+
+Dependency and isolated fixture checks do not establish Google consent, MFA or
+real refresh-token interoperability. Qualify an owner-authorized registration
+and test account before distributing a Google-enabled build. Building does not
+register a client, open a browser or contact Google.
+
+Microsoft sign-in defaults to unavailable when `HYPRSHELLD_MICROSOFT_CLIENT_ID`
+is empty. Supply a project-owned application's canonical lowercase UUID only
+after configuring a **Mobile and desktop applications** public native client,
+supporting personal Microsoft accounts and accounts in any organizational
+directory (`AzureADandPersonalMicrosoftAccount`). Register the system-browser
+redirect `http://localhost/hyprshelld/microsoft`; the runtime port is ephemeral.
+This is not a web/SPA client and has no client secret. Request only
+`openid profile email offline_access`, not Graph `User.Read` or `.default`.
+See Microsoft's [native client configuration](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-configuration)
+and [redirect URI rules](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url).
+
+The Microsoft adapter uses the global-cloud common authority for sign-in and
+the verified tenant for renewal. National clouds, B2C policies, custom signing
+keys and organization/device enrollment are not supported by this adapter.
+An organization's consent or Conditional Access policy can refuse the flow.
+Qualify both personal and authorized work/school test accounts, MFA, renewal
+and removal before distributing a Microsoft-enabled build. Synthetic tests do
+not prove registration, policy or real-provider interoperability. Changing the
+client ID blocks checking/reconnecting old connections; local removal remains
+available. Building neither registers the application nor contacts Microsoft.
+
+Fastmail browser account sign-in defaults to unavailable when `HYPRSHELLD_FASTMAIL_CLIENT_ID`
+is empty. Fastmail registers native clients manually; use its
+[developer registration instructions](https://www.fastmail.com/dev/#registration)
+with a project-owned app identity and only `urn:ietf:params:jmap:core`.
+Register `http://localhost/hyprshelld/fastmail`. The documented native exception
+allows the runtime `127.0.0.1` address and ephemeral port. There is no client
+secret, embedded password, mail scope or personal API-token fallback.
+
+The adapter verifies the HTTPS JMAP session's single personal account ID, not
+an OIDC identity or a verified email address. Zero or multiple personal accounts
+are refused rather than guessed. Qualify this core-only session shape with an
+authorized test account after registration. Every Fastmail renewal rotates the
+refresh credential: interrupted or unconfirmed renewal requires browser
+reconnection. An old credential is never replayed automatically. Registration,
+browser/MFA, rotation and later-login checks are manual acceptance gates, not
+proven by synthetic fixtures.
+
+CalDAV calendar connections for iCloud, Yahoo, Fastmail and custom HTTPS servers
+do not require OAuth app registration. Existing Nextcloud accounts can explicitly
+validate DAV access with their retained app password. These adapters discover
+calendar collection metadata only. Separate, explicit calendar sharing publishes
+managed EDS sources through Accountsd; discovery alone never enables it.
+Fastmail's calendar app password is separate from the JMAP-core
+OAuth connection and does not bypass that registration. Qualify endpoint
+discovery, provider plan eligibility, app-password creation/revocation and
+same-principal reconnect with authorized accounts before claiming live-provider
+support. See [Online Accounts](../docs/online-accounts.md).
+
+Connected sharing requires the actual EDS CalDAV backend to implement the
+[managed calendar protocol](../packaging/eds/README.md). Stock EDS remains usable
+for local Calendard; its version number alone does not qualify online sharing.
+The normal build does not patch or replace the installed EDS libraries/services.
+The maintained EDS 3.60.2 patch and isolated verification recipe are supplied for
+packagers, who must qualify and deploy a compatible dependency explicitly.
+
+The native `hyprshelld-credentials` EDS module only wakes Accountsd for an exact
+source UID. It cannot prompt, store passwords, or return credentials to another
+calendar application. Its installation directory defaults to libedataserver's
+`credentialmoduledir`; cross/distribution builds can set
+`HYPRSHELLD_EDS_CREDENTIAL_MODULE_DIR` to the target EDS directory. Replacing that
+module alone does not provide the backend protocol. Accountsd supplies transient
+credentials directly to a capability-qualified EDS source after validating its
+saved binding and current sharing grant.
+
+These registration values configure the account service at build time, not
+Settings or a user's credentials. The local Arch recipe defaults to unregistered
+OAuth providers; a project packager must explicitly add the approved CMake
+registration values to its configure invocation when preparing an enabled build.
+Changing registrations does not migrate existing grants. Keep the matching
+registration for checks/reconnection; local removal remains available.
+
 Run from the source root:
 
 ```sh
@@ -68,6 +165,19 @@ Tests that use private D-Bus sessions need an environment that allows local
 Unix sockets. A sandbox refusing those sockets is not evidence of a successful
 service test. Follow each test's explicit live/opt-in requirements; automated
 checks do not replace real desktop interaction testing.
+
+Connected-calendar checks are opt-in. First build and qualify the private EDS
+dependency with [its recipe](../packaging/eds/README.md), then configure
+`HYPRSHELLD_TEST_EDS_BUILD` to that output's `build` directory. Rebuild the project
+and run `ctest --test-dir build/dev -R 'accounts-calendar-isolated|calendar-connected-isolated'`.
+These checks use synthetic TLS calendars, a fake credential vault and private
+EDS/D-Bus processes. They verify the actual loaded credential module and backend;
+they do not use a personal account or activate installed desktop services.
+The manual `tests/calendar_connected_test.py --stock-backend` negative mode
+requires matching installed/private EDS versions and unqualified installed EDS
+services. It runs those services on a private bus with temporary data, verifies
+their loaded libraries, and checks refusal, zero background credential reads
+and no authenticated requests. It never activates the host's EDS services.
 
 ## Optional native lock controls
 

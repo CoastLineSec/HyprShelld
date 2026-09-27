@@ -358,7 +358,8 @@ private slots:
         );
         QCOMPARE(
             listReply.arguments().at(0).toStringList(),
-            QStringList({launcherId, timeId, id})
+            QStringList({QString::fromLatin1(HyprShelld::Components::calendardComponentId),
+                         launcherId, timeId, id})
         );
         const auto catalogDigest = listReply.arguments().at(1).toString();
         QVERIFY(

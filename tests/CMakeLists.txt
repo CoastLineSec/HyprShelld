@@ -4,6 +4,18 @@ qt_add_executable(
 )
 
 qt_add_executable(hyprshelld-color-config-test color_config_test.cpp)
+foreach(accounts_test IN ITEMS account_store accounts_provider accounts_service google_crypto google_callback google_provider microsoft_crypto microsoft_provider fastmail_provider caldav_provider)
+    string(REPLACE "_" "-" accounts_test_name "${accounts_test}")
+    qt_add_executable(hyprshelld-${accounts_test_name}-test ${accounts_test}_test.cpp)
+    target_link_libraries(hyprshelld-${accounts_test_name}-test PRIVATE hyprshelld-accounts-core Qt6::Test)
+    add_test(NAME ${accounts_test_name} COMMAND hyprshelld-${accounts_test_name}-test)
+    set_tests_properties(${accounts_test_name} PROPERTIES TIMEOUT 30)
+endforeach()
+target_link_options(hyprshelld-accounts-service-test PRIVATE "-Wl,--wrap=fsync")
+target_link_libraries(hyprshelld-google-crypto-test PRIVATE hyprshelld-jwt-cpp)
+target_link_libraries(hyprshelld-google-provider-test PRIVATE hyprshelld-jwt-cpp)
+target_link_libraries(hyprshelld-microsoft-crypto-test PRIVATE hyprshelld-jwt-cpp)
+target_link_libraries(hyprshelld-microsoft-provider-test PRIVATE hyprshelld-jwt-cpp)
 qt_add_executable(hyprshelld-lock-presentation-test lock_presentation_test.cpp)
 pkg_check_modules(Fontconfig REQUIRED IMPORTED_TARGET fontconfig)
 qt_add_executable(hyprshelld-appearance-identity-test
@@ -314,6 +326,9 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/LoginSettingsCard.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/SharedTypographyCard.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/NightLightCard.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/OnlineAccountsPage.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/AccountProviderIcon.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/AccountProviderPicker.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/PermissionsPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/RuleDecimalField.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/RuleOptionalField.qml"
@@ -642,6 +657,36 @@ set(
     HYPRSHELLD_WORKSPACE_SCHEMA_FILE
     "${PROJECT_SOURCE_DIR}/data/components/io.github.coastlinesec.hyprshelld.workspace-switcher/settings.schema.json"
 )
+
+qt_add_executable(hyprshelld-calendard-component-test calendard_component_test.cpp)
+target_compile_definitions(hyprshelld-calendard-component-test PRIVATE
+    HYPRSHELLD_COMPONENT_DEFAULTS_FILE="${HYPRSHELLD_COMPONENT_DEFAULTS_FILE}"
+    HYPRSHELLD_WORKSPACE_SCHEMA_FILE="${HYPRSHELLD_WORKSPACE_SCHEMA_FILE}")
+target_link_libraries(hyprshelld-calendard-component-test PRIVATE Qt6::Core Qt6::Test
+    hyprshelld-configd-core hyprshelld-componentd-core hyprshelld-searchd-gio)
+add_test(NAME calendard-component COMMAND hyprshelld-calendard-component-test)
+
+qt_add_executable(hyprshelld-calendard-activation-test calendard_activation_test.cpp
+    ../src/calendard/application_lifecycle.cpp ../src/calendard/application_lifecycle.h
+    ../src/calendard/application_preferences.cpp ../src/calendard/application_preferences.h)
+target_compile_definitions(hyprshelld-calendard-activation-test PRIVATE
+    HYPRSHELLD_COMPONENT_DEFAULTS_FILE="${HYPRSHELLD_COMPONENT_DEFAULTS_FILE}"
+    HYPRSHELLD_WORKSPACE_SCHEMA_FILE="${HYPRSHELLD_WORKSPACE_SCHEMA_FILE}"
+    CALENDARD_EXECUTABLE="$<TARGET_FILE:hyprshelld-calendard>"
+    HYPRSHELLD_SETTINGS_EXECUTABLE_PATH="/not-used-by-test")
+target_link_libraries(hyprshelld-calendard-activation-test PRIVATE Qt6::Core Qt6::DBus Qt6::Quick Qt6::Test
+    hyprshelld-application-gate hyprshelld-configd-core hyprshelld-client)
+add_dependencies(hyprshelld-calendard-activation-test hyprshelld-calendard)
+
+qt_add_executable(hyprshelld-calendar-event-test calendar_event_test.cpp)
+target_link_libraries(hyprshelld-calendar-event-test PRIVATE hyprshelld-calendar Qt6::Test PkgConfig::CALENDAR_EDS)
+add_test(NAME calendar-event COMMAND hyprshelld-calendar-event-test)
+add_test(NAME calendar-eds-isolated COMMAND "$<TARGET_FILE:Python3::Interpreter>"
+    "${CMAKE_CURRENT_SOURCE_DIR}/calendar_isolated_test.py"
+    "$<TARGET_FILE:hyprshelld-calendar-event-test>")
+set_tests_properties(calendar-eds-isolated PROPERTIES TIMEOUT 180 LABELS "calendar;integration")
+add_test(NAME calendard-manifest-schema COMMAND "$<TARGET_FILE:Python3::Interpreter>"
+    "${CMAKE_CURRENT_SOURCE_DIR}/calendard_manifest_schema_test.py")
 
 qt_add_executable(
     hyprshelld-component-configuration-test
@@ -1515,6 +1560,59 @@ add_test(NAME login-snapshot COMMAND hyprshelld-login-snapshot-test)
 set_tests_properties(login-snapshot PROPERTIES TIMEOUT 30)
 
 qt_add_executable(hyprshelld-color-client-test color_client_test.cpp)
+qt_add_executable(hyprshelld-accounts-client-test accounts_client_test.cpp)
+target_link_libraries(hyprshelld-accounts-client-test PRIVATE hyprshelld-client Qt6::Test)
+target_include_directories(hyprshelld-accounts-client-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+add_test(NAME accounts-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-accounts-client-test>")
+set_tests_properties(accounts-client PROPERTIES TIMEOUT 35 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+qt_add_executable(hyprshelld-accounts-eds-module-test accounts_eds_module_test.cpp)
+target_link_libraries(hyprshelld-accounts-eds-module-test PRIVATE Qt6::Core Qt6::DBus Qt6::Test PkgConfig::CALENDAR_EDS)
+target_compile_definitions(hyprshelld-accounts-eds-module-test PRIVATE
+    EDS_CREDENTIAL_MODULE="$<TARGET_FILE:hyprshelld-eds-credentials>")
+add_dependencies(hyprshelld-accounts-eds-module-test hyprshelld-eds-credentials)
+add_test(NAME accounts-eds-module COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-accounts-eds-module-test>")
+set_tests_properties(accounts-eds-module PROPERTIES TIMEOUT 25)
+
+qt_add_executable(hyprshelld-accounts-calendar-test accounts_calendar_test.cpp)
+target_link_libraries(hyprshelld-accounts-calendar-test PRIVATE hyprshelld-accounts-core
+    Qt6::Test PkgConfig::CALENDAR_EDS)
+qt_add_executable(hyprshelld-calendar-connected-test calendar_connected_test.cpp)
+target_link_libraries(hyprshelld-calendar-connected-test PRIVATE hyprshelld-calendar Qt6::Test PkgConfig::CALENDAR_EDS)
+set(HYPRSHELLD_TEST_EDS_BUILD "" CACHE PATH "Explicit qualified private EDS build for connected-calendar tests")
+if(NOT HYPRSHELLD_TEST_EDS_BUILD STREQUAL "")
+    add_test(NAME accounts-calendar-isolated COMMAND "$<TARGET_FILE:Python3::Interpreter>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/calendar_connected_test.py"
+        --build "${HYPRSHELLD_TEST_EDS_BUILD}" --test "$<TARGET_FILE:hyprshelld-accounts-calendar-test>"
+        --module "$<TARGET_FILE:hyprshelld-eds-credentials>")
+    set_tests_properties(accounts-calendar-isolated PROPERTIES TIMEOUT 240 LABELS "calendar;accounts;integration")
+    add_test(NAME calendar-connected-isolated COMMAND "$<TARGET_FILE:Python3::Interpreter>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/calendar_connected_test.py"
+        --build "${HYPRSHELLD_TEST_EDS_BUILD}" --test "$<TARGET_FILE:hyprshelld-calendar-connected-test>"
+        --module "$<TARGET_FILE:hyprshelld-eds-credentials>")
+    set_tests_properties(calendar-connected-isolated PROPERTIES TIMEOUT 240 LABELS "calendar;integration")
+endif()
+
+qt_add_executable(hyprshelld-credential-vault-test credential_vault_test.cpp)
+target_link_libraries(hyprshelld-credential-vault-test PRIVATE hyprshelld-accounts-core PkgConfig::Secret Qt6::Test)
+add_test(NAME credential-vault COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-credential-vault-test>")
+set_tests_properties(credential-vault PROPERTIES TIMEOUT 40)
+
+qt_add_executable(hyprshelld-accounts-dbus-test accounts_dbus_test.cpp)
+target_link_libraries(hyprshelld-accounts-dbus-test PRIVATE Qt6::Core Qt6::DBus Qt6::Test)
+target_compile_definitions(hyprshelld-accounts-dbus-test PRIVATE
+    ACCOUNTSD_EXECUTABLE="$<TARGET_FILE:hyprshelld-accountsd>")
+add_dependencies(hyprshelld-accounts-dbus-test hyprshelld-accountsd)
+add_test(NAME accounts-dbus COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-accounts-dbus-test>")
+set_tests_properties(accounts-dbus PROPERTIES TIMEOUT 35)
 target_link_libraries(hyprshelld-color-client-test PRIVATE hyprshelld-client Qt6::Test)
 target_include_directories(hyprshelld-color-client-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
 add_test(NAME color-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
@@ -2088,6 +2186,11 @@ add_test(
         "$<TARGET_FILE:hyprshelld-component-config-dbus-test>"
 )
 
+add_test(NAME calendard-activation COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
+    "$<TARGET_FILE:hyprshelld-calendard-activation-test>")
+set_tests_properties(calendard-activation PROPERTIES TIMEOUT 90)
+
 set_tests_properties(
     component-config-dbus
     PROPERTIES
@@ -2542,12 +2645,14 @@ add_test(
 set_tests_properties(
     qml-modules
     PROPERTIES
-        TIMEOUT 120
+        # The complete data-driven suite now runs nearly a thousand cases.
+        # Keep a bounded aggregate budget; focused page tests remain at 60s.
+        TIMEOUT 180
 )
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography)
+foreach(page IN ITEMS launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -2566,6 +2671,9 @@ foreach(page IN ITEMS launcher_settings_page settings_page gesture_editor_geomet
     )
     set_tests_properties("qml-${test_page}-basic" PROPERTIES TIMEOUT 60)
 endforeach()
+
+# The calendar view geometry suite covers both daylight-saving transitions.
+set_tests_properties("qml-calendar-views-basic" PROPERTIES ENVIRONMENT "TZ=America/New_York")
 
 # Pin the generic platform theme as well as the scale: the host's desktop
 # theme can hide minimum-window layout failures with smaller font metrics.
@@ -2671,6 +2779,20 @@ set_tests_properties(lock-login-settings-visual lock-login-settings-visual-scale
     PROPERTIES LABELS "lock-login;visual" ENVIRONMENT "QT_QPA_PLATFORMTHEME=generic;QT_QUICK_CONTROLS_STYLE=Basic")
 set_tests_properties(time-settings-visual PROPERTIES LABELS "time;visual" ENVIRONMENT "QT_QPA_PLATFORMTHEME=generic")
 hyprshelld_add_visual_capture_test(settings-compact-visual-scale-125 tst_settings_compact_visual_capture.qml 1.25)
+hyprshelld_add_visual_capture_test(online-accounts-visual tst_online_accounts_visual.qml 1)
+hyprshelld_add_visual_capture_test(online-accounts-visual-scale-125 tst_online_accounts_visual.qml 1.25)
+hyprshelld_add_visual_capture_test(calendard-visual tst_calendard_visual.qml 1)
+hyprshelld_add_visual_capture_test(calendard-visual-scale-125 tst_calendard_visual.qml 1.25)
+hyprshelld_add_visual_capture_test(calendard-visual-scale-200 tst_calendard_visual.qml 2)
+set_tests_properties(calendard-visual calendard-visual-scale-125 calendard-visual-scale-200
+    PROPERTIES ENVIRONMENT "QT_QUICK_CONTROLS_STYLE=Basic;QT_QPA_PLATFORMTHEME=generic")
+hyprshelld_add_visual_capture_test(calendar-views-visual tst_calendar_views_visual.qml 1)
+hyprshelld_add_visual_capture_test(calendar-views-visual-scale-125 tst_calendar_views_visual.qml 1.25)
+hyprshelld_add_visual_capture_test(calendar-views-visual-scale-200 tst_calendar_views_visual.qml 2)
+set_tests_properties(calendar-views-visual calendar-views-visual-scale-125 calendar-views-visual-scale-200
+    PROPERTIES LABELS "calendar;visual" ENVIRONMENT "QT_QUICK_CONTROLS_STYLE=Basic;QT_QPA_PLATFORMTHEME=generic")
+set_tests_properties(online-accounts-visual online-accounts-visual-scale-125
+    PROPERTIES LABELS "accounts;visual")
 set_tests_properties(settings-compact-visual settings-compact-visual-scale-125
     PROPERTIES LABELS "settings;visual" ENVIRONMENT "QT_QPA_PLATFORMTHEME=generic;QML_XHR_ALLOW_FILE_READ=1")
 
@@ -2765,12 +2887,14 @@ target_compile_definitions(
         HYPRSHELLD_COMPOSITOR1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_COMPOSITOR1_ACTIVATION_FILE}"
         HYPRSHELLD_SEARCH1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_SEARCH1_ACTIVATION_FILE}"
         HYPRSHELLD_COLOR1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_COLOR1_ACTIVATION_FILE}"
+        HYPRSHELLD_ACCOUNTS1_ACTIVATION_FILE="${PROJECT_BINARY_DIR}/data/dbus/org.hyprshelld.Accounts1.service"
         HYPRSHELLD_INSTALL_COORDINATOR="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld"
         HYPRSHELLD_INSTALL_CONFIGD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-configd"
         HYPRSHELLD_INSTALL_COMPONENTD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-componentd"
         HYPRSHELLD_INSTALL_COMPOSITORD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-compositord"
         HYPRSHELLD_INSTALL_SEARCHD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-searchd"
         HYPRSHELLD_INSTALL_COLORD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-colord"
+        HYPRSHELLD_INSTALL_ACCOUNTSD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-accountsd"
         HYPRSHELLD_INSTALL_SURFACED="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/surfaced"
         HYPRSHELLD_INSTALL_QML="${HYPRSHELLD_INSTALL_QML_DIRECTORY}"
         HYPRSHELLD_QUICKSHELL_EXECUTABLE="${QUICKSHELL_EXECUTABLE}"
@@ -2807,6 +2931,8 @@ add_test(
         "-DCOMPOSITORD_EXECUTABLE=$<TARGET_FILE:hyprshelld-compositord>"
         "-DSEARCHD_EXECUTABLE=$<TARGET_FILE:hyprshelld-searchd>"
         "-DCOLORD_EXECUTABLE=$<TARGET_FILE:hyprshelld-colord>"
+        "-DACCOUNTSD_EXECUTABLE=$<TARGET_FILE:hyprshelld-accountsd>"
+        "-DCALENDARD_EXECUTABLE=$<TARGET_FILE:hyprshelld-calendard>"
         "-DWALLPAPER_IMAGE_EXECUTABLE=$<TARGET_FILE:hyprshelld-wallpaper-image>"
         "-DLOCK_EXECUTABLE=$<TARGET_FILE:hyprshelld-lock>"
         "-DIDLE_EXECUTABLE=$<TARGET_FILE:hyprshelld-idle>"
@@ -2918,6 +3044,7 @@ add_test(
         "-DINSTALL_QMLDIR=${HYPRSHELLD_INSTALL_QML_DIRECTORY}"
         "-DINSTALL_SYSTEMD_UNIT_DIR=${HYPRSHELLD_INSTALL_SYSTEMD_UNIT_DIRECTORY}"
         "-DQML_EXECUTABLE=$<TARGET_FILE:Qt6::qmltestrunner>"
+        "-DINSTALL_EDS_CREDENTIAL_MODULE_DIR=${HYPRSHELLD_EDS_CREDENTIAL_MODULE_DIR}"
         "-DDBUS_RUN_SESSION=${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
         "-DDBUS_CONFIG=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
         "-DMODULE_PROBE=${CMAKE_CURRENT_SOURCE_DIR}/staged_module_probe.qml"

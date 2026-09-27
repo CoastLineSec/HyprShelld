@@ -12,6 +12,7 @@ different types, field counts, or ordering.
 | Component runtime | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1/Components` | `org.hyprshelld.ComponentRuntime1` |
 | Automatic-locking runtime | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1/IdleLock` | `org.hyprshelld.IdleLock1` |
 | Configuration | `org.hyprshelld.Config1` | `/org/hyprshelld/Config1` | `org.hyprshelld.Config1` |
+| Online accounts | `org.hyprshelld.Accounts1` | `/org/hyprshelld/Accounts1` | `org.hyprshelld.Accounts1` |
 | Component configuration | `org.hyprshelld.Config1` | `/org/hyprshelld/Config1/Components` | `org.hyprshelld.ComponentConfig1` |
 | Component manager | `org.hyprshelld.ComponentManager1` | `/org/hyprshelld/ComponentManager1` | `org.hyprshelld.ComponentManager1` |
 | Searchd providers and activation | `org.hyprshelld.Search1` | `/org/hyprshelld/Search1` | `org.hyprshelld.Search1` |
@@ -27,6 +28,103 @@ Searchd is a separately owned, D-Bus-activatable session service and owns the
 Search1 interface. Its systemd user unit belongs to `hyprshelld.target`, while
 Settings and other independent clients can activate it through the installed
 session-bus service file when the shell target is stopped.
+
+## Online accounts
+
+Accounts1 is independently D-Bus activated by Settings and belongs to the
+graphical session, not the shell target. It owns account identity metadata and
+Nextcloud and registration-gated Google/Microsoft/Fastmail browser authentication. Credentials remain in the persistent Secret
+Service vault; public snapshots and Config1 receive no credentials. App-password
+entry in Settings is transient and cleared on submission or dismissal, never
+populated from the retained vault.
+Reading account metadata does not unlock the vault or initiate discovery.
+Previously enabled calendar sharing can continue independently in the background.
+Reading a retained account reports `saved`, not a fresh connection.
+
+Clients supply an opaque UUID for every operation. `AuthorizationRequired` and
+`OperationFinished` are sent only to the initiating D-Bus unique name.
+`SnapshotChanged` broadcasts bounded, non-secret account metadata. Only an
+operation's owner can cancel it. Losing that owner cancels uncommitted sign-in
+and validation; a persisted removal continues independently. Removal deletes
+this application's local credentials, not the provider account or remote grant.
+Pending credential cleanup is retained and shown explicitly until successful.
+
+`BeginGoogle` uses the configured project Desktop client and requests only
+OpenID/email identity. The snapshot's `googleAvailable` reports registration
+availability, not Google network health. Account rows identify their provider;
+`emailVerified` refers only to the provider's email claim. Immutable Google
+subject, issuer and client registration bind saved identity; display email is
+not an account key. Deliberate checks refresh authorization, retaining the
+DPoP-bound refresh credential and key only in Secret Service. Missing or changed
+registration returns `Error.ProviderUnavailable`, distinct from storage failure.
+The XML specifies the authoritative methods, signals, and error names.
+
+`BeginMicrosoft` uses a configured public native client for personal and
+work/school identities in Microsoft's global cloud. `microsoftAvailable` is
+registration availability, not network reachability. Only `openid profile email
+offline_access` is requested. Account identity includes the verified tenant
+issuer, subject and client registration; labels never merge tenants. Microsoft
+does not supply Google's verified-email guarantee: `emailVerified` remains
+false. Renewal is pinned to the saved tenant; persistent refresh material and
+the original nonce/issuer remain in Secret Service, not the public snapshot.
+Policy and interaction-required errors use fixed safe codes without raw provider
+descriptions. The same caller-scoped cancellation and local-removal rules apply.
+
+`BeginFastmail` requests only the JMAP core scope. `fastmailAvailable` reports
+native registration availability. The fixed Fastmail origin, client registration
+and sole personal JMAP account ID bind the saved connection; the session username
+is only a label, and `emailVerified` remains false. No JMAP content methods run.
+Fastmail refresh tokens are single-use, so the registry marks renewal before
+sending it and clears that marker only when the verified replacement is securely
+committed. Interruption requires reconnect, including after service restart;
+`Error.ReconnectRequired` refuses replay before any keyring or provider request.
+The version-5 registry reads versions 1–4 without rewriting on read. The marker
+and credentials are not public snapshot fields.
+
+`BeginCalDav` validates app-password calendar connections for `icloud`, `yahoo`,
+`fastmail` and custom `caldav`. Presets constrain the HTTPS credential origin;
+custom servers use an explicit HTTPS address. `ConnectCalendars` attaches an
+independently retained CalDAV credential to an existing Nextcloud or Fastmail
+account; Nextcloud reuses its authorized app password, while Fastmail requires
+explicit separate calendar credentials. `CheckCalendars` repeats metadata-only
+discovery. These methods do not grant event sharing or directly retrieve events.
+An existing explicit sharing grant remains in force: discovery or reconnect can
+reconcile its managed EDS sources, and authorized background synchronization can
+continue independently.
+
+`caldavAvailable` reports adapter availability, not provider health. Optional
+account fields `calendarOnly`, `calendarStatus` and `calendar` expose only the
+validated bootstrap, principal, home, bounded calendar URL/name inventory and
+last check time. Credential generations remain private. Reconnect pins the
+saved principal; labels never prove an identity match. Attached calendar grants
+survive independent identity-token renewal, and removal deletes both grants after
+managed calendars acknowledge their pause.
+
+`SetCalendarSharing(requestId, accountId, enabled)` is a separate explicit grant.
+Sharing is off by default; the client discloses event downloads, same-user EDS
+access, unencrypted local event caches and retained offline changes before
+enabling it. The persisted request continues after its UI closes; cancellation
+does not undo it. The account's `calendarSharing` object reports saved `enabled`,
+observed `status` and a safe `errorCode`. `calendarSharingAvailable` reports bridge
+availability to attempt setup, not proof that the backend or provider is ready.
+Only the actual backend's matching fresh-generation capability acknowledges an
+active or paused source. Active admission is not an upload receipt.
+
+The bounded `calendarSources` list contains exact managed source UID, account,
+provider, display names, calendar URL, login name, non-secret sync-state token,
+retention disposition and observed status/error. Credential generations and
+passwords are never included. Calendard validates these descriptors before native
+EDS access; it does not enumerate or adopt arbitrary EDS sources by UID prefix.
+Retained sources can outlive their account. Removal parks them rather than
+deleting downloaded events or unsynchronized changes. A pause timeout is shown as
+unconfirmed and prevents credential/account removal from claiming completion.
+
+`RequestCalendarAuthentication(sourceUid)` is a secret-free native EDS wake-up
+request. Its boolean means admitted, not authenticated. Accountsd revalidates the
+saved account, grant, UID, URI, login and generation and sends transient credentials
+directly through native EDS after actual backend capability checks. The EDS module
+never prompts for, stores or returns a second password copy. No new credential
+broker, event database or synchronization daemon is introduced.
 
 ## Searchd
 

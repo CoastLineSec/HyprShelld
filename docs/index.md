@@ -25,6 +25,9 @@ already installed, open [Settings basics](settings.md) or choose a topic below.
 - [Bar](bar.md) — size, borders, spacing, and workspace-switcher presentation.
 - [Time](time.md) — shared 12/24-hour and regional formatting, AM/PM, and
   seconds together on one page.
+- [Online Accounts](online-accounts.md) — connect, verify, retain and remove
+  accounts and supported calendar connections securely, with provider availability
+  explained in Settings.
 - [Lock & Login](lock-login.md) — a coordinated layout, background treatment,
   shared typography, manual/automatic locking and optional public login appearance.
 - [Searchd](launcher.md) — Full launcher and Search bar, applications,
@@ -64,6 +67,11 @@ before changing compositor settings.
 
 [Manage components](components.md): enable built-in features, inspect local
 packages, add a compatible widget to the bar, and update or remove it.
+
+### Applications
+
+- [Calendard](calendard.md) — local and connected calendars, event editing and
+  preferences, with optional enablement and shared desktop appearance.
 
 ## Hypr Ecosystem
 

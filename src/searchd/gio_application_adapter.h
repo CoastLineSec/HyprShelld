@@ -5,9 +5,13 @@
 #include <QtTypes>
 
 #include <expected>
+#include <functional>
 #include <memory>
 
 namespace HyprShelld::Searchd {
+
+inline constexpr auto calendardDesktopId =
+    "io.github.CoastLineSec.HyprShelld.Calendard.desktop";
 
 // An immutable GIO catalog entry. Its native handle is intentionally opaque:
 // callers can inspect typed launcher data but cannot obtain an Exec line or a
@@ -79,6 +83,11 @@ public:
 
   [[nodiscard]] GioApplicationCatalogRefreshStatus refresh();
 
+  // Unavailable authority is false. Projection changes immediately, including
+  // when a filesystem catalog refresh fails; the monitor then publishes its
+  // usual refresh notification so current result views requery.
+  void setCalendardEnabled(bool enabled);
+
 private:
   struct Impl;
   std::unique_ptr<Impl> impl_;
@@ -113,7 +122,8 @@ class GioApplicationActivationBackend final
     : public ApplicationActivationBackend {
 public:
   GioApplicationActivationBackend(GioApplicationCatalog &catalog,
-                                  GioApplicationLaunchExecutor &executor);
+                                  GioApplicationLaunchExecutor &executor,
+                                  std::function<bool()> authorizeCalendard = {});
 
   [[nodiscard]] ApplicationActivationResult
   activate(const ApplicationActivationRequest &request) override;
@@ -121,6 +131,7 @@ public:
 private:
   GioApplicationCatalog &catalog_;
   GioApplicationLaunchExecutor &executor_;
+  std::function<bool()> authorizeCalendard_;
 };
 
 } // namespace HyprShelld::Searchd

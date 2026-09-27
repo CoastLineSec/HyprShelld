@@ -3,7 +3,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import HyprShelld.UI
 
 // The display follows desktop preferences; text is the canonical HH:mm input.
 // Choosing a different hour cycle never edits the saved schedule.

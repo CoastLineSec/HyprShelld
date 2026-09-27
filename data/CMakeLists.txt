@@ -29,6 +29,8 @@ set(
     hyprshelld-compositord.service.in
     hyprshelld-searchd.service.in
     hyprshelld-colord.service.in
+    hyprshelld-accountsd.service.in
+    hyprshelld-calendard.service.in
     hyprshelld-surfaced.service.in
     hyprshelld-hyprpaper.service.in
     hyprshelld-lock.service.in
@@ -107,6 +109,9 @@ install(
 set(hyprshelld_dbus_binary_dir "${CMAKE_CURRENT_BINARY_DIR}/dbus")
 file(MAKE_DIRECTORY "${hyprshelld_dbus_binary_dir}")
 
+configure_file(dbus/org.hyprshelld.Accounts1.service.in
+    "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Accounts1.service" @ONLY)
+
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.hyprshelld.Color1.service.in"
     "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Color1.service"
@@ -144,6 +149,7 @@ install(
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Compositor1.service"
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Search1.service"
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Color1.service"
+        "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Accounts1.service"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/dbus-1/services"
 )
 
@@ -207,6 +213,7 @@ install(
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ComponentRuntime1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Search1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Color1.xml"
+        "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Accounts1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.LoginPublication1.xml"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/dbus"
 )
@@ -270,6 +277,15 @@ install(
     FILES "${hyprshelld_settings_desktop_file}"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
 )
+
+configure_file(applications/hyprshelld-calendard.desktop.in
+    "${CMAKE_CURRENT_BINARY_DIR}/io.github.CoastLineSec.HyprShelld.Calendard.desktop" @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/io.github.CoastLineSec.HyprShelld.Calendard.desktop"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+install(FILES
+    components/io.github.coastlinesec.hyprshelld.calendard/manifest.json
+    components/io.github.coastlinesec.hyprshelld.calendard/settings.schema.json
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.calendard")
 
 install(
     FILES "${CMAKE_CURRENT_SOURCE_DIR}/mime/org.hyprshelld.component.xml"

@@ -43,8 +43,23 @@ off. Build and check dependencies are listed in the recipe and
 GeoClue is optional for permission-aware current-location schedules. Fixed-time
 schedules and manually entered coordinates do not need it.
 
+Online Accounts requires `libsecret` and OpenSSL and, when connecting an account, a
+persistent Secret Service keyring such as GNOME Keyring. The package does not
+create a keyring or change login/PAM settings. Keep an existing compatible
+keyring provider rather than running two; see [Online Accounts](online-accounts.md).
+
 WirePlumber is optional for lock-screen volume controls in an existing PipeWire
 user session. Without it, locking and the other available controls still work.
+
+Calendard uses Evolution Data Server 3.50 or newer and libical 4.0 or newer for
+local calendar storage.
+The package includes these dependencies, not the Evolution mail application.
+Online calendar sharing additionally needs a compatible HyprShelld-enabled EDS
+backend supplied by your distribution or packager. Settings reports an unavailable
+backend instead of sending credentials to an incompatible one. Installing the
+shell does not silently replace your system's calendar services.
+Calendard is available to launch by default; it does not start at sign-in.
+Disable it in Settings → Components → Shell Applications without deleting events.
 
 If your distribution packages do not satisfy the recipe, stop and use a
 compatible environment. Do not remove version pins, skip dependency checks,

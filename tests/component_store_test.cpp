@@ -63,6 +63,7 @@ Components::ComponentConfiguration protectedDefaultConfiguration()
 Components::ComponentConfiguration preLauncherProtectedDefaultConfiguration()
 {
     auto state = protectedDefaultConfiguration();
+    state.components.remove(QString::fromLatin1(Components::calendardComponentId));
     state.components.remove(launcherId);
     state.instances.remove(launcherInstanceId);
     state.bars[mainLayoutId].start.removeAll(launcherInstanceId);
@@ -207,7 +208,7 @@ private slots:
         verifyPrivate(paths.activeFile);
         verifyPrivate(paths.recoveryFile);
         QCOMPARE(loaded.state.revision, quint64(0));
-        QCOMPARE(loaded.state.components.size(), 3);
+        QCOMPARE(loaded.state.components.size(), 4);
         QCOMPARE(loaded.state.instances.size(), 3);
         QCOMPARE(loaded.state.bars.first().center, QStringList{timeInstanceId});
         QCOMPARE(loaded.state.bars.first().outputs.mode, QStringLiteral("all"));
@@ -323,6 +324,8 @@ private slots:
         QCOMPARE(reloaded.loadState, ComponentLoadState::Normal);
         auto expected = customized;
         const auto defaults = protectedDefaultConfiguration();
+        const auto calendardId = QString::fromLatin1(Components::calendardComponentId);
+        expected.components.insert(calendardId, defaults.components.value(calendardId));
         expected.components.insert(timeId, defaults.components.value(timeId));
         expected.instances.insert(timeInstanceId, defaults.instances.value(timeInstanceId));
         expected.bars[mainLayoutId].center.append(timeInstanceId);

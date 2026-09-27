@@ -78,6 +78,12 @@ services; closing Settings alone does not stop them. Turn those features off
 in Settings if that is your intent, or stop the target again after closing it.
 Wallpaper management still requires the active shell.
 
+Online Accounts has an independent session service. Stopping the shell does
+not disconnect accounts or stop this service. To stop it as well, close Settings
+and run `systemctl --user stop hyprshelld-accountsd.service`. Saved connections
+remain; reopening Online Accounts can activate the service again. Reading that
+page does not contact account providers.
+
 If you enrolled automatic login-appearance sharing, configd can also publish
 saved appearance changes while the shell is stopped. Manage this separately
 in [Lock & Login](lock-login.md#share-a-saved-appearance). Stopping the shell
@@ -124,7 +130,8 @@ For these command distinctions, see `man systemctl` on your system.
    Keep any pre-HyprShelld configuration backup separately.
 2. Obtain the new source you intend to use. Recheck dependency compatibility,
    then follow [Build a local package](installation.md#build-a-local-package).
-3. Close every Settings window and stop `hyprshelld.target`.
+3. Close every Settings window and stop `hyprshelld.target` and the independent
+   `hyprshelld-accountsd.service` with `systemctl --user stop`.
 4. Install the exact new package with the
    [reviewed pacman transaction](installation.md#install-the-package-deliberately).
 5. Run `systemctl --user daemon-reload`, then start the target and check status.
@@ -165,6 +172,7 @@ bypass the login package's pre-transaction guard.
 
    ```sh
    systemctl --user disable --now hyprshelld.target
+   systemctl --user stop hyprshelld-accountsd.service
    ```
 
 2. Check that pacman owns the installation, then remove that package:
@@ -185,6 +193,11 @@ component data, search index, or managed Hyprland configuration. This is not a
 privacy purge. If you want to remove the stored search index, use its confirmed
 **Delete stored index** action in Settings before uninstalling; the action is
 not forensic erasure.
+
+Account metadata and keyring credentials are also retained by uninstalling.
+If you want them removed, use [Remove from this computer](online-accounts.md#remove-a-local-connection)
+before closing Settings and uninstalling. This does not revoke the server-side
+authorization; the same guide explains how to revoke it at the provider.
 
 For a manual source installation, pacman cannot remove unowned files. Use the
 manifest and backup from that exact installation. If they are missing, first

@@ -88,7 +88,8 @@ private slots:
         );
         QCOMPARE(
             first.catalog->componentIds(),
-            QStringList({launcherId, timeId, workspaceId})
+            QStringList({QString::fromLatin1(HyprShelld::Components::calendardComponentId),
+                         launcherId, timeId, workspaceId})
         );
         QCOMPARE(
             first.catalog->catalogDigest(),
@@ -179,6 +180,21 @@ private slots:
         const auto loaded = HyprShelld::Components::SystemCatalog::load(root.path());
         QVERIFY(!loaded.ok());
         QVERIFY(loaded.error.contains(QStringLiteral("missing Time")));
+    }
+
+    void missingProtectedCalendardIsRejected()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QString error;
+        QVERIFY2(HyprShelld::Tests::createValidCatalog(
+            root.path(), sourceComponentDirectory, error
+        ), qPrintable(error));
+        QDir directory(HyprShelld::Tests::calendardComponentDirectory(root.path()));
+        QVERIFY(directory.removeRecursively());
+        const auto loaded = HyprShelld::Components::SystemCatalog::load(root.path());
+        QVERIFY(!loaded.ok());
+        QVERIFY(loaded.error.contains(QStringLiteral("missing Calendard")));
     }
 
     void schemaBytesParticipateInPackageAndCatalogDigests()

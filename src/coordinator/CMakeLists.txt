@@ -83,6 +83,7 @@ target_link_libraries(
         Qt6::Core
         Qt6::DBus
         hyprshelld-coordinator-core
+        hyprshelld-application-gate
 )
 
 install(

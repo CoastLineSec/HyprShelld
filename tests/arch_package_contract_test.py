@@ -70,6 +70,17 @@ class ArchPackageContract(unittest.TestCase):
         # Discovering the helper must not open a permission prompt while building.
         self.assertNotIn("COMMAND ${HYPRLAND_DIALOG_EXECUTABLE}", configuration)
 
+    def test_accounts_dependencies_and_provider_checks_are_packaged(self):
+        recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
+        for dependency in ("libsecret>=0.21", "openssl>=3.0"):
+            self.assertIn(f"'{dependency}'", recipe)
+        self.assertIn("gnome-keyring: persistent Secret Service vault", recipe)
+        for suite in ("account-store", "accounts-provider", "accounts-service",
+                      "accounts-client", "accounts-dbus", "accounts-eds-module", "credential-vault",
+                      "google-crypto", "google-callback", "google-provider",
+                      "microsoft-crypto", "microsoft-provider", "fastmail-provider", "caldav-provider"):
+            self.assertIn(f"|{suite}|", recipe.replace("'^(", "|"))
+
     def test_login_is_an_inert_optional_component_with_guarded_removal(self):
         recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
         self.assertIn("pkgname=('hyprshelld' 'hyprshelld-login')", recipe)

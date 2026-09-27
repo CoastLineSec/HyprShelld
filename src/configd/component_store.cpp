@@ -32,6 +32,10 @@ constexpr auto timeInitialPackageDigest =
     "b65ea18ba90e590f632c1592e3a6d0666c63cd5eba6d1db5c61fe102e69fb2ad";
 constexpr auto timeSecondsPackageDigest =
     "2dc29c826dab275d9db8da1f21575a3d5cbef38b0f20d2ba060693f55ef3f86c";
+constexpr auto calendardInitialPackageDigest =
+    "37a1e016796a77731789bf3fd89f6c69a59cb614c7a6ab6d95995e4207debd1f";
+constexpr auto calendardViewsPackageDigest =
+    "5bb3610f39bdbbcaabf4e26998efc8f1d34ff7860f39af9b3a4a47239e14b1dc";
 
 enum class FileStatus {
     Missing,
@@ -413,6 +417,40 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
         main->center.append(instanceId);
         next.revision = current.revision + 1;
     }
+    const auto calendardId = QString::fromLatin1(Components::calendardComponentId);
+    const auto calendardCatalog = catalog.entries.constFind(calendardId);
+    const bool currentCalendard = calendardCatalog != catalog.entries.cend()
+        && calendardCatalog->packageDigest == QLatin1StringView(calendardViewsPackageDigest)
+        && calendardCatalog->origin == Components::ComponentOrigin::System
+        && calendardCatalog->type == Components::ComponentType::ShellApplication
+        && calendardCatalog->runtimeKind == Components::RuntimeKind::ProcessV1
+        && calendardCatalog->activationSupported;
+    const auto oldCalendard = next.components.find(calendardId);
+    if (currentCalendard && oldCalendard != next.components.end()
+        && oldCalendard->packageDigest == QLatin1StringView(calendardInitialPackageDigest)
+        && current.revision < std::numeric_limits<quint64>::max()) {
+        auto settings = oldCalendard->settings;
+        if (!settings.contains(QStringLiteral("defaultView"))) {
+            settings.insert(QStringLiteral("defaultView"), QStringLiteral("month"));
+            if (Components::isValidCalendardSettings(settings)) {
+                oldCalendard->settings = settings;
+                oldCalendard->packageDigest = calendardCatalog->packageDigest;
+                next.revision = current.revision + 1;
+            }
+        }
+    }
+    // Native applications have no visual instance or placement. Introducing
+    // availability must leave custom layouts and every retained app choice alone.
+    if (!next.components.contains(calendardId)
+        && currentCalendard
+        && current.revision < std::numeric_limits<quint64>::max()) {
+        next.components.insert(calendardId, {
+            .packageDigest = calendardCatalog->packageDigest,
+            .enabled = true,
+            .settings = Components::calendardDefaultSettings(),
+        });
+        next.revision = current.revision + 1;
+    }
     if (next == current) {
         return std::nullopt;
     }
@@ -569,6 +607,9 @@ bool protectedDefaultMatchesCatalog(
     QString &error
 )
 {
+    const auto calendardId = QString::fromLatin1(Components::calendardComponentId);
+    const auto calendardDesired = state.components.constFind(calendardId);
+    const auto calendardCatalog = catalog.entries.constFind(calendardId);
     const auto timeId = QString::fromLatin1(Components::timeComponentId);
     const auto timeInstanceId = QString::fromLatin1(Components::timeDefaultInstanceId);
     const auto timeDesired = state.components.constFind(timeId);
@@ -592,7 +633,10 @@ bool protectedDefaultMatchesCatalog(
     const auto launcherCatalog = catalog.entries.constFind(
         launcherComponentId
     );
-    if (timeDesired == state.components.cend()
+    if (calendardDesired == state.components.cend()
+        || calendardCatalog == catalog.entries.cend()
+        || calendardDesired->packageDigest != calendardCatalog->packageDigest
+        || timeDesired == state.components.cend()
         || timeCatalog == catalog.entries.cend()
         || timeDesired->packageDigest != timeCatalog->packageDigest
         || workspaceDesired == state.components.cend()
@@ -621,7 +665,10 @@ bool protectedDefaultMatchesCatalog(
     const auto layout = state.bars.constFind(QString::fromLatin1(
         Components::defaultBarLayoutId
     ));
-    if (state.revision != 0 || state.components.size() != 3
+    if (state.revision != 0 || state.components.size() != 4
+        || !calendardDesired->enabled
+        || !calendardDesired->grantedCapabilities.isEmpty()
+        || calendardDesired->settings != Components::calendardDefaultSettings()
         || !timeDesired->enabled
         || !timeDesired->grantedCapabilities.isEmpty()
         || !timeDesired->settings.isEmpty()

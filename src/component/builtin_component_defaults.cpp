@@ -39,6 +39,35 @@ bool isValidTimeSettings(const QJsonObject &settings)
     return settings.isEmpty();
 }
 
+QJsonObject calendardDefaultSettings()
+{
+    return {
+        {QStringLiteral("defaultView"), QStringLiteral("month")},
+        {QStringLiteral("weekStart"), QStringLiteral("follow-region")},
+        {QStringLiteral("defaultDurationMinutes"), 60},
+    };
+}
+
+bool isValidCalendardSettings(const QJsonObject &settings)
+{
+    if (!hasExactKeys(settings, {QStringLiteral("defaultView"), QStringLiteral("weekStart"),
+                                QStringLiteral("defaultDurationMinutes")})) {
+        return false;
+    }
+    const auto week = settings.value(QStringLiteral("weekStart"));
+    const auto duration = settings.value(QStringLiteral("defaultDurationMinutes"));
+    const auto view = settings.value(QStringLiteral("defaultView"));
+    return view.isString()
+        && QStringList{QStringLiteral("month"), QStringLiteral("week"),
+                       QStringLiteral("day"), QStringLiteral("agenda")}.contains(view.toString())
+        && week.isString()
+        && (week.toString() == QStringLiteral("follow-region")
+            || week.toString() == QStringLiteral("monday")
+            || week.toString() == QStringLiteral("sunday"))
+        && isExactInteger(duration, 30, 120)
+        && duration.toInteger() % 30 == 0;
+}
+
 QJsonObject workspaceSwitcherDefaultSettings()
 {
     return {

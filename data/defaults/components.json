@@ -2,6 +2,16 @@
   "formatVersion": 1,
   "revision": "0",
   "components": {
+    "io.github.coastlinesec.hyprshelld.calendard": {
+      "packageDigest": "5bb3610f39bdbbcaabf4e26998efc8f1d34ff7860f39af9b3a4a47239e14b1dc",
+      "enabled": true,
+      "grantedCapabilities": [],
+      "settings": {
+        "defaultView": "month",
+        "weekStart": "follow-region",
+        "defaultDurationMinutes": 60
+      }
+    },
     "io.github.coastlinesec.hyprshelld.time": {
       "packageDigest": "b65ea18ba90e590f632c1592e3a6d0666c63cd5eba6d1db5c61fe102e69fb2ad",
       "enabled": true,

@@ -28,6 +28,8 @@ qt_add_qml_module(
     URI HyprShelld.Settings
     QML_FILES
         Main.qml
+        AccountProviderIcon.qml
+        AccountProviderPicker.qml
         AdvancedPage.qml
         AnimationCollectionsSummary.qml
         AnimationCurveEditor.qml
@@ -69,6 +71,7 @@ qt_add_qml_module(
         LoginSettingsCard.qml
         SharedTypographyCard.qml
         NightLightCard.qml
+        OnlineAccountsPage.qml
         PermissionsPage.qml
         RuleDecimalField.qml
         RuleOptionalField.qml
@@ -86,7 +89,6 @@ qt_add_qml_module(
         ShellHealthWarning.qml
         ThemeAutomationCard.qml
         ThemeModeSelector.qml
-        TimeInput.qml
         TimePage.qml
         WallpaperPage.qml
         WallpaperBuiltInCard.qml
@@ -100,6 +102,14 @@ qt_add_qml_module(
         WorkspaceRuleSummaryList.qml
         WindowsLayoutPage.qml
         WorkspacesPage.qml
+    RESOURCES
+        providers/google.png
+        providers/microsoft.svg
+        providers/nextcloud.svg
+        providers/fastmail.svg
+        providers/icloud.png
+        providers/yahoo.svg
+        providers/NOTICE.md
 )
 
 target_link_libraries(

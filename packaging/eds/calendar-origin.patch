@@ -1,0 +1,1054 @@
+--- a/src/libedataserver/e-source-webdav.c
++++ b/src/libedataserver/e-source-webdav.c
+@@ -65,6 +65,7 @@
+ 	gchar *resource_path;
+ 	gchar *resource_query;
+ 	gchar *ssl_trust;
++	gchar *hyprshelld_sync_state;
+ 	gboolean avoid_ifmatch;
+ 	gboolean calendar_auto_schedule;
+ 	GUri *uri;
+@@ -87,6 +88,7 @@
+ 	PROP_ORDER,
+ 	PROP_TIMEOUT,
+ 	PROP_LIMIT_DOWNLOAD_DAYS,
++	PROP_HYPRSHELLD_SYNC_STATE,
+ 	N_PROPS
+ };
+ 
+@@ -354,6 +356,24 @@
+ 				E_SOURCE_WEBDAV (object),
+ 				g_value_get_uint (value));
+ 			return;
++
++		case PROP_HYPRSHELLD_SYNC_STATE: {
++			ESourceWebdav *extension = E_SOURCE_WEBDAV (object);
++			const gchar *state = g_value_get_string (value);
++			/* Unknown or oversized values remain fail-closed, never active. */
++			if (!state || strlen (state) > 43)
++				state = "";
++			e_source_extension_property_lock (E_SOURCE_EXTENSION (extension));
++			if (g_strcmp0 (extension->priv->hyprshelld_sync_state, state) == 0) {
++				e_source_extension_property_unlock (E_SOURCE_EXTENSION (extension));
++				return;
++			}
++			g_free (extension->priv->hyprshelld_sync_state);
++			extension->priv->hyprshelld_sync_state = g_strdup (state);
++			e_source_extension_property_unlock (E_SOURCE_EXTENSION (extension));
++			g_object_notify_by_pspec (object, properties[PROP_HYPRSHELLD_SYNC_STATE]);
++			return;
++		}
+ 	}
+ 
+ 	G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+@@ -447,7 +467,13 @@
+ 			g_value_set_uint (
+ 				value,
+ 				e_source_webdav_get_limit_download_days (
+-				E_SOURCE_WEBDAV (object)));
++					E_SOURCE_WEBDAV (object)));
++			return;
++
++		case PROP_HYPRSHELLD_SYNC_STATE:
++			e_source_extension_property_lock (E_SOURCE_EXTENSION (object));
++			g_value_set_string (value, E_SOURCE_WEBDAV (object)->priv->hyprshelld_sync_state);
++			e_source_extension_property_unlock (E_SOURCE_EXTENSION (object));
+ 			return;
+ 	}
+ 
+@@ -467,6 +493,7 @@
+ 	g_free (priv->resource_path);
+ 	g_free (priv->resource_query);
+ 	g_free (priv->ssl_trust);
++	g_free (priv->hyprshelld_sync_state);
+ 
+ 	g_uri_unref (priv->uri);
+ 
+@@ -742,6 +769,14 @@
+ 			G_PARAM_STATIC_STRINGS |
+ 			E_SOURCE_PARAM_SETTING);
+ 
++	/* Downstream, opt-in managed-calendar lifecycle. No effect on other sources.
++	 * A fresh UUID makes a backend acknowledgement distinguishable from a saved
++	 * request or an earlier pause. Missing/invalid state never grants access. */
++	properties[PROP_HYPRSHELLD_SYNC_STATE] = g_param_spec_string (
++		"hyprshelld-sync-state", NULL, NULL, "",
++		G_PARAM_READWRITE | G_PARAM_CONSTRUCT | G_PARAM_EXPLICIT_NOTIFY |
++		G_PARAM_STATIC_STRINGS | E_SOURCE_PARAM_SETTING);
++
+ 	g_object_class_install_properties (object_class, N_PROPS, properties);
+ }
+ 
+@@ -1406,6 +1441,28 @@
+ 
+ 	e_source_extension_property_unlock (E_SOURCE_EXTENSION (extension));
+ 
++	/* Authentication stores an unspecified port as zero. Managed calendar
++	 * transports compare origins exactly, so return the effective HTTPS port
++	 * to every source-derived request, including CalDAV event URLs. Do not
++	 * change the saved source or normalize explicit caller-provided URLs. */
++	if (g_strcmp0 (g_uri_get_scheme (duplicate), "https") == 0 &&
++	    g_uri_get_port (duplicate) == 0) {
++		ESource *source = e_source_extension_ref_source (E_SOURCE_EXTENSION (extension));
++		ESourceAuthentication *authentication;
++		gchar *method;
++
++		authentication = e_source_get_extension (source, E_SOURCE_EXTENSION_AUTHENTICATION);
++		method = e_source_authentication_dup_method (authentication);
++		if (g_strcmp0 (method, "HyprShelld") == 0) {
++			GUri *normalized = soup_uri_copy (duplicate, SOUP_URI_PORT, 443, SOUP_URI_NONE);
++
++			g_uri_unref (duplicate);
++			duplicate = normalized;
++		}
++		g_free (method);
++		g_object_unref (source);
++	}
++
+ 	return duplicate;
+ }
+ 
+--- a/src/libedataserver/e-soup-session.c
++++ b/src/libedataserver/e-soup-session.c
+@@ -52,6 +52,15 @@
+ 	GHashTable *using_auths; /* guarded by the session_lock, gchar *uri ~> gchar *authtype, as set in the SoupAuthManager */
+ 	ESource *source;
+ 	ENamedParameters *credentials;
++	/* Immutable for this session: credentials must not follow endpoint changes. */
++	gboolean confine_calendar_origin;
++	GUri *calendar_origin;
++	gchar *calendar_sync_state;
++	gchar *calendar_source_uri;
++	gint calendar_retired;
++	gint calendar_bound_credentials;
++	gulong calendar_state_handler;
++	gulong calendar_method_handler;
+ 
+ 	gboolean ssl_info_set;
+ 	gchar *ssl_certificate_pem;
+@@ -81,6 +90,101 @@
+ 
+ G_DEFINE_TYPE_WITH_PRIVATE (ESoupSession, e_soup_session, SOUP_TYPE_SESSION)
+ 
++static gboolean
++e_soup_session_calendar_identity_matches (ESoupSession *session)
++{
++	gchar *method, *uri_string;
++	GUri *uri;
++	gboolean matches;
++
++	if (!g_atomic_int_get (&session->priv->calendar_bound_credentials))
++		return TRUE;
++	if (!session->priv->confine_calendar_origin)
++		return FALSE;
++
++	method = e_source_authentication_dup_method (e_source_get_extension (
++		session->priv->source, E_SOURCE_EXTENSION_AUTHENTICATION));
++	uri = e_source_webdav_dup_uri (e_source_get_extension (
++		session->priv->source, E_SOURCE_EXTENSION_WEBDAV_BACKEND));
++	uri_string = uri ? g_uri_to_string (uri) : NULL;
++	matches = g_strcmp0 (method, "HyprShelld") == 0 && uri_string &&
++		g_strcmp0 (uri_string, session->priv->calendar_source_uri) == 0;
++	g_free (method);
++	g_free (uri_string);
++	g_clear_pointer (&uri, g_uri_unref);
++	return matches;
++}
++
++static gboolean
++e_soup_session_check_calendar_uri (ESoupSession *session,
++				    GUri *uri,
++				    GError **error)
++{
++	GUri *origin = session->priv->calendar_origin;
++	gint port;
++
++	if (g_atomic_int_get (&session->priv->calendar_retired)) {
++		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
++			"Calendar network access has been retired");
++		return FALSE;
++	}
++	if (!session->priv->confine_calendar_origin)
++		return TRUE;
++
++	/* A session belongs to exactly one admitted grant. It can never be revived
++	 * by a later resume. Already-issued I/O drains before the backend acks pause. */
++	{
++		gchar *state = NULL;
++		gboolean admitted;
++		g_object_get (e_source_get_extension (session->priv->source, E_SOURCE_EXTENSION_WEBDAV_BACKEND),
++			"hyprshelld-sync-state", &state, NULL);
++		admitted = !g_atomic_int_get (&session->priv->calendar_retired) &&
++			state && g_str_has_prefix (state, "active:") &&
++			g_uuid_string_is_valid (state + 7) &&
++			g_strcmp0 (state, session->priv->calendar_sync_state) == 0 &&
++			e_soup_session_calendar_identity_matches (session);
++		g_free (state);
++		if (!admitted) {
++			g_atomic_int_set (&session->priv->calendar_retired, TRUE);
++			g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
++				"Calendar network access is paused or its grant has changed");
++			return FALSE;
++		}
++	}
++
++	port = uri ? g_uri_get_port (uri) : -1;
++	if (port == -1)
++		port = 443;
++
++	if (origin && uri &&
++	    g_strcmp0 (g_uri_get_scheme (uri), "https") == 0 &&
++	    g_uri_get_host (uri) &&
++	    g_ascii_strcasecmp (g_uri_get_host (origin), g_uri_get_host (uri)) == 0 &&
++	    port == g_uri_get_port (origin) &&
++	    !g_uri_get_userinfo (uri))
++		return TRUE;
++
++	/* Do not include URLs, account names or credentials in this error. */
++	g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
++		"Calendar request is outside its approved HTTPS origin");
++	return FALSE;
++}
++
++static gboolean
++e_soup_session_check_calendar_message (ESoupSession *session,
++					SoupMessage *message,
++					GError **error)
++{
++	if (!e_soup_session_check_calendar_uri (session, soup_message_get_uri (message), error))
++		return FALSE;
++
++	/* Validate Location ourselves before libsoup can replay headers or a body. */
++	if (session->priv->confine_calendar_origin)
++		soup_message_add_flags (message, SOUP_MESSAGE_NO_REDIRECT);
++
++	return TRUE;
++}
++
+ /* Hold the session lock when calling this */
+ static gboolean
+ e_soup_session_auth_already_set_locked (ESoupSession *session,
+@@ -426,6 +530,12 @@
+ 
+ 	g_return_val_if_fail (E_IS_SOUP_SESSION (session), FALSE);
+ 
++	if (!e_soup_session_check_calendar_uri (session, soup_message_get_uri (message), NULL) ||
++	    (session->priv->confine_calendar_origin && soup_auth_is_for_proxy (auth))) {
++		soup_auth_cancel (auth);
++		return FALSE;
++	}
++
+ 	g_mutex_lock (&session->priv->property_lock);
+ 
+ 	if (E_IS_SOUP_AUTH_BEARER (auth)) {
+@@ -496,6 +606,24 @@
+ }
+ 
+ static void
++e_soup_session_calendar_state_changed (GObject *extension,
++				     GParamSpec *pspec,
++				     gpointer user_data)
++{
++	ESoupSession *session = g_weak_ref_get (user_data);
++	gchar *state = NULL;
++	if (!session)
++		return;
++	g_object_get (e_source_get_extension (session->priv->source, E_SOURCE_EXTENSION_WEBDAV_BACKEND),
++		"hyprshelld-sync-state", &state, NULL);
++	if (g_strcmp0 (state, session->priv->calendar_sync_state) != 0 ||
++	    !e_soup_session_calendar_identity_matches (session))
++		g_atomic_int_set (&session->priv->calendar_retired, TRUE);
++	g_free (state);
++	g_object_unref (session);
++}
++
++static void
+ e_soup_session_set_source (ESoupSession *session,
+ 			   ESource *source)
+ {
+@@ -508,8 +636,43 @@
+ 
+ 	if (session->priv->source) {
+ 		ESourceWebdav *extension;
++		ESourceAuthentication *authentication;
++		gchar *method;
+ 
+ 		extension = e_source_get_extension (source, E_SOURCE_EXTENSION_WEBDAV_BACKEND);
++		authentication = e_source_get_extension (source, E_SOURCE_EXTENSION_AUTHENTICATION);
++		method = e_source_authentication_dup_method (authentication);
++		session->priv->confine_calendar_origin = g_strcmp0 (method, "HyprShelld") == 0;
++		g_free (method);
++
++		if (session->priv->confine_calendar_origin) {
++			GUri *uri = e_source_webdav_dup_uri (extension);
++			session->priv->calendar_source_uri = uri ? g_uri_to_string (uri) : NULL;
++			g_object_get (extension, "hyprshelld-sync-state", &session->priv->calendar_sync_state, NULL);
++			session->priv->calendar_state_handler = g_signal_connect_data (extension,
++				"notify", G_CALLBACK (e_soup_session_calendar_state_changed),
++				e_weak_ref_new (session), (GClosureNotify) e_weak_ref_free, 0);
++			session->priv->calendar_method_handler = g_signal_connect_data (authentication,
++				"notify::method", G_CALLBACK (e_soup_session_calendar_state_changed),
++				e_weak_ref_new (session), (GClosureNotify) e_weak_ref_free, 0);
++			{
++				GWeakRef weak;
++				g_weak_ref_init (&weak, session);
++				e_soup_session_calendar_state_changed (G_OBJECT (extension), NULL, &weak);
++				g_weak_ref_clear (&weak);
++			}
++
++			if (uri && g_strcmp0 (g_uri_get_scheme (uri), "https") == 0 &&
++			    g_uri_get_host (uri) && *g_uri_get_host (uri) && !g_uri_get_password (uri)) {
++				/* ESourceWebdav projects the login into URI userinfo and uses
++				 * port zero for an unspecified port. Neither is an origin field. */
++				session->priv->calendar_origin = g_uri_build (SOUP_HTTP_URI_FLAGS,
++					"https", NULL, g_uri_get_host (uri),
++					g_uri_get_port (uri) > 0 ? g_uri_get_port (uri) : 443,
++					"/", NULL, NULL);
++			}
++			g_clear_pointer (&uri, g_uri_unref);
++		}
+ 		e_binding_bind_property (extension, "timeout",
+ 					 session, "timeout",
+ 					 G_BINDING_SYNC_CREATE);
+@@ -595,12 +758,21 @@
+ {
+ 	ESoupSession *session = E_SOUP_SESSION (object);
+ 
++	if (session->priv->calendar_state_handler)
++		g_signal_handler_disconnect (e_source_get_extension (session->priv->source,
++			E_SOURCE_EXTENSION_WEBDAV_BACKEND), session->priv->calendar_state_handler);
++	if (session->priv->calendar_method_handler)
++		g_signal_handler_disconnect (e_source_get_extension (session->priv->source,
++			E_SOURCE_EXTENSION_AUTHENTICATION), session->priv->calendar_method_handler);
+ 	g_clear_error (&session->priv->bearer_auth_error);
+ 	g_clear_object (&session->priv->source);
+ 	g_clear_object (&session->priv->using_bearer_auth);
+ 	g_clear_pointer (&session->priv->credentials, e_named_parameters_free);
+ 	g_clear_pointer (&session->priv->ssl_certificate_pem, g_free);
+ 	g_clear_pointer (&session->priv->using_auths, g_hash_table_unref);
++	g_clear_pointer (&session->priv->calendar_origin, g_uri_unref);
++	g_clear_pointer (&session->priv->calendar_sync_state, g_free);
++	g_clear_pointer (&session->priv->calendar_source_uri, g_free);
+ 
+ 	g_mutex_clear (&session->priv->property_lock);
+ 	g_rec_mutex_clear (&session->priv->session_lock);
+@@ -849,6 +1021,21 @@
+ 
+ 	g_return_if_fail (E_IS_SOUP_SESSION (session));
+ 
++	/* Only the managed CalDAV backend adds this internal construction binding.
++	 * Reject drift even when a changed method would create an unconfined session. */
++	if (credentials && e_named_parameters_exists (credentials, "hsd-source-uri"))
++		g_atomic_int_set (&session->priv->calendar_bound_credentials, TRUE);
++	if (credentials && e_named_parameters_exists (credentials, "hsd-source-uri") &&
++	    (!session->priv->confine_calendar_origin ||
++	     !e_soup_session_calendar_identity_matches (session) ||
++	     g_strcmp0 (session->priv->calendar_source_uri,
++		 e_named_parameters_get (credentials, "hsd-source-uri")) != 0 ||
++	     g_strcmp0 (session->priv->calendar_sync_state,
++		 e_named_parameters_get (credentials, "hsd-sync-state")) != 0)) {
++		g_atomic_int_set (&session->priv->calendar_retired, TRUE);
++		credentials = NULL;
++	}
++
+ 	g_mutex_lock (&session->priv->property_lock);
+ 
+ 	if (e_named_parameters_equal (credentials, session->priv->credentials)) {
+@@ -1436,6 +1623,9 @@
+ 	g_return_val_if_fail (E_IS_SOUP_SESSION (session), FALSE);
+ 	g_return_val_if_fail (SOUP_IS_MESSAGE (message), FALSE);
+ 
++	if (!e_soup_session_check_calendar_message (session, message, error))
++		return FALSE;
++
+ 	if (!e_soup_session_maybe_prepare_auth (session, message, cancellable, error))
+ 		return FALSE;
+ 
+@@ -1464,6 +1654,9 @@
+ 	g_return_val_if_fail (E_IS_SOUP_SESSION (session), FALSE);
+ 	g_return_val_if_fail (SOUP_IS_MESSAGE (message), FALSE);
+ 
++	if (!e_soup_session_check_calendar_message (session, message, error))
++		return FALSE;
++
+ 	g_mutex_lock (&session->priv->property_lock);
+ 	if (session->priv->using_bearer_auth)
+ 		using_bearer_auth = g_object_ref (session->priv->using_bearer_auth);
+@@ -1501,6 +1694,7 @@
+ 	GTlsCertificateFlags certificate_errors;
+ 	gint io_priority;
+ 	gboolean caught_bearer_expired;
++	guint redirect_count;
+ } AsyncSendData;
+ 
+ static void
+@@ -1633,6 +1827,7 @@
+ 	GInputStream *input_stream;
+ 	GError *local_error = NULL;
+ 	gboolean caught_bearer_expired = FALSE;
++	gboolean redirected = FALSE;
+ 
+ 	g_return_if_fail (asd != NULL);
+ 
+@@ -1644,7 +1839,27 @@
+ 	input_stream = soup_session_send_finish (session, result, &local_error);
+ 	message = soup_session_get_async_result_message (session, result);
+ 
+-	if (message) {
++	if (message && input_stream && esession->priv->confine_calendar_origin &&
++	    SOUP_STATUS_IS_REDIRECTION (soup_message_get_status (message))) {
++		const gchar *location = soup_message_headers_get_one (soup_message_get_response_headers (message), "Location");
++
++		if (location) {
++			GUri *uri = g_uri_parse_relative (soup_message_get_uri (message), location, SOUP_HTTP_URI_FLAGS, NULL);
++
++			if (asd->redirect_count >= 30) {
++				g_set_error_literal (&local_error, SOUP_SESSION_ERROR, SOUP_SESSION_ERROR_TOO_MANY_REDIRECTS, _("Too many redirects"));
++			} else if (e_soup_session_check_calendar_uri (esession, uri, &local_error)) {
++				soup_message_set_uri (message, uri);
++				g_signal_emit_by_name (message, "restarted");
++				asd->redirect_count++;
++				redirected = TRUE;
++			}
++			g_clear_pointer (&uri, g_uri_unref);
++			g_clear_object (&input_stream);
++		}
++	}
++
++	if (message && !redirected) {
+ 		if (!SOUP_STATUS_IS_SUCCESSFUL (soup_message_get_status (message))) {
+ 			e_soup_session_store_data_on_message (message, input_stream, NULL);
+ 			g_clear_object (&input_stream);
+@@ -1674,17 +1889,30 @@
+ 		g_mutex_unlock (&esession->priv->property_lock);
+ 	}
+ 
+-	if (caught_bearer_expired) {
++	if (caught_bearer_expired || redirected) {
+ 		g_clear_error (&local_error);
+ 		g_clear_object (&input_stream);
+ 
+ 		g_rec_mutex_lock (&esession->priv->session_lock);
+ 
+-		soup_session_send_async (session, message, asd->io_priority, g_task_get_cancellable (asd->task),
+-			e_soup_session_send_message_ready_cb, asd);
++		if (e_soup_session_check_calendar_message (esession, message, &local_error)) {
++			soup_session_send_async (session, message, asd->io_priority, g_task_get_cancellable (asd->task),
++				e_soup_session_send_message_ready_cb, asd);
++		} else {
++			if (asd->authenticate_id)
++				g_signal_handler_disconnect (message, asd->authenticate_id);
++			if (asd->restarted_id)
++				g_signal_handler_disconnect (message, asd->restarted_id);
++			g_task_return_error (asd->task, local_error);
++			g_object_unref (asd->task);
++		}
+ 
+ 		g_rec_mutex_unlock (&esession->priv->session_lock);
+ 	} else {
++		if (asd->authenticate_id)
++			g_signal_handler_disconnect (message, asd->authenticate_id);
++		if (asd->restarted_id)
++			g_signal_handler_disconnect (message, asd->restarted_id);
+ 		if (local_error) {
+ 			g_task_return_error (asd->task, local_error);
+ 			g_clear_object (&input_stream);
+@@ -1725,6 +1953,7 @@
+ 			     gpointer user_data)
+ {
+ 	AsyncSendData *asd = prepare_data;
++	GError *local_error = NULL;
+ 
+ 	g_return_if_fail (E_IS_SOUP_SESSION (session));
+ 	g_return_if_fail (SOUP_IS_MESSAGE (message));
+@@ -1742,8 +1971,17 @@
+ 
+ 	g_rec_mutex_lock (&session->priv->session_lock);
+ 
+-	soup_session_send_async (SOUP_SESSION (session), message, io_priority, cancellable,
+-		e_soup_session_send_message_ready_cb, asd);
++	if (e_soup_session_check_calendar_message (session, message, &local_error)) {
++		soup_session_send_async (SOUP_SESSION (session), message, io_priority, cancellable,
++			e_soup_session_send_message_ready_cb, asd);
++	} else {
++		if (asd->authenticate_id)
++			g_signal_handler_disconnect (message, asd->authenticate_id);
++		if (asd->restarted_id)
++			g_signal_handler_disconnect (message, asd->restarted_id);
++		g_task_return_error (asd->task, local_error);
++		g_object_unref (asd->task);
++	}
+ 
+ 	g_rec_mutex_unlock (&session->priv->session_lock);
+ }
+@@ -1980,15 +2218,14 @@
+ 
+ 						new_uri = g_uri_parse_relative (soup_message_get_uri (message), new_location, SOUP_HTTP_URI_FLAGS | G_URI_FLAGS_PARSE_RELAXED, NULL);
+ 
+-						soup_message_set_uri (message, new_uri);
+-
+ 						g_clear_object (&input_stream);
+-						g_uri_unref (new_uri);
+-
+-						g_signal_emit_by_name (message, "restarted");
+-
+-						resend_count++;
+-						redirected = TRUE;
++						if (e_soup_session_check_calendar_uri (session, new_uri, &local_error)) {
++							soup_message_set_uri (message, new_uri);
++							g_signal_emit_by_name (message, "restarted");
++							resend_count++;
++							redirected = TRUE;
++						}
++						g_clear_pointer (&new_uri, g_uri_unref);
+ 					}
+ 				}
+ 			}
+--- a/src/calendar/libedata-cal/e-cal-meta-backend.c
++++ b/src/calendar/libedata-cal/e-cal-meta-backend.c
+@@ -65,6 +65,12 @@
+ 	GError *create_cache_error;
+ 	ECalCache *cache;
+ 	ENamedParameters *last_credentials;
++	/* Frozen opt-in scope; state is published only after the serial barrier. */
++	gboolean hyprshelld_managed;
++	gchar *hyprshelld_state; /* property_lock */
++	gchar *hyprshelld_uri; /* bound to the admitted state, property_lock */
++	gboolean hyprshelld_retired; /* sticky for this admitted generation, property_lock */
++	gboolean hyprshelld_retire_pending; /* serial disconnect still required, property_lock */
+ 	GHashTable *view_cancellables;
+ 	GCancellable *refresh_cancellable;	/* Set when refreshing the content */
+ 	GCancellable *source_changed_cancellable; /* Set when processing source changed signal */
+@@ -154,6 +160,153 @@
+ 						  GError **error);
+ 
+ static gboolean
++ecmb_hyprshelld_active_state (const gchar *state)
++{
++	return state && g_str_has_prefix (state, "active:") && g_uuid_string_is_valid (state + 7);
++}
++
++static gchar *
++ecmb_hyprshelld_dup_requested (ECalMetaBackend *meta_backend)
++{
++	gchar *state = NULL;
++	ESource *source = e_backend_get_source (E_BACKEND (meta_backend));
++	g_object_get (e_source_get_extension (source, E_SOURCE_EXTENSION_WEBDAV_BACKEND),
++		"hyprshelld-sync-state", &state, NULL);
++	return state;
++}
++
++static gboolean
++ecmb_hyprshelld_observe_identity (ECalMetaBackend *meta_backend)
++{
++	ESource *source;
++	gchar *method, *uri_string;
++	GUri *uri;
++	gboolean retired = FALSE;
++
++	if (!meta_backend->priv->hyprshelld_managed)
++		return FALSE;
++
++	source = e_backend_get_source (E_BACKEND (meta_backend));
++	method = e_source_authentication_dup_method (e_source_get_extension (source, E_SOURCE_EXTENSION_AUTHENTICATION));
++	uri = e_source_webdav_dup_uri (e_source_get_extension (source, E_SOURCE_EXTENSION_WEBDAV_BACKEND));
++	uri_string = uri ? g_uri_to_string (uri) : NULL;
++	g_mutex_lock (&meta_backend->priv->property_lock);
++	if (ecmb_hyprshelld_active_state (meta_backend->priv->hyprshelld_state) &&
++	    !meta_backend->priv->hyprshelld_retired &&
++	    (g_strcmp0 (method, "HyprShelld") != 0 || !uri_string ||
++	     g_strcmp0 (uri_string, meta_backend->priv->hyprshelld_uri) != 0)) {
++		meta_backend->priv->hyprshelld_retired = TRUE;
++		meta_backend->priv->hyprshelld_retire_pending = TRUE;
++		retired = TRUE;
++	}
++	g_mutex_unlock (&meta_backend->priv->property_lock);
++	g_free (method);
++	g_free (uri_string);
++	g_clear_pointer (&uri, g_uri_unref);
++	return retired;
++}
++
++static gboolean
++ecmb_hyprshelld_admitted (ECalMetaBackend *meta_backend,
++			const ENamedParameters *credentials,
++			GError **error)
++{
++	gchar *requested;
++	gchar *method, *uri_string;
++	GUri *uri;
++	ESource *source;
++	gboolean admitted;
++
++	if (!meta_backend->priv->hyprshelld_managed)
++		return TRUE;
++
++	if (ecmb_hyprshelld_observe_identity (meta_backend))
++		ecmb_schedule_source_changed (meta_backend);
++
++	requested = ecmb_hyprshelld_dup_requested (meta_backend);
++	source = e_backend_get_source (E_BACKEND (meta_backend));
++	method = e_source_authentication_dup_method (e_source_get_extension (source, E_SOURCE_EXTENSION_AUTHENTICATION));
++	uri = e_source_webdav_dup_uri (e_source_get_extension (source, E_SOURCE_EXTENSION_WEBDAV_BACKEND));
++	uri_string = uri ? g_uri_to_string (uri) : NULL;
++	g_mutex_lock (&meta_backend->priv->property_lock);
++	admitted = !meta_backend->priv->hyprshelld_retired &&
++		ecmb_hyprshelld_active_state (requested) &&
++		g_strcmp0 (method, "HyprShelld") == 0 &&
++		uri_string && g_strcmp0 (uri_string, meta_backend->priv->hyprshelld_uri) == 0 &&
++		g_strcmp0 (requested, meta_backend->priv->hyprshelld_state) == 0 &&
++		(!credentials || g_strcmp0 (requested,
++			e_named_parameters_get (credentials, "hsd-sync-state")) == 0);
++	g_mutex_unlock (&meta_backend->priv->property_lock);
++	g_free (method);
++	g_free (uri_string);
++	g_clear_pointer (&uri, g_uri_unref);
++	g_free (requested);
++
++	if (!admitted)
++		g_set_error_literal (error, E_CLIENT_ERROR, E_CLIENT_ERROR_REPOSITORY_OFFLINE,
++			"Calendar network access is paused or its grant has changed");
++	return admitted;
++}
++
++/* Runs on ECalBackend's serial operation queue, never from a source signal.
++ * Earlier operations (including already-issued writes) finish first. The
++ * connect lock also excludes the independent authentication worker. No timer,
++ * source write, or successful Refresh is treated as a quiescence receipt. */
++static void
++ecmb_hyprshelld_reconcile (ECalMetaBackend *meta_backend)
++{
++	gchar *requested, *capabilities;
++	gboolean changed, new_state;
++
++	if (!meta_backend->priv->hyprshelld_managed)
++		return;
++
++	ecmb_hyprshelld_observe_identity (meta_backend);
++	requested = ecmb_hyprshelld_dup_requested (meta_backend);
++	g_mutex_lock (&meta_backend->priv->connect_lock);
++	g_mutex_lock (&meta_backend->priv->property_lock);
++	new_state = g_strcmp0 (requested, meta_backend->priv->hyprshelld_state) != 0;
++	changed = new_state || meta_backend->priv->hyprshelld_retire_pending;
++	if (changed) {
++		meta_backend->priv->hyprshelld_retire_pending = FALSE;
++		g_clear_pointer (&meta_backend->priv->last_credentials, e_named_parameters_free);
++		meta_backend->priv->refresh_after_authenticate = FALSE;
++	}
++	g_mutex_unlock (&meta_backend->priv->property_lock);
++
++	if (changed) {
++		GUri *uri;
++		e_cal_meta_backend_disconnect_sync (meta_backend, NULL, NULL);
++		uri = e_source_webdav_dup_uri (e_source_get_extension (
++			e_backend_get_source (E_BACKEND (meta_backend)), E_SOURCE_EXTENSION_WEBDAV_BACKEND));
++		g_mutex_lock (&meta_backend->priv->property_lock);
++		if (new_state) {
++			g_free (meta_backend->priv->hyprshelld_state);
++			meta_backend->priv->hyprshelld_state = g_strdup (requested);
++			g_free (meta_backend->priv->hyprshelld_uri);
++			meta_backend->priv->hyprshelld_uri = uri ? g_uri_to_string (uri) : NULL;
++			meta_backend->priv->hyprshelld_retired = FALSE;
++		}
++		g_mutex_unlock (&meta_backend->priv->property_lock);
++		g_clear_pointer (&uri, g_uri_unref);
++	}
++	g_mutex_unlock (&meta_backend->priv->connect_lock);
++	g_free (requested);
++
++	if (changed) {
++		capabilities = e_cal_backend_get_backend_property (E_CAL_BACKEND (meta_backend),
++			CLIENT_BACKEND_PROPERTY_CAPABILITIES);
++		e_cal_backend_notify_property_changed (E_CAL_BACKEND (meta_backend),
++			CLIENT_BACKEND_PROPERTY_CAPABILITIES, capabilities);
++		g_free (capabilities);
++		g_mutex_lock (&meta_backend->priv->wait_credentials_lock);
++		meta_backend->priv->wait_credentials_stamp++;
++		g_cond_broadcast (&meta_backend->priv->wait_credentials_cond);
++		g_mutex_unlock (&meta_backend->priv->wait_credentials_lock);
++	}
++}
++
++static gboolean
+ ecmb_is_power_saver_enabled (void)
+ {
+ #ifdef HAVE_GPOWERPROFILEMONITOR
+@@ -897,13 +1050,16 @@
+ 
+ 	meta_backend = E_CAL_META_BACKEND (cal_backend);
+ 
++	ecmb_hyprshelld_reconcile (meta_backend);
++
+ 	g_mutex_lock (&meta_backend->priv->property_lock);
+ 	ecmb_ensure_refresh_timeout_set_locked (meta_backend);
+ 	g_mutex_unlock (&meta_backend->priv->property_lock);
+ 
+ 	g_signal_emit (meta_backend, signals[SOURCE_CHANGED], 0, NULL);
+ 
+-	if (e_cal_meta_backend_requires_reconnect (meta_backend) &&
++	if (ecmb_hyprshelld_admitted (meta_backend, NULL, NULL) &&
++	    e_cal_meta_backend_requires_reconnect (meta_backend) &&
+ 	    (e_backend_get_online (E_BACKEND (meta_backend)) || e_backend_is_destination_reachable (E_BACKEND (meta_backend), cancellable, NULL))) {
+ 		gboolean can_refresh;
+ 
+@@ -921,6 +1077,19 @@
+ 		g_clear_object (&meta_backend->priv->source_changed_cancellable);
+ 
+ 	g_mutex_unlock (&meta_backend->priv->property_lock);
++
++	/* A token may have changed while this coalesced operation was running. */
++	if (meta_backend->priv->hyprshelld_managed) {
++		gchar *requested = ecmb_hyprshelld_dup_requested (meta_backend);
++		gboolean changed;
++		g_mutex_lock (&meta_backend->priv->property_lock);
++		changed = meta_backend->priv->hyprshelld_retire_pending ||
++			g_strcmp0 (requested, meta_backend->priv->hyprshelld_state) != 0;
++		g_mutex_unlock (&meta_backend->priv->property_lock);
++		g_free (requested);
++		if (changed)
++			ecmb_schedule_source_changed (meta_backend);
++	}
+ }
+ 
+ static void
+@@ -1338,10 +1507,12 @@
+ 		e_source_webdav_unset_temporary_ssl_trust (webdav_extension);
+ 	}
+ 
++	ecmb_hyprshelld_reconcile (meta_backend);
++
+ 	if (e_cal_meta_backend_get_ever_connected (meta_backend)) {
+ 		e_cal_backend_set_writable (E_CAL_BACKEND (meta_backend),
+ 			e_cal_meta_backend_get_connected_writable (meta_backend));
+-	} else {
++	} else if (ecmb_hyprshelld_admitted (meta_backend, NULL, NULL)) {
+ 		if (!e_cal_meta_backend_ensure_connected_sync (meta_backend, cancellable, error)) {
+ 			g_mutex_lock (&meta_backend->priv->property_lock);
+ 			meta_backend->priv->refresh_after_authenticate = TRUE;
+@@ -1368,6 +1539,9 @@
+ 	meta_backend = E_CAL_META_BACKEND (sync_backend);
+ 	backend = E_BACKEND (meta_backend);
+ 
++	if (!ecmb_hyprshelld_admitted (meta_backend, NULL, error))
++		return;
++
+ 	if (!e_backend_get_online (backend) &&
+ 	    e_backend_is_destination_reachable (backend, cancellable, NULL))
+ 		e_backend_set_online (backend, TRUE);
+@@ -3009,7 +3183,22 @@
+ 
+ 		return prop_value;
+ 	} else if (g_str_equal (prop_name, CLIENT_BACKEND_PROPERTY_CAPABILITIES)) {
+-		return g_strdup (e_cal_meta_backend_get_capabilities (E_CAL_META_BACKEND (cal_backend)));
++		ECalMetaBackend *meta_backend = E_CAL_META_BACKEND (cal_backend);
++		GString *caps = g_string_new (e_cal_meta_backend_get_capabilities (meta_backend));
++		if (meta_backend->priv->hyprshelld_managed) {
++			gchar *requested = ecmb_hyprshelld_dup_requested (meta_backend);
++			gboolean active_admitted = ecmb_hyprshelld_admitted (meta_backend, NULL, NULL);
++			g_string_append (caps, ",hsd-calendar-policy-v1");
++			g_mutex_lock (&meta_backend->priv->property_lock);
++			if (requested && g_strcmp0 (requested, meta_backend->priv->hyprshelld_state) == 0 &&
++			    (active_admitted ||
++			     (g_str_has_prefix (requested, "paused:") && g_uuid_string_is_valid (requested + 7)))) {
++				g_string_append_printf (caps, ",hsd-%.*s-%s", 6, requested, requested + 7);
++			}
++			g_mutex_unlock (&meta_backend->priv->property_lock);
++			g_free (requested);
++		}
++		return g_string_free (caps, FALSE);
+ 	}
+ 
+ 	/* Chain up to parent's method. */
+@@ -3084,6 +3273,9 @@
+ 
+ 	meta_backend = E_CAL_META_BACKEND (backend);
+ 
++	if (!ecmb_hyprshelld_admitted (meta_backend, credentials, error))
++		return E_SOURCE_AUTHENTICATION_ERROR;
++
+ 	if (!e_backend_get_online (backend) &&
+ 	    !e_backend_is_destination_reachable (backend, cancellable, NULL)) {
+ 		g_set_error_literal (error, E_CLIENT_ERROR, E_CLIENT_ERROR_REPOSITORY_OFFLINE,
+@@ -3100,6 +3292,10 @@
+ 	g_mutex_lock (&meta_backend->priv->connect_lock);
+ 
+ 	/* Always disconnect first, then provide new credentials. */
++	if (!ecmb_hyprshelld_admitted (meta_backend, credentials, error)) {
++		g_mutex_unlock (&meta_backend->priv->connect_lock);
++		return E_SOURCE_AUTHENTICATION_ERROR;
++	}
+ 	e_cal_meta_backend_disconnect_sync (meta_backend, cancellable, NULL);
+ 
+ 	e_source_set_connection_status (e_backend_get_source (backend), E_SOURCE_CONNECTION_STATUS_CONNECTING);
+@@ -3107,6 +3303,12 @@
+ 	success = e_cal_meta_backend_connect_sync (meta_backend, credentials, &auth_result,
+ 		out_certificate_pem, out_certificate_errors, cancellable, error);
+ 
++	if (success && !ecmb_hyprshelld_admitted (meta_backend, credentials, error)) {
++		e_cal_meta_backend_disconnect_sync (meta_backend, NULL, NULL);
++		success = FALSE;
++		auth_result = E_SOURCE_AUTHENTICATION_ERROR;
++	}
++
+ 	if (success) {
+ 		ecmb_update_connection_values (meta_backend);
+ 		auth_result = E_SOURCE_AUTHENTICATION_ACCEPTED;
+@@ -3121,8 +3323,6 @@
+ 			E_SOURCE_CONNECTION_STATUS_SSL_FAILED :
+ 			E_SOURCE_CONNECTION_STATUS_DISCONNECTED);
+ 	}
+-	g_mutex_unlock (&meta_backend->priv->connect_lock);
+-
+ 	g_mutex_lock (&meta_backend->priv->property_lock);
+ 
+ 	e_named_parameters_free (meta_backend->priv->last_credentials);
+@@ -3136,6 +3336,9 @@
+ 	}
+ 
+ 	g_mutex_unlock (&meta_backend->priv->property_lock);
++	/* Publishing retained credentials is part of authentication, and must finish
++	 * before a pause barrier can retire them and acknowledge quiescence. */
++	g_mutex_unlock (&meta_backend->priv->connect_lock);
+ 
+ 	g_mutex_lock (&meta_backend->priv->wait_credentials_lock);
+ 	meta_backend->priv->wait_credentials_stamp++;
+@@ -3155,6 +3358,10 @@
+ 
+ 	g_return_if_fail (E_IS_CAL_META_BACKEND (meta_backend));
+ 
++	/* Observe before coalescing: restoring the tuple cannot revive a retired
++	 * generation while its serial disconnect is still queued. */
++	ecmb_hyprshelld_observe_identity (meta_backend);
++
+ 	g_mutex_lock (&meta_backend->priv->property_lock);
+ 
+ 	if (meta_backend->priv->source_changed_cancellable) {
+@@ -3298,6 +3505,19 @@
+ 
+ 	backend = E_BACKEND (meta_backend);
+ 
++	/* Managed credentials are supplied only after an acknowledged policy
++	 * generation. Waiting here holds the serial queue ahead of that barrier,
++	 * preventing both recovery and pause after an authentication failure.
++	 * Notify the authority, but preserve the operation's original failure;
++	 * a later authorized retry must not silently replay an uncertain write. */
++	if (meta_backend->priv->hyprshelld_managed) {
++		e_backend_credentials_required_sync (backend, reason, certificate_pem,
++			certificate_errors, op_error, cancellable, &local_error);
++		g_clear_error (&local_error);
++		g_free (certificate_pem);
++		return FALSE;
++	}
++
+ 	g_mutex_lock (&meta_backend->priv->wait_credentials_lock);
+ 
+ 	if (wait_credentials_stamp != meta_backend->priv->wait_credentials_stamp ||
+@@ -3427,6 +3647,22 @@
+ 	/* Chain up to parent's method. */
+ 	G_OBJECT_CLASS (e_cal_meta_backend_parent_class)->constructed (object);
+ 
++	{
++		ESource *source = e_backend_get_source (E_BACKEND (meta_backend));
++		if (e_source_has_extension (source, E_SOURCE_EXTENSION_CALENDAR) &&
++		    e_source_has_extension (source, E_SOURCE_EXTENSION_AUTHENTICATION) &&
++		    e_source_has_extension (source, E_SOURCE_EXTENSION_WEBDAV_BACKEND)) {
++			gchar *method = e_source_authentication_dup_method (
++				e_source_get_extension (source, E_SOURCE_EXTENSION_AUTHENTICATION));
++			gchar *name = e_source_backend_dup_backend_name (
++				e_source_get_extension (source, E_SOURCE_EXTENSION_CALENDAR));
++			meta_backend->priv->hyprshelld_managed =
++				g_strcmp0 (method, "HyprShelld") == 0 && g_strcmp0 (name, "caldav") == 0;
++			g_free (method);
++			g_free (name);
++		}
++	}
++
+ 	meta_backend->priv->current_online_state = e_backend_get_online (E_BACKEND (meta_backend));
+ 
+ 	meta_backend->priv->notify_online_id = g_signal_connect (meta_backend, "notify::online",
+@@ -3528,6 +3764,8 @@
+ 	g_clear_pointer (&meta_backend->priv->authentication_proxy_uid, g_free);
+ 	g_clear_pointer (&meta_backend->priv->authentication_credential_name, g_free);
+ 	g_clear_pointer (&meta_backend->priv->webdav_parsed_uri, g_uri_unref);
++	g_clear_pointer (&meta_backend->priv->hyprshelld_state, g_free);
++	g_clear_pointer (&meta_backend->priv->hyprshelld_uri, g_free);
+ 
+ 	g_mutex_clear (&meta_backend->priv->connect_lock);
+ 	g_mutex_clear (&meta_backend->priv->property_lock);
+@@ -4582,6 +4820,9 @@
+ 
+ 	backend = E_BACKEND (meta_backend);
+ 
++	if (!ecmb_hyprshelld_admitted (meta_backend, NULL, error))
++		return FALSE;
++
+ 	if (!e_backend_get_online (backend) &&
+ 	    e_backend_is_destination_reachable (backend, cancellable, NULL))
+ 		e_backend_set_online (backend, TRUE);
+@@ -4599,6 +4840,13 @@
+ 
+ 	g_mutex_lock (&meta_backend->priv->connect_lock);
+ 
++	if (!ecmb_hyprshelld_admitted (meta_backend,
++		meta_backend->priv->hyprshelld_managed && e_named_parameters_count (credentials) ? credentials : NULL, error)) {
++		g_mutex_unlock (&meta_backend->priv->connect_lock);
++		e_named_parameters_free (credentials);
++		return FALSE;
++	}
++
+ 	source = e_backend_get_source (backend);
+ 
+ 	if (e_source_get_connection_status (source) != E_SOURCE_CONNECTION_STATUS_CONNECTED)
+@@ -4992,6 +5240,7 @@
+ 	gboolean success;
+ 	gulong status_handler_id;
+ 	GCancellable *use_cancellable;
++	ENamedParameters *bound_credentials = NULL;
+ 
+ 	g_return_val_if_fail (E_IS_CAL_META_BACKEND (meta_backend), FALSE);
+ 
+@@ -4999,11 +5248,28 @@
+ 	g_return_val_if_fail (klass != NULL, FALSE);
+ 	g_return_val_if_fail (klass->connect_sync != NULL, FALSE);
+ 
++	if (meta_backend->priv->hyprshelld_managed) {
++		if (!ecmb_hyprshelld_admitted (meta_backend,
++			credentials && e_named_parameters_count (credentials) ? credentials : NULL, error)) {
++			*out_auth_result = E_SOURCE_AUTHENTICATION_UNKNOWN;
++			return FALSE;
++		}
++		/* Bind session construction to the already-admitted source tuple. Source
++		 * edits between this check and CalDAV construction cannot retarget a grant. */
++		bound_credentials = e_named_parameters_new_clone (credentials);
++		g_mutex_lock (&meta_backend->priv->property_lock);
++		e_named_parameters_set (bound_credentials, "hsd-source-uri", meta_backend->priv->hyprshelld_uri);
++		e_named_parameters_set (bound_credentials, "hsd-sync-state", meta_backend->priv->hyprshelld_state);
++		g_mutex_unlock (&meta_backend->priv->property_lock);
++		credentials = bound_credentials;
++	}
++
+ 	use_cancellable = camel_operation_new_proxy (cancellable);
+ 	status_handler_id = g_signal_connect (use_cancellable, "status",
+ 		G_CALLBACK (e_cal_meta_backend_notify_status_cb), meta_backend);
+ 
+ 	success = klass->connect_sync (meta_backend, credentials, out_auth_result, out_certificate_pem, out_certificate_errors, use_cancellable, error);
++	e_named_parameters_free (bound_credentials);
+ 
+ 	if (status_handler_id)
+ 		g_signal_handler_disconnect (use_cancellable, status_handler_id);
+--- a/src/calendar/backends/caldav/e-cal-backend-caldav.c
++++ b/src/calendar/backends/caldav/e-cal-backend-caldav.c
+@@ -2510,6 +2510,7 @@
+ 		ECalBackendCalDAV *cbdav = E_CAL_BACKEND_CALDAV (backend);
+ 		GString *caps;
+ 		gchar *usermail;
++		gchar *parent_caps;
+ 
+ 		caps = g_string_new (
+ 			E_CAL_STATIC_CAPABILITY_NO_THISANDPRIOR ","
+@@ -2518,7 +2519,10 @@
+ 			E_CAL_STATIC_CAPABILITY_COMPONENT_COLOR ","
+ 			E_CAL_STATIC_CAPABILITY_TASK_ESTIMATED_DURATION);
+ 		g_string_append_c (caps, ',');
+-		g_string_append (caps, e_cal_meta_backend_get_capabilities (E_CAL_META_BACKEND (backend)));
++		parent_caps = E_CAL_BACKEND_CLASS (e_cal_backend_caldav_parent_class)->impl_get_backend_property (
++			backend, CLIENT_BACKEND_PROPERTY_CAPABILITIES);
++		g_string_append (caps, parent_caps);
++		g_free (parent_caps);
+ 
+ 		usermail = ecb_caldav_get_usermail (cbdav);
+ 		if (!usermail || !*usermail)
+--- a/src/libebackend/e-backend.c
++++ b/src/libebackend/e-backend.c
+@@ -55,6 +55,7 @@
+ 	GSocketConnectable *connectable;
+ 	gboolean online;
+ 	gboolean tried_with_empty_credentials;
++	gboolean hyprshelld_caldav;
+ 
+ 	GNetworkMonitor *network_monitor;
+ 	gulong network_changed_handler_id;
+@@ -422,6 +423,15 @@
+ 
+ 	source = e_backend_get_source (thread_data->backend);
+ 
++	/* Managed CalDAV authentication is generation-bound. Its backend owns
++	 * connection status and credential policy under its quiescence lock;
++	 * this wrapper must not publish a stale status or prompt after it returns. */
++	if (thread_data->backend->priv->hyprshelld_caldav) {
++		e_backend_authenticate_sync (thread_data->backend, thread_data->credentials,
++			&certificate_pem, &certificate_errors, thread_data->cancellable, &local_error);
++		goto exit;
++	}
++
+ 	e_source_set_connection_status (source, E_SOURCE_CONNECTION_STATUS_CONNECTING);
+ 
+ 	/* Update the SSL trust transparently. */
+@@ -527,6 +537,7 @@
+ 		e_source_set_connection_status (source, E_SOURCE_CONNECTION_STATUS_DISCONNECTED);
+ 	}
+ 
++ exit:
+ 	g_free (certificate_pem);
+ 	g_clear_error (&local_error);
+ 
+@@ -716,9 +727,26 @@
+ 		G_CALLBACK (backend_network_changed_cb), backend);
+ 	backend->priv->network_changed_handler_id = handler_id;
+ 
++	source = e_backend_get_source (backend);
++	if (e_source_has_extension (source, E_SOURCE_EXTENSION_CALENDAR) &&
++	    e_source_has_extension (source, E_SOURCE_EXTENSION_WEBDAV_BACKEND) &&
++	    e_source_has_extension (source, E_SOURCE_EXTENSION_AUTHENTICATION)) {
++		ESourceBackend *calendar_extension;
++		ESourceAuthentication *authentication_extension;
++		gchar *backend_name, *method;
++
++		calendar_extension = e_source_get_extension (source, E_SOURCE_EXTENSION_CALENDAR);
++		authentication_extension = e_source_get_extension (source, E_SOURCE_EXTENSION_AUTHENTICATION);
++		backend_name = e_source_backend_dup_backend_name (calendar_extension);
++		method = e_source_authentication_dup_method (authentication_extension);
++		backend->priv->hyprshelld_caldav =
++			g_strcmp0 (backend_name, "caldav") == 0 && g_strcmp0 (method, "HyprShelld") == 0;
++		g_free (backend_name);
++		g_free (method);
++	}
++
+ 	/* Get an initial GSocketConnectable from the data
+ 	 * source's [Authentication] extension, if present. */
+-	source = e_backend_get_source (backend);
+ 	extension_name = E_SOURCE_EXTENSION_AUTHENTICATION;
+ 	if (e_source_has_extension (source, extension_name)) {
+ 		ESourceAuthentication *extension;
+--- a/src/libebackend/e-server-side-source.c
++++ b/src/libebackend/e-server-side-source.c
+@@ -1173,6 +1173,29 @@
+ 		&priv->node, G_POST_ORDER, G_TRAVERSE_ALL, -1,
+ 		(GNodeTraverseFunc) server_side_source_traverse_cb, &queue);
+ 
++	/* Managed calendar disconnect parks the original source/cache. Removing it
++	 * would send pending edits/deletion intent to expiring cache trash. Refuse
++	 * before unexporting anything, including removal via an ancestor source. */
++	for (link = g_queue_peek_head_link (&queue); link; link = link->next) {
++		ESource *child = E_SOURCE (link->data);
++		if (e_source_has_extension (child, E_SOURCE_EXTENSION_CALENDAR) &&
++		    e_source_has_extension (child, E_SOURCE_EXTENSION_WEBDAV_BACKEND) &&
++		    e_source_has_extension (child, E_SOURCE_EXTENSION_AUTHENTICATION)) {
++			gchar *method = e_source_authentication_dup_method (
++				e_source_get_extension (child, E_SOURCE_EXTENSION_AUTHENTICATION));
++			gchar *name = e_source_backend_dup_backend_name (
++				e_source_get_extension (child, E_SOURCE_EXTENSION_CALENDAR));
++			gboolean managed = g_strcmp0 (method, "HyprShelld") == 0 && g_strcmp0 (name, "caldav") == 0;
++			g_free (method);
++			g_free (name);
++			if (managed) {
++				g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
++					"Managed calendar data is retained; pause calendar sharing instead of removing its source");
++				goto exit;
++			}
++		}
++	}
++
+ 	/* Unexport the object and its descendants. */
+ 	server = E_SOURCE_REGISTRY_SERVER (priv->server);
+ 	e_source_registry_server_remove_source (server, source);

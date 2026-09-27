@@ -1,0 +1,1376 @@
+#include "accountsd/accounts_service.h"
+#include "accountsd/nextcloud_provider.h"
+#include "accountsd/google_provider.h"
+#include "accountsd/microsoft_provider.h"
+#include "accountsd/fastmail_provider.h"
+#include "accountsd/caldav_provider.h"
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QMutex>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QUuid>
+#include <QtTest>
+#include <atomic>
+#include <cerrno>
+#include <sys/stat.h>
+
+namespace {
+std::atomic<bool> failNextDirectorySync{false};
+std::atomic<int> injectedDirectoryFailures{0};
+}
+
+extern "C" int __real_fsync(int fd);
+extern "C" int __wrap_fsync(int fd) {
+    struct stat state {};
+    if (failNextDirectorySync.load() && ::fstat(fd, &state) == 0
+        && S_ISDIR(state.st_mode) && failNextDirectorySync.exchange(false)) {
+        ++injectedDirectoryFailures;
+        errno = EIO;
+        return -1;
+    }
+    return __real_fsync(fd);
+}
+
+using namespace HyprShelld;
+using namespace HyprShelld::Accounts;
+namespace {
+QString requestId() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
+class HeldReply final : public QNetworkReply {
+public:
+    HeldReply(const QNetworkRequest &request, QObject *parent) : QNetworkReply(parent) {
+        setRequest(request); setUrl(request.url()); open(QIODevice::ReadOnly);
+    }
+    void abort() override { setError(OperationCanceledError, "cancelled"); setFinished(true); emit finished(); }
+    qint64 readData(char *, qint64) override { return -1; }
+};
+class NoNetwork final : public QNetworkAccessManager {
+public:
+    QList<QNetworkRequest> requests;
+private:
+    QNetworkReply *createRequest(Operation, const QNetworkRequest &request, QIODevice *) override {
+        requests.append(request);
+        return new HeldReply(request, this);
+    }
+};
+class FakeVault final : public CredentialVault {
+public:
+    std::atomic<VaultStatus> state{VaultStatus::Ready};
+    std::atomic<VaultStatus> removeState{VaultStatus::Ready};
+    std::atomic<bool> holdWrite{false}, writing{false};
+    std::atomic<int> calls{0};
+    QMutex mutex;
+    QHash<QString, Credential> items;
+    static QString key(const CredentialReference &ref) { return ref.accountId + '/' + ref.generation; }
+    VaultStatus ensureReady(bool, GCancellable *) override { ++calls; return state.load(); }
+    VaultResult read(const CredentialReference &ref, bool, GCancellable *) override {
+        ++calls; QMutexLocker lock(&mutex);
+        if (state != VaultStatus::Ready) return {state.load(), {}};
+        if (!items.contains(key(ref))) return {VaultStatus::NotFound, {}};
+        return {VaultStatus::Ready, items.value(key(ref))};
+    }
+    VaultStatus write(const CredentialReference &ref, const Credential &value, bool, GCancellable *) override {
+        ++calls; writing = true;
+        while (holdWrite) QThread::msleep(1);
+        QMutexLocker lock(&mutex);
+        if (state != VaultStatus::Ready) return state.load();
+        items.insert(key(ref), value);
+        return VaultStatus::Ready;
+    }
+    VaultStatus remove(const CredentialReference &ref, bool, GCancellable *) override {
+        ++calls; QMutexLocker lock(&mutex);
+        if (state != VaultStatus::Ready) return state.load();
+        if (removeState != VaultStatus::Ready) return removeState.load();
+        items.remove(key(ref)); return VaultStatus::Ready;
+    }
+    VaultStatus removeAccount(const QString &accountId, bool, GCancellable *) override {
+        ++calls; QMutexLocker lock(&mutex);
+        if (state != VaultStatus::Ready) return state.load();
+        items.removeIf([&](const auto &item) { return item.key().startsWith(accountId + '/'); });
+        return VaultStatus::Ready;
+    }
+    int size() { QMutexLocker lock(&mutex); return items.size(); }
+};
+}
+
+class AccountsServiceTest final : public QObject {
+    Q_OBJECT
+    QTemporaryDir directory_;
+    std::unique_ptr<NoNetwork> network_;
+    std::unique_ptr<NextcloudProvider> provider_;
+    std::unique_ptr<GoogleProvider> google_;
+    std::unique_ptr<MicrosoftProvider> microsoft_;
+    std::unique_ptr<FastmailProvider> fastmail_;
+    std::unique_ptr<CalDavProvider> caldav_;
+    std::shared_ptr<FakeVault> vault_;
+    std::unique_ptr<AccountsService> service_;
+    QString path_;
+    QJsonArray accounts() { return QJsonDocument::fromJson(service_->GetSnapshot().toUtf8()).object()["accounts"].toArray(); }
+    void createService() {
+        service_ = std::make_unique<AccountsService>(QDBusConnection("no-session"), path_, vault_, provider_.get(), nullptr, google_.get(), microsoft_.get(), fastmail_.get(), caldav_.get());
+    }
+    static CalDavDiscovery calendarDiscovery(const QString &preset = "caldav", const QString &identity = "alice") {
+        const auto server = CalDavProvider::canonicalServer(preset,
+            preset == "nextcloud" ? "https://cloud.example/nextcloud"
+            : preset == "caldav" ? "https://calendar.example" : QString());
+        return {server, server + "/principals/" + identity + '/', server + "/calendars/" + identity + '/',
+            {{server + "/calendars/" + identity + "/personal/", "Personal"}}};
+    }
+    void addCalendar(const QString &preset = "caldav", const QString &identity = "alice", const QString &reconnect = {}) {
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        const auto discovery = calendarDiscovery(preset, identity);
+        QVERIFY(service_->BeginCalDav(requestId(), preset, discovery.server,
+            "calendar-login@example.test", "sentinel-calendar-app-password", reconnect));
+        QTRY_VERIFY(caldav_->busy());
+        caldav_->cancel();
+        emit caldav_->discovered(discovery);
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+    }
+    void attachCalendars(const AccountRecord &account, const QString &identity = "alice") {
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        const bool fastmail = account.providerId == "fastmail";
+        QVERIFY(service_->ConnectCalendars(requestId(), account.id,
+            fastmail ? "calendar-login@example.test" : QString(),
+            fastmail ? "sentinel-calendar-app-password" : QString()));
+        QTRY_VERIFY(caldav_->busy());
+        caldav_->cancel();
+        emit caldav_->discovered(calendarDiscovery(account.providerId, identity));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+    }
+    static Credential fastmailCredential() {
+        Credential credential;
+        credential.providerId = "fastmail";
+        credential.refreshToken = "sentinel-fastmail-refresh";
+        credential.issuer = "https://api.fastmail.com";
+        return credential;
+    }
+    void addFastmail(const QString &identity = "u-alice") {
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginFastmail(requestId(), {}));
+        QTRY_VERIFY(fastmail_->busy());
+        fastmail_->cancel();
+        emit fastmail_->authenticated(identity, "alice@example.test", false, {"urn:ietf:params:jmap:core"}, fastmailCredential());
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+    }
+    static Credential microsoftCredential() {
+        Credential credential;
+        credential.providerId = "microsoft";
+        credential.refreshToken = "sentinel-microsoft-refresh";
+        credential.oidcNonce = QString(43, u'n');
+        credential.issuer = "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0";
+        return credential;
+    }
+    void addMicrosoft(const QString &subject = "subject-alice", Credential credential = microsoftCredential()) {
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginMicrosoft(requestId(), {}));
+        QTRY_VERIFY(microsoft_->busy());
+        microsoft_->cancel();
+        emit microsoft_->authenticated(subject, "alice@example.test", false, {"openid", "profile", "email"}, credential);
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+    }
+    static Credential googleCredential() {
+        Credential credential;
+        credential.providerId = "google";
+        credential.refreshToken = "sentinel-google-refresh";
+        credential.dpopKey = GoogleCrypto::generateDpopPrivateKey();
+        credential.oidcNonce = QString::fromLatin1(GoogleCrypto::randomUrlToken());
+        credential.issuer = "https://accounts.google.com";
+        return credential;
+    }
+    void addGoogle(const QString &subject = "subject-alice") {
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginGoogle(requestId(), {}));
+        QTRY_VERIFY(google_->busy());
+        google_->cancel();
+        emit google_->authenticated(subject, "alice@example.test", true, {"openid", "email"}, googleCredential());
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+    }
+    void add(const QString &identity = "alice", const QString &reconnect = {}) {
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginNextcloud(requestId(), "https://cloud.example/nextcloud", reconnect));
+        QTRY_VERIFY(provider_->busy());
+        provider_->cancel();
+        emit provider_->authenticated("https://cloud.example/nextcloud", "login-alice", "sentinel-account-secret", identity, "Alice");
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+    }
+
+private slots:
+    void init() {
+        failNextDirectorySync = false;
+        injectedDirectoryFailures = 0;
+        QVERIFY(directory_.isValid());
+        path_ = directory_.filePath(requestId() + "/accounts.json");
+        network_ = std::make_unique<NoNetwork>();
+        provider_ = std::make_unique<NextcloudProvider>(network_.get(), NextcloudProvider::Options{});
+        GoogleProvider::Options googleOptions;
+        googleOptions.clientId = "synthetic-client.apps.googleusercontent.com";
+        google_ = std::make_unique<GoogleProvider>(network_.get(), googleOptions);
+        MicrosoftProvider::Options microsoftOptions;
+        microsoftOptions.clientId = "11111111-2222-3333-4444-555555555555";
+        microsoft_ = std::make_unique<MicrosoftProvider>(network_.get(), microsoftOptions);
+        FastmailProvider::Options fastmailOptions;
+        fastmailOptions.clientId = "synthetic-fastmail-client";
+        fastmail_ = std::make_unique<FastmailProvider>(network_.get(), fastmailOptions);
+        caldav_ = std::make_unique<CalDavProvider>(network_.get(), CalDavProvider::Options{});
+        vault_ = std::make_shared<FakeVault>();
+        createService();
+    }
+    void cleanup() {
+        failNextDirectorySync = false;
+        vault_->holdWrite = false;
+        service_.reset(); provider_.reset(); google_.reset(); microsoft_.reset(); fastmail_.reset(); caldav_.reset(); network_.reset();
+    }
+
+    void readsNeverTouchVaultOrProvider() {
+        QCOMPARE(accounts().size(), 0);
+        QCOMPARE(vault_->calls.load(), 0);
+        QVERIFY(!provider_->busy());
+        QVERIFY(!QFile::exists(path_));
+    }
+    void calendarAccountsRetainCheckedMetadataAndRestartWithoutDiscovery_data() {
+        QTest::addColumn<QString>("preset");
+        for (const auto &preset : {"icloud", "yahoo", "fastmail", "caldav"})
+            QTest::newRow(preset) << QString::fromLatin1(preset);
+    }
+    void calendarAccountsRetainCheckedMetadataAndRestartWithoutDiscovery() {
+        QFETCH(QString, preset);
+        addCalendar(preset);
+        auto saved = AccountStore(path_).load().snapshot;
+        QCOMPARE(saved.accounts.size(), 1);
+        const auto account = saved.accounts[0];
+        QVERIFY(account.calendar.has_value());
+        QCOMPARE(account.providerId, preset);
+        QCOMPARE(account.identity, calendarDiscovery(preset).principalUrl);
+        QCOMPARE(account.credentialGeneration, account.calendar->credentialGeneration);
+        QVERIFY(account.clientId.isEmpty());
+        QVERIFY(account.grantedScopes.isEmpty());
+        QVERIFY(!account.emailVerified);
+        QVERIFY(!account.renewalPending);
+        QCOMPARE(vault_->size(), 1);
+        const auto secret = vault_->items.value(FakeVault::key({account.id, account.credentialGeneration}));
+        QCOMPARE(secret.providerId, QString("caldav"));
+        QCOMPARE(secret.issuer, account.server);
+        QCOMPARE(secret.password, QByteArray("sentinel-calendar-app-password"));
+        QVERIFY(secret.refreshToken.isEmpty());
+        QVERIFY(accounts()[0].toObject()["calendarOnly"].toBool());
+        QCOMPARE(accounts()[0].toObject()["calendarStatus"].toString(), QString("connected"));
+        QVERIFY(!service_->GetSnapshot().contains("sentinel-calendar-app-password"));
+        QVERIFY(!service_->GetSnapshot().contains(account.credentialGeneration));
+        QFile file(path_); QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(!file.readAll().contains("sentinel-calendar-app-password"));
+
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->CheckAccount(requestId(), account.id));
+        QTRY_VERIFY(caldav_->busy());
+        QCOMPARE(network_->requests.last().rawHeader("Authorization"),
+            QByteArray("Basic ") + QByteArray("calendar-login@example.test:sentinel-calendar-app-password").toBase64());
+        QVERIFY(!fastmail_->busy());
+        caldav_->cancel();
+        auto discovered = calendarDiscovery(preset);
+        discovered.calendars[0].displayName = "Renamed calendar";
+        emit caldav_->discovered(discovered);
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+        saved = AccountStore(path_).load().snapshot;
+        QCOMPARE(saved.accounts[0].credentialGeneration, account.credentialGeneration);
+        QCOMPARE(saved.accounts[0].calendar->calendars, discovered.calendars);
+        QCOMPARE(vault_->size(), 1);
+        const auto calls = vault_->calls.load();
+        const auto requests = network_->requests.size();
+        service_.reset(); createService();
+        QCOMPARE(AccountStore(path_).load().snapshot, saved);
+        QCOMPARE(vault_->calls.load(), calls);
+        QCOMPARE(network_->requests.size(), requests);
+        QCOMPARE(accounts()[0].toObject()["status"].toString(), QString("saved"));
+        QCOMPARE(accounts()[0].toObject()["calendarStatus"].toString(), QString("saved"));
+    }
+    void fastmailCalendarConnectionDoesNotRequireOAuthRegistration() {
+        service_.reset();
+        fastmail_ = std::make_unique<FastmailProvider>(network_.get(), FastmailProvider::Options{});
+        createService();
+        QVERIFY(!QJsonDocument::fromJson(service_->GetSnapshot().toUtf8()).object()["fastmailAvailable"].toBool());
+        addCalendar("fastmail");
+        QCOMPARE(accounts().size(), 1);
+        QVERIFY(!fastmail_->busy());
+        QVERIFY(!service_->BeginFastmail(requestId(), accounts()[0].toObject()["id"].toString()));
+    }
+    void calendarVaultGatePrecedesAnyNetwork_data() {
+        QTest::addColumn<VaultStatus>("state");
+        QTest::addColumn<QString>("error");
+        QTest::newRow("locked") << VaultStatus::Locked << QString("vault-locked");
+        QTest::newRow("unavailable") << VaultStatus::Unavailable << QString("vault-unavailable");
+        QTest::newRow("cancelled") << VaultStatus::Cancelled << QString("cancelled");
+    }
+    void calendarVaultGatePrecedesAnyNetwork() {
+        QFETCH(VaultStatus, state);
+        QFETCH(QString, error);
+        vault_->state = state;
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginCalDav(requestId(), "icloud", {}, "user@example.test", "app-password", {}));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), error);
+        QVERIFY(!caldav_->busy());
+        QVERIFY(network_->requests.isEmpty());
+        QVERIFY(accounts().isEmpty());
+        QVERIFY(!QFile::exists(path_));
+    }
+    void invalidCalendarInputHasNoSideEffects() {
+        for (const auto &preset : {"google", "microsoft", "nextcloud", "unknown"})
+            QVERIFY(!service_->BeginCalDav(requestId(), QString::fromLatin1(preset),
+                "https://calendar.example", "login", "password", {}));
+        QVERIFY(!service_->BeginCalDav(requestId(), "caldav", "http://calendar.example", "login", "password", {}));
+        QVERIFY(!service_->BeginCalDav(requestId(), "icloud", "https://calendar.example", "login", "password", {}));
+        QVERIFY(!service_->BeginCalDav(requestId(), "icloud", {}, "login:password", "password", {}));
+        QVERIFY(!service_->BeginCalDav(requestId(), "icloud", {}, "login", {}, {}));
+        QVERIFY(!service_->BeginCalDav(requestId(), "icloud", {}, "login", "password", requestId()));
+        QCOMPARE(vault_->calls.load(), 0);
+        QVERIFY(network_->requests.isEmpty());
+        QVERIFY(!QFile::exists(path_));
+    }
+    void calendarCancellationCannotPublishLateDiscovery_data() {
+        QTest::addColumn<QString>("phase");
+        QTest::newRow("before-vault") << QString("before-vault");
+        QTest::newRow("network") << QString("network");
+        QTest::newRow("vault-write") << QString("vault-write");
+    }
+    void calendarCancellationCannotPublishLateDiscovery() {
+        QFETCH(QString, phase);
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        const auto id = requestId();
+        const auto discovery = calendarDiscovery();
+        QVERIFY(service_->BeginCalDav(id, "caldav", discovery.server, "login", "password", {}));
+        if (phase != "before-vault") QTRY_VERIFY(caldav_->busy());
+        if (phase == "vault-write") {
+            caldav_->cancel();
+            vault_->writing = false; vault_->holdWrite = true;
+            emit caldav_->discovered(discovery);
+            QTRY_VERIFY(vault_->writing.load());
+            QVERIFY(accounts().isEmpty());
+        }
+        QVERIFY(service_->Cancel(id));
+        vault_->holdWrite = false;
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString("cancelled"));
+        QVERIFY(!caldav_->busy());
+        emit caldav_->discovered(discovery);
+        QVERIFY(accounts().isEmpty());
+        QCOMPARE(vault_->size(), 0);
+        QVERIFY(AccountStore(path_).load().snapshot.accounts.isEmpty());
+        if (phase == "before-vault") {
+            QCOMPARE(vault_->calls.load(), 0);
+            QVERIFY(network_->requests.isEmpty());
+        }
+    }
+    void calendarReconnectAndDuplicateUsePrincipalNotLoginLabel() {
+        addCalendar();
+        const auto saved = AccountStore(path_).load().snapshot;
+        const auto account = saved.accounts[0];
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        for (const bool reconnect : {false, true}) {
+            QVERIFY(service_->BeginCalDav(requestId(), "caldav", account.server, "different-label", "new-password",
+                reconnect ? account.id : QString()));
+            QTRY_VERIFY(caldav_->busy()); caldav_->cancel();
+            emit caldav_->discovered(calendarDiscovery("caldav", reconnect ? "bob" : "alice"));
+            QTRY_COMPARE(completed.size(), reconnect ? 2 : 1);
+            QCOMPARE(completed.last()[2].toString(), reconnect ? QString("identity-mismatch") : QString("duplicate-account"));
+            QCOMPARE(AccountStore(path_).load().snapshot, saved);
+            QCOMPARE(vault_->size(), 1);
+        }
+        addCalendar("caldav", "alice", account.id);
+        const auto reconnected = AccountStore(path_).load().snapshot.accounts[0];
+        QCOMPARE(reconnected.id, account.id);
+        QCOMPARE(reconnected.identity, account.identity);
+        QVERIFY(reconnected.credentialGeneration != account.credentialGeneration);
+        QCOMPARE(reconnected.credentialGeneration, reconnected.calendar->credentialGeneration);
+        QCOMPARE(vault_->size(), 1);
+        QVERIFY(!vault_->items.contains(FakeVault::key({account.id, account.credentialGeneration})));
+        addCalendar("caldav", "bob");
+        QCOMPARE(accounts().size(), 2);
+    }
+    void attachedCalendarGrantSurvivesPrimaryRenewalAndScopedRemoval_data() {
+        QTest::addColumn<bool>("fastmail");
+        QTest::newRow("nextcloud-browser-grant") << false;
+        QTest::newRow("fastmail-independent-app-password") << true;
+    }
+    void attachedCalendarGrantSurvivesPrimaryRenewalAndScopedRemoval() {
+        QFETCH(bool, fastmail);
+        if (fastmail) addFastmail(); else add();
+        const auto primary = AccountStore(path_).load().snapshot.accounts[0];
+        attachCalendars(primary);
+        const auto attached = AccountStore(path_).load().snapshot.accounts[0];
+        auto withoutCalendar = attached; withoutCalendar.calendar.reset();
+        QCOMPARE(withoutCalendar, primary);
+        QVERIFY(attached.calendar.has_value());
+        QVERIFY(attached.calendar->credentialGeneration != attached.credentialGeneration);
+        QCOMPARE(vault_->size(), 2);
+        const auto calendarReference = CredentialReference{attached.id, attached.calendar->credentialGeneration};
+        const auto retained = vault_->items.value(FakeVault::key(calendarReference));
+        QCOMPARE(retained.providerId, QString("caldav"));
+        QCOMPARE(retained.issuer, attached.calendar->server);
+        QCOMPARE(retained.password, fastmail ? QByteArray("sentinel-calendar-app-password") : QByteArray("sentinel-account-secret"));
+        QVERIFY(retained.refreshToken.isEmpty());
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        if (fastmail) {
+            QVERIFY(service_->CheckAccount(requestId(), attached.id));
+            QTRY_VERIFY(fastmail_->busy()); fastmail_->cancel();
+            auto credential = fastmailCredential(); credential.refreshToken = "rotated-primary-refresh";
+            emit fastmail_->authenticated(attached.identity, "changed-identity-label", false, {"urn:ietf:params:jmap:core"}, credential);
+        } else {
+            QVERIFY(service_->BeginNextcloud(requestId(), attached.server, attached.id));
+            QTRY_VERIFY(provider_->busy()); provider_->cancel();
+            emit provider_->authenticated(attached.server, "new-primary-login", "new-primary-secret", attached.identity, "Changed name");
+        }
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+        const auto renewed = AccountStore(path_).load().snapshot.accounts[0];
+        QCOMPARE(renewed.calendar, attached.calendar);
+        QVERIFY(renewed.credentialGeneration != attached.credentialGeneration);
+        QVERIFY(!renewed.renewalPending);
+        QCOMPARE(vault_->size(), 2);
+        QCOMPARE(vault_->items.value(FakeVault::key(calendarReference)), retained);
+        QVERIFY(!vault_->items.contains(FakeVault::key({attached.id, attached.credentialGeneration})));
+
+        QVERIFY(service_->CheckCalendars(requestId(), attached.id));
+        QTRY_VERIFY(caldav_->busy());
+        const auto auth = retained.loginName.toUtf8() + ':' + retained.password;
+        QCOMPARE(network_->requests.last().rawHeader("Authorization"), QByteArray("Basic ") + auth.toBase64());
+        QVERIFY(!fastmail_->busy()); QVERIFY(!provider_->busy());
+        caldav_->cancel(); emit caldav_->discovered(calendarDiscovery(attached.providerId));
+        QTRY_COMPARE(completed.size(), 2);
+        QCOMPARE(completed[1][2].toString(), QString());
+        QCOMPARE(AccountStore(path_).load().snapshot.accounts[0].credentialGeneration, renewed.credentialGeneration);
+        addCalendar("icloud");
+        const auto unrelated = AccountStore(path_).load().snapshot.accounts[1];
+        completed.clear();
+        QVERIFY(service_->RemoveAccount(requestId(), attached.id));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+        QCOMPARE(AccountStore(path_).load().snapshot.accounts, QList<AccountRecord>{unrelated});
+        QCOMPARE(vault_->size(), 1);
+        QVERIFY(!vault_->items.contains(FakeVault::key(calendarReference)));
+        QVERIFY(vault_->items.contains(FakeVault::key({unrelated.id, unrelated.credentialGeneration})));
+    }
+    void attachedCalendarGrantReplacementCleansOnlyOldCalendarCredential() {
+        addFastmail();
+        const auto primary = AccountStore(path_).load().snapshot.accounts[0];
+        attachCalendars(primary);
+        const auto previous = AccountStore(path_).load().snapshot.accounts[0];
+        const auto primarySecret = vault_->items.value(FakeVault::key({primary.id, primary.credentialGeneration}));
+        vault_->removeState = VaultStatus::Locked;
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->ConnectCalendars(requestId(), primary.id, "replacement-login", "replacement-calendar-secret"));
+        QTRY_VERIFY(caldav_->busy()); caldav_->cancel();
+        emit caldav_->discovered(calendarDiscovery("fastmail"));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString("cleanup-required"));
+        const auto saved = AccountStore(path_).load().snapshot;
+        QCOMPARE(saved.accounts[0].credentialGeneration, primary.credentialGeneration);
+        QVERIFY(saved.accounts[0].calendar->credentialGeneration != previous.calendar->credentialGeneration);
+        QCOMPARE(saved.pendingCleanup, QList<CredentialReference>({{primary.id, previous.calendar->credentialGeneration}}));
+        QCOMPARE(vault_->size(), 3);
+        QCOMPARE(vault_->items.value(FakeVault::key({primary.id, primary.credentialGeneration})), primarySecret);
+        service_.reset(); createService();
+        vault_->removeState = VaultStatus::Ready;
+        QSignalSpy checked(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->CheckCalendars(requestId(), primary.id));
+        QTRY_VERIFY(caldav_->busy());
+        QCOMPARE(vault_->size(), 2);
+        QVERIFY(AccountStore(path_).load().snapshot.pendingCleanup.isEmpty());
+        caldav_->cancel(); emit caldav_->discovered(calendarDiscovery("fastmail"));
+        QTRY_COMPARE(checked.size(), 1);
+        QCOMPARE(checked[0][2].toString(), QString());
+        QCOMPARE(vault_->items.value(FakeVault::key({primary.id, primary.credentialGeneration})), primarySecret);
+    }
+    void primaryRenewalPreservesExplicitCalendarSharing() {
+        add();
+        attachCalendars(AccountStore(path_).load().snapshot.accounts[0]);
+        service_.reset();
+        auto saved = AccountStore(path_).load().snapshot;
+        saved.accounts[0].calendarSharing = true;
+        QCOMPARE(AccountStore(path_).save(saved), StoreStatus::Ready);
+        createService();
+        const auto account = saved.accounts[0];
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginNextcloud(requestId(), account.server, account.id));
+        QTRY_VERIFY(provider_->busy()); provider_->cancel();
+        emit provider_->authenticated(account.server, "new-login", "new-secret", account.identity, "New name");
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+        const auto renewed = AccountStore(path_).load().snapshot;
+        QVERIFY(renewed.accounts[0].calendarSharing);
+        QCOMPARE(renewed.accounts[0].calendar, account.calendar);
+        QVERIFY(renewed.calendarSources.isEmpty());
+        QVERIFY(service_->CheckAccount(requestId(), account.id));
+        QTRY_VERIFY(provider_->busy()); provider_->cancel();
+        emit provider_->checked(account.identity, "Checked name");
+        QTRY_COMPARE(completed.size(), 2);
+        QVERIFY(AccountStore(path_).load().snapshot.accounts[0].calendarSharing);
+        QVERIFY(AccountStore(path_).load().snapshot.calendarSources.isEmpty());
+    }
+    void emptyDiscoveryCannotClaimQualifiedSharing() {
+        addCalendar();
+        service_.reset();
+        auto saved = AccountStore(path_).load().snapshot;
+        saved.accounts[0].calendar->calendars.clear();
+        QCOMPARE(AccountStore(path_).save(saved), StoreStatus::Ready);
+        createService();
+        const int calls = vault_->calls;
+        QVERIFY(!service_->SetCalendarSharing(requestId(), saved.accounts[0].id, true));
+        QCOMPARE(vault_->calls.load(), calls);
+        QCOMPARE(accounts()[0].toObject()["calendarSharing"].toObject()["status"].toString(), QString("off"));
+        QVERIFY(!AccountStore(path_).load().snapshot.accounts[0].calendarSharing);
+    }
+    void attachingDuplicatePrincipalCannotMergeIndependentFastmailIdentities() {
+        addFastmail("u-alice"); addFastmail("u-bob");
+        auto saved = AccountStore(path_).load().snapshot;
+        attachCalendars(saved.accounts[0]);
+        saved = AccountStore(path_).load().snapshot;
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->ConnectCalendars(requestId(), saved.accounts[1].id,
+            "unrelated-calendar-login", "app-password"));
+        QTRY_VERIFY(caldav_->busy()); caldav_->cancel();
+        emit caldav_->discovered(calendarDiscovery("fastmail"));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString("duplicate-account"));
+        QCOMPARE(AccountStore(path_).load().snapshot, saved);
+        QCOMPARE(vault_->size(), 3);
+        QVERIFY(!saved.accounts[1].calendar);
+    }
+    void cancelledCalendarAttachPreservesPrimaryAndExistingGrant() {
+        addFastmail();
+        attachCalendars(AccountStore(path_).load().snapshot.accounts[0]);
+        const auto saved = AccountStore(path_).load().snapshot;
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        const auto id = requestId();
+        QVERIFY(service_->ConnectCalendars(id, saved.accounts[0].id, "replacement-login", "replacement-secret"));
+        QTRY_VERIFY(caldav_->busy()); caldav_->cancel();
+        vault_->writing = false; vault_->holdWrite = true;
+        emit caldav_->discovered(calendarDiscovery("fastmail"));
+        QTRY_VERIFY(vault_->writing.load());
+        QVERIFY(service_->Cancel(id));
+        vault_->holdWrite = false;
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString("cancelled"));
+        QCOMPARE(AccountStore(path_).load().snapshot, saved);
+        QCOMPARE(vault_->size(), 2);
+    }
+    void calendarVaultFailuresDoNotInvalidateAttachedIdentity_data() {
+        QTest::addColumn<QString>("failure");
+        QTest::addColumn<QString>("error");
+        QTest::addColumn<QString>("status");
+        QTest::newRow("missing") << QString("missing") << QString("credentials-missing") << QString("reconnect-required");
+        QTest::newRow("wrong-provider") << QString("wrong-provider") << QString("invalid-credentials") << QString("reconnect-required");
+        QTest::newRow("wrong-server") << QString("wrong-server") << QString("invalid-credentials") << QString("reconnect-required");
+        QTest::newRow("locked") << QString("locked") << QString("vault-locked") << QString("vault-locked");
+        QTest::newRow("unavailable") << QString("unavailable") << QString("vault-unavailable") << QString("storage-error");
+    }
+    void removingDuringCalendarReplacementCleansAllOwnedGenerations() {
+        addFastmail();
+        attachCalendars(AccountStore(path_).load().snapshot.accounts[0]);
+        addCalendar("icloud");
+        const auto saved = AccountStore(path_).load().snapshot;
+        const auto account = saved.accounts[0];
+        const auto unrelated = saved.accounts[1];
+        QVERIFY(service_->ConnectCalendars(requestId(), account.id, "new-calendar-login", "new-calendar-secret"));
+        QTRY_VERIFY(caldav_->busy()); caldav_->cancel();
+        vault_->writing = false; vault_->holdWrite = true;
+        emit caldav_->discovered(calendarDiscovery("fastmail"));
+        QTRY_VERIFY(vault_->writing.load());
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        const auto removal = requestId();
+        QVERIFY(service_->RemoveAccount(removal, account.id));
+        QVERIFY(accounts()[0].toObject()["removalPending"].toBool());
+        vault_->holdWrite = false;
+        QTRY_COMPARE(completed.size(), 2);
+        QCOMPARE(completed[0][2].toString(), QString("cancelled"));
+        QCOMPARE(completed[1][1].toString(), removal);
+        QCOMPARE(completed[1][2].toString(), QString());
+        emit caldav_->discovered(calendarDiscovery("fastmail"));
+        QCOMPARE(AccountStore(path_).load().snapshot.accounts, QList<AccountRecord>{unrelated});
+        QVERIFY(AccountStore(path_).load().snapshot.pendingCleanup.isEmpty());
+        QCOMPARE(vault_->size(), 1);
+        QVERIFY(vault_->items.contains(FakeVault::key({unrelated.id, unrelated.credentialGeneration})));
+    }
+    void uncertainFastmailIdentityRenewalDoesNotConsumeCalendarGrant() {
+        addFastmail();
+        attachCalendars(AccountStore(path_).load().snapshot.accounts[0]);
+        const auto account = AccountStore(path_).load().snapshot.accounts[0];
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->CheckAccount(requestId(), account.id));
+        QTRY_VERIFY(fastmail_->busy()); fastmail_->cancel();
+        emit fastmail_->failed("network");
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString("fastmail-renewal-uncertain"));
+        QVERIFY(AccountStore(path_).load().snapshot.accounts[0].renewalPending);
+        QVERIFY(service_->CheckCalendars(requestId(), account.id));
+        QTRY_VERIFY(caldav_->busy()); caldav_->cancel();
+        emit caldav_->discovered(calendarDiscovery("fastmail"));
+        QTRY_COMPARE(completed.size(), 2);
+        QCOMPARE(completed[1][2].toString(), QString());
+        const auto retained = AccountStore(path_).load().snapshot.accounts[0];
+        QVERIFY(retained.renewalPending);
+        QCOMPARE(retained.credentialGeneration, account.credentialGeneration);
+        QCOMPARE(retained.calendar->credentialGeneration, account.calendar->credentialGeneration);
+        QCOMPARE(accounts()[0].toObject()["status"].toString(), QString("reconnect-required"));
+        QCOMPARE(accounts()[0].toObject()["calendarStatus"].toString(), QString("connected"));
+        QCOMPARE(vault_->size(), 2);
+        QVERIFY(!service_->CheckAccount(requestId(), account.id));
+        QVERIFY(!fastmail_->busy());
+    }
+    void calendarVaultFailuresDoNotInvalidateAttachedIdentity() {
+        QFETCH(QString, failure);
+        QFETCH(QString, error);
+        QFETCH(QString, status);
+        addFastmail();
+        attachCalendars(AccountStore(path_).load().snapshot.accounts[0]);
+        const auto saved = AccountStore(path_).load().snapshot;
+        const auto account = saved.accounts[0];
+        const auto reference = FakeVault::key({account.id, account.calendar->credentialGeneration});
+        if (failure == "locked") vault_->state = VaultStatus::Locked;
+        else if (failure == "unavailable") vault_->state = VaultStatus::Unavailable;
+        else {
+            QMutexLocker lock(&vault_->mutex);
+            if (failure == "missing") vault_->items.remove(reference);
+            else if (failure == "wrong-provider") vault_->items[reference] = fastmailCredential();
+            else vault_->items[reference].issuer = "https://different.example";
+        }
+        const auto requests = network_->requests.size();
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->CheckCalendars(requestId(), account.id));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), error);
+        QCOMPARE(accounts()[0].toObject()["calendarStatus"].toString(), status);
+        QCOMPARE(accounts()[0].toObject()["status"].toString(), QString("connected"));
+        QCOMPARE(AccountStore(path_).load().snapshot, saved);
+        QCOMPARE(network_->requests.size(), requests);
+        QVERIFY(!caldav_->busy());
+        QVERIFY(vault_->items.contains(FakeVault::key({account.id, account.credentialGeneration})));
+    }
+    void fastmailMissingRegistrationHasNoSideEffects() {
+        FastmailProvider missing(network_.get(), FastmailProvider::Options{});
+        AccountsService service(QDBusConnection("no-session"), path_, vault_, provider_.get(), nullptr,
+            google_.get(), microsoft_.get(), &missing);
+        QVERIFY(!QJsonDocument::fromJson(service.GetSnapshot().toUtf8()).object()["fastmailAvailable"].toBool());
+        QVERIFY(!service.BeginFastmail(requestId(), {}));
+        QCOMPARE(vault_->calls.load(), 0);
+        QVERIFY(!missing.busy());
+    }
+    void fastmailCoexistsAndRetainsIdentityAcrossRestart() {
+        add(); addGoogle(); addMicrosoft(); addFastmail();
+        QCOMPARE(accounts().size(), 4);
+        const auto snapshot = AccountStore(path_).load().snapshot;
+        service_.reset(); createService();
+        QCOMPARE(accounts().size(), 4);
+        QCOMPARE(AccountStore(path_).load().snapshot, snapshot);
+        for (const auto &row : accounts()) QCOMPARE(row.toObject()["status"].toString(), QString("saved"));
+        QFile file(path_); QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto bytes = file.readAll();
+        QVERIFY(!bytes.contains("sentinel"));
+        QVERIFY(!service_->GetSnapshot().contains("refresh"));
+    }
+    void fastmailFailedOrCancelledRenewalNeverReplaysAfterRestart_data() {
+        QTest::addColumn<bool>("cancelled");
+        QTest::newRow("network-failure") << false;
+        QTest::newRow("cancelled") << true;
+    }
+    void fastmailFailedOrCancelledRenewalNeverReplaysAfterRestart() {
+        QFETCH(bool, cancelled);
+        addFastmail();
+        const auto account = AccountStore(path_).load().snapshot.accounts[0];
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        const auto id = requestId();
+        QVERIFY(service_->CheckAccount(id, account.id));
+        QTRY_VERIFY(fastmail_->busy());
+        QVERIFY(AccountStore(path_).load().snapshot.accounts[0].renewalPending);
+        if (cancelled) QVERIFY(service_->Cancel(id));
+        else { fastmail_->cancel(); emit fastmail_->failed("network-error"); }
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), cancelled ? QString("cancelled") : QString("fastmail-renewal-uncertain"));
+        QCOMPARE(accounts()[0].toObject()["status"].toString(), QString("reconnect-required"));
+        service_.reset(); createService();
+        const auto calls = vault_->calls.load();
+        QVERIFY(!service_->CheckAccount(requestId(), account.id));
+        QCOMPARE(vault_->calls.load(), calls);
+        QVERIFY(!fastmail_->busy());
+        QCOMPARE(AccountStore(path_).load().snapshot.accounts[0].credentialGeneration, account.credentialGeneration);
+        QSignalSpy reconnected(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginFastmail(requestId(), account.id));
+        QTRY_VERIFY(fastmail_->busy());
+        fastmail_->cancel();
+        auto credential = fastmailCredential(); credential.refreshToken = "fresh-grant-sentinel";
+        emit fastmail_->authenticated(account.identity, "new-label@example.test", false, {"urn:ietf:params:jmap:core"}, credential);
+        QTRY_COMPARE(reconnected.size(), 1);
+        QCOMPARE(reconnected[0][2].toString(), QString());
+        const auto saved = AccountStore(path_).load().snapshot.accounts[0];
+        QCOMPARE(saved.id, account.id);
+        QVERIFY(!saved.renewalPending);
+        QCOMPARE(vault_->size(), 1);
+    }
+    void fastmailSuccessfulRenewalClearsMarkerOnlyAfterVaultCommit() {
+        addFastmail();
+        const auto account = AccountStore(path_).load().snapshot.accounts[0];
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->CheckAccount(requestId(), account.id));
+        QTRY_VERIFY(fastmail_->busy());
+        vault_->writing = false; vault_->holdWrite = true;
+        fastmail_->cancel();
+        auto credential = fastmailCredential(); credential.refreshToken = "rotated-fastmail-sentinel";
+        emit fastmail_->authenticated(account.identity, "updated-label", false, {"urn:ietf:params:jmap:core"}, credential);
+        QTRY_VERIFY(vault_->writing.load());
+        QCOMPARE(completed.size(), 0);
+        QVERIFY(AccountStore(path_).load().snapshot.accounts[0].renewalPending);
+        vault_->holdWrite = false;
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+        const auto saved = AccountStore(path_).load().snapshot.accounts[0];
+        QVERIFY(!saved.renewalPending);
+        QVERIFY(saved.credentialGeneration != account.credentialGeneration);
+        QCOMPARE(vault_->size(), 1);
+    }
+    void fastmailMarkerDurabilityFailureNeverStartsRefresh() {
+        addFastmail();
+        const auto id = accounts()[0].toObject()["id"].toString();
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        failNextDirectorySync = true;
+        QVERIFY(service_->CheckAccount(requestId(), id));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString("storage-error"));
+        QCOMPARE(injectedDirectoryFailures.load(), 1);
+        QVERIFY(!fastmail_->busy());
+        service_.reset(); createService();
+        QVERIFY(!service_->CheckAccount(requestId(), id));
+        QCOMPARE(vault_->size(), 1);
+    }
+    void fastmailUncertainRenewalTakesPrecedenceOverCleanup() {
+        addFastmail();
+        auto saved = AccountStore(path_).load().snapshot;
+        saved.accounts[0].renewalPending = true;
+        saved.pendingCleanup.append({saved.accounts[0].id, requestId()});
+        QCOMPARE(AccountStore(path_).save(saved), StoreStatus::Ready);
+        service_.reset(); createService();
+        QCOMPARE(accounts()[0].toObject()["status"].toString(), QString("reconnect-required"));
+        QVERIFY(!service_->CheckAccount(requestId(), saved.accounts[0].id));
+        service_.reset(); createService();
+        QCOMPARE(accounts()[0].toObject()["status"].toString(), QString("reconnect-required"));
+        saved.accounts[0].removalPending = true;
+        QCOMPARE(AccountStore(path_).save(saved), StoreStatus::Ready);
+        service_.reset(); createService();
+        QCOMPARE(accounts()[0].toObject()["status"].toString(), QString("removal-pending"));
+    }
+    void fastmailDuplicateWrongReconnectAndLocalRemovalStayIsolated() {
+        addFastmail(); addFastmail("u-bob");
+        auto saved = AccountStore(path_).load().snapshot;
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginFastmail(requestId(), {}));
+        QTRY_VERIFY(fastmail_->busy()); fastmail_->cancel();
+        emit fastmail_->authenticated("u-alice", "same-label", false, {"urn:ietf:params:jmap:core"}, fastmailCredential());
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString("duplicate-account"));
+        QCOMPARE(AccountStore(path_).load().snapshot, saved);
+        QVERIFY(service_->BeginFastmail(requestId(), saved.accounts[0].id));
+        QTRY_VERIFY(fastmail_->busy()); fastmail_->cancel();
+        emit fastmail_->authenticated("u-bob", "same-label", false, {"urn:ietf:params:jmap:core"}, fastmailCredential());
+        QTRY_COMPARE(completed.size(), 2);
+        QCOMPARE(completed[1][2].toString(), QString("identity-mismatch"));
+        QCOMPARE(AccountStore(path_).load().snapshot, saved);
+        QVERIFY(service_->CheckAccount(requestId(), saved.accounts[0].id));
+        QTRY_VERIFY(fastmail_->busy());
+        QVERIFY(service_->RemoveAccount(requestId(), saved.accounts[0].id));
+        QTRY_COMPARE(completed.size(), 4);
+        QCOMPARE(completed[3][2].toString(), QString());
+        emit fastmail_->authenticated("u-alice", "late", false, {"urn:ietf:params:jmap:core"}, fastmailCredential());
+        QCOMPARE(accounts().size(), 1);
+        QCOMPARE(AccountStore(path_).load().snapshot.accounts[0], saved.accounts[1]);
+        QCOMPARE(vault_->size(), 1);
+    }
+    void savedConnectionSurvivesServiceRestartWithoutHealthClaim() {
+        add();
+        QCOMPARE(accounts().size(), 1);
+        QCOMPARE(accounts()[0].toObject()["status"].toString(), QString("connected"));
+        QCOMPARE(vault_->size(), 1);
+        QFile file(path_); QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto bytes = file.readAll();
+        QVERIFY(!bytes.contains("sentinel-account-secret"));
+        QVERIFY(!bytes.contains("login-alice"));
+        QVERIFY(!service_->GetSnapshot().contains("sentinel-account-secret"));
+        const auto original = accounts()[0].toObject();
+        service_.reset(); const int calls = vault_->calls;
+        createService();
+        QCOMPARE(vault_->calls.load(), calls);
+        QCOMPARE(accounts()[0].toObject()["id"], original["id"]);
+        QCOMPARE(accounts()[0].toObject()["status"].toString(), QString("saved"));
+        QCOMPARE(accounts()[0].toObject()["lastChecked"], original["lastChecked"]);
+    }
+    void checkUsesStoredCredentialAndPreservesIdentity() {
+        add();
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->CheckAccount(requestId(), accounts()[0].toObject()["id"].toString()));
+        QTRY_VERIFY(provider_->busy());
+        provider_->cancel(); emit provider_->checked("alice", "Alice renamed");
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+        QCOMPARE(accounts()[0].toObject()["displayName"].toString(), QString("Alice renamed"));
+    }
+    void cancelledVaultWriteCannotPublishAnAccount() {
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        const auto id = requestId();
+        QVERIFY(service_->BeginNextcloud(id, "https://cloud.example/nextcloud", {}));
+        QTRY_VERIFY(provider_->busy()); provider_->cancel();
+        vault_->holdWrite = true;
+        emit provider_->authenticated("https://cloud.example/nextcloud", "login", "sentinel", "alice", "Alice");
+        QTRY_VERIFY(vault_->writing.load());
+        QVERIFY(service_->Cancel(id));
+        QCOMPARE(accounts().size(), 0);
+        vault_->holdWrite = false;
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString("cancelled"));
+        QCOMPARE(accounts().size(), 0);
+        QCOMPARE(vault_->size(), 0);
+        QCOMPARE(AccountStore(path_).load().snapshot.accounts.size(), 0);
+    }
+    void ambiguousCommitRetainsCredentialsAndRequiresStoreReload_data() {
+        QTest::addColumn<bool>("reconnect");
+        QTest::addColumn<QString>("provider");
+        QTest::addColumn<bool>("refresh");
+        QTest::newRow("nextcloud-new-account") << false << QString("nextcloud") << false;
+        QTest::newRow("nextcloud-reconnect") << true << QString("nextcloud") << false;
+        QTest::newRow("google-new-account") << false << QString("google") << false;
+        QTest::newRow("google-reconnect") << true << QString("google") << false;
+        QTest::newRow("google-refresh") << true << QString("google") << true;
+        QTest::newRow("microsoft-new-account") << false << QString("microsoft") << false;
+        QTest::newRow("microsoft-reconnect") << true << QString("microsoft") << false;
+        QTest::newRow("microsoft-refresh") << true << QString("microsoft") << true;
+        QTest::newRow("fastmail-add") << false << QString("fastmail") << false;
+        QTest::newRow("fastmail-reconnect") << true << QString("fastmail") << false;
+        QTest::newRow("fastmail-refresh") << true << QString("fastmail") << true;
+    }
+    void ambiguousCommitRetainsCredentialsAndRequiresStoreReload() {
+        QFETCH(bool, reconnect);
+        QFETCH(QString, provider);
+        const bool google = provider == "google";
+        const bool microsoft = provider == "microsoft";
+        const bool fastmail = provider == "fastmail";
+        QFETCH(bool, refresh);
+        QString accountId, priorGeneration;
+        if (reconnect) {
+            if (google) addGoogle();
+            else if (microsoft) addMicrosoft();
+            else if (fastmail) addFastmail();
+            else add();
+            const auto before = AccountStore(path_).load();
+            QCOMPARE(before.status, StoreStatus::Ready);
+            QCOMPARE(before.snapshot.accounts.size(), 1);
+            accountId = before.snapshot.accounts[0].id;
+            priorGeneration = before.snapshot.accounts[0].credentialGeneration;
+        }
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        const auto operationId = requestId();
+        if (google) {
+            QVERIFY(refresh ? service_->CheckAccount(operationId, accountId)
+                            : service_->BeginGoogle(operationId, accountId));
+            QTRY_VERIFY(google_->busy());
+            google_->cancel();
+        } else if (microsoft) {
+            QVERIFY(refresh ? service_->CheckAccount(operationId, accountId)
+                            : service_->BeginMicrosoft(operationId, accountId));
+            QTRY_VERIFY(microsoft_->busy());
+            microsoft_->cancel();
+        } else if (fastmail) {
+            QVERIFY(refresh ? service_->CheckAccount(operationId, accountId)
+                            : service_->BeginFastmail(operationId, accountId));
+            QTRY_VERIFY(fastmail_->busy());
+            fastmail_->cancel();
+        } else {
+            QVERIFY(service_->BeginNextcloud(operationId, "https://cloud.example/nextcloud", accountId));
+            QTRY_VERIFY(provider_->busy());
+            provider_->cancel();
+        }
+        vault_->writing = false;
+        vault_->holdWrite = true;
+        auto replacement = microsoft ? microsoftCredential() : fastmail ? fastmailCredential() : googleCredential();
+        replacement.refreshToken = "ambiguous-commit-secret";
+        if (google) emit google_->authenticated("subject-alice", "alice@example.test", true,
+                                                {"openid", "email"}, replacement);
+        else if (microsoft) emit microsoft_->authenticated("subject-alice", "alice@example.test", false,
+                                                {"openid", "profile", "email"}, replacement);
+        else if (fastmail) emit fastmail_->authenticated("u-alice", "alice@example.test", false,
+                                                {"urn:ietf:params:jmap:core"}, replacement);
+        else emit provider_->authenticated("https://cloud.example/nextcloud", "login-alice",
+                                           "ambiguous-commit-secret", "alice", "Alice");
+        QTRY_VERIFY(vault_->writing.load());
+        const auto staged = AccountStore(path_).load();
+        QCOMPARE(staged.status, StoreStatus::Ready);
+        QCOMPARE(staged.snapshot.accounts.size(), 1);
+        QCOMPARE(staged.snapshot.accounts[0].removalPending, !reconnect);
+        QCOMPARE(staged.snapshot.pendingCleanup.size(), reconnect ? 1 : 0);
+        const int callsBeforeCommit = vault_->calls;
+
+        // The staging rename and fsync have already succeeded. Fail only the
+        // directory sync after the credential-bearing replacement is renamed.
+        failNextDirectorySync = true;
+        vault_->holdWrite = false;
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(injectedDirectoryFailures.load(), 1);
+        QVERIFY(!failNextDirectorySync.load());
+        QCOMPARE(completed[0][1].toString(), operationId);
+        QCOMPARE(completed[0][2].toString(), QString("storage-error"));
+        const auto publicState = QJsonDocument::fromJson(service_->GetSnapshot().toUtf8()).object();
+        QCOMPARE(publicState["storeState"].toString(), QString("unavailable"));
+        QVERIFY(!publicState["busy"].toBool());
+        QCOMPARE(accounts().size(), 1);
+        QCOMPARE(accounts()[0].toObject()["status"].toString(), QString("storage-error"));
+        QVERIFY(!accounts()[0].toObject()["removalPending"].toBool());
+        QCOMPARE(vault_->calls.load(), callsBeforeCommit);
+        QCOMPARE(vault_->size(), reconnect ? 2 : 1);
+
+        const auto visible = AccountStore(path_).load();
+        QCOMPARE(visible.status, StoreStatus::Ready);
+        QCOMPARE(visible.snapshot.accounts.size(), 1);
+        const auto active = visible.snapshot.accounts[0];
+        if (reconnect) QCOMPARE(active.id, accountId);
+        accountId = active.id;
+        QVERIFY(active.credentialGeneration != priorGeneration);
+        QVERIFY(!active.removalPending);
+        QCOMPARE(visible.snapshot.pendingCleanup.size(), reconnect ? 1 : 0);
+        if (reconnect) QCOMPARE(visible.snapshot.pendingCleanup[0].generation, priorGeneration);
+        {
+            QMutexLocker lock(&vault_->mutex);
+            const auto retained = vault_->items.value(FakeVault::key({active.id, active.credentialGeneration}));
+            if (google || microsoft || fastmail) QCOMPARE(retained, replacement);
+            else {
+                QCOMPARE(retained.loginName, QString("login-alice"));
+                QCOMPARE(retained.password, QByteArray("ambiguous-commit-secret"));
+            }
+            if (reconnect) QVERIFY(vault_->items.contains(FakeVault::key({active.id, priorGeneration})));
+        }
+        QVERIFY(!service_->BeginNextcloud(requestId(), "https://cloud.example/nextcloud", {}));
+        QVERIFY(!service_->BeginNextcloud(requestId(), "https://cloud.example/nextcloud", accountId));
+        QVERIFY(!service_->BeginGoogle(requestId(), {}));
+        QVERIFY(!service_->BeginGoogle(requestId(), accountId));
+        QVERIFY(!service_->BeginMicrosoft(requestId(), {}));
+        QVERIFY(!service_->BeginMicrosoft(requestId(), accountId));
+        QVERIFY(!service_->BeginFastmail(requestId(), {}));
+        QVERIFY(!service_->BeginFastmail(requestId(), accountId));
+        QVERIFY(!service_->CheckAccount(requestId(), accountId));
+        QVERIFY(!service_->RemoveAccount(requestId(), accountId));
+        QCOMPARE(vault_->calls.load(), callsBeforeCommit);
+        QCOMPARE(AccountStore(path_).load().snapshot, visible.snapshot);
+        QVERIFY(!service_->GetSnapshot().contains("ambiguous-commit-secret"));
+
+        service_.reset();
+        createService();
+        const auto restored = QJsonDocument::fromJson(service_->GetSnapshot().toUtf8()).object();
+        QCOMPARE(restored["storeState"].toString(), QString("ready"));
+        QCOMPARE(accounts().size(), 1);
+        QCOMPARE(accounts()[0].toObject()["id"].toString(), accountId);
+        QCOMPARE(accounts()[0].toObject()["status"].toString(), reconnect ? QString("cleanup-required") : QString("saved"));
+        QCOMPARE(vault_->calls.load(), callsBeforeCommit);
+        QCOMPARE(vault_->size(), reconnect ? 2 : 1);
+    }
+    void lockedVaultPreventsBrowserSignIn() {
+        vault_->state = VaultStatus::Locked;
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginNextcloud(requestId(), "https://cloud.example", {}));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString("vault-locked"));
+        QVERIFY(!provider_->busy());
+        QCOMPARE(accounts().size(), 0);
+    }
+    void reusedRequestIdCannotRunStaleDeferredWork() {
+        const auto id = requestId();
+        QVERIFY(service_->BeginNextcloud(id, "https://cloud.example", {}));
+        QVERIFY(service_->Cancel(id));
+        QVERIFY(service_->BeginNextcloud(id, "https://cloud.example", {}));
+        QTRY_VERIFY(provider_->busy());
+        QCOMPARE(vault_->calls.load(), 1);
+        QVERIFY(service_->Cancel(id));
+    }
+    void unavailableVaultIsNotReportedAsLocked() {
+        add();
+        vault_->state = VaultStatus::Unavailable;
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->CheckAccount(requestId(), accounts()[0].toObject()["id"].toString()));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString("vault-unavailable"));
+        QCOMPARE(accounts()[0].toObject()["status"].toString(), QString("storage-error"));
+        QCOMPARE(vault_->size(), 1);
+    }
+    void removalDuringCredentialReplacementStopsAndCleansBothGenerations() {
+        add();
+        const auto accountId = accounts()[0].toObject()["id"].toString();
+        QVERIFY(service_->BeginNextcloud(requestId(), "https://cloud.example/nextcloud", accountId));
+        QTRY_VERIFY(provider_->busy()); provider_->cancel();
+        vault_->writing = false; vault_->holdWrite = true;
+        emit provider_->authenticated("https://cloud.example/nextcloud", "login", "replacement", "alice", "Alice");
+        QTRY_VERIFY(vault_->writing.load());
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        const auto removal = requestId();
+        QVERIFY(service_->RemoveAccount(removal, accountId));
+        QVERIFY(accounts()[0].toObject()["removalPending"].toBool());
+        vault_->holdWrite = false;
+        QTRY_COMPARE(completed.size(), 2);
+        QCOMPARE(completed[1][1].toString(), removal);
+        QCOMPARE(completed[1][2].toString(), QString());
+        QVERIFY(accounts().isEmpty());
+        QCOMPARE(vault_->size(), 0);
+    }
+    void reconnectRetainsIdAndReplacesOnlyAfterSameIdentityValidation() {
+        add();
+        const auto id = accounts()[0].toObject()["id"].toString();
+        const auto generation = AccountStore(path_).load().snapshot.accounts[0].credentialGeneration;
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginNextcloud(requestId(), "https://cloud.example/nextcloud", id));
+        QTRY_VERIFY(provider_->busy()); provider_->cancel();
+        emit provider_->authenticated("https://cloud.example/nextcloud", "other", "wrong", "bob", "Bob");
+        QCOMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString("identity-mismatch"));
+        QCOMPARE(AccountStore(path_).load().snapshot.accounts[0].credentialGeneration, generation);
+        QCOMPARE(vault_->size(), 1);
+        add("alice", id);
+        QCOMPARE(accounts()[0].toObject()["id"].toString(), id);
+        QVERIFY(AccountStore(path_).load().snapshot.accounts[0].credentialGeneration != generation);
+        QCOMPARE(vault_->size(), 1);
+        QVERIFY(AccountStore(path_).load().snapshot.pendingCleanup.isEmpty());
+    }
+    void duplicateDoesNotOverwriteAndTwoAccountsStayIndependent() {
+        add();
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginNextcloud(requestId(), "https://cloud.example/nextcloud", {}));
+        QTRY_VERIFY(provider_->busy()); provider_->cancel();
+        emit provider_->authenticated("https://cloud.example/nextcloud", "login", "new", "alice", "Alice");
+        QCOMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString("duplicate-account"));
+        QCOMPARE(vault_->size(), 1);
+        add("bob");
+        QCOMPARE(accounts().size(), 2);
+        QCOMPARE(vault_->size(), 2);
+    }
+    void failedRemovalSurvivesRestartAndBlocksChecks() {
+        add();
+        const auto id = accounts()[0].toObject()["id"].toString();
+        vault_->state = VaultStatus::Locked;
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        const auto removal = requestId();
+        QVERIFY(service_->RemoveAccount(removal, id));
+        QVERIFY(!service_->Cancel(removal));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(accounts()[0].toObject()["status"].toString(), QString("removal-pending"));
+        service_.reset(); createService();
+        QVERIFY(!service_->CheckAccount(requestId(), id));
+        vault_->state = VaultStatus::Ready;
+        QSignalSpy retried(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->RemoveAccount(requestId(), id));
+        QTRY_COMPARE(retried.size(), 1);
+        QCOMPARE(retried[0][2].toString(), QString());
+        QVERIFY(accounts().isEmpty());
+        QCOMPARE(vault_->size(), 0);
+    }
+    void cancelStopsLateProviderReplyAndCheckFailureIsNotDeletion() {
+        const auto id = requestId();
+        QVERIFY(service_->BeginNextcloud(id, "https://cloud.example/nextcloud", {}));
+        QTRY_VERIFY(provider_->busy());
+        QVERIFY(service_->Cancel(id));
+        emit provider_->authenticated("https://cloud.example/nextcloud", "login", "late", "alice", "Alice");
+        QCOMPARE(accounts().size(), 0);
+        add();
+        QVERIFY(service_->CheckAccount(requestId(), accounts()[0].toObject()["id"].toString()));
+        QTRY_VERIFY(provider_->busy()); provider_->cancel(); emit provider_->failed("network");
+        QCOMPARE(accounts()[0].toObject()["status"].toString(), QString("offline"));
+        QCOMPARE(vault_->size(), 1);
+    }
+    void googleRegistrationAbsenceDoesNotTouchVaultOrStartBrowser() {
+        GoogleProvider unconfigured(network_.get(), GoogleProvider::Options{});
+        AccountsService service(QDBusConnection("no-session"), path_, vault_, provider_.get(), nullptr, &unconfigured);
+        QVERIFY(!QJsonDocument::fromJson(service.GetSnapshot().toUtf8()).object()["googleAvailable"].toBool());
+        QVERIFY(!service.BeginGoogle(requestId(), {}));
+        QCOMPARE(vault_->calls.load(), 0);
+        QVERIFY(!unconfigured.busy());
+        QVERIFY(!QFile::exists(path_));
+    }
+    void microsoftMissingRegistrationNeverTouchesVaultOrBrowser() {
+        MicrosoftProvider unconfigured(network_.get(), MicrosoftProvider::Options{});
+        AccountsService service(QDBusConnection("no-session"), path_, vault_, provider_.get(), nullptr, google_.get(), &unconfigured);
+        QVERIFY(!QJsonDocument::fromJson(service.GetSnapshot().toUtf8()).object()["microsoftAvailable"].toBool());
+        QVERIFY(!service.BeginMicrosoft(requestId(), {}));
+        QCOMPARE(vault_->calls.load(), 0);
+        QVERIFY(!unconfigured.busy());
+        QVERIFY(!QFile::exists(path_));
+    }
+    void microsoftSavedIdentityCoexistsAndRestartsWithoutNetworkOrVault() {
+        add(); addGoogle(); addMicrosoft();
+        QCOMPARE(accounts().size(), 3);
+        QCOMPARE(vault_->size(), 3);
+        const auto saved = AccountStore(path_).load().snapshot;
+        QCOMPARE(saved.accounts[2].providerId, QString("microsoft"));
+        QCOMPARE(saved.accounts[2].server, microsoftCredential().issuer);
+        QCOMPARE(saved.accounts[2].clientId, microsoft_->clientId());
+        QVERIFY(!saved.accounts[2].emailVerified);
+        QFile file(path_); QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto bytes = file.readAll();
+        for (const auto &secret : {"sentinel-microsoft-refresh", "oidcNonce", "refreshToken"}) {
+            QVERIFY(!bytes.contains(secret));
+            QVERIFY(!service_->GetSnapshot().contains(QString::fromLatin1(secret)));
+        }
+        const auto calls = vault_->calls.load();
+        service_.reset(); createService();
+        QCOMPARE(vault_->calls.load(), calls);
+        QCOMPARE(accounts()[2].toObject()["status"].toString(), QString("saved"));
+        QCOMPARE(AccountStore(path_).load().snapshot, saved);
+    }
+    void microsoftTenantSubjectAndClientAreNotReplacedByMatchingEmail() {
+        addMicrosoft();
+        const auto saved = AccountStore(path_).load().snapshot;
+        const auto id = saved.accounts[0].id;
+        auto otherTenant = microsoftCredential();
+        otherTenant.issuer = "https://login.microsoftonline.com/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/v2.0";
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        for (bool tenantMismatch : {false, true}) {
+            QVERIFY(service_->BeginMicrosoft(requestId(), id));
+            QTRY_VERIFY(microsoft_->busy()); microsoft_->cancel();
+            emit microsoft_->authenticated(tenantMismatch ? "subject-alice" : "subject-bob", "alice@example.test", false,
+                {"openid", "profile", "email"}, tenantMismatch ? otherTenant : microsoftCredential());
+            QCOMPARE(completed.last()[2].toString(), QString("identity-mismatch"));
+            QCOMPARE(AccountStore(path_).load().snapshot, saved);
+        }
+        QVERIFY(!service_->BeginGoogle(requestId(), id));
+        QVERIFY(!service_->BeginNextcloud(requestId(), "https://cloud.example", id));
+        QVERIFY(service_->BeginMicrosoft(requestId(), {}));
+        QTRY_VERIFY(microsoft_->busy()); microsoft_->cancel();
+        emit microsoft_->authenticated("subject-alice", "new@example.test", false, {"openid", "profile", "email"}, microsoftCredential());
+        QCOMPARE(completed.last()[2].toString(), QString("duplicate-account"));
+        QCOMPARE(AccountStore(path_).load().snapshot, saved);
+        addMicrosoft("subject-alice", otherTenant);
+        addMicrosoft("subject-bob");
+        QCOMPARE(accounts().size(), 3);
+        QCOMPARE(vault_->size(), 3);
+    }
+    void microsoftRenewalPublishesOnlyAfterSecureSave() {
+        addMicrosoft();
+        const auto prior = AccountStore(path_).load().snapshot.accounts[0];
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->CheckAccount(requestId(), prior.id));
+        QVERIFY(!service_->CheckAccount(requestId(), prior.id));
+        QTRY_VERIFY(microsoft_->busy()); microsoft_->cancel();
+        auto credential = microsoftCredential(); credential.refreshToken = "replacement-microsoft-refresh";
+        vault_->writing = false; vault_->holdWrite = true;
+        emit microsoft_->authenticated(prior.identity, "Changed label", false, {"openid", "profile", "email"}, credential);
+        QTRY_VERIFY(vault_->writing.load());
+        QCOMPARE(completed.size(), 0);
+        QCOMPARE(AccountStore(path_).load().snapshot.accounts[0], prior);
+        vault_->holdWrite = false;
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+        const auto after = AccountStore(path_).load().snapshot;
+        QCOMPARE(after.accounts[0].id, prior.id);
+        QVERIFY(after.accounts[0].credentialGeneration != prior.credentialGeneration);
+        QVERIFY(after.pendingCleanup.isEmpty());
+        QCOMPARE(vault_->size(), 1);
+        QCOMPARE(vault_->items.value(FakeVault::key({prior.id, after.accounts[0].credentialGeneration})), credential);
+    }
+    void microsoftCancelAndRemoveRejectLateCompletion() {
+        const auto request = requestId();
+        QVERIFY(service_->BeginMicrosoft(request, {}));
+        QTRY_VERIFY(microsoft_->busy());
+        QVERIFY(service_->Cancel(request));
+        emit microsoft_->authenticated("late", "late", false, {"openid", "profile", "email"}, microsoftCredential());
+        QVERIFY(accounts().isEmpty());
+        addMicrosoft();
+        const auto account = AccountStore(path_).load().snapshot.accounts[0];
+        QVERIFY(service_->CheckAccount(requestId(), account.id));
+        QTRY_VERIFY(microsoft_->busy()); microsoft_->cancel();
+        vault_->writing = false; vault_->holdWrite = true;
+        emit microsoft_->authenticated(account.identity, "Alice", false, {"openid", "profile", "email"}, microsoftCredential());
+        QTRY_VERIFY(vault_->writing.load());
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->RemoveAccount(requestId(), account.id));
+        vault_->holdWrite = false;
+        QTRY_COMPARE(completed.size(), 2);
+        QCOMPARE(completed[1][2].toString(), QString());
+        emit microsoft_->authenticated(account.identity, "Alice", false, {"openid", "profile", "email"}, microsoftCredential());
+        QVERIFY(accounts().isEmpty());
+        QCOMPARE(vault_->size(), 0);
+    }
+    void microsoftOfflineAndPolicyFailuresKeepSavedIdentity() {
+        addMicrosoft();
+        const auto saved = AccountStore(path_).load().snapshot;
+        for (const auto &code : {"network", "microsoft-interaction-required", "microsoft-policy-blocked", "credentials-rejected"}) {
+            QVERIFY(service_->CheckAccount(requestId(), saved.accounts[0].id));
+            QTRY_VERIFY(microsoft_->busy()); microsoft_->cancel(); emit microsoft_->failed(QString::fromLatin1(code));
+            QCOMPARE(accounts()[0].toObject()["status"].toString(), QString(code == QString("network") ? "offline" : "reconnect-required"));
+            QCOMPARE(AccountStore(path_).load().snapshot, saved);
+            QCOMPARE(vault_->size(), 1);
+        }
+    }
+    void microsoftRegistrationChangePreservesLocalRemoval() {
+        addMicrosoft();
+        const auto saved = AccountStore(path_).load().snapshot;
+        const auto id = saved.accounts[0].id;
+        service_.reset();
+        MicrosoftProvider::Options different;
+        different.clientId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        microsoft_ = std::make_unique<MicrosoftProvider>(network_.get(), different);
+        createService();
+        const int calls = vault_->calls;
+        QVERIFY(!service_->BeginMicrosoft(requestId(), id));
+        QVERIFY(!service_->CheckAccount(requestId(), id));
+        QCOMPARE(vault_->calls.load(), calls);
+        QCOMPARE(AccountStore(path_).load().snapshot, saved);
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->RemoveAccount(requestId(), id));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+        QVERIFY(accounts().isEmpty());
+        QCOMPARE(vault_->size(), 0);
+    }
+    void microsoftMismatchedVaultTenantRequiresReconnectRatherThanOffline() {
+        addMicrosoft();
+        const auto saved = AccountStore(path_).load().snapshot;
+        const auto account = saved.accounts[0];
+        {
+            QMutexLocker lock(&vault_->mutex);
+            vault_->items[FakeVault::key({account.id, account.credentialGeneration})].issuer =
+                "https://login.microsoftonline.com/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/v2.0";
+        }
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->CheckAccount(requestId(), account.id));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString("invalid-credentials"));
+        QCOMPARE(accounts()[0].toObject()["status"].toString(), QString("reconnect-required"));
+        QCOMPARE(AccountStore(path_).load().snapshot, saved);
+        QCOMPARE(vault_->size(), 1);
+        QVERIFY(!microsoft_->busy());
+    }
+    void googleRetentionRestartAndNextcloudCoexistence() {
+        add(); addGoogle();
+        QCOMPARE(accounts().size(), 2);
+        QCOMPARE(vault_->size(), 2);
+        const auto saved = AccountStore(path_).load().snapshot;
+        QCOMPARE(saved.accounts[1].providerId, QString("google"));
+        QCOMPARE(saved.accounts[1].clientId, google_->clientId());
+        QVERIFY(saved.accounts[1].emailVerified);
+        QFile file(path_); QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto bytes = file.readAll();
+        for (const auto &secret : {"sentinel-google-refresh", "PRIVATE KEY", "oidcNonce", "dpopKey"}) {
+            QVERIFY(!bytes.contains(secret));
+            QVERIFY(!service_->GetSnapshot().contains(QString::fromLatin1(secret)));
+        }
+        const auto calls = vault_->calls.load();
+        service_.reset(); createService();
+        QCOMPARE(vault_->calls.load(), calls);
+        QCOMPARE(accounts()[1].toObject()["status"].toString(), QString("saved"));
+        QCOMPARE(AccountStore(path_).load().snapshot, saved);
+    }
+    void googleDuplicateWrongIdentityAndCrossProviderReconnectPreservePriorCredential() {
+        addGoogle();
+        const auto saved = AccountStore(path_).load().snapshot;
+        const auto id = saved.accounts[0].id;
+        QVERIFY(!service_->BeginNextcloud(requestId(), "https://accounts.google.com", id));
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginGoogle(requestId(), id));
+        QTRY_VERIFY(google_->busy()); google_->cancel();
+        emit google_->authenticated("subject-bob", "alice@example.test", true, {"openid", "email"}, googleCredential());
+        QCOMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString("identity-mismatch"));
+        QCOMPARE(AccountStore(path_).load().snapshot, saved);
+        completed.clear();
+        QVERIFY(service_->BeginGoogle(requestId(), {}));
+        QTRY_VERIFY(google_->busy()); google_->cancel();
+        emit google_->authenticated("subject-alice", "changed@example.test", true, {"openid", "email"}, googleCredential());
+        QCOMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString("duplicate-account"));
+        QCOMPARE(AccountStore(path_).load().snapshot, saved);
+        QCOMPARE(vault_->size(), 1);
+        addGoogle("subject-bob");
+        QCOMPARE(accounts().size(), 2);
+    }
+    void googleRefreshReplacesCredentialBeforePublishingSuccess() {
+        addGoogle();
+        const auto prior = AccountStore(path_).load().snapshot.accounts[0];
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->CheckAccount(requestId(), prior.id));
+        QTRY_VERIFY(google_->busy()); google_->cancel();
+        auto refreshed = googleCredential(); refreshed.refreshToken = "replacement-google-refresh";
+        vault_->writing = false; vault_->holdWrite = true;
+        emit google_->authenticated(prior.identity, "renamed@example.test", true, {"openid", "email"}, refreshed);
+        QTRY_VERIFY(vault_->writing.load());
+        QCOMPARE(completed.size(), 0);
+        QCOMPARE(AccountStore(path_).load().snapshot.accounts[0], prior);
+        vault_->holdWrite = false;
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+        const auto after = AccountStore(path_).load().snapshot;
+        QCOMPARE(after.accounts[0].id, prior.id);
+        QVERIFY(after.accounts[0].credentialGeneration != prior.credentialGeneration);
+        QVERIFY(after.pendingCleanup.isEmpty());
+        QCOMPARE(vault_->size(), 1);
+        QCOMPARE(vault_->items.value(FakeVault::key({prior.id, after.accounts[0].credentialGeneration})), refreshed);
+    }
+    void googleRemovalDuringRefreshWritePreventsResurrection() {
+        addGoogle();
+        const auto account = AccountStore(path_).load().snapshot.accounts[0];
+        QVERIFY(service_->CheckAccount(requestId(), account.id));
+        QTRY_VERIFY(google_->busy()); google_->cancel();
+        vault_->writing = false; vault_->holdWrite = true;
+        const auto credential = googleCredential();
+        emit google_->authenticated(account.identity, "alice@example.test", true, {"openid", "email"}, credential);
+        QTRY_VERIFY(vault_->writing.load());
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->RemoveAccount(requestId(), account.id));
+        vault_->holdWrite = false;
+        QTRY_COMPARE(completed.size(), 2);
+        QCOMPARE(completed[1][2].toString(), QString());
+        emit google_->authenticated(account.identity, "alice@example.test", true, {"openid", "email"}, credential);
+        QVERIFY(accounts().isEmpty());
+        QCOMPARE(vault_->size(), 0);
+        QVERIFY(AccountStore(path_).load().snapshot.accounts.isEmpty());
+    }
+    void googleCancellationAndOfflinePreserveTheAccount() {
+        const auto request = requestId();
+        QVERIFY(service_->BeginGoogle(request, {}));
+        QTRY_VERIFY(google_->busy());
+        QVERIFY(service_->Cancel(request));
+        emit google_->authenticated("late-subject", "late@example.test", true, {"openid", "email"}, googleCredential());
+        QVERIFY(accounts().isEmpty());
+        addGoogle();
+        const auto saved = AccountStore(path_).load().snapshot;
+        QVERIFY(service_->CheckAccount(requestId(), saved.accounts[0].id));
+        QTRY_VERIFY(google_->busy()); google_->cancel(); emit google_->failed("network");
+        QCOMPARE(accounts()[0].toObject()["status"].toString(), QString("offline"));
+        QCOMPARE(AccountStore(path_).load().snapshot, saved);
+        QCOMPARE(vault_->size(), 1);
+    }
+    void googleRegistrationChangeAllowsOnlyLocalRemoval() {
+        addGoogle();
+        const auto saved = AccountStore(path_).load().snapshot;
+        const auto id = saved.accounts[0].id;
+        service_.reset();
+        GoogleProvider::Options different;
+        different.clientId = "different-client.apps.googleusercontent.com";
+        google_ = std::make_unique<GoogleProvider>(network_.get(), different);
+        createService();
+        const int calls = vault_->calls;
+        QVERIFY(!service_->BeginGoogle(requestId(), id));
+        QVERIFY(!service_->CheckAccount(requestId(), id));
+        QCOMPARE(vault_->calls.load(), calls);
+        QCOMPARE(AccountStore(path_).load().snapshot, saved);
+        QVERIFY(!google_->busy());
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->RemoveAccount(requestId(), id));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+        QVERIFY(accounts().isEmpty());
+        QCOMPARE(vault_->size(), 0);
+    }
+};
+QTEST_GUILESS_MAIN(AccountsServiceTest)
+#include "accounts_service_test.moc"

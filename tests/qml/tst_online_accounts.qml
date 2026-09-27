@@ -1,0 +1,891 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Window
+import QtTest
+import HyprShelld.UI
+import "../../src/settings" as Settings
+
+TestCase {
+    id: testCase
+    name: "OnlineAccounts"
+    when: windowShown
+    QtObject {
+        id: preferences
+        property string timeHourCycle: "24h"
+        property string timeLocale: "en-US"
+        property bool timeLeadingZero: false
+        property bool timeShowPeriod: true
+        property bool timeShowSeconds: false
+    }
+    Component {
+        id: providerIconHarness
+        ApplicationWindow {
+            width: 40; height: 40; visible: true
+            property alias icon: icon
+            property alias provider: icon.provider
+            Settings.AccountProviderIcon { id: icon; anchors.fill: parent }
+        }
+    }
+    Component {
+        id: harness
+        ApplicationWindow {
+            width: 423; height: 480; visible: true
+            property alias page: page
+            Settings.OnlineAccountsPage {
+                id: page
+                anchors.fill: parent
+                serviceAvailable: true
+                storeReady: true
+            }
+        }
+    }
+    SignalSpy { id: addSpy; signalName: "addRequested" }
+    SignalSpy { id: googleAddSpy; signalName: "googleAddRequested" }
+    SignalSpy { id: microsoftAddSpy; signalName: "microsoftAddRequested" }
+    SignalSpy { id: fastmailAddSpy; signalName: "fastmailAddRequested" }
+    SignalSpy { id: checkSpy; signalName: "checkRequested" }
+    SignalSpy { id: removeSpy; signalName: "removeRequested" }
+    SignalSpy { id: cancelSpy; signalName: "cancelRequested" }
+    SignalSpy { id: caldavAddSpy; signalName: "caldavAddRequested" }
+    SignalSpy { id: calendarsConnectSpy; signalName: "calendarsConnectRequested" }
+    SignalSpy { id: calendarsCheckSpy; signalName: "calendarsCheckRequested" }
+    SignalSpy { id: sharingSpy; signalName: "calendarSharingRequested" }
+    SignalSpy { id: iconPaintSpy; signalName: "painted" }
+    function account(id = "one", status = "saved") {
+        return {id: id, provider: "nextcloud", server: "https://cloud.example.test/nextcloud", identity: "sample-user", displayName: "Sample User", status: status,
+            lastChecked: "2026-09-15T16:30:00.000Z", busy: false, removalPending: status === "removal-pending"};
+    }
+    function googleAccount(id = "google", status = "saved") {
+        return {id: id, provider: "google", server: "https://accounts.google.com", identity: "subject-123",
+            displayName: "sample@example.invalid", emailVerified: true, status: status,
+            lastChecked: "2026-09-15T16:30:00.000Z", busy: false, removalPending: status === "removal-pending"};
+    }
+    function microsoftAccount(id = "microsoft", status = "saved") {
+        return {id: id, provider: "microsoft", server: "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0",
+            identity: "pairwise-subject-123", displayName: "sample@example.invalid", emailVerified: false, status: status,
+            lastChecked: "2026-09-15T16:30:00.000Z", busy: false, removalPending: status === "removal-pending"};
+    }
+    function fastmailAccount(id = "fastmail", status = "saved") {
+        return {id: id, provider: "fastmail", server: "https://api.fastmail.com", identity: "u123_456-abc",
+            displayName: "sample@example.invalid", emailVerified: false, status: status,
+            lastChecked: "2026-09-15T16:30:00.000Z", busy: false, removalPending: status === "removal-pending"};
+    }
+    function caldavAccount(provider = "icloud") {
+        return {id: "calendar", provider, server: "https://calendar.example.test/dav", identity: "sample@example.invalid",
+            displayName: "Sample calendar", status: "saved", calendarOnly: true, busy: false, removalPending: false,
+            calendarSharing: {enabled: false, status: "off", errorCode: ""},
+            calendarStatus: "saved", calendar: {calendars: [{url: "https://calendar.example.test/dav/personal/", displayName: "Personal"}],
+                lastChecked: "2026-09-20T16:30:00.000Z"}};
+    }
+    function make(properties = {}) {
+        const window = createTemporaryObject(harness, testCase, properties);
+        verify(window !== null);
+        addSpy.target = window.page; googleAddSpy.target = window.page; microsoftAddSpy.target = window.page; checkSpy.target = window.page;
+        removeSpy.target = window.page; cancelSpy.target = window.page; fastmailAddSpy.target = window.page;
+        caldavAddSpy.target = window.page; calendarsConnectSpy.target = window.page; calendarsCheckSpy.target = window.page;
+        sharingSpy.target = window.page;
+        waitForRendering(window.page);
+        return window;
+    }
+    function control(window, name) {
+        const item = findChild(window, name);
+        verify(item !== null, name);
+        verify(waitForPolish(window));
+        return item;
+    }
+    function clickPage(window, name) {
+        const item = control(window, name);
+        const scroll = control(window, "onlineAccountsScroll");
+        const flick = scroll.contentItem;
+        verify(waitForPolish(window));
+        // Wrapped provider details can grow the scroll range after the first layout pass.
+        tryVerify(() => {
+            const y = item.mapToItem(flick.contentItem, 0, 0).y;
+            flick.contentY = Math.max(0, Math.min(y - 18, flick.contentHeight - flick.height));
+            const position = item.mapToItem(scroll, item.width / 2, item.height / 2);
+            return position.y >= 0 && position.y < scroll.height;
+        }, 1000, name + " must be inside the scroll viewport");
+        mouseClick(item);
+    }
+    function reviewProvider(window, index = -1, accountOnly = false) {
+        if (index >= 0) control(window, "onlineAccountsProvider").currentIndex = index;
+        mouseClick(control(window, "onlineAccountsReview"));
+        tryCompare(control(window, "onlineAccountsAddDialog"), "reviewing", true);
+        if (accountOnly) mouseClick(control(window, "onlineAccountsFastmailAccountMode"));
+    }
+    function visualChild(item, name) {
+        if (item.objectName === name) return item;
+        for (const child of item.children || []) {
+            const found = visualChild(child, name);
+            if (found) return found;
+        }
+        return null;
+    }
+    function init() {
+        ShellTime.preferenceProvider = preferences;
+        preferences.timeHourCycle = "24h";
+        ShellTheme.previewMode = "dark";
+    }
+    function cleanup() {
+        addSpy.target = null; googleAddSpy.target = null; microsoftAddSpy.target = null; checkSpy.target = null; removeSpy.target = null; cancelSpy.target = null;
+        addSpy.clear(); googleAddSpy.clear(); microsoftAddSpy.clear(); checkSpy.clear(); removeSpy.clear(); cancelSpy.clear();
+        fastmailAddSpy.target = null; fastmailAddSpy.clear();
+        caldavAddSpy.target = null; caldavAddSpy.clear();
+        calendarsConnectSpy.target = null; calendarsConnectSpy.clear();
+        calendarsCheckSpy.target = null; calendarsCheckSpy.clear();
+        sharingSpy.target = null; sharingSpy.clear();
+        iconPaintSpy.target = null; iconPaintSpy.clear();
+        ShellTime.preferenceProvider = null;
+        ShellTheme.previewMode = "";
+    }
+    function test_providerGraphics_data() {
+        const rows = [];
+        for (const provider of ["nextcloud", "google", "microsoft", "fastmail", "icloud", "yahoo", "caldav"])
+            for (const mode of ["light", "dark"])
+                for (const size of [32, 40])
+                    rows.push({tag: provider + "-" + mode + "-" + size, provider, mode, size});
+        return rows;
+    }
+    function test_providerGraphics(data) {
+        ShellTheme.previewMode = data.mode;
+        const window = createTemporaryObject(providerIconHarness, testCase, {
+            provider: data.provider, width: data.size, height: data.size
+        });
+        verify(window !== null);
+        const icon = window.icon;
+        verify(waitForRendering(icon));
+        const image = findChild(icon, "accountProviderImage");
+        const calendar = findChild(icon, "accountProviderCalDav");
+        const fallback = findChild(icon, "accountProviderFallback");
+        const tile = findChild(icon, "accountProviderTile");
+        const artwork = findChild(icon, "accountProviderArtwork");
+        compare(tile.width, data.size);
+        compare(tile.height, data.size);
+        compare(tile.radius, data.size / 4);
+        compare(tile.color, icon.tileColor);
+        compare(fallback.visible, false);
+        compare(calendar.active, data.provider === "caldav");
+        compare(image.visible, false);
+        compare(artwork.visible, data.provider !== "caldav");
+        if (data.provider === "caldav") {
+            tryCompare(calendar, "status", Loader.Ready);
+            compare(calendar.item.color, ShellTheme.primaryContainer);
+            compare(calendar.width * calendar.scale, data.size);
+            compare(calendar.height * calendar.scale, data.size);
+            verify(icon.logoSource.toString().length === 0);
+        } else {
+            tryCompare(image, "status", Image.Ready);
+            verify(image.sourceSize.width > 0 && image.sourceSize.height > 0);
+            verify(Math.max(image.sourceSize.width, image.sourceSize.height) >= Math.ceil(data.size * icon.Screen.devicePixelRatio));
+            if (data.provider === "nextcloud") verify(image.implicitWidth > image.implicitHeight * 1.9);
+            tryVerify(() => artwork.isImageLoaded(icon.logoSource));
+            iconPaintSpy.target = artwork;
+            artwork.requestPaint();
+            tryVerify(() => iconPaintSpy.count > 0);
+            const ctx = artwork.getContext("2d");
+            // Canvas image-data coordinates address the physical backing image.
+            const pixels = ctx.getImageData(0, 0,
+                Math.ceil(artwork.width * icon.Screen.devicePixelRatio),
+                Math.ceil(artwork.height * icon.Screen.devicePixelRatio));
+            compare(pixels.data[3], 0, "Artwork must not fill the rounded tile's top-left corner");
+            compare(pixels.data[(pixels.width - 1) * 4 + 3], 0,
+                "Artwork must not fill the rounded tile's top-right corner");
+            compare(pixels.data[pixels.data.length - 1], 0,
+                "Artwork must not fill the rounded tile's bottom-right corner");
+            let hasMark = false;
+            for (let i = 3; i < pixels.data.length; i += 4)
+                if (pixels.data[i] > 0) { hasMark = true; break; }
+            verify(hasMark, "Provider artwork must actually render, not only load");
+        }
+    }
+    function test_providerGraphicsRemainSquare() {
+        const window = createTemporaryObject(providerIconHarness, testCase, {provider: "microsoft", width: 60, height: 40});
+        verify(window !== null);
+        const tile = findChild(window.icon, "accountProviderTile");
+        compare(tile.width, 40); compare(tile.height, 40);
+        compare(tile.x, 10); compare(tile.y, 0); compare(tile.radius, 10);
+        compare(tile.color, "#ffffff");
+        compare(window.icon.logoInset, 0.2);
+    }
+    function test_providerGraphicsFollowThemeAndProviderChanges() {
+        const window = createTemporaryObject(providerIconHarness, testCase, {provider: "caldav"});
+        verify(window !== null);
+        const icon = window.icon;
+        verify(waitForRendering(icon));
+        const calendar = findChild(icon, "accountProviderCalDav");
+        tryCompare(calendar, "status", Loader.Ready);
+        const darkColor = calendar.item.color.toString();
+        ShellTheme.previewMode = "light";
+        compare(calendar.item.color, ShellTheme.primaryContainer);
+        verify(calendar.item.color.toString() !== darkColor);
+        icon.provider = "yahoo";
+        tryCompare(findChild(icon, "accountProviderImage"), "status", Image.Ready);
+        compare(calendar.active, false);
+        compare(calendar.item, null);
+        icon.provider = "unknown-provider";
+        compare(findChild(icon, "accountProviderFallback").visible, true);
+        compare(findChild(icon, "accountProviderImage").visible, false);
+        compare(findChild(icon, "accountProviderArtwork").visible, false);
+    }
+    function test_emptyStateHasOnlyImplementedProviderAndNoContentToggles() {
+        const window = make();
+        compare(window.page.selectedAccount, null);
+        verify(control(window, "onlineAccountsAdd").enabled);
+        compare(control(window, "onlineAccountsDetails").visible, false);
+        clickPage(window, "onlineAccountsAdd");
+        const dialog = control(window, "onlineAccountsAddDialog");
+        tryCompare(dialog, "opened", true);
+        compare(dialog.title, "Add account");
+        compare(control(window, "onlineAccountsProvider").currentText, "Nextcloud");
+        reviewProvider(window);
+        const disclosure = control(window, "onlineAccountsAccessDisclosure");
+        verify(disclosure.text.indexOf("broader access") >= 0);
+        verify(disclosure.text.indexOf("does not fetch calendars") >= 0);
+        compare(addSpy.count, 0);
+        mouseClick(control(window, "onlineAccountsAddCancel"));
+        tryCompare(dialog, "opened", false); compare(addSpy.count, 0);
+    }
+    function test_fastmailMissingRegistrationAndCoreOnlySubmission() {
+        const window = make(); window.page.openAdd("");
+        const dialog = control(window, "onlineAccountsAddDialog"); tryCompare(dialog, "opened", true);
+        const picker = control(window, "onlineAccountsProvider"); tryVerify(() => picker.activeFocus);
+        keyClick(Qt.Key_Down); keyClick(Qt.Key_Down); keyClick(Qt.Key_Down);
+        compare(picker.currentText, "Fastmail");
+        reviewProvider(window, -1, true);
+        verify(control(window, "onlineAccountsFastmailUnavailable").visible);
+        verify(!control(window, "onlineAccountsServerInput").visible);
+        verify(!control(window, "onlineAccountsContinue").enabled);
+        control(window, "onlineAccountsContinue").clicked(); compare(fastmailAddSpy.count, 0);
+        window.page.fastmailAvailable = true;
+        verify(!control(window, "onlineAccountsFastmailUnavailable").visible);
+        const disclosure = control(window, "onlineAccountsAccessDisclosure").text;
+        verify(disclosure.indexOf("urn:ietf:params:jmap:core") >= 0);
+        verify(disclosure.indexOf("not mail, calendar or file") >= 0);
+        verify(disclosure.indexOf("single personal account ID") >= 0);
+        verify(disclosure.indexOf("not OIDC") >= 0);
+        mouseClick(control(window, "onlineAccountsContinue"));
+        compare(fastmailAddSpy.count, 1); compare(fastmailAddSpy.signalArguments[0][0], "");
+        compare(addSpy.count, 0); compare(googleAddSpy.count, 0); compare(microsoftAddSpy.count, 0);
+    }
+    function test_fastmailReconnectAndUnavailableFocus() {
+        const window = make(); window.page.accounts = [fastmailAccount()];
+        window.page.openAdd("fastmail");
+        const dialog = control(window, "onlineAccountsAddDialog"); tryCompare(dialog, "opened", true);
+        compare(dialog.title, "Reconnect Fastmail");
+        verify(!control(window, "onlineAccountsProvider").visible);
+        tryVerify(() => control(window, "onlineAccountsAddCancel").activeFocus);
+        keyClick(Qt.Key_Escape); tryCompare(dialog, "opened", false); compare(fastmailAddSpy.count, 0);
+        window.page.fastmailAvailable = true; window.page.openAdd("fastmail"); tryCompare(dialog, "opened", true);
+        tryVerify(() => control(window, "onlineAccountsContinue").activeFocus);
+        keyClick(Qt.Key_Space); compare(fastmailAddSpy.count, 1); compare(fastmailAddSpy.signalArguments[0][0], "fastmail");
+    }
+    function test_fastmailAvailabilityAndRemovalGuards() {
+        const window = make(); window.page.accounts = [fastmailAccount()]; window.page.fastmailAvailable = true;
+        window.page.openAdd("fastmail"); const dialog = control(window, "onlineAccountsAddDialog");
+        tryCompare(dialog, "opened", true); window.page.fastmailAvailable = false;
+        verify(!control(window, "onlineAccountsContinue").enabled);
+        control(window, "onlineAccountsContinue").clicked(); compare(fastmailAddSpy.count, 0);
+        window.page.accounts = [fastmailAccount("fastmail", "removal-pending")];
+        tryCompare(dialog, "opened", false);
+        verify(!control(window, "onlineAccountsCheck").enabled); verify(!control(window, "onlineAccountsReconnect").enabled);
+        verify(control(window, "onlineAccountsRemove").enabled);
+        window.page.openAdd("fastmail"); verify(!dialog.opened);
+        clickPage(window, "onlineAccountsRemove"); const remove = control(window, "onlineAccountsRemoveDialog");
+        tryCompare(remove, "opened", true); mouseClick(control(window, "onlineAccountsRemoveConfirm"));
+        compare(removeSpy.signalArguments[0][0], "fastmail");
+    }
+    function test_fastmailDetailsDescribeSessionNotVerifiedEmail() {
+        const window = make(); window.page.accounts = [fastmailAccount("fastmail", "reconnect-required")];
+        verify(!control(window, "onlineAccountsEmail").visible);
+        verify(control(window, "onlineAccountsIdentity").text.indexOf("personal account ID") >= 0);
+        const meaning = control(window, "onlineAccountsValidationMeaning").text;
+        verify(meaning.indexOf("not an OIDC identity") >= 0); verify(meaning.indexOf("requires Reconnect") >= 0);
+        verify(control(window, "onlineAccountsAccessManagement").text.indexOf("Fastmail") >= 0);
+        clickPage(window, "onlineAccountsCheck"); compare(checkSpy.signalArguments[0][0], "fastmail");
+    }
+    function test_freshFailureAndOperationRevealButNormalUpdatesPreserveScroll() {
+        const window = make(); window.page.accounts = [account()];
+        const scroll = control(window, "onlineAccountsScroll"); const flick = scroll.contentItem;
+        wait(30); flick.contentY = flick.contentHeight - flick.height; wait(30);
+        verify(flick.contentY > 0); const before = flick.contentY;
+        window.page.googleAvailable = true; wait(30); compare(flick.contentY, before);
+        window.page.errorText = "Your credential keyring is locked. Retry and unlock when prompted.";
+        tryCompare(flick, "contentY", 0);
+        const error = control(window, "onlineAccountsError");
+        verify(error.mapToItem(scroll, 0, 0).y >= 0);
+        flick.contentY = flick.contentHeight - flick.height; wait(30); const errorPosition = flick.contentY;
+        window.page.errorText = ""; wait(30); verify(flick.contentY > 0);
+        window.page.operation = "check"; window.page.busy = true; tryCompare(flick, "contentY", 0);
+        verify(control(window, "onlineAccountsCancelOperation").mapToItem(scroll, 0, 0).y >= 0);
+        verify(errorPosition > 0);
+    }
+    function test_compactKeyboardActionsStayInViewport_data() {
+        return [{tag: "ltr", rtl: false}, {tag: "rtl", rtl: true}];
+    }
+    function test_compactKeyboardActionsStayInViewport(data) {
+        const window = make(); window.page.accounts = [account()];
+        window.page.LayoutMirroring.enabled = data.rtl; window.page.LayoutMirroring.childrenInherit = true;
+        const scroll = control(window, "onlineAccountsScroll");
+        control(window, "onlineAccountsAdd").forceActiveFocus(); wait(30);
+        for (const name of ["onlineAccountsCheck", "onlineAccountsReconnect", "onlineAccountsRemove"]) {
+            keyClick(Qt.Key_Tab); const target = control(window, name);
+            tryVerify(() => target.activeFocus);
+            tryVerify(() => { const p = target.mapToItem(scroll, 0, 0); return p.y >= 0 && p.y + target.height <= scroll.height; });
+        }
+    }
+    function test_addSubmitsOnlyServerAndNoSecret() {
+        const window = make();
+        clickPage(window, "onlineAccountsAdd");
+        const dialog = control(window, "onlineAccountsAddDialog");
+        tryCompare(dialog, "opened", true);
+        reviewProvider(window);
+        control(window, "onlineAccountsServerInput").text = " https://cloud.example.test/nextcloud ";
+        mouseClick(control(window, "onlineAccountsContinue"));
+        compare(addSpy.count, 1);
+        compare(addSpy.signalArguments[0][0], "https://cloud.example.test/nextcloud");
+        compare(addSpy.signalArguments[0][1], "");
+        tryCompare(dialog, "opened", false);
+    }
+    function test_googleMissingRegistrationExplainsUnavailableAndDoesNotSubmit() {
+        const window = make();
+        clickPage(window, "onlineAccountsAdd");
+        const dialog = control(window, "onlineAccountsAddDialog");
+        tryCompare(dialog, "opened", true);
+        reviewProvider(window, 1);
+        verify(control(window, "onlineAccountsGoogleUnavailable").visible);
+        verify(control(window, "onlineAccountsGoogleUnavailable").text.indexOf("registration") >= 0);
+        verify(!control(window, "onlineAccountsServerInput").visible);
+        verify(!control(window, "onlineAccountsContinue").enabled);
+        control(window, "onlineAccountsContinue").clicked();
+        compare(googleAddSpy.count, 0); compare(addSpy.count, 0);
+        control(window, "onlineAccountsProvider").currentIndex = 0;
+        control(window, "onlineAccountsServerInput").text = "https://cloud.example.test";
+        verify(control(window, "onlineAccountsContinue").enabled);
+    }
+    function test_googleIdentityOnlyDisclosureAndTypedSubmission() {
+        const window = make(); window.page.googleAvailable = true;
+        clickPage(window, "onlineAccountsAdd");
+        const dialog = control(window, "onlineAccountsAddDialog");
+        tryCompare(dialog, "opened", true);
+        const picker = control(window, "onlineAccountsProvider");
+        tryVerify(() => picker.activeFocus);
+        // Use the actual provider picker keyboard interaction.
+        keyClick(Qt.Key_Down);
+        compare(picker.currentIndex, 1);
+        reviewProvider(window);
+        verify(!control(window, "onlineAccountsGoogleUnavailable").visible);
+        verify(!control(window, "onlineAccountsServerInput").visible);
+        const disclosure = control(window, "onlineAccountsAccessDisclosure").text;
+        verify(disclosure.indexOf("openid and email") >= 0);
+        verify(disclosure.indexOf("does not request Calendar, Gmail or Drive") >= 0);
+        mouseClick(control(window, "onlineAccountsContinue"));
+        compare(googleAddSpy.count, 1); compare(googleAddSpy.signalArguments[0][0], "");
+        compare(addSpy.count, 0); tryCompare(dialog, "opened", false);
+    }
+    function test_googleReconnectKeepsProviderAndIdentity() {
+        const window = make(); window.page.googleAvailable = true;
+        window.page.accounts = [account(), googleAccount()];
+        window.page.selectedAccountId = "google";
+        clickPage(window, "onlineAccountsReconnect");
+        const dialog = control(window, "onlineAccountsAddDialog");
+        tryCompare(dialog, "opened", true);
+        compare(dialog.title, "Reconnect Google");
+        verify(!control(window, "onlineAccountsProvider").visible);
+        verify(!control(window, "onlineAccountsServerInput").visible);
+        mouseClick(control(window, "onlineAccountsContinue"));
+        compare(googleAddSpy.count, 1); compare(googleAddSpy.signalArguments[0][0], "google");
+        compare(addSpy.count, 0);
+    }
+    function test_googleAvailabilityLossBlocksOpenDialog() {
+        const window = make(); window.page.googleAvailable = true;
+        window.page.openAdd("");
+        const dialog = control(window, "onlineAccountsAddDialog");
+        tryCompare(dialog, "opened", true);
+        reviewProvider(window, 1);
+        verify(control(window, "onlineAccountsContinue").enabled);
+        window.page.googleAvailable = false;
+        verify(!control(window, "onlineAccountsContinue").enabled);
+        control(window, "onlineAccountsContinue").clicked(); compare(googleAddSpy.count, 0);
+        window.page.visible = false;
+        tryCompare(dialog, "opened", false);
+    }
+    function test_googleDetailsDistinguishSubjectFromEmailClaimAndRetainRemoval() {
+        const window = make(); window.page.accounts = [googleAccount()];
+        const email = control(window, "onlineAccountsEmail");
+        verify(email.visible); verify(email.text.indexOf("verified by Google") >= 0);
+        verify(control(window, "onlineAccountsIdentity").text.indexOf("subject-123") >= 0);
+        verify(control(window, "onlineAccountsAccessManagement").text.indexOf("Google Account") >= 0);
+        const row = googleAccount(); row.emailVerified = false;
+        window.page.accounts = [row];
+        verify(email.text.indexOf("reported by Google") >= 0);
+        verify(email.text.indexOf("verified by Google") < 0);
+        clickPage(window, "onlineAccountsCheck"); compare(checkSpy.signalArguments[0][0], "google");
+        // Local removal still works when this build cannot sign in to Google.
+        verify(!window.page.googleAvailable);
+        clickPage(window, "onlineAccountsRemove");
+        const dialog = control(window, "onlineAccountsRemoveDialog"); tryCompare(dialog, "opened", true);
+        mouseClick(control(window, "onlineAccountsRemoveConfirm"));
+        compare(removeSpy.signalArguments[0][0], "google");
+    }
+    function test_googlePendingRemovalCannotReconnect() {
+        const window = make(); window.page.googleAvailable = true;
+        window.page.accounts = [googleAccount("google", "removal-pending")];
+        verify(!control(window, "onlineAccountsCheck").enabled);
+        verify(!control(window, "onlineAccountsReconnect").enabled);
+        verify(control(window, "onlineAccountsRemove").enabled);
+        window.page.openAdd("google");
+        verify(!control(window, "onlineAccountsAddDialog").opened);
+    }
+    function test_microsoftMissingRegistrationExplainsUnavailableAndDoesNotSubmit() {
+        const window = make();
+        clickPage(window, "onlineAccountsAdd");
+        const dialog = control(window, "onlineAccountsAddDialog");
+        tryCompare(dialog, "opened", true);
+        const picker = control(window, "onlineAccountsProvider");
+        tryVerify(() => picker.activeFocus);
+        keyClick(Qt.Key_Down); keyClick(Qt.Key_Down);
+        compare(picker.currentText, "Microsoft");
+        reviewProvider(window);
+        verify(control(window, "onlineAccountsMicrosoftUnavailable").visible);
+        verify(control(window, "onlineAccountsMicrosoftUnavailable").text.indexOf("registration") >= 0);
+        verify(!control(window, "onlineAccountsGoogleUnavailable").visible);
+        verify(!control(window, "onlineAccountsServerInput").visible);
+        verify(!control(window, "onlineAccountsContinue").enabled);
+        control(window, "onlineAccountsContinue").clicked();
+        compare(microsoftAddSpy.count, 0); compare(googleAddSpy.count, 0); compare(addSpy.count, 0);
+        picker.currentIndex = 0;
+        control(window, "onlineAccountsServerInput").text = "https://cloud.example.test";
+        verify(control(window, "onlineAccountsContinue").enabled);
+    }
+    function test_microsoftIdentityOnlyDisclosureAndTypedSubmission() {
+        const window = make(); window.page.microsoftAvailable = true;
+        clickPage(window, "onlineAccountsAdd");
+        const dialog = control(window, "onlineAccountsAddDialog");
+        tryCompare(dialog, "opened", true);
+        reviewProvider(window, 2);
+        verify(!control(window, "onlineAccountsMicrosoftUnavailable").visible);
+        verify(!control(window, "onlineAccountsServerInput").visible);
+        const disclosure = control(window, "onlineAccountsAccessDisclosure").text;
+        verify(disclosure.indexOf("personal Microsoft account") >= 0);
+        verify(disclosure.indexOf("work or school") >= 0);
+        verify(disclosure.indexOf("openid, profile and email") >= 0);
+        verify(disclosure.indexOf("offline_access") >= 0);
+        verify(disclosure.indexOf("does not request Calendar, Mail or Drive") >= 0);
+        verify(disclosure.indexOf("policies may prevent sign-in") >= 0);
+        mouseClick(control(window, "onlineAccountsContinue"));
+        compare(microsoftAddSpy.count, 1); compare(microsoftAddSpy.signalArguments[0][0], "");
+        compare(googleAddSpy.count, 0); compare(addSpy.count, 0);
+        tryCompare(dialog, "opened", false);
+    }
+    function test_microsoftReconnectPreservesAccountAndProvider() {
+        const window = make(); window.page.microsoftAvailable = true;
+        window.page.accounts = [account(), googleAccount(), microsoftAccount()];
+        window.page.selectedAccountId = "microsoft";
+        clickPage(window, "onlineAccountsReconnect");
+        const dialog = control(window, "onlineAccountsAddDialog");
+        tryCompare(dialog, "opened", true);
+        compare(dialog.title, "Reconnect Microsoft");
+        verify(!control(window, "onlineAccountsProvider").visible);
+        verify(!control(window, "onlineAccountsServerInput").visible);
+        tryVerify(() => control(window, "onlineAccountsContinue").activeFocus);
+        keyClick(Qt.Key_Space);
+        compare(microsoftAddSpy.count, 1); compare(microsoftAddSpy.signalArguments[0][0], "microsoft");
+        compare(googleAddSpy.count, 0); compare(addSpy.count, 0);
+    }
+    function test_microsoftUnavailableReconnectFocusesCancelAndEscapeDoesNotSubmit() {
+        const window = make(); window.page.accounts = [microsoftAccount()];
+        window.page.openAdd("microsoft");
+        const dialog = control(window, "onlineAccountsAddDialog");
+        tryCompare(dialog, "opened", true);
+        tryVerify(() => control(window, "onlineAccountsAddCancel").activeFocus);
+        verify(!control(window, "onlineAccountsContinue").enabled);
+        keyClick(Qt.Key_Escape); tryCompare(dialog, "opened", false);
+        compare(microsoftAddSpy.count, 0);
+    }
+    function test_microsoftAvailabilityLossPreventsSubmissionAndAccountLossClosesReconnect() {
+        const window = make(); window.page.microsoftAvailable = true;
+        window.page.accounts = [microsoftAccount()]; window.page.openAdd("microsoft");
+        const dialog = control(window, "onlineAccountsAddDialog"); tryCompare(dialog, "opened", true);
+        verify(control(window, "onlineAccountsContinue").enabled);
+        window.page.microsoftAvailable = false;
+        verify(!control(window, "onlineAccountsContinue").enabled);
+        control(window, "onlineAccountsContinue").clicked(); compare(microsoftAddSpy.count, 0);
+        window.page.accounts = []; tryCompare(dialog, "opened", false);
+    }
+    function test_microsoftDetailsNeverClaimVerifiedEmailAndKeepLocalRemoval() {
+        const window = make(); window.page.accounts = [microsoftAccount()];
+        const label = control(window, "onlineAccountsEmail");
+        verify(label.visible); verify(label.text.indexOf("reported by Microsoft") >= 0);
+        verify(label.text.indexOf("verified") < 0);
+        verify(control(window, "onlineAccountsIdentity").text.indexOf("pairwise-subject-123") >= 0);
+        verify(control(window, "onlineAccountsAccessManagement").text.indexOf("administrator") >= 0);
+        const row = microsoftAccount(); row.displayName = ""; window.page.accounts = [row];
+        verify(label.text.indexOf("did not provide") >= 0);
+        clickPage(window, "onlineAccountsCheck"); compare(checkSpy.signalArguments[0][0], "microsoft");
+        verify(!window.page.microsoftAvailable);
+        clickPage(window, "onlineAccountsRemove");
+        const dialog = control(window, "onlineAccountsRemoveDialog"); tryCompare(dialog, "opened", true);
+        mouseClick(control(window, "onlineAccountsRemoveConfirm"));
+        compare(removeSpy.signalArguments[0][0], "microsoft");
+    }
+    function test_microsoftPendingRemovalCannotCheckOrReconnect() {
+        const window = make(); window.page.microsoftAvailable = true;
+        window.page.accounts = [microsoftAccount("microsoft", "removal-pending")];
+        verify(!control(window, "onlineAccountsCheck").enabled);
+        verify(!control(window, "onlineAccountsReconnect").enabled);
+        verify(control(window, "onlineAccountsRemove").enabled);
+        window.page.openAdd("microsoft"); verify(!control(window, "onlineAccountsAddDialog").opened);
+    }
+    function test_reconnectIsBoundToSelectedAccountAndExistingServer() {
+        const window = make();
+        window.page.accounts = [account("one"), account("two", "reconnect-required")];
+        window.page.selectedAccountId = "two";
+        clickPage(window, "onlineAccountsReconnect");
+        const dialog = control(window, "onlineAccountsAddDialog");
+        tryCompare(dialog, "opened", true);
+        verify(control(window, "onlineAccountsServerInput").readOnly);
+        mouseClick(control(window, "onlineAccountsContinue"));
+        compare(addSpy.count, 1);
+        compare(addSpy.signalArguments[0][1], "two");
+        compare(addSpy.signalArguments[0][0], window.page.accounts[1].server);
+    }
+    function test_removeDefaultsToCancelAndEscapeDoesNotSubmit() {
+        const window = make();
+        window.page.accounts = [account()];
+        clickPage(window, "onlineAccountsRemove");
+        const dialog = control(window, "onlineAccountsRemoveDialog");
+        tryCompare(dialog, "opened", true);
+        const cancel = control(window, "onlineAccountsRemoveCancel");
+        tryVerify(() => cancel.activeFocus);
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "opened", false);
+        compare(removeSpy.count, 0);
+        clickPage(window, "onlineAccountsRemove");
+        tryCompare(dialog, "opened", true);
+        mouseClick(control(window, "onlineAccountsRemoveConfirm"));
+        compare(removeSpy.count, 1);
+        compare(removeSpy.signalArguments[0][0], "one");
+        tryCompare(dialog, "opened", false);
+    }
+    function test_removalConfirmationClosesOnAccountLossOrUnavailableService() {
+        const window = make(); window.page.accounts = [account()];
+        clickPage(window, "onlineAccountsRemove");
+        const dialog = control(window, "onlineAccountsRemoveDialog");
+        tryCompare(dialog, "opened", true);
+        window.page.accounts = [];
+        tryCompare(dialog, "opened", false); compare(removeSpy.count, 0);
+        window.page.accounts = [account()];
+        clickPage(window, "onlineAccountsRemove"); tryCompare(dialog, "opened", true);
+        window.page.serviceAvailable = false;
+        tryCompare(dialog, "opened", false); compare(removeSpy.count, 0);
+    }
+    function test_savedAndVerifiedRemainDistinctAndUseSharedTime() {
+        const window = make(); window.page.accounts = [account()];
+        verify(window.page.statusText("saved").indexOf("not checked") >= 0);
+        verify(window.page.statusText("connected").indexOf("Verified") >= 0);
+        const timestamp = control(window, "onlineAccountsLastChecked");
+        const shared = ShellTime.formatDateTime(new Date(window.page.accounts[0].lastChecked));
+        verify(timestamp.text.indexOf(shared) >= 0);
+        preferences.timeHourCycle = "12h";
+        tryVerify(() => timestamp.text.indexOf(ShellTime.formatDateTime(new Date(window.page.accounts[0].lastChecked))) >= 0);
+        clickPage(window, "onlineAccountsCheck");
+        compare(checkSpy.count, 1); compare(checkSpy.signalArguments[0][0], "one");
+    }
+    function test_pendingRemovalOnlyOffersRetryRemoval() {
+        const window = make(); window.page.accounts = [account("one", "removal-pending")];
+        verify(!control(window, "onlineAccountsCheck").enabled);
+        verify(!control(window, "onlineAccountsReconnect").enabled);
+        verify(control(window, "onlineAccountsRemove").enabled);
+        compare(control(window, "onlineAccountsRemove").text, "Retry removal");
+    }
+    function test_busyPreventsDuplicateActionsAndExposesCancel() {
+        const window = make(); window.page.accounts = [account()];
+        window.page.operation = "add"; window.page.busy = true;
+        verify(!control(window, "onlineAccountsAdd").enabled);
+        verify(!control(window, "onlineAccountsCheck").enabled);
+        verify(!control(window, "onlineAccountsRemove").enabled);
+        clickPage(window, "onlineAccountsCancelOperation"); compare(cancelSpy.count, 1);
+        window.page.operation = "remove";
+        verify(!control(window, "onlineAccountsCancelOperation").visible);
+    }
+    function test_compactLayout_data() {
+        return [{tag: "dark-ltr", mode: "dark", rtl: false}, {tag: "light-ltr", mode: "light", rtl: false},
+            {tag: "dark-rtl", mode: "dark", rtl: true}, {tag: "light-rtl", mode: "light", rtl: true}];
+    }
+    function test_compactLayout(data) {
+        ShellTheme.previewMode = data.mode;
+        const window = make();
+        window.page.LayoutMirroring.enabled = data.rtl;
+        window.page.LayoutMirroring.childrenInherit = true;
+        const sample = account();
+        sample.identity = "very-long-".repeat(20);
+        sample.server = "https://" + "long-address-".repeat(15) + ".example.test/nextcloud";
+        window.page.accounts = [sample];
+        wait(50);
+        const scroll = control(window, "onlineAccountsScroll");
+        verify(scroll.contentItem.contentWidth <= scroll.availableWidth + 1);
+        for (const name of ["onlineAccountsAdd", "onlineAccountsCheck", "onlineAccountsReconnect", "onlineAccountsRemove"]) {
+            const item = control(window, name);
+            verify(item.height >= 44, name);
+            const position = item.mapToItem(window.page, 0, 0);
+            verify(position.x >= -1, name + " left");
+            verify(position.x + item.width <= window.page.width + 1, name + " right");
+        }
+        clickPage(window, "onlineAccountsRemove");
+        const dialog = control(window, "onlineAccountsRemoveDialog");
+        tryCompare(dialog, "opened", true);
+        verify(dialog.width <= window.width); verify(dialog.height <= window.height);
+        verify(control(window, "onlineAccountsRemoveCancel").height >= 44);
+        verify(control(window, "onlineAccountsRemoveConfirm").height >= 44);
+    }
+    function test_providerCardsHaveAssetsAndKeyboardNavigation_data() {
+        return [{tag: "ltr", rtl: false}, {tag: "rtl", rtl: true}];
+    }
+    function test_providerCardsHaveAssetsAndKeyboardNavigation(data) {
+        const window = make(); window.page.caldavAvailable = true;
+        window.page.LayoutMirroring.enabled = data.rtl; window.page.LayoutMirroring.childrenInherit = true;
+        window.page.openAdd(""); const dialog = control(window, "onlineAccountsAddDialog"); tryCompare(dialog, "opened", true);
+        const picker = control(window, "onlineAccountsProvider"); tryVerify(() => picker.activeFocus);
+        compare(picker.providers.length, 7);
+        for (const provider of ["nextcloud", "google", "microsoft", "fastmail", "icloud"]) {
+            const card = visualChild(picker, "accountProviderChoice-" + provider); verify(card !== null, provider);
+            const image = visualChild(card, "accountProviderImage"); verify(image !== null);
+            tryCompare(image, "status", Image.Ready);
+            verify(card.height >= 44); verify(card.width <= picker.width);
+        }
+        keyClick(Qt.Key_End); compare(picker.currentProvider, "caldav");
+        const target = visualChild(picker, "accountProviderChoice-caldav"); verify(target !== null);
+        tryVerify(() => target.activeFocus);
+        const scroll = control(window, "onlineAccountsAddScroll");
+        tryVerify(() => { const p = target.mapToItem(scroll, 0, 0); return p.y >= 0 && p.y + target.height <= scroll.height; });
+        compare(addSpy.count, 0); compare(caldavAddSpy.count, 0);
+        keyClick(Qt.Key_Home); compare(picker.currentProvider, "nextcloud");
+        keyClick(data.rtl ? Qt.Key_Left : Qt.Key_Right); compare(picker.currentProvider, "google");
+        mouseClick(control(window, "onlineAccountsAddCancel")); tryCompare(dialog, "opened", false);
+    }
+    function test_calendarPresetsMaskAndClearCredentials_data() {
+        return [{tag: "fastmail", index: 3, provider: "fastmail"}, {tag: "icloud", index: 4, provider: "icloud"},
+            {tag: "yahoo", index: 5, provider: "yahoo"}, {tag: "caldav", index: 6, provider: "caldav"}];
+    }
+    function test_calendarPresetsMaskAndClearCredentials(data) {
+        const window = make(); window.page.caldavAvailable = true; window.page.openAdd("");
+        const dialog = control(window, "onlineAccountsAddDialog"); tryCompare(dialog, "opened", true);
+        reviewProvider(window, data.index);
+        const login = control(window, "onlineAccountsCalDavLogin"); const password = control(window, "onlineAccountsCalDavPassword");
+        compare(password.echoMode, TextInput.Password);
+        verify(control(window, "onlineAccountsAppPasswordHelp").text.indexOf("Do not enter your main account password") >= 0);
+        const disclosure = control(window, "onlineAccountsAccessDisclosure").text;
+        verify(disclosure.indexOf("may authorize broader account access") >= 0);
+        verify(disclosure.indexOf("services beyond calendars") >= 0);
+        verify(disclosure.indexOf("uses it only to check the calendar principal") >= 0);
+        compare(control(window, "onlineAccountsServerInput").visible, data.provider === "caldav");
+        verify(!control(window, "onlineAccountsContinue").enabled);
+        login.text = " sample@example.invalid "; password.text = "synthetic-app-password";
+        if (data.provider === "caldav") control(window, "onlineAccountsServerInput").text = " https://calendar.example.test/dav ";
+        verify(control(window, "onlineAccountsContinue").enabled);
+        mouseClick(control(window, "onlineAccountsContinue"));
+        compare(caldavAddSpy.count, 1);
+        compare(Array.from(caldavAddSpy.signalArguments[0]), [data.provider, data.provider === "caldav" ? "https://calendar.example.test/dav" : "",
+            "sample@example.invalid", "synthetic-app-password", ""]);
+        compare(login.text, ""); compare(password.text, "");
+        compare(fastmailAddSpy.count, 0); compare(addSpy.count, 0); tryCompare(dialog, "opened", false);
+    }
+    function test_calendarCredentialsClearOnEveryDismissal_data() {
+        return ["cancel", "escape", "back", "hide", "outage"].map(tag => ({tag}));
+    }
+    function test_calendarCredentialsClearOnEveryDismissal(data) {
+        const window = make(); window.page.caldavAvailable = true; window.page.openAdd("");
+        const dialog = control(window, "onlineAccountsAddDialog"); tryCompare(dialog, "opened", true);
+        reviewProvider(window, 4);
+        const login = control(window, "onlineAccountsCalDavLogin"); const password = control(window, "onlineAccountsCalDavPassword");
+        login.text = "sample@example.invalid"; password.text = "synthetic-app-password";
+        if (data.tag === "cancel") mouseClick(control(window, "onlineAccountsAddCancel"));
+        else if (data.tag === "escape") keyClick(Qt.Key_Escape);
+        else if (data.tag === "back") mouseClick(control(window, "onlineAccountsAddBack"));
+        else if (data.tag === "hide") window.page.visible = false;
+        else window.page.serviceAvailable = false;
+        tryCompare(password, "text", ""); compare(login.text, ""); compare(caldavAddSpy.count, 0);
+        if (data.tag === "back") { verify(!dialog.reviewing); verify(dialog.opened); }
+        else tryCompare(dialog, "opened", false);
+    }
+    function test_calendarUnavailableAndCapabilityLossNeverSubmit() {
+        const window = make(); window.page.openAdd("");
+        const dialog = control(window, "onlineAccountsAddDialog"); tryCompare(dialog, "opened", true);
+        reviewProvider(window, 4);
+        verify(control(window, "onlineAccountsCalDavUnavailable").visible);
+        control(window, "onlineAccountsCalDavLogin").text = "sample@example.invalid";
+        control(window, "onlineAccountsCalDavPassword").text = "synthetic-app-password";
+        const submit = control(window, "onlineAccountsContinue"); verify(!submit.enabled); submit.clicked(); compare(caldavAddSpy.count, 0);
+        window.page.caldavAvailable = true; verify(submit.enabled);
+        window.page.caldavAvailable = false; verify(!submit.enabled); submit.clicked(); compare(caldavAddSpy.count, 0);
+    }
+    function test_calendarOnlyReconnectAndCheckNeverUseOAuth() {
+        const window = make(); window.page.caldavAvailable = true; window.page.accounts = [caldavAccount("fastmail")];
+        clickPage(window, "onlineAccountsCheck"); compare(calendarsCheckSpy.signalArguments[0][0], "calendar"); compare(checkSpy.count, 0);
+        window.page.openAdd("calendar"); const dialog = control(window, "onlineAccountsAddDialog"); tryCompare(dialog, "opened", true);
+        verify(dialog.caldav); verify(!control(window, "onlineAccountsProvider").visible);
+        verify(!control(window, "onlineAccountsFastmailAccountMode").visible);
+        control(window, "onlineAccountsCalDavLogin").text = "sample@example.invalid";
+        control(window, "onlineAccountsCalDavPassword").text = "synthetic-app-password";
+        mouseClick(control(window, "onlineAccountsContinue"));
+        compare(Array.from(caldavAddSpy.signalArguments[0]), ["fastmail", "", "sample@example.invalid", "synthetic-app-password", "calendar"]);
+        compare(fastmailAddSpy.count, 0);
+    }
+    function test_calendarAttachmentUsesRetainedNextcloudOrSeparateFastmailPassword() {
+        const window = make(); window.page.caldavAvailable = true; window.page.accounts = [account()];
+        clickPage(window, "onlineAccountsCalendarConnect"); compare(Array.from(calendarsConnectSpy.signalArguments[0]), ["one", "", ""]);
+        window.page.accounts = [fastmailAccount()]; clickPage(window, "onlineAccountsCalendarConnect");
+        const dialog = control(window, "onlineAccountsAddDialog"); tryCompare(dialog, "opened", true);
+        compare(dialog.calendarAccountId, "fastmail"); verify(dialog.reviewing); verify(dialog.caldav);
+        control(window, "onlineAccountsCalDavLogin").text = "sample@example.invalid";
+        control(window, "onlineAccountsCalDavPassword").text = "synthetic-calendar-password";
+        mouseClick(control(window, "onlineAccountsContinue"));
+        compare(Array.from(calendarsConnectSpy.signalArguments[1]), ["fastmail", "sample@example.invalid", "synthetic-calendar-password"]);
+        compare(fastmailAddSpy.count, 0); compare(caldavAddSpy.count, 0);
+    }
+    function test_calendarSummaryNeverClaimsEventSynchronization() {
+        const window = make(); window.page.accounts = [caldavAccount()];
+        const summary = control(window, "onlineAccountsCalendarSummary");
+        verify(summary.visible); verify(summary.text.indexOf("1 calendar") >= 0);
+        verify(summary.text.indexOf("Sharing is separate from connection validation") >= 0);
+        verify(control(window, "onlineAccountsCalendarStatus").text.indexOf("not checked this session") >= 0);
+        window.page.accounts = [googleAccount()];
+        verify(!control(window, "onlineAccountsCalendarConnect").visible);
+        verify(!control(window, "onlineAccountsCalendarCheck").visible);
+        compare(control(window, "onlineAccountsCalendarStatus").text, "Calendars are not connected");
+    }
+    function test_fastmailAttachedCalendarExplainsSeparateRevocation() {
+        const window = make();
+        const identity = fastmailAccount();
+        window.page.accounts = [identity];
+        const management = control(window, "onlineAccountsAccessManagement");
+        verify(management.text.indexOf("connected apps") >= 0);
+        verify(management.text.indexOf("separately revoke") < 0);
+        window.page.accounts = [Object.assign({}, identity, {calendar: caldavAccount().calendar})];
+        verify(management.text.indexOf("connected apps") >= 0);
+        verify(management.text.indexOf("separately revoke the calendar app password") >= 0);
+        window.page.accounts = [caldavAccount("fastmail")];
+        verify(management.text.indexOf("Revoke the app password") >= 0);
+        verify(management.text.indexOf("connected apps") < 0);
+    }
+    function test_calendarHelpAndPrincipalLabelsAreProviderSpecific() {
+        const window = make(); window.page.caldavAvailable = true; window.page.accounts = [caldavAccount("fastmail")];
+        verify(control(window, "onlineAccountsIdentity").text.indexOf("Calendar principal:") === 0);
+        verify(control(window, "onlineAccountsIdentity").text.indexOf("personal account ID") < 0);
+        compare(window.page.calendarStatusText("vault-locked"), "Keyring locked · unlock to check calendars");
+        for (const entry of [[4, "https://support.apple.com/en-us/102654"],
+            [5, "https://help.yahoo.com/kb/technical-support/generate-password-access-yahoo-mail-sln15241.html"],
+            [3, "https://www.fastmail.help/hc/en-us/articles/360058752854-App-passwords"], [6, ""]]) {
+            window.page.openAdd(""); const dialog = control(window, "onlineAccountsAddDialog"); tryCompare(dialog, "opened", true);
+            reviewProvider(window, entry[0]);
+            const help = control(window, "onlineAccountsAppPasswordHelpLink");
+            compare(help.helpUrl, entry[1]); compare(help.visible, entry[1].length > 0);
+            // Do not activate external help from this isolated test.
+            mouseClick(control(window, "onlineAccountsAddCancel")); tryCompare(dialog, "opened", false);
+        }
+    }
+    function test_compactCalendarFieldsAndFooterStayReachable_data() {
+        return [{tag: "light-ltr", mode: "light", rtl: false}, {tag: "dark-ltr", mode: "dark", rtl: false},
+            {tag: "light-rtl", mode: "light", rtl: true}, {tag: "dark-rtl", mode: "dark", rtl: true}];
+    }
+    function test_compactCalendarFieldsAndFooterStayReachable(data) {
+        ShellTheme.previewMode = data.mode;
+        const window = make(); window.page.caldavAvailable = true;
+        window.page.LayoutMirroring.enabled = data.rtl; window.page.LayoutMirroring.childrenInherit = true;
+        window.page.openAdd(""); const dialog = control(window, "onlineAccountsAddDialog"); tryCompare(dialog, "opened", true);
+        reviewProvider(window, 4);
+        const scroll = control(window, "onlineAccountsAddScroll"); const password = control(window, "onlineAccountsCalDavPassword");
+        const login = control(window, "onlineAccountsCalDavLogin"); tryVerify(() => login.activeFocus);
+        login.text = "sample@example.invalid"; keyClick(Qt.Key_Tab); tryVerify(() => password.activeFocus);
+        tryVerify(() => { const p = password.mapToItem(scroll, 0, 0); return p.y >= 0 && p.y + password.height <= scroll.height; });
+        verify(scroll.contentItem.contentWidth <= scroll.availableWidth + 1);
+        password.text = "synthetic-app-password";
+        for (const name of ["onlineAccountsAddCancel", "onlineAccountsAddBack", "onlineAccountsContinue"]) {
+            const item = control(window, name); verify(item.height >= 44); verify(item.visible);
+            const p = item.mapToItem(window.contentItem, 0, 0);
+            verify(p.x >= 0 && p.x + item.width <= window.width, name + " horizontal containment");
+            verify(p.y >= 0 && p.y + item.height <= window.height, name + " vertical containment");
+        }
+    }
+    function test_sharingDefaultsOffAndRequiresExplicitConfirmation() {
+        const window = make(); window.page.accounts = [caldavAccount()];
+        verify(!control(window, "onlineAccountsSharingEnable").enabled);
+        window.page.calendarSharingAvailable = true;
+        clickPage(window, "onlineAccountsSharingEnable");
+        const dialog = control(window, "onlineAccountsSharingDialog");
+        tryCompare(dialog, "opened", true);
+        compare(sharingSpy.count, 0);
+        const disclosure = control(window, "onlineAccountsSharingDisclosure").text;
+        for (const text of ["personal event data", "running as your user", "not encrypted", "offline changes", "Disabling Calendard"])
+            verify(disclosure.indexOf(text) >= 0, text);
+        tryVerify(() => control(window, "onlineAccountsSharingCancel").activeFocus);
+        mouseClick(control(window, "onlineAccountsSharingCancel"));
+        tryCompare(dialog, "opened", false);
+        compare(sharingSpy.count, 0);
+        clickPage(window, "onlineAccountsSharingEnable"); tryCompare(dialog, "opened", true);
+        keyClick(Qt.Key_Escape); tryCompare(dialog, "opened", false);
+        compare(sharingSpy.count, 0);
+        clickPage(window, "onlineAccountsSharingEnable"); tryCompare(dialog, "opened", true);
+        const confirm = control(window, "onlineAccountsSharingConfirm");
+        mouseClick(confirm);
+        compare(sharingSpy.count, 1);
+        compare(Array.from(sharingSpy.signalArguments[0]), ["calendar", true]);
+        confirm.clicked();
+        compare(sharingSpy.count, 1);
+    }
+    function test_staleSharingConfirmationCannotSubmit_data() {
+        return ["busy", "service", "capability", "removed", "removal", "grant"].map(reason => ({tag: reason, reason}));
+    }
+    function test_staleSharingConfirmationCannotSubmit(data) {
+        const window = make(); window.page.accounts = [caldavAccount()]; window.page.calendarSharingAvailable = true;
+        window.page.openSharing(true);
+        const dialog = control(window, "onlineAccountsSharingDialog"); tryCompare(dialog, "opened", true);
+        if (data.reason === "busy") window.page.busy = true;
+        else if (data.reason === "service") window.page.serviceAvailable = false;
+        else if (data.reason === "capability") window.page.calendarSharingAvailable = false;
+        else if (data.reason === "removed") window.page.accounts = [];
+        else if (data.reason === "removal") window.page.accounts = [Object.assign(caldavAccount(), {removalPending: true})];
+        else window.page.accounts = [Object.assign(caldavAccount(), {identity: "changed-principal"})];
+        tryCompare(dialog, "opened", false);
+        control(window, "onlineAccountsSharingConfirm").clicked();
+        compare(sharingSpy.count, 0);
+    }
+    function test_pauseIsReceiptQualifiedAndKeepsCache() {
+        const window = make(); window.page.calendarSharingAvailable = true;
+        window.page.accounts = [Object.assign(caldavAccount(), {calendarSharing: {enabled: true, status: "active", errorCode: ""}})];
+        verify(control(window, "onlineAccountsSharingStatus").text.indexOf("upload is not confirmed") >= 0);
+        clickPage(window, "onlineAccountsSharingPause");
+        const dialog = control(window, "onlineAccountsSharingDialog"); tryCompare(dialog, "opened", true);
+        const disclosure = control(window, "onlineAccountsSharingDisclosure").text;
+        verify(disclosure.indexOf("pause is unconfirmed") >= 0);
+        verify(disclosure.indexOf("not erasure or a read-only archive") >= 0);
+        mouseClick(control(window, "onlineAccountsSharingConfirm"));
+        compare(Array.from(sharingSpy.signalArguments[0]), ["calendar", false]);
+        window.page.accounts = [Object.assign(caldavAccount(), {calendarSharing: {enabled: false, status: "pause-unconfirmed", errorCode: "timeout"}})];
+        compare(control(window, "onlineAccountsSharingPause").text, "Retry pause");
+        verify(!control(window, "onlineAccountsSharingEnable").visible);
+        verify(control(window, "onlineAccountsSharingStatus").text.indexOf("Pause not confirmed") === 0);
+        window.page.operation = "pause-calendar-sharing"; window.page.busy = true;
+        verify(!control(window, "onlineAccountsCancelOperation").visible);
+    }
+    function test_sharingDialogCompactReachability_data() {
+        return [{tag: "ltr", rtl: false}, {tag: "rtl", rtl: true}];
+    }
+    function test_sharingDialogCompactReachability(data) {
+        const window = make(); window.page.accounts = [caldavAccount()]; window.page.calendarSharingAvailable = true;
+        window.page.LayoutMirroring.enabled = data.rtl; window.page.LayoutMirroring.childrenInherit = true;
+        window.page.openSharing(true); tryCompare(control(window, "onlineAccountsSharingDialog"), "opened", true);
+        control(window, "onlineAccountsSharingDialog").height = 280;
+        for (const name of ["onlineAccountsSharingCancel", "onlineAccountsSharingConfirm"]) {
+            const item = control(window, name); verify(item.height >= 44);
+            const p = item.mapToItem(window.contentItem, 0, 0);
+            verify(p.x >= 0 && p.x + item.width <= window.width);
+            verify(p.y >= 0 && p.y + item.height <= window.height);
+        }
+        const dialog = control(window, "onlineAccountsSharingDialog");
+        verify(dialog.contentItem.contentWidth <= dialog.contentItem.availableWidth);
+        verify(dialog.contentItem.contentItem.contentHeight > dialog.contentItem.availableHeight,
+            "A height-constrained disclosure must scroll without moving its footer out of view.");
+    }
+}

@@ -27,6 +27,12 @@ inline QString timeComponentDirectory(const QString &catalogRoot)
         + QString::fromLatin1(Components::timeComponentId);
 }
 
+inline QString calendardComponentDirectory(const QString &catalogRoot)
+{
+    return catalogRoot + QLatin1Char('/')
+        + QString::fromLatin1(Components::calendardComponentId);
+}
+
 inline bool copyFile(
     const QString &source,
     const QString &destination,
@@ -63,9 +69,11 @@ inline bool createValidCatalog(
     const auto workspaceDestination = componentDirectory(catalogRoot);
     const auto launcherDestination = launcherComponentDirectory(catalogRoot);
     const auto timeDestination = timeComponentDirectory(catalogRoot);
+    const auto calendardDestination = calendardComponentDirectory(catalogRoot);
     if (!QDir().mkpath(workspaceDestination)
         || !QDir().mkpath(launcherDestination)
-        || !QDir().mkpath(timeDestination)) {
+        || !QDir().mkpath(timeDestination)
+        || !QDir().mkpath(calendardDestination)) {
         error = QStringLiteral("Cannot create fixture directory: %1")
                     .arg(catalogRoot);
         return false;
@@ -80,6 +88,8 @@ inline bool createValidCatalog(
         );
     const auto sourceTimeDirectory = sourceCatalogDirectory
         + QLatin1Char('/') + QString::fromLatin1(Components::timeComponentId);
+    const auto sourceCalendardDirectory = sourceCatalogDirectory
+        + QLatin1Char('/') + QString::fromLatin1(Components::calendardComponentId);
 
     return copyFile(
                sourceComponentDirectory + QStringLiteral("/manifest.json"),
@@ -105,6 +115,16 @@ inline bool createValidCatalog(
         && copyFile(
                sourceTimeDirectory + QStringLiteral("/settings.schema.json"),
                timeDestination + QStringLiteral("/settings.schema.json"),
+               error
+           )
+        && copyFile(
+               sourceCalendardDirectory + QStringLiteral("/manifest.json"),
+               calendardDestination + QStringLiteral("/manifest.json"),
+               error
+           )
+        && copyFile(
+               sourceCalendardDirectory + QStringLiteral("/settings.schema.json"),
+               calendardDestination + QStringLiteral("/settings.schema.json"),
                error
            );
 }

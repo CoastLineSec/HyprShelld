@@ -121,7 +121,7 @@ private slots:
         QVERIFY2(parsed, qPrintable(parsed.errors.isEmpty()
             ? QString() : parsed.errors.front().message));
         QCOMPARE(parsed.value->revision, quint64(0));
-        QCOMPARE(parsed.value->components.size(), 3);
+        QCOMPARE(parsed.value->components.size(), 4);
         QCOMPARE(parsed.value->instances.size(), 3);
         QCOMPARE(parsed.value->instances.value(QString::fromLatin1(
             Components::timeDefaultInstanceId)).settings,

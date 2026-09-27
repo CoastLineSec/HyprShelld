@@ -1,4 +1,5 @@
 #include "coordinator1_adaptor.h"
+#include "application/first_party_application_gate.h"
 #include "coordinator_service.h"
 #include "component_runtime1_adaptor.h"
 #include "components/component_plan_controller.h"
@@ -28,6 +29,19 @@ int main(int argc, char *argv[])
     QCoreApplication application(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("hyprshelld"));
     QCoreApplication::setOrganizationName(QStringLiteral("CoastLineSec"));
+
+    // This bounded coordinator command does not construct shell controllers or
+    // start the shell target. systemd owns the independent application lifetime.
+    if (application.arguments() == QStringList{application.arguments().first(), QStringLiteral("--launch-calendard")}) {
+        QString error;
+        if (HyprShelld::launchCalendard(QDBusConnection::sessionBus(), error)) return EXIT_SUCCESS;
+        qCritical().noquote() << error;
+        return EXIT_FAILURE;
+    }
+    if (application.arguments().size() != 1) {
+        qCritical() << "Usage: hyprshelld [--launch-calendard]";
+        return EXIT_FAILURE;
+    }
 
     auto connection = QDBusConnection::sessionBus();
     if (!connection.isConnected()) {

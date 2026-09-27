@@ -64,9 +64,25 @@ inline Components::ConfigurationCatalog configurationCatalog(
         QByteArrayView(readBytes(timeSchemaPath))
     );
     Q_ASSERT(timeSchema);
+    const auto calendardSchemaPath = QDir(QFileInfo(schemaFile).absolutePath())
+        .filePath(QStringLiteral("../io.github.coastlinesec.hyprshelld.calendard/settings.schema.json"));
+    const auto calendardSchema = Components::parseSettingsSchema(
+        QByteArrayView(readBytes(calendardSchemaPath))
+    );
+    Q_ASSERT(calendardSchema);
 
     Components::ConfigurationCatalog catalog;
     catalog.digest = QString(64, QLatin1Char('a'));
+    catalog.entries.insert(QString::fromLatin1(Components::calendardComponentId), {
+        .packageDigest = desired.value(QString::fromLatin1(Components::calendardComponentId))
+            .toObject().value(QStringLiteral("packageDigest")).toString(),
+        .type = Components::ComponentType::ShellApplication,
+        .origin = Components::ComponentOrigin::System,
+        .settingsSchema = *calendardSchema.value,
+        .componentApiVersion = QString::fromLatin1(Components::currentComponentApiVersion),
+        .runtimeKind = Components::RuntimeKind::ProcessV1,
+        .activationSupported = true,
+    });
     catalog.entries.insert(QString::fromLatin1(Components::timeComponentId), {
         .packageDigest = desired.value(QString::fromLatin1(Components::timeComponentId))
             .toObject().value(QStringLiteral("packageDigest")).toString(),

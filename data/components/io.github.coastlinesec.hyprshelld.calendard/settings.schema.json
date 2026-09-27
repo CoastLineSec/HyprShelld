@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "settings": [
+    {
+      "key": "defaultView",
+      "scope": "component",
+      "type": "enum",
+      "label": "Default view",
+      "description": "The calendar view shown when Calendard opens.",
+      "group": "calendar",
+      "order": 5,
+      "default": "month",
+      "options": [
+        {"value": "month", "label": "Month"},
+        {"value": "week", "label": "Week"},
+        {"value": "day", "label": "Day"},
+        {"value": "agenda", "label": "Agenda"}
+      ]
+    },
+    {
+      "key": "weekStart",
+      "scope": "component",
+      "type": "enum",
+      "label": "First day of the week",
+      "description": "Follow the shared regional preference or select the first day shown in Calendard.",
+      "group": "calendar",
+      "order": 10,
+      "default": "follow-region",
+      "options": [
+        {"value": "follow-region", "label": "Follow region"},
+        {"value": "monday", "label": "Monday"},
+        {"value": "sunday", "label": "Sunday"}
+      ]
+    },
+    {
+      "key": "defaultDurationMinutes",
+      "scope": "component",
+      "type": "integer",
+      "label": "Default event length",
+      "description": "The initial duration in minutes for a new timed event. Existing events are unchanged.",
+      "group": "events",
+      "order": 20,
+      "default": 60,
+      "minimum": 30,
+      "maximum": 120,
+      "step": 30
+    }
+  ]
+}

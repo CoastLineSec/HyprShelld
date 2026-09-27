@@ -58,7 +58,7 @@
       "maxLength": 32,
       "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
     },
-    "runtime": {"$ref": "#/$defs/runtime"},
+    "runtime": {"type": "object"},
     "settingsSchema": {"const": "settings.schema.json"},
     "requestedCapabilities": {
       "type": "array",
@@ -72,6 +72,26 @@
     }
   },
   "allOf": [
+    {
+      "if": {
+        "properties": {
+          "id": {"const": "io.github.coastlinesec.hyprshelld.calendard"},
+          "type": {"const": "shell-application"}
+        },
+        "required": ["id", "type"]
+      },
+      "then": {
+        "properties": {
+          "runtime": {
+            "oneOf": [
+              {"$ref": "#/$defs/runtime"},
+              {"$ref": "#/$defs/calendardRuntime"}
+            ]
+          }
+        }
+      },
+      "else": {"properties": {"runtime": {"$ref": "#/$defs/runtime"}}}
+    },
     {
       "if": {
         "properties": {
@@ -162,6 +182,17 @@
           }
         }
       ]
+    },
+    "calendardRuntime": {
+      "description": "Compiled first-party Calendard only. The native validator additionally requires protected system origin, which a manifest cannot claim.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "entrypoint", "arguments"],
+      "properties": {
+        "kind": {"const": "process-v1"},
+        "entrypoint": {"const": "hyprshelld-calendard"},
+        "arguments": {"const": ["--run-service"]}
+      }
     },
     "entrypoint": {
       "type": "string",

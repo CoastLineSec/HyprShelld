@@ -121,6 +121,7 @@ struct Candidate final {
   case SettingsRouteDestination::Wallpaper:
   case SettingsRouteDestination::Time:
   case SettingsRouteDestination::LockLogin:
+  case SettingsRouteDestination::OnlineAccounts:
   case SettingsRouteDestination::Searchd:
   case SettingsRouteDestination::Appearance:
   case SettingsRouteDestination::Input:
@@ -276,6 +277,7 @@ struct Candidate final {
   case SettingsRouteDestination::Wallpaper:
   case SettingsRouteDestination::Time:
   case SettingsRouteDestination::LockLogin:
+  case SettingsRouteDestination::OnlineAccounts:
   case SettingsRouteDestination::Displays:
   case SettingsRouteDestination::Advanced:
   case SettingsRouteDestination::Components:
@@ -356,6 +358,10 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
                              "login appearance", "published login", "share automatically", "share manually",
                              "display manager", "restore login"},
       D::LockLogin);
+  add("settings.online-accounts", "", "Online Accounts",
+      "Connect and verify Nextcloud accounts, retain sign-in securely, reconnect, or remove local access.",
+      "preferences-system-users", {"nextcloud", "account", "sign in", "keyring", "reconnect", "credentials", "connection"},
+      D::OnlineAccounts);
   add("settings.wallpaper", "", "Wallpaper",
       "Choose display wallpapers, light/dark images, and scheduled folder rotation.",
       "preferences-desktop-wallpaper",

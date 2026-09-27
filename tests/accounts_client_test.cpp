@@ -1,0 +1,842 @@
+#include "accounts_client.h"
+
+#include <QDBusConnectionInterface>
+#include <QDBusVirtualObject>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QUuid>
+#include <QtTest>
+
+using namespace HyprShelld;
+namespace {
+const QString name = QStringLiteral("org.hyprshelld.Accounts1");
+const QString path = QStringLiteral("/org/hyprshelld/Accounts1");
+const QString accountId = QStringLiteral("be13cfcf-1d50-49f9-ae5b-9b1bfbc946ad");
+QJsonObject account() {
+    return {{"id", accountId}, {"provider", "nextcloud"}, {"server", "https://cloud.example.test"},
+        {"identity", "user-123"}, {"displayName", "Example User"}, {"status", "saved"},
+        {"lastChecked", "2026-09-15T16:30:00.000Z"}, {"busy", false}, {"removalPending", false}};
+}
+QString snapshot(QJsonArray accounts = {account()}, bool busy = false) {
+    return QString::fromUtf8(QJsonDocument(QJsonObject{{"version", 1}, {"storeState", "ready"},
+        {"errorCode", ""}, {"accounts", accounts}, {"busy", busy}}).toJson(QJsonDocument::Compact));
+}
+QJsonObject googleAccount() {
+    auto row = account();
+    row.insert("provider", "google"); row.insert("server", "https://accounts.google.com");
+    row.insert("identity", "google-subject-123"); row.insert("displayName", "sample@example.invalid");
+    row.insert("emailVerified", true);
+    return row;
+}
+QString googleSnapshot(QJsonArray accounts = {googleAccount()}, bool available = true) {
+    auto object = QJsonDocument::fromJson(snapshot(accounts).toUtf8()).object();
+    object.insert("googleAvailable", available);
+    return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+}
+QJsonObject microsoftAccount() {
+    auto row = account();
+    row.insert("provider", "microsoft");
+    row.insert("server", "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0");
+    row.insert("identity", "microsoft-pairwise-subject");
+    row.insert("displayName", "sample@example.invalid");
+    return row;
+}
+QString microsoftSnapshot(QJsonArray accounts = {microsoftAccount()}, bool available = true) {
+    auto object = QJsonDocument::fromJson(googleSnapshot(accounts).toUtf8()).object();
+    object.insert("microsoftAvailable", available);
+    return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+}
+QJsonObject fastmailAccount() {
+    auto row = account();
+    row.insert("provider", "fastmail"); row.insert("server", "https://api.fastmail.com");
+    row.insert("identity", "u123_456-abc"); row.insert("displayName", "sample@example.invalid");
+    return row;
+}
+QString fastmailSnapshot(QJsonArray accounts = {fastmailAccount()}, bool available = true) {
+    auto object = QJsonDocument::fromJson(microsoftSnapshot(accounts).toUtf8()).object();
+    object.insert("fastmailAvailable", available);
+    return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+}
+QJsonObject calendarAccount(const QString &provider = "icloud") {
+    auto row = account();
+    const QString server = provider == "icloud" ? "https://caldav.icloud.com"
+        : provider == "yahoo" ? "https://caldav.calendar.yahoo.com"
+        : provider == "fastmail" ? "https://caldav.fastmail.com" : "https://dav.example.test";
+    const QString origin = provider == "icloud" ? "https://p12-caldav.icloud.com" : server;
+    row.insert("provider", provider); row.insert("server", server);
+    row.insert("identity", origin + "/principal/user/"); row.insert("calendarOnly", true);
+    row.insert("calendarStatus", "saved");
+    row.insert("calendar", QJsonObject{{"server", server}, {"principal", origin + "/principal/user/"},
+        {"home", origin + "/home/user/"}, {"lastChecked", "2026-09-20T12:00:00.000Z"},
+        {"calendars", QJsonArray{QJsonObject{{"url", origin + "/home/user/personal/"}, {"displayName", "Personal"}, {"password", "PRIVATE_SENTINEL"}}}},
+        {"credentialGeneration", "PRIVATE_SENTINEL"}});
+    return row;
+}
+QString calendarSnapshot(QJsonArray accounts = {calendarAccount()}) {
+    auto object = QJsonDocument::fromJson(snapshot(accounts).toUtf8()).object();
+    object.insert("caldavAvailable", true);
+    return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+}
+QJsonObject sharedSource() {
+    return {{"sourceUid", "46f1b1cf-26d8-49a4-a06b-dddc9e85d3bb"}, {"accountId", accountId},
+        {"accountName", "Example User"}, {"displayName", "Personal"}, {"provider", "icloud"},
+        {"url", "https://p12-caldav.icloud.com/home/user/personal/"}, {"loginName", "person@example.test"},
+        {"syncState", "active:98b4dc5a-fd48-493e-b756-31a6d92cbd87"}, {"retained", false},
+        {"status", "active"}, {"errorCode", ""}, {"password", "PRIVATE_SENTINEL"}};
+}
+QJsonObject sharedSnapshot() {
+    auto row = calendarAccount();
+    row.insert("calendarSharing", QJsonObject{{"enabled", true}, {"status", "active"}, {"errorCode", ""},
+        {"credentialGeneration", "PRIVATE_SENTINEL"}});
+    auto object = QJsonDocument::fromJson(calendarSnapshot({row}).toUtf8()).object();
+    object.insert("calendarSharingAvailable", true);
+    object.insert("calendarSources", QJsonArray{sharedSource()});
+    return object;
+}
+QString encoded(const QJsonObject &value) {
+    return QString::fromUtf8(QJsonDocument(value).toJson(QJsonDocument::Compact));
+}
+class FakeAccounts final : public QDBusVirtualObject {
+public:
+    QString current = snapshot();
+    int snapshotCalls = 0;
+    QStringList methods;
+    QString requestId;
+    QString owner;
+    QVariantList args;
+    bool earlyAuthorization = false;
+    bool cancellationAccepted = true;
+    bool cancellationCompletes = true;
+    QString admissionError;
+    QString introspect(const QString &) const override { return {}; }
+    bool publish(const QDBusConnection &bus) {
+        auto signal = QDBusMessage::createSignal(path, name, "SnapshotChanged");
+        signal.setArguments({current}); return bus.send(signal);
+    }
+    bool authorize(const QDBusConnection &bus, const QString &id, const QString &url = "https://cloud.example.test/login/v2/flow/SENTINEL") {
+        auto signal = QDBusMessage::createTargetedSignal(owner, path, name, "AuthorizationRequired");
+        signal.setArguments({id, url}); return bus.send(signal);
+    }
+    bool complete(const QDBusConnection &bus, const QString &code = {}) {
+        auto signal = QDBusMessage::createTargetedSignal(owner, path, name, "OperationFinished");
+        signal.setArguments({requestId, code, accountId}); return bus.send(signal);
+    }
+    bool handleMessage(const QDBusMessage &message, const QDBusConnection &bus) override {
+        if (message.interface() != name) return false;
+        if (message.member() == "GetSnapshot") {
+            ++snapshotCalls; bus.send(message.createReply(QVariantList{current})); return true;
+        }
+        methods.append(message.member());
+        if (message.member() == "Cancel") {
+            if (cancellationAccepted && cancellationCompletes) complete(bus, "cancelled");
+            bus.send(message.createReply(QVariantList{cancellationAccepted})); return true;
+        }
+        if (QStringList{"BeginNextcloud", "BeginGoogle", "BeginMicrosoft", "BeginFastmail", "BeginCalDav", "ConnectCalendars", "CheckCalendars", "SetCalendarSharing", "CheckAccount", "RemoveAccount"}.contains(message.member())) {
+            args = message.arguments(); requestId = args.value(0).toString(); owner = message.service();
+            if (!admissionError.isEmpty()) {
+                bus.send(message.createErrorReply(name + "." + admissionError, "PRIVATE_ERROR_SENTINEL"));
+                return true;
+            }
+            if (earlyAuthorization) authorize(bus, requestId);
+            bus.send(message.createReply(QVariantList{true})); return true;
+        }
+        return false;
+    }
+};
+}
+
+class AccountsClientTest final : public QObject {
+    Q_OBJECT
+    QDBusConnection bus_ = QDBusConnection::sessionBus();
+    QDBusConnection server_{QStringLiteral("accounts-client-disconnected")};
+    QString connectionName_;
+    FakeAccounts service_;
+    int serial_ = 0;
+    QList<QUrl> opened_;
+    bool open(const QUrl &url) { opened_.append(url); return true; }
+private slots:
+    void sharingProjectionIsBoundedNativeOnlyAndSecretFree() {
+        service_.current = encoded(sharedSnapshot());
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.calendarSharingAvailable());
+        QCOMPARE(client.calendarSources().size(), 1);
+        const auto source = client.calendarSources().first().toMap();
+        QCOMPARE(source.value("sourceId"), sharedSource().value("sourceUid").toVariant());
+        QCOMPARE(source.value("uri"), sharedSource().value("url").toVariant());
+        QCOMPARE(source.value("status").toString(), QString("online"));
+        QVERIFY(!QJsonDocument::fromVariant(client.calendarSources()).toJson().contains("PRIVATE_SENTINEL"));
+        QVERIFY(!QJsonDocument::fromVariant(client.accounts()).toJson().contains("PRIVATE_SENTINEL"));
+        QVERIFY(client.metaObject()->indexOfProperty("calendarSources") == -1);
+        QVERIFY(service_.methods.isEmpty()); QVERIFY(opened_.isEmpty());
+        QVERIFY(server_.unregisterService(name)); QTRY_VERIFY(!client.available());
+        QVERIFY(!client.calendarSharingAvailable());
+        QCOMPARE(client.calendarSources().size(), 1); // Retained, but no longer authoritative.
+    }
+    void sharingUsesExactAccountAndIsNotCancelledByPageClosure() {
+        service_.current = encoded(sharedSnapshot());
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.calendarSharingAvailable());
+        client.setCalendarSharing(accountId, false);
+        QTRY_COMPARE(service_.methods, QStringList{"SetCalendarSharing"});
+        QCOMPARE(service_.args.mid(1), QVariantList({accountId, false}));
+        client.cancel(); client.setActive(false);
+        QTest::qWait(20); QCOMPARE(service_.methods.size(), 1);
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.notice().contains("paused")); QVERIFY(client.notice().contains("offline changes"));
+        QVERIFY(!client.notice().contains("uploaded")); QVERIFY(opened_.isEmpty());
+    }
+    void sharingRefusesIdentityOnlyAndOldServiceButAllowsPauseRetry() {
+        service_.current = calendarSnapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        QVERIFY(!client.calendarSharingAvailable());
+        client.setCalendarSharing(accountId, true); QTest::qWait(20); QVERIFY(service_.methods.isEmpty());
+        auto object = sharedSnapshot(); object.insert("calendarSharingAvailable", false);
+        service_.current = encoded(object); QVERIFY(service_.publish(server_));
+        QTRY_COMPARE(client.calendarSources().size(), 1);
+        client.setCalendarSharing(accountId, false); QTRY_COMPARE(service_.methods, QStringList{"SetCalendarSharing"});
+        QVERIFY(service_.complete(server_, "pause-unconfirmed")); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.errorMessage().contains("not confirmed")); QVERIFY(client.notice().isEmpty());
+        object = QJsonDocument::fromJson(googleSnapshot().toUtf8()).object();
+        object.insert("calendarSharingAvailable", true);
+        service_.current = encoded(object); QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(client.calendarSources().isEmpty());
+        client.setCalendarSharing(accountId, true); QTest::qWait(20); QCOMPARE(service_.methods.size(), 1);
+    }
+    void sharingTimeoutReconcilesWithoutCancellingSavedPolicy() {
+        service_.current = encoded(sharedSnapshot());
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.calendarSharingAvailable());
+        client.setCalendarSharing(accountId, false); QTRY_COMPARE(service_.methods, QStringList{"SetCalendarSharing"});
+        const auto calls = service_.snapshotCalls;
+        auto *deadline = client.findChild<QTimer *>("accountOperationDeadline");
+        QVERIFY(deadline); QVERIFY(QMetaObject::invokeMethod(deadline, "timeout", Qt::DirectConnection));
+        QTRY_VERIFY(service_.snapshotCalls > calls); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.errorMessage().contains("not cancelled"));
+        QVERIFY(!service_.methods.contains("Cancel"));
+        // Late completion cannot turn an unconfirmed result into a success
+        // notification for a different subsequent request.
+        QVERIFY(service_.complete(server_)); QTest::qWait(20);
+        QVERIFY(client.notice().isEmpty());
+        client.setCalendarSharing(accountId, false); QTRY_COMPARE(service_.methods.size(), 2);
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.notice().contains("paused"));
+    }
+    void retainedSourcesCanOutliveAnAccountButCannotBeUnboundActiveSources() {
+        auto object = sharedSnapshot(); object.insert("accounts", QJsonArray{});
+        auto source = sharedSource(); source.insert("retained", true);
+        source.insert("syncState", "paused:98b4dc5a-fd48-493e-b756-31a6d92cbd87"); source.insert("status", "paused");
+        object.insert("calendarSources", QJsonArray{source});
+        service_.current = encoded(object);
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        QVERIFY(client.accounts().isEmpty()); QCOMPARE(client.calendarSources().size(), 1);
+        QCOMPARE(client.calendarSources().first().toMap().value("status").toString(), QString("paused"));
+        source.insert("retained", false); object.insert("calendarSources", QJsonArray{source});
+        service_.current = encoded(object); QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(!client.available()); QCOMPARE(client.calendarSources().size(), 1);
+    }
+    void malformedSharingSources_data() {
+        QTest::addColumn<QString>("field"); QTest::addColumn<QJsonValue>("value");
+        QTest::newRow("uid") << QString("sourceUid") << QJsonValue("foreign-source");
+        QTest::newRow("unknown-account") << QString("accountId") << QJsonValue("56f1b1cf-26d8-49a4-a06b-dddc9e85d3bb");
+        QTest::newRow("http") << QString("url") << QJsonValue("http://p12-caldav.icloud.com/home/user/personal/");
+        QTest::newRow("changed-endpoint") << QString("url") << QJsonValue("https://p13-caldav.icloud.com/home/user/personal/");
+        QTest::newRow("injected-login") << QString("loginName") << QJsonValue("person:password");
+        QTest::newRow("invalid-token") << QString("syncState") << QJsonValue("active:bad");
+        QTest::newRow("mismatched-receipt") << QString("status") << QJsonValue("paused");
+        QTest::newRow("unknown-status") << QString("status") << QJsonValue("uploaded");
+        QTest::newRow("retained-type") << QString("retained") << QJsonValue("true");
+        QTest::newRow("unsupported-provider") << QString("provider") << QJsonValue("google");
+        QTest::newRow("label-control") << QString("displayName") << QJsonValue("name\ncontrol");
+    }
+    void malformedSharingSources() {
+        QFETCH(QString, field); QFETCH(QJsonValue, value);
+        auto object = sharedSnapshot(); auto source = sharedSource(); source.insert(field, value);
+        object.insert("calendarSources", QJsonArray{source}); service_.current = encoded(object);
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(!client.errorMessage().isEmpty());
+        QVERIFY(!client.available()); QVERIFY(client.calendarSources().isEmpty()); QVERIFY(service_.methods.isEmpty());
+    }
+    void calendarProjectionAndLifecycle_data() {
+        QTest::addColumn<QString>("provider");
+        for (const auto *provider : {"icloud", "yahoo", "fastmail", "caldav"}) QTest::newRow(provider) << QString(provider);
+    }
+    void calendarProjectionAndLifecycle() {
+        QFETCH(QString, provider);
+        const auto row = calendarAccount(provider);
+        service_.current = calendarSnapshot({row});
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.caldavAvailable());
+        const auto projection = client.accounts().at(0).toMap();
+        QVERIFY(projection.value("calendarOnly").toBool());
+        QVERIFY(!QJsonDocument::fromVariant(client.accounts()).toJson().contains("PRIVATE_SENTINEL"));
+        QCOMPARE(projection.value("calendar").toMap().value("calendars").toList().size(), 1);
+        client.checkAccount(accountId); QTRY_COMPARE(service_.methods, QStringList{"CheckCalendars"});
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.notice().contains("Discovery alone does not enable event syncing"));
+        const auto endpoint = provider == "caldav" ? row.value("server").toString() : QString{};
+        client.beginCalDav(provider, endpoint, "person@example.test", "APP_PASSWORD_SENTINEL", accountId);
+        QTRY_COMPARE(service_.methods.last(), QString("BeginCalDav"));
+        QCOMPARE(service_.args.size(), 6); QCOMPARE(service_.args.at(1).toString(), provider);
+        QCOMPARE(service_.args.at(4).toString(), QString("APP_PASSWORD_SENTINEL"));
+        QCOMPARE(service_.args.at(5).toString(), accountId);
+        QVERIFY(service_.authorize(server_, service_.requestId)); QTest::qWait(20); QVERIFY(opened_.isEmpty());
+        client.cancel(); QTRY_VERIFY(!client.busy());
+        QVERIFY(!client.notice().contains("browser")); QVERIFY(!client.errorMessage().contains("SENTINEL"));
+        client.beginCalDav(provider, endpoint, "person@example.test", "APP_PASSWORD_SENTINEL", accountId);
+        QTRY_COMPARE(service_.methods.last(), QString("BeginCalDav"));
+        QVERIFY(service_.complete(server_, "identity-mismatch")); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.errorMessage().contains("different principal"));
+        QVERIFY(client.errorMessage().contains("saved connection was retained"));
+        client.removeAccount(accountId); QTRY_COMPARE(service_.methods.last(), QString("RemoveAccount"));
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+    }
+    void malformedCalendarProjection_data() {
+        QTest::addColumn<QString>("field"); QTest::addColumn<QJsonValue>("value");
+        QTest::newRow("unsafe-server") << QString("server") << QJsonValue("https://evil.example.test");
+        QTest::newRow("unsafe-principal") << QString("principal") << QJsonValue("https://p12-caldav.icloud.com.evil.test/user/");
+        QTest::newRow("unsafe-home") << QString("home") << QJsonValue("http://p12-caldav.icloud.com/home/");
+        QTest::newRow("traversal") << QString("home") << QJsonValue("https://p12-caldav.icloud.com/home/../other/");
+        QTest::newRow("invalid-time") << QString("lastChecked") << QJsonValue("yesterday");
+        QTest::newRow("collections-type") << QString("calendars") << QJsonValue("bad");
+        QTest::newRow("collection-outside-home") << QString("calendars")
+            << QJsonValue(QJsonArray{QJsonObject{{"url", "https://p12-caldav.icloud.com/other/"}, {"displayName", "Other"}}});
+        QTest::newRow("state-type") << QString("calendarStatus") << QJsonValue(true);
+        QTest::newRow("only-type") << QString("calendarOnly") << QJsonValue("true");
+        QTest::newRow("availability-type") << QString("caldavAvailable") << QJsonValue("true");
+    }
+    void malformedCalendarProjection() {
+        QFETCH(QString, field); QFETCH(QJsonValue, value);
+        auto row = calendarAccount(); auto calendar = row.value("calendar").toObject();
+        if (field == "calendarStatus" || field == "calendarOnly") row.insert(field, value);
+        else { calendar.insert(field, value); row.insert("calendar", calendar); }
+        auto object = QJsonDocument::fromJson(calendarSnapshot({row}).toUtf8()).object();
+        if (field == "caldavAvailable") object.insert(field, value);
+        service_.current = QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(!client.errorMessage().isEmpty());
+        QVERIFY(!client.available()); QVERIFY(!client.caldavAvailable()); QVERIFY(service_.methods.isEmpty());
+    }
+    void calendarConnectionUsesExplicitAccountAndNoBrowser() {
+        service_.current = calendarSnapshot({account()});
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.caldavAvailable());
+        client.connectCalendars(accountId); QTRY_COMPARE(service_.methods, QStringList{"ConnectCalendars"});
+        QCOMPARE(service_.args.mid(1), QVariantList({accountId, "", ""}));
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        service_.current = calendarSnapshot({fastmailAccount()}); QVERIFY(service_.publish(server_));
+        QTRY_COMPARE(client.accounts().at(0).toMap().value("provider").toString(), QString("fastmail"));
+        client.connectCalendars(accountId); QTest::qWait(20); QCOMPARE(service_.methods.size(), 1);
+        client.connectCalendars(accountId, "user@example.test", "APP_PASSWORD_SENTINEL");
+        QTRY_COMPARE(service_.methods.size(), 2);
+        QCOMPARE(service_.args.mid(1), QVariantList({accountId, "user@example.test", "APP_PASSWORD_SENTINEL"}));
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy()); QVERIFY(opened_.isEmpty());
+    }
+    void calendarInputErrorsStayLocalAndNeverLeakPassword() {
+        service_.current = calendarSnapshot({});
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.caldavAvailable());
+        client.beginCalDav("icloud", "", "bad:username", "PRIVATE_SENTINEL");
+        QVERIFY(!client.errorMessage().isEmpty()); QVERIFY(!client.errorMessage().contains("PRIVATE_SENTINEL"));
+        client.beginCalDav("caldav", "http://dav.example.test", "user", "PRIVATE_SENTINEL");
+        client.beginCalDav("proton", "", "user", "PRIVATE_SENTINEL");
+        QTest::qWait(20); QVERIFY(service_.methods.isEmpty()); QVERIFY(opened_.isEmpty());
+    }
+    void fastmailAvailabilityDefaultsFalseAndLocalRemovalRemainsAvailable() {
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available()); QVERIFY(!client.fastmailAvailable());
+        client.beginFastmail(); QVERIFY(client.errorMessage().contains("Fastmail"));
+        QTest::qWait(20); QVERIFY(service_.methods.isEmpty());
+        service_.current = fastmailSnapshot({fastmailAccount()}, false); QVERIFY(service_.publish(server_));
+        QTRY_COMPARE(client.accounts().at(0).toMap().value("provider").toString(), QString("fastmail"));
+        client.removeAccount(accountId); QTRY_COMPARE(service_.methods, QStringList{"RemoveAccount"});
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        QVERIFY(opened_.isEmpty());
+    }
+    void fastmailProjectionNeverClaimsVerifiedEmail() {
+        auto row = fastmailAccount(); row.insert("emailVerified", true); row.insert("refreshToken", "SECRET_SENTINEL");
+        service_.current = fastmailSnapshot({row});
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.fastmailAvailable());
+        const auto projected = client.accounts().at(0).toMap();
+        QCOMPARE(projected.value("identity").toString(), QString("u123_456-abc"));
+        QVERIFY(!projected.value("emailVerified").toBool()); QVERIFY(!projected.contains("refreshToken"));
+        QVERIFY(service_.methods.isEmpty()); QVERIFY(opened_.isEmpty());
+    }
+    void fastmailRejectsInvalidSnapshot_data() {
+        QTest::addColumn<QString>("field"); QTest::addColumn<QJsonValue>("value");
+        QTest::newRow("wrong-origin") << QString("server") << QJsonValue("https://evil.example.test");
+        QTest::newRow("extra-path") << QString("server") << QJsonValue("https://api.fastmail.com/jmap/session");
+        QTest::newRow("empty-id") << QString("identity") << QJsonValue("");
+        QTest::newRow("invalid-id") << QString("identity") << QJsonValue("user@example.invalid");
+        QTest::newRow("long-id") << QString("identity") << QJsonValue(QString(256, 'a'));
+        QTest::newRow("availability-type") << QString("fastmailAvailable") << QJsonValue("true");
+    }
+    void fastmailRejectsInvalidSnapshot() {
+        QFETCH(QString, field); QFETCH(QJsonValue, value);
+        auto row = fastmailAccount();
+        if (field != "fastmailAvailable") row.insert(field, value);
+        auto object = QJsonDocument::fromJson(fastmailSnapshot({row}).toUtf8()).object();
+        if (field == "fastmailAvailable") object.insert(field, value);
+        service_.current = QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(!client.errorMessage().isEmpty());
+        QVERIFY(!client.available()); QVERIFY(!client.fastmailAvailable()); QVERIFY(opened_.isEmpty());
+    }
+    void fastmailTypedLifecycleAndRefreshGuardError() {
+        service_.current = fastmailSnapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.fastmailAvailable());
+        client.beginFastmail(); QTRY_COMPARE(service_.methods, QStringList{"BeginFastmail"});
+        QCOMPARE(service_.args.size(), 2); QCOMPARE(service_.args.at(1).toString(), QString{});
+        QVERIFY(service_.authorize(server_, service_.requestId, "https://api.fastmail.com/oauth/authorize?state=PRIVATE_SENTINEL"));
+        QTRY_COMPARE(opened_.size(), 1);
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        QVERIFY(!client.notice().contains("identity verified", Qt::CaseInsensitive));
+        client.beginFastmail(accountId); QTRY_COMPARE(service_.methods.size(), 2);
+        QCOMPARE(service_.args.at(1).toString(), accountId);
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        service_.admissionError = "Error.ReconnectRequired";
+        client.checkAccount(accountId); QTRY_VERIFY(client.errorMessage().contains("previous refresh credential"));
+        QVERIFY(!client.busy()); QVERIFY(!client.errorMessage().contains("PRIVATE_ERROR_SENTINEL"));
+    }
+    void fastmailRejectsUnapprovedAuthorizationUrls_data() {
+        QTest::addColumn<QString>("url");
+        for (const auto &url : {"https://evil.example.test/oauth/authorize", "https://api.fastmail.com/jmap/session",
+                 "https://api.fastmail.com:444/oauth/authorize", "https://user@api.fastmail.com/oauth/authorize",
+                 "https://api.fastmail.com/oauth/authorize#fragment", "http://api.fastmail.com/oauth/authorize"})
+            QTest::newRow(url) << QString::fromLatin1(url);
+    }
+    void fastmailRejectsUnapprovedAuthorizationUrls() {
+        QFETCH(QString, url); service_.current = fastmailSnapshot();
+        AccountsClient client(bus_, [this](const QUrl &value) { return open(value); });
+        client.setActive(true); QTRY_VERIFY(client.fastmailAvailable());
+        client.beginFastmail(); QTRY_VERIFY(!service_.requestId.isEmpty());
+        QVERIFY(service_.authorize(server_, service_.requestId, url));
+        QTRY_VERIFY(!client.busy()); QVERIFY(opened_.isEmpty());
+        QVERIFY(client.errorMessage().contains("could not be verified"));
+    }
+    void fastmailProviderGuardsAndCancellation() {
+        service_.current = fastmailSnapshot({googleAccount()});
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.fastmailAvailable());
+        client.beginFastmail(accountId); QTest::qWait(20); QVERIFY(service_.methods.isEmpty());
+        auto row = fastmailAccount(); row.insert("removalPending", true); row.insert("status", "removal-pending");
+        service_.current = fastmailSnapshot({row}); QVERIFY(service_.publish(server_));
+        QTRY_COMPARE(client.accounts().at(0).toMap().value("provider").toString(), QString("fastmail"));
+        client.beginFastmail(accountId); client.checkAccount(accountId); QTest::qWait(20); QVERIFY(service_.methods.isEmpty());
+        client.beginFastmail(); QTRY_VERIFY(!service_.requestId.isEmpty());
+        client.cancel(); QTRY_VERIFY(!client.busy());
+        QVERIFY(service_.authorize(server_, service_.requestId, "https://api.fastmail.com/oauth/authorize"));
+        QTest::qWait(20); QVERIFY(opened_.isEmpty());
+        QVERIFY(server_.unregisterService(name)); QTRY_VERIFY(!client.fastmailAvailable());
+    }
+    void fastmailKnownErrors_data() {
+        QTest::addColumn<QString>("code"); QTest::addColumn<QString>("expected");
+        QTest::newRow("registration") << QString("fastmail-registration-unavailable") << QString("registration");
+        QTest::newRow("identity") << QString("fastmail-identity-unavailable") << QString("exactly one personal account");
+        QTest::newRow("temporary") << QString("fastmail-temporarily-unavailable") << QString("temporarily unavailable");
+        QTest::newRow("uncertain") << QString("fastmail-renewal-uncertain") << QString("previous refresh credential");
+    }
+    void fastmailKnownErrors() {
+        QFETCH(QString, code); QFETCH(QString, expected); service_.current = fastmailSnapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.fastmailAvailable());
+        client.beginFastmail(); QTRY_VERIFY(!service_.requestId.isEmpty());
+        QVERIFY(service_.complete(server_, code)); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.errorMessage().contains(expected)); QVERIFY(!client.errorMessage().contains("Google"));
+    }
+    void initTestCase() {
+        QVERIFY(bus_.isConnected());
+        const auto names = bus_.interface()->activatableServiceNames();
+        QVERIFY(names.isValid());
+        QCOMPARE(names.value(), QStringList{QStringLiteral("org.freedesktop.DBus")});
+    }
+    void init() {
+        service_.current = snapshot(); service_.snapshotCalls = 0; service_.methods.clear();
+        service_.requestId.clear(); service_.owner.clear(); service_.args.clear();
+        service_.earlyAuthorization = false; service_.cancellationAccepted = true; service_.cancellationCompletes = true;
+        service_.admissionError.clear();
+        opened_.clear();
+        connectionName_ = "accounts-client-" + QString::number(++serial_);
+        server_ = QDBusConnection::connectToBus(QDBusConnection::SessionBus, connectionName_);
+        QVERIFY(server_.isConnected()); QVERIFY(server_.registerVirtualObject(path, &service_));
+        QVERIFY(server_.registerService(name));
+    }
+    void cleanup() {
+        server_.unregisterService(name); server_.unregisterObject(path);
+        QDBusConnection::disconnectFromBus(connectionName_);
+    }
+    void staysInactiveUntilPageRequestsLocalRecords() {
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        QTest::qWait(30);
+        QCOMPARE(service_.snapshotCalls, 0);
+        client.refresh(); client.beginNextcloud("https://cloud.example.test");
+        QTest::qWait(30); QCOMPARE(service_.snapshotCalls, 0); QVERIFY(service_.methods.isEmpty());
+        client.setActive(true); QTRY_VERIFY(client.available()); QVERIFY(client.storeReady());
+        QCOMPARE(client.accounts().size(), 1); QVERIFY(opened_.isEmpty());
+        QVERIFY(service_.methods.isEmpty());
+    }
+    void projectsOnlySafeAccountFieldsAndRejectsMalformedSnapshot() {
+        auto row = account(); row.insert("password", "SECRET_SENTINEL"); service_.current = snapshot({row});
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        QVERIFY(!client.accounts().first().toMap().contains("password"));
+        const auto retained = client.accounts();
+        row.insert("server", "https://user:SECRET_SENTINEL@cloud.example.test");
+        service_.current = snapshot({row}); QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(!client.available()); QCOMPARE(client.accounts(), retained);
+        QVERIFY(!client.errorMessage().contains("SECRET_SENTINEL"));
+        client.checkAccount(accountId); QTest::qWait(20); QVERIFY(service_.methods.isEmpty());
+    }
+    void opensOnlyOwnFreshAuthorizationExactlyOnceIncludingEarlySignal() {
+        service_.earlyAuthorization = true;
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        client.beginNextcloud("https://cloud.example.test");
+        QTRY_COMPARE(opened_.size(), 1); QVERIFY(!QUuid(service_.requestId).isNull());
+        QCOMPARE(service_.args.at(1).toString(), QString("https://cloud.example.test"));
+        QVERIFY(service_.authorize(server_, service_.requestId));
+        QVERIFY(service_.authorize(server_, QUuid::createUuid().toString(QUuid::WithoutBraces)));
+        QTest::qWait(30); QCOMPARE(opened_.size(), 1);
+        QVERIFY(!client.notice().contains("SENTINEL")); QVERIFY(!client.errorMessage().contains("SENTINEL"));
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(client.operation().isEmpty());
+        QVERIFY(service_.authorize(server_, service_.requestId)); QTest::qWait(20); QCOMPARE(opened_.size(), 1);
+        QVERIFY(client.notice().contains("securely saved"));
+    }
+    void cancellationWaitsForCleanupAndDoesNotOpenLateBrowser() {
+        service_.cancellationCompletes = false;
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        client.beginNextcloud("https://cloud.example.test"); QTRY_VERIFY(!service_.requestId.isEmpty());
+        client.cancel(); QTRY_VERIFY(service_.methods.contains("Cancel"));
+        QVERIFY(client.busy()); QVERIFY(client.cancelling()); QVERIFY(service_.authorize(server_, service_.requestId));
+        QTest::qWait(30); QVERIFY(opened_.isEmpty());
+        QVERIFY(service_.complete(server_, "cancelled")); QTRY_VERIFY(!client.busy());
+        QVERIFY(!client.cancelling());
+        QVERIFY(client.notice().contains("cancelled"));
+    }
+    void foreignOwnerCannotPublishStateOpenBrowserOrCompleteRequest() {
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        client.beginNextcloud("https://cloud.example.test"); QTRY_VERIFY(!service_.requestId.isEmpty());
+        const auto retained = client.accounts();
+        // The client connection is not the Accounts1 owner. Reusing the real
+        // request id and signal path must not grant it any authority.
+        service_.current = "{}";
+        QVERIFY(service_.publish(bus_));
+        QVERIFY(service_.authorize(bus_, service_.requestId));
+        QVERIFY(service_.complete(bus_));
+        QTest::qWait(30);
+        QVERIFY(client.available()); QCOMPARE(client.accounts(), retained);
+        QVERIFY(client.busy()); QVERIFY(opened_.isEmpty()); QVERIFY(client.notice().isEmpty());
+        QVERIFY(service_.authorize(server_, service_.requestId)); QTRY_COMPARE(opened_.size(), 1);
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.notice().contains("securely saved"));
+    }
+    void committedOperationStillFinishesAfterPageHides() {
+        service_.cancellationAccepted = false;
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        client.beginNextcloud("https://cloud.example.test", accountId); QTRY_VERIFY(!service_.requestId.isEmpty());
+        client.setActive(false); QTRY_VERIFY(service_.methods.contains("Cancel"));
+        QVERIFY(client.busy());
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.notice().contains("securely saved"));
+    }
+    void browserFailureCancelsWithoutPublishingUrl() {
+        service_.earlyAuthorization = true;
+        AccountsClient client(bus_, [](const QUrl &) { return false; });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        client.beginNextcloud("https://cloud.example.test");
+        QTRY_VERIFY(service_.methods.contains("Cancel")); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.errorMessage().contains("browser"));
+        QVERIFY(!client.errorMessage().contains("SENTINEL"));
+    }
+    void rejectsUnsafeBrowserSchemeWithoutCallingHandler() {
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        client.beginNextcloud("https://cloud.example.test"); QTRY_VERIFY(!service_.requestId.isEmpty());
+        QVERIFY(service_.authorize(server_, service_.requestId, "file:///tmp/SECRET_SENTINEL"));
+        QTRY_VERIFY(service_.methods.contains("Cancel")); QTRY_VERIFY(!client.busy()); QVERIFY(opened_.isEmpty());
+        QVERIFY(!client.errorMessage().contains("SECRET_SENTINEL"));
+    }
+    void pendingRemovalCannotCheckOrReconnectButCanRetryRemoval() {
+        auto row = account(); row.insert("removalPending", true); row.insert("status", "removal-pending");
+        service_.current = snapshot({row});
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        client.checkAccount(accountId); client.beginNextcloud("https://cloud.example.test", accountId);
+        QTest::qWait(20); QVERIFY(service_.methods.isEmpty());
+        client.removeAccount(accountId); QTRY_COMPARE(service_.methods, QStringList{"RemoveAccount"});
+        client.setActive(false); client.cancel(); QTest::qWait(20);
+        QCOMPARE(service_.methods, QStringList{"RemoveAccount"});
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.notice().contains("browser session are unchanged"));
+    }
+    void losingServiceClearsRequestWithoutReopeningBrowser() {
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        client.beginNextcloud("https://cloud.example.test"); QTRY_VERIFY(!service_.requestId.isEmpty());
+        QVERIFY(server_.unregisterService(name)); QTRY_VERIFY(!client.available());
+        QVERIFY(!client.busy()); QVERIFY(client.operation().isEmpty());
+        QVERIFY(service_.authorize(server_, service_.requestId)); QTest::qWait(20); QVERIFY(opened_.isEmpty());
+        QVERIFY(server_.registerService(name)); QTRY_VERIFY(client.available());
+        QCOMPARE(service_.methods, QStringList{"BeginNextcloud"});
+    }
+    void invalidServerNeverStartsProvider() {
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        for (const auto *server : {"http://cloud.example.test", "https://user:password@cloud.example.test", "https://cloud.example.test?secret=1", "file:///tmp/server"}) {
+            client.beginNextcloud(QString::fromLatin1(server));
+            QVERIFY(!client.busy()); QVERIFY(client.errorMessage().contains("HTTPS"));
+        }
+        QTest::qWait(20); QVERIFY(service_.methods.isEmpty());
+    }
+    void googleRegistrationUnavailableNeverStartsSignIn() {
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        QVERIFY(!client.googleAvailable());
+        client.beginGoogle();
+        QVERIFY(client.errorMessage().contains("registration"));
+        QTest::qWait(20); QVERIFY(service_.methods.isEmpty()); QVERIFY(opened_.isEmpty());
+        service_.current = googleSnapshot({}, false); QVERIFY(service_.publish(server_));
+        QTest::qWait(20); QVERIFY(client.available()); QVERIFY(!client.googleAvailable());
+        client.beginGoogle(); QTest::qWait(20); QVERIFY(service_.methods.isEmpty());
+        // An unavailable Google registration does not disable Nextcloud.
+        client.beginNextcloud("https://cloud.example.test");
+        QTRY_COMPARE(service_.methods, QStringList{"BeginNextcloud"});
+        QVERIFY(service_.complete(server_));
+        QTRY_VERIFY(!client.busy());
+    }
+    void googleIdentityProjectionKeepsSubjectAndEmailDistinct() {
+        auto row = googleAccount();
+        row.insert("refreshToken", "REFRESH_SECRET_SENTINEL");
+        row.insert("clientId", "PRIVATE_REGISTRATION_SENTINEL");
+        service_.current = googleSnapshot({row});
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available()); QVERIFY(client.googleAvailable());
+        auto projected = client.accounts().first().toMap();
+        QCOMPARE(projected.value("provider").toString(), QString("google"));
+        QCOMPARE(projected.value("identity").toString(), QString("google-subject-123"));
+        QCOMPARE(projected.value("displayName").toString(), QString("sample@example.invalid"));
+        QVERIFY(projected.value("emailVerified").toBool());
+        QVERIFY(!projected.contains("refreshToken")); QVERIFY(!projected.contains("clientId"));
+        row.remove("emailVerified"); service_.current = googleSnapshot({row});
+        QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(!client.accounts().first().toMap().value("emailVerified").toBool());
+        QVERIFY(client.available()); QVERIFY(opened_.isEmpty()); QVERIFY(service_.methods.isEmpty());
+    }
+    void googleMalformedProjectionFailsClosed_data() {
+        QTest::addColumn<QString>("field"); QTest::addColumn<QJsonValue>("value");
+        QTest::newRow("wrong-issuer") << QString("server") << QJsonValue("https://accounts.example.invalid");
+        QTest::newRow("issuer-path") << QString("server") << QJsonValue("https://accounts.google.com/untrusted");
+        QTest::newRow("email-verification-type") << QString("emailVerified") << QJsonValue("true");
+        QTest::newRow("unknown-provider") << QString("provider") << QJsonValue("other");
+        QTest::newRow("empty-subject") << QString("identity") << QJsonValue("");
+    }
+    void googleMalformedProjectionFailsClosed() {
+        QFETCH(QString, field); QFETCH(QJsonValue, value);
+        service_.current = googleSnapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available()); QVERIFY(client.googleAvailable());
+        const auto retained = client.accounts();
+        auto row = googleAccount(); row.insert(field, value);
+        service_.current = googleSnapshot({row}); QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(!client.available()); QVERIFY(!client.googleAvailable());
+        QCOMPARE(client.accounts(), retained);
+        client.beginGoogle(); QTest::qWait(20); QVERIFY(service_.methods.isEmpty());
+    }
+    void malformedGoogleAvailabilityIsNotTrusted() {
+        auto object = QJsonDocument::fromJson(googleSnapshot().toUtf8()).object();
+        object.insert("googleAvailable", "true");
+        service_.current = QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(!client.errorMessage().isEmpty());
+        QVERIFY(!client.available()); QVERIFY(!client.googleAvailable());
+    }
+    void googleAddAndReconnectUseOnlyTypedAccountIdentifier() {
+        service_.current = googleSnapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        client.beginGoogle(); QTRY_COMPARE(service_.methods, QStringList{"BeginGoogle"});
+        QCOMPARE(service_.args.size(), 2); QCOMPARE(service_.args.at(1).toString(), QString{});
+        QVERIFY(service_.authorize(server_, service_.requestId, "https://accounts.google.com/o/oauth2/v2/auth?state=PRIVATE_SENTINEL"));
+        QTRY_COMPARE(opened_.size(), 1);
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        client.beginGoogle(accountId); QTRY_COMPARE(service_.methods.size(), 2);
+        QCOMPARE(service_.args.size(), 2); QCOMPARE(service_.args.at(1).toString(), accountId);
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        QVERIFY(!client.notice().contains("PRIVATE_SENTINEL"));
+        QVERIFY(!client.accounts().first().toMap().contains("authorizationUrl"));
+    }
+    void reconnectCannotChangeProvider() {
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        service_.current = googleSnapshot({account()});
+        client.setActive(true); QTRY_VERIFY(client.available());
+        client.beginGoogle(accountId); QTest::qWait(20); QVERIFY(service_.methods.isEmpty());
+        service_.current = googleSnapshot(); QVERIFY(service_.publish(server_));
+        QTRY_COMPARE(client.accounts().first().toMap().value("provider").toString(), QString("google"));
+        client.beginNextcloud("https://accounts.google.com", accountId);
+        QTest::qWait(20); QVERIFY(service_.methods.isEmpty());
+    }
+    void googleCancellationAndErrorsStayProviderNeutral() {
+        service_.current = googleSnapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        client.beginGoogle(); QTRY_COMPARE(service_.methods.size(), 1);
+        client.cancel(); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.notice().contains("provider")); QVERIFY(!client.notice().contains("Nextcloud"));
+        client.beginGoogle(); QTRY_COMPARE(service_.methods.size(), 3);
+        QVERIFY(service_.complete(server_, "authorization-denied")); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.errorMessage().contains("declined")); QVERIFY(!client.errorMessage().contains("Nextcloud"));
+        client.checkAccount(accountId); QTRY_COMPARE(service_.methods.size(), 4);
+        QVERIFY(service_.complete(server_, "credentials-rejected")); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.errorMessage().contains("provider rejected"));
+        QVERIFY(!client.errorMessage().contains("Nextcloud"));
+    }
+    void googleRegistrationAdmissionErrorIsNotPresentedAsStorageFailure() {
+        service_.current = googleSnapshot(); service_.admissionError = "ProviderUnavailable";
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        client.beginGoogle(); QTRY_VERIFY(!client.errorMessage().isEmpty());
+        QVERIFY(!client.busy()); QVERIFY(client.errorMessage().contains("registration"));
+        QVERIFY(client.errorMessage().contains("original registration"));
+        QVERIFY(client.errorMessage().contains("local removal"));
+        QVERIFY(!client.errorMessage().contains("storage"));
+        QVERIFY(!client.errorMessage().contains("PRIVATE_ERROR_SENTINEL"));
+    }
+    void microsoftMissingRegistrationLeavesOtherProvidersAndRemovalAvailable() {
+        service_.current = microsoftSnapshot({microsoftAccount()}, false);
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        QVERIFY(!client.microsoftAvailable()); QVERIFY(client.googleAvailable());
+        client.beginMicrosoft();
+        QVERIFY(client.errorMessage().contains("Microsoft"));
+        QVERIFY(client.errorMessage().contains("registration"));
+        QTest::qWait(20); QVERIFY(service_.methods.isEmpty()); QVERIFY(opened_.isEmpty());
+        client.removeAccount(accountId); QTRY_COMPARE(service_.methods, QStringList{"RemoveAccount"});
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        client.beginGoogle(); QTRY_COMPARE(service_.methods.last(), QString("BeginGoogle"));
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+    }
+    void microsoftIdentityProjectionNeverCallsEmailVerifiedOrExposesCredential() {
+        auto row = microsoftAccount();
+        row.insert("emailVerified", true);
+        row.insert("refreshToken", "PRIVATE_CREDENTIAL_SENTINEL");
+        row.insert("clientId", "PRIVATE_REGISTRATION_SENTINEL");
+        service_.current = microsoftSnapshot({row});
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.microsoftAvailable());
+        const auto projected = client.accounts().first().toMap();
+        QCOMPARE(projected.value("provider").toString(), QString("microsoft"));
+        QCOMPARE(projected.value("identity").toString(), QString("microsoft-pairwise-subject"));
+        QCOMPARE(projected.value("displayName").toString(), QString("sample@example.invalid"));
+        QVERIFY(!projected.value("emailVerified").toBool());
+        QVERIFY(!projected.contains("refreshToken")); QVERIFY(!projected.contains("clientId"));
+        QVERIFY(opened_.isEmpty()); QVERIFY(service_.methods.isEmpty());
+    }
+    void microsoftMalformedIssuerFailsClosed_data() {
+        QTest::addColumn<QString>("issuer");
+        QTest::newRow("common-not-identity") << QString("https://login.microsoftonline.com/common/v2.0");
+        QTest::newRow("consumers-not-identity") << QString("https://login.microsoftonline.com/consumers/v2.0");
+        QTest::newRow("different-host") << QString("https://login.example.invalid/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0");
+        QTest::newRow("suffix-host") << QString("https://login.microsoftonline.com.evil.invalid/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0");
+        QTest::newRow("v1") << QString("https://sts.windows.net/9188040d-6c67-4c5b-b112-36a304b66dad/");
+        QTest::newRow("zero-tenant") << QString("https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0");
+        QTest::newRow("trailing-path") << QString("https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0/other");
+    }
+    void microsoftMalformedIssuerFailsClosed() {
+        QFETCH(QString, issuer);
+        service_.current = microsoftSnapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.microsoftAvailable());
+        const auto retained = client.accounts();
+        auto row = microsoftAccount(); row.insert("server", issuer);
+        service_.current = microsoftSnapshot({row}); QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(!client.available()); QVERIFY(!client.microsoftAvailable());
+        QCOMPARE(client.accounts(), retained);
+        client.beginMicrosoft(); QTest::qWait(20); QVERIFY(service_.methods.isEmpty());
+    }
+    void microsoftAvailabilityIsOptionalButMustBeBoolean() {
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available()); QVERIFY(!client.microsoftAvailable());
+        auto object = QJsonDocument::fromJson(microsoftSnapshot().toUtf8()).object();
+        object.insert("microsoftAvailable", "true");
+        service_.current = QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+        QVERIFY(service_.publish(server_)); QTRY_VERIFY(!client.available());
+        QVERIFY(!client.microsoftAvailable());
+    }
+    void microsoftAddReconnectCheckAndRemoveUseTypedIdentifiers() {
+        service_.current = microsoftSnapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.microsoftAvailable());
+        client.beginMicrosoft(); QTRY_COMPARE(service_.methods, QStringList{"BeginMicrosoft"});
+        QCOMPARE(service_.args.size(), 2); QCOMPARE(service_.args.at(1).toString(), QString{});
+        QVERIFY(service_.authorize(server_, service_.requestId, "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=PRIVATE_SENTINEL"));
+        QTRY_COMPARE(opened_.size(), 1);
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        client.beginMicrosoft(accountId); QTRY_COMPARE(service_.methods.size(), 2);
+        QCOMPARE(service_.args.size(), 2); QCOMPARE(service_.args.at(1).toString(), accountId);
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        client.beginGoogle(accountId); client.beginNextcloud("https://cloud.example.test", accountId);
+        QTest::qWait(20); QCOMPARE(service_.methods.size(), 2);
+        client.checkAccount(accountId); QTRY_COMPARE(service_.methods.last(), QString("CheckAccount"));
+        QCOMPARE(service_.args.at(1).toString(), accountId);
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        client.removeAccount(accountId); QTRY_COMPARE(service_.methods.last(), QString("RemoveAccount"));
+        QCOMPARE(service_.args.at(1).toString(), accountId);
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        QVERIFY(!client.notice().contains("PRIVATE_SENTINEL"));
+    }
+    void microsoftCannotReconnectDifferentProviderOrPendingRemoval() {
+        service_.current = microsoftSnapshot({googleAccount()});
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.microsoftAvailable());
+        client.beginMicrosoft(accountId); QTest::qWait(20); QVERIFY(service_.methods.isEmpty());
+        auto row = microsoftAccount(); row.insert("removalPending", true); row.insert("status", "removal-pending");
+        service_.current = microsoftSnapshot({row}); QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(client.accounts().first().toMap().value("removalPending").toBool());
+        client.beginMicrosoft(accountId); client.checkAccount(accountId);
+        QTest::qWait(20); QVERIFY(service_.methods.isEmpty());
+        client.removeAccount(accountId); QTRY_COMPARE(service_.methods, QStringList{"RemoveAccount"});
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+    }
+    void microsoftPolicyAndConsentErrorsAreSafe_data() {
+        QTest::addColumn<QString>("code"); QTest::addColumn<QString>("expected");
+        QTest::newRow("registration") << QString("microsoft-registration-unavailable") << QString("registration");
+        QTest::newRow("policy") << QString("microsoft-policy-blocked") << QString("administrator");
+        QTest::newRow("interaction") << QString("microsoft-interaction-required") << QString("Reconnect");
+        QTest::newRow("denied") << QString("authorization-denied") << QString("declined");
+        QTest::newRow("scope") << QString("insufficient-scope") << QString("identity-only");
+    }
+    void microsoftPolicyAndConsentErrorsAreSafe() {
+        QFETCH(QString, code); QFETCH(QString, expected);
+        service_.current = microsoftSnapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.microsoftAvailable());
+        client.beginMicrosoft(); QTRY_VERIFY(!service_.requestId.isEmpty());
+        QVERIFY(service_.complete(server_, code)); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.errorMessage().contains(expected));
+        QVERIFY(!client.errorMessage().contains("Google")); QVERIFY(!client.errorMessage().contains("Nextcloud"));
+        QVERIFY(opened_.isEmpty());
+    }
+    void microsoftCancelPreventsLateBrowserAndOwnerLossClearsAvailability() {
+        service_.current = microsoftSnapshot();
+        service_.cancellationCompletes = false;
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.microsoftAvailable());
+        client.beginMicrosoft(); QTRY_VERIFY(!service_.requestId.isEmpty());
+        client.cancel(); QTRY_VERIFY(service_.methods.contains("Cancel"));
+        QVERIFY(service_.authorize(server_, service_.requestId));
+        QTest::qWait(20); QVERIFY(opened_.isEmpty());
+        QVERIFY(service_.complete(server_, "cancelled")); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.notice().contains("provider"));
+        QVERIFY(server_.unregisterService(name)); QTRY_VERIFY(!client.microsoftAvailable());
+        QVERIFY(!client.available());
+    }
+};
+QTEST_GUILESS_MAIN(AccountsClientTest)
+#include "accounts_client_test.moc"

@@ -40,6 +40,8 @@ qt_add_qml_module(
     URI HyprShelld.Client
     DEPENDENCIES QtQuick
     SOURCES
+        accounts_client.cpp
+        accounts_client.h
         color_client.cpp
         color_client.h
         screen_color_picker.cpp

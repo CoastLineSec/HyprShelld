@@ -1,0 +1,431 @@
+# Online Accounts
+
+[User guide](index.md) · [Settings basics](settings.md)
+
+Connect an existing account in **Settings → Online Accounts**.
+HyprShelld verifies the account and retains its sign-in credential securely on
+this computer. You can connect several accounts, including accounts on different
+Nextcloud servers.
+
+Choose a provider card, then review the sign-in method and access before
+connecting. Browser sign-in and calendar connections are separate capabilities:
+
+| Provider | Connection method | Calendar connection |
+| --- | --- | --- |
+| Nextcloud | Browser sign-in | Choose **Connect calendars** on a saved account. |
+| Apple / iCloud | Apple Account login and app-specific password | Validates CalDAV access and discovers calendars. |
+| Yahoo | Yahoo login and app password | Validates CalDAV access and discovers calendars. |
+| Fastmail | Calendar app password, or optional browser account sign-in | Calendar access does not require HyprShelld OAuth registration; account-only browser sign-in does. |
+| Custom CalDAV | HTTPS server, login and dedicated password | Validates a compatible server and discovers calendars. |
+| Google | Registration-gated browser sign-in | Account identity only; calendar authorization is not available here. |
+| Microsoft | Registration-gated browser sign-in | Account identity only; calendar authorization is not available here. |
+
+Google, Microsoft and Fastmail's optional browser sign-in require the corresponding
+HyprShelld native app registration. Settings explains when one is unavailable;
+calendar app-password connections and Nextcloud remain available. Real-provider
+interoperability still requires qualification with an authorized account.
+
+**A verified calendar connection is not event synchronization.** HyprShelld saves
+the authenticated calendar principal, calendar home and available calendar names;
+event downloading requires a separate **Enable calendar sharing** confirmation.
+With the qualified calendar backend, shared sources are available to
+[Calendard](calendard.md) and compatible same-user EDS calendar clients. Email,
+online drives and contacts are not accessed. You do not need a separate
+HyprShelld cloud account.
+
+## Before connecting
+
+Browser sign-in needs a default web browser. All connections need a
+persistent keyring implementing the desktop Secret Service interface. The
+`libsecret` library is required; the library alone is not a credential vault.
+GNOME Keyring is the reference provider. An existing compatible provider can
+remain in use—do not start two competing Secret Service providers.
+
+Use a persistent, password-protected keyring. HyprShelld does not create a
+passwordless keyring, alter your login/PAM configuration, or fall back to a
+plaintext credential file. Your desktop may ask you to unlock the keyring,
+especially after automatic login. Cancelling that prompt does not connect the
+account.
+
+If you change the default keyring, unlock the previous keyring before checking
+or removing a connection. HyprShelld will not report a credential as absent or
+fully removed while another locked collection might conceal it. It does not
+automatically unlock unrelated keyrings or move their contents.
+
+## Add a Nextcloud account
+
+1. Open **Online Accounts**, choose **Add account**, then select **Nextcloud**.
+2. Enter the server's HTTPS base address, such as
+   `https://cloud.example.com` or `https://example.com/nextcloud`.
+3. Read the access explanation and choose **Continue**.
+4. Unlock your credential keyring if prompted.
+5. Complete Nextcloud's sign-in and approval in your browser. Passwords,
+   passkeys and two-factor authentication stay with Nextcloud.
+6. Return to Settings and wait for verification and secure saving to finish.
+
+Do not enter a password or a share link in the server-address field. Invalid
+certificates, HTTP addresses and native requests redirected outside the chosen
+instance are refused. If a reverse proxy changes the advertised address, ask
+the server administrator to correct its public HTTPS configuration.
+
+Nextcloud supplies a dedicated app password. That credential may permit broader
+account access even though initial sign-in uses only the account-identity endpoint.
+It is stored directly in the keyring, not displayed in Settings. A
+successful browser approval alone is not a completed connection: the identity
+check and secure local save must also succeed.
+
+You can cancel while sign-in is pending. Closing or leaving the page cancels
+unfinished sign-in or checks; it does not undo a connection already committed.
+An interrupted browser flow must be started again after the account service
+restarts. Previously saved accounts are retained.
+
+To connect calendars, select the saved Nextcloud account and choose **Connect
+calendars**. HyprShelld uses its retained app password to discover the server's
+calendar home and calendars. No second password or browser sign-in is needed
+unless the original credential has been revoked. Calendar access is checked
+separately; an account identity check alone is not evidence of calendar access.
+
+## Connect Apple, Yahoo, Fastmail or custom calendars
+
+1. Choose **Add account**, select the provider and continue to its access review.
+2. For Fastmail, leave **Calendar connection** selected. For **Custom CalDAV**,
+   enter the HTTPS CalDAV address supplied by your administrator or provider.
+3. Enter the provider's login name and a dedicated app password. Do not enter
+   your main account password, a passkey, or a two-factor authentication code.
+4. Review the access explanation, choose **Connect**, and unlock the keyring
+   if prompted.
+5. Wait for verification and secure saving. Select the account to see the
+   discovered calendar names and connection status.
+
+Provider addresses for Apple, Yahoo and Fastmail are built in, not editable.
+Their verified calendar connection identifies the authenticated CalDAV principal;
+it is not a general provider identity token or proof of a verified email address.
+An authenticated calendar home can be empty. Discovering zero calendars is
+different from a rejected password or a server that does not support discovery.
+
+### Apple / iCloud
+
+Use your Apple Account identifier and an
+[Apple app-specific password](https://support.apple.com/en-us/102654).
+Generating one requires two-factor authentication on the Apple Account. Changing
+or resetting the main account password revokes app-specific passwords; reconnect
+with a newly generated one. This is iCloud Calendar access, not **Sign in with
+Apple**, iCloud Drive or Contacts access.
+
+HyprShelld permits only iCloud's bootstrap and qualified numeric calendar-pool
+hosts over HTTPS. A later provider move that changes the saved principal URL is
+not silently accepted as the same account. Verify the account in Apple's own
+site before removing the local connection and adding it again; remote calendars
+are not deleted by local removal.
+
+### Yahoo
+
+Use your Yahoo login and a
+[Yahoo app password](https://help.yahoo.com/kb/technical-support/generate-password-access-yahoo-mail-sln15241.html).
+Yahoo may restrict app-password creation based on account eligibility; HyprShelld
+cannot bypass that restriction. Changing the main password does not revoke the
+app password: delete it separately in Yahoo's security settings.
+
+### Fastmail
+
+Use your full Fastmail username, including its domain, and a
+[Fastmail app password](https://www.fastmail.help/hc/en-us/articles/360058752854-App-passwords)
+with calendar access. Select the narrowest available permissions. The password
+may permit additional services; HyprShelld's discovery operation does not use
+them. Your plan must support CalDAV; Fastmail Basic does not.
+
+An existing browser-signed-in Fastmail account can also use **Connect calendars**
+to attach a separate app password. Confirm that you are connecting the intended
+account. HyprShelld does not infer a match from email labels or replace its saved
+browser authorization. The JMAP account ID and CalDAV principal remain separate.
+
+### Custom CalDAV
+
+Use the HTTPS discovery address and a dedicated credential supplied by your
+server administrator. This connector supports Basic authentication over verified
+TLS and discovery of a single calendar home with directly listed event calendars.
+It does not support every authentication scheme, multiple calendar homes, or
+recursively nested calendar layouts. No insecure HTTP or certificate bypass is
+provided. Redirects to unrelated servers are refused; check the advertised public
+address with the administrator if discovery fails.
+
+## Add a Google account
+
+In a build configured for Google sign-in:
+
+1. Open **Online Accounts**, choose **Add account**, then select **Google**.
+2. Read the identity-only access explanation and choose **Continue**.
+3. Unlock your credential keyring if prompted.
+4. Complete Google's account selection, sign-in and approval in your browser.
+5. Return to Settings and wait for identity verification and secure saving.
+
+HyprShelld requests only `openid` and `email`, with retained authorization for
+later checks. It does not request Calendar, Gmail or Drive permissions. Google
+handles passwords, passkeys and two-factor authentication; none is entered in
+Settings. Do not enter a client ID or client secret in Settings. Registration is
+part of the build, not a personal account preference.
+
+The Google account ID is the verified stable subject, not its email address.
+Settings separately labels an email as verified by Google only when Google
+returned that claim. An email label can change; it is not used to merge accounts.
+Browser approval is not enough: a verified identity and usable renewal
+credential must both be securely saved before a connection succeeds.
+
+The browser returns to a temporary loopback listener on this computer. If the
+callback cannot be opened, authorization is denied or identity verification
+fails, Settings reports the failure instead of accepting an unchecked account.
+Cancellation and page-close behavior are the same as for Nextcloud.
+
+## Add a Microsoft account
+
+In a build configured for Microsoft sign-in:
+
+1. Open **Online Accounts**, choose **Add account**, then select **Microsoft**.
+2. Read the identity-only access explanation and choose **Continue**.
+3. Unlock your credential keyring if prompted.
+4. Choose your personal Microsoft or work/school account in the browser and
+   complete Microsoft's sign-in, approval and any two-factor prompts.
+5. Return to Settings and wait for identity verification and secure saving.
+
+HyprShelld requests `openid profile email offline_access`: account identity,
+display labels and retained authorization. It does not request Outlook,
+Calendar, OneDrive, `User.Read` or other content permissions. Passwords and
+authentication codes stay in Microsoft's browser flow. Client registration is
+part of the build, not a setting you fill in here.
+
+Microsoft email and name labels are not identity keys or proof of a verified
+email address. HyprShelld binds the signed account identity to its organization
+(tenant) and app registration. Similar labels from different organizations
+remain separate accounts.
+
+Work/school policy can require administrator approval or block the connection.
+Contact your organization if Settings reports a policy restriction; HyprShelld
+does not bypass it or enroll this computer in device management. This provider
+uses Microsoft's global cloud, not government, China or custom B2C authorities.
+
+The browser callback must reach Settings on this same computer. A sign-in opened
+only on a remote phone cannot complete its local callback. Cancellation works
+as with the other providers; browser approval alone is not a saved connection.
+
+## Fastmail browser account sign-in
+
+In a build configured for Fastmail sign-in:
+
+1. Open **Online Accounts**, choose **Add account**, then select **Fastmail**.
+2. Select **Account sign-in only**, read the core-session access explanation and choose **Continue**.
+3. Unlock your credential keyring if prompted.
+4. Complete Fastmail's sign-in, two-factor authentication and approval in the
+   browser on the computer running Settings.
+5. Return to Settings and wait for session validation and secure saving.
+
+HyprShelld requests only `urn:ietf:params:jmap:core`, not mail, calendar or file
+permissions. It reads the authorized core session, requires exactly one
+personal account and retains that account's ID. Zero or several personal accounts
+cannot be accepted as an unambiguous connection. This is session/credential
+validation, not an OIDC identity token or proof that an email address is verified.
+Display labels are not used to merge accounts. No mailboxes or messages are read.
+
+Client registration belongs to the build; do not enter an app password, API token
+or your main Fastmail password for this browser flow. Browser approval alone is not a saved
+connection. A persistent credential must also be securely retained. Interrupted
+authorization starts again; interrupted renewal of a saved connection requires
+**Reconnect**, as explained below. Local cancellation does not guarantee that
+Fastmail revoked an authorization already approved in the browser.
+
+## Check or reconnect
+
+Select an account to view its server, account identity and last verification
+time. **Check connection** unlocks the keyring if needed and validates the
+saved authorization against the same account. For browser accounts it verifies
+account identity/session only. For calendar-only accounts it rechecks calendar
+discovery. Accounts with an attached calendar connection have a separate **Check
+calendars** action. These checks validate account or calendar metadata; they do
+not enable event sharing. Previously enabled calendar synchronization can
+continue, and discovery can update which calendars are shared. Mailboxes and
+files are not retrieved.
+
+| Status | What it means |
+| --- | --- |
+| Saved · not checked this session | The account record was restored; no fresh online check has been made. |
+| Verified this session | The last requested account or calendar-connection check succeeded. Read its timestamp; this is not continuous monitoring or a general identity claim for CalDAV. |
+| Server unavailable · account retained | The check could not complete. The saved account and credential were not deleted. |
+| Keyring locked | Retry the action and unlock the keyring when prompted. |
+| Reconnect required | Authorize a replacement credential using **Reconnect**. |
+| Credential cleanup required | Retry **Check connection** to clean obsolete local credentials, or remove the connection. |
+| Removal pending | Local deletion could not finish. Choose **Retry removal**; account access remains disabled. |
+| Account storage needs attention | The local record could not be safely read or saved. Follow the storage troubleshooting below. |
+
+**Reconnect** opens the same provider's browser flow or asks for replacement
+app credentials for a calendar account. Sign in to the original account.
+Choosing a different account or CalDAV principal is rejected as a replacement; use **Add
+account** instead. A failed reconnection preserves the previous saved credential
+until a same-identity replacement is verified and securely committed.
+
+Nextcloud app passwords do not use OAuth refresh tokens. A saved credential
+remains usable only while the server accepts it. Revocation or server policy
+changes can require reconnecting. HyprShelld does not periodically contact the
+server just to keep an account status green.
+
+Google and Microsoft checks renew authorization and verify the same account
+identity. Renewal does not add content permissions or run periodic background
+checks. Revocation, expiration, provider restrictions, or an interrupted token
+replacement can require **Reconnect**. A saved connection is bound to its
+original app registration; a different build's registration cannot silently
+take it over. Local removal remains available.
+
+For Microsoft, reconnect with the original account and organization. If your
+organization now requires interaction or renewed consent, **Reconnect** returns
+you to Microsoft; it cannot override an administrator's restrictions. Replacement
+refresh credentials are securely saved before local success is reported.
+Deleting an old local credential does not revoke it at Microsoft.
+
+Fastmail browser-account checks renew authorization and validate the core session's personal
+account ID. Each renewal replaces its refresh credential. If that renewal is
+interrupted or cannot be confirmed and saved, **Reconnect** is required: the old
+credential is not silently tried again, even when the original problem was a
+network outage or cancellation. A successful reconnection keeps the local account
+ID; a different personal account cannot replace it. This conservative recovery
+does not claim that a remote grant has been revoked.
+
+Calendar credentials do not use OAuth refresh tokens. **Check calendars**
+repeats discovery with the saved credential. **Reconnect calendars** replaces an
+attached calendar credential only after the same calendar principal is verified;
+the original browser-account credential is retained independently. Stored
+calendar names and the last check time remain visible offline. They are a saved
+inventory, not evidence that events are currently syncing.
+
+For Nextcloud, **Reconnect calendars** uses the account's currently retained app
+password. If that credential has been revoked, first **Reconnect** the Nextcloud
+account through its browser flow, then reconnect its calendars.
+
+## Remove a local connection
+
+If another operation is pending, use **Cancel** when offered, or wait for it to
+finish safely. Sharing changes and removal cannot be cancelled after acceptance.
+Then choose **Remove from this computer** and
+confirm. All saved credentials belonging to that connection—including separate
+calendar credentials—and its account record are
+deleted. A keyring failure leaves **Removal pending** visible instead of claiming
+that deletion succeeded. Removing an account is not cancelled by leaving its page.
+
+For a shared calendar account, synchronization must first acknowledge pause.
+If it cannot, removal remains pending rather than claiming that synchronization
+has stopped. The managed calendar sources, downloaded events and saved offline
+changes are retained, not deleted or moved into expiring trash. Compatible
+calendar applications can still access that cache and may allow offline edits
+where write access was previously established. Removal does not undo requests
+already sent to the provider, guarantee upload of pending edits, or erase event
+data. There is no permanent cache-purge action here.
+
+This does not delete your provider account, remote data, browser session, or
+provider-side authorization. Revoke that access separately:
+
+- For Nextcloud, open personal **Security → Devices & sessions** settings and
+  remove the app credential.
+- For Apple, revoke the app-specific password in your Apple Account security
+  settings. For Yahoo and custom CalDAV, delete the app credential at the provider
+  or ask the server administrator.
+- For Google, review HyprShelld in your Google Account's linked-app connections
+  and remove its access. Google's [connection-management help](https://support.google.com/accounts/answer/13533235?hl=en)
+  describes the available removal controls.
+- For Microsoft work/school accounts, use the
+  [My Apps permission controls](https://support.microsoft.com/en-us/accounts-billing/work-school/edit-or-revoke-application-permissions-in-the-my-apps-portal).
+  Administrator-granted permissions may require your organization's help. For
+  personal Microsoft accounts, review the apps and services connected to your
+  Microsoft account. Local removal does not perform either provider-side action.
+- For Fastmail, open **Settings → Privacy & Security → Connected apps & API
+  tokens → Manage app passwords and access**, select the connected app and choose
+  **Remove access**. Fastmail's [connected-app access instructions](https://www.fastmail.help/hc/en-us/articles/15869557281295-Connecting-AI-tools-via-Fastmail-s-MCP-server)
+  describe these account controls. Local removal does not perform that remote action.
+
+Do the same if you approved a browser flow but cancelled before HyprShelld saved
+it; local cancellation cannot guarantee remote revocation.
+
+## Privacy and troubleshooting
+
+Opening the page reads local account metadata. It does not open your browser,
+unlock the keyring, or validate every account online. Only explicit account
+actions start those operations. Previously enabled calendar sharing can resume
+its authorized synchronization independently of opening Settings. No remote
+avatar is downloaded.
+
+Non-secret metadata is stored in
+`$XDG_DATA_HOME/hyprshelld/accounts/accounts.json` (normally
+`~/.local/share/hyprshelld/accounts/accounts.json`). Credentials stay in the
+keyring. The account service is independent of the visible shell, so stopping
+the bar does not remove accounts. It ends with the graphical session.
+
+If the service is unavailable, use **Reload accounts**. A damaged, unsupported
+or insecurely accessible metadata file is preserved rather than replaced with
+empty defaults. Do not delete the file as a password-reset workaround: doing
+so does not remove its keyring items. Restore an intact private metadata file
+and restart the account service before retrying. Never include credentials,
+authorization URLs, or your metadata file in a public bug report.
+
+Keyring storage protects secrets at rest under the keyring provider's policy.
+It is not an application sandbox against malicious programs already running
+as your Unix user.
+
+## Other providers and calendar applications
+
+Only the implemented providers appear in **Add account**. An email address or
+an unchecked password is never saved as a successful connection.
+
+- **Proton:** [Proton Calendar does not support CalDAV](https://proton.me/support/subscribe-to-external-calendar).
+  A read-only shared calendar link is not an authenticated two-way calendar
+  account. Proton Mail Bridge does not provide this calendar connection.
+- **Generic IMAP/WebDAV:** calendar discovery does not imply email or online-drive
+  support. These need their own service-specific validation.
+- **GNOME Calendar and other clients:** saving a HyprShelld connection does not
+  enable event sharing. After explicit sharing and successful backend setup,
+  compatible applications using the same user's EDS registry can access those
+  sources. This is not a guarantee for every sandboxed build or another calendar
+  application's independent backend.
+
+No placeholder sign-in buttons or unimplemented sync switches are shown.
+
+## Share calendars with applications
+
+1. Select an account with a verified calendar connection. Nextcloud, iCloud,
+   Yahoo, Fastmail and compatible custom CalDAV connections can provide calendars;
+   Google and Microsoft identity-only connections cannot.
+2. Choose **Enable calendar sharing** and review the disclosure. Sharing downloads
+   personal event data and exposes those calendars to compatible applications
+   running as your Unix user, including Calendard and EDS-based calendar clients.
+3. Choose **Enable sharing**. Wait for the reported result. Saving the preference
+   alone does not prove that the backend accepted it, authenticated or uploaded
+   pending edits.
+
+Sharing needs a qualified EDS backend with HyprShelld's managed-calendar transport
+and pause support. A package version or client library alone is insufficient:
+the actual opened calendar backend must report the required capability. A stock
+EDS installation can continue serving local calendars, but Settings reports the
+backend requirement instead of releasing account credentials to an unqualified
+managed source. HyprShelld's normal build does not replace the installed EDS
+package automatically. Package maintainers can consult the
+[dependency qualification instructions](../packaging/eds/README.md).
+
+Sharing is off by default. **Sharing enabled** means the backend accepted the
+active policy, not that every event is downloaded or every change is uploaded.
+Unlock the keyring or reconnect calendars when requested. **Retry calendar
+sharing** retries setup without inventing a provider sign-in or changing account
+identity. A changed calendar binding requires connection verification before
+credentials can be used again.
+
+### Pause and retain downloaded calendars
+
+Choose **Pause calendar sharing**, review the retained-data notice, then choose
+**Pause sharing**. The account service waits for the exact backend pause
+acknowledgement. **Pause not confirmed** means earlier work has not been confirmed
+stopped; use **Retry pause** rather than assuming a saved switch stopped network
+activity. A request already sent may have modified the provider's calendar.
+
+Downloaded events and saved offline changes stay in EDS. Pausing is not erasure or
+a read-only archive: compatible apps can still read cached data, and previously
+writable calendars may accept offline edits. Enabling sharing again can upload
+those retained changes. Credentials are protected by the system keyring; event
+caches are **not** encrypted by that keyring.
+
+Closing or disabling Calendard does not change account sharing. This allows
+another compatible calendar application to use the same connections without
+requiring Calendard to run.

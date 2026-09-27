@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.hyprshelld.Accounts1
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-accountsd
+SystemdService=hyprshelld-accountsd.service

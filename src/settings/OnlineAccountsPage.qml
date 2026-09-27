@@ -1,0 +1,1185 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import HyprShelld.UI
+
+Page {
+    id: root
+    objectName: "onlineAccountsPage"
+    font.family: ShellTheme.fontFamily
+    property bool serviceAvailable: false
+    property bool storeReady: false
+    property bool googleAvailable: false
+    property bool microsoftAvailable: false
+    property bool fastmailAvailable: false
+    property bool caldavAvailable: false
+    property bool calendarSharingAvailable: false
+    property bool busy: false
+    property var accounts: []
+    property string errorText: ""
+    property string notice: ""
+    property string operation: ""
+    property bool cancelling: false
+    property real contentTopMargin: 28
+    property string selectedAccountId: ""
+    readonly property var selectedAccount: accountForId(selectedAccountId)
+    readonly property bool controlsEnabled: serviceAvailable && storeReady && !busy
+    readonly property bool selectedUsable: selectedAccount !== null && !selectedAccount.removalPending
+        && !selectedAccount.busy && controlsEnabled
+    signal addRequested(string server, string reconnectAccountId)
+    signal googleAddRequested(string reconnectAccountId)
+    signal microsoftAddRequested(string reconnectAccountId)
+    signal fastmailAddRequested(string reconnectAccountId)
+    signal caldavAddRequested(string provider, string server, string loginName, string appPassword, string reconnectAccountId)
+    signal calendarsConnectRequested(string accountId, string loginName, string appPassword)
+    signal calendarsCheckRequested(string accountId)
+    signal calendarSharingRequested(string accountId, bool enabled)
+    signal checkRequested(string accountId)
+    signal removeRequested(string accountId)
+    signal cancelRequested()
+    signal refreshRequested()
+    background: Rectangle { color: ShellTheme.canvas }
+
+    function accountForId(id) {
+        for (let index = 0; index < accounts.length; ++index)
+            if (accounts[index].id === id) return accounts[index];
+        return null;
+    }
+    function statusText(status) {
+        switch (status) {
+        case "connected": return qsTr("Verified this session");
+        case "saved": return qsTr("Saved · not checked this session");
+        case "offline": return qsTr("Server unavailable · account retained");
+        case "reconnect-required": return qsTr("Reconnect required");
+        case "vault-locked": return qsTr("Keyring locked");
+        case "removal-pending": return qsTr("Removal pending");
+        case "cleanup-required": return qsTr("Credential cleanup required");
+        case "storage-error": return qsTr("Account storage needs attention");
+        default: return qsTr("Connection status unavailable");
+        }
+    }
+    function providerName(provider) {
+        switch (provider) {
+        case "google": return qsTr("Google");
+        case "microsoft": return qsTr("Microsoft");
+        case "nextcloud": return qsTr("Nextcloud");
+        case "fastmail": return qsTr("Fastmail");
+        case "icloud": return qsTr("iCloud");
+        case "yahoo": return qsTr("Yahoo");
+        case "caldav": return qsTr("CalDAV");
+        default: return qsTr("Unknown provider");
+        }
+    }
+    function openAdd(reconnectId) {
+        if (!controlsEnabled) return;
+        const account = accountForId(reconnectId);
+        if (reconnectId.length > 0 && (!account || account.removalPending)) return;
+        addDialog.reconnectId = reconnectId;
+        addDialog.calendarAccountId = "";
+        providerPicker.currentIndex = account ? Math.max(0, providerPicker.providers.indexOf(account.provider)) : 0;
+        addDialog.fastmailCalendar = !account || Boolean(account.calendarOnly);
+        addDialog.reviewing = reconnectId.length > 0;
+        serverField.text = account ? account.server : "";
+        addDialog.clearCredentials();
+        addDialog.open();
+    }
+    function openCalendars() {
+        if (!selectedUsable || !caldavAvailable || !selectedAccount) return;
+        if (selectedAccount.provider === "nextcloud") {
+            calendarsConnectRequested(selectedAccountId, "", "");
+        } else if (selectedAccount.provider === "fastmail") {
+            openAdd("");
+            addDialog.calendarAccountId = selectedAccountId;
+            providerPicker.currentIndex = 3;
+            addDialog.fastmailCalendar = true;
+            addDialog.reviewing = true;
+            addDialog.focusReview();
+        }
+    }
+    function calendarStatusText(status) {
+        switch (status) {
+        case "connected": return qsTr("Calendar connection checked this session");
+        case "saved": return qsTr("Calendar connection saved · not checked this session");
+        case "offline": return qsTr("Calendar server unavailable · connection retained");
+        case "reconnect-required": return qsTr("Calendar connection needs a new app password");
+        case "storage-error": return qsTr("Calendar connection storage needs attention");
+        case "vault-locked": return qsTr("Keyring locked · unlock to check calendars");
+        default: return qsTr("Calendars are not connected");
+        }
+    }
+    function sharingStatusText(status) {
+        switch (status) {
+        case "active": return qsTr("Sharing enabled · provider upload is not confirmed here");
+        case "starting": return qsTr("Enabling calendar sharing…");
+        case "pausing": return qsTr("Pausing calendar sharing…");
+        case "paused": return qsTr("Sharing paused · downloaded events and offline changes retained");
+        case "pause-unconfirmed": return qsTr("Pause not confirmed. The calendar service has not acknowledged that synchronization stopped. Retry pause.");
+        case "backend-unavailable": return qsTr("The required calendar backend is unavailable. Sharing cannot start until a compatible backend is installed and running.");
+        case "vault-locked": return qsTr("Unlock your system keyring to resume calendar sharing.");
+        case "reconnect-required": return qsTr("Reconnect calendars to renew access. Downloaded events are retained.");
+        case "offline": return qsTr("Calendar service or server unavailable. Downloaded events are retained.");
+        case "binding-changed": return qsTr("The calendar connection changed. Check or reconnect this account before sharing again.");
+        default: return qsTr("Calendar sharing is off. Only calendar names have been discovered.");
+        }
+    }
+    function sharingAllowed(id) {
+        const account = accountForId(id);
+        return controlsEnabled && calendarSharingAvailable && account !== null
+            && !!account.calendar && !account.busy && !account.removalPending;
+    }
+    function sharingIdentity(id) {
+        const account = accountForId(id);
+        return account ? JSON.stringify([account.provider, account.identity, account.calendar, account.calendarSharing]) : "";
+    }
+    function openSharing(enabled) {
+        if (!sharingAllowed(selectedAccountId)) return;
+        sharingDialog.accountId = selectedAccountId;
+        sharingDialog.enableSharing = enabled;
+        sharingDialog.accountSnapshot = sharingIdentity(selectedAccountId);
+        sharingDialog.open();
+    }
+    onAccountsChanged: {
+        if (!accountForId(selectedAccountId)) selectedAccountId = accounts.length > 0 ? accounts[0].id : "";
+        if (removeDialog.opened && !accountForId(removeDialog.accountId)) removeDialog.close();
+        if (sharingDialog.opened && (!sharingAllowed(sharingDialog.accountId)
+                || sharingIdentity(sharingDialog.accountId) !== sharingDialog.accountSnapshot)) sharingDialog.close();
+        if (addDialog.opened && addDialog.reconnectId.length > 0
+                && (!accountForId(addDialog.reconnectId) || accountForId(addDialog.reconnectId).removalPending)) addDialog.close();
+        if (addDialog.opened && addDialog.calendarAccountId.length > 0
+                && (!accountForId(addDialog.calendarAccountId) || accountForId(addDialog.calendarAccountId).removalPending)) addDialog.close();
+    }
+    onControlsEnabledChanged: {
+        if (!controlsEnabled) { addDialog.close(); removeDialog.close(); sharingDialog.close(); }
+    }
+    onCalendarSharingAvailableChanged: if (!calendarSharingAvailable) sharingDialog.close()
+    onVisibleChanged: if (!visible) { addDialog.close(); removeDialog.close(); sharingDialog.close(); }
+    function revealStatus() {
+        Qt.callLater(() => {
+            if (root.visible && (root.errorText.length > 0 || root.notice.length > 0 || root.operation.length > 0))
+                scroll.contentItem.contentY = 0;
+        });
+    }
+    function revealFocused(item) {
+        Qt.callLater(() => {
+            if (!root.visible || !item.activeFocus) return;
+            const flick = scroll.contentItem;
+            const y = item.mapToItem(flick.contentItem, 0, 0).y;
+            const top = flick.contentY;
+            if (y < top) flick.contentY = Math.max(0, y - 12);
+            else if (y + item.height > top + flick.height)
+                flick.contentY = Math.min(flick.contentHeight - flick.height, y + item.height - flick.height + 12);
+        });
+    }
+    onErrorTextChanged: if (errorText.length > 0) revealStatus()
+    onNoticeChanged: if (notice.length > 0) revealStatus()
+    onOperationChanged: if (operation.length > 0) revealStatus()
+
+    ScrollView {
+        id: scroll
+        objectName: "onlineAccountsScroll"
+        anchors.fill: parent
+        clip: true
+        contentWidth: availableWidth
+        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        ColumnLayout {
+            width: scroll.availableWidth
+            spacing: 18
+            Item { Layout.preferredHeight: Math.max(0, root.contentTopMargin - 18) }
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 28; Layout.rightMargin: 28
+                spacing: 8
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Online Accounts")
+                    font.pixelSize: 28; font.weight: Font.DemiBold
+                    color: ShellTheme.onSurface
+                    wrapMode: Text.Wrap
+                    Accessible.role: Accessible.Heading
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Your accounts, securely connected. Sign in with your provider and keep the connection in your system keyring.")
+                    color: ShellTheme.onSurfaceMuted
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    objectName: "onlineAccountsError"
+                    Layout.fillWidth: true
+                    visible: root.errorText.length > 0
+                    text: root.errorText
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: ShellTheme.error
+                    padding: 12
+                    background: Rectangle { radius: 10; color: ShellTheme.errorContainer; border.color: ShellTheme.errorOutline }
+                    Accessible.role: Accessible.AlertMessage
+                }
+                Label {
+                    objectName: "onlineAccountsNotice"
+                    Layout.fillWidth: true
+                    visible: root.notice.length > 0
+                    text: root.notice
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: ShellTheme.onSurfaceMuted
+                    Accessible.role: Accessible.StaticText
+                }
+                Button {
+                    objectName: "onlineAccountsReload"
+                    visible: !root.serviceAvailable || !root.storeReady
+                    text: qsTr("Reload accounts")
+                    implicitHeight: 44
+                    enabled: !root.busy
+                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                    onClicked: root.refreshRequested()
+                }
+            }
+            Frame {
+                Layout.fillWidth: true
+                Layout.leftMargin: 28; Layout.rightMargin: 28
+                visible: root.operation.length > 0 || root.busy
+                padding: 18
+                background: Rectangle { radius: 16; color: ShellTheme.card; border.color: ShellTheme.outline }
+                contentItem: ColumnLayout {
+                    spacing: 12
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        BusyIndicator {
+                            Layout.preferredWidth: 28
+                            Layout.preferredHeight: 28
+                            running: parent.visible && root.busy
+                            Accessible.ignored: true
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: root.operation === "add" || root.operation === "reconnect"
+                                ? qsTr("Continue in your browser") : qsTr("Account operation in progress")
+                            font.weight: Font.DemiBold
+                            color: ShellTheme.onSurface
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: root.cancelling ? qsTr("Finishing the account operation safely… A save that has already completed cannot be cancelled.")
+                            : root.operation === "add" || root.operation === "reconnect"
+                            ? qsTr("Finish signing in in your browser. Your provider handles passwords, passkeys and two-factor authentication. HyprShelld then verifies and securely saves the connection.")
+                            : root.operation === "remove" ? qsTr("Removing the local account and its credential…")
+                            : root.operation === "add-calendar-account" || root.operation === "reconnect-calendar-account" || root.operation === "connect-calendars"
+                            ? qsTr("Checking the calendar connection and saving its app password securely in your keyring…")
+                            : root.operation === "check-calendars" ? qsTr("Checking the calendar connection…")
+                            : root.operation === "enable-calendar-sharing" || root.operation === "pause-calendar-sharing"
+                            ? qsTr("Updating calendar sharing and waiting for the calendar service to acknowledge the change…")
+                            : root.operation === "check" ? qsTr("Checking the account connection…")
+                            : qsTr("Another account operation is in progress.")
+                        color: ShellTheme.onSurface
+                        wrapMode: Text.Wrap
+                        Accessible.role: Accessible.StaticText
+                    }
+                    Button {
+                        objectName: "onlineAccountsCancelOperation"
+                        visible: root.operation.length > 0 && root.operation !== "remove"
+                            && root.operation !== "enable-calendar-sharing" && root.operation !== "pause-calendar-sharing"
+                        text: qsTr("Cancel")
+                        implicitHeight: 44
+                        enabled: !root.cancelling
+                        onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                        onClicked: root.cancelRequested()
+                    }
+                }
+            }
+            Frame {
+                Layout.fillWidth: true
+                Layout.leftMargin: 28; Layout.rightMargin: 28
+                padding: 18
+                background: Rectangle { radius: 16; color: ShellTheme.card; border.color: ShellTheme.outline }
+                contentItem: ColumnLayout {
+                    spacing: 14
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: root.accounts.length === 0
+                        spacing: 10
+                        Repeater {
+                            model: ["nextcloud", "google", "microsoft", "fastmail"]
+                            delegate: AccountProviderIcon {
+                                required property string modelData
+                                provider: modelData
+                                Layout.preferredWidth: 40
+                                Layout.preferredHeight: 40
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: root.accounts.length === 0 ? qsTr("Bring your accounts together") : qsTr("Your accounts")
+                        color: ShellTheme.onSurface
+                        font.pixelSize: 18; font.weight: Font.DemiBold
+                        wrapMode: Text.Wrap
+                        Accessible.role: Accessible.Heading
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: root.accounts.length === 0
+                        text: root.serviceAvailable && root.storeReady
+                            ? qsTr("Choose your provider, review access, then connect securely. Use browser sign-in or a provider-issued app password for supported calendars.")
+                            : qsTr("Saved accounts cannot be read yet. Reload accounts when the service is available.")
+                        color: ShellTheme.onSurfaceMuted
+                        wrapMode: Text.Wrap
+                    }
+                    Repeater {
+                        model: root.accounts
+                        delegate: ItemDelegate {
+                            id: accountRow
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            implicitHeight: Math.max(76, accountLabels.implicitHeight + 24)
+                            padding: 12
+                            checkable: true
+                            checked: root.selectedAccountId === modelData.id
+                            onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                            Accessible.name: qsTr("%1 account %2. %3").arg(root.providerName(modelData.provider)).arg(modelData.displayName || modelData.identity).arg(root.statusText(modelData.status))
+                            onClicked: root.selectedAccountId = modelData.id
+                            background: Rectangle {
+                                radius: 10
+                                color: accountRow.checked ? ShellTheme.primaryContainer : accountRow.hovered ? ShellTheme.surfaceHover : "transparent"
+                                border.width: accountRow.activeFocus ? 2 : 0
+                                border.color: ShellTheme.primary
+                            }
+                            contentItem: RowLayout {
+                                spacing: 12
+                                AccountProviderIcon {
+                                    provider: accountRow.modelData.provider
+                                    Layout.preferredWidth: 40
+                                    Layout.preferredHeight: 40
+                                }
+                                ColumnLayout {
+                                    id: accountLabels
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    spacing: 4
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: accountRow.modelData.displayName || accountRow.modelData.identity
+                                        textFormat: Text.PlainText
+                                        color: accountRow.checked ? ShellTheme.primaryContainerForeground : ShellTheme.onSurface
+                                        elide: Text.ElideRight
+                                        font.weight: Font.DemiBold
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: root.providerName(accountRow.modelData.provider) + " · " + root.statusText(accountRow.modelData.status)
+                                        textFormat: Text.PlainText
+                                        color: accountRow.checked ? ShellTheme.primaryContainerForeground : ShellTheme.onSurfaceMuted
+                                        wrapMode: Text.Wrap
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Button {
+                        objectName: "onlineAccountsAdd"
+                        text: qsTr("Add account")
+                        implicitHeight: 44
+                        enabled: root.controlsEnabled
+                        onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                        highlighted: true
+                        onClicked: root.openAdd("")
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: root.accounts.length === 0
+                        text: qsTr("No accounts connected yet. Calendar sharing is a separate opt-in after connecting a calendar account. Email and files are not enabled here.")
+                        font.pixelSize: 12
+                        color: ShellTheme.onSurfaceMuted
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
+            Frame {
+                objectName: "onlineAccountsDetails"
+                Layout.fillWidth: true
+                Layout.leftMargin: 28; Layout.rightMargin: 28
+                visible: root.selectedAccount !== null
+                padding: 18
+                background: Rectangle { radius: 16; color: ShellTheme.card; border.color: ShellTheme.outline }
+                contentItem: ColumnLayout {
+                    spacing: 12
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        AccountProviderIcon {
+                            provider: root.selectedAccount ? root.selectedAccount.provider : ""
+                            Layout.preferredWidth: 40
+                            Layout.preferredHeight: 40
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: root.selectedAccount ? qsTr("%1 account").arg(root.providerName(root.selectedAccount.provider)) : ""
+                            font.pixelSize: 18; font.weight: Font.DemiBold
+                            color: ShellTheme.onSurface
+                            wrapMode: Text.Wrap
+                            Accessible.role: Accessible.Heading
+                        }
+                    }
+                    Label {
+                        objectName: "onlineAccountsEmail"
+                        Layout.fillWidth: true
+                        visible: root.selectedAccount !== null && (root.selectedAccount.provider === "google" || root.selectedAccount.provider === "microsoft")
+                        text: root.selectedAccount && root.selectedAccount.provider === "microsoft"
+                            ? root.selectedAccount.displayName ? qsTr("Account label reported by Microsoft: %1").arg(root.selectedAccount.displayName)
+                                : qsTr("Microsoft did not provide an account label.")
+                            : root.selectedAccount && root.selectedAccount.provider === "google"
+                            ? root.selectedAccount.displayName
+                                ? (root.selectedAccount.emailVerified ? qsTr("Email verified by Google: %1") : qsTr("Email reported by Google: %1")).arg(root.selectedAccount.displayName)
+                                : qsTr("Google did not provide an email label.")
+                            : ""
+                        textFormat: Text.PlainText
+                        color: ShellTheme.onSurface
+                        wrapMode: Text.WrapAnywhere
+                    }
+                    Label {
+                        objectName: "onlineAccountsIdentity"
+                        Layout.fillWidth: true
+                        text: root.selectedAccount ? (root.selectedAccount.calendarOnly ? qsTr("Calendar principal: %1")
+                            : root.selectedAccount.provider === "fastmail" ? qsTr("Fastmail personal account ID: %1")
+                            : root.selectedAccount.provider === "microsoft" ? qsTr("Microsoft account ID: %1")
+                            : root.selectedAccount.provider === "google" ? qsTr("Google account ID: %1") : qsTr("Account ID: %1")).arg(root.selectedAccount.identity) : ""
+                        textFormat: Text.PlainText
+                        color: ShellTheme.onSurface
+                        wrapMode: Text.WrapAnywhere
+                    }
+                    Label {
+                        objectName: "onlineAccountsServer"
+                        Layout.fillWidth: true
+                        text: root.selectedAccount ? root.selectedAccount.server : ""
+                        textFormat: Text.PlainText
+                        color: ShellTheme.onSurfaceMuted
+                        wrapMode: Text.WrapAnywhere
+                    }
+                    Label {
+                        objectName: "onlineAccountsLastChecked"
+                        Layout.fillWidth: true
+                        text: {
+                            return root.selectedAccount && root.selectedAccount.lastChecked
+                                ? qsTr("Last verified: %1").arg(ShellTime.formatDateTime(new Date(root.selectedAccount.lastChecked)))
+                                : qsTr("No successful verification recorded.");
+                        }
+                        color: ShellTheme.onSurfaceMuted
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: root.selectedAccount ? root.statusText(root.selectedAccount.status) : ""
+                        color: ShellTheme.onSurface
+                        wrapMode: Text.Wrap
+                    }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Button {
+                            objectName: "onlineAccountsCheck"
+                            text: qsTr("Check connection")
+                            implicitHeight: 44
+                            enabled: root.selectedUsable && (!root.selectedAccount.calendarOnly || root.caldavAvailable)
+                            onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                            onClicked: {
+                                if (!root.selectedUsable) return;
+                                if (root.selectedAccount.calendarOnly) root.calendarsCheckRequested(root.selectedAccountId);
+                                else root.checkRequested(root.selectedAccountId);
+                            }
+                        }
+                        Button {
+                            objectName: "onlineAccountsReconnect"
+                            text: qsTr("Reconnect")
+                            implicitHeight: 44
+                            enabled: root.selectedUsable
+                            onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                            onClicked: root.openAdd(root.selectedAccountId)
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        objectName: "onlineAccountsValidationMeaning"
+                        text: root.selectedAccount && root.selectedAccount.calendarOnly
+                            ? qsTr("This connection verifies access to the provider's CalDAV calendar collection, not an OIDC identity or verified email address. Event synchronization requires separate calendar sharing below.")
+                            : root.selectedAccount && root.selectedAccount.provider === "fastmail"
+                            ? qsTr("Check connection validates your Fastmail session and its personal account ID, not an OIDC identity or a verified email address. No Calendar, Mail or Files data is requested. Fastmail replaces its refresh credential on each check; interrupted or unconfirmed renewal requires Reconnect.")
+                            : qsTr("Check connection verifies your account identity, not Calendar, Mail or Files access. A saved connection may need a keyring unlock or fresh authorization after a restart.")
+                        color: ShellTheme.onSurfaceMuted
+                        wrapMode: Text.Wrap
+                    }
+                    Frame {
+                        objectName: "onlineAccountsCalendars"
+                        Layout.fillWidth: true
+                        visible: root.selectedAccount !== null
+                        padding: 14
+                        background: Rectangle { radius: 12; color: ShellTheme.well; border.color: ShellTheme.outline }
+                        contentItem: ColumnLayout {
+                            spacing: 10
+                            Label {
+                                text: qsTr("Calendars")
+                                color: ShellTheme.onSurface
+                                font.weight: Font.DemiBold
+                                Accessible.role: Accessible.Heading
+                            }
+                            Label {
+                                objectName: "onlineAccountsCalendarStatus"
+                                Layout.fillWidth: true
+                                text: root.selectedAccount ? root.calendarStatusText(root.selectedAccount.calendarStatus) : ""
+                                color: ShellTheme.onSurface
+                                wrapMode: Text.Wrap
+                            }
+                            Label {
+                                objectName: "onlineAccountsCalendarSummary"
+                                Layout.fillWidth: true
+                                visible: Boolean(root.selectedAccount && root.selectedAccount.calendar)
+                                text: {
+                                    const calendar = root.selectedAccount ? root.selectedAccount.calendar : null;
+                                    return calendar ? qsTr("%n calendar(s) discovered. Sharing is separate from connection validation.", "", calendar.calendars.length) : "";
+                                }
+                                color: ShellTheme.onSurfaceMuted
+                                wrapMode: Text.Wrap
+                            }
+                            Repeater {
+                                model: root.selectedAccount && root.selectedAccount.calendar ? root.selectedAccount.calendar.calendars : []
+                                delegate: Label {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    text: modelData.displayName || qsTr("Unnamed calendar")
+                                    textFormat: Text.PlainText
+                                    color: ShellTheme.onSurface
+                                    wrapMode: Text.WrapAnywhere
+                                }
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                visible: Boolean(root.selectedAccount && (root.selectedAccount.provider === "google" || root.selectedAccount.provider === "microsoft"))
+                                text: qsTr("This sign-in currently verifies account identity only. Calendar authorization is not available for this provider in this build.")
+                                color: ShellTheme.onSurfaceMuted
+                                wrapMode: Text.Wrap
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Button {
+                                    objectName: "onlineAccountsCalendarConnect"
+                                    visible: Boolean(root.selectedAccount && !root.selectedAccount.calendarOnly
+                                        && (root.selectedAccount.provider === "nextcloud" || root.selectedAccount.provider === "fastmail"))
+                                    text: root.selectedAccount && root.selectedAccount.calendar ? qsTr("Reconnect calendars") : qsTr("Connect calendars")
+                                    implicitHeight: 44
+                                    enabled: root.selectedUsable && root.caldavAvailable
+                                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                                    onClicked: root.openCalendars()
+                                }
+                                Button {
+                                    objectName: "onlineAccountsCalendarCheck"
+                                    visible: Boolean(root.selectedAccount && root.selectedAccount.calendar && !root.selectedAccount.calendarOnly)
+                                    text: qsTr("Check calendars")
+                                    implicitHeight: 44
+                                    enabled: root.selectedUsable && root.caldavAvailable
+                                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                                    onClicked: if (enabled) root.calendarsCheckRequested(root.selectedAccountId)
+                                }
+                            }
+                            Label {
+                                objectName: "onlineAccountsSharingStatus"
+                                Layout.fillWidth: true
+                                visible: Boolean(root.selectedAccount && root.selectedAccount.calendar)
+                                text: root.selectedAccount && root.selectedAccount.calendarSharing
+                                    ? root.sharingStatusText(root.selectedAccount.calendarSharing.status)
+                                    : root.sharingStatusText("off")
+                                color: ShellTheme.onSurface
+                                wrapMode: Text.Wrap
+                                Accessible.role: Accessible.StaticText
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                visible: Boolean(root.selectedAccount && root.selectedAccount.calendar)
+                                text: root.calendarSharingAvailable
+                                    ? qsTr("Shared calendars can be used by Calendard and compatible apps on this computer. Disabling Calendard does not pause account sharing.")
+                                    : qsTr("Calendar sharing is unavailable in this service. Calendar connection checks remain available.")
+                                color: ShellTheme.onSurfaceMuted
+                                wrapMode: Text.Wrap
+                                font.pixelSize: 12
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                visible: Boolean(root.selectedAccount && root.selectedAccount.calendar)
+                                Button {
+                                    objectName: "onlineAccountsSharingEnable"
+                                    visible: {
+                                        const sharing = root.selectedAccount ? root.selectedAccount.calendarSharing : null;
+                                        return !sharing || (["starting", "pausing", "pause-unconfirmed"].indexOf(sharing.status) < 0
+                                            && (!sharing.enabled || sharing.status !== "active"));
+                                    }
+                                    text: root.selectedAccount && root.selectedAccount.calendarSharing && root.selectedAccount.calendarSharing.enabled
+                                        ? qsTr("Retry calendar sharing") : qsTr("Enable calendar sharing")
+                                    implicitHeight: 44
+                                    enabled: root.sharingAllowed(root.selectedAccountId)
+                                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                                    onClicked: root.openSharing(true)
+                                }
+                                Button {
+                                    objectName: "onlineAccountsSharingPause"
+                                    visible: Boolean(root.selectedAccount && root.selectedAccount.calendarSharing
+                                        && (root.selectedAccount.calendarSharing.enabled || root.selectedAccount.calendarSharing.status === "pause-unconfirmed"))
+                                    text: root.selectedAccount && root.selectedAccount.calendarSharing && root.selectedAccount.calendarSharing.status === "pause-unconfirmed"
+                                        ? qsTr("Retry pause") : qsTr("Pause calendar sharing")
+                                    implicitHeight: 44
+                                    enabled: root.sharingAllowed(root.selectedAccountId)
+                                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                                    onClicked: root.openSharing(false)
+                                }
+                            }
+                        }
+                    }
+                    Label {
+                        objectName: "onlineAccountsAccessManagement"
+                        Layout.fillWidth: true
+                        text: root.selectedAccount && root.selectedAccount.calendarOnly
+                            ? qsTr("Removing this connection deletes its locally retained app password, not your provider account or remote calendars. Revoke the app password in your provider's security settings to remove remote access.")
+                            : root.selectedAccount && root.selectedAccount.provider === "fastmail" && root.selectedAccount.calendar
+                            ? qsTr("To revoke all access at Fastmail, remove HyprShelld's authorization from connected apps and separately revoke the calendar app password in your Fastmail security settings. Removing it here only removes the local connection and retained credentials; it does not sign your browser out.")
+                            : root.selectedAccount && root.selectedAccount.provider === "fastmail"
+                            ? qsTr("To revoke access at Fastmail, review connected apps in your Fastmail account settings and remove HyprShelld's authorization. Removing it here only removes the local connection; it does not sign your browser out.")
+                            : root.selectedAccount && root.selectedAccount.provider === "google"
+                            ? qsTr("To revoke access at Google, review HyprShelld in your Google Account's linked apps and remove its access. Removing it here only removes the local connection; it does not sign your browser out.")
+                            : root.selectedAccount && root.selectedAccount.provider === "microsoft"
+                            ? qsTr("To revoke access at Microsoft, review HyprShelld in your account's app permissions. Work or school accounts may require your administrator's help. Removing it here only removes the local connection; it does not sign your browser out.")
+                            : qsTr("To revoke access on the server, open your Nextcloud personal settings → Security → Devices & sessions and remove this app's credential. Removing it here only removes the local connection; it does not sign your browser out.")
+                        color: ShellTheme.onSurfaceMuted
+                        wrapMode: Text.Wrap
+                    }
+                    Button {
+                        objectName: "onlineAccountsRemove"
+                        text: root.selectedAccount && root.selectedAccount.removalPending ? qsTr("Retry removal") : qsTr("Remove from this computer")
+                        implicitHeight: 44
+                        enabled: root.controlsEnabled && root.selectedAccount !== null && !root.selectedAccount.busy
+                        onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                        onClicked: {
+                            if (!enabled) return;
+                            removeDialog.accountId = root.selectedAccountId;
+                            removeDialog.open();
+                        }
+                    }
+                }
+            }
+            Item { Layout.preferredHeight: 10 }
+        }
+    }
+
+    Dialog {
+        id: addDialog
+        objectName: "onlineAccountsAddDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(620, Math.max(280, parent ? parent.width - 32 : 620))
+        height: Math.min(660, Math.max(280, parent ? parent.height - 32 : 660))
+        padding: 20
+        font.family: ShellTheme.fontFamily
+        background: Rectangle { radius: 18; color: ShellTheme.floating; border.color: ShellTheme.outline }
+        modal: true
+        closePolicy: Popup.CloseOnEscape
+        property string reconnectId: ""
+        property string calendarAccountId: ""
+        property bool reviewing: false
+        property bool fastmailCalendar: true
+        readonly property bool google: providerPicker.currentIndex === 1
+        readonly property bool microsoft: providerPicker.currentIndex === 2
+        readonly property bool fastmail: providerPicker.currentIndex === 3
+        readonly property bool caldav: providerPicker.currentIndex >= 4 || (fastmail && fastmailCalendar)
+        readonly property bool customServer: providerPicker.currentProvider === "caldav"
+        readonly property bool browserProvider: google || microsoft || (fastmail && !fastmailCalendar)
+        readonly property string appPasswordHelpUrl: providerPicker.currentProvider === "icloud" ? "https://support.apple.com/en-us/102654"
+            : providerPicker.currentProvider === "yahoo" ? "https://help.yahoo.com/kb/technical-support/generate-password-access-yahoo-mail-sln15241.html"
+            : fastmail ? "https://www.fastmail.help/hc/en-us/articles/360058752854-App-passwords" : ""
+        function clearCredentials() { loginField.text = ""; passwordField.text = ""; }
+        function focusReview() {
+            Qt.callLater(() => {
+                if (!addDialog || !addDialog.opened) return;
+                addScroll.contentItem.contentY = 0;
+                if (!addDialog.reviewing) providerPicker.forceActiveFocus();
+                else if (addDialog.caldav) {
+                    if (addDialog.customServer && !serverField.readOnly) serverField.forceActiveFocus();
+                    else loginField.forceActiveFocus();
+                } else if (!addDialog.browserProvider) serverField.forceActiveFocus();
+                else if (continueButton.enabled) continueButton.forceActiveFocus();
+                else addCancel.forceActiveFocus();
+            });
+        }
+        onAboutToHide: clearCredentials()
+        onReviewingChanged: if (opened) focusReview()
+        onCaldavChanged: if (opened) clearCredentials()
+        function revealFocused(item) {
+            Qt.callLater(() => {
+                if (!addDialog || !item || !addDialog.opened || !item.activeFocus) return;
+                const flick = addScroll.contentItem;
+                const y = item.mapToItem(flick.contentItem, 0, 0).y;
+                if (y < flick.contentY) flick.contentY = Math.max(0, y - 8);
+                else if (y + item.height > flick.contentY + flick.height)
+                    flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, y + item.height - flick.height + 8));
+            });
+        }
+        title: calendarAccountId.length > 0 ? qsTr("Connect Fastmail calendars")
+            : reconnectId.length > 0 ? qsTr("Reconnect %1").arg(providerPicker.currentText) : qsTr("Add account")
+        header: Label {
+            text: addDialog.title
+            padding: 20
+            bottomPadding: 12
+            font.pixelSize: 22
+            font.weight: Font.DemiBold
+            color: ShellTheme.onSurface
+            wrapMode: Text.Wrap
+            Accessible.role: Accessible.Heading
+        }
+        onOpened: focusReview()
+        contentItem: ScrollView {
+            id: addScroll
+            objectName: "onlineAccountsAddScroll"
+            LayoutMirroring.enabled: root.LayoutMirroring.enabled
+            LayoutMirroring.childrenInherit: true
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ColumnLayout {
+                width: addScroll.availableWidth
+                spacing: 14
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("1 · Choose your provider")
+                    font.weight: Font.DemiBold
+                    color: ShellTheme.onSurface
+                    visible: !addDialog.reviewing
+                }
+                AccountProviderPicker {
+                    id: providerPicker
+                    objectName: "onlineAccountsProvider"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    googleAvailable: root.googleAvailable
+                    microsoftAvailable: root.microsoftAvailable
+                    fastmailAvailable: root.fastmailAvailable
+                    caldavAvailable: root.caldavAvailable
+                    visible: !addDialog.reviewing
+                    enabled: !addDialog.reviewing
+                    onFocused: item => addDialog.revealFocused(item)
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: !addDialog.reviewing
+                    text: qsTr("Choose a provider to review its sign-in method and access. No connection is made until you continue on the next step.")
+                    color: ShellTheme.onSurfaceMuted
+                    wrapMode: Text.Wrap
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: addDialog.reviewing
+                    spacing: 14
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    AccountProviderIcon {
+                        provider: providerPicker.currentProvider
+                        Layout.preferredWidth: 36
+                        Layout.preferredHeight: 36
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 3
+                        Label {
+                            Layout.fillWidth: true
+                            text: addDialog.reconnectId.length > 0 ? qsTr("Connect securely") : qsTr("2 · Review and connect")
+                            font.weight: Font.DemiBold
+                            color: ShellTheme.onSurface
+                            wrapMode: Text.Wrap
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: addDialog.caldav ? qsTr("Connect %1 calendars with an app password.").arg(providerPicker.currentText)
+                                : qsTr("Continue with %1 in your browser.").arg(providerPicker.currentText)
+                            color: ShellTheme.onSurfaceMuted
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: addDialog.fastmail && addDialog.reconnectId.length === 0 && addDialog.calendarAccountId.length === 0
+                    spacing: 4
+                    RadioButton {
+                        objectName: "onlineAccountsFastmailCalendarMode"
+                        text: qsTr("Calendar connection")
+                        implicitHeight: 44
+                        checked: addDialog.fastmailCalendar
+                        onClicked: addDialog.fastmailCalendar = true
+                        onActiveFocusChanged: if (activeFocus) addDialog.revealFocused(this)
+                    }
+                    RadioButton {
+                        objectName: "onlineAccountsFastmailAccountMode"
+                        text: qsTr("Account sign-in only")
+                        implicitHeight: 44
+                        checked: !addDialog.fastmailCalendar
+                        onClicked: addDialog.fastmailCalendar = false
+                        onActiveFocusChanged: if (activeFocus) addDialog.revealFocused(this)
+                    }
+                }
+                Label {
+                    objectName: "onlineAccountsGoogleUnavailable"
+                    Layout.fillWidth: true
+                    visible: addDialog.google && !root.googleAvailable
+                    text: qsTr("Google sign-in is unavailable in this build. A HyprShelld Google Desktop app registration must be configured by the packager. Nextcloud remains available.")
+                    color: ShellTheme.onSurfaceMuted
+                    wrapMode: Text.Wrap
+                    Accessible.role: Accessible.StaticText
+                }
+                Label {
+                    objectName: "onlineAccountsMicrosoftUnavailable"
+                    Layout.fillWidth: true
+                    visible: addDialog.microsoft && !root.microsoftAvailable
+                    text: qsTr("Microsoft sign-in is unavailable in this build. A HyprShelld Microsoft native app registration for personal and work or school accounts must be configured by the packager. Nextcloud remains available.")
+                    color: ShellTheme.onSurfaceMuted
+                    wrapMode: Text.Wrap
+                    Accessible.role: Accessible.StaticText
+                }
+                Label {
+                    objectName: "onlineAccountsFastmailUnavailable"
+                    Layout.fillWidth: true
+                    visible: addDialog.fastmail && !addDialog.caldav && !root.fastmailAvailable
+                    text: qsTr("Fastmail sign-in is unavailable in this build. A HyprShelld Fastmail native app registration must be configured by the packager. Nextcloud remains available.")
+                    color: ShellTheme.onSurfaceMuted
+                    wrapMode: Text.Wrap
+                    Accessible.role: Accessible.StaticText
+                }
+                Label {
+                    objectName: "onlineAccountsCalDavUnavailable"
+                    Layout.fillWidth: true
+                    visible: addDialog.caldav && !root.caldavAvailable
+                    text: qsTr("Calendar connections are unavailable from the current account service. Reload accounts or use a build with CalDAV support.")
+                    color: ShellTheme.onSurfaceMuted
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: (!addDialog.caldav && !addDialog.browserProvider) || addDialog.customServer
+                    text: addDialog.customServer ? qsTr("CalDAV server address") : qsTr("Nextcloud server address")
+                    color: ShellTheme.onSurface
+                    wrapMode: Text.Wrap
+                }
+                TextField {
+                    id: serverField
+                    objectName: "onlineAccountsServerInput"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: (!addDialog.caldav && !addDialog.browserProvider) || addDialog.customServer
+                    implicitHeight: 44
+                    placeholderText: "https://cloud.example.com"
+                    maximumLength: 2048
+                    readOnly: addDialog.reconnectId.length > 0
+                    inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
+                    Accessible.name: addDialog.customServer ? qsTr("CalDAV HTTPS server address") : qsTr("Nextcloud HTTPS server address")
+                    onActiveFocusChanged: if (activeFocus) addDialog.revealFocused(this)
+                    onAccepted: continueButton.clicked()
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: (!addDialog.caldav && !addDialog.browserProvider) || addDialog.customServer
+                    text: addDialog.customServer ? qsTr("Use the HTTPS CalDAV address supplied by your provider. Only a verified calendar collection is retained.")
+                        : qsTr("Use the server's HTTPS base address, including its subfolder if applicable. Your password and two-factor code stay in the provider's browser sign-in.")
+                    color: ShellTheme.onSurfaceMuted
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: addDialog.caldav
+                    text: qsTr("Use an app-specific password, not your main account password.")
+                    color: ShellTheme.onSurface
+                    wrapMode: Text.Wrap
+                }
+                Button {
+                    objectName: "onlineAccountsAppPasswordHelpLink"
+                    property string helpUrl: addDialog.appPasswordHelpUrl
+                    Layout.fillWidth: true
+                    visible: addDialog.caldav && helpUrl.length > 0
+                    text: qsTr("How to create an app password ↗")
+                    implicitHeight: Math.max(44, helpText.implicitHeight + 16)
+                    flat: true
+                    contentItem: Label {
+                        id: helpText
+                        text: parent.text
+                        color: ShellTheme.primary
+                        wrapMode: Text.Wrap
+                    }
+                    onActiveFocusChanged: if (activeFocus) addDialog.revealFocused(this)
+                    onClicked: if (helpUrl.length > 0) Qt.openUrlExternally(helpUrl)
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: addDialog.caldav
+                    text: qsTr("Account username or email")
+                    color: ShellTheme.onSurface
+                    wrapMode: Text.Wrap
+                }
+                TextField {
+                    id: loginField
+                    objectName: "onlineAccountsCalDavLogin"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: addDialog.caldav
+                    implicitHeight: 44
+                    maximumLength: 512
+                    inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                    Accessible.name: qsTr("Calendar account username or email")
+                    onActiveFocusChanged: if (activeFocus) addDialog.revealFocused(this)
+                    onAccepted: passwordField.forceActiveFocus()
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: addDialog.caldav
+                    text: qsTr("App password")
+                    color: ShellTheme.onSurface
+                    wrapMode: Text.Wrap
+                }
+                TextField {
+                    id: passwordField
+                    objectName: "onlineAccountsCalDavPassword"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: addDialog.caldav
+                    implicitHeight: 44
+                    maximumLength: 4096
+                    echoMode: TextInput.Password
+                    inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                    Accessible.name: qsTr("Calendar app password")
+                    onActiveFocusChanged: if (activeFocus) addDialog.revealFocused(this)
+                    onAccepted: continueButton.clicked()
+                }
+                Label {
+                    objectName: "onlineAccountsAppPasswordHelp"
+                    Layout.fillWidth: true
+                    visible: addDialog.caldav
+                    text: qsTr("Create an app-specific password in your provider's security settings. Do not enter your main account password, passkey or two-factor code. Your provider may require two-factor authentication and a plan that supports CalDAV.")
+                    color: ShellTheme.onSurfaceMuted
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    objectName: "onlineAccountsAccessDisclosure"
+                    Layout.fillWidth: true
+                    text: addDialog.caldav
+                        ? qsTr("Your provider's app password may authorize broader account access, including services beyond calendars. HyprShelld uses it only to check the calendar principal and discover calendar collections over HTTPS, then retains it in your system keyring. This does not synchronize or display events, send messages, or access files. A discovered collection is not proof of a verified email address.")
+                        : addDialog.fastmail
+                        ? qsTr("Fastmail sign-in requests only its core session permission (urn:ietf:params:jmap:core), not mail, calendar or file permissions. HyprShelld verifies the session and its single personal account ID; this is not OIDC sign-in or proof of a verified email address. Fastmail handles passwords and two-factor authentication in your browser. Retained authorization is saved in your system keyring. Interrupted or unconfirmed renewal requires Reconnect.")
+                        : addDialog.google
+                        ? qsTr("Google sign-in requests only your account identity and email address (openid and email), with retained authorization so you can check the account later. It does not request Calendar, Gmail or Drive permissions. Google handles passwords, passkeys and two-factor authentication in your browser. The verified connection is saved in your system keyring, which may ask to unlock.")
+                        : addDialog.microsoft
+                        ? qsTr("Connect a personal Microsoft account or a work or school account. Sign-in requests only identity and account labels (openid, profile and email), with offline_access to retain authorization. It does not request Calendar, Mail or Drive permissions. Microsoft handles passwords, passkeys and two-factor authentication in your browser; organization policies may prevent sign-in. The verified connection is saved in your system keyring, which may ask to unlock.")
+                        : qsTr("Nextcloud issues an app password that may allow broader access to your account. HyprShelld uses it only to verify your identity in this screen; it does not fetch calendars, messages or files. The credential is saved in your system keyring, which may ask to unlock.")
+                    color: ShellTheme.onSurface
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: !addDialog.caldav
+                    text: qsTr("Passwords, passkeys and two-factor codes stay with your provider. HyprShelld saves retained authorization in your system keyring, which may ask to unlock.")
+                    color: ShellTheme.onSurfaceMuted
+                    wrapMode: Text.Wrap
+                }
+                }
+            }
+        }
+        footer: Item {
+            implicitHeight: 68
+            LayoutMirroring.enabled: root.LayoutMirroring.enabled
+            LayoutMirroring.childrenInherit: true
+            RowLayout {
+                anchors.fill: parent
+                anchors.margins: 12
+                spacing: 8
+            Button {
+                id: addCancel
+                objectName: "onlineAccountsAddCancel"
+                text: qsTr("Cancel")
+                implicitHeight: 44
+                onClicked: addDialog.reject()
+            }
+            Item { Layout.fillWidth: true }
+            Button {
+                objectName: "onlineAccountsAddBack"
+                text: qsTr("Back")
+                implicitHeight: 44
+                visible: addDialog.reviewing && addDialog.reconnectId.length === 0 && addDialog.calendarAccountId.length === 0
+                onClicked: { addDialog.clearCredentials(); addDialog.reviewing = false; }
+            }
+            Button {
+                objectName: "onlineAccountsReview"
+                text: qsTr("Review access")
+                implicitHeight: 44
+                visible: !addDialog.reviewing
+                enabled: root.controlsEnabled
+                highlighted: true
+                onClicked: addDialog.reviewing = true
+            }
+            Button {
+                id: continueButton
+                objectName: "onlineAccountsContinue"
+                text: addDialog.caldav ? qsTr("Connect") : qsTr("Continue")
+                implicitHeight: 44
+                visible: addDialog.reviewing
+                highlighted: true
+                enabled: addDialog.reviewing && root.controlsEnabled && (addDialog.caldav
+                    ? root.caldavAvailable && loginField.text.trim().length > 0 && passwordField.text.length > 0
+                        && (!addDialog.customServer || serverField.text.trim().length > 0)
+                    : addDialog.fastmail ? root.fastmailAvailable : addDialog.microsoft ? root.microsoftAvailable
+                    : addDialog.google ? root.googleAvailable : serverField.text.trim().length > 0)
+                onClicked: {
+                    if (!enabled || !addDialog.opened) return;
+                    const server = serverField.text.trim();
+                    const account = addDialog.reconnectId;
+                    const google = addDialog.google;
+                    const microsoft = addDialog.microsoft;
+                    const fastmail = addDialog.fastmail;
+                    const caldav = addDialog.caldav;
+                    const calendarAccount = addDialog.calendarAccountId;
+                    const provider = providerPicker.currentProvider;
+                    const login = loginField.text.trim();
+                    const password = passwordField.text;
+                    const calendarServer = addDialog.customServer ? server : "";
+                    addDialog.clearCredentials();
+                    addDialog.close();
+                    if (calendarAccount.length > 0) root.calendarsConnectRequested(calendarAccount, login, password);
+                    else if (caldav) root.caldavAddRequested(provider, calendarServer, login, password, account);
+                    else if (fastmail) root.fastmailAddRequested(account);
+                    else if (microsoft) root.microsoftAddRequested(account);
+                    else if (google) root.googleAddRequested(account);
+                    else root.addRequested(server, account);
+                }
+            }
+            }
+        }
+    }
+
+    Dialog {
+        id: removeDialog
+        objectName: "onlineAccountsRemoveDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(500, Math.max(280, parent ? parent.width - 32 : 500))
+        height: Math.min(380, Math.max(280, parent ? parent.height - 32 : 380))
+        modal: true
+        font.family: ShellTheme.fontFamily
+        closePolicy: Popup.CloseOnEscape
+        property string accountId: ""
+        title: qsTr("Remove local connection?")
+        onOpened: Qt.callLater(() => { if (removeDialog.opened) removeCancel.forceActiveFocus(); })
+        contentItem: ScrollView {
+            id: removeScroll
+            LayoutMirroring.enabled: root.LayoutMirroring.enabled
+            LayoutMirroring.childrenInherit: true
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            Label {
+                width: removeScroll.availableWidth
+                text: qsTr("This removes the account and its retained credential from this computer. Your provider account, remote data and browser session are unchanged. Provider-side access is not revoked. If the keyring cannot delete the credential, removal stays pending until you retry.")
+                    + (root.accountForId(removeDialog.accountId) && root.accountForId(removeDialog.accountId).calendar
+                        ? "\n\n" + qsTr("Calendar sharing must pause before removal finishes. Downloaded events and offline changes remain on this computer and can still be accessed by compatible calendar apps. Removal does not erase this cache or undo a request already sent to the provider.") : "")
+                color: ShellTheme.onSurface
+                wrapMode: Text.Wrap
+            }
+        }
+        footer: DialogButtonBox {
+            LayoutMirroring.enabled: root.LayoutMirroring.enabled
+            LayoutMirroring.childrenInherit: true
+            Button {
+                id: removeCancel
+                objectName: "onlineAccountsRemoveCancel"
+                text: qsTr("Cancel")
+                implicitHeight: 44
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                onClicked: removeDialog.reject()
+            }
+            Button {
+                objectName: "onlineAccountsRemoveConfirm"
+                text: qsTr("Remove")
+                implicitHeight: 44
+                enabled: root.controlsEnabled && root.accountForId(removeDialog.accountId) !== null
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: {
+                    if (!enabled || !removeDialog.opened) return;
+                    const id = removeDialog.accountId;
+                    removeDialog.close();
+                    root.removeRequested(id);
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: sharingDialog
+        objectName: "onlineAccountsSharingDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(520, Math.max(280, parent ? parent.width - 32 : 520))
+        height: Math.min(450, Math.max(280, parent ? parent.height - 32 : 450))
+        padding: 20
+        modal: true
+        font.family: ShellTheme.fontFamily
+        closePolicy: Popup.CloseOnEscape
+        property string accountId: ""
+        property bool enableSharing: true
+        property string accountSnapshot: ""
+        title: enableSharing ? qsTr("Share calendar events?") : qsTr("Pause calendar sharing?")
+        background: Rectangle { radius: 18; color: ShellTheme.floating; border.color: ShellTheme.outline }
+        onOpened: Qt.callLater(() => { if (sharingDialog.opened) sharingCancel.forceActiveFocus(); })
+        contentItem: ScrollView {
+            id: sharingScroll
+            LayoutMirroring.enabled: root.LayoutMirroring.enabled
+            LayoutMirroring.childrenInherit: true
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            Label {
+                objectName: "onlineAccountsSharingDisclosure"
+                width: sharingScroll.availableWidth
+                text: sharingDialog.enableSharing
+                    ? qsTr("Calendar sharing downloads personal event data and allows compatible apps running as your user, including Calendard and GNOME Calendar, to access those calendars through Evolution Data Server. Writable calendars can receive changes from these apps.\n\nYour password stays in the system keyring, but downloaded event caches are not encrypted by that keyring. Pausing sharing or removing the account retains downloaded events and offline changes. Enabling sharing can upload previously saved offline changes.\n\nDisabling Calendard only disables the app; it does not pause this sharing.")
+                    : qsTr("Pause stops synchronization after the calendar service confirms that earlier work has finished. Until that confirmation arrives, the pause is unconfirmed. A request already sent may have changed data at the provider.\n\nDownloaded events and offline changes stay on this computer, accessible to compatible calendar apps. Calendars with previously confirmed write access can still accept offline edits. Those changes can upload when sharing resumes. Pause is not erasure or a read-only archive.")
+                wrapMode: Text.Wrap
+                color: ShellTheme.onSurface
+            }
+        }
+        footer: DialogButtonBox {
+            LayoutMirroring.enabled: root.LayoutMirroring.enabled
+            LayoutMirroring.childrenInherit: true
+            Button {
+                id: sharingCancel
+                objectName: "onlineAccountsSharingCancel"
+                text: qsTr("Cancel")
+                implicitHeight: 44
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                onClicked: sharingDialog.reject()
+            }
+            Button {
+                objectName: "onlineAccountsSharingConfirm"
+                text: sharingDialog.enableSharing ? qsTr("Enable sharing") : qsTr("Pause sharing")
+                implicitHeight: 44
+                enabled: root.sharingAllowed(sharingDialog.accountId)
+                    && root.sharingIdentity(sharingDialog.accountId) === sharingDialog.accountSnapshot
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: {
+                    if (!enabled || !sharingDialog.opened) return;
+                    const id = sharingDialog.accountId;
+                    const share = sharingDialog.enableSharing;
+                    sharingDialog.close();
+                    root.calendarSharingRequested(id, share);
+                }
+            }
+        }
+    }
+}

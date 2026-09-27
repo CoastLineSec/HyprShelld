@@ -1,0 +1,109 @@
+#pragma once
+
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QObject>
+#include <QTimer>
+#include <QUrl>
+#include <QVariantList>
+#include <QtQml/qqmlregistration.h>
+#include <functional>
+
+namespace HyprShelld {
+
+class AccountsClient final : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+    Q_PROPERTY(bool active READ active WRITE setActive NOTIFY changed)
+    Q_PROPERTY(bool available READ available NOTIFY changed)
+    Q_PROPERTY(bool storeReady READ storeReady NOTIFY changed)
+    Q_PROPERTY(bool googleAvailable READ googleAvailable NOTIFY changed)
+    Q_PROPERTY(bool microsoftAvailable READ microsoftAvailable NOTIFY changed)
+    Q_PROPERTY(bool fastmailAvailable READ fastmailAvailable NOTIFY changed)
+    Q_PROPERTY(bool caldavAvailable READ caldavAvailable NOTIFY changed)
+    Q_PROPERTY(bool calendarSharingAvailable READ calendarSharingAvailable NOTIFY changed)
+    Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(QVariantList accounts READ accounts NOTIFY changed)
+    Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
+    Q_PROPERTY(QString notice READ notice NOTIFY changed)
+    Q_PROPERTY(QString operation READ operation NOTIFY changed)
+    Q_PROPERTY(bool cancelling READ cancelling NOTIFY changed)
+public:
+    explicit AccountsClient(QObject *parent = nullptr);
+    AccountsClient(QDBusConnection connection, std::function<bool(const QUrl &)> openBrowser,
+                   QObject *parent = nullptr);
+    ~AccountsClient() override;
+    bool active() const { return active_; }
+    bool available() const { return available_; }
+    bool storeReady() const { return storeReady_; }
+    bool googleAvailable() const { return available_ && googleAvailable_; }
+    bool microsoftAvailable() const { return available_ && microsoftAvailable_; }
+    bool fastmailAvailable() const { return available_ && fastmailAvailable_; }
+    bool caldavAvailable() const { return available_ && caldavAvailable_; }
+    bool calendarSharingAvailable() const { return available_ && calendarSharingAvailable_; }
+    bool busy() const { return serverBusy_ || !requestId_.isEmpty(); }
+    QVariantList accounts() const { return accounts_; }
+    // Native-only, validated non-secret EDS descriptors. Not a credential API.
+    QVariantList calendarSources() const { return calendarSources_; }
+    QString errorMessage() const { return error_; }
+    QString notice() const { return notice_; }
+    QString operation() const { return operation_; }
+    bool cancelling() const { return cancellationRequested_; }
+    void setActive(bool active);
+    Q_INVOKABLE void refresh();
+    Q_INVOKABLE void beginNextcloud(const QString &server, const QString &reconnectAccountId = {});
+    Q_INVOKABLE void beginGoogle(const QString &reconnectAccountId = {});
+    Q_INVOKABLE void beginMicrosoft(const QString &reconnectAccountId = {});
+    Q_INVOKABLE void beginFastmail(const QString &reconnectAccountId = {});
+    Q_INVOKABLE void beginCalDav(const QString &provider, const QString &server, const QString &loginName,
+                                const QString &appPassword, const QString &reconnectAccountId = {});
+    Q_INVOKABLE void connectCalendars(const QString &accountId, const QString &loginName = {}, const QString &appPassword = {});
+    Q_INVOKABLE void checkCalendars(const QString &accountId);
+    Q_INVOKABLE void setCalendarSharing(const QString &accountId, bool enabled);
+    Q_INVOKABLE void checkAccount(const QString &accountId);
+    Q_INVOKABLE void removeAccount(const QString &accountId);
+    Q_INVOKABLE void cancel();
+signals:
+    void changed();
+private slots:
+    void snapshotChanged(const QString &json, const QDBusMessage &message);
+    void authorizationRequired(const QString &requestId, const QString &url, const QDBusMessage &message);
+    void operationFinished(const QString &requestId, const QString &code, const QString &accountId,
+                           const QDBusMessage &message);
+private:
+    bool acceptSnapshot(const QString &json);
+    void refreshSnapshot(bool preserveError);
+    bool canOperate() const;
+    bool hasAccount(const QString &id, bool allowPendingRemoval, const QString &provider = {}) const;
+    void beginOperation(const QString &operation, const QString &method, QVariantList args, const QString &provider = {});
+    void finish(QString code);
+    void cancelRemote();
+    static QString errorMessageFor(const QString &code);
+    QDBusConnection connection_;
+    std::function<bool(const QUrl &)> openBrowser_;
+    QTimer deadline_;
+    QString owner_;
+    quint64 observation_ = 0;
+    bool active_ = false;
+    bool available_ = false;
+    bool storeReady_ = false;
+    bool googleAvailable_ = false;
+    bool microsoftAvailable_ = false;
+    bool fastmailAvailable_ = false;
+    bool caldavAvailable_ = false;
+    bool calendarSharingAvailable_ = false;
+    bool serverBusy_ = false;
+    bool browserOpened_ = false;
+    bool cancellationRequested_ = false;
+    QString cancellationError_;
+    QVariantList accounts_;
+    QVariantList calendarSources_;
+    QString requestId_;
+    QString operation_;
+    QString operationProvider_;
+    QString error_;
+    QString notice_;
+};
+
+} // namespace HyprShelld

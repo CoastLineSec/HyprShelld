@@ -1,0 +1,5 @@
+#pragma once
+
+// Desktop clients cannot keep a distributed client secret confidential.
+#define HYPRSHELLD_GOOGLE_CLIENT_ID "@HYPRSHELLD_GOOGLE_CLIENT_ID@"
+#define HYPRSHELLD_GOOGLE_CLIENT_SECRET "@HYPRSHELLD_GOOGLE_CLIENT_SECRET@"

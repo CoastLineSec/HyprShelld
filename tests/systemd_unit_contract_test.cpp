@@ -127,6 +127,46 @@ class SystemdUnitContractTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void calendardIsAnOptionalIndependentApplication()
+    {
+        const IniFile unit(QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR)
+                           + QStringLiteral("/hyprshelld-calendard.service"));
+        QVERIFY2(unit.error().isEmpty(), qPrintable(unit.error()));
+        QCOMPARE(unit.words("Unit", "PartOf"), QStringList{"graphical-session.target"});
+        QVERIFY(unit.words("Unit", "Requires").isEmpty());
+        QVERIFY(unit.words("Unit", "Wants").isEmpty());
+        QVERIFY(!unit.hasSection("Install"));
+        QCOMPARE(unit.words("Service", "Slice"), QStringList{"app.slice"});
+        QCOMPARE(unit.words("Service", "Type"), QStringList{"dbus"});
+        QCOMPARE(unit.words("Service", "BusName"), QStringList{"org.hyprshelld.Calendard1"});
+        QCOMPARE(unit.words("Service", "Restart"), QStringList{"no"});
+        QCOMPARE(unit.words("Service", "UMask"), QStringList{"0077"});
+        QVERIFY(unit.words("Service", "ExecStart").value(0).endsWith("/hyprshelld-calendard"));
+        QCOMPARE(unit.words("Service", "ExecStart").value(1), QStringLiteral("--run-service"));
+    }
+
+    void accountsRemainsIndependentOfShellLifetime()
+    {
+        const IniFile unit(QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR)
+                           + QStringLiteral("/hyprshelld-accountsd.service"));
+        const IniFile activation(QStringLiteral(HYPRSHELLD_ACCOUNTS1_ACTIVATION_FILE));
+        QVERIFY2(unit.error().isEmpty(), qPrintable(unit.error()));
+        QVERIFY2(activation.error().isEmpty(), qPrintable(activation.error()));
+        QCOMPARE(unit.words("Unit", "PartOf"), QStringList{"graphical-session.target"});
+        QCOMPARE(unit.words("Unit", "After"), QStringList{"graphical-session.target"});
+        QVERIFY(unit.words("Unit", "Requires").isEmpty());
+        QVERIFY(unit.words("Unit", "Wants").isEmpty());
+        QVERIFY(!unit.hasSection("Install"));
+        QCOMPARE(unit.words("Service", "Slice"), QStringList{"session.slice"});
+        QCOMPARE(unit.words("Service", "Type"), QStringList{"dbus"});
+        QCOMPARE(unit.words("Service", "BusName"), QStringList{"org.hyprshelld.Accounts1"});
+        QCOMPARE(unit.words("Service", "UMask"), QStringList{"0077"});
+        QCOMPARE(unit.words("Service", "ExecStart"), QStringList{QStringLiteral(HYPRSHELLD_INSTALL_ACCOUNTSD)});
+        QCOMPARE(activation.values("D-BUS Service", "Name"), QStringList{"org.hyprshelld.Accounts1"});
+        QCOMPARE(activation.values("D-BUS Service", "SystemdService"), QStringList{"hyprshelld-accountsd.service"});
+        QCOMPARE(activation.words("D-BUS Service", "Exec"), QStringList{QStringLiteral(HYPRSHELLD_INSTALL_ACCOUNTSD)});
+    }
+
     void initTestCase()
     {
         const auto unitDirectory = QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR);

@@ -401,6 +401,7 @@ GioDesktopApplicationLoader::load() {
 struct GioApplicationCatalog::Impl final {
   struct PublishedCatalog final {
     std::shared_ptr<const ApplicationCatalogSnapshot> snapshot;
+    std::shared_ptr<const ApplicationCatalogSnapshot> withoutCalendard;
     QHash<QString, GioApplicationEntry> entries;
   };
 
@@ -412,6 +413,7 @@ struct GioApplicationCatalog::Impl final {
   std::unique_ptr<GioApplicationCatalogLoader> ownedLoader;
   GioApplicationCatalogLoader *loader = nullptr;
   std::atomic<std::shared_ptr<const PublishedCatalog>> published;
+  std::atomic<bool> calendardEnabled{false};
   std::mutex refreshMutex;
 };
 
@@ -428,7 +430,14 @@ GioApplicationCatalog::~GioApplicationCatalog() = default;
 std::shared_ptr<const ApplicationCatalogSnapshot>
 GioApplicationCatalog::snapshot() const {
   const auto catalog = impl_->published.load(std::memory_order_acquire);
-  return catalog ? catalog->snapshot : nullptr;
+  if (!catalog)
+    return nullptr;
+  return impl_->calendardEnabled.load(std::memory_order_acquire)
+             ? catalog->snapshot : catalog->withoutCalendard;
+}
+
+void GioApplicationCatalog::setCalendardEnabled(const bool enabled) {
+  impl_->calendardEnabled.store(enabled, std::memory_order_release);
 }
 
 GioApplicationCatalogRefreshStatus GioApplicationCatalog::refresh() {
@@ -460,6 +469,16 @@ GioApplicationCatalogRefreshStatus GioApplicationCatalog::refresh() {
   auto published = std::make_shared<Impl::PublishedCatalog>();
   published->snapshot =
       std::make_shared<ApplicationCatalogSnapshot>(std::move(*snapshot));
+  QVector<ApplicationRecord> filtered;
+  filtered.reserve(published->snapshot->applications().size());
+  for (const auto &record : published->snapshot->applications()) {
+    if (record.desktopId() != QLatin1StringView(calendardDesktopId))
+      filtered.append(record);
+  }
+  auto withoutCalendard = ApplicationCatalogSnapshot::create(
+      generation, std::move(filtered));
+  published->withoutCalendard = std::make_shared<ApplicationCatalogSnapshot>(
+      std::move(*withoutCalendard));
   published->entries.reserve(loaded->size());
   for (const auto &entry : *loaded) {
     published->entries.insert(entry.record().desktopId(), entry);
@@ -472,6 +491,10 @@ GioApplicationCatalogRefreshStatus GioApplicationCatalog::refresh() {
 std::expected<GioApplicationEntry, ApplicationActivationStatus>
 GioApplicationCatalog::activationEntry(const quint64 catalogGeneration,
                                        const QStringView desktopId) const {
+  if (desktopId == QLatin1StringView(calendardDesktopId)
+      && !impl_->calendardEnabled.load(std::memory_order_acquire)) {
+    return std::unexpected(ApplicationActivationStatus::EntryUnavailable);
+  }
   const auto catalog = impl_->published.load(std::memory_order_acquire);
   if (!catalog) {
     return std::unexpected(ApplicationActivationStatus::CatalogUnavailable);
@@ -562,8 +585,10 @@ ApplicationActivationResult GioSystemApplicationLaunchExecutor::launch(
 }
 
 GioApplicationActivationBackend::GioApplicationActivationBackend(
-    GioApplicationCatalog &catalog, GioApplicationLaunchExecutor &executor)
-    : catalog_(catalog), executor_(executor) {}
+    GioApplicationCatalog &catalog, GioApplicationLaunchExecutor &executor,
+    std::function<bool()> authorizeCalendard)
+    : catalog_(catalog), executor_(executor),
+      authorizeCalendard_(std::move(authorizeCalendard)) {}
 
 ApplicationActivationResult GioApplicationActivationBackend::activate(
     const ApplicationActivationRequest &request) {
@@ -588,6 +613,11 @@ ApplicationActivationResult GioApplicationActivationBackend::activate(
     // token would make activation provenance ambiguous, so fail closed.
     return ApplicationActivationResult(
         ApplicationActivationStatus::ActivationContextUnavailable);
+  }
+  if (request.desktopId() == QLatin1StringView(calendardDesktopId)
+      && (!authorizeCalendard_ || !authorizeCalendard_())) {
+    return ApplicationActivationResult(
+        ApplicationActivationStatus::EntryUnavailable);
   }
   return executor_.launch(*entry, request);
 }

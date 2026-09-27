@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Calendard
+GenericName=Calendar
+Comment=Your calendar, in step with your desktop
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld --launch-calendard
+Icon=x-office-calendar
+Terminal=false
+Categories=Office;Calendar;
+Keywords=calendar;events;agenda;date;
+StartupNotify=true

@@ -24,6 +24,7 @@ qt_add_qml_module(
     QML_FILES
         ShellTheme.qml
         ShellTime.qml
+        TimeInput.qml
         TimeWidget.qml
         ColorPicker.qml
         Bar.qml

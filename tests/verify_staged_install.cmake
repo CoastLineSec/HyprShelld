@@ -9,6 +9,7 @@ foreach(required IN ITEMS
     INSTALL_DATADIR
     INSTALL_QMLDIR
     INSTALL_SYSTEMD_UNIT_DIR
+    INSTALL_EDS_CREDENTIAL_MODULE_DIR
     QML_EXECUTABLE
     DBUS_RUN_SESSION
     DBUS_CONFIG
@@ -73,6 +74,7 @@ set(qml_root "${STAGE_DIRECTORY}${INSTALL_QMLDIR}")
 set(systemd_root "${STAGE_DIRECTORY}${INSTALL_SYSTEMD_UNIT_DIR}")
 
 set(required_files
+    "${STAGE_DIRECTORY}${INSTALL_EDS_CREDENTIAL_MODULE_DIR}/libhyprshelld-credentials.so"
     "${data_root}/doc/hyprshelld/README.md"
     "${data_root}/doc/hyprshelld/docs/index.md"
     "${data_root}/doc/hyprshelld/docs/assets/showcase/hero.png"
@@ -89,6 +91,8 @@ set(required_files
     "${bin_root}/hyprshelld-compositord"
     "${bin_root}/hyprshelld-searchd"
     "${bin_root}/hyprshelld-colord"
+    "${bin_root}/hyprshelld-accountsd"
+    "${bin_root}/hyprshelld-calendard"
     "${bin_root}/hyprshelld-colors"
     "${bin_root}/hyprshelld-settings"
     "${bin_root}/hyprshelld-lock"
@@ -107,6 +111,8 @@ set(required_files
     "${data_root}/hyprshelld/wallpaper/backgrounds/quiet-peaks-dark.png"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Wallpaper1.xml"
     "${data_root}/licenses/hyprshelld/hyprpaper_core.xml"
+    "${data_root}/licenses/hyprshelld/jwt-cpp/LICENSE"
+    "${data_root}/licenses/hyprshelld/jwt-cpp/LICENSE.picojson"
     "${libexec_root}/hyprshelld/hyprshelld-component-inspector"
     "${libexec_root}/hyprshelld/hyprshelld-extract"
     "${lib_root}/libhyprshelld-client.so"
@@ -120,6 +126,8 @@ set(required_files
     "${systemd_root}/hyprshelld-compositord.service"
     "${systemd_root}/hyprshelld-searchd.service"
     "${systemd_root}/hyprshelld-colord.service"
+    "${systemd_root}/hyprshelld-accountsd.service"
+    "${systemd_root}/hyprshelld-calendard.service"
     "${systemd_root}/hyprshelld-surfaced.service"
     "${systemd_root}/hyprshelld-hyprpaper.service"
     "${systemd_root}/hyprshelld-lock.service"
@@ -128,7 +136,11 @@ set(required_files
     "${data_root}/dbus-1/services/org.hyprshelld.Compositor1.service"
     "${data_root}/dbus-1/services/org.hyprshelld.Search1.service"
     "${data_root}/dbus-1/services/org.hyprshelld.Color1.service"
+    "${data_root}/dbus-1/services/org.hyprshelld.Accounts1.service"
     "${data_root}/applications/${SETTINGS_DESKTOP_ID}.desktop"
+    "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Calendard.desktop"
+    "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.calendard/manifest.json"
+    "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.calendard/settings.schema.json"
     "${data_root}/mime/packages/org.hyprshelld.component.xml"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.launcher/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.time/manifest.json"
@@ -143,6 +155,7 @@ set(required_files
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Compositor2.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Search1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Color1.xml"
+    "${data_root}/hyprshelld/dbus/org.hyprshelld.Accounts1.xml"
     "${data_root}/hyprshelld/hyprland/action-catalog-v1.json"
     "${data_root}/hyprshelld/hyprland/action-catalog-v2.json"
     "${data_root}/hyprshelld/hyprland/config-catalog-v1.json"
@@ -305,6 +318,37 @@ if(NOT result EQUAL 0)
         "stdout:\n${output}\n"
         "stderr:\n${error}"
     )
+endif()
+
+set(calendard_desktop_file
+    "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Calendard.desktop")
+execute_process(
+    COMMAND "${DESKTOP_FILE_VALIDATE}" "${calendard_desktop_file}"
+    RESULT_VARIABLE result
+    OUTPUT_VARIABLE output
+    ERROR_VARIABLE error
+    TIMEOUT 10
+)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "The staged Calendard desktop entry is invalid\n${output}\n${error}")
+endif()
+file(GET_RUNTIME_DEPENDENCIES
+    EXECUTABLES "${bin_root}/hyprshelld-calendard"
+    RESOLVED_DEPENDENCIES_VAR calendard_resolved_dependencies
+    UNRESOLVED_DEPENDENCIES_VAR calendard_unresolved_dependencies)
+if(calendard_unresolved_dependencies)
+    message(FATAL_ERROR
+        "The staged Calendard application has unresolved dependencies: ${calendard_unresolved_dependencies}")
+endif()
+execute_process(
+    COMMAND "${bin_root}/hyprshelld-calendard" --help
+    RESULT_VARIABLE result
+    OUTPUT_VARIABLE output
+    ERROR_VARIABLE error
+    TIMEOUT 10
+)
+if(NOT result EQUAL 0 OR NOT output MATCHES "Usage: hyprshelld-calendard")
+    message(FATAL_ERROR "The staged Calendard help command failed\n${output}\n${error}")
 endif()
 
 file(READ "${settings_desktop_file}" settings_desktop_contents)

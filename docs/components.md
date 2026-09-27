@@ -22,6 +22,11 @@ controls are together in **Settings → Time**, including **Show seconds** and
 the shared format. Disabling the widget does not disable these shared controls;
 the same choices are used by lock/login appearance. See [Time](time.md).
 
+**Calendard** appears under **Shell Applications**. Enabled means available to
+launch, not started automatically. Its preferences live inside the
+[Calendard application](calendard.md). Save or discard an open draft before
+disabling it; your saved events, accounts and preferences are retained.
+
 ## Inspect and install a local package
 
 1. Choose **Install from file…** and select a local

@@ -1,0 +1,2 @@
+#pragma once
+#define HYPRSHELLD_FASTMAIL_CLIENT_ID "@fastmail_client_id_escaped@"

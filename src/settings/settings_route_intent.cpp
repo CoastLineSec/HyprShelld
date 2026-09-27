@@ -24,6 +24,8 @@ destinationToken(const Searchd::SettingsRouteDestination destination) {
     return QStringLiteral("time");
   case Destination::LockLogin:
     return QStringLiteral("lock-login");
+  case Destination::OnlineAccounts:
+    return QStringLiteral("online-accounts");
   case Destination::Input:
     return QStringLiteral("input");
   case Destination::Displays:

@@ -1,0 +1,125 @@
+#pragma once
+
+#include "account_store.h"
+#include "credential_vault.h"
+#include <QDBusConnection>
+#include <QDBusContext>
+#include <QHash>
+#include <QObject>
+#include <QThreadPool>
+#include <QTimer>
+#include <functional>
+#include <memory>
+
+namespace HyprShelld {
+class NextcloudProvider;
+class GoogleProvider;
+class MicrosoftProvider;
+class FastmailProvider;
+class CalDavProvider;
+class CalendarBridge;
+struct CalDavDiscovery;
+
+class AccountsService final : public QObject, protected QDBusContext {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.Accounts1")
+public:
+    explicit AccountsService(QDBusConnection bus,
+        QString registry = Accounts::AccountStore::defaultPath(),
+        std::shared_ptr<Accounts::CredentialVault> vault = {},
+        NextcloudProvider *provider = nullptr, QObject *parent = nullptr, GoogleProvider *google = nullptr,
+        MicrosoftProvider *microsoft = nullptr, FastmailProvider *fastmail = nullptr,
+        CalDavProvider *caldav = nullptr);
+    ~AccountsService() override;
+
+public slots:
+    QString GetSnapshot() const;
+    bool BeginNextcloud(const QString &requestId, const QString &server, const QString &reconnectAccountId);
+    bool BeginGoogle(const QString &requestId, const QString &reconnectAccountId);
+    bool BeginMicrosoft(const QString &requestId, const QString &reconnectAccountId);
+    bool BeginFastmail(const QString &requestId, const QString &reconnectAccountId);
+    bool BeginCalDav(const QString &requestId, const QString &provider, const QString &server,
+                    const QString &loginName, const QString &appPassword, const QString &reconnectAccountId);
+    bool ConnectCalendars(const QString &requestId, const QString &accountId,
+                          const QString &loginName, const QString &appPassword);
+    bool CheckCalendars(const QString &requestId, const QString &accountId);
+    bool SetCalendarSharing(const QString &requestId, const QString &accountId, bool enabled);
+    bool RequestCalendarAuthentication(const QString &sourceUid);
+    bool CheckAccount(const QString &requestId, const QString &accountId);
+    bool RemoveAccount(const QString &requestId, const QString &accountId);
+    bool Cancel(const QString &requestId);
+
+signals:
+    void SnapshotChanged(const QString &snapshotJson);
+    // Declared for introspection only. Sensitive/operation replies are sent
+    // explicitly to the initiating unique name, never emitted as broadcasts.
+    void AuthorizationRequired(const QString &requestId, const QString &loginUrl);
+    void OperationFinished(const QString &requestId, const QString &code, const QString &accountId);
+    void operationCompleted(const QString &owner, const QString &requestId, const QString &code, const QString &accountId);
+    void authorizationRequested(const QString &owner, const QString &requestId, const QString &loginUrl);
+
+private slots:
+    void ownerChanged(const QString &name, const QString &oldOwner, const QString &newOwner);
+
+private:
+    struct Operation;
+    QString caller() const;
+    bool reject(const QString &name, const QString &message);
+    bool admit(const QString &requestId, const QString &kind, const QString &accountId);
+    bool save(const Accounts::AccountSnapshot &candidate);
+    int indexOf(const QString &accountId) const;
+    void publish();
+    void finish(const QString &code = {});
+    void cancelOperation();
+    void vaultWork(std::function<Accounts::VaultResult(Accounts::CredentialVault &, GCancellable *)> work,
+                   std::function<void(Accounts::VaultResult)> completed);
+    void loginAuthenticated(const QString &server, const QString &loginName, const QString &password,
+                            const QString &identity, const QString &displayName);
+    bool beginSignIn(const QString &requestId, const QString &providerId, const QString &server,
+                     const QString &reconnectAccountId);
+    void oauthAuthenticated(const QString &providerId, const QString &identity, const QString &displayName, bool emailVerified,
+                             const QStringList &scopes, const Accounts::Credential &credential);
+    void retainCredential(Accounts::AccountRecord candidate, const Accounts::Credential &credential);
+    void calendarDiscovered(const CalDavDiscovery &discovery);
+    void beginCalendarDiscovery(const Accounts::AccountRecord &account, const Accounts::Credential &credential);
+    bool calendarOperation(const QString &requestId, const QString &accountId,
+                           const QString &loginName, const QString &appPassword, bool checkOnly);
+    void checked(const QString &identity, const QString &displayName);
+    void providerFailed(const QString &code);
+    void cleanReferences(const QString &accountId, bool allowPrompt, std::function<void(QString)> completed);
+    void abandonCandidate(const QString &code);
+    void startRemoval();
+    void removeCredentials();
+    void rebuildCalendarBindings(Accounts::AccountSnapshot &snapshot, const QString &accountId, const QString &loginName = {});
+    void calendarSourceChanged(const QString &sourceUid, const QString &syncState,
+                               const QString &status, const QString &errorCode, bool published);
+    void finishCalendarSharing();
+    static QString vaultError(Accounts::VaultStatus status);
+
+    QDBusConnection bus_;
+    Accounts::AccountStore store_;
+    Accounts::AccountSnapshot saved_;
+    bool storeReady_ = false;
+    bool lastSaveMayHaveCommitted_ = false;
+    std::shared_ptr<Accounts::CredentialVault> vault_;
+    NextcloudProvider *provider_;
+    GoogleProvider *google_;
+    MicrosoftProvider *microsoft_;
+    FastmailProvider *fastmail_;
+    CalDavProvider *caldav_;
+    QThreadPool workers_;
+    QTimer vaultDeadline_;
+    std::shared_ptr<GCancellable> cancellation_;
+    bool vaultBusy_ = false;
+    std::unique_ptr<Operation> operation_;
+    std::unique_ptr<Operation> queuedRemoval_;
+    quint64 generation_ = 0;
+    QHash<QString, QString> status_;
+    QHash<QString, QString> calendarStatus_;
+    std::unique_ptr<CalendarBridge> calendarBridge_;
+    QHash<QString, QString> sourceStatus_;
+    QHash<QString, QString> sourceErrors_;
+    QHash<QString, QString> sourceReceipts_;
+    QTimer sharingDeadline_;
+};
+} // namespace HyprShelld

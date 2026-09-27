@@ -378,7 +378,8 @@ void validateOptionalUrl(
 
 [[nodiscard]] ComponentRuntime parseRuntime(
     const QJsonValue &value,
-    ValidationErrors &errors
+    ValidationErrors &errors,
+    const bool protectedCalendard
 )
 {
     ComponentRuntime runtime;
@@ -482,7 +483,11 @@ void validateOptionalUrl(
             255,
             errors
         );
-        if (!runtime.entrypoint.isEmpty()
+        // Only this protected first-party application names a compiled system
+        // executable. All other process packages retain the payload path rule.
+        const bool protectedEntrypoint = protectedCalendard
+            && runtime.entrypoint == QLatin1StringView(calendardComponentEntrypoint);
+        if (!runtime.entrypoint.isEmpty() && !protectedEntrypoint
             && !isValidPackagePath(runtime.entrypoint)) {
             addError(
                 errors,
@@ -972,7 +977,10 @@ ValidationResult<ComponentManifest> parseComponentManifest(
     }
     manifest.runtime = parseRuntime(
         object.value(QStringLiteral("runtime")),
-        result.errors
+        result.errors,
+        origin == ComponentOrigin::System
+            && manifest.id == QLatin1StringView(calendardComponentId)
+            && manifest.type == ComponentType::ShellApplication
     );
     manifest.settingsSchema = optionalString(
         object,
@@ -1093,8 +1101,16 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
             == QLatin1StringView(currentComponentApiVersion)
         && manifest.runtime.kind == RuntimeKind::BuiltinV1
         && manifest.runtime.factory == QLatin1StringView(timeComponentFactory);
+    const auto supportedCalendard = manifest.origin == ComponentOrigin::System
+        && manifest.id == QLatin1StringView(calendardComponentId)
+        && manifest.type == ComponentType::ShellApplication
+        && manifest.componentApiVersion
+            == QLatin1StringView(currentComponentApiVersion)
+        && manifest.runtime.kind == RuntimeKind::ProcessV1
+        && manifest.runtime.entrypoint == QLatin1StringView(calendardComponentEntrypoint)
+        && manifest.runtime.arguments == QStringList{QStringLiteral("--run-service")};
     const auto supportedBuiltin = supportedWorkspace || supportedLauncher
-        || supportedTime;
+        || supportedTime || supportedCalendard;
     const auto supportedDeclarative = manifest.origin == ComponentOrigin::User
         && manifest.type == ComponentType::BarWidget
         && manifest.componentApiVersion
@@ -1105,7 +1121,7 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
             errors,
             QStringLiteral("$"),
             QStringLiteral("component.unsupported-by-host"),
-            QStringLiteral("The current host supports only its protected Launcher, Time and workspace switcher plus data-only declarative-v1 user bar widgets.")
+            QStringLiteral("The current host supports its protected Launcher, Time, workspace switcher and Calendard, plus data-only declarative-v1 user bar widgets.")
         );
     }
     if (!manifest.dependencies.isEmpty()) {

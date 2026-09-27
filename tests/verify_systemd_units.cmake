@@ -8,6 +8,8 @@ foreach(required IN ITEMS
     COMPOSITORD_EXECUTABLE
     SEARCHD_EXECUTABLE
     COLORD_EXECUTABLE
+    ACCOUNTSD_EXECUTABLE
+    CALENDARD_EXECUTABLE
     WALLPAPER_IMAGE_EXECUTABLE
     HYPRPAPER_EXECUTABLE
     LOCK_EXECUTABLE
@@ -30,6 +32,8 @@ set(units
     hyprshelld-compositord.service
     hyprshelld-searchd.service
     hyprshelld-colord.service
+    hyprshelld-accountsd.service
+    hyprshelld-calendard.service
     hyprshelld-surfaced.service
     hyprshelld-hyprpaper.service
     hyprshelld-lock.service
@@ -59,6 +63,8 @@ quoted_systemd_argument(componentd "${COMPONENTD_EXECUTABLE}")
 quoted_systemd_argument(compositord "${COMPOSITORD_EXECUTABLE}")
 quoted_systemd_argument(searchd "${SEARCHD_EXECUTABLE}")
 quoted_systemd_argument(colord "${COLORD_EXECUTABLE}")
+quoted_systemd_argument(accountsd "${ACCOUNTSD_EXECUTABLE}")
+quoted_systemd_argument(calendard "${CALENDARD_EXECUTABLE}")
 quoted_systemd_argument(wallpaper_image "${WALLPAPER_IMAGE_EXECUTABLE}")
 quoted_systemd_argument(hyprpaper "${HYPRPAPER_EXECUTABLE}")
 quoted_systemd_argument(lock "${LOCK_EXECUTABLE}")
@@ -73,6 +79,8 @@ foreach(service IN ITEMS
     hyprshelld-compositord
     hyprshelld-searchd
     hyprshelld-colord
+    hyprshelld-accountsd
+    hyprshelld-calendard
     hyprshelld-surfaced
     hyprshelld-hyprpaper
     hyprshelld-lock
@@ -99,6 +107,10 @@ file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-searchd.service.d/verify.conf"
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-colord.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${colord}\n"
 )
+file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-accountsd.service.d/verify.conf"
+    "[Service]\nExecStart=\nExecStart=${accountsd}\n")
+file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-calendard.service.d/verify.conf"
+    "[Service]\nExecStart=\nExecStart=${calendard} --run-service\n")
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-surfaced.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${quickshell} --path ${surfaced}\n"
 )

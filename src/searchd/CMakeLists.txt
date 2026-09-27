@@ -220,6 +220,7 @@ target_link_libraries(
     PRIVATE
         hyprshelld-searchd-gio
         hyprshelld-searchd-service
+        hyprshelld-application-gate
         Qt6::Core
         Qt6::DBus
 )
