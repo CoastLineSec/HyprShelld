@@ -25,11 +25,14 @@ The build and checks require:
   `systemd-analyze`; and `dbus-run-session` from `dbus`.
 - double-conversion, libzip, and SQLite with FTS5/trigram support (`sqlite`).
 - Evolution Data Server 3.50 or newer (`evolution-data-server`) with
-  `libecal-2.0`, `libedataserver-1.2` and libical for Calendard's local event store.
+  `libecal-2.0`, `libedataserver-1.2` and `libical-glib` 4.0 or newer for
+  Calendard's local event store.
   The Evolution mail application is not required.
-- libsecret 0.21 or newer (`libsecret`) for Online Accounts. Runtime account
-  connections also need a persistent Secret Service provider; GNOME Keyring is
-  the reference provider. Building does not install or unlock a keyring.
+- libsecret 0.21 or newer (`libsecret`) for Online Accounts. Runtime
+  connections whose credentials are owned by HyprShelld also need a persistent
+  Secret Service provider; GNOME Keyring is the reference provider.
+  Companion-owned connections such as Proton Drive use the companion's own
+  credential store. Building does not install or unlock a keyring.
 - OpenSSL 3.0 or newer (`openssl`) for Google/Microsoft identity-token verification
   and Google's proof-of-possession. Pinned jwt-cpp headers and their licenses are included in the
   source; the build does not download authentication libraries.
@@ -220,12 +223,15 @@ state, or revokes its remote session. Disconnect/remove deletes only HyprShelld'
 own Bridge secret and metadata or Drive reference. A changed Drive root requires
 removing the old entry before adding the new one.
 
-The companion tests use controlled executables and synthetic local endpoints.
-They verify exact command bounds, version rejection, certificate pinning,
-identity continuity, cancellation and local removal semantics; they do not
-prove a real Proton login, Bridge release, Drive keyring session or provider
-interoperability. Qualify both supported companions with an authorized account
-before describing a distributed build as live-provider tested. The end-user
+The companion tests use controlled executables. The production Camel probe is
+also exercised against loopback-only implicit-TLS and mandatory-STARTTLS
+fixtures, including an exact self-signed certificate pin, changed certificate,
+missing STARTTLS and rejected authentication. Together these tests verify exact
+command bounds, closed version admission, mail transport policy, identity
+continuity, cancellation and local removal semantics. They do not prove a real
+Proton login, Bridge release, Drive keyring session or provider interoperability.
+Qualify both supported companions with an authorized account before describing
+a distributed build as live-provider tested. The end-user
 [Bridge](../docs/online-accounts.md#connect-proton-mail-bridge) and
 [Drive CLI](../docs/online-accounts.md#link-proton-drive-cli) instructions cover
 the separately owned sign-in steps.

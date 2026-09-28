@@ -1,5 +1,6 @@
 #include "application_lifecycle.h"
 #include "application_preferences.h"
+#include "accounts_handoff.h"
 #include "calendar/calendar_controller.h"
 #include "qml/HyprShelld/Client/accounts_client.h"
 #include <QCoreApplication>
@@ -36,13 +37,7 @@ int main(int argc, char **argv)
     HyprShelld::ApplicationAvailabilityObserver availability(connection);
     HyprShelld::CalendarController calendar;
     HyprShelld::AccountsClient accounts;
-    QObject::connect(&accounts, &HyprShelld::AccountsClient::changed, &calendar, [&] {
-        // Loss of the owner disables remote mutations without discarding the
-        // last validated source list or already downloaded events.
-        const bool authoritative = accounts.available() && accounts.storeReady();
-        if (authoritative) calendar.setAccountSources(accounts.calendarSources());
-        calendar.setAccountSourcesAvailable(authoritative);
-    });
+    HyprShelld::CalendarAccountsHandoff accountHandoff(&accounts, &calendar);
     calendar.setMutationsAllowed(false);
     HyprShelld::CalendarApplicationPreferences preferences(&availability);
     HyprShelld::CalendarApplicationLifecycle lifecycle(&availability);

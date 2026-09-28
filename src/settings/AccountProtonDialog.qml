@@ -57,6 +57,18 @@ Dialog {
         imapSecurity.currentIndex = 1;
         smtpSecurity.currentIndex = 1;
     }
+    function revealFocused(item) {
+        Qt.callLater(() => {
+            if (!root.opened || !item.activeFocus) return;
+            const flick = scroll.contentItem;
+            const y = item.mapToItem(flick.contentItem, 0, 0).y;
+            const top = flick.contentY;
+            const maximum = Math.max(0, flick.contentHeight - flick.height);
+            if (y < top) flick.contentY = Math.max(0, y - 12);
+            else if (y + item.height > top + flick.height)
+                flick.contentY = Math.min(maximum, y + item.height - flick.height + 12);
+        });
+    }
     onAboutToHide: resetSensitiveInputs()
     onOpened: Qt.callLater(() => {
         if (!root.opened) return;
@@ -142,7 +154,7 @@ Dialog {
                 text: qsTr("Proton Mail Bridge 3.26.0 or 3.27.0 was not found as a trusted system executable. Install and sign in to the official Bridge first, then return here.")
                 color: ShellTheme.warning
                 wrapMode: Text.Wrap
-                Accessible.role: Accessible.StaticText
+                Accessible.role: Accessible.AlertMessage
             }
             Label {
                 Layout.fillWidth: true
@@ -150,7 +162,7 @@ Dialog {
                 text: qsTr("The qualified Proton Drive CLI 0.8.0 was not found. Install it from Proton, sign in from a terminal, then return here to link the existing session.")
                 color: ShellTheme.warning
                 wrapMode: Text.Wrap
-                Accessible.role: Accessible.StaticText
+                Accessible.role: Accessible.AlertMessage
             }
             Button {
                 Layout.fillWidth: true
@@ -158,6 +170,7 @@ Dialog {
                     : qsTr("Open Proton Drive CLI instructions ↗")
                 implicitHeight: 44
                 flat: true
+                onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                 onClicked: Qt.openUrlExternally(root.emailMode
                     ? "https://proton.me/support/bridge-for-linux"
                     : "https://proton.me/support/drive-cli")
@@ -183,6 +196,7 @@ Dialog {
                     maximumLength: 1024
                     inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                     Accessible.name: qsTr("Proton Bridge mailbox address or username")
+                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                     onAccepted: bridgePassword.forceActiveFocus()
                 }
                 Label {
@@ -201,6 +215,7 @@ Dialog {
                     echoMode: TextInput.Password
                     inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                     Accessible.name: qsTr("Bridge-generated local password")
+                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                 }
                 Label {
                     Layout.fillWidth: true
@@ -223,6 +238,8 @@ Dialog {
                             Layout.fillWidth: true
                             from: 1; to: 65535; value: 1143; editable: true
                             implicitHeight: 44
+                            Accessible.name: qsTr("Proton Bridge IMAP port")
+                            onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                         }
                         ComboBox {
                             id: imapSecurity
@@ -231,6 +248,8 @@ Dialog {
                             model: [qsTr("Implicit TLS"), qsTr("Required STARTTLS")]
                             currentIndex: 1
                             implicitHeight: 44
+                            Accessible.name: qsTr("Proton Bridge IMAP transport security")
+                            onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                         }
                     }
                     ColumnLayout {
@@ -242,6 +261,8 @@ Dialog {
                             Layout.fillWidth: true
                             from: 1; to: 65535; value: 1025; editable: true
                             implicitHeight: 44
+                            Accessible.name: qsTr("Proton Bridge SMTP port")
+                            onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                         }
                         ComboBox {
                             id: smtpSecurity
@@ -250,6 +271,8 @@ Dialog {
                             model: [qsTr("Implicit TLS"), qsTr("Required STARTTLS")]
                             currentIndex: 1
                             implicitHeight: 44
+                            Accessible.name: qsTr("Proton Bridge SMTP transport security")
+                            onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                         }
                     }
                 }
@@ -276,8 +299,12 @@ Dialog {
                     placeholderText: qsTr("64 hexadecimal characters")
                     inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                     Accessible.name: qsTr("Bridge certificate SHA-256 fingerprint")
+                    Accessible.description: fingerprintStatus.text
+                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                 }
                 Label {
+                    id: fingerprintStatus
+                    objectName: "onlineAccountsProtonCertificateStatus"
                     Layout.fillWidth: true
                     text: root.fingerprintValid || certificateField.text.length === 0
                         ? qsTr("The exact pin allows Bridge's local self-signed certificate without weakening certificate checks for any other mail server.")
@@ -285,6 +312,8 @@ Dialog {
                     color: root.fingerprintValid || certificateField.text.length === 0
                         ? ShellTheme.onSurfaceMuted : ShellTheme.error
                     wrapMode: Text.Wrap
+                    Accessible.role: root.fingerprintValid || certificateField.text.length === 0
+                        ? Accessible.StaticText : Accessible.AlertMessage
                 }
             }
 

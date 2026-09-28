@@ -1464,7 +1464,7 @@ void AccountsClient::finish(QString code) {
         : completed == "disconnect-calendars" ? tr("Calendar access was removed from this computer. No events or provider data were deleted, and provider-side access may still need to be revoked.")
         : completed == "disconnect-email" ? tr("Email access was removed from this computer. No messages or provider data were deleted, and any provider-side credential must still be revoked with the provider.")
         : completed == "disconnect-files" ? tr("Files access was removed from this computer. No remote files were changed, and provider-side access may still need to be revoked.")
-        : completed == "connect-email" || completed == "authorize-email" ? tr("Email sign-in verified and securely saved. No messages were downloaded; a mail application can use this connection later.")
+        : completed == "connect-email" || completed == "authorize-email" ? tr("Email sign-in verified and securely saved. No messages were downloaded, and no mail application or background service was started.")
         : completed == "check-email" ? tr("Email connection verified. No messages were downloaded.")
         : icloudOperation
         ? tr("The experimental iCloud Drive service/session was validated and securely saved. No root metadata or files were accessed, listed, downloaded, mounted or indexed.")
@@ -1474,7 +1474,7 @@ void AccountsClient::finish(QString code) {
         : completed == "check-files" && completedProvider == QStringLiteral("icloud")
         ? tr("The experimental iCloud Drive service/session was validated. No root metadata or files were accessed, listed, downloaded, mounted or indexed.")
         : completed == "check-files" ? tr("Files connection verified. No files were listed, downloaded, mounted or indexed.")
-        : completed == "authorize-calendar" ? tr("Calendar access verified and securely saved. No events were downloaded; the calendar application can use this connection later.")
+        : completed == "authorize-calendar" ? tr("Calendar access verified and securely saved. No events were downloaded, and this provider connection is not currently published to Calendard.")
         : completed.contains("calendar") ? tr("Calendar connection verified and available calendars discovered. Discovery alone does not enable event syncing; review calendar sharing below.")
         : completed == "check" ? tr("Account connection verified. No calendars, messages or files were retrieved.")
         : tr("Account connection verified and its sign-in credential securely saved.");

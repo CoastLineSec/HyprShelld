@@ -47,6 +47,18 @@ Dialog {
         open();
     }
     function clearSecrets() { passwordField.text = ""; }
+    function revealFocused(item) {
+        Qt.callLater(() => {
+            if (!root.opened || !item.activeFocus) return;
+            const flick = scroll.contentItem;
+            const y = item.mapToItem(flick.contentItem, 0, 0).y;
+            const top = flick.contentY;
+            const maximum = Math.max(0, flick.contentHeight - flick.height);
+            if (y < top) flick.contentY = Math.max(0, y - 12);
+            else if (y + item.height > top + flick.height)
+                flick.contentY = Math.min(maximum, y + item.height - flick.height + 12);
+        });
+    }
     onClosed: clearSecrets()
     onOpened: Qt.callLater(() => {
         if (!opened) return;
@@ -98,6 +110,7 @@ Dialog {
                 placeholderText: "https://files.example.com/dav/"
                 inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
                 Accessible.name: qsTr("WebDAV HTTPS collection address")
+                onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
             }
             Label { Layout.fillWidth: true; visible: !root.nextcloud; text: qsTr("Username or account email"); color: ShellTheme.onSurface }
             TextField {
@@ -108,6 +121,7 @@ Dialog {
                 maximumLength: 1024
                 inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                 Accessible.name: qsTr("WebDAV username")
+                onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
             }
             Label { Layout.fillWidth: true; visible: !root.nextcloud; text: qsTr("App password"); color: ShellTheme.onSurface }
             TextField {
@@ -119,6 +133,7 @@ Dialog {
                 echoMode: TextInput.Password
                 inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                 Accessible.name: qsTr("WebDAV app password")
+                onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
             }
             Rectangle {
                 Layout.fillWidth: true

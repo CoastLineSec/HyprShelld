@@ -1,4 +1,4 @@
-qt_add_executable(hyprshelld-calendard main.cpp application_preferences.cpp
+qt_add_executable(hyprshelld-calendard main.cpp accounts_handoff.cpp accounts_handoff.h application_preferences.cpp
     application_preferences.h application_lifecycle.cpp application_lifecycle.h)
 qt_add_qml_module(hyprshelld-calendard URI HyprShelld.Calendard
     QML_FILES Main.qml CalendarView.qml CalendarMonth.qml CalendarDateInput.qml CalendarButton.qml

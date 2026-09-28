@@ -136,6 +136,8 @@ TestCase {
         const emailCapability = provider === "caldav" ? "not-offered" : "available";
         const filesCapability = provider === "icloud" ? "conditional"
             : provider === "fastmail" ? "available" : "not-offered";
+        const emailImplemented = provider !== "caldav";
+        const filesImplemented = provider === "fastmail";
         return {id: "calendar", provider, server: "https://calendar.example.test/dav", identity: "sample@example.invalid",
             displayName: "Sample calendar", status: "saved", calendarOnly: true, busy: false, removalPending: false,
             calendarSharing: {enabled: false, status: "off", errorCode: ""},
@@ -144,20 +146,35 @@ TestCase {
             services: serviceSet(
                 service({providerCapability: "available", implementation: "implemented", readiness: "ready", authorization: "authorized",
                     validation: "valid", lastValidated: "2026-09-20T16:30:00.000Z", consumerState: "off"}),
-                service({providerCapability: emailCapability}), service({providerCapability: filesCapability}))};
+                service({providerCapability: emailCapability,
+                    implementation: emailImplemented ? "implemented" : "not-implemented",
+                    readiness: emailImplemented ? (provider === "fastmail" ? "registration-unavailable" : "ready") : "not-applicable",
+                    authorization: emailImplemented ? "not-authorized" : "not-applicable", consumerState: "off"}),
+                service({providerCapability: filesCapability,
+                    implementation: filesImplemented ? "implemented" : provider === "icloud" ? "experimental" : "not-implemented",
+                    readiness: filesImplemented ? "ready" : provider === "icloud" ? "dependency-unavailable" : "not-applicable",
+                    authorization: filesCapability === "not-offered" ? "not-applicable" : "not-authorized", consumerState: "off"}))};
     }
     function standardsAccount(provider = "mailbox", connected = false) {
-        const emailService = service({providerCapability: "available", implementation: "implemented", readiness: "ready",
+        const conditional = provider === "synology" || provider === "custom";
+        const calendarImplemented = provider === "nextcloud";
+        const calendarService = service({providerCapability: conditional ? "conditional" : "available",
+            implementation: calendarImplemented ? "implemented" : "not-implemented",
+            readiness: calendarImplemented ? "ready" : "not-applicable", authorization: "not-authorized",
+            consumerState: calendarImplemented ? "off" : "unavailable"});
+        const emailService = service({providerCapability: provider === "nextcloud" || conditional ? "conditional" : "available",
+            implementation: "implemented", readiness: "ready",
             authorization: connected ? "authorized" : "not-authorized", validation: connected ? "valid" : "not-checked",
-            lastValidated: connected ? "2026-09-27T16:30:00.000Z" : ""});
-        const filesService = service({providerCapability: "available", implementation: "implemented", readiness: "ready",
+            lastValidated: connected ? "2026-09-27T16:30:00.000Z" : "", consumerState: "off"});
+        const filesService = service({providerCapability: conditional ? "conditional" : "available",
+            implementation: "implemented", readiness: "ready",
             authorization: connected ? "authorized" : "not-authorized", validation: connected ? "valid" : "not-checked",
-            lastValidated: connected ? "2026-09-27T16:31:00.000Z" : ""});
+            lastValidated: connected ? "2026-09-27T16:31:00.000Z" : "", consumerState: "off"});
         const value = {
             id: "standards", provider, server: provider === "nextcloud" ? "https://cloud.example.test/nextcloud" : "",
             identity: "sample@example.invalid", displayName: "sample@example.invalid", status: "saved",
             lastChecked: "2026-09-27T16:30:00.000Z", busy: false, removalPending: false,
-            services: serviceSet(service({providerCapability: "not-offered"}), emailService, filesService)
+            services: serviceSet(calendarService, emailService, filesService)
         };
         if (connected) {
             value.email = {
@@ -185,18 +202,23 @@ TestCase {
                 identity: "dbid:SyntheticAccountId0123456789012345", displayName: "Dropbox Sample",
                 status: "saved", busy: false, removalPending: false, services: serviceSet()};
         value.services = serviceSet(
-            service({providerCapability: provider === "dropbox" || provider === "fastmail" ? "not-offered" : "available",
-                implementation: provider === "dropbox" || provider === "fastmail" ? "not-implemented" : "implemented",
-                readiness: "ready", authorization: kind === "calendar" && connected ? "authorized" : "not-authorized",
-                validation: kind === "calendar" && connected ? "valid" : "not-checked", consumerState: "off"}),
             service({providerCapability: provider === "dropbox" ? "not-offered" : "available",
                 implementation: provider === "dropbox" ? "not-implemented" : "implemented",
-                readiness: "ready", authorization: kind === "email" && connected ? "authorized" : "not-authorized",
-                validation: kind === "email" && connected ? "valid" : "not-checked"}),
+                readiness: provider === "dropbox" ? "not-applicable" : "ready",
+                authorization: provider === "dropbox" ? "not-applicable"
+                    : kind === "calendar" && connected ? "authorized" : "not-authorized",
+                validation: kind === "calendar" && connected ? "valid" : "not-checked",
+                consumerState: provider === "dropbox" ? "unavailable" : "off"}),
+            service({providerCapability: provider === "dropbox" ? "not-offered" : "available",
+                implementation: provider === "dropbox" ? "not-implemented" : "implemented",
+                readiness: provider === "dropbox" ? "not-applicable" : "ready",
+                authorization: provider === "dropbox" ? "not-applicable"
+                    : kind === "email" && connected ? "authorized" : "not-authorized",
+                validation: kind === "email" && connected ? "valid" : "not-checked", consumerState: "off"}),
             service({providerCapability: "available",
-                implementation: provider === "fastmail" ? "not-implemented" : "implemented",
+                implementation: "implemented",
                 readiness: "ready", authorization: kind === "files" && connected ? "authorized" : "not-authorized",
-                validation: kind === "files" && connected ? "valid" : "not-checked"}));
+                validation: kind === "files" && connected ? "valid" : "not-checked", consumerState: "off"}));
         if (connected) {
             const adapters = {google: {calendar: "google-calendar-api", email: "gmail-api", files: "google-drive-api"},
                 microsoft: {calendar: "microsoft-graph-calendar", email: "microsoft-graph-mail", files: "microsoft-graph-files"},
@@ -212,15 +234,15 @@ TestCase {
     function protonAccount(kind = "email", connected = true) {
         const linked = service({providerCapability: "available", implementation: "implemented", readiness: "ready",
             authorization: connected ? "authorized" : "not-authorized", validation: connected ? "valid" : "not-checked",
-            lastValidated: connected ? "2026-09-27T16:30:00.000Z" : ""});
+            lastValidated: connected ? "2026-09-27T16:30:00.000Z" : "", consumerState: "off"});
         const idle = service({providerCapability: "available", implementation: "implemented", readiness: "ready",
-            authorization: "not-authorized", validation: "not-checked"});
+            authorization: "not-authorized", validation: "not-checked", consumerState: "off"});
         const value = {id: "proton", provider: "proton", server: "",
             identity: kind === "email" ? "sample@example.invalid"
                 : "ABCDEFGHIJKLMNOPQRSTUV~abcdefghijklmnopqrstuv",
             displayName: kind === "email" ? "Proton Mail" : "Proton Drive", status: "saved",
             lastChecked: "2026-09-27T16:30:00.000Z", busy: false, removalPending: false,
-            services: serviceSet(service({providerCapability: "not-offered"}),
+            services: serviceSet(service({providerCapability: "conditional", authorization: "not-authorized"}),
                 kind === "email" ? linked : idle, kind === "files" ? linked : idle)};
         if (connected) {
             const common = {connectionMethod: "official-companion",
@@ -284,6 +306,15 @@ TestCase {
         verify(item !== null, name);
         verify(waitForPolish(window));
         return item;
+    }
+    function focusAndVerifyVisible(window, scroll, item) {
+        item.forceActiveFocus();
+        tryVerify(() => {
+            if (!item.activeFocus) return false;
+            const point = item.mapToItem(scroll.contentItem, 0, 0);
+            return point.y >= -1 && point.y + item.height <= scroll.contentItem.height + 1;
+        }, 1000, item.objectName + " must be fully visible while it has keyboard focus");
+        verify(waitForPolish(window));
     }
     function clickPage(window, name) {
         const item = control(window, name);
@@ -465,6 +496,10 @@ TestCase {
         compare(window.page.selectedAccount, null);
         verify(control(window, "onlineAccountsAdd").enabled);
         compare(control(window, "onlineAccountsDetails").visible, false);
+        const emptyState = control(window, "onlineAccountsEmptyState");
+        verify(emptyState.text.indexOf("add Email and Files connections") >= 0);
+        verify(emptyState.text.indexOf("starts automatically") >= 0);
+        verify(emptyState.text.indexOf("not enabled here") < 0);
         clickPage(window, "onlineAccountsAdd");
         const dialog = control(window, "onlineAccountsAddDialog");
         tryCompare(dialog, "opened", true);
@@ -1054,11 +1089,20 @@ TestCase {
         const smtpPort = control(window, "onlineAccountsProtonSmtpPort");
         const imapSecurity = control(window, "onlineAccountsProtonImapSecurity");
         const smtpSecurity = control(window, "onlineAccountsProtonSmtpSecurity");
+        const certificateStatus = control(window, "onlineAccountsProtonCertificateStatus");
         compare(password.echoMode, TextInput.Password);
         compare(imapPort.value, 1143); compare(smtpPort.value, 1025);
         compare(imapSecurity.currentIndex, 1); compare(smtpSecurity.currentIndex, 1);
+        compare(imapPort.Accessible.name, "Proton Bridge IMAP port");
+        compare(imapSecurity.Accessible.name, "Proton Bridge IMAP transport security");
+        compare(smtpPort.Accessible.name, "Proton Bridge SMTP port");
+        compare(smtpSecurity.Accessible.name, "Proton Bridge SMTP transport security");
+        certificate.text = "not-a-fingerprint";
+        compare(certificateStatus.Accessible.role, Accessible.AlertMessage);
+        compare(certificate.Accessible.description, certificateStatus.text);
         mailbox.text = " sample@example.invalid "; password.text = "synthetic-bridge-password";
         certificate.text = "AA:".repeat(31) + "AA";
+        compare(certificateStatus.Accessible.role, Accessible.StaticText);
         const submit = control(window, "onlineAccountsProtonConnect"); verify(submit.enabled);
         mouseClick(submit);
         compare(protonMailConnectSpy.count, 1);
@@ -1169,6 +1213,10 @@ TestCase {
                      "onlineAccountsProtonImapPort", "onlineAccountsProtonSmtpPort",
                      "onlineAccountsProtonCertificate"])
                 verify(control(window, name).width <= dialog.contentItem.availableWidth + 1, name);
+            focusAndVerifyVisible(window, dialog.contentItem,
+                control(window, "onlineAccountsProtonCertificate"));
+            focusAndVerifyVisible(window, dialog.contentItem,
+                control(window, "onlineAccountsProtonMailbox"));
         }
     }
     function test_iCloudDriveDialogConnectIsExplicitAndClearsSecrets() {
@@ -1332,7 +1380,9 @@ TestCase {
         dialog.available = false;
         compare(challenge.text, "");
         verify(!dialog.challengeInputValid);
-        verify(textChildContaining(dialog.contentItem, "exactly rclone 1.75.1") !== null);
+        const dependencyWarning = control(window, "onlineAccountsICloudDriveDependencyWarning");
+        verify(dependencyWarning.text.indexOf("exactly rclone 1.75.1") >= 0);
+        compare(dependencyWarning.Accessible.role, Accessible.AlertMessage);
         dialog.close();
     }
     function test_iCloudDriveIsExistingAccountOnlyAndNeverUsesWebDav() {
@@ -1550,6 +1600,9 @@ TestCase {
             "iCloud Drive content must not overflow horizontally");
         verify(identifier.width <= scroll.availableWidth + 1);
         verify(password.width <= scroll.availableWidth + 1);
+        focusAndVerifyVisible(window, scroll,
+            control(window, "onlineAccountsICloudDriveRetainPassword"));
+        focusAndVerifyVisible(window, scroll, identifier);
         for (const item of [cancel, action]) {
             verify(item.height >= 44);
             const point = item.mapToItem(window.contentItem, 0, 0);
@@ -1582,10 +1635,12 @@ TestCase {
         const window = make(); window.page.serviceModelVersion = 2; window.page.accounts = [standardsAccount("mailbox", true)];
         window.page.LayoutMirroring.enabled = data.rtl; window.page.LayoutMirroring.childrenInherit = true;
         const grid = control(window, "onlineAccountsServicesGrid");
+        const calendars = control(window, "onlineAccountsCalendars");
         const email = control(window, "onlineAccountsEmailService");
         const files = control(window, "onlineAccountsFilesService");
+        const security = control(window, "onlineAccountsSecurity");
         compare(grid.columns, 1);
-        for (const card of [control(window, "onlineAccountsCalendars"), email, files, control(window, "onlineAccountsSecurity")]) {
+        for (const card of [calendars, email, files, security]) {
             verify(card.width <= grid.width + 1);
             const point = card.mapToItem(window.page, 0, 0);
             verify(point.x >= -1, card.objectName + " left containment");
@@ -1593,9 +1648,16 @@ TestCase {
         }
         window.width = 720;
         tryCompare(grid, "columns", 2);
-        tryVerify(() => Math.abs(email.y - files.y) < 1);
-        verify(email.width > 0); verify(files.width > 0);
+        tryVerify(() => Math.abs((email.y + email.height / 2)
+            - (files.y + files.height / 2)) < 1);
+        verify(Math.min(email.y, files.y) >= calendars.y + calendars.height - 1);
+        verify(security.y >= Math.max(email.y + email.height,
+            files.y + files.height) - 1);
+        for (const card of [calendars, email, files, security])
+            verify(card.width > 0);
         verify(Math.abs(email.width - files.width) < 2);
+        verify(calendars.width > email.width);
+        verify(security.width > files.width);
     }
     function test_mailPresetSubmissionUsesTypedSignalAndClearsSecrets() {
         const window = make(); window.page.serviceModelVersion = 2; window.page.accounts = [standardsAccount()];
@@ -1761,6 +1823,19 @@ TestCase {
         const content = dialog.contentItem;
         verify(content.contentItem.contentWidth <= content.availableWidth + 1,
             "Dialog fields must not create horizontal overflow in compact or RTL layouts");
+        if (data.kind === "mail") {
+            control(window, "onlineAccountsSeparateOutgoing").checked = true;
+            verify(waitForPolish(window));
+            focusAndVerifyVisible(window, content,
+                control(window, "onlineAccountsOutgoingPassword"));
+            focusAndVerifyVisible(window, content,
+                control(window, "onlineAccountsIncomingLogin"));
+        } else {
+            focusAndVerifyVisible(window, content,
+                control(window, "onlineAccountsWebDavPassword"));
+            focusAndVerifyVisible(window, content,
+                control(window, "onlineAccountsWebDavRoot"));
+        }
     }
     function test_addChooserRoutesStandardsServicesToDedicatedDialogs() {
         const window = make(); window.page.serviceModelVersion = 2;

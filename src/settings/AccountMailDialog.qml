@@ -74,6 +74,18 @@ Dialog {
         incomingPassword.text = "";
         outgoingPassword.text = "";
     }
+    function revealFocused(item) {
+        Qt.callLater(() => {
+            if (!root.opened || !item.activeFocus) return;
+            const flick = scroll.contentItem;
+            const y = item.mapToItem(flick.contentItem, 0, 0).y;
+            const top = flick.contentY;
+            const maximum = Math.max(0, flick.contentHeight - flick.height);
+            if (y < top) flick.contentY = Math.max(0, y - 12);
+            else if (y + item.height > top + flick.height)
+                flick.contentY = Math.min(maximum, y + item.height - flick.height + 12);
+        });
+    }
     onClosed: clearSecrets()
     onOpened: Qt.callLater(() => { if (opened) incomingLogin.forceActiveFocus(); })
 
@@ -136,6 +148,7 @@ Dialog {
                     readOnly: root.fixedEndpoints
                     inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
                     Accessible.name: qsTr("Incoming IMAP server")
+                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                 }
                 TextField {
                     id: incomingPort
@@ -147,6 +160,7 @@ Dialog {
                     inputMethodHints: Qt.ImhDigitsOnly
                     validator: IntValidator { bottom: 1; top: 65535 }
                     Accessible.name: qsTr("Incoming server port")
+                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                 }
                 ComboBox {
                     id: incomingSecurity
@@ -156,6 +170,7 @@ Dialog {
                     model: [qsTr("Implicit TLS"), qsTr("Require STARTTLS")]
                     Accessible.name: qsTr("Incoming transport security")
                     property string securityValue: currentIndex === 1 ? "starttls-required" : "implicit-tls"
+                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                 }
             }
             TextField {
@@ -166,6 +181,7 @@ Dialog {
                 maximumLength: 1024
                 inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                 Accessible.name: qsTr("Incoming mail username")
+                onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
             }
             TextField {
                 id: incomingPassword
@@ -176,6 +192,7 @@ Dialog {
                 echoMode: TextInput.Password
                 inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                 Accessible.name: qsTr("Incoming mail app password")
+                onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
             }
 
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: ShellTheme.outline }
@@ -199,6 +216,7 @@ Dialog {
                     readOnly: root.fixedEndpoints
                     inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
                     Accessible.name: qsTr("Outgoing SMTP server")
+                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                 }
                 TextField {
                     id: outgoingPort
@@ -210,6 +228,7 @@ Dialog {
                     inputMethodHints: Qt.ImhDigitsOnly
                     validator: IntValidator { bottom: 1; top: 65535 }
                     Accessible.name: qsTr("Outgoing server port")
+                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                 }
                 ComboBox {
                     id: outgoingSecurity
@@ -219,6 +238,7 @@ Dialog {
                     model: [qsTr("Implicit TLS"), qsTr("Require STARTTLS")]
                     Accessible.name: qsTr("Outgoing transport security")
                     property string securityValue: currentIndex === 1 ? "starttls-required" : "implicit-tls"
+                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                 }
             }
             CheckBox {
@@ -226,6 +246,7 @@ Dialog {
                 objectName: "onlineAccountsSeparateOutgoing"
                 Layout.fillWidth: true
                 text: qsTr("Outgoing mail uses a different username or password")
+                onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
             }
             TextField {
                 id: outgoingLogin
@@ -236,6 +257,7 @@ Dialog {
                 maximumLength: 1024
                 inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                 Accessible.name: qsTr("Outgoing mail username")
+                onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
             }
             TextField {
                 id: outgoingPassword
@@ -247,6 +269,7 @@ Dialog {
                 echoMode: TextInput.Password
                 inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                 Accessible.name: qsTr("Outgoing mail app password")
+                onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
             }
 
             Rectangle {
@@ -257,7 +280,7 @@ Dialog {
                 Label {
                     id: disclosure
                     anchors.fill: parent; anchors.margins: 12
-                    text: qsTr("HyprShelld verifies encrypted IMAP and SMTP authentication once, then saves the dedicated credential in your system keyring. It does not download messages or send a test email. Email applications and background mail remain off until you enable a future mail consumer. Use an app-specific password when your provider offers one; do not enter a two-factor code.")
+                    text: qsTr("HyprShelld verifies encrypted IMAP and SMTP authentication once, then saves the dedicated credential in your system keyring. It does not download messages, send a test email, or start a mail application or background mail service. Use an app-specific password when your provider offers one; do not enter a two-factor code.")
                     color: ShellTheme.primaryContainerForeground
                     wrapMode: Text.Wrap
                 }

@@ -102,6 +102,18 @@ Dialog {
             actionButton.forceActiveFocus();
         }
     }
+    function revealFocused(item) {
+        Qt.callLater(() => {
+            if (!root.opened || !item.activeFocus) return;
+            const flick = scroll.contentItem;
+            const y = item.mapToItem(flick.contentItem, 0, 0).y;
+            const top = flick.contentY;
+            const maximum = Math.max(0, flick.contentHeight - flick.height);
+            if (y < top) flick.contentY = Math.max(0, y - 12);
+            else if (y + item.height > top + flick.height)
+                flick.contentY = Math.min(maximum, y + item.height - flick.height + 12);
+        });
+    }
 
     onAboutToHide: clearAllInputs()
     onRejected: cancelRequested()
@@ -258,7 +270,7 @@ Dialog {
                 textFormat: Text.PlainText
                 color: ShellTheme.warning
                 wrapMode: Text.Wrap
-                Accessible.role: Accessible.StaticText
+                Accessible.role: Accessible.AlertMessage
             }
 
             ColumnLayout {
@@ -283,6 +295,7 @@ Dialog {
                     enabled: root.available && !root.busy
                     inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                     Accessible.name: qsTr("Apple Account email")
+                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                     onAccepted: if (enabled) primaryPasswordField.forceActiveFocus()
                 }
 
@@ -305,6 +318,7 @@ Dialog {
                     echoMode: TextInput.Password
                     inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                     Accessible.name: qsTr("Apple Account password")
+                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                 }
                 Label {
                     Layout.fillWidth: true
@@ -336,6 +350,7 @@ Dialog {
                         ? qsTr("Keep my saved Apple Account password for reconnect")
                         : qsTr("Keep my Apple Account password for reconnect")
                     Accessible.name: text
+                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                 }
                 Label {
                     Layout.fillWidth: true
@@ -402,6 +417,7 @@ Dialog {
                     validator: RegularExpressionValidator { regularExpression: /^[0-9]{6}$/ }
                     Accessible.name: root.effectiveChallengeKind === "sms"
                         ? qsTr("SMS verification code") : qsTr("Two-factor verification code")
+                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                     onAccepted: if (root.challengeInputValid && actionButton.enabled) actionButton.clicked()
                 }
 
@@ -414,6 +430,7 @@ Dialog {
                     flat: true
                     enabled: root.available && !root.busy
                     Accessible.name: qsTr("Request an SMS verification code")
+                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                     onClicked: if (enabled && root.opened) root.challengeSubmitted("sms")
                 }
                 Label {
@@ -440,6 +457,7 @@ Dialog {
                     Accessible.name: root.effectiveChallengeKind === "terms"
                         ? qsTr("Open Apple Account in the default browser")
                         : qsTr("Open iCloud.com in the default browser")
+                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                     onClicked: Qt.openUrlExternally(root.effectiveChallengeKind === "terms"
                         ? "https://account.apple.com/" : "https://www.icloud.com/")
                 }

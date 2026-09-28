@@ -317,7 +317,7 @@ Page {
             return qsTr("Calendar access has not been connected for this account.");
         }
         if (account && providerApi(account.calendar))
-            return qsTr("Provider Calendar access is securely saved. Event synchronization is not enabled in this connection slice.");
+            return qsTr("Provider Calendar access is securely saved. No events were downloaded, and this connection is not currently available to Calendard or another event-sync application.");
         return qsTr("Connection validation and event sharing are separate. Sharing remains under your control.");
     }
     function emailServiceSummary(account, service) {
@@ -801,9 +801,10 @@ Page {
                         onClicked: root.openAdd("")
                     }
                     Label {
+                        objectName: "onlineAccountsEmptyState"
                         Layout.fillWidth: true
                         visible: root.accounts.length === 0
-                        text: qsTr("No accounts connected yet. Calendar sharing is a separate opt-in after connecting a calendar account. Email and files are not enabled here.")
+                        text: qsTr("No accounts connected yet. Calendar sharing is a separate opt-in. You can add Email and Files connections here, but no mail app, file app, mount, sync, transfer, or indexing starts automatically.")
                         font.pixelSize: 12
                         color: ShellTheme.onSurfaceMuted
                         wrapMode: Text.Wrap

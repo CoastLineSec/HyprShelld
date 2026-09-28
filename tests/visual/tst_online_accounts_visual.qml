@@ -69,21 +69,28 @@ TestCase {
                 syncHealth: consumerState === "active" ? "unknown" : consumerState === "pause-unconfirmed" ? "degraded" : "not-running"}),
             email: service({providerCapability: "available"}), files: service({providerCapability: "conditional"})};
     }
-    function standardsServices(connected = false) {
-        return {calendar: service({providerCapability: "not-offered"}),
-            email: service({providerCapability: "available", implementation: "implemented", readiness: "ready",
+    function standardsServices(provider, connected = false) {
+        const conditional = provider === "synology" || provider === "custom";
+        const calendarImplemented = provider === "nextcloud";
+        return {calendar: service({providerCapability: conditional ? "conditional" : "available",
+                implementation: calendarImplemented ? "implemented" : "not-implemented",
+                readiness: calendarImplemented ? "ready" : "not-applicable", authorization: "not-authorized",
+                consumerState: calendarImplemented ? "off" : "unavailable"}),
+            email: service({providerCapability: provider === "nextcloud" || conditional ? "conditional" : "available",
+                implementation: "implemented", readiness: "ready",
                 authorization: connected ? "authorized" : "not-authorized", validation: connected ? "valid" : "not-checked",
-                lastValidated: connected ? "2026-09-27T16:30:00.000Z" : ""}),
-            files: service({providerCapability: "available", implementation: "implemented", readiness: "ready",
+                lastValidated: connected ? "2026-09-27T16:30:00.000Z" : "", consumerState: "off"}),
+            files: service({providerCapability: conditional ? "conditional" : "available",
+                implementation: "implemented", readiness: "ready",
                 authorization: connected ? "authorized" : "not-authorized", validation: connected ? "valid" : "not-checked",
-                lastValidated: connected ? "2026-09-27T16:31:00.000Z" : ""})};
+                lastValidated: connected ? "2026-09-27T16:31:00.000Z" : "", consumerState: "off"})};
     }
     function standardsAccount(provider = "mailbox", connected = false, rtl = false) {
         const value = {id: "standards", provider,
             identity: "sample@example.invalid", displayName: rtl ? "حساب تجريبي" : "sample@example.invalid",
             server: provider === "nextcloud" ? "https://cloud.example.com/nextcloud" : "",
             status: "saved", lastChecked: "2026-09-27T16:30:00.000Z", busy: false, removalPending: false,
-            services: standardsServices(connected)};
+            services: standardsServices(provider, connected)};
         if (connected) {
             value.email = {incoming: {protocol: "imap", host: "imap.mailbox.org", port: 993,
                     security: "implicit-tls", loginName: "sample@example.invalid", authentication: "PLAIN"},
@@ -107,17 +114,22 @@ TestCase {
                 ? "https://api.fastmail.com" : provider === "google" ? "https://accounts.google.com"
                 : "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0",
             status: "saved", lastChecked: "2026-09-27T16:30:00.000Z", busy: false, removalPending: false,
-            services: {calendar: service({providerCapability: provider === "dropbox" || provider === "fastmail" ? "not-offered" : "available",
-                    implementation: provider === "dropbox" || provider === "fastmail" ? "not-implemented" : "implemented",
-                    readiness: "ready", authorization: kind === "calendar" ? "authorized" : "not-authorized",
-                    validation: kind === "calendar" ? "valid" : "not-checked", consumerState: "off"}),
+            services: {calendar: service({providerCapability: provider === "dropbox" ? "not-offered" : "available",
+                    implementation: provider === "dropbox" ? "not-implemented" : "implemented",
+                    readiness: provider === "dropbox" ? "not-applicable" : "ready",
+                    authorization: provider === "dropbox" ? "not-applicable"
+                        : kind === "calendar" ? "authorized" : "not-authorized",
+                    validation: kind === "calendar" ? "valid" : "not-checked",
+                    consumerState: provider === "dropbox" ? "unavailable" : "off"}),
                 email: service({providerCapability: provider === "dropbox" ? "not-offered" : "available",
-                    implementation: provider === "dropbox" ? "not-implemented" : "implemented", readiness: "ready",
-                    authorization: kind === "email" ? "authorized" : "not-authorized",
-                    validation: kind === "email" ? "valid" : "not-checked"}),
-                files: service({providerCapability: "available", implementation: provider === "fastmail" ? "not-implemented" : "implemented",
+                    implementation: provider === "dropbox" ? "not-implemented" : "implemented",
+                    readiness: provider === "dropbox" ? "not-applicable" : "ready",
+                    authorization: provider === "dropbox" ? "not-applicable"
+                        : kind === "email" ? "authorized" : "not-authorized",
+                    validation: kind === "email" ? "valid" : "not-checked", consumerState: "off"}),
+                files: service({providerCapability: "available", implementation: "implemented",
                     readiness: "ready", authorization: kind === "files" ? "authorized" : "not-authorized",
-                    validation: kind === "files" ? "valid" : "not-checked"})}};
+                    validation: kind === "files" ? "valid" : "not-checked", consumerState: "off"})}};
         if (kind) {
             const adapters = {google: {calendar: "google-calendar-api", email: "gmail-api", files: "google-drive-api"},
                 microsoft: {calendar: "microsoft-graph-calendar", email: "microsoft-graph-mail", files: "microsoft-graph-files"},
@@ -132,15 +144,15 @@ TestCase {
     }
     function protonAccount(kind = "email", rtl = false) {
         const linked = service({providerCapability: "available", implementation: "implemented", readiness: "ready",
-            authorization: "authorized", validation: "valid", lastValidated: "2026-09-27T16:30:00.000Z"});
+            authorization: "authorized", validation: "valid", lastValidated: "2026-09-27T16:30:00.000Z", consumerState: "off"});
         const idle = service({providerCapability: "available", implementation: "implemented", readiness: "ready",
-            authorization: "not-authorized", validation: "not-checked"});
+            authorization: "not-authorized", validation: "not-checked", consumerState: "off"});
         const rootUid = "ABCDEFGHIJKLMNOPQRSTUV~abcdefghijklmnopqrstuv";
         const value = {id: "proton", provider: "proton", server: "",
             identity: kind === "email" ? "sample@example.invalid" : rootUid,
             displayName: rtl ? "حساب بروتون" : kind === "email" ? "Proton Mail" : "Proton Drive",
             status: "saved", lastChecked: "2026-09-27T16:30:00.000Z", busy: false, removalPending: false,
-            services: {calendar: service({providerCapability: "not-offered"}),
+            services: {calendar: service({providerCapability: "conditional", authorization: "not-authorized"}),
                 email: kind === "email" ? linked : idle, files: kind === "files" ? linked : idle}};
         const common = {connectionMethod: "official-companion",
             adapter: kind === "email" ? "proton-mail-bridge" : "proton-drive-cli",

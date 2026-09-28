@@ -439,8 +439,9 @@ struct ServiceState {
 
 QString offeredService(const QString &provider, const QString &kind) {
     if (kind == "calendar") {
-        if (provider == "webdav" || provider == "dropbox" || provider == "proton") return QStringLiteral("not-offered");
-        if (provider == "synology" || provider == "custom") return QStringLiteral("conditional");
+        if (provider == "webdav" || provider == "dropbox") return QStringLiteral("not-offered");
+        if (provider == "synology" || provider == "custom" || provider == "proton")
+            return QStringLiteral("conditional");
         return QStringLiteral("available");
     }
     if (kind == "email") {

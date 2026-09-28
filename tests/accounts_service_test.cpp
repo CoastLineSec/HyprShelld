@@ -2676,6 +2676,16 @@ private slots:
         QVERIFY(!snapshotText.contains(grant->credential.generation));
         QVERIFY(!snapshotText.contains(fingerprint));
         const auto projected = accounts().first().toObject();
+        const auto calendarService = projected.value(QStringLiteral("services"))
+                                         .toObject().value(QStringLiteral("calendar")).toObject();
+        QCOMPARE(calendarService.value(QStringLiteral("providerCapability")).toString(),
+                 QStringLiteral("conditional"));
+        QCOMPARE(calendarService.value(QStringLiteral("implementation")).toString(),
+                 QStringLiteral("not-implemented"));
+        QCOMPARE(calendarService.value(QStringLiteral("readiness")).toString(),
+                 QStringLiteral("not-applicable"));
+        QCOMPARE(calendarService.value(QStringLiteral("authorization")).toString(),
+                 QStringLiteral("not-authorized"));
         const auto email = projected.value(QStringLiteral("email")).toObject();
         QCOMPARE(email.value(QStringLiteral("connectionMethod")).toString(),
                  QStringLiteral("official-companion"));

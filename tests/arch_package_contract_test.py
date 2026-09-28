@@ -72,16 +72,21 @@ class ArchPackageContract(unittest.TestCase):
 
     def test_accounts_dependencies_and_provider_checks_are_packaged(self):
         recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
-        for dependency in ("libsecret>=0.21", "openssl>=3.0"):
+        for dependency in ("libsecret>=0.21", "openssl>=3.0",
+                           "evolution-data-server>=3.50", "libical>=4.0"):
             self.assertIn(f"'{dependency}'", recipe)
         self.assertIn("gnome-keyring: persistent Secret Service vault", recipe)
+        self.assertIn("protonmail-bridge: optional official Proton Mail companion", recipe)
         self.assertIn("rclone=1.75.1: qualified experimental iCloud Drive service-validation", recipe)
         for suite in ("account-store", "accounts-provider", "accounts-service",
                       "accounts-client", "accounts-dbus", "accounts-eds-module", "credential-vault",
                       "google-crypto", "google-callback", "google-provider",
-                      "microsoft-crypto", "microsoft-provider", "fastmail-provider", "caldav-provider",
+                      "microsoft-crypto", "microsoft-provider", "fastmail-provider", "dropbox-provider",
+                      "caldav-provider", "mail-probe", "webdav-provider",
                       "proton-bridge-companion", "proton-drive-companion", "icloud-drive-adapter",
                       "qml-online-accounts-basic"):
+            self.assertIn(f"|{suite}|", recipe.replace("'^(", "|"))
+        for suite in ("accounts-handoff", "online-accounts-coverage"):
             self.assertIn(f"|{suite}|", recipe.replace("'^(", "|"))
 
     def test_login_is_an_inert_optional_component_with_guarded_removal(self):

@@ -5,7 +5,6 @@
 #include <QCryptographicHash>
 #include <QSslCertificate>
 #include <QTemporaryDir>
-#include <QStringDecoder>
 
 #ifdef signals
 #undef signals
@@ -176,15 +175,20 @@ bool validPassword(const QByteArray &password)
 {
     if (password.isEmpty() || password.size() > 4096 || password.contains('\0'))
         return false;
-    QStringDecoder decoder(QStringDecoder::Utf8);
-    const QString decoded = decoder.decode(password);
-    if (decoder.hasError() || decoded.isEmpty())
+    if (!g_utf8_validate(password.constData(), password.size(), nullptr))
         return false;
-    for (const auto character : decoded) {
-        if (character.isNull() || character.category() == QChar::Other_Control
-            || character.category() == QChar::Other_Format
-            || character == QChar::LineSeparator || character == QChar::ParagraphSeparator)
+
+    const auto *cursor = password.constData();
+    const auto *end = cursor + password.size();
+    while (cursor < end) {
+        const auto character = g_utf8_get_char(cursor);
+        const auto category = g_unichar_type(character);
+        if (character == 0 || category == G_UNICODE_CONTROL
+            || category == G_UNICODE_FORMAT
+            || category == G_UNICODE_LINE_SEPARATOR
+            || category == G_UNICODE_PARAGRAPH_SEPARATOR)
             return false;
+        cursor = g_utf8_next_char(cursor);
     }
     return true;
 }
@@ -202,6 +206,8 @@ struct CamelRuntime final {
             return;
         const auto path = QFile::encodeName(state.path());
         ready = camel_init(path.constData(), FALSE) == 0;
+        if (ready)
+            camel_provider_init();
     }
 
     ~CamelRuntime()
@@ -392,7 +398,11 @@ public:
         camel_service_set_password(service.get(), secret.constData());
 
         rawError = nullptr;
-        const bool connected = camel_service_connect_sync(service.get(), cancel, &rawError);
+        const bool connected = connection.protocol == MailProtocol::Imap
+            && CAMEL_IS_OFFLINE_STORE(service.get())
+            ? camel_offline_store_set_online_sync(
+                  CAMEL_OFFLINE_STORE(service.get()), TRUE, cancel, &rawError)
+            : camel_service_connect_sync(service.get(), cancel, &rawError);
         error.reset(rawError);
         camel_service_set_password(service.get(), nullptr);
         const bool attempted = session->authentication_attempts == 1;

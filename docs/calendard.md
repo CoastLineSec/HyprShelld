@@ -43,8 +43,10 @@ for backend requirements, account support and retained-data behavior.
 Connecting an account alone does not download events. Shared calendars use
 Evolution Data Server (EDS); the qualified managed-calendar backend is required
 for online sharing. A normal installation with stock EDS can still use local
-Calendard without that sharing capability. Google and Microsoft sign-in remain
-identity-only, not calendar authorization.
+Calendard without that sharing capability. Google and Microsoft first sign in
+for identity only. Their separately authorized provider-API Calendar connections
+are retained, but are not currently published as EDS sources and do not appear
+in Calendard.
 
 ## Add and edit events
 

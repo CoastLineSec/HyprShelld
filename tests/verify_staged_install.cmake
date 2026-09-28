@@ -84,6 +84,8 @@ set(required_files
     "${data_root}/doc/hyprshelld/data/wallpaper/backgrounds/quiet-peaks-light.png"
     "${data_root}/doc/hyprshelld/data/wallpaper/backgrounds/quiet-peaks-dark.png"
     "${data_root}/doc/hyprshelld/tools/reference/README.md"
+    "${data_root}/doc/hyprshelld/tools/reference/online-accounts-consumer-contract.md"
+    "${data_root}/doc/hyprshelld/tools/reference/online-accounts-requirement-coverage.md"
     "${data_root}/doc/hyprshelld/packaging/arch/PKGBUILD.in"
     "${bin_root}/hyprshelld"
     "${bin_root}/hyprshelld-configd"

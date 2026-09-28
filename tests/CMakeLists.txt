@@ -4,6 +4,8 @@ qt_add_executable(
 )
 
 qt_add_executable(hyprshelld-color-config-test color_config_test.cpp)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+find_program(HYPRSHELLD_TEST_OPENSSL NAMES openssl REQUIRED)
 foreach(accounts_test IN ITEMS account_store accounts_provider accounts_service google_crypto google_callback google_provider microsoft_crypto microsoft_provider fastmail_provider dropbox_provider caldav_provider mail_probe webdav_provider proton_bridge_companion proton_drive_companion icloud_drive_adapter)
     string(REPLACE "_" "-" accounts_test_name "${accounts_test}")
     qt_add_executable(hyprshelld-${accounts_test_name}-test ${accounts_test}_test.cpp)
@@ -18,6 +20,10 @@ target_link_libraries(hyprshelld-google-provider-test PRIVATE hyprshelld-jwt-cpp
 target_link_libraries(hyprshelld-microsoft-crypto-test PRIVATE hyprshelld-jwt-cpp)
 target_link_libraries(hyprshelld-microsoft-provider-test PRIVATE hyprshelld-jwt-cpp)
 target_link_libraries(hyprshelld-mail-probe-test PRIVATE PkgConfig::ACCOUNTS_CAMEL)
+target_compile_definitions(hyprshelld-mail-probe-test PRIVATE
+    HYPRSHELLD_TEST_PYTHON="${Python3_EXECUTABLE}"
+    HYPRSHELLD_TEST_OPENSSL="${HYPRSHELLD_TEST_OPENSSL}"
+    HYPRSHELLD_MAIL_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/online-accounts/mail_server.py")
 qt_add_executable(hyprshelld-lock-presentation-test lock_presentation_test.cpp)
 pkg_check_modules(Fontconfig REQUIRED IMPORTED_TARGET fontconfig)
 qt_add_executable(hyprshelld-appearance-identity-test
@@ -1572,6 +1578,16 @@ add_test(NAME accounts-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}
     -- "$<TARGET_FILE:hyprshelld-accounts-client-test>")
 set_tests_properties(accounts-client PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+qt_add_executable(hyprshelld-accounts-handoff-test accounts_handoff_test.cpp
+    ../src/calendard/accounts_handoff.cpp ../src/calendard/accounts_handoff.h)
+target_link_libraries(hyprshelld-accounts-handoff-test PRIVATE hyprshelld-client
+    hyprshelld-calendar Qt6::DBus Qt6::Test PkgConfig::CALENDAR_EDS)
+target_include_directories(hyprshelld-accounts-handoff-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+add_test(NAME accounts-handoff COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-accounts-handoff-test>")
+set_tests_properties(accounts-handoff PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 qt_add_executable(hyprshelld-accounts-eds-module-test accounts_eds_module_test.cpp)
 target_link_libraries(hyprshelld-accounts-eds-module-test PRIVATE Qt6::Core Qt6::DBus Qt6::Test PkgConfig::CALENDAR_EDS)
 target_compile_definitions(hyprshelld-accounts-eds-module-test PRIVATE
@@ -1843,7 +1859,6 @@ add_test(
     COMMAND hyprshelld-compositor-transaction-test
 )
 
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(
     NAME manual-install
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/manual_install_test.py"
@@ -1854,6 +1869,11 @@ add_test(
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/arch_package_contract_test.py"
 )
 set_tests_properties(arch-package-contract PROPERTIES TIMEOUT 30)
+add_test(
+    NAME online-accounts-coverage
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/online_accounts_coverage_test.py"
+)
+set_tests_properties(online-accounts-coverage PROPERTIES TIMEOUT 15)
 
 execute_process(
     COMMAND
@@ -2804,7 +2824,7 @@ hyprshelld_add_visual_capture_test(calendar-views-visual-scale-200 tst_calendar_
 set_tests_properties(calendar-views-visual calendar-views-visual-scale-125 calendar-views-visual-scale-200
     PROPERTIES LABELS "calendar;visual" ENVIRONMENT "QT_QUICK_CONTROLS_STYLE=Basic;QT_QPA_PLATFORMTHEME=generic")
 set_tests_properties(online-accounts-visual online-accounts-visual-scale-125
-    PROPERTIES LABELS "accounts;visual")
+    PROPERTIES LABELS "accounts;visual" ENVIRONMENT "QT_QUICK_CONTROLS_STYLE=Basic;QT_QPA_PLATFORMTHEME=generic")
 set_tests_properties(settings-compact-visual settings-compact-visual-scale-125
     PROPERTIES LABELS "settings;visual" ENVIRONMENT "QT_QPA_PLATFORMTHEME=generic;QML_XHR_ALLOW_FILE_READ=1")
 

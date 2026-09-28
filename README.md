@@ -96,9 +96,9 @@ schedules.
 ## Connect only what you use
 
 Online Accounts keeps Calendar, Email, and Files authorization independent.
-Connect calendars to Calendard and compatible EDS applications, validate
-encrypted IMAP/SMTP access without downloading or sending mail, or check a
-WebDAV collection without mounting, indexing, or transferring files. Services
+Share qualified CalDAV calendars with Calendard and compatible EDS applications,
+validate encrypted IMAP/SMTP access without downloading or sending mail, or
+check a WebDAV collection without mounting, indexing, or transferring files. Services
 can generally be checked, reconnected, or disconnected independently, while
 reusable credentials remain in your system keyring. Experimental iCloud Drive
 must be disconnected before reconnecting the primary iCloud Calendar or

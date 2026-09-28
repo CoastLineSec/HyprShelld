@@ -31,6 +31,7 @@ struct Response final {
   QUrl redirect;
   bool stalled = false;
   QByteArray contentType = "application/json";
+  QByteArray retryAfter;
 };
 class FakeReply final : public QNetworkReply {
 public:
@@ -40,6 +41,7 @@ public:
     setAttribute(QNetworkRequest::HttpStatusCodeAttribute, response.status);
     setHeader(QNetworkRequest::ContentTypeHeader, response.contentType);
     if (!response.redirect.isEmpty()) setAttribute(QNetworkRequest::RedirectionTargetAttribute, response.redirect);
+    if (!response.retryAfter.isEmpty()) setRawHeader("Retry-After", response.retryAfter);
     if (response.error != NoError) setError(response.error, QStringLiteral("PRIVATE synthetic diagnostic"));
     open(QIODevice::ReadOnly | QIODevice::Unbuffered);
     if (!response.stalled)
@@ -416,6 +418,21 @@ private slots:
     wrong = credential(); wrong.oidcNonce = QStringLiteral("not-fastmail");
     provider.check(account(), wrong); QCOMPARE(failed.takeFirst().front().toString(), QStringLiteral("invalid-credentials"));
     QCOMPARE(network.requests.size(), 0);
+  }
+
+  void rateLimitFailsClosedWithoutAutomaticRetry() {
+    FakeNetwork network; FastmailProvider provider(&network, options());
+    QSignalSpy failed(&provider, &FastmailProvider::failed);
+    QSignalSpy accepted(&provider, &FastmailProvider::authenticated);
+    Response limited; limited.status = 429; limited.body = "PRIVATE";
+    limited.contentType = "text/html"; limited.retryAfter = "120";
+    network.responses.enqueue(limited);
+    provider.check(account(), credential());
+    QTRY_COMPARE(failed.size(), 1);
+    QCOMPARE(failed.front().front().toString(), QStringLiteral("server-unavailable"));
+    QCOMPARE(accepted.size(), 0); QVERIFY(!provider.busy());
+    QTest::qWait(50);
+    QCOMPARE(network.requests.size(), 1);
   }
 
   void cancelAndRestartNeverCompleteStaleWork() {

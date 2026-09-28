@@ -50,6 +50,14 @@ and validation; a persisted removal continues independently. Removal deletes
 this application's local credentials, not the provider account or remote grant.
 Pending credential cleanup is retained and shown explicitly until successful.
 
+Application consumers must also follow the
+[Online Accounts consumer contract](../../tools/reference/online-accounts-consumer-contract.md).
+In particular, a parsed snapshot is authoritative for data-plane admission only
+while its exact service owner remains current and the account store is ready.
+Calendar has the sole enabled consumer handoff today. Email and Files projections
+are non-secret connection metadata and do not authorize a consumer to retrieve
+credentials or begin content work.
+
 `BeginGoogle` uses the configured project Desktop client and requests only
 OpenID/email identity. The snapshot's `googleAvailable` reports registration
 availability, not Google network health. Account rows identify their provider;
@@ -79,8 +87,10 @@ Fastmail refresh tokens are single-use, so the registry marks renewal before
 sending it and clears that marker only when the verified replacement is securely
 committed. Interruption requires reconnect, including after service restart;
 `Error.ReconnectRequired` refuses replay before any keyring or provider request.
-The version-5 registry reads versions 1–4 without rewriting on read. The marker
-and credentials are not public snapshot fields.
+The version-10 account registry validates and migrates versions 1–9 when loaded;
+unsupported future versions fail closed. The renewal marker and credentials are
+not public snapshot fields. This registry version is separate from the public
+Accounts1 `serviceModelVersion`, which is currently 5.
 
 `BeginCalDav` validates app-password calendar connections for `icloud`, `yahoo`,
 `fastmail` and custom `caldav`. Presets constrain the HTTPS credential origin;

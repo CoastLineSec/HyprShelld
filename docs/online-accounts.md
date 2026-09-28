@@ -63,13 +63,30 @@ and Files connection checks remain metadata/authentication probes until a future
 consumer is separately enabled; contacts are not accessed. You do not need a
 separate HyprShelld cloud account.
 
+## What applications can use today
+
+| Connection | Available to applications now | What remains separate |
+| --- | --- | --- |
+| Shared CalDAV calendars | Calendard and compatible Evolution Data Server clients can use the exact managed calendar sources after you enable sharing. | Google and Microsoft provider-API calendars are connected but are not yet published to an event-sync consumer. |
+| Email | No mail consumer is enabled. The connection check proves only the saved provider grant or the configured IMAP and SMTP endpoints. | Message download, folders or labels, drafts, search, sending and delivery belong to the future Mail application and its data engine. |
+| Files | No file consumer, mount or offline copy is enabled. The connection check validates only the bounded provider resource or WebDAV root described on its service card. | Listing, opening, transfers, sharing, mounts, conflict handling and offline synchronization belong to the future Files application and its adapters. |
+| Experimental iCloud Drive | No file access is published. The current adapter validates only its protected service session. | Root discovery, listing, download and every write operation need separate qualification before a Files consumer may offer them. |
+
+Disabling Calendard does not pause calendar sharing, and disabling a future
+HyprShelld application must not remove an account. Use the service card's own
+sharing or disconnect control when you intend to change account access. Searchd
+does not index cloud account metadata or content merely because a connection is
+saved.
+
 ## Before connecting
 
-Browser sign-in needs a default web browser. All connections need a
-persistent keyring implementing the desktop Secret Service interface. The
-`libsecret` library is required; the library alone is not a credential vault.
-GNOME Keyring is the reference provider. An existing compatible provider can
-remain in use—do not start two competing Secret Service providers.
+Browser sign-in needs a default web browser. Connections whose credentials are
+owned by HyprShelld need a persistent keyring implementing the desktop Secret
+Service interface. The `libsecret` library is required; the library alone is
+not a credential vault. GNOME Keyring is the reference provider. An existing
+compatible provider can remain in use—do not start two competing Secret
+Service providers. Companion-owned connections, such as the Proton Drive CLI,
+keep their session in the companion's own credential store instead.
 
 Use a persistent, password-protected keyring. HyprShelld does not create a
 passwordless keyring, alter your login/PAM configuration, or fall back to a
@@ -219,12 +236,14 @@ both endpoints use the same credential, HyprShelld retains one typed keyring
 secret bound to both exact transport-qualified endpoints; otherwise each gets
 its own bound secret.
 
-**Connect email** authenticates once to IMAP and SMTP. It does not select a
-mailbox, fetch a folder list, download headers or bodies, send a test message,
-validate every possible sender address, create a mail cache, or start a
-background mail service. A successful SMTP login is not proof that a later
-message will be delivered. The saved metadata is preparation for a future mail
-consumer, not an enabled mail application.
+**Connect email** authenticates once to IMAP and SMTP. While establishing the
+IMAP connection, the mail library may inspect protocol capabilities and bounded
+namespace, subscription and `INBOX` metadata. It does not enumerate arbitrary
+mailboxes, fetch message headers or bodies, send a test message, validate every
+possible sender address, create a mail cache, or start a background mail
+service. A successful SMTP login is not proof that a later message will be
+delivered. The saved metadata is preparation for a future mail consumer, not an
+enabled mail application.
 
 Use **Check email** to repeat the same bounded authentication probes. An offline,
 TLS or authentication failure leaves the existing saved connection intact and
@@ -379,11 +398,12 @@ read [Proton's Linux Bridge guide](https://proton.me/support/bridge-for-linux).
 Both endpoints are fixed to encrypted numeric loopback (`127.0.0.1`). The exact
 certificate pin permits Bridge's local self-signed certificate without disabling
 normal certificate verification elsewhere. HyprShelld authenticates to the
-local IMAP and SMTP endpoints once; it does not list mailboxes, download messages
-or send a test message. It stores the Bridge-generated local password in the
-system keyring and stores the exact certificate fingerprint and endpoint details
-as non-secret account metadata. Bridge retains the Proton login, message cache
-and cloud credentials.
+local IMAP and SMTP endpoints once. The IMAP library may inspect bounded
+namespace, subscription and `INBOX` metadata, but it does not enumerate
+arbitrary mailboxes, fetch message content or send a test message. HyprShelld
+stores the Bridge-generated local password in the system keyring and stores the
+exact certificate fingerprint and endpoint details as non-secret account
+metadata. Bridge retains the Proton login, message cache and cloud credentials.
 
 Use **Check email** while Bridge is running to repeat version, executable,
 certificate and local endpoint checks. If Bridge changes its generated password,
@@ -540,6 +560,11 @@ exactly one service:
 | Microsoft Mail | Identity plus `Mail.ReadWrite` and `Mail.Send` | Bounded Graph mail-folder metadata; no message is read or sent. |
 | Microsoft Files | Identity plus `Files.ReadWrite` | Bounded Graph drive metadata; no file is listed or transferred. |
 | Fastmail Email | JMAP Core, Mail and Submission | JMAP session and personal Mail/Submission capabilities; no mailbox or message is read. |
+
+The access names describe the provider permission retained for that connection.
+They do not prove that every calendar, mailbox, or drive resource is writable;
+provider policy and per-resource permissions still apply. A future application
+must check the selected resource before offering a write action.
 
 Finish the browser flow with the same provider account shown in Settings. A
 different Google subject, Microsoft subject/tenant, or Fastmail personal account
@@ -774,6 +799,12 @@ an unchecked password is never saved as a successful connection.
 - **Generic IMAP/SMTP and WebDAV:** these are independent service connections.
   Successful Calendar discovery never authorizes them, and successful endpoint
   authentication never enables a mail or file consumer.
+- **ownCloud:** HyprShelld does not currently offer a branded ownCloud account
+  connection. Classic and Infinite Scale deployments have different identity
+  and service layouts, so they are not silently treated as Nextcloud. You can
+  connect a separately documented HTTPS WebDAV root through **Custom server**;
+  that verifies only the root you enter and does not infer an ownCloud identity,
+  Calendar, Email, sharing, mount, or synchronization service.
 - **Google Drive, Microsoft Files and Dropbox:** these use their native APIs,
   not a fabricated WebDAV endpoint. Experimental iCloud Drive is a separately
   identified rclone adapter, not WebDAV and not an official Apple API. No

@@ -85,6 +85,7 @@ struct Response final {
   QUrl redirect;
   bool stalled = false;
   QByteArray contentType = "application/json";
+  QByteArray retryAfter;
 };
 
 class FakeReply final : public QNetworkReply {
@@ -96,6 +97,7 @@ public:
     setHeader(QNetworkRequest::ContentTypeHeader, response.contentType);
     if (!response.nonce.isEmpty()) setRawHeader("DPoP-Nonce", response.nonce);
     if (!response.cacheControl.isEmpty()) setRawHeader("Cache-Control", response.cacheControl);
+    if (!response.retryAfter.isEmpty()) setRawHeader("Retry-After", response.retryAfter);
     if (!response.redirect.isEmpty()) setAttribute(QNetworkRequest::RedirectionTargetAttribute, response.redirect);
     if (response.error != NoError) setError(response.error, QStringLiteral("synthetic private response"));
     open(QIODevice::ReadOnly | QIODevice::Unbuffered);
@@ -346,6 +348,21 @@ private slots:
     QSignalSpy invalid(&provider, &GoogleProvider::failed);
     provider.beginService(QStringLiteral("contacts"), subject, QStringLiteral("https://accounts.google.com"));
     QCOMPARE(invalid.size(), 1); QCOMPARE(network.requests.size(), 3);
+  }
+
+  void rateLimitFailsClosedWithoutAutomaticRetry() {
+    FakeNetwork network; GoogleProvider provider(&network, options());
+    QSignalSpy failed(&provider, &GoogleProvider::failed);
+    QSignalSpy accepted(&provider, &GoogleProvider::authenticated);
+    Response limited; limited.status = 429; limited.body = "PRIVATE";
+    limited.contentType = "text/html"; limited.retryAfter = "120";
+    network.responses.enqueue(limited);
+    provider.check(account(), credential());
+    QTRY_COMPARE(failed.size(), 1);
+    QCOMPARE(failed.front().front().toString(), QStringLiteral("server-unavailable"));
+    QCOMPARE(accepted.size(), 0); QVERIFY(!provider.busy());
+    QTest::qWait(50);
+    QCOMPARE(network.requests.size(), 1);
   }
 
   void initialFlowAndRequestPolicy() {

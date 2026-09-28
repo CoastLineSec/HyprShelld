@@ -30,6 +30,7 @@ struct Response final {
   QUrl redirect;
   bool stalled = false;
   QByteArray contentType = "application/json";
+  QByteArray retryAfter;
 };
 
 class FakeReply final : public QNetworkReply {
@@ -40,6 +41,7 @@ public:
     setAttribute(QNetworkRequest::HttpStatusCodeAttribute, response.status);
     setHeader(QNetworkRequest::ContentTypeHeader, response.contentType);
     if (!response.redirect.isEmpty()) setAttribute(QNetworkRequest::RedirectionTargetAttribute, response.redirect);
+    if (!response.retryAfter.isEmpty()) setRawHeader("Retry-After", response.retryAfter);
     if (response.error != NoError) setError(response.error, QStringLiteral("PRIVATE"));
     open(QIODevice::ReadOnly | QIODevice::Unbuffered);
     if (!response.stalled) QTimer::singleShot(0, this, [this] {
@@ -212,6 +214,21 @@ private slots:
     provider.checkService(savedAccount(), foreign);
     QCOMPARE(failed.size(), 2); QCOMPARE(failed.back().front().toString(), QStringLiteral("invalid-credentials"));
     QVERIFY(network.requests.isEmpty());
+  }
+
+  void rateLimitFailsClosedWithoutAutomaticRetry() {
+    FakeNetwork network; DropboxProvider provider(&network, options());
+    QSignalSpy failed(&provider, &DropboxProvider::failed);
+    QSignalSpy authorized(&provider, &DropboxProvider::serviceAuthorized);
+    Response limited; limited.status = 429; limited.body = "PRIVATE";
+    limited.contentType = "text/html"; limited.retryAfter = "120";
+    network.responses.enqueue(limited);
+    provider.checkService(savedAccount(), credential());
+    QTRY_COMPARE(failed.size(), 1);
+    QCOMPARE(failed.front().front().toString(), QStringLiteral("server-unavailable"));
+    QCOMPARE(authorized.size(), 0); QVERIFY(!provider.busy());
+    QTest::qWait(50);
+    QCOMPARE(network.requests.size(), 1);
   }
 
   void registrationTransportAndCancellation() {
