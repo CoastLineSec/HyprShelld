@@ -167,6 +167,53 @@ private slots:
         QCOMPARE(activation.words("D-BUS Service", "Exec"), QStringList{QStringLiteral(HYPRSHELLD_INSTALL_ACCOUNTSD)});
     }
 
+    void emaildHasSeparateOptionalApplicationAndEngineLifetimes()
+    {
+        const IniFile application(QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR)
+                                  + QStringLiteral("/hyprshelld-email.service"));
+        const IniFile engine(QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR)
+                             + QStringLiteral("/hyprshelld-emaild.service"));
+        const IniFile activation(QStringLiteral(HYPRSHELLD_EMAIL1_ACTIVATION_FILE));
+        QVERIFY2(application.error().isEmpty(), qPrintable(application.error()));
+        QVERIFY2(engine.error().isEmpty(), qPrintable(engine.error()));
+        QVERIFY2(activation.error().isEmpty(), qPrintable(activation.error()));
+
+        for (const auto *unit : {&application, &engine}) {
+            QCOMPARE(unit->words("Unit", "PartOf"),
+                     QStringList{"graphical-session.target"});
+            QCOMPARE(unit->words("Unit", "After"),
+                     QStringList{"graphical-session.target"});
+            QVERIFY(unit->words("Unit", "Requires").isEmpty());
+            QVERIFY(unit->words("Unit", "Wants").isEmpty());
+            QVERIFY(!unit->hasSection("Install"));
+            QCOMPARE(unit->words("Service", "Slice"), QStringList{"app.slice"});
+            QCOMPARE(unit->words("Service", "Type"), QStringList{"dbus"});
+            QCOMPARE(unit->words("Service", "UMask"), QStringList{"0077"});
+            QCOMPARE(unit->words("Service", "TimeoutStopSec"),
+                     QStringList{"15s"});
+        }
+
+        QCOMPARE(application.words("Service", "BusName"),
+                 QStringList{"org.hyprshelld.EmailApp1"});
+        QCOMPARE(application.words("Service", "Restart"), QStringList{"no"});
+        QCOMPARE(application.words("Service", "ExecStart"),
+                 (QStringList{QStringLiteral(HYPRSHELLD_INSTALL_EMAIL),
+                              QStringLiteral("--run-service")}));
+
+        QCOMPARE(engine.words("Service", "BusName"),
+                 QStringList{"org.hyprshelld.Email1"});
+        QCOMPARE(engine.words("Service", "Restart"),
+                 QStringList{"on-failure"});
+        QCOMPARE(engine.words("Service", "ExecStart"),
+                 QStringList{QStringLiteral(HYPRSHELLD_INSTALL_EMAILD)});
+        QCOMPARE(activation.values("D-BUS Service", "Name"),
+                 QStringList{"org.hyprshelld.Email1"});
+        QCOMPARE(activation.values("D-BUS Service", "SystemdService"),
+                 QStringList{"hyprshelld-emaild.service"});
+        QCOMPARE(activation.words("D-BUS Service", "Exec"),
+                 QStringList{QStringLiteral(HYPRSHELLD_INSTALL_EMAILD)});
+    }
+
     void initTestCase()
     {
         const auto unitDirectory = QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR);

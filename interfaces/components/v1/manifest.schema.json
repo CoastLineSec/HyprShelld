@@ -73,24 +73,55 @@
   },
   "allOf": [
     {
-      "if": {
-        "properties": {
-          "id": {"const": "io.github.coastlinesec.hyprshelld.calendard"},
-          "type": {"const": "shell-application"}
+      "oneOf": [
+        {
+          "properties": {
+            "id": {"const": "io.github.coastlinesec.hyprshelld.calendard"},
+            "type": {"const": "shell-application"},
+            "runtime": {
+              "oneOf": [
+                {"$ref": "#/$defs/runtime"},
+                {"$ref": "#/$defs/calendardRuntime"}
+              ]
+            }
+          },
+          "required": ["id", "type", "runtime"]
         },
-        "required": ["id", "type"]
-      },
-      "then": {
-        "properties": {
-          "runtime": {
-            "oneOf": [
-              {"$ref": "#/$defs/runtime"},
-              {"$ref": "#/$defs/calendardRuntime"}
+        {
+          "properties": {
+            "id": {"const": "io.github.coastlinesec.hyprshelld.emaild"},
+            "type": {"const": "shell-application"},
+            "runtime": {
+              "oneOf": [
+                {"$ref": "#/$defs/runtime"},
+                {"$ref": "#/$defs/emaildRuntime"}
+              ]
+            }
+          },
+          "required": ["id", "type", "runtime"]
+        },
+        {
+          "not": {
+            "anyOf": [
+              {
+                "properties": {
+                  "id": {"const": "io.github.coastlinesec.hyprshelld.calendard"},
+                  "type": {"const": "shell-application"}
+                },
+                "required": ["id", "type"]
+              },
+              {
+                "properties": {
+                  "id": {"const": "io.github.coastlinesec.hyprshelld.emaild"},
+                  "type": {"const": "shell-application"}
+                },
+                "required": ["id", "type"]
+              }
             ]
-          }
+          },
+          "properties": {"runtime": {"$ref": "#/$defs/runtime"}}
         }
-      },
-      "else": {"properties": {"runtime": {"$ref": "#/$defs/runtime"}}}
+      ]
     },
     {
       "if": {
@@ -191,6 +222,17 @@
       "properties": {
         "kind": {"const": "process-v1"},
         "entrypoint": {"const": "hyprshelld-calendard"},
+        "arguments": {"const": ["--run-service"]}
+      }
+    },
+    "emaildRuntime": {
+      "description": "Compiled first-party Emaild only. The native validator additionally requires protected system origin, which a manifest cannot claim.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "entrypoint", "arguments"],
+      "properties": {
+        "kind": {"const": "process-v1"},
+        "entrypoint": {"const": "hyprshelld-email"},
         "arguments": {"const": ["--run-service"]}
       }
     },

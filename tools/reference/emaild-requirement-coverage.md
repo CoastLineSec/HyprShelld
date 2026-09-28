@@ -1,0 +1,130 @@
+# Emaild foundation requirement coverage
+
+This record defines the accepted boundary for Emaild's product and consumer
+foundation. It distinguishes a working application, account handoff and local
+storage lifecycle from later mailbox synchronization and sending work. A row
+marked **Implemented** has a product path and focused automated evidence.
+**Implemented prototype** identifies a bounded source path with synthetic
+coverage whose installed-system boundary still needs live qualification.
+**Implemented; source-audited** distinguishes a code-path audit from a runtime
+sentinel. **Deferred** and **Deferred safely** mean that the operation is not
+enabled; the latter also names the fail-closed boundary. **Intentionally
+unsupported** records an operation that this component must not perform.
+
+No real provider account, credential, mailbox, message or recipient was used
+for this qualification. Provider interoperability and live sign-in remain
+separate acceptance work.
+
+## Qualification baseline
+
+| Contract | Foundation baseline |
+| --- | --- |
+| Email service | `org.hyprshelld.Email1`, interface version 1 |
+| Online Accounts | Registry version 11 and service-model version 6 |
+| Local storage | Catalog schema version 4 plus isolated profile schema version 2 |
+| Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
+| Credential channel | Private, bounded AF_UNIX lease protocol version 1; no credential-returning public D-Bus method |
+
+## Automated qualification
+
+The 2026-09-28 source qualification used a clean configure and complete build.
+On the pre-schema-correction tree, the complete 233-target run passed 232 tests;
+only `calendard-manifest-schema` failed. After the identity-bound schema
+correction, that test and six affected manifest, catalog and staged-install
+gates passed 7/7. This supplies passing evidence across the inventory in two
+runs; it is not a single post-fix 233/233 run.
+
+The four Emaild visual targets passed at 100%, 125%, 150% and 200% scale and
+wrote 160 synthetic captures: two themes, five states (`mail`, `empty`, `error`,
+`preferences`, `reader`), four layouts (`wide`, `compact`, `minimum`, `rtl`),
+and four scales. Empty-state tests additionally prove that every information-
+banner child remains contained and vertically centered. Representative light-
+and dark-mode inspection found no remaining clipping or alignment defect, and
+the corrected representative view passed owner visual review. Physical keyboard,
+pointer and screen-reader interaction remain manual acceptance work.
+
+After the final source audit, a 26-test Emaild/Accounts/component/install
+integration battery passed 26/26. Following visual acceptance and the banner
+geometry regression, a clean complete rebuild passed, the expanded focused
+integration battery passed 27/27, and the functional plus four-scale visual
+battery passed 5/5. Added storage and lease regressions cover more than 64
+distinct profile retirements, fail-closed binding enumeration, paused-profile
+mutation rejection, and exact request binding for denial replies.
+
+## Product and application lifecycle
+
+| Requirement | Status | Implementation and evidence |
+| --- | --- | --- |
+| Emaild is an optional first-party application with a protected desktop entry, component record, launch gate and Searchd filtering. | **Implemented** | [application gate](../../src/application/first_party_application_gate.cpp), [Emaild component](../../data/components/io.github.coastlinesec.hyprshelld.emaild/manifest.json), [desktop entry](../../data/applications/hyprshelld-email.desktop.in), and `emaild-component` tests |
+| The visible application and background engine are separate; the window owns presentation while the engine owns authoritative local state. | **Implemented** | [Emaild application](../../src/email), [Emaild engine](../../src/emaild), systemd unit contracts, and `email-client`/`emaild-storage` tests |
+| Email1 exposes bounded snapshots, preference writes and lifecycle calls only to the accepted D-Bus authorities, rejects stale revisions and owner replacement, and never publishes credentials or provider operations. | **Implemented** | [Email1 service](../../src/emaild/email_engine_service.cpp) and `emaild-authorization`, `email-client` and `emaild-storage` tests |
+| Disabling a stopped engine still activates it for an exact generation-bound quiescence acknowledgement before configuration commits. | **Implemented** | [component configuration service](../../src/configd/component_config_service.cpp), [disable lifecycle fixture](../../tests/emaild_disable_lifecycle_test.cpp), and `emaild-disable-lifecycle` tests |
+| Startup cannot deadlock when Config1 activates Email1 to prepare disable. Email1 registers in a bounded fail-closed bootstrap state, accepts only the current Config1 owner's lifecycle calls, then validates normal authority asynchronously. | **Implemented** | [Emaild engine startup](../../src/emaild/main.cpp), [engine service](../../src/emaild/email_engine_service.cpp), and `emaild-disable-lifecycle` tests |
+| Owner loss, owner replacement, malformed acknowledgements and persistence failure fail closed without falsely reporting a completed disable. | **Implemented** | [first-party lifecycle](../../src/application/first_party_application_lifecycle.cpp), [configuration service](../../src/configd/component_config_service.cpp), and lifecycle/component tests |
+| Installed artifacts include both binaries, D-Bus activation, systemd user units, desktop metadata and the component record. | **Implemented** | [data installation](../../data/CMakeLists.txt), [source targets](../../src/CMakeLists.txt), `systemd-unit-contract`, `systemd-unit-syntax` and `staged-install` tests |
+
+## Account authority and credential boundary
+
+| Requirement | Status | Implementation and evidence |
+| --- | --- | --- |
+| Existing Email grants do not silently activate Emaild. Each account requires an explicit Emaild activation and a separate background-use choice. | **Implemented** | [Online Accounts settings](../../src/settings/OnlineAccountsPage.qml), [Accounts1 contract](../../interfaces/dbus/org.hyprshelld.Accounts1.xml), and Online Accounts QML/service tests |
+| Accountsd remains the authority for account identity, service connections, grants, credential generations, activation receipts and removal. | **Implemented** | [account store](../../src/accountsd/account_store.cpp), [accounts service](../../src/accountsd/accounts_service.cpp), and account store/service tests |
+| Emaild receives an exact typed binding with profile, account, service, adapter, receipt, generation, resource and identity identifiers; presentation labels are not authority. | **Implemented** | [consumer bridge](../../src/accountsd/email_consumer_bridge.cpp), [engine service](../../src/emaild/email_engine_service.cpp), and bridge/service/storage tests |
+| Pause first blocks new leases and profile-local mutation, then requires an exact profile/generation acknowledgement that drafts and queued work are retained. Unknown outcomes remain visible and retryable. | **Implemented** | [accounts service](../../src/accountsd/accounts_service.cpp), [Emaild storage](../../src/emaild/email_storage.cpp), and account service/storage tests |
+| Removing Emaild access cannot leave a visible ghost profile or silently delete dirty drafts, queued outbox work or unknown submissions; completed-retirement replay receipts remain bounded across long-term account churn. | **Implemented** | [consumer bridge](../../src/accountsd/email_consumer_bridge.cpp), [engine retirement](../../src/emaild/email_engine_service.cpp), and removal/retention/churn tests |
+| Public D-Bus, QML, configuration, registry data and Emaild durable storage contain no credential material. | **Implemented** | [lease server](../../src/accountsd/email_credential_lease_server.cpp), [lease client](../../src/emaild/email_credential_lease_client.cpp), and secret-sentinel service/storage/client tests |
+| Emaild process arguments, environment and logging paths neither accept nor emit credential material. | **Implemented; source-audited** | Emaild entrypoints and error/reporting paths accept only non-secret identifiers; installed process inspection remains a manual gate. |
+| Password credentials cross only a mode-0600 private socket after a fresh challenge, bounded frame validation, exact request/receipt/generation admission, peer UID/PID/executable/unit/cgroup/invocation checks and replay rejection. Grants and denials are bound to the in-flight request. | **Implemented prototype** | [private protocol](../../src/email_credential_lease_protocol.h), [lease server](../../src/accountsd/email_credential_lease_server.cpp), [lease client](../../src/emaild/email_credential_lease_client.cpp), and synthetic credential-lease tests; root-owned installed peer evidence remains unqualified. |
+| Refresh tokens leave accountsd or are substituted for a short-lived provider access token. | **Intentionally unsupported** | Native API token minting belongs to each accepted provider adapter. The foundation lease server denies an API lease rather than exposing a refresh credential. |
+
+## Storage and local state
+
+| Requirement | Status | Implementation and evidence |
+| --- | --- | --- |
+| Emaild uses one private catalog and one private SQLite database per profile, rejects unsafe locations and isolates a corrupt profile. | **Implemented** | [Emaild storage](../../src/emaild/email_storage.cpp) and storage tests |
+| Preferences use complete revisioned snapshots and stale writes cannot overwrite a concurrent save. | **Implemented** | [Email1 service](../../src/emaild/email_engine_service.cpp), [UI client](../../src/email/email_client.cpp), and client/storage tests |
+| Catalog/profile migration, WAL recovery and restart preserve a valid last state or fail closed. | **Implemented** | [Emaild storage](../../src/emaild/email_storage.cpp) and migration/crash/recovery storage tests |
+| Disable, pause and profile retirement preserve dirty drafts, queued outbox work, unknown submission outcomes and pending local mutations. | **Implemented** | [storage barriers](../../src/emaild/email_storage.cpp) and storage/lifecycle tests |
+| Folder, message, MIME and synchronization stores are populated, and mail is indexed. | **Deferred** | The schema contains unpopulated folder/message/MIME/synchronization tables, but no full-text index. Adapter-backed population and any accepted indexing path belong to later work. |
+
+## Visible application
+
+| Requirement | Status | Implementation and evidence |
+| --- | --- | --- |
+| Wide windows use an authored three-pane shell; compact windows use page navigation without presenting a mock inbox as real data. | **Implemented** | [Emaild view](../../src/email/EmailView.qml), QML functional tests and Emaild visual matrices |
+| A new installation and a connected-but-unsynchronized profile explain the real state and provide a route to Online Accounts. | **Implemented** | [empty state](../../src/email/EmailView.qml), [UI client](../../src/email/email_client.cpp), and QML/client tests |
+| The Email1 snapshot is strictly parsed and private account/connection/receipt identifiers are removed before QML presentation. | **Implemented** | [UI client](../../src/email/email_client.cpp) and `email-client` malformed/owner-replacement/sentinel cases |
+| Density and reading-pane preferences save to Email1; an unsaved dialog cannot be discarded accidentally. | **Implemented** | [preferences dialog](../../src/email/EmailPreferences.qml), [UI client](../../src/email/email_client.cpp), and QML/client tests |
+| Light/dark, LTR/RTL, compact/wide, minimum-size and 100/125/150/200% scale states can be constructed and captured under the generic Qt theme. | **Implemented; automated matrix and owner visual review passed** | [visual matrix](../../tests/visual/tst_email_visual.qml), QML functional geometry assertions and generated capture inspection |
+| Production mailbox-backed reading, remote images, attachments, composition, sending, notifications, spam actions, search and calendar handoff work. | **Deferred** | Fixture QML can render and filter synthetic plain-text rows, but production Email1 publishes no folder or message data and exposes no provider operation. These features require the adapter, MIME/rendering, composer, delivery and desktop-integration work. |
+
+## Adapter operation matrix
+
+| Adapter | Foundation binding | Credential prototype | Mailbox operations |
+| --- | --- | --- | --- |
+| IMAP/SMTP | **Implemented** typed binding and explicit activation | **Implemented prototype** for exact incoming/outgoing password roles | **Deferred**: no connect, folder listing, sync, mutation or send |
+| Proton Mail Bridge | **Implemented** typed binding to the qualified local companion record | **Implemented prototype** through the shared resolver; companion and lease halves have separate synthetic tests, while a combined Bridge lease fixture remains pending | **Deferred**: no Bridge mail session, sync or send |
+| Gmail API | **Implemented** typed binding | **Deferred safely**: refresh credentials never leave accountsd; access-token minting is not in this slice | **Deferred**: no history, labels, messages, drafts or send |
+| Microsoft Graph Mail | **Implemented** typed binding | **Deferred safely**: refresh credentials never leave accountsd; access-token minting is not in this slice | **Deferred**: no delta, folders, messages, drafts or send |
+| Fastmail JMAP Mail | **Implemented** typed binding | **Deferred safely**: no JMAP access-token/password adapter consumes a lease yet | **Deferred**: no state sync, mailboxes, messages, drafts or send |
+
+## Acceptance boundary
+
+Synthetic tests use temporary storage, private D-Bus sessions, reserved example
+identities and controlled fake secrets. They do not qualify a provider, a real
+Secret Service session, installed-system peer evidence, network behavior or
+mail correctness.
+
+Foundation-level manual acceptance still covers physical interaction and
+accessibility review; installed desktop/Searchd/component activation; real
+systemd-user lifecycle behavior; root-owned installed peer-evidence validation
+for the private lease with a safe synthetic credential when separately
+authorized; and a real Secret Service/keyring round trip when separately
+authorized.
+
+Authorized live acceptance of mailbox/provider operations begins only after an
+adapter implements the claimed operation. It must separately cover sign-in/MFA,
+keyring lock and rotation, provider revocation, initial and incremental
+synchronization, offline changes, multi-account isolation, send outcome
+certainty, pause/removal races and cleanup. A successful foundation test is not
+evidence that Emaild has read or sent mail.

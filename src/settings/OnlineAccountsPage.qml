@@ -27,6 +27,11 @@ Page {
     readonly property bool registeredServicesAvailable: serviceModelVersion >= 3
     readonly property bool companionServicesAvailable: serviceModelVersion >= 4
     readonly property bool experimentalServicesAvailable: serviceModelVersion >= 5
+    readonly property bool emailConsumerAvailable: serviceModelVersion >= 6
+    property bool emaildComponentAvailable: false
+    property bool emaildComponentEnabled: false
+    readonly property bool emaildActivationAllowed: emaildComponentAvailable
+        && emaildComponentEnabled
     property bool busy: false
     property var accounts: []
     property string errorText: ""
@@ -68,6 +73,8 @@ Page {
         string outgoingLogin, string outgoingPassword)
     signal emailCheckRequested(string accountId)
     signal emailDisconnectRequested(string accountId)
+    signal emailConsumerStateRequested(string accountId, string activationState,
+                                       bool backgroundEnabled)
     signal filesConnectRequested(string accountId, string provider, string server,
                                  string loginName, string appPassword)
     signal filesCheckRequested(string accountId)
@@ -261,9 +268,12 @@ Page {
         if (service.validation === "offline") return qsTr("Server unavailable · connection retained");
         if (service.validation === "blocked") return qsTr("Connection blocked");
         if (service.validation === "failed") return qsTr("Connection needs attention");
-        if (service.consumerState === "starting") return qsTr("Enabling sharing…");
-        if (service.consumerState === "pausing") return qsTr("Pausing sharing…");
-        if (service.consumerState === "pause-unconfirmed") return qsTr("Sharing pause not confirmed");
+        if (service.consumerState === "starting") return name === "email"
+            ? qsTr("Enabled for Emaild") : qsTr("Enabling sharing…");
+        if (service.consumerState === "pausing") return name === "email"
+            ? qsTr("Pausing Emaild…") : qsTr("Pausing sharing…");
+        if (service.consumerState === "pause-unconfirmed") return name === "email"
+            ? qsTr("Emaild pause not confirmed") : qsTr("Sharing pause not confirmed");
         if (service.consumerState === "backend-unavailable") return qsTr("Connected · sharing unavailable");
         if (service.consumerState === "vault-locked") return qsTr("Connected · keyring locked");
         if (service.consumerState === "reconnect-required") return qsTr("Reconnect required");
@@ -274,7 +284,8 @@ Page {
         if (service.consumerState === "active" && service.syncHealth === "offline") return qsTr("Available · sync offline");
         if (service.consumerState === "active" && service.syncHealth === "blocked") return qsTr("Available · sync blocked");
         if (service.consumerState === "active") return qsTr("Available to applications");
-        if (service.consumerState === "paused") return qsTr("Connected · sharing paused");
+        if (service.consumerState === "paused") return name === "email"
+            ? qsTr("Connected · Emaild paused") : qsTr("Connected · sharing paused");
         if (name === "calendar" && service.consumerState === "unavailable"
                 && service.authorization === "authorized") return qsTr("Connected · sharing unavailable");
         if (service.authorization === "authorized" && service.validation === "valid")
@@ -323,6 +334,24 @@ Page {
     function emailServiceSummary(account, service) {
         if (!service) return qsTr("Email service details are unavailable for this saved account.");
         if (serviceImplemented(service)) {
+            if (emailConsumerAvailable && service.authorization === "authorized") {
+                if (!emaildComponentAvailable)
+                    return qsTr("Emaild component status is unavailable. This account's saved Email permission is unchanged.");
+                if (!emaildComponentEnabled)
+                    return qsTr("Emaild is turned off under Components. This account's saved Email permission and retained local work are unchanged.");
+                if (service.activationState === "active")
+                    return service.backgroundEnabled
+                        ? qsTr("Emaild is enabled and may run in the background. Mailbox synchronization has not started, and no mailbox metadata has been requested yet.")
+                        : qsTr("Emaild is enabled for foreground use. Background operation is off, mailbox synchronization has not started, and no mailbox metadata has been requested yet.");
+                if (service.activationState === "paused")
+                    return qsTr("Emaild access is paused. The Online Account authorization remains saved; any retained local mail state stays on this computer, and this Settings view did not read mailbox metadata.");
+                if (service.activationState === "pausing")
+                    return qsTr("Emaild is safely pausing this account. New access is already blocked while local drafts, queued work and any other retained state are checked.");
+                if (service.activationState === "pause-unconfirmed")
+                    return qsTr("New Emaild credential leases are blocked, but Emaild did not confirm a safe pause barrier. Drafts, outbox entries and any retained local mail state remain stored. Retry pause or removal before disconnecting Email access.");
+                if (service.activationState === "off-retained")
+                    return qsTr("Emaild access is off. Protected local drafts, queued work or other retained local state remain, so the provider Email authorization cannot be disconnected yet. Retry safe removal after reviewing the retained work, or resume the account.");
+            }
             if (account && officialCompanion(account.email)) return service.authorization === "not-authorized"
                 ? qsTr("Link an existing Proton Mail Bridge connection. Bridge keeps ownership of the Proton cloud session.")
                 : qsTr("Bridge's local encrypted IMAP and SMTP endpoints were authenticated without reading messages or sending mail. Bridge remains the cloud-session owner.");
@@ -332,7 +361,9 @@ Page {
                 ? browserService(account, "email")
                     ? qsTr("Authorize Email independently in your provider. Calendar and Files access remain unchanged.")
                     : qsTr("Connect encrypted IMAP and SMTP independently from Calendar and Files.")
-                : qsTr("The saved endpoints were authenticated without reading messages or sending mail. No mail application or background mail service was enabled.");
+                : emailConsumerAvailable
+                    ? qsTr("The saved Email connection is ready for Emaild and off by default. No mailbox metadata or messages were downloaded, and no background activity was started.")
+                    : qsTr("The saved endpoints were authenticated without reading messages or sending mail. No mail application or background mail service was enabled.");
         }
         if (!account) return qsTr("Email access is unavailable in this build.");
         switch (account.provider) {
@@ -900,6 +931,98 @@ Page {
                                 textFormat: Text.PlainText
                                 color: ShellTheme.onSurfaceMuted
                                 wrapMode: Text.Wrap
+                            }
+                            Label {
+                                objectName: "onlineAccountsEmaildPolicy"
+                                Layout.fillWidth: true
+                                visible: Boolean(root.emailConsumerAvailable && root.selectedAccount
+                                    && root.selectedAccount.email && root.selectedEmailService)
+                                text: {
+                                    const service = root.selectedEmailService;
+                                    if (!root.emaildComponentAvailable)
+                                        return qsTr("Emaild component status unavailable · account permission unchanged");
+                                    if (!root.emaildComponentEnabled)
+                                        return qsTr("Emaild component off · enable it under Components");
+                                    if (!service || service.activationState === "off")
+                                        return qsTr("Emaild · off by default · mailbox metadata not requested");
+                                    if (service.activationState === "off-retained")
+                                        return qsTr("Emaild · off · local mail data retained");
+                                    if (service.activationState === "paused")
+                                        return qsTr("Emaild · paused safely");
+                                    if (service.activationState === "pausing")
+                                        return qsTr("Emaild · pausing safely");
+                                    if (service.activationState === "pause-unconfirmed")
+                                        return qsTr("Emaild · fail-closed · pause not confirmed · retry required");
+                                    return service.backgroundEnabled
+                                        ? qsTr("Emaild · enabled · background operation allowed")
+                                        : qsTr("Emaild · enabled · foreground only");
+                                }
+                                textFormat: Text.PlainText
+                                color: ShellTheme.onSurfaceMuted
+                                font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                            }
+                            CheckBox {
+                                objectName: "onlineAccountsEmaildBackground"
+                                Layout.fillWidth: true
+                                visible: Boolean(root.emailConsumerAvailable && root.selectedEmailService
+                                    && root.selectedEmailService.activationState === "active")
+                                text: qsTr("Allow Emaild to run in the background")
+                                checked: Boolean(root.selectedEmailService
+                                    && root.selectedEmailService.backgroundEnabled)
+                                enabled: root.selectedUsable && root.emaildActivationAllowed
+                                onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                                onClicked: if (enabled) root.emailConsumerStateRequested(
+                                    root.selectedAccountId, "active", checked)
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                visible: Boolean(root.emailConsumerAvailable && root.selectedAccount
+                                    && root.selectedAccount.email && root.selectedEmailService)
+                                Button {
+                                    objectName: "onlineAccountsEmaildEnable"
+                                    visible: Boolean(root.selectedEmailService
+                                        && root.selectedEmailService.activationState !== "active"
+                                        && root.selectedEmailService.activationState !== "pausing")
+                                    text: root.selectedEmailService
+                                        && (root.selectedEmailService.activationState === "paused"
+                                            || root.selectedEmailService.activationState === "pause-unconfirmed")
+                                        ? qsTr("Resume in Emaild") : qsTr("Enable in Emaild")
+                                    implicitHeight: 44
+                                    enabled: root.selectedUsable && root.emaildActivationAllowed
+                                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                                    onClicked: if (enabled) root.emailConsumerStateRequested(
+                                        root.selectedAccountId, "active", false)
+                                }
+                                Button {
+                                    objectName: "onlineAccountsEmaildPause"
+                                    visible: Boolean(root.selectedEmailService
+                                        && (root.selectedEmailService.activationState === "active"
+                                            || root.selectedEmailService.activationState === "pause-unconfirmed"))
+                                    text: root.selectedEmailService
+                                        && root.selectedEmailService.activationState === "pause-unconfirmed"
+                                        ? qsTr("Retry pause") : qsTr("Pause Emaild")
+                                    implicitHeight: 44
+                                    enabled: root.selectedUsable && root.emaildActivationAllowed
+                                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                                    onClicked: if (enabled) root.emailConsumerStateRequested(
+                                        root.selectedAccountId, "paused", false)
+                                }
+                                Button {
+                                    objectName: "onlineAccountsEmaildRemove"
+                                    visible: Boolean(root.selectedEmailService
+                                        && root.selectedEmailService.activationState !== "off"
+                                        && root.selectedEmailService.activationState !== "pausing")
+                                    text: root.selectedEmailService
+                                        && root.selectedEmailService.activationState === "off-retained"
+                                        ? qsTr("Retry safe removal") : qsTr("Remove from Emaild")
+                                    implicitHeight: 44
+                                    enabled: root.selectedUsable && root.emaildActivationAllowed
+                                    onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                                    onClicked: if (enabled) root.emailConsumerStateRequested(
+                                        root.selectedAccountId, "off", false)
+                                }
                             }
                             Flow {
                                 Layout.fillWidth: true

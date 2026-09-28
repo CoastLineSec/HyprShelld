@@ -70,6 +70,24 @@
          connection is independent from an iCloud account's Calendar and Email
          services.
 
+         serviceModelVersion 6 adds a distinct version-1 Emaild consumer
+         binding to each Email service projection. consumerProfileId,
+         consumerAdapter, consumerBindingReceipt and consumerGeneration are
+         opaque, non-secret coordination values; activationState is off, active,
+         pausing, paused, pause-unconfirmed or off-retained; backgroundEnabled records
+         explicit user policy; and
+         mailboxMetadataState is not-requested until a bounded Emaild consumer
+         performs discovery. An existing Email connection migrates with
+         activationState off. The projection never contains a credential or a
+         vault generation. consumerState starting means activation is durably
+         requested, not that background work or synchronization was observed.
+         pausing has already stopped new credential leases. pause-unconfirmed
+         is a durable fail-closed state: Emaild did not prove its
+         generation-bound quiescence barrier, so retry is required before the
+         Email authorization can be disconnected. off-retained means Emaild
+         access is disabled and hidden while protected local work prevents the
+         binding from being deleted; re-enable reuses that profile.
+
          Known fields are closed and type checked. Unknown additional members or
          service names are additive: consumers ignore them and must not expose
          them as trusted fields. Missing or malformed known members are
@@ -231,6 +249,26 @@
     <method name="DisconnectEmail">
       <arg name="requestId" type="s" direction="in"/>
       <arg name="accountId" type="s" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
+    <!-- Explicitly activate, pause or remove this account's separate Emaild
+         consumer binding. Existing Email authorizations default to off.
+         backgroundEnabled is accepted only with active. Active-to-pause/remove
+         first persists pausing without rotating the current receipt, asks
+         Emaild to checkpoint the exact receipt, and rotates/finalizes only
+         after an exact generation-bound acknowledgement. Timeout, owner loss,
+         malformed acknowledgement or unsafe pending work retains a retryable
+         pause-unconfirmed binding. Removing a safely paused profile returns
+         emaild-work-retained when protected drafts, queued mail, mutations or
+         cached data require the binding to remain as off-retained; provider
+         Email authorization then remains non-disconnectable until a later
+         exact retry removes the empty profile. This method does not retrieve
+         mailbox metadata or claim synchronization. -->
+    <method name="SetEmailConsumerState">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="accountId" type="s" direction="in"/>
+      <arg name="activationState" type="s" direction="in"/>
+      <arg name="backgroundEnabled" type="b" direction="in"/>
       <arg name="accepted" type="b" direction="out"/>
     </method>
     <!-- Files setup reads OPTIONS and depth-zero PROPFIND metadata from one

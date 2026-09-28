@@ -36,6 +36,8 @@ constexpr auto calendardInitialPackageDigest =
     "37a1e016796a77731789bf3fd89f6c69a59cb614c7a6ab6d95995e4207debd1f";
 constexpr auto calendardViewsPackageDigest =
     "5bb3610f39bdbbcaabf4e26998efc8f1d34ff7860f39af9b3a4a47239e14b1dc";
+constexpr auto emaildInitialPackageDigest =
+    "39c35b6b5caad8944041dc4e383c967bc6f24ddda9103d82cf26c2a22ee7a92c";
 
 enum class FileStatus {
     Missing,
@@ -451,6 +453,24 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
         });
         next.revision = current.revision + 1;
     }
+    const auto emaildId = QString::fromLatin1(Components::emaildComponentId);
+    const auto emaildCatalog = catalog.entries.constFind(emaildId);
+    const bool currentEmaild = emaildCatalog != catalog.entries.cend()
+        && emaildCatalog->packageDigest == QLatin1StringView(emaildInitialPackageDigest)
+        && emaildCatalog->origin == Components::ComponentOrigin::System
+        && emaildCatalog->type == Components::ComponentType::ShellApplication
+        && emaildCatalog->runtimeKind == Components::RuntimeKind::ProcessV1
+        && emaildCatalog->activationSupported;
+    if (!next.components.contains(emaildId)
+        && currentEmaild
+        && current.revision < std::numeric_limits<quint64>::max()) {
+        next.components.insert(emaildId, {
+            .packageDigest = emaildCatalog->packageDigest,
+            .enabled = true,
+            .settings = Components::emaildDefaultSettings(),
+        });
+        next.revision = current.revision + 1;
+    }
     if (next == current) {
         return std::nullopt;
     }
@@ -610,6 +630,9 @@ bool protectedDefaultMatchesCatalog(
     const auto calendardId = QString::fromLatin1(Components::calendardComponentId);
     const auto calendardDesired = state.components.constFind(calendardId);
     const auto calendardCatalog = catalog.entries.constFind(calendardId);
+    const auto emaildId = QString::fromLatin1(Components::emaildComponentId);
+    const auto emaildDesired = state.components.constFind(emaildId);
+    const auto emaildCatalog = catalog.entries.constFind(emaildId);
     const auto timeId = QString::fromLatin1(Components::timeComponentId);
     const auto timeInstanceId = QString::fromLatin1(Components::timeDefaultInstanceId);
     const auto timeDesired = state.components.constFind(timeId);
@@ -636,6 +659,9 @@ bool protectedDefaultMatchesCatalog(
     if (calendardDesired == state.components.cend()
         || calendardCatalog == catalog.entries.cend()
         || calendardDesired->packageDigest != calendardCatalog->packageDigest
+        || emaildDesired == state.components.cend()
+        || emaildCatalog == catalog.entries.cend()
+        || emaildDesired->packageDigest != emaildCatalog->packageDigest
         || timeDesired == state.components.cend()
         || timeCatalog == catalog.entries.cend()
         || timeDesired->packageDigest != timeCatalog->packageDigest
@@ -665,10 +691,13 @@ bool protectedDefaultMatchesCatalog(
     const auto layout = state.bars.constFind(QString::fromLatin1(
         Components::defaultBarLayoutId
     ));
-    if (state.revision != 0 || state.components.size() != 4
+    if (state.revision != 0 || state.components.size() != 5
         || !calendardDesired->enabled
         || !calendardDesired->grantedCapabilities.isEmpty()
         || calendardDesired->settings != Components::calendardDefaultSettings()
+        || !emaildDesired->enabled
+        || !emaildDesired->grantedCapabilities.isEmpty()
+        || emaildDesired->settings != Components::emaildDefaultSettings()
         || !timeDesired->enabled
         || !timeDesired->grantedCapabilities.isEmpty()
         || !timeDesired->settings.isEmpty()

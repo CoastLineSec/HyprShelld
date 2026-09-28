@@ -10,7 +10,10 @@ from jsonschema import Draft202012Validator
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENTS = ROOT / "data/components"
 SCHEMA = json.loads((ROOT / "interfaces/components/v1/manifest.schema.json").read_text())
-MANIFEST = json.loads((COMPONENTS / "io.github.coastlinesec.hyprshelld.calendard/manifest.json").read_text())
+MANIFESTS = {
+    "calendard": json.loads((COMPONENTS / "io.github.coastlinesec.hyprshelld.calendard/manifest.json").read_text()),
+    "emaild": json.loads((COMPONENTS / "io.github.coastlinesec.hyprshelld.emaild/manifest.json").read_text()),
+}
 
 
 class CalendardManifestSchemaTest(unittest.TestCase):
@@ -23,24 +26,33 @@ class CalendardManifestSchemaTest(unittest.TestCase):
 
     def test_native_executable_exception_is_identity_scoped(self):
         validator = Draft202012Validator(SCHEMA)
-        for change in ("id", "type", "entrypoint", "arguments", "factory", "origin"):
-            manifest = deepcopy(MANIFEST)
-            if change == "id":
-                manifest["id"] = "org.example.calendar"
-            elif change == "type":
-                manifest["type"] = "shell-service"
-            elif change == "origin":
-                manifest["origin"] = "system"
-            else:
-                manifest["runtime"][change] = {
-                    "entrypoint": "other-executable", "arguments": ["--other"],
-                    "factory": "arbitrary",
-                }[change]
-            with self.subTest(change=change):
+        for application, original in MANIFESTS.items():
+            for change in ("id", "type", "entrypoint", "arguments", "factory", "origin"):
+                manifest = deepcopy(original)
+                if change == "id":
+                    manifest["id"] = f"org.example.{application}"
+                elif change == "type":
+                    manifest["type"] = "shell-service"
+                elif change == "origin":
+                    manifest["origin"] = "system"
+                else:
+                    manifest["runtime"][change] = {
+                        "entrypoint": "other-executable", "arguments": ["--other"],
+                        "factory": "arbitrary",
+                    }[change]
+                with self.subTest(application=application, change=change):
+                    self.assertFalse(validator.is_valid(manifest))
+
+    def test_protected_id_cannot_select_the_other_application_executable(self):
+        validator = Draft202012Validator(SCHEMA)
+        for application, other in (("calendard", "emaild"), ("emaild", "calendard")):
+            manifest = deepcopy(MANIFESTS[application])
+            manifest["id"] = MANIFESTS[other]["id"]
+            with self.subTest(application=application, claimed_identity=other):
                 self.assertFalse(validator.is_valid(manifest))
 
     def test_third_party_process_still_requires_payload_path(self):
-        manifest = deepcopy(MANIFEST)
+        manifest = deepcopy(MANIFESTS["calendard"])
         manifest["id"] = "org.example.calendar"
         manifest["runtime"]["entrypoint"] = "payload/calendar"
         Draft202012Validator(SCHEMA).validate(manifest)

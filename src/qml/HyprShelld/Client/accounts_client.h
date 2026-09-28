@@ -97,6 +97,9 @@ public:
                                        const QString &outgoingLogin, const QString &outgoingPassword);
     Q_INVOKABLE void checkEmail(const QString &accountId);
     Q_INVOKABLE void disconnectEmail(const QString &accountId);
+    Q_INVOKABLE void setEmailConsumerState(const QString &accountId,
+                                           const QString &activationState,
+                                           bool backgroundEnabled);
     Q_INVOKABLE void connectFiles(const QString &accountId, const QString &provider,
                                   const QString &server, const QString &loginName,
                                   const QString &appPassword);

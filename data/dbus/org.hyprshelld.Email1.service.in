@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.hyprshelld.Email1
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-emaild
+SystemdService=hyprshelld-emaild.service

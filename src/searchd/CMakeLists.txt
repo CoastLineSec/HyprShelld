@@ -142,6 +142,7 @@ target_link_libraries(
     PUBLIC
         hyprshelld-searchd-core
     PRIVATE
+        hyprshelld-application-gate
         PkgConfig::Gio
 )
 

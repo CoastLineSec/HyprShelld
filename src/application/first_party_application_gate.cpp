@@ -9,6 +9,7 @@
 #include <QDBusServiceWatcher>
 #include <QDBusObjectPath>
 #include <QJsonDocument>
+#include <array>
 #include <functional>
 
 namespace HyprShelld {
@@ -19,6 +20,57 @@ constexpr auto configInterface = "org.hyprshelld.ComponentConfig1";
 constexpr auto managerBus = "org.hyprshelld.ComponentManager1";
 constexpr auto managerPath = "/org/hyprshelld/ComponentManager1";
 constexpr int timeout = 3000;
+constexpr std::array protectedApplications{
+    FirstPartyApplication::Calendard,
+    FirstPartyApplication::Emaild,
+};
+constexpr std::array descriptors{
+    FirstPartyApplicationDescriptor{
+        FirstPartyApplication::Calendard,
+        calendardId,
+        "Calendard",
+        Components::calendardComponentEntrypoint,
+        "hyprshelld-calendard.service",
+        calendardBus,
+        calendardPath,
+        "io.github.CoastLineSec.HyprShelld.Calendard.desktop",
+    },
+    FirstPartyApplicationDescriptor{
+        FirstPartyApplication::Emaild,
+        emaildId,
+        "Emaild",
+        Components::emaildComponentEntrypoint,
+        "hyprshelld-email.service",
+        emaildBus,
+        emaildPath,
+        "io.github.CoastLineSec.HyprShelld.Email.desktop",
+    },
+};
+constexpr std::array calendardDisableEndpoints{
+    FirstPartyApplicationEndpoint{
+        calendardBus,
+        calendardPath,
+        calendardBus,
+        "Calendard",
+        FirstPartyDisableProtocol::ApplicationBooleanV1,
+    },
+};
+constexpr std::array emaildDisableEndpoints{
+    FirstPartyApplicationEndpoint{
+        emaildBus,
+        emaildPath,
+        emaildBus,
+        "Emaild application",
+        FirstPartyDisableProtocol::ApplicationBooleanV1,
+    },
+    FirstPartyApplicationEndpoint{
+        "org.hyprshelld.Email1",
+        "/org/hyprshelld/Email1",
+        "org.hyprshelld.Email1",
+        "Emaild engine",
+        FirstPartyDisableProtocol::EmailEngineRetainedWorkV1,
+    },
+};
 QDBusMessage propertiesCall(const QString &owner = QString::fromLatin1(configBus))
 {
     auto call = QDBusMessage::createMethodCall(owner,
@@ -31,11 +83,13 @@ QDBusMessage snapshotCall(const QString &owner)
     return QDBusMessage::createMethodCall(owner, QString::fromLatin1(configPath),
         QString::fromLatin1(configInterface), QStringLiteral("GetSnapshot"));
 }
-QDBusMessage componentCall(const QString &digest, const QString &owner = QString::fromLatin1(managerBus))
+QDBusMessage componentCall(const FirstPartyApplication application, const QString &digest,
+    const QString &owner = QString::fromLatin1(managerBus))
 {
+    const auto &descriptor = firstPartyApplicationDescriptor(application);
     auto call = QDBusMessage::createMethodCall(owner,
         QString::fromLatin1(managerPath), QString::fromLatin1(managerBus), QStringLiteral("GetComponent"));
-    call << QString::fromLatin1(calendardId) << digest;
+    call << QString::fromLatin1(descriptor.componentId) << digest;
     return call;
 }
 QDBusMessage ownerCall(const QString &service)
@@ -85,9 +139,10 @@ void resolveOwnerAsync(const QDBusConnection &connection, const QString &service
             });
         });
 }
-ApplicationAvailability unavailable()
+ApplicationAvailability unavailable(const FirstPartyApplication application)
 {
-    return {.error = QStringLiteral("Calendard is unavailable. Check that HyprShelld's configuration and component services are running.")};
+    return {.error = QStringLiteral("%1 is unavailable. Check that HyprShelld's configuration and component services are running.")
+        .arg(QString::fromLatin1(firstPartyApplicationDescriptor(application).displayName))};
 }
 bool sameProperties(const QVariantMap &a, const QVariantMap &b)
 {
@@ -97,10 +152,41 @@ bool sameProperties(const QVariantMap &a, const QVariantMap &b)
 }
 }
 
-ApplicationAvailability decodeCalendardAvailability(const QVariantMap &properties,
+const FirstPartyApplicationDescriptor &firstPartyApplicationDescriptor(
+    const FirstPartyApplication application)
+{
+    switch (application) {
+    case FirstPartyApplication::Calendard:
+        return descriptors[0];
+    case FirstPartyApplication::Emaild:
+        return descriptors[1];
+    }
+    Q_UNREACHABLE_RETURN(descriptors[0]);
+}
+
+std::span<const FirstPartyApplication> firstPartyApplications()
+{
+    return protectedApplications;
+}
+
+std::span<const FirstPartyApplicationEndpoint> firstPartyApplicationDisableEndpoints(
+    const FirstPartyApplication application)
+{
+    switch (application) {
+    case FirstPartyApplication::Calendard:
+        return calendardDisableEndpoints;
+    case FirstPartyApplication::Emaild:
+        return emaildDisableEndpoints;
+    }
+    Q_UNREACHABLE_RETURN(std::span<const FirstPartyApplicationEndpoint>{});
+}
+
+ApplicationAvailability decodeApplicationAvailability(const FirstPartyApplication application,
+    const QVariantMap &properties,
     const QDBusMessage &snapshot, const QDBusMessage &component)
 {
-    auto result = unavailable();
+    const auto &descriptor = firstPartyApplicationDescriptor(application);
+    auto result = unavailable(application);
     const auto s = snapshot.arguments();
     const auto c = component.arguments();
     if (properties.value(QStringLiteral("Available")).metaType().id() != QMetaType::Bool
@@ -120,7 +206,7 @@ ApplicationAvailability decodeCalendardAvailability(const QVariantMap &propertie
         || c[12].toString() != QStringLiteral("1.0")
         || c[13].toString() != QStringLiteral("process-v1")
         || !c[14].toString().isEmpty()
-        || c[15].toString() != QStringLiteral("hyprshelld-calendard")
+        || c[15].toString() != QString::fromLatin1(descriptor.entrypoint)
         || qdbus_cast<QStringList>(c[16]) != QStringList{QStringLiteral("--run-service")}
         || !qdbus_cast<QStringList>(c[18]).isEmpty()
         || !qdbus_cast<QStringList>(c[20]).isEmpty()
@@ -131,69 +217,101 @@ ApplicationAvailability decodeCalendardAvailability(const QVariantMap &propertie
     if (!schema) return result;
     Components::ConfigurationCatalog catalog;
     catalog.digest = s[2].toString();
-    catalog.entries.insert(QString::fromLatin1(calendardId), {
+    catalog.entries.insert(QString::fromLatin1(descriptor.componentId), {
         .packageDigest = c[22].toString(), .type = Components::ComponentType::ShellApplication,
         .origin = Components::ComponentOrigin::System, .settingsSchema = *schema.value,
         .componentApiVersion = QStringLiteral("1.0"), .runtimeKind = Components::RuntimeKind::ProcessV1,
         .activationSupported = true});
     const auto parsed = Components::parseComponentConfiguration(s[0].toByteArray(), catalog);
     if (!parsed || parsed.value->revision != s[1].toULongLong()) return result;
-    const auto found = parsed.value->components.constFind(QString::fromLatin1(calendardId));
+    const auto found = parsed.value->components.constFind(QString::fromLatin1(descriptor.componentId));
     if (found == parsed.value->components.cend() || found->packageDigest != c[22].toString()
-        || !Components::isValidCalendardSettings(found->settings)) return result;
+        || (application == FirstPartyApplication::Calendard
+                ? !Components::isValidCalendardSettings(found->settings)
+                : !Components::isValidEmaildSettings(found->settings))) return result;
     result.available = true;
     result.enabled = found->enabled;
+    result.revision = parsed.value->revision;
     result.packageDigest = found->packageDigest;
     result.settings = found->settings.toVariantMap();
-    result.error = found->enabled ? QString() : QStringLiteral("Calendard is disabled. Enable it in Settings → Components → Shell Applications.");
+    result.error = found->enabled ? QString()
+        : QStringLiteral("%1 is disabled. Enable it in Settings → Components → Shell Applications.")
+              .arg(QString::fromLatin1(descriptor.displayName));
     return result;
 }
 
-ApplicationAvailability readCalendardAvailability(const QDBusConnection &connection)
+ApplicationAvailability decodeCalendardAvailability(const QVariantMap &properties,
+    const QDBusMessage &snapshot, const QDBusMessage &component)
 {
-    if (!connection.isConnected()) return unavailable();
+    return decodeApplicationAvailability(FirstPartyApplication::Calendard,
+        properties, snapshot, component);
+}
+
+ApplicationAvailability readApplicationAvailability(const FirstPartyApplication application,
+    const QDBusConnection &connection)
+{
+    if (!connection.isConnected()) return unavailable(application);
     const auto configOwner = resolveOwner(connection, QString::fromLatin1(configBus), propertiesCall());
-    if (configOwner.isEmpty()) return unavailable();
+    if (configOwner.isEmpty()) return unavailable(application);
     const auto initial = connection.call(propertiesCall(configOwner), QDBus::Block, timeout);
     const QDBusReply<QVariantMap> properties(initial);
-    if (!properties.isValid()) return unavailable();
+    if (!properties.isValid()) return unavailable(application);
     const auto digest = properties.value().value(QStringLiteral("CatalogDigest")).toString();
-    const auto managerOwner = resolveOwner(connection, QString::fromLatin1(managerBus), componentCall(digest));
-    if (managerOwner.isEmpty()) return unavailable();
+    const auto managerOwner = resolveOwner(connection, QString::fromLatin1(managerBus), componentCall(application, digest));
+    if (managerOwner.isEmpty()) return unavailable(application);
     const auto snapshot = connection.call(snapshotCall(configOwner), QDBus::Block, timeout);
-    const auto component = connection.call(componentCall(digest, managerOwner), QDBus::Block, timeout);
+    const auto component = connection.call(componentCall(application, digest, managerOwner), QDBus::Block, timeout);
     const auto final = connection.call(propertiesCall(configOwner), QDBus::Block, timeout);
     const QDBusReply<QVariantMap> current(final);
     const QDBusReply<QString> currentConfig = connection.call(ownerCall(QString::fromLatin1(configBus)), QDBus::Block, timeout);
     const QDBusReply<QString> currentManager = connection.call(ownerCall(QString::fromLatin1(managerBus)), QDBus::Block, timeout);
     if (!current.isValid() || !currentConfig.isValid() || !currentManager.isValid()
         || currentConfig.value() != configOwner || currentManager.value() != managerOwner
-        || !sameProperties(properties.value(), current.value())) return unavailable();
-    return decodeCalendardAvailability(properties.value(), snapshot, component);
+        || !sameProperties(properties.value(), current.value())) return unavailable(application);
+    return decodeApplicationAvailability(application, properties.value(), snapshot, component);
 }
 
-bool launchCalendard(const QDBusConnection &connection, QString &error)
+ApplicationAvailability readCalendardAvailability(const QDBusConnection &connection)
 {
-    const auto state = readCalendardAvailability(connection);
+    return readApplicationAvailability(FirstPartyApplication::Calendard, connection);
+}
+
+bool launchFirstPartyApplication(const FirstPartyApplication application,
+    const QDBusConnection &connection, QString &error)
+{
+    const auto &descriptor = firstPartyApplicationDescriptor(application);
+    const auto state = readApplicationAvailability(application, connection);
     if (!state.available || !state.enabled) { error = state.error; return false; }
-    const auto owner = connection.interface()->serviceOwner(QString::fromLatin1(calendardBus));
+    const auto owner = connection.interface()->serviceOwner(QString::fromLatin1(descriptor.bus));
     if (owner.isValid() && !owner.value().isEmpty()) {
         const auto reply = connection.call(QDBusMessage::createMethodCall(owner.value(),
-            QString::fromLatin1(calendardPath), QString::fromLatin1(calendardBus), QStringLiteral("Activate")), QDBus::Block, timeout);
+            QString::fromLatin1(descriptor.path), QString::fromLatin1(descriptor.bus), QStringLiteral("Activate")), QDBus::Block, timeout);
         if (reply.type() == QDBusMessage::ReplyMessage) return true;
-        error = QStringLiteral("Calendard could not be brought forward: %1").arg(reply.errorMessage());
+        error = QStringLiteral("%1 could not be brought forward: %2")
+            .arg(QString::fromLatin1(descriptor.displayName), reply.errorMessage());
         return false;
     }
     auto call = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.systemd1"),
         QStringLiteral("/org/freedesktop/systemd1"), QStringLiteral("org.freedesktop.systemd1.Manager"), QStringLiteral("StartUnit"));
-    call << QStringLiteral("hyprshelld-calendard.service") << QStringLiteral("fail");
+    call << QString::fromLatin1(descriptor.systemdUnit) << QStringLiteral("fail");
     const QDBusReply<QDBusObjectPath> reply = connection.call(call, QDBus::Block, timeout);
-    if (!reply.isValid()) error = QStringLiteral("Calendard could not start: %1").arg(reply.error().message());
+    if (!reply.isValid()) error = QStringLiteral("%1 could not start: %2")
+        .arg(QString::fromLatin1(descriptor.displayName), reply.error().message());
     return reply.isValid();
 }
 
+bool launchCalendard(const QDBusConnection &connection, QString &error)
+{
+    return launchFirstPartyApplication(FirstPartyApplication::Calendard, connection, error);
+}
+
 ApplicationAvailabilityObserver::ApplicationAvailabilityObserver(QDBusConnection connection, QObject *parent)
-    : QObject(parent), connection_(std::move(connection)), state_(unavailable()) {}
+    : ApplicationAvailabilityObserver(FirstPartyApplication::Calendard,
+          std::move(connection), parent) {}
+ApplicationAvailabilityObserver::ApplicationAvailabilityObserver(
+    const FirstPartyApplication application, QDBusConnection connection, QObject *parent)
+    : QObject(parent), application_(application), connection_(std::move(connection)),
+      state_(unavailable(application)) {}
 void ApplicationAvailabilityObserver::publish(ApplicationAvailability state)
 {
     if (!state.available) {
@@ -222,7 +340,7 @@ void ApplicationAvailabilityObserver::start()
 void ApplicationAvailabilityObserver::refresh()
 {
     const auto generation = ++generation_;
-    publish(unavailable());
+    publish(unavailable(application_));
     resolveOwnerAsync(connection_, QString::fromLatin1(configBus), propertiesCall(), this,
         [this, generation](const QString &configOwner) {
             if (generation != generation_ || configOwner.isEmpty()) return;
@@ -230,13 +348,13 @@ void ApplicationAvailabilityObserver::refresh()
                 const QDBusReply<QVariantMap> properties(initial);
                 if (generation != generation_ || !properties.isValid()) return;
                 const auto digest = properties.value().value(QStringLiteral("CatalogDigest")).toString();
-                resolveOwnerAsync(connection_, QString::fromLatin1(managerBus), componentCall(digest), this,
+                resolveOwnerAsync(connection_, QString::fromLatin1(managerBus), componentCall(application_, digest), this,
                     [this, generation, configOwner, properties, digest](const QString &managerOwner) {
                         if (generation != generation_ || managerOwner.isEmpty()) return;
                         request(connection_, snapshotCall(configOwner), this,
                             [this, generation, configOwner, managerOwner, properties, digest](const QDBusMessage &snapshot) {
                             if (generation != generation_) return;
-                            request(connection_, componentCall(digest, managerOwner), this,
+                            request(connection_, componentCall(application_, digest, managerOwner), this,
                                 [this, generation, configOwner, managerOwner, properties, snapshot](const QDBusMessage &component) {
                                 if (generation != generation_) return;
                                 request(connection_, propertiesCall(configOwner), this,
@@ -252,7 +370,7 @@ void ApplicationAvailabilityObserver::refresh()
                                             [this, generation, managerOwner, properties, snapshot, component](const QDBusMessage &message) {
                                             const QDBusReply<QString> owner(message);
                                             if (generation != generation_ || !owner.isValid() || owner.value() != managerOwner) return;
-                                            publish(decodeCalendardAvailability(properties.value(), snapshot, component));
+                                            publish(decodeApplicationAvailability(application_, properties.value(), snapshot, component));
                                         });
                                     });
                                 });

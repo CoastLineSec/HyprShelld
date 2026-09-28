@@ -31,6 +31,8 @@ set(
     hyprshelld-colord.service.in
     hyprshelld-accountsd.service.in
     hyprshelld-calendard.service.in
+    hyprshelld-email.service.in
+    hyprshelld-emaild.service.in
     hyprshelld-surfaced.service.in
     hyprshelld-hyprpaper.service.in
     hyprshelld-lock.service.in
@@ -112,6 +114,9 @@ file(MAKE_DIRECTORY "${hyprshelld_dbus_binary_dir}")
 configure_file(dbus/org.hyprshelld.Accounts1.service.in
     "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Accounts1.service" @ONLY)
 
+configure_file(dbus/org.hyprshelld.Email1.service.in
+    "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Email1.service" @ONLY)
+
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.hyprshelld.Color1.service.in"
     "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Color1.service"
@@ -150,6 +155,7 @@ install(
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Search1.service"
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Color1.service"
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Accounts1.service"
+        "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Email1.service"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/dbus-1/services"
 )
 
@@ -215,6 +221,7 @@ install(
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Color1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Accounts1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.LoginPublication1.xml"
+        "${PROJECT_SOURCE_DIR}/src/emaild/org.hyprshelld.Email1.xml"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/dbus"
 )
 
@@ -286,6 +293,15 @@ install(FILES
     components/io.github.coastlinesec.hyprshelld.calendard/manifest.json
     components/io.github.coastlinesec.hyprshelld.calendard/settings.schema.json
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.calendard")
+
+configure_file(applications/hyprshelld-email.desktop.in
+    "${CMAKE_CURRENT_BINARY_DIR}/io.github.CoastLineSec.HyprShelld.Email.desktop" @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/io.github.CoastLineSec.HyprShelld.Email.desktop"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+install(FILES
+    components/io.github.coastlinesec.hyprshelld.emaild/manifest.json
+    components/io.github.coastlinesec.hyprshelld.emaild/settings.schema.json
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.emaild")
 
 install(
     FILES "${CMAKE_CURRENT_SOURCE_DIR}/mime/org.hyprshelld.component.xml"

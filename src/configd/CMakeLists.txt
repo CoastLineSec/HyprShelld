@@ -34,6 +34,7 @@ target_link_libraries(
     PUBLIC
         Qt6::Core
         Qt6::DBus
+        hyprshelld-application-gate
         hyprshelld-component-core
         hyprshelld-color-core
         hyprshelld-lock-presentation

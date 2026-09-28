@@ -1,4 +1,5 @@
 #include "gio_application_adapter.h"
+#include "application/first_party_application_gate.h"
 
 #ifdef signals
 #pragma push_macro("signals")
@@ -18,9 +19,11 @@
 #include <glib/ggettext.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <utility>
 
 namespace {
@@ -196,6 +199,41 @@ validAction(const HyprShelld::Searchd::ApplicationAction &action) {
 } // namespace
 
 namespace HyprShelld::Searchd {
+
+namespace {
+
+constexpr std::size_t protectedApplicationCount = 2;
+constexpr std::size_t protectedProjectionCount =
+    std::size_t{1} << protectedApplicationCount;
+
+[[nodiscard]] constexpr std::size_t protectedApplicationIndex(
+    const FirstPartyApplication application) {
+  switch (application) {
+  case FirstPartyApplication::Calendard:
+    return 0;
+  case FirstPartyApplication::Emaild:
+    return 1;
+  }
+  Q_UNREACHABLE_RETURN(0);
+}
+
+[[nodiscard]] std::optional<FirstPartyApplication> protectedApplicationFor(
+    const QStringView desktopId) {
+  for (const auto application : firstPartyApplications()) {
+    if (desktopId == QLatin1StringView(
+                         firstPartyApplicationDescriptor(application).desktopId)) {
+      return application;
+    }
+  }
+  return std::nullopt;
+}
+
+[[nodiscard]] constexpr unsigned protectedApplicationBit(
+    const FirstPartyApplication application) {
+  return 1U << protectedApplicationIndex(application);
+}
+
+} // namespace
 
 struct GioApplicationEntry::NativeHandle final {
   NativeHandle(GDesktopAppInfo *application, QByteArray dbusName,
@@ -401,7 +439,9 @@ GioDesktopApplicationLoader::load() {
 struct GioApplicationCatalog::Impl final {
   struct PublishedCatalog final {
     std::shared_ptr<const ApplicationCatalogSnapshot> snapshot;
-    std::shared_ptr<const ApplicationCatalogSnapshot> withoutCalendard;
+    std::array<std::shared_ptr<const ApplicationCatalogSnapshot>,
+               protectedProjectionCount>
+        projections;
     QHash<QString, GioApplicationEntry> entries;
   };
 
@@ -413,7 +453,7 @@ struct GioApplicationCatalog::Impl final {
   std::unique_ptr<GioApplicationCatalogLoader> ownedLoader;
   GioApplicationCatalogLoader *loader = nullptr;
   std::atomic<std::shared_ptr<const PublishedCatalog>> published;
-  std::atomic<bool> calendardEnabled{false};
+  std::atomic<unsigned> enabledApplications{0};
   std::mutex refreshMutex;
 };
 
@@ -432,12 +472,27 @@ GioApplicationCatalog::snapshot() const {
   const auto catalog = impl_->published.load(std::memory_order_acquire);
   if (!catalog)
     return nullptr;
-  return impl_->calendardEnabled.load(std::memory_order_acquire)
-             ? catalog->snapshot : catalog->withoutCalendard;
+  const auto enabled = impl_->enabledApplications.load(std::memory_order_acquire)
+                       & (protectedProjectionCount - 1U);
+  return catalog->projections[enabled];
+}
+
+void GioApplicationCatalog::setProtectedApplicationEnabled(
+    const FirstPartyApplication application, const bool enabled) {
+  const auto bit = protectedApplicationBit(application);
+  auto current = impl_->enabledApplications.load(std::memory_order_acquire);
+  while (true) {
+    const auto next = enabled ? current | bit : current & ~bit;
+    if (impl_->enabledApplications.compare_exchange_weak(
+            current, next, std::memory_order_release,
+            std::memory_order_acquire)) {
+      return;
+    }
+  }
 }
 
 void GioApplicationCatalog::setCalendardEnabled(const bool enabled) {
-  impl_->calendardEnabled.store(enabled, std::memory_order_release);
+  setProtectedApplicationEnabled(FirstPartyApplication::Calendard, enabled);
 }
 
 GioApplicationCatalogRefreshStatus GioApplicationCatalog::refresh() {
@@ -469,16 +524,24 @@ GioApplicationCatalogRefreshStatus GioApplicationCatalog::refresh() {
   auto published = std::make_shared<Impl::PublishedCatalog>();
   published->snapshot =
       std::make_shared<ApplicationCatalogSnapshot>(std::move(*snapshot));
-  QVector<ApplicationRecord> filtered;
-  filtered.reserve(published->snapshot->applications().size());
-  for (const auto &record : published->snapshot->applications()) {
-    if (record.desktopId() != QLatin1StringView(calendardDesktopId))
-      filtered.append(record);
+  for (std::size_t mask = 0; mask < protectedProjectionCount; ++mask) {
+    QVector<ApplicationRecord> filtered;
+    filtered.reserve(published->snapshot->applications().size());
+    for (const auto &record : published->snapshot->applications()) {
+      const auto application = protectedApplicationFor(record.desktopId());
+      if (!application
+          || (mask & protectedApplicationBit(*application)) != 0) {
+        filtered.append(record);
+      }
+    }
+    auto projection = ApplicationCatalogSnapshot::create(
+        generation, std::move(filtered));
+    if (!projection) {
+      return GioApplicationCatalogRefreshStatus::InvalidCatalog;
+    }
+    published->projections[mask] =
+        std::make_shared<ApplicationCatalogSnapshot>(std::move(*projection));
   }
-  auto withoutCalendard = ApplicationCatalogSnapshot::create(
-      generation, std::move(filtered));
-  published->withoutCalendard = std::make_shared<ApplicationCatalogSnapshot>(
-      std::move(*withoutCalendard));
   published->entries.reserve(loaded->size());
   for (const auto &entry : *loaded) {
     published->entries.insert(entry.record().desktopId(), entry);
@@ -491,9 +554,12 @@ GioApplicationCatalogRefreshStatus GioApplicationCatalog::refresh() {
 std::expected<GioApplicationEntry, ApplicationActivationStatus>
 GioApplicationCatalog::activationEntry(const quint64 catalogGeneration,
                                        const QStringView desktopId) const {
-  if (desktopId == QLatin1StringView(calendardDesktopId)
-      && !impl_->calendardEnabled.load(std::memory_order_acquire)) {
-    return std::unexpected(ApplicationActivationStatus::EntryUnavailable);
+  if (const auto application = protectedApplicationFor(desktopId)) {
+    const auto enabled =
+        impl_->enabledApplications.load(std::memory_order_acquire);
+    if ((enabled & protectedApplicationBit(*application)) == 0) {
+      return std::unexpected(ApplicationActivationStatus::EntryUnavailable);
+    }
   }
   const auto catalog = impl_->published.load(std::memory_order_acquire);
   if (!catalog) {
@@ -586,9 +652,20 @@ ApplicationActivationResult GioSystemApplicationLaunchExecutor::launch(
 
 GioApplicationActivationBackend::GioApplicationActivationBackend(
     GioApplicationCatalog &catalog, GioApplicationLaunchExecutor &executor,
-    std::function<bool()> authorizeCalendard)
+    std::function<bool(FirstPartyApplication)> authorizeApplication)
     : catalog_(catalog), executor_(executor),
-      authorizeCalendard_(std::move(authorizeCalendard)) {}
+      authorizeApplication_(std::move(authorizeApplication)) {}
+
+GioApplicationActivationBackend::GioApplicationActivationBackend(
+    GioApplicationCatalog &catalog, GioApplicationLaunchExecutor &executor,
+    std::function<bool()> authorizeCalendard)
+    : GioApplicationActivationBackend(
+          catalog, executor,
+          [authorizeCalendard = std::move(authorizeCalendard)](
+              const FirstPartyApplication application) {
+            return application == FirstPartyApplication::Calendard
+                   && authorizeCalendard && authorizeCalendard();
+          }) {}
 
 ApplicationActivationResult GioApplicationActivationBackend::activate(
     const ApplicationActivationRequest &request) {
@@ -614,10 +691,11 @@ ApplicationActivationResult GioApplicationActivationBackend::activate(
     return ApplicationActivationResult(
         ApplicationActivationStatus::ActivationContextUnavailable);
   }
-  if (request.desktopId() == QLatin1StringView(calendardDesktopId)
-      && (!authorizeCalendard_ || !authorizeCalendard_())) {
-    return ApplicationActivationResult(
-        ApplicationActivationStatus::EntryUnavailable);
+  if (const auto application = protectedApplicationFor(request.desktopId())) {
+    if (!authorizeApplication_ || !authorizeApplication_(*application)) {
+      return ApplicationActivationResult(
+          ApplicationActivationStatus::EntryUnavailable);
+    }
   }
   return executor_.launch(*entry, request);
 }

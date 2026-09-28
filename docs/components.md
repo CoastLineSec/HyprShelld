@@ -27,6 +27,12 @@ launch, not started automatically. Its preferences live inside the
 [Calendard application](calendard.md). Save or discard an open draft before
 disabling it; your saved events, accounts and preferences are retained.
 
+**Emaild** is also a Shell Application, with an independent background engine.
+Enabling the component makes the application available; it does not grant
+access to a connected mailbox. Grant each account separately in **Settings →
+Online Accounts**. Disabling Emaild first checkpoints its local stores and
+retains profiles, drafts, queued work and preferences. See [Emaild](emaild.md).
+
 ## Inspect and install a local package
 
 1. Choose **Install from file…** and select a local

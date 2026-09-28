@@ -25,6 +25,9 @@ inline constexpr auto timeComponentFactory = "time";
 inline constexpr auto calendardComponentId =
     "io.github.coastlinesec.hyprshelld.calendard";
 inline constexpr auto calendardComponentEntrypoint = "hyprshelld-calendard";
+inline constexpr auto emaildComponentId =
+    "io.github.coastlinesec.hyprshelld.emaild";
+inline constexpr auto emaildComponentEntrypoint = "hyprshelld-email";
 inline constexpr auto currentComponentApiVersion = "1.0";
 inline constexpr auto workspacesReadCapability = "shell.workspaces.read";
 inline constexpr auto workspacesActivateCapability =
@@ -140,7 +143,8 @@ struct ComponentManifest final {
 );
 
 // The current host supports its exact protected built-in factories and the
-// fixed native Calendard entrypoint and data-only declarative-v1 bar runtime. Structural parsing
+// fixed native first-party application entrypoints and data-only declarative-v1
+// bar runtime. Structural parsing
 // remains separate so reserved executable runtimes do not become usable by
 // implication.
 [[nodiscard]] ValidationErrors validateCurrentHostSupport(

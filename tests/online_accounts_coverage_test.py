@@ -81,29 +81,38 @@ class OnlineAccountsCoverage(unittest.TestCase):
                     self.assertIn(field, section)
             self.assertIn("Pending authorized live check", section)
 
-    def test_versions_and_negative_consumer_contract_are_explicit(self):
+    def test_versions_and_consumer_boundaries_are_explicit(self):
         coverage = COVERAGE.read_text()
         for exact in (
-            "Version 10",
-            "service-model versions 1–5",
+            "Version 11",
+            "service-model versions 1–6",
             "jwt-cpp 0.7.2",
             "3.26.0 or 3.27.0",
             "`proton-drive`, version 0.8.0",
             "exactly version 1.75.1",
+            "Emaild access is a distinct versioned, receipt-qualified binding",
+            "off-retained",
+            "credential lease is private, bounded, mutually peer-authenticated",
+            "No mailbox folder, label, message, body or attachment is requested",
             "consumerEnabled=false",
             "consumerState=off",
             "syncHealth=not-running",
-            "No live provider account was used",
+            "No live provider account",
         ):
             with self.subTest(exact=exact):
                 self.assertIn(exact, coverage)
 
         accounts_xml = (ROOT / "interfaces/dbus/org.hyprshelld.Accounts1.xml").read_text()
         self.assertIn("serviceModelVersion is the integer 1", accounts_xml)
-        for version in range(2, 6):
+        for version in range(2, 7):
             self.assertIn(f"serviceModelVersion {version}", accounts_xml)
+        self.assertIn("SetEmailConsumerState", accounts_xml)
+        self.assertNotIn("CredentialLease", accounts_xml)
         store = (ROOT / "src/accountsd/account_store.cpp").read_text()
-        self.assertIn('QJsonObject{{QStringLiteral("version"), 10}', store)
+        self.assertIn('QJsonObject{{QStringLiteral("version"), 11}', store)
+        protocol = (ROOT / "src/email_credential_lease_protocol.h").read_text()
+        self.assertIn("maximumFrameBytes", protocol)
+        self.assertIn("challenge", protocol)
 
     def test_package_check_selects_every_connector_suite(self):
         cmake = (ROOT / "tests/CMakeLists.txt").read_text()
@@ -117,13 +126,16 @@ class OnlineAccountsCoverage(unittest.TestCase):
             with self.subTest(suite=suite):
                 self.assertIn(f"|{suite}|", recipe.replace("'^(", "|"))
 
-    def test_user_docs_do_not_claim_mail_or_files_consumers(self):
+    def test_user_docs_bound_emaild_and_keep_files_consumer_off(self):
         guide = (ROOT / "docs/online-accounts.md").read_text()
         self.assertIn("## What applications can use today", guide)
-        self.assertIn("No mail consumer is enabled", guide)
+        self.assertIn(
+            "Emaild does not request folders, labels, messages or bodies, and does not send mail.",
+            guide,
+        )
         self.assertIn("No file consumer, mount or offline copy is enabled", guide)
         self.assertRegex(
-            guide, r"Searchd\s+does not index cloud account metadata or content"
+            guide, r"Searchd\s+does\s+not\s+index cloud account metadata or content"
         )
 
 

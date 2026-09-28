@@ -67,17 +67,21 @@ qt_add_library(hyprshelld-accounts-core STATIC
     proton_bridge_companion.cpp proton_bridge_companion.h
     proton_drive_companion.cpp proton_drive_companion.h
     icloud_drive_adapter.cpp icloud_drive_adapter.h
-    calendar_bridge.cpp calendar_bridge.h)
+    calendar_bridge.cpp calendar_bridge.h
+    email_consumer_bridge.cpp email_consumer_bridge.h
+    email_credential_lease_server.cpp email_credential_lease_server.h)
 set_target_properties(hyprshelld-accounts-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hyprshelld-accounts-core PUBLIC "${PROJECT_SOURCE_DIR}/src" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(hyprshelld-accounts-core PUBLIC Qt6::Core Qt6::DBus Qt6::Network
     hyprshelld-component-core PRIVATE PkgConfig::Secret PkgConfig::ACCOUNTS_EDS
-    PkgConfig::ACCOUNTS_CAMEL OpenSSL::Crypto hyprshelld-jwt-cpp)
+    PkgConfig::ACCOUNTS_CAMEL PkgConfig::Systemd OpenSSL::Crypto hyprshelld-jwt-cpp)
 qt_add_dbus_adaptor(accounts_adaptor_sources
     "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Accounts1.xml"
     accounts_service.h HyprShelld::AccountsService accounts1_adaptor Accounts1Adaptor)
 qt_add_executable(hyprshelld-accountsd main.cpp ${accounts_adaptor_sources})
 target_include_directories(hyprshelld-accountsd PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(hyprshelld-accountsd PRIVATE
+    HYPRSHELLD_EMAILD_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-emaild")
 target_link_libraries(hyprshelld-accountsd PRIVATE hyprshelld-accounts-core)
 install(TARGETS hyprshelld-accountsd RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(FILES "${PROJECT_SOURCE_DIR}/third_party/jwt-cpp/LICENSE"

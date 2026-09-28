@@ -1,0 +1,1015 @@
+#include "emaild/email_engine_service.h"
+#include "emaild/email_quiescence_recovery.h"
+#include "emaild/email_storage.h"
+
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QUuid>
+
+#include <sqlite3.h>
+
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+using namespace HyprShelld::Emaild;
+
+namespace {
+
+[[nodiscard]] QString id() {
+  return QUuid::createUuid().toString(QUuid::WithoutBraces).toLower();
+}
+
+[[nodiscard]] EmailProfileBinding binding(const QString &profileId = id()) {
+  return {.profileId = profileId,
+          .accountId = id(),
+          .serviceConnectionId = id(),
+          .providerId = QStringLiteral("fixture"),
+          .displayName = QStringLiteral("Fixture account"),
+          .adapterKind = QStringLiteral("imap-smtp"),
+          .bindingReceipt = id(),
+          .bindingGeneration = 1,
+          .activationState = QStringLiteral("active"),
+          .backgroundEnabled = true};
+}
+
+[[nodiscard]] mode_t mode(const QString &path) {
+  struct stat attributes {};
+  if (::lstat(QFile::encodeName(path).constData(), &attributes) != 0)
+    return 0;
+  return attributes.st_mode & 0777;
+}
+
+[[nodiscard]] bool execute(sqlite3 *database, const QByteArray &sql) {
+  return sqlite3_exec(database, sql.constData(), nullptr, nullptr, nullptr) ==
+         SQLITE_OK;
+}
+
+[[nodiscard]] int userVersion(const QString &path) {
+  sqlite3 *database = nullptr;
+  if (sqlite3_open_v2(QFile::encodeName(path).constData(), &database,
+                      SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
+    if (database)
+      sqlite3_close(database);
+    return -1;
+  }
+  sqlite3_stmt *statement = nullptr;
+  int result = -1;
+  if (sqlite3_prepare_v2(database, "PRAGMA user_version", -1, &statement,
+                         nullptr) == SQLITE_OK &&
+      sqlite3_step(statement) == SQLITE_ROW)
+    result = sqlite3_column_int(statement, 0);
+  if (statement)
+    sqlite3_finalize(statement);
+  sqlite3_close(database);
+  return result;
+}
+
+[[nodiscard]] qint64 scalar(const QString &path, const QByteArray &sql) {
+  sqlite3 *database = nullptr;
+  if (sqlite3_open_v2(QFile::encodeName(path).constData(), &database,
+                      SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
+    if (database)
+      sqlite3_close(database);
+    return -1;
+  }
+  sqlite3_stmt *statement = nullptr;
+  qint64 result = -1;
+  if (sqlite3_prepare_v2(database, sql.constData(), -1, &statement, nullptr) ==
+          SQLITE_OK &&
+      sqlite3_step(statement) == SQLITE_ROW)
+    result = sqlite3_column_int64(statement, 0);
+  if (statement)
+    sqlite3_finalize(statement);
+  sqlite3_close(database);
+  return result;
+}
+
+[[nodiscard]] bool createLegacyDatabase(const QString &path,
+                                        const QByteArray &schema) {
+  sqlite3 *database = nullptr;
+  if (sqlite3_open_v2(QFile::encodeName(path).constData(), &database,
+                      SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr) !=
+      SQLITE_OK) {
+    if (database)
+      sqlite3_close(database);
+    return false;
+  }
+  const bool result = execute(database, schema);
+  sqlite3_close(database);
+  QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+  return result;
+}
+
+void requirePrivateTree(const QString &root, const QString &profileId) {
+  QCOMPARE(mode(root), mode_t(0700));
+  QCOMPARE(mode(root + QStringLiteral("/profiles")), mode_t(0700));
+  QCOMPARE(mode(root + QStringLiteral("/catalog.sqlite")), mode_t(0600));
+  const auto profile = root + QStringLiteral("/profiles/") + profileId;
+  QCOMPARE(mode(profile), mode_t(0700));
+  QCOMPARE(mode(profile + QStringLiteral("/mail.sqlite")), mode_t(0600));
+  QCOMPARE(mode(profile + QStringLiteral("/content")), mode_t(0700));
+  QCOMPARE(mode(profile + QStringLiteral("/attachments")), mode_t(0700));
+  QCOMPARE(mode(profile + QStringLiteral("/recovery")), mode_t(0700));
+}
+
+[[nodiscard]] QByteArray allStoredBytes(const QString &root) {
+  QByteArray result;
+  QDirIterator iterator(root, QDir::Files | QDir::Hidden,
+                        QDirIterator::Subdirectories);
+  while (iterator.hasNext()) {
+    QFile file(iterator.next());
+    if (file.open(QIODevice::ReadOnly))
+      result += file.readAll();
+  }
+  return result;
+}
+
+} // namespace
+
+class EmaildStorageTest final : public QObject {
+  Q_OBJECT
+
+private slots:
+  void defaultsAndPrivateLayout();
+  void revisionedPreferences();
+  void draftOutboxQuiescenceRetention();
+  void profilePauseRequiresExactReceipt();
+  void profilePauseBlocksNewLocalWork();
+  void migratesCatalogAndProfileWithoutLosingWork();
+  void corruptProfileIsIsolated();
+  void committedWalSurvivesAbruptProcessExit();
+  void rejectsUnsafeRootAndFutureCatalog();
+  void serviceSnapshotAndDisableContract();
+  void reconciliationContractIsClosedAndRevisioned();
+  void quiescenceBlocksMutationsAndUnknownDisable();
+  void bindingIterationFailureCannotAuthorizeDisable();
+  void emptyProfileRetirementIsReplaySafe();
+  void retirementReceiptsRemainBoundedAcrossChurn();
+  void retirementQuarantineRecoversAcrossCrash();
+  void retainedProfileIsHiddenAndReactivatesInPlace();
+  void crashRecoveryFollowsComponentAuthority();
+  void publicPreferenceSurfaceRejectsSecretSentinel();
+};
+
+void EmaildStorageTest::defaultsAndPrivateLayout() {
+  QTemporaryDir temporary;
+  QVERIFY(temporary.isValid());
+  const auto root = temporary.filePath(QStringLiteral("data/hyprshelld/emaild"));
+  EmailStorage storage(root);
+  const auto opened = storage.open();
+  QVERIFY2(opened.ok(), qPrintable(opened.detail));
+  const auto initial = storage.snapshot();
+  QCOMPARE(initial.revision, quint64(1));
+  QVERIFY(initial.profiles.isEmpty());
+  QVERIFY(!initial.quiesced);
+  QCOMPARE(initial.preferences, EmailPreferences{});
+
+  const auto profile = binding();
+  const auto reconciled = storage.reconcileProfile(profile);
+  QVERIFY2(reconciled.ok(), qPrintable(reconciled.detail));
+  QCOMPARE(reconciled.revision, quint64(2));
+  requirePrivateTree(root, profile.profileId);
+  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 4);
+  QCOMPARE(userVersion(root + QStringLiteral("/profiles/") + profile.profileId +
+                       QStringLiteral("/mail.sqlite")),
+           2);
+}
+
+void EmaildStorageTest::revisionedPreferences() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")));
+  QVERIFY(storage.open().ok());
+  auto preferences = storage.snapshot().preferences;
+  preferences.messageListDensity = QStringLiteral("compact");
+  preferences.readingPane = QStringLiteral("hidden");
+  preferences.remoteImagesDefault = true;
+  const auto saved = storage.setPreferences(1, preferences);
+  QVERIFY(saved.ok());
+  QCOMPARE(saved.revision, quint64(2));
+  QCOMPARE(storage.snapshot().preferences, preferences);
+
+  auto different = preferences;
+  different.backgroundEnabled = false;
+  const auto stale = storage.setPreferences(1, different);
+  QCOMPARE(stale.error, StorageError::Conflict);
+  QCOMPARE(stale.revision, quint64(2));
+  const auto lostReplyRetry = storage.setPreferences(1, preferences);
+  QVERIFY(lostReplyRetry.ok());
+  QCOMPARE(lostReplyRetry.revision, quint64(2));
+}
+
+void EmaildStorageTest::draftOutboxQuiescenceRetention() {
+  QTemporaryDir temporary;
+  const auto root = temporary.filePath(QStringLiteral("emaild"));
+  const auto profile = binding();
+  const auto draftId = id();
+  const auto outboxId = id();
+  {
+    EmailStorage storage(root);
+    QVERIFY(storage.open().ok());
+    QVERIFY(storage.reconcileProfile(profile).ok());
+    const auto first = storage.saveDraft(profile.profileId, draftId, 0,
+                                         u"First subject", u"First body");
+    QVERIFY(first.ok());
+    QCOMPARE(first.revision, quint64(1));
+    const auto second = storage.saveDraft(profile.profileId, draftId, 1,
+                                          u"Second subject", u"Second body");
+    QVERIFY(second.ok());
+    QCOMPARE(second.revision, quint64(2));
+    QCOMPARE(storage.saveDraft(profile.profileId, draftId, 1, u"stale", u"stale")
+                 .error,
+             StorageError::Conflict);
+    QVERIFY(storage.queueOutbox(profile.profileId, outboxId, draftId,
+                                profile.bindingReceipt)
+                .ok());
+    QVERIFY(storage.addPendingMutation(profile.profileId, id(), u"mark-read")
+                .ok());
+    const auto disableRequest = id();
+    const auto prepared = storage.prepareDisable(disableRequest, 41);
+    QVERIFY2(prepared.ok(), qPrintable(prepared.detail));
+    QVERIFY(prepared.safeToStop);
+    QCOMPARE(prepared.dirtyDrafts, quint64(1));
+    QCOMPARE(prepared.queuedOutbox, quint64(1));
+    QCOMPARE(prepared.unknownOutbox, quint64(0));
+    QCOMPARE(prepared.pendingMutations, quint64(1));
+  }
+  EmailStorage reopened(root);
+  QVERIFY(reopened.open().ok());
+  const auto snapshot = reopened.snapshot();
+  QVERIFY(snapshot.quiesced);
+  QCOMPARE(snapshot.quiesceGeneration, quint64(41));
+  QVERIFY(EmailStorage::validOpaqueId(snapshot.quiesceRequestId));
+  QCOMPARE(snapshot.profiles.size(), 1);
+  QCOMPARE(snapshot.profiles.front().dirtyDrafts, quint64(1));
+  QCOMPARE(snapshot.profiles.front().queuedOutbox, quint64(1));
+  QCOMPARE(snapshot.profiles.front().pendingMutations, quint64(1));
+  QCOMPARE(reopened.cancelDisable(id(), 41).error, StorageError::Conflict);
+  QCOMPARE(reopened.cancelDisable(snapshot.quiesceRequestId, 40).error,
+           StorageError::Conflict);
+  QVERIFY(reopened.cancelDisable(snapshot.quiesceRequestId, 41).ok());
+  QVERIFY(!reopened.snapshot().quiesced);
+
+  const auto database = root + QStringLiteral("/profiles/") + profile.profileId +
+                        QStringLiteral("/mail.sqlite");
+  QCOMPARE(scalar(database, "SELECT count(*) FROM draft_revisions"), qint64(2));
+  QCOMPARE(scalar(database, "SELECT count(*) FROM outbox"), qint64(1));
+}
+
+void EmaildStorageTest::profilePauseRequiresExactReceipt() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")));
+  QVERIFY(storage.open().ok());
+  const auto profile = binding();
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  const auto draft = id();
+  QVERIFY(storage.saveDraft(profile.profileId, draft, 0, u"subject", u"body").ok());
+  QVERIFY(storage.queueOutbox(profile.profileId, id(), draft,
+                              profile.bindingReceipt)
+              .ok());
+  QCOMPARE(storage.prepareProfilePause(profile.profileId, id(), 7).error,
+           StorageError::Conflict);
+  const auto prepared = storage.prepareProfilePause(
+      profile.profileId, profile.bindingReceipt, 7);
+  QVERIFY(prepared.ok());
+  QCOMPARE(prepared.dirtyDrafts, quint64(1));
+  QCOMPARE(prepared.queuedOutbox, quint64(1));
+  QVERIFY(prepared.safeToStop);
+  const auto replay = storage.prepareProfilePause(
+      profile.profileId, profile.bindingReceipt, 7);
+  QVERIFY(replay.ok());
+  QCOMPARE(storage.prepareProfilePause(profile.profileId,
+                                        profile.bindingReceipt, 8)
+               .error,
+           StorageError::Conflict);
+}
+
+void EmaildStorageTest::profilePauseBlocksNewLocalWork() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")));
+  QVERIFY(storage.open().ok());
+  const auto profile = binding();
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  const auto draft = id();
+  const auto outbox = id();
+  QVERIFY(storage.saveDraft(profile.profileId, draft, 0, u"subject", u"body")
+              .ok());
+  QVERIFY(storage.queueOutbox(profile.profileId, outbox, draft,
+                              profile.bindingReceipt)
+              .ok());
+  QVERIFY(storage.addPendingMutation(profile.profileId, id(), u"mark-read")
+              .ok());
+  const auto paused = storage.prepareProfilePause(
+      profile.profileId, profile.bindingReceipt, 9);
+  QVERIFY2(paused.ok(), qPrintable(paused.detail));
+  QVERIFY(paused.safeToStop);
+
+  const auto blockedDraft =
+      storage.saveDraft(profile.profileId, id(), 0, u"blocked", u"blocked");
+  QCOMPARE(blockedDraft.error, StorageError::Conflict);
+  QCOMPARE(blockedDraft.detail, QStringLiteral("profile-not-active"));
+  const auto blockedOutbox = storage.queueOutbox(
+      profile.profileId, id(), draft, profile.bindingReceipt);
+  QCOMPARE(blockedOutbox.error, StorageError::Conflict);
+  QCOMPARE(blockedOutbox.detail, QStringLiteral("profile-not-active"));
+  const auto blockedState =
+      storage.setOutboxState(profile.profileId, outbox, u"complete");
+  QCOMPARE(blockedState.error, StorageError::Conflict);
+  QCOMPARE(blockedState.detail, QStringLiteral("profile-not-active"));
+  const auto blockedMutation =
+      storage.addPendingMutation(profile.profileId, id(), u"mark-read");
+  QCOMPARE(blockedMutation.error, StorageError::Conflict);
+  QCOMPARE(blockedMutation.detail, QStringLiteral("profile-not-active"));
+
+  auto resumed = profile;
+  resumed.bindingReceipt = id();
+  resumed.bindingGeneration = 2;
+  QVERIFY(storage.reconcileProfile(resumed).ok());
+  QVERIFY(storage.saveDraft(resumed.profileId, id(), 0, u"resumed", u"body")
+              .ok());
+}
+
+void EmaildStorageTest::migratesCatalogAndProfileWithoutLosingWork() {
+  QTemporaryDir temporary;
+  const auto root = temporary.filePath(QStringLiteral("emaild"));
+  const auto profiles = root + QStringLiteral("/profiles");
+  const auto profile = binding();
+  const auto profileRoot = profiles + u'/' + profile.profileId;
+  QVERIFY(QDir().mkpath(profileRoot + QStringLiteral("/content")));
+  QVERIFY(QDir().mkpath(profileRoot + QStringLiteral("/attachments")));
+  QVERIFY(QDir().mkpath(profileRoot + QStringLiteral("/recovery")));
+  for (const auto &path : {root, profiles, profileRoot,
+                           profileRoot + QStringLiteral("/content"),
+                           profileRoot + QStringLiteral("/attachments"),
+                           profileRoot + QStringLiteral("/recovery")})
+    QVERIFY(QFile::setPermissions(path, QFileDevice::ReadOwner |
+                                           QFileDevice::WriteOwner |
+                                           QFileDevice::ExeOwner));
+
+  const auto catalogSql = QString::fromLatin1(R"SQL(
+CREATE TABLE engine_state(singleton INTEGER PRIMARY KEY,revision INTEGER NOT NULL,quiesced INTEGER NOT NULL,quiesce_generation INTEGER NOT NULL);
+INSERT INTO engine_state VALUES(1,9,0,0);
+CREATE TABLE app_preferences(singleton INTEGER PRIMARY KEY,background_enabled INTEGER NOT NULL,remote_images_default INTEGER NOT NULL,notification_preview TEXT NOT NULL);
+INSERT INTO app_preferences VALUES(1,1,0,'sender');
+CREATE TABLE profiles(profile_id TEXT PRIMARY KEY,account_id TEXT NOT NULL,connection_id TEXT NOT NULL,provider_id TEXT NOT NULL,display_name TEXT NOT NULL,adapter_kind TEXT NOT NULL,binding_receipt TEXT NOT NULL,binding_generation INTEGER NOT NULL,consumer_enabled INTEGER NOT NULL,background_enabled INTEGER NOT NULL,UNIQUE(account_id,connection_id));
+INSERT INTO profiles VALUES('%1','%2','%3','fixture','Legacy','imap-smtp','%4',4,1,1);
+PRAGMA user_version=1;
+)SQL")
+                              .arg(profile.profileId, profile.accountId,
+                                   profile.serviceConnectionId,
+                                   profile.bindingReceipt)
+                              .toUtf8();
+  QVERIFY(createLegacyDatabase(root + QStringLiteral("/catalog.sqlite"),
+                               catalogSql));
+  const auto draftId = id();
+  const auto outboxId = id();
+  const auto profileSql = QString::fromLatin1(R"SQL(
+CREATE TABLE drafts(draft_id TEXT PRIMARY KEY,revision INTEGER NOT NULL,subject TEXT NOT NULL,plain_body TEXT NOT NULL,dirty INTEGER NOT NULL,updated_utc_ms INTEGER NOT NULL);
+CREATE TABLE draft_revisions(draft_id TEXT NOT NULL,revision INTEGER NOT NULL,subject TEXT NOT NULL,plain_body TEXT NOT NULL,updated_utc_ms INTEGER NOT NULL,PRIMARY KEY(draft_id,revision));
+CREATE TABLE outbox(outbox_id TEXT PRIMARY KEY,draft_id TEXT NOT NULL,binding_receipt TEXT NOT NULL,state TEXT NOT NULL,created_utc_ms INTEGER NOT NULL,updated_utc_ms INTEGER NOT NULL);
+INSERT INTO drafts VALUES('%1',1,'Legacy subject','Legacy body',1,1);
+INSERT INTO draft_revisions VALUES('%1',1,'Legacy subject','Legacy body',1);
+INSERT INTO outbox VALUES('%2','%1','%3','queued',1,1);
+PRAGMA user_version=1;
+)SQL")
+                              .arg(draftId, outboxId, profile.bindingReceipt)
+                              .toUtf8();
+  QVERIFY(createLegacyDatabase(profileRoot + QStringLiteral("/mail.sqlite"),
+                               profileSql));
+
+  EmailStorage storage(root);
+  const auto opened = storage.open();
+  QVERIFY2(opened.ok(), qPrintable(opened.detail));
+  const auto snapshot = storage.snapshot();
+  QCOMPARE(snapshot.revision, quint64(9));
+  QCOMPARE(snapshot.profiles.size(), 1);
+  QCOMPARE(snapshot.profiles.front().storageHealth,
+           ProfileStorageHealth::Ready);
+  QCOMPARE(snapshot.profiles.front().dirtyDrafts, quint64(1));
+  QCOMPARE(snapshot.profiles.front().queuedOutbox, quint64(1));
+  QCOMPARE(snapshot.preferences.messageListDensity,
+           QStringLiteral("comfortable"));
+  QCOMPARE(snapshot.preferences.readingPane, QStringLiteral("right"));
+  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 4);
+  QCOMPARE(userVersion(profileRoot + QStringLiteral("/mail.sqlite")), 2);
+}
+
+void EmaildStorageTest::corruptProfileIsIsolated() {
+  QTemporaryDir temporary;
+  const auto root = temporary.filePath(QStringLiteral("emaild"));
+  const auto good = binding();
+  const auto bad = binding();
+  {
+    EmailStorage storage(root);
+    QVERIFY(storage.open().ok());
+    QVERIFY(storage.reconcileProfile(good).ok());
+    QVERIFY(storage.reconcileProfile(bad).ok());
+  }
+  const auto badDatabase = root + QStringLiteral("/profiles/") + bad.profileId +
+                           QStringLiteral("/mail.sqlite");
+  QFile::remove(badDatabase + QStringLiteral("-wal"));
+  QFile::remove(badDatabase + QStringLiteral("-shm"));
+  QFile file(badDatabase);
+  QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  QCOMPARE(file.write("not a sqlite database"), qint64(21));
+  file.close();
+  QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+
+  EmailStorage storage(root);
+  QVERIFY(storage.open().ok());
+  const auto snapshot = storage.snapshot();
+  QCOMPARE(snapshot.profiles.size(), 2);
+  ProfileStorageHealth goodHealth = ProfileStorageHealth::Missing;
+  ProfileStorageHealth badHealth = ProfileStorageHealth::Missing;
+  for (const auto &profile : snapshot.profiles) {
+    if (profile.binding.profileId == good.profileId)
+      goodHealth = profile.storageHealth;
+    if (profile.binding.profileId == bad.profileId)
+      badHealth = profile.storageHealth;
+  }
+  QCOMPARE(goodHealth, ProfileStorageHealth::Ready);
+  QCOMPARE(badHealth, ProfileStorageHealth::Corrupt);
+  QVERIFY(storage.saveDraft(good.profileId, id(), 0, u"safe", u"safe").ok());
+  QCOMPARE(storage.saveDraft(bad.profileId, id(), 0, u"bad", u"bad").error,
+           StorageError::ProfileUnavailable);
+}
+
+void EmaildStorageTest::committedWalSurvivesAbruptProcessExit() {
+  QTemporaryDir temporary;
+  const auto root = temporary.filePath(QStringLiteral("emaild"));
+  const auto profile = binding();
+  const auto draft = id();
+  {
+    EmailStorage storage(root);
+    QVERIFY(storage.open().ok());
+    QVERIFY(storage.reconcileProfile(profile).ok());
+  }
+
+  const pid_t child = ::fork();
+  QVERIFY(child >= 0);
+  if (child == 0) {
+    EmailStorage storage(root);
+    if (!storage.open().ok() ||
+        !storage.saveDraft(profile.profileId, draft, 0, u"crash subject",
+                           u"crash body")
+             .ok() ||
+        !storage.queueOutbox(profile.profileId, id(), draft,
+                             profile.bindingReceipt)
+             .ok())
+      ::_exit(91);
+    ::_exit(0);
+  }
+  int status = 0;
+  QCOMPARE(::waitpid(child, &status, 0), child);
+  QVERIFY(WIFEXITED(status));
+  QCOMPARE(WEXITSTATUS(status), 0);
+
+  EmailStorage reopened(root);
+  QVERIFY(reopened.open().ok());
+  const auto snapshot = reopened.snapshot();
+  QCOMPARE(snapshot.profiles.size(), 1);
+  QCOMPARE(snapshot.profiles.front().dirtyDrafts, quint64(1));
+  QCOMPARE(snapshot.profiles.front().queuedOutbox, quint64(1));
+}
+
+void EmaildStorageTest::rejectsUnsafeRootAndFutureCatalog() {
+  QTemporaryDir temporary;
+  const auto target = temporary.filePath(QStringLiteral("target"));
+  QVERIFY(QDir().mkpath(target));
+  const auto link = temporary.filePath(QStringLiteral("link"));
+  QVERIFY(QFile::link(target, link));
+  EmailStorage unsafe(link);
+  QCOMPARE(unsafe.open().error, StorageError::UnsafeLocation);
+
+  const auto future = temporary.filePath(QStringLiteral("future"));
+  QVERIFY(QDir().mkpath(future));
+  QVERIFY(QFile::setPermissions(future, QFileDevice::ReadOwner |
+                                           QFileDevice::WriteOwner |
+                                           QFileDevice::ExeOwner));
+  QVERIFY(createLegacyDatabase(future + QStringLiteral("/catalog.sqlite"),
+                               "PRAGMA user_version=99;"));
+  EmailStorage futureStorage(future);
+  QCOMPARE(futureStorage.open().error, StorageError::UnsupportedCatalog);
+}
+
+void EmaildStorageTest::serviceSnapshotAndDisableContract() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")));
+  QVERIFY(storage.open().ok());
+  const auto profile = binding();
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  const auto draft = id();
+  QVERIFY(storage.saveDraft(profile.profileId, draft, 0, u"subject", u"body").ok());
+  QVERIFY(storage.queueOutbox(profile.profileId, id(), draft,
+                              profile.bindingReceipt)
+              .ok());
+  EmailEngineService service(storage);
+  QSignalSpy changed(&service, &EmailEngineService::SnapshotChanged);
+  const auto snapshot = service.GetSnapshot();
+  QCOMPARE(snapshot.value(QStringLiteral("version")).toUInt(), quint32(1));
+  QCOMPARE(snapshot.value(QStringLiteral("mailState")).toString(),
+           QStringLiteral("not-synchronized"));
+  QCOMPARE(snapshot.value(QStringLiteral("profiles")).toList().size(), 1);
+  const auto preferences = snapshot.value(QStringLiteral("preferences")).toMap();
+  QCOMPARE(preferences.value(QStringLiteral("messageListDensity")).toString(),
+           QStringLiteral("comfortable"));
+  QCOMPARE(preferences.value(QStringLiteral("readingPane")).toString(),
+           QStringLiteral("right"));
+
+  const auto request = id();
+  const auto prepared = service.PrepareDisable(request, 73);
+  QCOMPARE(prepared.size(), 8);
+  QCOMPARE(prepared.value(QStringLiteral("version")).toUInt(), quint32(1));
+  QCOMPARE(prepared.value(QStringLiteral("requestId")).toString(), request);
+  QCOMPARE(prepared.value(QStringLiteral("componentGeneration")).toULongLong(),
+           qulonglong(73));
+  QCOMPARE(prepared.value(QStringLiteral("state")).toString(),
+           QStringLiteral("prepared"));
+  QVERIFY(prepared.value(QStringLiteral("safeToDisable")).toBool());
+  QVERIFY(prepared.value(QStringLiteral("draftsRetained")).toBool());
+  QVERIFY(prepared.value(QStringLiteral("outboxRetained")).toBool());
+  QCOMPARE(prepared.value(QStringLiteral("unknownSubmissionCount")).toULongLong(),
+           qulonglong(0));
+  QCOMPARE(changed.size(), 1);
+  QVERIFY(service.CancelDisable(id(), 73).isEmpty());
+  QVERIFY(storage.snapshot().quiesced);
+  const auto cancelled = service.CancelDisable(request, 73);
+  QCOMPARE(cancelled.size(), 4);
+  QCOMPARE(cancelled.value(QStringLiteral("componentGeneration")).toULongLong(),
+           qulonglong(73));
+  QCOMPARE(cancelled.value(QStringLiteral("state")).toString(),
+           QStringLiteral("cancelled"));
+  QCOMPARE(changed.size(), 2);
+}
+
+void EmaildStorageTest::reconciliationContractIsClosedAndRevisioned() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")));
+  QVERIFY(storage.open().ok());
+  EmailEngineService service(storage);
+  const auto value = binding();
+  const QVariantMap projection{
+      {QStringLiteral("version"), QVariant::fromValue<quint32>(1)},
+      {QStringLiteral("profileId"), value.profileId},
+      {QStringLiteral("accountId"), value.accountId},
+      {QStringLiteral("serviceConnectionId"), value.serviceConnectionId},
+      {QStringLiteral("providerId"), value.providerId},
+      {QStringLiteral("displayName"), value.displayName},
+      {QStringLiteral("adapterKind"), value.adapterKind},
+      {QStringLiteral("bindingReceipt"), value.bindingReceipt},
+      {QStringLiteral("generation"),
+       QVariant::fromValue<qulonglong>(value.bindingGeneration)},
+      {QStringLiteral("activationState"), value.activationState},
+      {QStringLiteral("backgroundEnabled"), value.backgroundEnabled},
+      {QStringLiteral("allowedResourceIds"), QStringList{}},
+      {QStringLiteral("sendingIdentityIds"), QStringList{}},
+  };
+  const auto requestId = id();
+  const auto ack = service.ReconcileProfile(requestId, projection);
+  QCOMPARE(ack.size(), 6);
+  QCOMPARE(ack.value(QStringLiteral("version")).metaType().id(),
+           QMetaType::UInt);
+  QCOMPARE(ack.value(QStringLiteral("requestId")).toString(), requestId);
+  QCOMPARE(ack.value(QStringLiteral("profileId")).toString(), value.profileId);
+  QCOMPARE(ack.value(QStringLiteral("bindingReceipt")).toString(),
+           value.bindingReceipt);
+  QCOMPARE(ack.value(QStringLiteral("generation")).toULongLong(),
+           value.bindingGeneration);
+  QCOMPARE(ack.value(QStringLiteral("state")).toString(),
+           QStringLiteral("reconciled"));
+
+  const auto projectedProfile = service.GetSnapshot()
+                                    .value(QStringLiteral("profiles"))
+                                    .toList()
+                                    .front()
+                                    .toMap();
+  QCOMPARE(projectedProfile.value(QStringLiteral("providerId")).toString(),
+           value.providerId);
+  QCOMPARE(projectedProfile.value(QStringLiteral("displayName")).toString(),
+           value.displayName);
+  QCOMPARE(projectedProfile.value(QStringLiteral("activationState")).toString(),
+           QStringLiteral("active"));
+
+  auto extra = projection;
+  extra.insert(QStringLiteral("credentialGeneration"), id());
+  QVERIFY(service.ReconcileProfile(id(), extra).isEmpty());
+  auto invalidAdapter = projection;
+  invalidAdapter[QStringLiteral("adapterKind")] =
+      QStringLiteral("proton-bridge");
+  QVERIFY(service.ReconcileProfile(id(), invalidAdapter).isEmpty());
+  QCOMPARE(storage.snapshot().profiles.size(), 1);
+
+  const auto revision = storage.snapshot().revision;
+  QSignalSpy authorityChanged(&service, &EmailEngineService::AuthorityChanged);
+  QSignalSpy snapshotChanged(&service, &EmailEngineService::SnapshotChanged);
+  service.setAuthorityAvailable(false);
+  QCOMPARE(authorityChanged.size(), 1);
+  QVERIFY(!service.authorityAvailable());
+  auto preferences = storage.snapshot().preferences;
+  preferences.readingPane = QStringLiteral("hidden");
+  QCOMPARE(service.SetPreferences(id(), revision,
+                                  preferencesToVariantMap(preferences)),
+           qulonglong(0));
+  const auto second = binding();
+  auto blockedProjection = projection;
+  blockedProjection[QStringLiteral("profileId")] = second.profileId;
+  blockedProjection[QStringLiteral("accountId")] = second.accountId;
+  blockedProjection[QStringLiteral("serviceConnectionId")] =
+      second.serviceConnectionId;
+  blockedProjection[QStringLiteral("bindingReceipt")] = second.bindingReceipt;
+  QVERIFY(service.ReconcileProfile(id(), blockedProjection).isEmpty());
+  QCOMPARE(storage.snapshot().revision, revision);
+  QCOMPARE(storage.snapshot().profiles.size(), 1);
+
+  const auto bootstrapRequest = id();
+  const auto bootstrapPrepared = service.PrepareDisable(bootstrapRequest, 333);
+  QCOMPARE(bootstrapPrepared.value(QStringLiteral("state")).toString(),
+           QStringLiteral("prepared"));
+  const auto bootstrapCancelled =
+      service.CancelDisable(bootstrapRequest, 333);
+  QCOMPARE(bootstrapCancelled.value(QStringLiteral("state")).toString(),
+           QStringLiteral("cancelled"));
+  service.setAuthorityAvailable(true);
+  QVERIFY(service.authorityAvailable());
+  QCOMPARE(authorityChanged.size(), 2);
+  QVERIFY(snapshotChanged.size() >= 3);
+}
+
+void EmaildStorageTest::quiescenceBlocksMutationsAndUnknownDisable() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")));
+  QVERIFY(storage.open().ok());
+  const auto profile = binding();
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  const auto draft = id();
+  const auto outbox = id();
+  QVERIFY(storage.saveDraft(profile.profileId, draft, 0, u"subject \U0001f4e8",
+                            u"body")
+              .ok());
+  QVERIFY(storage.queueOutbox(profile.profileId, outbox, draft,
+                              profile.bindingReceipt)
+              .ok());
+  QVERIFY(storage.setOutboxState(profile.profileId, outbox, u"unknown").ok());
+  const auto disableRequest = id();
+  const auto unsafe = storage.prepareDisable(disableRequest, 90);
+  QCOMPARE(unsafe.error, StorageError::Conflict);
+  QCOMPARE(unsafe.unknownOutbox, quint64(1));
+  QVERIFY(!storage.snapshot().quiesced);
+
+  QVERIFY(storage.setOutboxState(profile.profileId, outbox, u"queued").ok());
+  QVERIFY(storage.prepareDisable(disableRequest, 90).ok());
+  auto preferences = storage.snapshot().preferences;
+  preferences.readingPane = QStringLiteral("hidden");
+  QCOMPARE(storage.setPreferences(storage.snapshot().revision, preferences).error,
+           StorageError::Conflict);
+  QCOMPARE(storage.saveDraft(profile.profileId, id(), 0, u"blocked", u"blocked")
+               .error,
+           StorageError::Conflict);
+  QCOMPARE(storage.reconcileProfile(profile).error, StorageError::Conflict);
+  QCOMPARE(storage.addPendingMutation(profile.profileId, id(), u"mark-read")
+               .error,
+           StorageError::Conflict);
+  QCOMPARE(storage.cancelDisable(id(), 90).error, StorageError::Conflict);
+  QVERIFY(storage.cancelDisable(disableRequest, 90).ok());
+  const auto resumed = storage.snapshot();
+  QVERIFY(!resumed.quiesced);
+  QCOMPARE(resumed.quiesceGeneration, quint64(0));
+}
+
+void EmaildStorageTest::bindingIterationFailureCannotAuthorizeDisable() {
+  QTemporaryDir temporary;
+  QVERIFY(temporary.isValid());
+  const auto root = temporary.filePath(QStringLiteral("emaild"));
+  const auto first = binding();
+  const auto second = binding();
+  {
+    EmailStorage storage(root);
+    QVERIFY(storage.open().ok());
+    QVERIFY(storage.reconcileProfile(first).ok());
+    QVERIFY(storage.reconcileProfile(second).ok());
+  }
+
+  {
+    EmailStorage storage(root, [](QStringView point) {
+      return point == u"read-bindings-after-row";
+    });
+    QVERIFY(storage.open().ok());
+    const auto failed = storage.prepareDisable(id(), 91);
+    QCOMPARE(failed.error, StorageError::StorageFailure);
+    QCOMPARE(failed.detail,
+             QStringLiteral("profile-binding-enumeration-failed"));
+    QVERIFY(!failed.safeToStop);
+    QCOMPARE(failed.profileCount, quint64(0));
+  }
+
+  EmailStorage reopened(root);
+  QVERIFY(reopened.open().ok());
+  const auto snapshot = reopened.snapshot();
+  QVERIFY(!snapshot.quiesced);
+  QCOMPARE(snapshot.profiles.size(), 2);
+}
+
+void EmaildStorageTest::emptyProfileRetirementIsReplaySafe() {
+  QTemporaryDir temporary;
+  const auto root = temporary.filePath(QStringLiteral("emaild"));
+  EmailStorage storage(root);
+  QVERIFY(storage.open().ok());
+  const auto profile = binding();
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.prepareProfilePause(profile.profileId,
+                                      profile.bindingReceipt, 12)
+              .ok());
+  EmailEngineService service(storage);
+  const auto requestId = id();
+  const auto ack = service.RetireProfile(
+      requestId, profile.profileId, profile.bindingReceipt, 12,
+      QStringLiteral("remove-empty"));
+  QCOMPARE(ack.size(), 14);
+  QCOMPARE(ack.value(QStringLiteral("version")).metaType().id(),
+           QMetaType::UInt);
+  QCOMPARE(ack.value(QStringLiteral("requestId")).toString(), requestId);
+  QCOMPARE(ack.value(QStringLiteral("profileId")).toString(), profile.profileId);
+  QCOMPARE(ack.value(QStringLiteral("bindingReceipt")).toString(),
+           profile.bindingReceipt);
+  QCOMPARE(ack.value(QStringLiteral("pauseGeneration")).toULongLong(),
+           qulonglong(12));
+  QCOMPARE(ack.value(QStringLiteral("disposition")).toString(),
+           QStringLiteral("remove-empty"));
+  QCOMPARE(ack.value(QStringLiteral("state")).toString(),
+           QStringLiteral("removed"));
+  QVERIFY(ack.value(QStringLiteral("removed")).toBool());
+  QCOMPARE(ack.value(QStringLiteral("storedItemCount")).toULongLong(),
+           qulonglong(0));
+  QCOMPARE(ack.value(QStringLiteral("cacheObjectCount")).toULongLong(),
+           qulonglong(0));
+  QVERIFY(storage.snapshot().profiles.isEmpty());
+  QVERIFY(!QFileInfo::exists(root + QStringLiteral("/profiles/") +
+                             profile.profileId));
+
+  const auto replay = service.RetireProfile(
+      id(), profile.profileId, profile.bindingReceipt, 12,
+      QStringLiteral("remove-empty"));
+  QVERIFY(replay.value(QStringLiteral("removed")).toBool());
+  QCOMPARE(replay.value(QStringLiteral("state")).toString(),
+           QStringLiteral("removed"));
+
+  auto replacement = profile;
+  replacement.profileId = id();
+  replacement.bindingReceipt = id();
+  replacement.bindingGeneration = 2;
+  replacement.activationState = QStringLiteral("active");
+  replacement.backgroundEnabled = true;
+  QVERIFY(storage.reconcileProfile(replacement).ok());
+  QCOMPARE(storage.snapshot().profiles.size(), 1);
+  QCOMPARE(storage.snapshot().profiles.front().binding.profileId,
+           replacement.profileId);
+}
+
+void EmaildStorageTest::retirementReceiptsRemainBoundedAcrossChurn() {
+  QTemporaryDir temporary;
+  QVERIFY(temporary.isValid());
+  const auto root = temporary.filePath(QStringLiteral("emaild"));
+  const auto catalog = root + QStringLiteral("/catalog.sqlite");
+  EmailStorage storage(root);
+  QVERIFY(storage.open().ok());
+
+  EmailProfileBinding first;
+  EmailProfileBinding latest;
+  constexpr quint64 pauseGeneration = 19;
+  for (qsizetype index = 0; index < maximumEmailProfiles + 8; ++index) {
+    auto profile = binding();
+    if (index == 0)
+      first = profile;
+    latest = profile;
+    QVERIFY(storage.reconcileProfile(profile).ok());
+    const auto paused = storage.prepareProfilePause(
+        profile.profileId, profile.bindingReceipt, pauseGeneration);
+    QVERIFY2(paused.ok(), qPrintable(paused.detail));
+    const auto retired = storage.retireProfile(
+        profile.profileId, profile.bindingReceipt, pauseGeneration,
+        QStringLiteral("remove-empty"));
+    QVERIFY2(retired.ok(), qPrintable(retired.detail));
+    QVERIFY(retired.removed);
+  }
+
+  QCOMPARE(scalar(catalog, "SELECT count(*) FROM profile_retirements"),
+           qint64(maximumEmailProfiles));
+  storage.close();
+  const auto reopened = storage.open();
+  QVERIFY2(reopened.ok(), qPrintable(reopened.detail));
+
+  const auto recentReplay = storage.retireProfile(
+      latest.profileId, latest.bindingReceipt, pauseGeneration,
+      QStringLiteral("remove-empty"));
+  QVERIFY2(recentReplay.ok(), qPrintable(recentReplay.detail));
+  QVERIFY(recentReplay.removed);
+
+  const auto expiredReplay = storage.retireProfile(
+      first.profileId, first.bindingReceipt, pauseGeneration,
+      QStringLiteral("remove-empty"));
+  QCOMPARE(expiredReplay.error, StorageError::NotFound);
+
+  auto replacement = binding(first.profileId);
+  QVERIFY(storage.reconcileProfile(replacement).ok());
+  const auto staleReplay = storage.retireProfile(
+      first.profileId, first.bindingReceipt, pauseGeneration,
+      QStringLiteral("remove-empty"));
+  QCOMPARE(staleReplay.error, StorageError::Conflict);
+  QCOMPARE(storage.snapshot().profiles.size(), 1);
+  QCOMPARE(storage.snapshot().profiles.front().binding.bindingReceipt,
+           replacement.bindingReceipt);
+
+  storage.close();
+  QVERIFY(storage.open().ok());
+}
+
+void EmaildStorageTest::retirementQuarantineRecoversAcrossCrash() {
+  QTemporaryDir temporary;
+  QVERIFY(temporary.isValid());
+  const auto root = temporary.filePath(QStringLiteral("emaild"));
+  const auto profile = binding();
+  {
+    EmailStorage storage(root);
+    QVERIFY(storage.open().ok());
+    QVERIFY(storage.reconcileProfile(profile).ok());
+    QVERIFY(storage.prepareProfilePause(profile.profileId,
+                                        profile.bindingReceipt, 44)
+                .ok());
+  }
+
+  // A deterministic failure immediately before commit must roll back the SQL
+  // transaction and restore the quarantined directory in the same process.
+  {
+    EmailStorage storage(
+        root, [](QStringView point) {
+          return point == u"retire-before-commit";
+        });
+    QVERIFY(storage.open().ok());
+    const auto failed = storage.retireProfile(
+        profile.profileId, profile.bindingReceipt, 44, u"remove-empty");
+    QCOMPARE(failed.error, StorageError::StorageFailure);
+    QCOMPARE(storage.snapshot().profiles.size(), 1);
+    QCOMPARE(storage.snapshot().profiles.front().storageHealth,
+             ProfileStorageHealth::Ready);
+    QVERIFY(QFileInfo::exists(root + QStringLiteral("/profiles/") +
+                              profile.profileId));
+    QVERIFY(!QFileInfo::exists(root + QStringLiteral("/profiles/.retiring-") +
+                               profile.profileId));
+  }
+
+  const auto crashAt = [&](QStringView failpoint, int exitCode) {
+    const pid_t child = ::fork();
+    QVERIFY(child >= 0);
+    if (child == 0) {
+      EmailStorage storage(
+          root, [failpoint, exitCode](QStringView point) {
+            if (point == failpoint)
+              ::_exit(exitCode);
+            return false;
+          });
+      if (!storage.open().ok())
+        ::_exit(90);
+      const auto retired = storage.retireProfile(
+          profile.profileId, profile.bindingReceipt, 44, u"remove-empty");
+      ::_exit(retired.ok() ? 0 : 91);
+    }
+    int status = 0;
+    QCOMPARE(::waitpid(child, &status, 0), child);
+    QVERIFY(WIFEXITED(status));
+    QCOMPARE(WEXITSTATUS(status), exitCode);
+  };
+
+  // A crash with a live catalog transaction leaves the row authoritative;
+  // reopen restores the quarantined profile and SQLite rolls back the row
+  // changes.
+  crashAt(u"retire-before-commit", 71);
+  {
+    EmailStorage recovered(root);
+    const auto opened = recovered.open();
+    QVERIFY2(opened.ok(), qPrintable(opened.detail));
+    const auto snapshot = recovered.snapshot();
+    QCOMPARE(snapshot.profiles.size(), 1);
+    QCOMPARE(snapshot.profiles.front().storageHealth,
+             ProfileStorageHealth::Ready);
+    QVERIFY(QFileInfo::exists(root + QStringLiteral("/profiles/") +
+                              profile.profileId));
+  }
+
+  // A crash after catalog commit leaves only cleanup work. Reopen removes the
+  // quarantine, preserves the retirement receipt, and exposes no ghost row.
+  crashAt(u"retire-during-cleanup", 72);
+  {
+    EmailStorage recovered(root);
+    const auto opened = recovered.open();
+    QVERIFY2(opened.ok(), qPrintable(opened.detail));
+    QVERIFY(recovered.snapshot().profiles.isEmpty());
+    QVERIFY(!QFileInfo::exists(root + QStringLiteral("/profiles/") +
+                               profile.profileId));
+    QVERIFY(!QFileInfo::exists(root + QStringLiteral("/profiles/.retiring-") +
+                               profile.profileId));
+    const auto replay = recovered.retireProfile(
+        profile.profileId, profile.bindingReceipt, 44, u"remove-empty");
+    QVERIFY(replay.ok());
+    QVERIFY(replay.removed);
+  }
+}
+
+void EmaildStorageTest::retainedProfileIsHiddenAndReactivatesInPlace() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")));
+  QVERIFY(storage.open().ok());
+  auto profile = binding();
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.saveDraft(profile.profileId, id(), 0, u"Retain me", u"Body")
+              .ok());
+  QVERIFY(storage.prepareProfilePause(profile.profileId,
+                                      profile.bindingReceipt, 19)
+              .ok());
+  EmailEngineService service(storage);
+  const auto retained = service.RetireProfile(
+      id(), profile.profileId, profile.bindingReceipt, 19,
+      QStringLiteral("remove-empty"));
+  QCOMPARE(retained.size(), 14);
+  QVERIFY(!retained.value(QStringLiteral("removed")).toBool());
+  QCOMPARE(retained.value(QStringLiteral("state")).toString(),
+           QStringLiteral("retained"));
+  QVERIFY(retained.value(QStringLiteral("storedItemCount")).toULongLong() > 0);
+  QCOMPARE(service.GetSnapshot().value(QStringLiteral("profiles")).toList().size(),
+           0);
+  const auto internal = storage.snapshot();
+  QCOMPARE(internal.profiles.size(), 1);
+  QCOMPARE(internal.profiles.front().binding.activationState,
+           QStringLiteral("off-retained"));
+  QCOMPARE(internal.profiles.front().dirtyDrafts, quint64(1));
+
+  profile.bindingReceipt = id();
+  profile.bindingGeneration = 20;
+  profile.activationState = QStringLiteral("active");
+  profile.backgroundEnabled = true;
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  const auto active = storage.snapshot();
+  QCOMPARE(active.profiles.size(), 1);
+  QCOMPARE(active.profiles.front().binding.profileId, profile.profileId);
+  QCOMPARE(active.profiles.front().dirtyDrafts, quint64(1));
+  QCOMPARE(active.profiles.front().binding.activationState,
+           QStringLiteral("active"));
+  QCOMPARE(service.GetSnapshot().value(QStringLiteral("profiles")).toList().size(),
+           1);
+}
+
+void EmaildStorageTest::crashRecoveryFollowsComponentAuthority() {
+  EmailStorageSnapshot normal;
+  normal.revision = 4;
+  const ComponentAuthorityProjection enabled{.available = true,
+                                             .enabled = true,
+                                             .revision = 11};
+  QCOMPARE(decideQuiescenceRecovery(normal, enabled),
+           QuiescenceRecoveryAction::Operate);
+
+  auto prepared = normal;
+  prepared.quiesced = true;
+  prepared.quiesceGeneration = 18;
+  const ComponentAuthorityProjection inFlight{.available = true,
+                                              .enabled = true,
+                                              .revision = 17};
+  QCOMPARE(decideQuiescenceRecovery(prepared, inFlight),
+           QuiescenceRecoveryAction::ServeQuiesced);
+  QCOMPARE(decideQuiescenceRecovery(prepared, inFlight, true),
+           QuiescenceRecoveryAction::ResumeAndOperate);
+  QCOMPARE(decideQuiescenceRecovery(
+               prepared,
+               {.available = true, .enabled = false, .revision = 18}),
+           QuiescenceRecoveryAction::ExitDisabled);
+  QCOMPARE(decideQuiescenceRecovery(
+               prepared,
+               {.available = true, .enabled = true, .revision = 19}),
+           QuiescenceRecoveryAction::ResumeAndOperate);
+  QCOMPARE(decideQuiescenceRecovery(prepared, {}),
+           QuiescenceRecoveryAction::FailClosed);
+}
+
+void EmaildStorageTest::publicPreferenceSurfaceRejectsSecretSentinel() {
+  QTemporaryDir temporary;
+  const auto root = temporary.filePath(QStringLiteral("emaild"));
+  EmailStorage storage(root);
+  QVERIFY(storage.open().ok());
+  EmailEngineService service(storage);
+  auto preferences = preferencesToVariantMap(storage.snapshot().preferences);
+  const QByteArray sentinel("HSD_EMAILD_SECRET_SENTINEL_b718dc7a");
+  preferences.insert(QStringLiteral("password"), QString::fromLatin1(sentinel));
+  QCOMPARE(service.SetPreferences(id(), storage.snapshot().revision, preferences),
+           qulonglong(0));
+  QVERIFY(!allStoredBytes(root).contains(sentinel));
+  const auto projected = service.GetSnapshot();
+  const auto serialized = QJsonDocument::fromVariant(projected).toJson();
+  QVERIFY(!serialized.contains(sentinel));
+}
+
+QTEST_GUILESS_MAIN(EmaildStorageTest)
+#include "emaild_storage_test.moc"

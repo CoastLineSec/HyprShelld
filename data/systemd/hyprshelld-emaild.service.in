@@ -1,0 +1,16 @@
+[Unit]
+Description=Emaild — HyprShelld background mail engine
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=30s
+StartLimitBurst=5
+
+[Service]
+Type=dbus
+BusName=org.hyprshelld.Email1
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-emaild
+Slice=app.slice
+Restart=on-failure
+RestartSec=1s
+TimeoutStopSec=15s
+UMask=0077

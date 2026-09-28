@@ -294,7 +294,7 @@ private slots:
             } else if (xml.isEndElement() && xml.name() == u"interface") currentInterface.clear();
         }
         QVERIFY(!xml.hasError());
-        QCOMPARE(methods, QSet<QString>({"GetSnapshot", "BeginNextcloud", "BeginGoogle", "BeginMicrosoft", "BeginFastmail", "BeginServiceAuthorization", "BeginDropboxFiles", "BeginProtonBridgeEmail", "BeginProtonDriveFiles", "BeginICloudDriveFiles", "SubmitICloudDriveChallenge", "BeginCalDav", "ConnectCalendars", "CheckCalendars", "DisconnectCalendars", "BeginMailPassword", "CheckEmail", "DisconnectEmail", "ConnectFiles", "CheckFiles", "DisconnectFiles", "CheckAccount", "SetCalendarSharing", "RequestCalendarAuthentication", "RemoveAccount", "Cancel"}));
+        QCOMPARE(methods, QSet<QString>({"GetSnapshot", "BeginNextcloud", "BeginGoogle", "BeginMicrosoft", "BeginFastmail", "BeginServiceAuthorization", "BeginDropboxFiles", "BeginProtonBridgeEmail", "BeginProtonDriveFiles", "BeginICloudDriveFiles", "SubmitICloudDriveChallenge", "BeginCalDav", "ConnectCalendars", "CheckCalendars", "DisconnectCalendars", "BeginMailPassword", "CheckEmail", "DisconnectEmail", "SetEmailConsumerState", "ConnectFiles", "CheckFiles", "DisconnectFiles", "CheckAccount", "SetCalendarSharing", "RequestCalendarAuthentication", "RemoveAccount", "Cancel"}));
         QCOMPARE(signalNames, QSet<QString>({"SnapshotChanged", "AuthorizationRequired", "ICloudDriveChallenge", "OperationFinished"}));
         QVERIFY(properties.isEmpty());
         QCOMPARE(arguments["GetSnapshot"], QStringList({"s:out"}));
@@ -313,6 +313,11 @@ private slots:
             "smtpSecurity", "certificateSha256", "accepted"}));
         QCOMPARE(arguments["BeginProtonDriveFiles"], QStringList({"s:in", "s:in", "b:out"}));
         QCOMPARE(argumentNames["BeginProtonDriveFiles"], QStringList({"requestId", "reconnectAccountId", "accepted"}));
+        QCOMPARE(arguments["SetEmailConsumerState"],
+                 QStringList({"s:in", "s:in", "s:in", "b:in", "b:out"}));
+        QCOMPARE(argumentNames["SetEmailConsumerState"],
+                 QStringList({"requestId", "accountId", "activationState",
+                              "backgroundEnabled", "accepted"}));
         QCOMPARE(arguments["BeginICloudDriveFiles"],
             QStringList({"s:in", "s:in", "s:in", "s:in", "b:in", "b:out"}));
         QCOMPARE(argumentNames["BeginICloudDriveFiles"], QStringList({"requestId", "accountId",
@@ -354,7 +359,7 @@ private slots:
             QVERIFY(!reply.value().contains(member));
         const auto first = snapshot();
         QCOMPARE(first.value("version").toInt(), 1);
-        QCOMPARE(first.value("serviceModelVersion").toInt(), 5);
+        QCOMPARE(first.value("serviceModelVersion").toInt(), 6);
         for (const auto &key : {"googleAvailable", "microsoftAvailable", "fastmailAvailable", "dropboxAvailable",
                  "protonMailAvailable", "protonDriveAvailable", "icloudDriveAvailable"})
             QVERIFY(first.value(key).isBool());

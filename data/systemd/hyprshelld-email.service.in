@@ -1,0 +1,13 @@
+[Unit]
+Description=Emaild — HyprShelld email application
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.hyprshelld.EmailApp1
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-email --run-service
+Slice=app.slice
+Restart=no
+TimeoutStopSec=15s
+UMask=0077

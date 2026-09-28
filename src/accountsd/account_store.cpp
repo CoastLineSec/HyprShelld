@@ -24,7 +24,7 @@
 namespace HyprShelld::Accounts {
 namespace {
 // Versions 1-5 accepted at most 256 KiB and version 6 accepted 512 KiB. Version
-// 7 through 10 keep both complete input domains while allowing 32 accounts to carry one
+// 7 through 11 keep both complete input domains while allowing 32 accounts to carry one
 // Calendar, Email and Files connection, distinct incoming/outgoing mail grants,
 // and twice the old cleanup backlog. Beyond the old 512-KiB envelope, the new
 // bounded metadata budget is conservatively 160*2048 bytes for grants,
@@ -429,6 +429,50 @@ bool parseSource(const QJsonValue &value, CalendarSourceBinding &result)
         source.value(QStringLiteral("syncState")).toString(),
         source.value(QStringLiteral("retained")).toBool(),
         source.value(QStringLiteral("published")).toBool()};
+    return true;
+}
+
+bool parseStringList(const QJsonValue &value, QStringList &result);
+
+bool parseEmailConsumerBinding(const QJsonValue &value, EmailConsumerBinding &result)
+{
+    if (!value.isObject()) return false;
+    const auto object = value.toObject();
+    if (!keys(object, {QStringLiteral("version"), QStringLiteral("profileId"),
+                       QStringLiteral("accountId"), QStringLiteral("serviceConnectionId"),
+                       QStringLiteral("adapterKind"), QStringLiteral("credentialGenerations"),
+                       QStringLiteral("bindingReceipt"), QStringLiteral("generation"),
+                       QStringLiteral("activationState"), QStringLiteral("backgroundEnabled"),
+                       QStringLiteral("allowedResourceIds"), QStringLiteral("sendingIdentityIds")})
+        || !object.value(QStringLiteral("version")).isDouble()
+        || object.value(QStringLiteral("version")).toDouble() != 1.0
+        || !object.value(QStringLiteral("profileId")).isString()
+        || !object.value(QStringLiteral("accountId")).isString()
+        || !object.value(QStringLiteral("serviceConnectionId")).isString()
+        || !object.value(QStringLiteral("adapterKind")).isString()
+        || !object.value(QStringLiteral("bindingReceipt")).isString()
+        || !object.value(QStringLiteral("generation")).isString()
+        || !object.value(QStringLiteral("activationState")).isString()
+        || !object.value(QStringLiteral("backgroundEnabled")).isBool()) return false;
+    bool generationOk = false;
+    const auto generation = object.value(QStringLiteral("generation")).toString().toULongLong(&generationOk, 10);
+    if (!generationOk || generation == 0
+        || QString::number(generation) != object.value(QStringLiteral("generation")).toString()
+        || !parseStringList(object.value(QStringLiteral("credentialGenerations")),
+                            result.credentialGenerations)
+        || !parseStringList(object.value(QStringLiteral("allowedResourceIds")),
+                            result.allowedResourceIds)
+        || !parseStringList(object.value(QStringLiteral("sendingIdentityIds")),
+                            result.sendingIdentityIds)) return false;
+    result.version = 1;
+    result.profileId = object.value(QStringLiteral("profileId")).toString();
+    result.accountId = object.value(QStringLiteral("accountId")).toString();
+    result.serviceConnectionId = object.value(QStringLiteral("serviceConnectionId")).toString();
+    result.adapterKind = object.value(QStringLiteral("adapterKind")).toString();
+    result.bindingReceipt = object.value(QStringLiteral("bindingReceipt")).toString();
+    result.generation = generation;
+    result.activationState = object.value(QStringLiteral("activationState")).toString();
+    result.backgroundEnabled = object.value(QStringLiteral("backgroundEnabled")).toBool();
     return true;
 }
 
@@ -1059,6 +1103,13 @@ std::optional<AccountSnapshot> parseVersionSevenOrLater(const QJsonObject &root,
         }
         snapshot.consumerBindings.append(binding);
     }
+    if (version >= 11) {
+        for (const auto &value : root.value(QStringLiteral("emailConsumerBindings")).toArray()) {
+            EmailConsumerBinding binding;
+            if (!parseEmailConsumerBinding(value, binding)) return std::nullopt;
+            snapshot.emailConsumerBindings.append(binding);
+        }
+    }
     for (const auto &value : root.value(QStringLiteral("cleanupRecords")).toArray()) {
         if (!value.isObject()) return std::nullopt;
         const auto object = value.toObject();
@@ -1080,13 +1131,17 @@ StoreResult parse(const QByteArray &bytes)
     const auto &root = *parsed.value;
     if (!root.value(QStringLiteral("version")).isDouble()) return {StoreStatus::Invalid, {}};
     const double rawVersion = root.value(QStringLiteral("version")).toDouble();
-    if (rawVersion > 10 && rawVersion == std::floor(rawVersion)) return {StoreStatus::Unsupported, {}};
-    if (rawVersion < 1 || rawVersion > 10 || rawVersion != std::floor(rawVersion))
+    if (rawVersion > 11 && rawVersion == std::floor(rawVersion)) return {StoreStatus::Unsupported, {}};
+    if (rawVersion < 1 || rawVersion > 11 || rawVersion != std::floor(rawVersion))
         return {StoreStatus::Invalid, {}};
     const int version = static_cast<int>(rawVersion);
     if (version < 6 && bytes.size() > maximumLegacyBytes) return {StoreStatus::Invalid, {}};
     if (version == 6 && bytes.size() > maximumVersionSixBytes) return {StoreStatus::Invalid, {}};
-    const bool rootShape = version >= 6
+    const bool rootShape = version >= 11
+        ? keys(root, {QStringLiteral("version"), QStringLiteral("accounts"), QStringLiteral("grants"),
+                      QStringLiteral("serviceConnections"), QStringLiteral("consumerBindings"),
+                      QStringLiteral("emailConsumerBindings"), QStringLiteral("cleanupRecords")})
+        : version >= 6
         ? keys(root, {QStringLiteral("version"), QStringLiteral("accounts"), QStringLiteral("grants"),
                       QStringLiteral("serviceConnections"), QStringLiteral("consumerBindings"),
                       QStringLiteral("cleanupRecords")})
@@ -1101,6 +1156,7 @@ StoreResult parse(const QByteArray &bytes)
         if (!root.value(QStringLiteral("grants")).isArray()
             || !root.value(QStringLiteral("serviceConnections")).isArray()
             || !root.value(QStringLiteral("consumerBindings")).isArray()
+            || (version >= 11 && !root.value(QStringLiteral("emailConsumerBindings")).isArray())
             || !root.value(QStringLiteral("cleanupRecords")).isArray()) return {StoreStatus::Invalid, {}};
         const auto snapshot = version == 6 ? parseVersionSix(root) : parseVersionSevenOrLater(root, version);
         return snapshot ? StoreResult{StoreStatus::Ready, *snapshot}
@@ -1445,6 +1501,21 @@ const ConsumerBinding *findCalendarBinding(const AccountSnapshot &snapshot, cons
     return nullptr;
 }
 
+EmailConsumerBinding *findEmailConsumerBinding(AccountSnapshot &snapshot, const QString &accountId)
+{
+    for (auto &binding : snapshot.emailConsumerBindings)
+        if (binding.accountId == accountId) return &binding;
+    return nullptr;
+}
+
+const EmailConsumerBinding *findEmailConsumerBinding(const AccountSnapshot &snapshot,
+                                                     const QString &accountId)
+{
+    for (const auto &binding : snapshot.emailConsumerBindings)
+        if (binding.accountId == accountId) return &binding;
+    return nullptr;
+}
+
 bool calendarBindingAuthorized(const AccountSnapshot &snapshot, const CalendarSourceBinding &source)
 {
     if (source.retained || !source.syncState.startsWith(QStringLiteral("active:"))) return false;
@@ -1574,6 +1645,8 @@ std::optional<ResolvedAccount> resolveAccount(const AccountSnapshot &snapshot, c
         result.calendarSharing = binding->enabled;
         result.calendarSources = binding->sources;
     }
+    if (const auto *binding = findEmailConsumerBinding(snapshot, accountId))
+        result.emailConsumer = *binding;
     return result;
 }
 
@@ -1584,6 +1657,7 @@ bool validAccountSnapshot(const AccountSnapshot &snapshot)
     // normalized binding limit must cover that complete legacy topology.
     if (snapshot.accounts.size() > 32 || snapshot.grants.size() > 160
         || snapshot.serviceConnections.size() > 96 || snapshot.consumerBindings.size() > 288
+        || snapshot.emailConsumerBindings.size() > 32
         || snapshot.cleanupRecords.size() > 256) return false;
 
     QSet<QString> accountIds;
@@ -2027,6 +2101,50 @@ bool validAccountSnapshot(const AccountSnapshot &snapshot)
     }
     if (boundConnections.size() != calendarConnectionCount) return false;
 
+    QSet<QString> emailProfileIds;
+    QSet<QString> emailBindingAccounts;
+    QSet<QString> emailBindingConnections;
+    for (const auto &binding : snapshot.emailConsumerBindings) {
+        const auto *account = findAccount(snapshot, binding.accountId);
+        const auto *connection = findServiceConnection(snapshot, binding.serviceConnectionId);
+        QStringList credentialGenerations;
+        if (connection) {
+            for (const auto &grantId : connection->grantIds) {
+                const auto *grant = findGrant(snapshot, grantId);
+                if (!grant) return false;
+                credentialGenerations.append(grant->credential.generation);
+            }
+        }
+        if (binding.version != 1 || !validAccountId(binding.profileId)
+            || !validAccountId(binding.accountId)
+            || !validAccountId(binding.serviceConnectionId)
+            || !validAccountId(binding.bindingReceipt)
+            || binding.generation == 0
+            || binding.generation > std::numeric_limits<quint32>::max()
+            || !QStringList{QStringLiteral("active"), QStringLiteral("paused"),
+                            QStringLiteral("pausing"),
+                            QStringLiteral("pause-unconfirmed"),
+                            QStringLiteral("off-retained")}
+                    .contains(binding.activationState)
+            || (binding.backgroundEnabled && binding.activationState != QStringLiteral("active"))
+            || !account || account->removalPending || !connection
+            || connection->accountId != binding.accountId
+            || connection->kind != QStringLiteral("email")
+            || binding.adapterKind != connection->adapter
+            || binding.credentialGenerations != credentialGenerations
+            || binding.credentialGenerations.isEmpty()
+            || !binding.allowedResourceIds.isEmpty()
+            || !binding.sendingIdentityIds.isEmpty()
+            || emailProfileIds.contains(binding.profileId)
+            || emailBindingAccounts.contains(binding.accountId)
+            || emailBindingConnections.contains(binding.serviceConnectionId)) return false;
+        for (const auto &generation : binding.credentialGenerations)
+            if (!validAccountId(generation)) return false;
+        emailProfileIds.insert(binding.profileId);
+        emailBindingAccounts.insert(binding.accountId);
+        emailBindingConnections.insert(binding.serviceConnectionId);
+    }
+
     QSet<QString> cleanupRefs;
     for (const auto &record : snapshot.cleanupRecords) {
         const QString key = record.credential.accountId + u'/' + record.credential.generation;
@@ -2177,14 +2295,34 @@ StoreStatus AccountStore::save(const AccountSnapshot &snapshot) const
             {QStringLiteral("consumer"), binding.consumer}, {QStringLiteral("enabled"), binding.enabled},
             {QStringLiteral("sources"), sources}});
     }
+    QJsonArray emailBindings;
+    for (const auto &binding : snapshot.emailConsumerBindings) {
+        emailBindings.append(QJsonObject{
+            {QStringLiteral("version"), binding.version},
+            {QStringLiteral("profileId"), binding.profileId},
+            {QStringLiteral("accountId"), binding.accountId},
+            {QStringLiteral("serviceConnectionId"), binding.serviceConnectionId},
+            {QStringLiteral("adapterKind"), binding.adapterKind},
+            {QStringLiteral("credentialGenerations"),
+             QJsonArray::fromStringList(binding.credentialGenerations)},
+            {QStringLiteral("bindingReceipt"), binding.bindingReceipt},
+            {QStringLiteral("generation"), QString::number(binding.generation)},
+            {QStringLiteral("activationState"), binding.activationState},
+            {QStringLiteral("backgroundEnabled"), binding.backgroundEnabled},
+            {QStringLiteral("allowedResourceIds"),
+             QJsonArray::fromStringList(binding.allowedResourceIds)},
+            {QStringLiteral("sendingIdentityIds"),
+             QJsonArray::fromStringList(binding.sendingIdentityIds)}});
+    }
     QJsonArray cleanup;
     for (const auto &record : snapshot.cleanupRecords)
         cleanup.append(QJsonObject{{QStringLiteral("kind"), record.kind},
                                    {QStringLiteral("credential"), credentialObject(record.credential)}});
-    const QByteArray bytes = QJsonDocument(QJsonObject{{QStringLiteral("version"), 10},
+    const QByteArray bytes = QJsonDocument(QJsonObject{{QStringLiteral("version"), 11},
         {QStringLiteral("accounts"), accounts}, {QStringLiteral("grants"), grants},
         {QStringLiteral("serviceConnections"), connections},
         {QStringLiteral("consumerBindings"), bindings},
+        {QStringLiteral("emailConsumerBindings"), emailBindings},
         {QStringLiteral("cleanupRecords"), cleanup}}).toJson(QJsonDocument::Compact);
     if (bytes.size() > maximumCurrentBytes) return StoreStatus::Invalid;
     QSaveFile file(QStringLiteral("/proc/self/fd/%1/accounts.json").arg(directory.fd));

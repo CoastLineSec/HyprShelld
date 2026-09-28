@@ -1,0 +1,23 @@
+qt_add_library(hyprshelld-emaild-core STATIC
+    email_storage.cpp email_storage.h
+    email_quiescence_recovery.cpp email_quiescence_recovery.h
+    email_credential_lease_client.cpp email_credential_lease_client.h
+    email_engine_service.cpp email_engine_service.h)
+set_target_properties(hyprshelld-emaild-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(hyprshelld-emaild-core PUBLIC
+    "${PROJECT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(hyprshelld-emaild-core PRIVATE
+    HYPRSHELLD_ACCOUNTSD_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-accountsd")
+target_link_libraries(hyprshelld-emaild-core PUBLIC Qt6::Core Qt6::DBus
+    PRIVATE Qt6::Network SQLite3::SQLite3 PkgConfig::Systemd)
+
+qt_add_dbus_adaptor(email1_adaptor_sources
+    "${CMAKE_CURRENT_SOURCE_DIR}/org.hyprshelld.Email1.xml"
+    email_engine_service.h HyprShelld::Emaild::EmailEngineService
+    email1_adaptor Email1Adaptor)
+qt_add_executable(hyprshelld-emaild main.cpp ${email1_adaptor_sources})
+target_include_directories(hyprshelld-emaild PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(hyprshelld-emaild PRIVATE
+    hyprshelld-emaild-core hyprshelld-application-gate)
+install(TARGETS hyprshelld-emaild RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

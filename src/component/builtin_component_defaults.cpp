@@ -68,6 +68,16 @@ bool isValidCalendardSettings(const QJsonObject &settings)
         && duration.toInteger() % 30 == 0;
 }
 
+QJsonObject emaildDefaultSettings()
+{
+    return {};
+}
+
+bool isValidEmaildSettings(const QJsonObject &settings)
+{
+    return settings.isEmpty();
+}
+
 QJsonObject workspaceSwitcherDefaultSettings()
 {
     return {

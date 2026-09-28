@@ -1,0 +1,618 @@
+#include "email_credential_lease_server.h"
+
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QDBusArgument>
+#include <QDBusConnectionInterface>
+#include <QDBusInterface>
+#include <QDBusMessage>
+#include <QDBusObjectPath>
+#include <QDBusReply>
+#include <QDBusVariant>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QLocalSocket>
+#include <QMetaObject>
+#include <QPointer>
+#include <QRandomGenerator>
+#include <QRunnable>
+#include <QStandardPaths>
+
+#include <systemd/sd-login.h>
+
+#include <cerrno>
+#include <cstdlib>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace HyprShelld::Accounts {
+namespace {
+
+constexpr auto emailBusName = "org.hyprshelld.Email1";
+constexpr auto emaildUnit = "hyprshelld-emaild.service";
+constexpr qsizetype maximumRecentRequests = 256;
+
+void setError(QString *target, const QString &value)
+{
+    if (target)
+        *target = value;
+}
+
+QVariant systemdProperty(const QDBusConnection &bus, const QDBusObjectPath &path,
+                         const QString &name)
+{
+    auto message = QDBusMessage::createMethodCall(
+        QStringLiteral("org.freedesktop.systemd1"), path.path(),
+        QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
+    message << QStringLiteral("org.freedesktop.systemd1.Unit") << name;
+    const auto reply = bus.call(message, QDBus::Block, 2000);
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != 1)
+        return {};
+    auto value = reply.arguments().constFirst();
+    if (value.canConvert<QDBusVariant>())
+        value = value.value<QDBusVariant>().variant();
+    return value;
+}
+
+QByteArray byteArrayProperty(QVariant value)
+{
+    if (value.metaType() == QMetaType::fromType<QByteArray>())
+        return value.toByteArray();
+    if (!value.canConvert<QDBusArgument>())
+        return {};
+    const auto argument = value.value<QDBusArgument>();
+    QByteArray result;
+    argument.beginArray();
+    while (!argument.atEnd()) {
+        uchar byte = 0;
+        argument >> byte;
+        result.append(static_cast<char>(byte));
+    }
+    argument.endArray();
+    return result;
+}
+
+bool privateDirectory(const QString &path)
+{
+    struct stat status {};
+    const auto encoded = QFile::encodeName(path);
+    return ::lstat(encoded.constData(), &status) == 0 && S_ISDIR(status.st_mode)
+        && status.st_uid == ::geteuid() && (status.st_mode & 0077) == 0;
+}
+
+bool ensurePrivateParent(const QString &path)
+{
+    const auto parent = QFileInfo(path).absolutePath();
+    if (privateDirectory(parent))
+        return true;
+    struct stat status {};
+    const auto encoded = QFile::encodeName(parent);
+    if (::lstat(encoded.constData(), &status) == 0)
+        return false;
+    if (errno != ENOENT || !privateDirectory(QFileInfo(parent).absolutePath()))
+        return false;
+    if (::mkdir(encoded.constData(), 0700) != 0)
+        return false;
+    return privateDirectory(parent);
+}
+
+QByteArray randomChallenge()
+{
+    QByteArray result(EmailCredentialLease::challengeSize, Qt::Uninitialized);
+    auto *random = QRandomGenerator::system();
+    for (qsizetype offset = 0; offset < result.size(); offset += 8) {
+        const auto value = random->generate64();
+        const auto count = std::min<qsizetype>(8, result.size() - offset);
+        std::memcpy(result.data() + offset, &value, static_cast<size_t>(count));
+    }
+    return result;
+}
+
+QString vaultErrorCode(const VaultStatus status)
+{
+    switch (status) {
+    case VaultStatus::Locked: return QStringLiteral("vault-locked");
+    case VaultStatus::Unavailable: return QStringLiteral("vault-unavailable");
+    case VaultStatus::NotFound: return QStringLiteral("credential-missing");
+    case VaultStatus::Cancelled: return QStringLiteral("cancelled");
+    default: return QStringLiteral("credential-unavailable");
+    }
+}
+
+void clearCredential(Credential &credential)
+{
+    credential.password.fill('\0');
+    credential.refreshToken.fill('\0');
+    credential.dpopKey.fill('\0');
+    credential.sessionState.fill('\0');
+    credential.loginName.fill(QChar{});
+    credential.nonce.fill(QChar{});
+    credential.oidcNonce.fill(QChar{});
+}
+
+} // namespace
+
+bool validEmailCredentialPeerEvidence(const EmailCredentialPeerEvidence &evidence,
+                                      const QByteArray &claimedInvocationId,
+                                      QString *errorCode)
+{
+    if (evidence.socketUid == static_cast<uid_t>(-1)
+        || evidence.socketUid != evidence.sessionUid) {
+        setError(errorCode, QStringLiteral("peer-uid-mismatch"));
+        return false;
+    }
+    if (evidence.socketPid <= 1 || evidence.socketPid != evidence.emailBusOwnerPid) {
+        setError(errorCode, QStringLiteral("peer-owner-mismatch"));
+        return false;
+    }
+    if (evidence.expectedExecutablePath.isEmpty()
+        || evidence.executablePath != evidence.expectedExecutablePath
+        || !evidence.expectedExecutableOwnedByRoot
+        || !evidence.expectedExecutableImmutable
+        || !evidence.executableIdentityMatches) {
+        setError(errorCode, QStringLiteral("peer-executable-mismatch"));
+        return false;
+    }
+    if (evidence.userUnit != QString::fromLatin1(emaildUnit)) {
+        setError(errorCode, QStringLiteral("peer-unit-mismatch"));
+        return false;
+    }
+    if (evidence.processCgroup.isEmpty()
+        || evidence.processCgroup != evidence.unitControlGroup) {
+        setError(errorCode, QStringLiteral("peer-cgroup-mismatch"));
+        return false;
+    }
+    if (evidence.invocationId.size() != EmailCredentialLease::invocationIdSize
+        || claimedInvocationId.size() != EmailCredentialLease::invocationIdSize
+        || evidence.invocationId != claimedInvocationId) {
+        setError(errorCode, QStringLiteral("peer-generation-mismatch"));
+        return false;
+    }
+    setError(errorCode, {});
+    return true;
+}
+
+SystemEmailCredentialPeerEvidenceProvider::SystemEmailCredentialPeerEvidenceProvider(
+    QDBusConnection bus, QString expectedExecutablePath)
+    : bus_(std::move(bus)), expectedExecutablePath_(std::move(expectedExecutablePath))
+{
+}
+
+EmailCredentialPeerEvidence SystemEmailCredentialPeerEvidenceProvider::evidence(
+    const pid_t pid, const uid_t uid)
+{
+    EmailCredentialPeerEvidence result;
+    result.socketUid = uid;
+    result.socketPid = pid;
+    result.sessionUid = ::geteuid();
+    result.expectedExecutablePath = QFileInfo(expectedExecutablePath_).canonicalFilePath();
+
+    if (auto *interface = bus_.interface()) {
+        const auto owner = interface->serviceOwner(QString::fromLatin1(emailBusName));
+        if (owner.isValid() && !owner.value().isEmpty()) {
+            const auto ownerPid = interface->servicePid(owner.value());
+            if (ownerPid.isValid())
+                result.emailBusOwnerPid = static_cast<pid_t>(ownerPid.value());
+        }
+    }
+
+    const auto procExecutable = QStringLiteral("/proc/%1/exe").arg(pid);
+    result.executablePath = QFileInfo(procExecutable).canonicalFilePath();
+    struct stat expectedStatus {};
+    struct stat peerStatus {};
+    const auto expected = QFile::encodeName(result.expectedExecutablePath);
+    const auto peer = QFile::encodeName(procExecutable);
+    if (!result.expectedExecutablePath.isEmpty()
+        && ::stat(expected.constData(), &expectedStatus) == 0
+        && ::stat(peer.constData(), &peerStatus) == 0) {
+        result.expectedExecutableOwnedByRoot = expectedStatus.st_uid == 0;
+        result.expectedExecutableImmutable = S_ISREG(expectedStatus.st_mode)
+            && (expectedStatus.st_mode & (S_IWGRP | S_IWOTH)) == 0;
+        result.executableIdentityMatches = expectedStatus.st_dev == peerStatus.st_dev
+            && expectedStatus.st_ino == peerStatus.st_ino;
+    }
+
+    char *unit = nullptr;
+    if (sd_pid_get_user_unit(pid, &unit) >= 0 && unit) {
+        result.userUnit = QString::fromUtf8(unit);
+        std::free(unit);
+    }
+    char *cgroup = nullptr;
+    if (sd_pid_get_cgroup(pid, &cgroup) >= 0 && cgroup) {
+        result.processCgroup = QString::fromUtf8(cgroup);
+        std::free(cgroup);
+    }
+
+    QDBusInterface manager(QStringLiteral("org.freedesktop.systemd1"),
+                           QStringLiteral("/org/freedesktop/systemd1"),
+                           QStringLiteral("org.freedesktop.systemd1.Manager"), bus_);
+    const QDBusReply<QDBusObjectPath> unitPath =
+        manager.call(QStringLiteral("GetUnit"), QString::fromLatin1(emaildUnit));
+    if (unitPath.isValid()) {
+        result.unitControlGroup = systemdProperty(
+            bus_, unitPath.value(), QStringLiteral("ControlGroup")).toString();
+        result.invocationId = byteArrayProperty(systemdProperty(
+            bus_, unitPath.value(), QStringLiteral("InvocationID")));
+    }
+    return result;
+}
+
+EmailCredentialLeaseResolution resolveEmailCredentialLease(
+    const AccountSnapshot &snapshot, CredentialVault &vault,
+    const EmailCredentialLease::Request &request)
+{
+    EmailCredentialLeaseResolution result;
+    result.errorCode = QStringLiteral("binding-unavailable");
+    if (validAccountId(request.requestId))
+        result.lease.requestId = request.requestId;
+    if (!validAccountSnapshot(snapshot) || !validAccountId(request.requestId)
+        || !validAccountId(request.profileId)
+        || !validAccountId(request.bindingReceipt)
+        || !EmailCredentialLease::validRole(request.role))
+        return result;
+
+    const EmailConsumerBinding *binding = nullptr;
+    for (const auto &candidate : snapshot.emailConsumerBindings) {
+        if (candidate.profileId == request.profileId) {
+            binding = &candidate;
+            break;
+        }
+    }
+    if (!binding || binding->activationState != QStringLiteral("active")
+        || binding->bindingReceipt != request.bindingReceipt
+        || binding->generation != request.bindingGeneration)
+        return result;
+
+    const auto *connection = findServiceConnection(snapshot, binding->serviceConnectionId);
+    if (!connection || connection->accountId != binding->accountId
+        || connection->kind != QStringLiteral("email")
+        || connection->adapter != binding->adapterKind) {
+        result.errorCode = QStringLiteral("connection-changed");
+        return result;
+    }
+    if (request.role == QStringLiteral("api")) {
+        // Native API adapters need an accountsd-owned access-token refresh
+        // implementation. A refresh credential is never substituted here.
+        result.errorCode = QStringLiteral("api-lease-unavailable");
+        return result;
+    }
+    if (!connection->email
+        || (connection->adapter != QStringLiteral("imap-smtp")
+            && connection->adapter != QStringLiteral("proton-mail-bridge"))) {
+        result.errorCode = QStringLiteral("role-unavailable");
+        return result;
+    }
+
+    const bool incoming = request.role == QStringLiteral("incoming");
+    const auto &endpoint = incoming ? connection->email->incoming
+                                    : connection->email->outgoing;
+    const auto audience = canonicalMailAuthority(endpoint);
+    const AuthorizationGrant *grant = nullptr;
+    for (const auto &grantId : connection->grantIds) {
+        const auto *candidate = findGrant(snapshot, grantId);
+        if (candidate && candidate->roles.contains(request.role)) {
+            grant = candidate;
+            break;
+        }
+    }
+    if (!grant || grant->authType != QStringLiteral("mail-password")
+        || !grant->audiences.contains(audience)
+        || !binding->credentialGenerations.contains(grant->credential.generation)) {
+        result.errorCode = QStringLiteral("role-unavailable");
+        return result;
+    }
+
+    const auto cancel = makeVaultCancellation();
+    auto vaultResult = vault.read(grant->credential, false, cancel.get());
+    if (vaultResult.status != VaultStatus::Ready) {
+        result.errorCode = vaultErrorCode(vaultResult.status);
+        clearCredential(vaultResult.credential);
+        return result;
+    }
+    auto &credential = vaultResult.credential;
+    const bool valid = credential.providerId == QStringLiteral("mail-password")
+        && credential.loginName == endpoint.loginName
+        && credential.authorities.contains(audience)
+        && !credential.password.isEmpty()
+        && credential.password.size() <= EmailCredentialLease::maximumSecretBytes
+        && credential.refreshToken.isEmpty() && credential.dpopKey.isEmpty()
+        && credential.sessionState.isEmpty();
+    if (!valid) {
+        result.errorCode = QStringLiteral("credential-invalid");
+        clearCredential(credential);
+        return result;
+    }
+
+    result.granted = true;
+    result.errorCode.clear();
+    result.lease = {
+        request.requestId,
+        request.profileId,
+        request.role,
+        request.bindingReceipt,
+        request.bindingGeneration,
+        grant->credential.generation,
+        audience,
+        credential.loginName,
+        QDateTime::currentMSecsSinceEpoch() + 5 * 60 * 1000,
+        credential.password,
+    };
+    clearCredential(credential);
+    return result;
+}
+
+bool emailCredentialLeaseStillAuthorized(
+    const AccountSnapshot &snapshot,
+    const EmailCredentialLease::Granted &lease)
+{
+    if (!validAccountSnapshot(snapshot))
+        return false;
+    const EmailConsumerBinding *binding = nullptr;
+    for (const auto &candidate : snapshot.emailConsumerBindings) {
+        if (candidate.profileId == lease.profileId) {
+            binding = &candidate;
+            break;
+        }
+    }
+    if (!binding || binding->activationState != QStringLiteral("active")
+        || binding->bindingReceipt != lease.bindingReceipt
+        || binding->generation != lease.bindingGeneration)
+        return false;
+    const auto *connection = findServiceConnection(snapshot,
+                                                    binding->serviceConnectionId);
+    if (!connection || connection->accountId != binding->accountId
+        || connection->kind != QStringLiteral("email")
+        || connection->adapter != binding->adapterKind)
+        return false;
+    for (const auto &grantId : connection->grantIds) {
+        const auto *grant = findGrant(snapshot, grantId);
+        if (grant && grant->roles.contains(lease.role)
+            && grant->credential.generation == lease.credentialGeneration
+            && grant->audiences.contains(lease.audience)
+            && binding->credentialGenerations.contains(lease.credentialGeneration))
+            return true;
+    }
+    return false;
+}
+
+EmailCredentialLeaseServer::EmailCredentialLeaseServer(
+    QString socketPath,
+    std::unique_ptr<EmailCredentialPeerEvidenceProvider> evidenceProvider,
+    SnapshotProvider snapshotProvider, std::shared_ptr<CredentialVault> vault,
+    QObject *parent)
+    : QObject(parent), socketPath_(std::move(socketPath)),
+      evidenceProvider_(std::move(evidenceProvider)),
+      snapshotProvider_(std::move(snapshotProvider)), vault_(std::move(vault))
+{
+    workers_.setMaxThreadCount(1);
+    connect(&server_, &QLocalServer::newConnection, this,
+            [this] { acceptConnections(); });
+}
+
+EmailCredentialLeaseServer::~EmailCredentialLeaseServer()
+{
+    server_.close();
+    workers_.waitForDone();
+    if (!socketPath_.isEmpty())
+        QLocalServer::removeServer(socketPath_);
+}
+
+QString EmailCredentialLeaseServer::defaultSocketPath()
+{
+    const auto runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    if (runtime.isEmpty())
+        return {};
+    return QDir(runtime).filePath(
+        QStringLiteral("hyprshelld/%1").arg(
+            QString::fromLatin1(EmailCredentialLease::defaultSocketName)));
+}
+
+bool EmailCredentialLeaseServer::start()
+{
+    if (socketPath_.isEmpty() || !evidenceProvider_ || !snapshotProvider_ || !vault_
+        || !ensurePrivateParent(socketPath_)) {
+        qWarning("credential lease start: precondition");
+        return false;
+    }
+    struct stat existing {};
+    const auto encoded = QFile::encodeName(socketPath_);
+    if (::lstat(encoded.constData(), &existing) == 0) {
+        if (!S_ISSOCK(existing.st_mode) || existing.st_uid != ::geteuid()
+            || !QLocalServer::removeServer(socketPath_)) {
+            qWarning("credential lease start: unsafe existing socket");
+            return false;
+        }
+    } else if (errno != ENOENT) {
+        qWarning("credential lease start: lstat");
+        return false;
+    }
+    if (!server_.listen(socketPath_)) {
+        qWarning() << "credential lease start: listen" << server_.errorString();
+        return false;
+    }
+    if (::chmod(encoded.constData(), S_IRUSR | S_IWUSR) != 0) {
+        qWarning("credential lease start: chmod");
+        return false;
+    }
+    struct stat created {};
+    const bool valid = ::lstat(encoded.constData(), &created) == 0 && S_ISSOCK(created.st_mode)
+        && created.st_uid == ::geteuid() && (created.st_mode & 0777) == 0600;
+    if (!valid) qWarning("credential lease start: created socket validation");
+    return valid;
+}
+
+void EmailCredentialLeaseServer::acceptConnections()
+{
+    while (auto *socket = server_.nextPendingConnection()) {
+        struct ucred credentials {};
+        socklen_t size = sizeof(credentials);
+        if (::getsockopt(static_cast<int>(socket->socketDescriptor()), SOL_SOCKET,
+                         SO_PEERCRED, &credentials, &size) != 0
+            || size != sizeof(credentials)) {
+            socket->disconnectFromServer();
+            continue;
+        }
+        auto evidence = evidenceProvider_->evidence(credentials.pid, credentials.uid);
+        if (!validEmailCredentialPeerEvidence(evidence, evidence.invocationId)) {
+            socket->disconnectFromServer();
+            continue;
+        }
+        ConnectionState state;
+        state.challenge = randomChallenge();
+        state.evidence = std::move(evidence);
+        connections_.insert(socket, state);
+        connect(socket, &QLocalSocket::readyRead, this,
+                [this, socket] { readRequest(socket); });
+        connect(socket, &QLocalSocket::disconnected, this, [this, socket] {
+            auto state = connections_.take(socket);
+            state.challenge.fill('\0');
+            state.input.fill('\0');
+            socket->deleteLater();
+        });
+        auto hello = EmailCredentialLease::framed(
+            EmailCredentialLease::encodeHello(state.challenge));
+        socket->write(hello);
+        hello.fill('\0');
+        socket->flush();
+    }
+}
+
+void EmailCredentialLeaseServer::readRequest(QLocalSocket *socket)
+{
+    auto iterator = connections_.find(socket);
+    if (iterator == connections_.end())
+        return;
+    iterator->input.append(socket->readAll());
+    if (iterator->input.size() > EmailCredentialLease::maximumFrameBytes + 4) {
+        deny(socket, iterator->requestId, QStringLiteral("message-too-large"));
+        return;
+    }
+    if (iterator->requestAccepted) {
+        deny(socket, iterator->requestId, QStringLiteral("replay-denied"));
+        return;
+    }
+    QByteArray payload;
+    const auto frameState = EmailCredentialLease::takeFrame(iterator->input, payload);
+    if (frameState == EmailCredentialLease::FrameState::NeedMore)
+        return;
+    if (frameState == EmailCredentialLease::FrameState::Invalid
+        || !iterator->input.isEmpty()) {
+        payload.fill('\0');
+        deny(socket, {}, QStringLiteral("invalid-envelope"));
+        return;
+    }
+    EmailCredentialLease::Request request;
+    if (!EmailCredentialLease::decodeRequest(payload, request)) {
+        payload.fill('\0');
+        deny(socket, {}, QStringLiteral("invalid-request"));
+        return;
+    }
+    payload.fill('\0');
+    QString peerError;
+    if (request.challenge != iterator->challenge
+        || !validEmailCredentialPeerEvidence(iterator->evidence,
+                                             request.serviceInvocationId, &peerError)) {
+        request.challenge.fill('\0');
+        request.serviceInvocationId.fill('\0');
+        deny(socket, request.requestId,
+             peerError.isEmpty() ? QStringLiteral("challenge-mismatch") : peerError);
+        return;
+    }
+    if (recentRequests_.contains(request.requestId)) {
+        request.challenge.fill('\0');
+        request.serviceInvocationId.fill('\0');
+        deny(socket, request.requestId, QStringLiteral("replay-denied"));
+        return;
+    }
+    iterator->requestAccepted = true;
+    iterator->requestId = request.requestId;
+    iterator->claimedInvocationId = request.serviceInvocationId;
+    iterator->challenge.fill('\0');
+    rememberRequest(request.requestId);
+    const auto snapshot = snapshotProvider_();
+    const auto vault = vault_;
+    QPointer<QLocalSocket> guarded(socket);
+    workers_.start(QRunnable::create(
+        [this, guarded, snapshot, vault, request = std::move(request)]() mutable {
+            auto result = resolveEmailCredentialLease(snapshot, *vault, request);
+            request.challenge.fill('\0');
+            request.serviceInvocationId.fill('\0');
+            QMetaObject::invokeMethod(this,
+                [this, guarded, result = std::move(result)]() mutable {
+                    if (guarded)
+                        finish(guarded, std::move(result));
+                    else
+                        result.lease.secret.fill('\0');
+                }, Qt::QueuedConnection);
+        }));
+}
+
+void EmailCredentialLeaseServer::deny(QLocalSocket *socket, const QString &requestId,
+                                      const QString &errorCode)
+{
+    if (!socket)
+        return;
+    auto payload = EmailCredentialLease::encodeDenied({requestId, errorCode});
+    auto frame = EmailCredentialLease::framed(payload);
+    socket->write(frame);
+    socket->flush();
+    payload.fill('\0');
+    frame.fill('\0');
+    socket->disconnectFromServer();
+}
+
+void EmailCredentialLeaseServer::finish(QLocalSocket *socket,
+                                        EmailCredentialLeaseResolution result)
+{
+    const auto iterator = connections_.find(socket);
+    if (iterator == connections_.end() || !iterator->requestAccepted) {
+        result.lease.secret.fill('\0');
+        return;
+    }
+    if (result.granted) {
+        const auto currentEvidence = evidenceProvider_->evidence(
+            iterator->evidence.socketPid, iterator->evidence.socketUid);
+        QString peerError;
+        if (!validEmailCredentialPeerEvidence(currentEvidence,
+                                              iterator->claimedInvocationId,
+                                              &peerError)) {
+            result.lease.secret.fill('\0');
+            result.granted = false;
+            result.errorCode = QStringLiteral("peer-changed");
+        } else if (!emailCredentialLeaseStillAuthorized(snapshotProvider_(),
+                                                        result.lease)) {
+            result.lease.secret.fill('\0');
+            result.granted = false;
+            result.errorCode = QStringLiteral("binding-changed");
+        }
+    }
+    QByteArray payload = result.granted
+        ? EmailCredentialLease::encodeGranted(result.lease)
+        : EmailCredentialLease::encodeDenied(
+              {result.lease.requestId, result.errorCode.isEmpty()
+                   ? QStringLiteral("credential-unavailable") : result.errorCode});
+    auto frame = EmailCredentialLease::framed(payload);
+    if (frame.isEmpty()) {
+        payload = EmailCredentialLease::encodeDenied(
+            {result.lease.requestId, QStringLiteral("invalid-response")});
+        frame = EmailCredentialLease::framed(payload);
+    }
+    socket->write(frame);
+    socket->flush();
+    result.lease.secret.fill('\0');
+    payload.fill('\0');
+    frame.fill('\0');
+    socket->disconnectFromServer();
+}
+
+void EmailCredentialLeaseServer::rememberRequest(const QString &requestId)
+{
+    recentRequests_.insert(requestId);
+    requestOrder_.enqueue(requestId);
+    while (requestOrder_.size() > maximumRecentRequests)
+        recentRequests_.remove(requestOrder_.dequeue());
+}
+
+} // namespace HyprShelld::Accounts

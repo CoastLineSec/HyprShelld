@@ -314,6 +314,40 @@ QString v5Snapshot(QJsonArray accounts = {v5ICloudAccount()}, bool available = t
     object.insert("icloudDriveAvailable", available);
     return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
 }
+QJsonObject v6EmailAccount(const QString &activationState = QStringLiteral("off"),
+                           bool backgroundEnabled = false) {
+    auto row = v2Account(QStringLiteral("mailbox"), true);
+    auto services = row.value(QStringLiteral("services")).toObject();
+    auto email = services.value(QStringLiteral("email")).toObject();
+    const bool retained = activationState == QStringLiteral("off-retained");
+    const bool hasBinding = activationState != QStringLiteral("off");
+    const bool enabled = hasBinding && !retained;
+    email.insert(QStringLiteral("consumerEnabled"), enabled);
+    email.insert(QStringLiteral("consumerState"), activationState == QStringLiteral("active")
+        ? QStringLiteral("starting") : enabled ? activationState : QStringLiteral("off"));
+    email.insert(QStringLiteral("syncHealth"), activationState == QStringLiteral("active")
+        ? QStringLiteral("unknown") : QStringLiteral("not-running"));
+    email.insert(QStringLiteral("consumerProfileId"), hasBinding
+        ? QStringLiteral("17456540-b371-42ee-904c-247b123e96ee") : QString());
+    email.insert(QStringLiteral("consumerAdapter"), hasBinding
+        ? QStringLiteral("imap-smtp") : QString());
+    email.insert(QStringLiteral("consumerBindingReceipt"), hasBinding
+        ? QStringLiteral("65ccf062-d5c2-4f4b-b53e-3bd10ce7c903") : QString());
+    email.insert(QStringLiteral("consumerGeneration"), hasBinding
+        ? QStringLiteral("7") : QStringLiteral("0"));
+    email.insert(QStringLiteral("activationState"), activationState);
+    email.insert(QStringLiteral("backgroundEnabled"), backgroundEnabled);
+    email.insert(QStringLiteral("retainedProfile"), retained);
+    email.insert(QStringLiteral("mailboxMetadataState"), QStringLiteral("not-requested"));
+    services.insert(QStringLiteral("email"), email);
+    row.insert(QStringLiteral("services"), services);
+    return row;
+}
+QString v6Snapshot(QJsonArray accounts = {v6EmailAccount()}) {
+    auto object = QJsonDocument::fromJson(v2Snapshot(accounts).toUtf8()).object();
+    object.insert(QStringLiteral("serviceModelVersion"), 6);
+    return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+}
 QString encoded(const QJsonObject &value) {
     return QString::fromUtf8(QJsonDocument(value).toJson(QJsonDocument::Compact));
 }
@@ -367,7 +401,7 @@ public:
         }
         if (QStringList{"BeginNextcloud", "BeginGoogle", "BeginMicrosoft", "BeginFastmail", "BeginDropboxFiles", "BeginProtonBridgeEmail", "BeginProtonDriveFiles", "BeginICloudDriveFiles", "BeginServiceAuthorization", "BeginCalDav",
                 "ConnectCalendars", "CheckCalendars", "DisconnectCalendars", "SetCalendarSharing", "BeginMailPassword", "CheckEmail",
-                "DisconnectEmail", "ConnectFiles", "CheckFiles", "DisconnectFiles", "CheckAccount", "RemoveAccount"}
+                "DisconnectEmail", "SetEmailConsumerState", "ConnectFiles", "CheckFiles", "DisconnectFiles", "CheckAccount", "RemoveAccount"}
                 .contains(message.member())) {
             args = message.arguments(); requestId = args.value(0).toString(); owner = message.service();
             if (!admissionError.isEmpty()) {
@@ -468,6 +502,97 @@ private slots:
         QCOMPARE(projected.value("calendar").toMap().value("syncHealth").toString(), QString("unknown"));
         QVERIFY(!QJsonDocument::fromVariant(client.accounts()).toJson().contains("PRIVATE_SENTINEL"));
         QVERIFY(service_.methods.isEmpty()); QVERIFY(opened_.isEmpty());
+    }
+    void emailConsumerV6IsStrictProjectedAndDispatchesOnlyPolicy() {
+        service_.current = v6Snapshot();
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true); QTRY_VERIFY(client.available());
+        QCOMPARE(client.serviceModelVersion(), 6);
+        auto email = client.accounts().first().toMap().value(QStringLiteral("services"))
+            .toMap().value(QStringLiteral("email")).toMap();
+        QCOMPARE(email.value(QStringLiteral("activationState")).toString(), QStringLiteral("off"));
+        QVERIFY(!email.value(QStringLiteral("backgroundEnabled")).toBool());
+        for (const auto *key : {"consumerProfileId", "consumerAdapter",
+                 "consumerBindingReceipt", "consumerGeneration"})
+            QVERIFY(!email.contains(QString::fromLatin1(key)));
+        QVERIFY(!QJsonDocument::fromVariant(client.accounts()).toJson().contains("PRIVATE_SENTINEL"));
+
+        client.setEmailConsumerState(accountId, QStringLiteral("active"), true);
+        QTRY_COMPARE(service_.methods, QStringList{QStringLiteral("SetEmailConsumerState")});
+        QCOMPARE(service_.args.size(), 4);
+        QCOMPARE(service_.args.at(1).toString(), accountId);
+        QCOMPARE(service_.args.at(2).toString(), QStringLiteral("active"));
+        QVERIFY(service_.args.at(3).toBool());
+        QVERIFY(!QJsonDocument::fromVariant(service_.args).toJson().contains("PRIVATE_SENTINEL"));
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+        QVERIFY(client.notice().contains(QStringLiteral("No mailbox metadata is claimed")));
+
+        service_.methods.clear();
+        service_.current = v6Snapshot({v6EmailAccount(QStringLiteral("active"), true)});
+        QVERIFY(service_.publish(server_));
+        QTRY_COMPARE(client.accounts().first().toMap().value(QStringLiteral("services"))
+            .toMap().value(QStringLiteral("email")).toMap()
+            .value(QStringLiteral("activationState")).toString(), QStringLiteral("active"));
+        client.setEmailConsumerState(accountId, QStringLiteral("paused"), false);
+        QTRY_COMPARE(service_.methods, QStringList{QStringLiteral("SetEmailConsumerState")});
+        QCOMPARE(service_.args.at(2).toString(), QStringLiteral("paused"));
+        QVERIFY(!service_.args.at(3).toBool());
+        QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
+
+        service_.methods.clear();
+        service_.current = v6Snapshot({v6EmailAccount(QStringLiteral("pause-unconfirmed"))});
+        QVERIFY(service_.publish(server_));
+        QTRY_COMPARE(client.accounts().first().toMap().value(QStringLiteral("services"))
+            .toMap().value(QStringLiteral("email")).toMap()
+            .value(QStringLiteral("activationState")).toString(),
+            QStringLiteral("pause-unconfirmed"));
+        client.setEmailConsumerState(accountId, QStringLiteral("paused"), false);
+        QTRY_COMPARE(service_.methods, QStringList{QStringLiteral("SetEmailConsumerState")});
+        QCOMPARE(service_.args.at(2).toString(), QStringLiteral("paused"));
+        QVERIFY(service_.complete(server_, QStringLiteral("pause-unconfirmed")));
+        QTRY_VERIFY(!client.busy());
+        QVERIFY(client.errorMessage().contains(QStringLiteral("fail-closed")));
+        QVERIFY(client.errorMessage().contains(QStringLiteral("Retry")));
+
+        service_.current = v6Snapshot({v6EmailAccount(QStringLiteral("off-retained"))});
+        QVERIFY(service_.publish(server_));
+        QTRY_COMPARE(client.accounts().first().toMap().value(QStringLiteral("services"))
+            .toMap().value(QStringLiteral("email")).toMap()
+            .value(QStringLiteral("activationState")).toString(),
+            QStringLiteral("off-retained"));
+        email = client.accounts().first().toMap().value(QStringLiteral("services"))
+            .toMap().value(QStringLiteral("email")).toMap();
+        QVERIFY(email.value(QStringLiteral("retainedProfile")).toBool());
+        QVERIFY(!email.value(QStringLiteral("consumerEnabled")).toBool());
+        QCOMPARE(email.value(QStringLiteral("consumerState")).toString(),
+                 QStringLiteral("off"));
+        const auto qmlProjection = QJsonDocument::fromVariant(client.accounts()).toJson();
+        QVERIFY(!qmlProjection.contains("17456540-b371-42ee-904c-247b123e96ee"));
+        QVERIFY(!qmlProjection.contains("65ccf062-d5c2-4f4b-b53e-3bd10ce7c903"));
+
+        service_.methods.clear();
+        client.setEmailConsumerState(accountId, QStringLiteral("off"), false);
+        QTRY_COMPARE(service_.methods,
+                     QStringList{QStringLiteral("SetEmailConsumerState")});
+        QVERIFY(service_.complete(server_, QStringLiteral("emaild-work-retained")));
+        QTRY_VERIFY(!client.busy());
+        QVERIFY(client.errorMessage().isEmpty());
+        QVERIFY(client.notice().contains(QStringLiteral("protected local")));
+        QVERIFY(client.notice().contains(QStringLiteral("cannot be disconnected")));
+
+        const auto retained = client.accounts();
+        auto malformed = v6EmailAccount(QStringLiteral("active"), true);
+        auto services = malformed.value(QStringLiteral("services")).toObject();
+        auto malformedEmail = services.value(QStringLiteral("email")).toObject();
+        malformedEmail.insert(QStringLiteral("consumerBindingReceipt"),
+                              QStringLiteral("PRIVATE_SENTINEL"));
+        services.insert(QStringLiteral("email"), malformedEmail);
+        malformed.insert(QStringLiteral("services"), services);
+        service_.current = v6Snapshot({malformed});
+        QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(!client.available());
+        QCOMPARE(client.accounts(), retained);
+        QVERIFY(!client.errorMessage().contains(QStringLiteral("PRIVATE_SENTINEL")));
     }
     void typedServiceErrorCodesUseClosedVocabulary_data() {
         QTest::addColumn<QString>("field");
@@ -785,7 +910,7 @@ private slots:
         QVERIFY(service_.complete(bus_)); QTest::qWait(20);
         QVERIFY(client.busy()); QVERIFY(client.notice().isEmpty());
         QVERIFY(service_.complete(server_)); QTRY_VERIFY(!client.busy());
-        QVERIFY(client.notice().contains("No messages were downloaded"));
+        QVERIFY(client.notice().contains("no mailbox metadata or messages were downloaded"));
         QVERIFY(!client.notice().contains("SENTINEL"));
         QVERIFY(!client.errorMessage().contains("SENTINEL"));
     }
@@ -2201,8 +2326,8 @@ private slots:
         client.disconnectEmail(accountId);
         QTRY_VERIFY(!client.busy());
         QVERIFY(service_.methods.contains(QStringLiteral("DisconnectEmail")));
-        QVERIFY(client.errorMessage().contains(QStringLiteral("Disconnect iCloud Drive first")));
-        QVERIFY(client.errorMessage().contains(QStringLiteral("Calendar and Files remain unchanged")));
+        QVERIFY(client.errorMessage().contains(QStringLiteral("Remove this account from Emaild")));
+        QVERIFY(client.errorMessage().contains(QStringLiteral("Calendar and unrelated services remain unchanged")));
         QVERIFY(!client.errorMessage().contains(QStringLiteral("PRIVATE_ERROR_SENTINEL")));
 
         service_.methods.clear();
@@ -2214,7 +2339,7 @@ private slots:
         QTRY_VERIFY(!client.busy());
         QVERIFY(service_.methods.contains(QStringLiteral("BeginMailPassword")));
         QVERIFY(client.errorMessage().contains(
-            QStringLiteral("retry changing this iCloud Calendar or Email identity")));
+            QStringLiteral("Remove any Emaild binding")));
         QVERIFY(!client.errorMessage().contains(QStringLiteral("PRIVATE_ERROR_SENTINEL")));
         QVERIFY(!client.errorMessage().contains(QStringLiteral("MAIL_PRIVATE_SENTINEL")));
     }

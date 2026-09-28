@@ -379,7 +379,7 @@ void validateOptionalUrl(
 [[nodiscard]] ComponentRuntime parseRuntime(
     const QJsonValue &value,
     ValidationErrors &errors,
-    const bool protectedCalendard
+    const char *protectedEntrypoint
 )
 {
     ComponentRuntime runtime;
@@ -483,11 +483,11 @@ void validateOptionalUrl(
             255,
             errors
         );
-        // Only this protected first-party application names a compiled system
-        // executable. All other process packages retain the payload path rule.
-        const bool protectedEntrypoint = protectedCalendard
-            && runtime.entrypoint == QLatin1StringView(calendardComponentEntrypoint);
-        if (!runtime.entrypoint.isEmpty() && !protectedEntrypoint
+        // Only exact protected first-party applications name compiled system
+        // executables. All other process packages retain the payload path rule.
+        const bool exactProtectedEntrypoint = protectedEntrypoint
+            && runtime.entrypoint == QLatin1StringView(protectedEntrypoint);
+        if (!runtime.entrypoint.isEmpty() && !exactProtectedEntrypoint
             && !isValidPackagePath(runtime.entrypoint)) {
             addError(
                 errors,
@@ -975,12 +975,19 @@ ValidationResult<ComponentManifest> parseComponentManifest(
             QStringLiteral("componentApiVersion must be a strict major.minor version.")
         );
     }
+    const char *protectedEntrypoint = nullptr;
+    if (origin == ComponentOrigin::System
+        && manifest.type == ComponentType::ShellApplication) {
+        if (manifest.id == QLatin1StringView(calendardComponentId)) {
+            protectedEntrypoint = calendardComponentEntrypoint;
+        } else if (manifest.id == QLatin1StringView(emaildComponentId)) {
+            protectedEntrypoint = emaildComponentEntrypoint;
+        }
+    }
     manifest.runtime = parseRuntime(
         object.value(QStringLiteral("runtime")),
         result.errors,
-        origin == ComponentOrigin::System
-            && manifest.id == QLatin1StringView(calendardComponentId)
-            && manifest.type == ComponentType::ShellApplication
+        protectedEntrypoint
     );
     manifest.settingsSchema = optionalString(
         object,
@@ -1109,8 +1116,16 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
         && manifest.runtime.kind == RuntimeKind::ProcessV1
         && manifest.runtime.entrypoint == QLatin1StringView(calendardComponentEntrypoint)
         && manifest.runtime.arguments == QStringList{QStringLiteral("--run-service")};
+    const auto supportedEmaild = manifest.origin == ComponentOrigin::System
+        && manifest.id == QLatin1StringView(emaildComponentId)
+        && manifest.type == ComponentType::ShellApplication
+        && manifest.componentApiVersion
+            == QLatin1StringView(currentComponentApiVersion)
+        && manifest.runtime.kind == RuntimeKind::ProcessV1
+        && manifest.runtime.entrypoint == QLatin1StringView(emaildComponentEntrypoint)
+        && manifest.runtime.arguments == QStringList{QStringLiteral("--run-service")};
     const auto supportedBuiltin = supportedWorkspace || supportedLauncher
-        || supportedTime || supportedCalendard;
+        || supportedTime || supportedCalendard || supportedEmaild;
     const auto supportedDeclarative = manifest.origin == ComponentOrigin::User
         && manifest.type == ComponentType::BarWidget
         && manifest.componentApiVersion
@@ -1121,7 +1136,7 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
             errors,
             QStringLiteral("$"),
             QStringLiteral("component.unsupported-by-host"),
-            QStringLiteral("The current host supports its protected Launcher, Time, workspace switcher and Calendard, plus data-only declarative-v1 user bar widgets.")
+            QStringLiteral("The current host supports its protected Launcher, Time, workspace switcher, Calendard and Emaild, plus data-only declarative-v1 user bar widgets.")
         );
     }
     if (!manifest.dependencies.isEmpty()) {

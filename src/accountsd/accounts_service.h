@@ -29,6 +29,8 @@ struct WebDavDiscovery;
 namespace Accounts {
 class MailProbe;
 class ProtonBridgeCompanion;
+class EmailConsumerBridge;
+struct EmailReconcileResult;
 struct ProtonBridgeCompanionResult;
 struct MailConnection;
 struct MailProbeResult;
@@ -47,8 +49,14 @@ public:
         WebDavProvider *webdav = nullptr, DropboxProvider *dropbox = nullptr,
         Accounts::ProtonBridgeCompanion *protonBridge = nullptr,
         ProtonDriveCompanion *protonDrive = nullptr,
-        ICloudDriveAdapter *icloudDrive = nullptr);
+        ICloudDriveAdapter *icloudDrive = nullptr,
+        Accounts::EmailConsumerBridge *emailConsumerBridge = nullptr);
     ~AccountsService() override;
+
+    // Private in-process handoff to the AF_UNIX lease server. This snapshot
+    // contains no credential bytes; the lease resolver separately reads the
+    // exact authorized generation from Secret Service.
+    Accounts::AccountSnapshot emailCredentialLeaseSnapshot() const;
 
 public slots:
     QString GetSnapshot() const;
@@ -83,6 +91,8 @@ public slots:
                            const QString &outgoingPassword);
     bool CheckEmail(const QString &requestId, const QString &accountId);
     bool DisconnectEmail(const QString &requestId, const QString &accountId);
+    bool SetEmailConsumerState(const QString &requestId, const QString &accountId,
+                               const QString &activationState, bool backgroundEnabled);
     bool ConnectFiles(const QString &requestId, const QString &accountId,
                       const QString &provider, const QString &server,
                       const QString &loginName, const QString &appPassword);
@@ -115,7 +125,7 @@ private:
     QString caller() const;
     bool reject(const QString &name, const QString &message);
     bool admit(const QString &requestId, const QString &kind, const QString &accountId);
-    bool save(const Accounts::AccountSnapshot &candidate);
+    bool save(Accounts::AccountSnapshot candidate);
     int indexOf(const QString &accountId) const;
     void publish();
     void finish(const QString &code = {});
@@ -172,6 +182,14 @@ private:
     void calendarSourceChanged(const QString &sourceUid, const QString &syncState,
                                const QString &status, const QString &errorCode, bool published);
     void finishCalendarSharing();
+    void replayEmailConsumerBindings();
+    void replayNextEmailConsumerBinding(quint64 serial);
+    void reconcileEmailBinding(const QString &requestId,
+                               const Accounts::EmailConsumerBinding &binding,
+                               std::function<void(Accounts::EmailReconcileResult)> completed);
+    void markEmailPauseUnconfirmed(quint64 operationGeneration,
+                                   const QString &expectedReceipt,
+                                   const QString &code);
     static QString vaultError(Accounts::VaultStatus status);
 
     QDBusConnection bus_;
@@ -192,6 +210,7 @@ private:
     Accounts::ProtonBridgeCompanion *protonBridge_;
     ProtonDriveCompanion *protonDrive_;
     ICloudDriveAdapter *icloudDrive_;
+    Accounts::EmailConsumerBridge *emailConsumerBridge_ = nullptr;
     QThreadPool workers_;
     QTimer vaultDeadline_;
     std::shared_ptr<GCancellable> cancellation_;
@@ -208,5 +227,8 @@ private:
     QHash<QString, QString> sourceErrors_;
     QHash<QString, QString> sourceReceipts_;
     QTimer sharingDeadline_;
+    QList<Accounts::EmailConsumerBinding> emailReplayBindings_;
+    qsizetype emailReplayIndex_ = 0;
+    quint64 emailReplaySerial_ = 0;
 };
 } // namespace HyprShelld

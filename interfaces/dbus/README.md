@@ -13,6 +13,7 @@ different types, field counts, or ordering.
 | Automatic-locking runtime | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1/IdleLock` | `org.hyprshelld.IdleLock1` |
 | Configuration | `org.hyprshelld.Config1` | `/org/hyprshelld/Config1` | `org.hyprshelld.Config1` |
 | Online accounts | `org.hyprshelld.Accounts1` | `/org/hyprshelld/Accounts1` | `org.hyprshelld.Accounts1` |
+| Email engine | `org.hyprshelld.Email1` | `/org/hyprshelld/Email1` | `org.hyprshelld.Email1` |
 | Component configuration | `org.hyprshelld.Config1` | `/org/hyprshelld/Config1/Components` | `org.hyprshelld.ComponentConfig1` |
 | Component manager | `org.hyprshelld.ComponentManager1` | `/org/hyprshelld/ComponentManager1` | `org.hyprshelld.ComponentManager1` |
 | Searchd providers and activation | `org.hyprshelld.Search1` | `/org/hyprshelld/Search1` | `org.hyprshelld.Search1` |
@@ -54,9 +55,12 @@ Application consumers must also follow the
 [Online Accounts consumer contract](../../tools/reference/online-accounts-consumer-contract.md).
 In particular, a parsed snapshot is authoritative for data-plane admission only
 while its exact service owner remains current and the account store is ready.
-Calendar has the sole enabled consumer handoff today. Email and Files projections
-are non-secret connection metadata and do not authorize a consumer to retrieve
-credentials or begin content work.
+Calendar sharing and the explicit Emaild profile handoff are implemented. An
+Emaild profile carries only bounded non-secret presentation and coordination
+metadata; it is off by default and does not prove mailbox content was requested
+or mail was sent. Credentials cross only the private peer-authenticated lease
+channel, never public D-Bus. Files remains connection metadata and does not
+authorize a consumer to retrieve credentials or begin content work.
 
 `BeginGoogle` uses the configured project Desktop client and requests only
 OpenID/email identity. The snapshot's `googleAvailable` reports registration
@@ -87,10 +91,10 @@ Fastmail refresh tokens are single-use, so the registry marks renewal before
 sending it and clears that marker only when the verified replacement is securely
 committed. Interruption requires reconnect, including after service restart;
 `Error.ReconnectRequired` refuses replay before any keyring or provider request.
-The version-10 account registry validates and migrates versions 1–9 when loaded;
+The version-11 account registry validates and migrates versions 1–10 when loaded;
 unsupported future versions fail closed. The renewal marker and credentials are
 not public snapshot fields. This registry version is separate from the public
-Accounts1 `serviceModelVersion`, which is currently 5.
+Accounts1 `serviceModelVersion`, which is currently 6.
 
 `BeginCalDav` validates app-password calendar connections for `icloud`, `yahoo`,
 `fastmail` and custom `caldav`. Presets constrain the HTTPS credential origin;

@@ -1,8 +1,11 @@
 #include "component_config_service.h"
+#include "application/first_party_application_gate.h"
 
 #include <QDBusMessage>
 #include <QDBusConnectionInterface>
 #include <QDBusReply>
+#include <QDebug>
+#include <QUuid>
 #include <QVariantMap>
 
 #include <limits>
@@ -14,6 +17,141 @@ namespace {
 const QString interfaceName = QStringLiteral("org.hyprshelld.ComponentConfig1");
 const QString objectPath = QStringLiteral("/org/hyprshelld/Config1/Components");
 const QString errorPrefix = QStringLiteral("org.hyprshelld.ComponentConfig1.Error.");
+constexpr int applicationDisableTimeoutMilliseconds = 5000;
+
+struct PreparedApplicationEndpoint final {
+    const FirstPartyApplicationEndpoint *endpoint = nullptr;
+    QString owner;
+    QString requestId;
+    qulonglong componentGeneration = 0;
+};
+
+[[nodiscard]] bool ownerMatches(
+    const QDBusConnection &connection,
+    const FirstPartyApplicationEndpoint &endpoint,
+    const QString &expectedOwner
+)
+{
+    if (!connection.interface()) {
+        return false;
+    }
+    const auto current = connection.interface()->serviceOwner(
+        QString::fromLatin1(endpoint.bus)
+    );
+    return current.isValid()
+        && !current.value().isEmpty()
+        && current.value() == expectedOwner;
+}
+
+[[nodiscard]] bool startServiceBounded(
+    const QDBusConnection &connection,
+    const QString &service
+)
+{
+    auto call = QDBusMessage::createMethodCall(
+        QStringLiteral("org.freedesktop.DBus"),
+        QStringLiteral("/org/freedesktop/DBus"),
+        QStringLiteral("org.freedesktop.DBus"),
+        QStringLiteral("StartServiceByName")
+    );
+    call << service << quint32(0);
+    const QDBusReply<quint32> reply = connection.call(
+        call,
+        QDBus::Block,
+        applicationDisableTimeoutMilliseconds
+    );
+    return reply.isValid() && (reply.value() == 1 || reply.value() == 2);
+}
+
+[[nodiscard]] bool exactEmailPrepareAck(
+    const QVariantMap &ack,
+    const QString &requestId,
+    const qulonglong componentGeneration
+)
+{
+    return ack.size() == 8
+        && ack.value(QStringLiteral("version")).metaType().id() == QMetaType::UInt
+        && ack.value(QStringLiteral("version")).toUInt() == 1
+        && ack.value(QStringLiteral("requestId")).metaType().id() == QMetaType::QString
+        && ack.value(QStringLiteral("requestId")).toString() == requestId
+        && ack.value(QStringLiteral("componentGeneration")).metaType().id() == QMetaType::ULongLong
+        && ack.value(QStringLiteral("componentGeneration")).toULongLong() == componentGeneration
+        && ack.value(QStringLiteral("state")).metaType().id() == QMetaType::QString
+        && ack.value(QStringLiteral("state")).toString() == QStringLiteral("prepared")
+        && ack.value(QStringLiteral("safeToDisable")).metaType().id() == QMetaType::Bool
+        && ack.value(QStringLiteral("safeToDisable")).toBool()
+        && ack.value(QStringLiteral("draftsRetained")).metaType().id() == QMetaType::Bool
+        && ack.value(QStringLiteral("draftsRetained")).toBool()
+        && ack.value(QStringLiteral("outboxRetained")).metaType().id() == QMetaType::Bool
+        && ack.value(QStringLiteral("outboxRetained")).toBool()
+        && ack.value(QStringLiteral("unknownSubmissionCount")).metaType().id() == QMetaType::ULongLong
+        && ack.value(QStringLiteral("unknownSubmissionCount")).toULongLong() == 0;
+}
+
+[[nodiscard]] bool exactEmailCancelAck(
+    const QVariantMap &ack,
+    const QString &requestId,
+    const qulonglong componentGeneration
+)
+{
+    return ack.size() == 4
+        && ack.value(QStringLiteral("version")).metaType().id() == QMetaType::UInt
+        && ack.value(QStringLiteral("version")).toUInt() == 1
+        && ack.value(QStringLiteral("requestId")).metaType().id() == QMetaType::QString
+        && ack.value(QStringLiteral("requestId")).toString() == requestId
+        && ack.value(QStringLiteral("componentGeneration")).metaType().id() == QMetaType::ULongLong
+        && ack.value(QStringLiteral("componentGeneration")).toULongLong() == componentGeneration
+        && ack.value(QStringLiteral("state")).metaType().id() == QMetaType::QString
+        && ack.value(QStringLiteral("state")).toString() == QStringLiteral("cancelled");
+}
+
+void cancelPreparedEndpoints(
+    const QDBusConnection &connection,
+    const QVector<PreparedApplicationEndpoint> &prepared
+)
+{
+    for (auto iterator = prepared.crbegin(); iterator != prepared.crend(); ++iterator) {
+        const auto &record = *iterator;
+        const auto &endpoint = *record.endpoint;
+        auto call = QDBusMessage::createMethodCall(
+            record.owner,
+            QString::fromLatin1(endpoint.path),
+            QString::fromLatin1(endpoint.interfaceName),
+            QStringLiteral("CancelDisable")
+        );
+        if (endpoint.disableProtocol
+            == FirstPartyDisableProtocol::EmailEngineRetainedWorkV1) {
+            call << record.requestId
+                 << QVariant::fromValue<qulonglong>(record.componentGeneration);
+            const QDBusReply<QVariantMap> reply = connection.call(
+                call,
+                QDBus::Block,
+                applicationDisableTimeoutMilliseconds
+            );
+            if (!reply.isValid()
+                || !exactEmailCancelAck(
+                    reply.value(),
+                    record.requestId,
+                    record.componentGeneration
+                )) {
+                qWarning().noquote()
+                    << QStringLiteral("%1 did not acknowledge disable cancellation")
+                           .arg(QString::fromLatin1(endpoint.displayName));
+            }
+            continue;
+        }
+        const auto reply = connection.call(
+            call,
+            QDBus::Block,
+            applicationDisableTimeoutMilliseconds
+        );
+        if (reply.type() != QDBusMessage::ReplyMessage) {
+            qWarning().noquote()
+                << QStringLiteral("%1 did not acknowledge disable cancellation")
+                       .arg(QString::fromLatin1(endpoint.displayName));
+        }
+    }
+}
 
 QString placementOf(
     const Components::ComponentConfiguration &configuration,
@@ -284,35 +422,152 @@ qulonglong ComponentConfigService::ReplaceSnapshot(
     auto next = std::move(*parsed.value);
     next.revision = state_.revision + 1;
     QString error;
-    // An open first-party editor must quiesce before disabling it. Refusing a
-    // dirty/busy editor leaves the entire revision unchanged; no data is lost.
-    const auto appId = QStringLiteral("io.github.coastlinesec.hyprshelld.calendard");
-    const auto appBus = QStringLiteral("org.hyprshelld.Calendard1");
-    const auto appPath = QStringLiteral("/org/hyprshelld/Calendard1");
-    QString preparedOwner;
-    if (state_.components.value(appId).enabled && !next.components.value(appId).enabled) {
+    // Protected first-party applications must quiesce before their single
+    // component toggle is persisted. The catalog and protocol list are closed:
+    // no component- or caller-provided service, path or method is invoked.
+    QVector<PreparedApplicationEndpoint> preparedEndpoints;
+    for (const auto application : firstPartyApplications()) {
+        const auto &descriptor = firstPartyApplicationDescriptor(application);
+        const auto componentId = QString::fromLatin1(descriptor.componentId);
+        const auto current = state_.components.constFind(componentId);
+        const auto candidate = next.components.constFind(componentId);
+        if (current == state_.components.cend()
+            || candidate == next.components.cend()
+            || !current->enabled
+            || candidate->enabled) {
+            continue;
+        }
         if (!connection_.isConnected() || !connection_.interface()) {
-            reportError(errorPrefix + QStringLiteral("ApplicationUnavailable"), QStringLiteral("Could not check Calendard's unsaved changes. Try again."));
+            cancelPreparedEndpoints(connection_, preparedEndpoints);
+            reportError(
+                errorPrefix + QStringLiteral("ApplicationUnavailable"),
+                QStringLiteral("Could not verify that %1 is safe to disable. Try again.")
+                    .arg(QString::fromLatin1(descriptor.displayName))
+            );
             return revision();
         }
-        const auto owner = connection_.interface()->serviceOwner(appBus);
-        if (owner.isValid() && !owner.value().isEmpty()) {
-            const auto call = QDBusMessage::createMethodCall(owner.value(), appPath, appBus, QStringLiteral("PrepareDisable"));
-            const QDBusReply<bool> prepared = connection_.call(call, QDBus::Block, 3000);
-            if (!prepared.isValid() || !prepared.value()) {
-                reportError(errorPrefix + QStringLiteral("ApplicationBusy"),
-                    QStringLiteral("Calendard has unsaved changes or is busy. Save or discard the event in Calendard, then try disabling it again."));
+
+        for (const auto &endpoint : firstPartyApplicationDisableEndpoints(application)) {
+            auto owner = connection_.interface()->serviceOwner(
+                QString::fromLatin1(endpoint.bus)
+            );
+            if (!owner.isValid()) {
+                if (owner.error().name()
+                    == QStringLiteral("org.freedesktop.DBus.Error.NameHasNoOwner")) {
+                    if (endpoint.disableProtocol
+                        == FirstPartyDisableProtocol::ApplicationBooleanV1) {
+                        // An unopened presentation process owns no durable work.
+                        // Do not activate a window merely to disable it.
+                        continue;
+                    }
+                    // The Email engine owns retained drafts/outbox state even
+                    // while stopped. Activate only this fixed, closed endpoint
+                    // and then address its unique owner for the transaction.
+                    if (!startServiceBounded(
+                            connection_, QString::fromLatin1(endpoint.bus))) {
+                        cancelPreparedEndpoints(connection_, preparedEndpoints);
+                        reportError(
+                            errorPrefix + QStringLiteral("ApplicationUnavailable"),
+                            QStringLiteral("Could not start %1 to verify retained work. Try again.")
+                                .arg(QString::fromLatin1(endpoint.displayName))
+                        );
+                        return revision();
+                    }
+                    owner = connection_.interface()->serviceOwner(
+                        QString::fromLatin1(endpoint.bus)
+                    );
+                    if (!owner.isValid() || owner.value().isEmpty()) {
+                        cancelPreparedEndpoints(connection_, preparedEndpoints);
+                        reportError(
+                            errorPrefix + QStringLiteral("ApplicationUnavailable"),
+                            QStringLiteral("Could not verify the owner of %1. Try again.")
+                                .arg(QString::fromLatin1(endpoint.displayName))
+                        );
+                        return revision();
+                    }
+                } else {
+                    cancelPreparedEndpoints(connection_, preparedEndpoints);
+                    reportError(
+                        errorPrefix + QStringLiteral("ApplicationUnavailable"),
+                        QStringLiteral("Could not verify that %1 is safe to disable. Try again.")
+                            .arg(QString::fromLatin1(endpoint.displayName))
+                    );
+                    return revision();
+                }
+            }
+            if (owner.value().isEmpty()) {
+                if (endpoint.disableProtocol
+                    == FirstPartyDisableProtocol::ApplicationBooleanV1) {
+                    continue;
+                }
+                cancelPreparedEndpoints(connection_, preparedEndpoints);
+                reportError(
+                    errorPrefix + QStringLiteral("ApplicationUnavailable"),
+                    QStringLiteral("Could not verify the owner of %1. Try again.")
+                        .arg(QString::fromLatin1(endpoint.displayName))
+                );
                 return revision();
             }
-            preparedOwner = owner.value();
-        } else if (!owner.isValid() && owner.error().name() != QStringLiteral("org.freedesktop.DBus.Error.NameHasNoOwner")) {
-            reportError(errorPrefix + QStringLiteral("ApplicationUnavailable"), QStringLiteral("Could not check Calendard's unsaved changes. Try again."));
-            return revision();
+
+            PreparedApplicationEndpoint record{
+                .endpoint = &endpoint,
+                .owner = owner.value(),
+                .componentGeneration = next.revision,
+            };
+            auto call = QDBusMessage::createMethodCall(
+                record.owner,
+                QString::fromLatin1(endpoint.path),
+                QString::fromLatin1(endpoint.interfaceName),
+                QStringLiteral("PrepareDisable")
+            );
+            if (endpoint.disableProtocol
+                == FirstPartyDisableProtocol::EmailEngineRetainedWorkV1) {
+                record.requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                call << record.requestId
+                     << QVariant::fromValue<qulonglong>(record.componentGeneration);
+                preparedEndpoints.append(record);
+                const QDBusReply<QVariantMap> prepared = connection_.call(
+                    call,
+                    QDBus::Block,
+                    applicationDisableTimeoutMilliseconds
+                );
+                if (!prepared.isValid()
+                    || !exactEmailPrepareAck(
+                        prepared.value(),
+                        record.requestId,
+                        record.componentGeneration
+                    )
+                    || !ownerMatches(connection_, endpoint, record.owner)) {
+                    cancelPreparedEndpoints(connection_, preparedEndpoints);
+                    reportError(
+                        errorPrefix + QStringLiteral("ApplicationBusy"),
+                        QStringLiteral("Emaild could not confirm that drafts and outbox work are retained with no unknown submission. Resolve Emaild's pending work, then try disabling it again.")
+                    );
+                    return revision();
+                }
+                continue;
+            }
+
+            preparedEndpoints.append(record);
+            const QDBusReply<bool> prepared = connection_.call(
+                call,
+                QDBus::Block,
+                applicationDisableTimeoutMilliseconds
+            );
+            if (!prepared.isValid() || !prepared.value()
+                || !ownerMatches(connection_, endpoint, record.owner)) {
+                cancelPreparedEndpoints(connection_, preparedEndpoints);
+                reportError(
+                    errorPrefix + QStringLiteral("ApplicationBusy"),
+                    QStringLiteral("%1 has unsaved changes or is busy. Save or discard its edits, then try disabling it again.")
+                        .arg(QString::fromLatin1(endpoint.displayName))
+                );
+                return revision();
+            }
         }
     }
     if (!store_.persist(state_, next, error)) {
-        if (!preparedOwner.isEmpty()) connection_.send(QDBusMessage::createMethodCall(
-            preparedOwner, appPath, appBus, QStringLiteral("CancelDisable")));
+        cancelPreparedEndpoints(connection_, preparedEndpoints);
         reportError(
             errorPrefix + QStringLiteral("PersistenceFailed"),
             error

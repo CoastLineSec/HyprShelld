@@ -8,10 +8,16 @@
 #include <functional>
 #include <memory>
 
+namespace HyprShelld {
+enum class FirstPartyApplication;
+}
+
 namespace HyprShelld::Searchd {
 
 inline constexpr auto calendardDesktopId =
     "io.github.CoastLineSec.HyprShelld.Calendard.desktop";
+inline constexpr auto emaildDesktopId =
+    "io.github.CoastLineSec.HyprShelld.Email.desktop";
 
 // An immutable GIO catalog entry. Its native handle is intentionally opaque:
 // callers can inspect typed launcher data but cannot obtain an Exec line or a
@@ -86,6 +92,8 @@ public:
   // Unavailable authority is false. Projection changes immediately, including
   // when a filesystem catalog refresh fails; the monitor then publishes its
   // usual refresh notification so current result views requery.
+  void setProtectedApplicationEnabled(FirstPartyApplication application,
+                                      bool enabled);
   void setCalendardEnabled(bool enabled);
 
 private:
@@ -123,7 +131,11 @@ class GioApplicationActivationBackend final
 public:
   GioApplicationActivationBackend(GioApplicationCatalog &catalog,
                                   GioApplicationLaunchExecutor &executor,
-                                  std::function<bool()> authorizeCalendard = {});
+                                  std::function<bool(FirstPartyApplication)>
+                                      authorizeApplication = {});
+  GioApplicationActivationBackend(GioApplicationCatalog &catalog,
+                                  GioApplicationLaunchExecutor &executor,
+                                  std::function<bool()> authorizeCalendard);
 
   [[nodiscard]] ApplicationActivationResult
   activate(const ApplicationActivationRequest &request) override;
@@ -131,7 +143,7 @@ public:
 private:
   GioApplicationCatalog &catalog_;
   GioApplicationLaunchExecutor &executor_;
-  std::function<bool()> authorizeCalendard_;
+  std::function<bool(FirstPartyApplication)> authorizeApplication_;
 };
 
 } // namespace HyprShelld::Searchd

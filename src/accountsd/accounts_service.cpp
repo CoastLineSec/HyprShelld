@@ -5,6 +5,7 @@
 #include "fastmail_provider.h"
 #include "caldav_provider.h"
 #include "calendar_bridge.h"
+#include "email_consumer_bridge.h"
 #include "mail_probe.h"
 #include "mail_types.h"
 #include "webdav_provider.h"
@@ -23,6 +24,7 @@
 #include <QRandomGenerator>
 #include <unistd.h>
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 namespace HyprShelld {
@@ -31,6 +33,9 @@ namespace {
 const QString interface = QStringLiteral("org.hyprshelld.Accounts1");
 const QString objectPath = QStringLiteral("/org/hyprshelld/Accounts1");
 QString uuid() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
+quint64 nextEmailGeneration(quint64 generation) {
+    return generation == std::numeric_limits<quint32>::max() ? 1 : generation + 1;
+}
 VaultResult result(VaultStatus status) { return {status, {}}; }
 bool calendarAccount(const QString &provider) {
     return provider == "icloud" || provider == "yahoo" || provider == "caldav";
@@ -345,6 +350,46 @@ bool credentialReferenced(const AccountSnapshot &snapshot, const CredentialRefer
     return false;
 }
 
+QStringList emailCredentialGenerations(const AccountSnapshot &snapshot,
+                                       const ServiceConnection &connection) {
+    QStringList result;
+    for (const auto &grantId : connection.grantIds) {
+        const auto *grant = findGrant(snapshot, grantId);
+        if (!grant) return {};
+        result.append(grant->credential.generation);
+    }
+    return result;
+}
+
+void reconcileEmailConsumerBindings(AccountSnapshot &snapshot) {
+    snapshot.emailConsumerBindings.removeIf([&](const EmailConsumerBinding &binding) {
+        const auto *account = findAccount(snapshot, binding.accountId);
+        const auto *connection = findEmailConnection(snapshot, binding.accountId);
+        return !account || account->removalPending || !connection;
+    });
+    for (auto &binding : snapshot.emailConsumerBindings) {
+        const auto *connection = findEmailConnection(snapshot, binding.accountId);
+        if (!connection) continue;
+        const auto generations = emailCredentialGenerations(snapshot, *connection);
+        if (binding.serviceConnectionId == connection->id
+            && binding.adapterKind == connection->adapter
+            && binding.credentialGenerations == generations) continue;
+        binding.serviceConnectionId = connection->id;
+        binding.adapterKind = connection->adapter;
+        binding.credentialGenerations = generations;
+        binding.bindingReceipt = uuid();
+        binding.generation = binding.generation == std::numeric_limits<quint32>::max()
+            ? 1 : binding.generation + 1;
+        // A replaced connection invalidates future leases immediately, but it
+        // cannot prove that Emaild checkpointed work admitted under the old
+        // receipt. Keep the binding retryable and fail closed.
+        binding.activationState = QStringLiteral("pause-unconfirmed");
+        binding.backgroundEnabled = false;
+        binding.allowedResourceIds.clear();
+        binding.sendingIdentityIds.clear();
+    }
+}
+
 bool registeredRenewalPending(const AccountSnapshot &snapshot, const ServiceConnection *connection) {
     if (!connection || !connection->registered || connection->grantIds.size() != 1) return false;
     const auto *grant = findGrant(snapshot, connection->grantIds.constFirst());
@@ -397,6 +442,9 @@ void eraseAccountGraph(AccountSnapshot &snapshot, const QString &accountId) {
     snapshot.grants.removeIf([&](const AuthorizationGrant &value) { return value.accountId == accountId; });
     snapshot.serviceConnections.removeIf([&](const ServiceConnection &value) { return value.accountId == accountId; });
     snapshot.consumerBindings.removeIf([&](const ConsumerBinding &value) { return value.accountId == accountId; });
+    snapshot.emailConsumerBindings.removeIf([&](const EmailConsumerBinding &value) {
+        return value.accountId == accountId;
+    });
     snapshot.cleanupRecords.removeIf([&](const CleanupRecord &value) { return value.credential.accountId == accountId; });
 }
 
@@ -405,6 +453,9 @@ void detachAccountGraph(AccountSnapshot &snapshot, const QString &accountId) {
     snapshot.grants.removeIf([&](const AuthorizationGrant &value) { return value.accountId == accountId; });
     snapshot.serviceConnections.removeIf([&](const ServiceConnection &value) { return value.accountId == accountId; });
     snapshot.cleanupRecords.removeIf([&](const CleanupRecord &value) { return value.credential.accountId == accountId; });
+    snapshot.emailConsumerBindings.removeIf([&](const EmailConsumerBinding &value) {
+        return value.accountId == accountId;
+    });
     for (auto &binding : snapshot.consumerBindings) if (binding.accountId == accountId) {
         binding.enabled = false;
         binding.serviceConnectionId.clear();
@@ -572,6 +623,16 @@ QJsonObject serviceStates(const ResolvedAccount &account, const QString &calenda
         emailRegistered ? registrationReady : account.providerId == QStringLiteral("proton") ? protonMailReady : mailReady,
         account.email.has_value() || account.registeredEmail.has_value() || account.companionEmail.has_value(),
         account.email ? account.email->lastCheckedUtc : registeredEmailChecked, emailState);
+    if (account.emailConsumer) {
+        const bool retained = account.emailConsumer->activationState
+            == QStringLiteral("off-retained");
+        email.consumerEnabled = !retained;
+        email.consumerState = retained ? QStringLiteral("off")
+            : account.emailConsumer->activationState == QStringLiteral("active")
+                ? QStringLiteral("starting") : account.emailConsumer->activationState;
+        email.syncHealth = account.emailConsumer->activationState == QStringLiteral("active")
+            ? QStringLiteral("unknown") : QStringLiteral("not-running");
+    }
     const bool icloud = account.providerId == QStringLiteral("icloud");
     auto files = service(QStringLiteral("files"), filesProvider(account.providerId) || filesRegistered || proton || icloud,
         filesRegistered ? registrationReady : proton ? protonDriveReady : icloud ? icloudDriveReady : webDavReady,
@@ -583,7 +644,27 @@ QJsonObject serviceStates(const ResolvedAccount &account, const QString &calenda
     if (icloud) files.implementation = QStringLiteral("experimental");
     if (emailRegistered && !registrationReady) email.readiness = QStringLiteral("registration-unavailable");
     if (filesRegistered && !registrationReady) files.readiness = QStringLiteral("registration-unavailable");
-    return {{"calendar", calendar.json()}, {"email", email.json()}, {"files", files.json()}};
+    auto emailJson = email.json();
+    emailJson.insert(QStringLiteral("consumerProfileId"),
+        account.emailConsumer ? account.emailConsumer->profileId : QString());
+    emailJson.insert(QStringLiteral("consumerAdapter"),
+        account.emailConsumer ? account.emailConsumer->adapterKind : QString());
+    emailJson.insert(QStringLiteral("consumerBindingReceipt"),
+        account.emailConsumer ? account.emailConsumer->bindingReceipt : QString());
+    emailJson.insert(QStringLiteral("consumerGeneration"),
+        account.emailConsumer ? QString::number(account.emailConsumer->generation)
+                              : QStringLiteral("0"));
+    emailJson.insert(QStringLiteral("activationState"),
+        account.emailConsumer ? account.emailConsumer->activationState
+                              : QStringLiteral("off"));
+    emailJson.insert(QStringLiteral("backgroundEnabled"),
+        account.emailConsumer && account.emailConsumer->backgroundEnabled);
+    emailJson.insert(QStringLiteral("retainedProfile"), account.emailConsumer
+        && account.emailConsumer->activationState == QStringLiteral("off-retained"));
+    // Account authorization currently validates the mailbox endpoint/resource
+    // only. Emaild has not requested mailbox listings or message metadata yet.
+    emailJson.insert(QStringLiteral("mailboxMetadataState"), QStringLiteral("not-requested"));
+    return {{"calendar", calendar.json()}, {"email", emailJson}, {"files", files.json()}};
 }
 }
 
@@ -652,7 +733,7 @@ AccountsService::AccountsService(QDBusConnection bus, QString registry,
         MicrosoftProvider *microsoft, FastmailProvider *fastmail, CalDavProvider *caldav,
         std::shared_ptr<MailProbe> mailProbe, WebDavProvider *webdav, DropboxProvider *dropbox,
         ProtonBridgeCompanion *protonBridge, ProtonDriveCompanion *protonDrive,
-        ICloudDriveAdapter *icloudDrive)
+        ICloudDriveAdapter *icloudDrive, EmailConsumerBridge *emailConsumerBridge)
     : QObject(parent), bus_(std::move(bus)), store_(std::move(registry)),
       vault_(vault ? std::move(vault) : std::make_shared<SecretServiceVault>()),
       provider_(provider ? provider : new NextcloudProvider(this)),
@@ -665,10 +746,25 @@ AccountsService::AccountsService(QDBusConnection bus, QString registry,
       dropbox_(dropbox ? dropbox : new DropboxProvider(this)),
       protonBridge_(protonBridge ? protonBridge : new ProtonBridgeCompanion({}, this)),
       protonDrive_(protonDrive ? protonDrive : new ProtonDriveCompanion(this)),
-      icloudDrive_(icloudDrive ? icloudDrive : new ICloudDriveAdapter(this)) {
+      icloudDrive_(icloudDrive ? icloudDrive : new ICloudDriveAdapter(this)),
+      emailConsumerBridge_(emailConsumerBridge ? emailConsumerBridge
+          : new DbusEmailConsumerBridge(bus_, this)) {
     const auto loaded = store_.load();
     storeReady_ = loaded.status == StoreStatus::Ready;
     if (storeReady_) saved_ = loaded.snapshot;
+    connect(emailConsumerBridge_, &EmailConsumerBridge::ownerAvailable,
+            this, &AccountsService::replayEmailConsumerBindings);
+    if (storeReady_) {
+        auto recovered = saved_;
+        bool interruptedPause = false;
+        for (auto &binding : recovered.emailConsumerBindings) {
+            if (binding.activationState != QStringLiteral("pausing")) continue;
+            binding.activationState = QStringLiteral("pause-unconfirmed");
+            binding.backgroundEnabled = false;
+            interruptedPause = true;
+        }
+        if (interruptedPause && !save(recovered)) storeReady_ = false;
+    }
     calendarBridge_ = std::make_unique<CalendarBridge>(vault_, this);
     connect(calendarBridge_.get(), &CalendarBridge::sourceChanged, this, &AccountsService::calendarSourceChanged);
     sharingDeadline_.setSingleShot(true);
@@ -804,6 +900,11 @@ AccountsService::~AccountsService() {
     workers_.waitForDone();
 }
 
+AccountSnapshot AccountsService::emailCredentialLeaseSnapshot() const
+{
+    return storeReady_ ? saved_ : AccountSnapshot{};
+}
+
 QString AccountsService::caller() const { return calledFromDBus() ? message().service() : QStringLiteral("local"); }
 bool AccountsService::reject(const QString &name, const QString &text) {
     if (calledFromDBus()) sendErrorReply(interface + ".Error." + name, text);
@@ -813,9 +914,10 @@ int AccountsService::indexOf(const QString &id) const {
     for (int i = 0; i < saved_.accounts.size(); ++i) if (saved_.accounts[i].id == id) return i;
     return -1;
 }
-bool AccountsService::save(const AccountSnapshot &candidate) {
+bool AccountsService::save(AccountSnapshot candidate) {
     lastSaveMayHaveCommitted_ = false;
     if (!storeReady_) return false;
+    reconcileEmailConsumerBindings(candidate);
     const auto result = store_.save(candidate);
     if (result == StoreStatus::DurabilityUnknown) {
         // Rename succeeded, but directory synchronization did not. Preserve all
@@ -832,7 +934,51 @@ bool AccountsService::save(const AccountSnapshot &candidate) {
     // A failed startup rotation remains fail closed for this process. An
     // unrelated later save must not revive the bridge with stale tokens.
     if (calendarBridge_ && sharingReady_) calendarBridge_->update(saved_);
+    if (emailConsumerBridge_
+        && (!operation_ || operation_->kind != QStringLiteral("email-consumer-state")))
+        QTimer::singleShot(0, this, &AccountsService::replayEmailConsumerBindings);
     return true;
+}
+
+void AccountsService::replayEmailConsumerBindings()
+{
+    ++emailReplaySerial_;
+    emailReplayBindings_.clear();
+    emailReplayIndex_ = 0;
+    if (!storeReady_ || !emailConsumerBridge_) return;
+    for (const auto &binding : saved_.emailConsumerBindings) {
+        if (binding.activationState == QStringLiteral("pausing")) continue;
+        emailReplayBindings_.append(binding);
+    }
+    replayNextEmailConsumerBinding(emailReplaySerial_);
+}
+
+void AccountsService::replayNextEmailConsumerBinding(quint64 serial)
+{
+    if (serial != emailReplaySerial_ || !emailConsumerBridge_
+        || emailReplayIndex_ >= emailReplayBindings_.size()) return;
+    const auto binding = emailReplayBindings_.at(emailReplayIndex_++);
+    reconcileEmailBinding(uuid(), binding,
+        [this, serial](EmailReconcileResult) {
+            if (serial != emailReplaySerial_) return;
+            replayNextEmailConsumerBinding(serial);
+        });
+}
+
+void AccountsService::reconcileEmailBinding(
+    const QString &requestId, const EmailConsumerBinding &binding,
+    std::function<void(EmailReconcileResult)> completed)
+{
+    const auto *account = findAccount(saved_, binding.accountId);
+    if (!account) {
+        QTimer::singleShot(0, this,
+            [completed = std::move(completed)]() mutable {
+                completed({false, QStringLiteral("binding-changed")});
+            });
+        return;
+    }
+    emailConsumerBridge_->reconcile(requestId, binding, account->providerId,
+                                    account->displayName, std::move(completed));
 }
 
 QString AccountsService::GetSnapshot() const {
@@ -986,7 +1132,7 @@ QString AccountsService::GetSnapshot() const {
             {"errorCode", !bridgeReady ? QStringLiteral("storage-error")
                                         : current ? sourceErrors_.value(source.sourceUid) : QString()}});
     }
-    return QString::fromUtf8(QJsonDocument(QJsonObject{{"version", 1}, {"serviceModelVersion", 5},
+    return QString::fromUtf8(QJsonDocument(QJsonObject{{"version", 1}, {"serviceModelVersion", 6},
         {"storeState", storeReady_ ? "ready" : "unavailable"},
         {"errorCode", storeReady_ ? "" : "store-unavailable"},
         {"accounts", rows}, {"busy", bool(operation_)}, {"googleAvailable", google_->configured()},
@@ -1463,7 +1609,8 @@ void AccountsService::prepareMailCandidate() {
     });
     operation_->accountId = accountId;
     operation_->candidateSnapshot = candidate;
-    if (!validAccountSnapshot(candidate)) { finish("storage-error"); return; }
+    reconcileEmailConsumerBindings(operation_->candidateSnapshot);
+    if (!validAccountSnapshot(operation_->candidateSnapshot)) { finish("storage-error"); return; }
     stageServiceCandidate();
 }
 
@@ -1952,6 +2099,240 @@ bool AccountsService::DisconnectEmail(const QString &id, const QString &accountI
     return disconnectService(id, accountId, QStringLiteral("email"));
 }
 
+bool AccountsService::SetEmailConsumerState(const QString &id, const QString &accountId,
+                                            const QString &activationState,
+                                            bool backgroundEnabled) {
+    if (!QStringList{QStringLiteral("active"), QStringLiteral("paused"),
+                     QStringLiteral("off")}.contains(activationState)
+        || (activationState != QStringLiteral("active") && backgroundEnabled))
+        return reject("InvalidRequest", "Choose an Emaild activation state and a compatible background policy.");
+    const auto account = resolveAccount(saved_, accountId);
+    const auto *connection = findEmailConnection(saved_, accountId);
+    const auto *existing = findEmailConsumerBinding(saved_, accountId);
+    if (!account || account->removalPending || !connection)
+        return reject("InvalidRequest", "Choose a saved Email connection.");
+    if (activationState != QStringLiteral("active") && activationState != QStringLiteral("off")
+        && !existing)
+        return reject("InvalidRequest", "Enable this account in Emaild before pausing it.");
+    if (activationState == QStringLiteral("off") && !existing)
+        return reject("InvalidRequest", "This account is not enabled in Emaild.");
+    const auto credentialGenerations = emailCredentialGenerations(saved_, *connection);
+    if (credentialGenerations.isEmpty())
+        return reject("Unavailable", "The Email credential linkage is unavailable.");
+    if (!admit(id, QStringLiteral("email-consumer-state"), accountId)) return false;
+    // Consumer authority transitions are persistent once admitted. Losing the
+    // Settings caller must not revive a receipt after Accounts has stopped
+    // admitting it.
+    operation_->committed = true;
+    const auto operationGeneration = operation_->generation;
+    QTimer::singleShot(0, this, [this, operationGeneration, accountId, activationState,
+                                 backgroundEnabled] {
+        if (!operation_ || operation_->generation != operationGeneration) return;
+        auto candidate = saved_;
+        auto *connection = findEmailConnection(candidate, accountId);
+        if (!connection) { finish(QStringLiteral("binding-changed")); return; }
+        auto *binding = findEmailConsumerBinding(candidate, accountId);
+
+        if (activationState == QStringLiteral("active")) {
+            if (!binding) {
+                EmailConsumerBinding created;
+                created.profileId = uuid();
+                created.accountId = accountId;
+                created.serviceConnectionId = connection->id;
+                created.adapterKind = connection->adapter;
+                created.credentialGenerations = emailCredentialGenerations(candidate, *connection);
+                created.bindingReceipt = uuid();
+                created.activationState = activationState;
+                created.backgroundEnabled = backgroundEnabled;
+                candidate.emailConsumerBindings.append(created);
+            } else {
+                binding->serviceConnectionId = connection->id;
+                binding->adapterKind = connection->adapter;
+                binding->credentialGenerations = emailCredentialGenerations(candidate, *connection);
+                binding->bindingReceipt = uuid();
+                binding->generation = nextEmailGeneration(binding->generation);
+                binding->activationState = activationState;
+                binding->backgroundEnabled = backgroundEnabled;
+                binding->allowedResourceIds.clear();
+                binding->sendingIdentityIds.clear();
+            }
+            if (!save(candidate)) { finish(QStringLiteral("storage-error")); return; }
+            publish();
+            const auto active = *findEmailConsumerBinding(saved_, accountId);
+            reconcileEmailBinding(operation_->id, active,
+                [this, operationGeneration, receipt = active.bindingReceipt]
+                (EmailReconcileResult result) {
+                    if (!operation_ || operation_->generation != operationGeneration) return;
+                    const auto *current = findEmailConsumerBinding(saved_, operation_->accountId);
+                    if (!current || current->bindingReceipt != receipt) {
+                        finish(QStringLiteral("binding-changed"));
+                        return;
+                    }
+                    finish(result.acknowledged ? QString() : result.errorCode);
+                });
+            return;
+        }
+
+        if (!binding) { finish(QStringLiteral("binding-changed")); return; }
+        if (binding->activationState == QStringLiteral("paused")
+            && activationState == QStringLiteral("paused")) {
+            finish();
+            return;
+        }
+        if (binding->activationState == QStringLiteral("off-retained")) {
+            if (activationState != QStringLiteral("off")) {
+                finish(QStringLiteral("binding-changed"));
+                return;
+            }
+            const auto retained = *binding;
+            emailConsumerBridge_->retire(operation_->id, retained,
+                retained.generation, QStringLiteral("remove-empty"),
+                [this, operationGeneration, receipt = retained.bindingReceipt]
+                (EmailRetireResult result) {
+                    if (!operation_ || operation_->generation != operationGeneration) return;
+                    const auto *current = findEmailConsumerBinding(saved_, operation_->accountId);
+                    if (!current || current->bindingReceipt != receipt
+                        || current->activationState != QStringLiteral("off-retained")) {
+                        finish(QStringLiteral("binding-changed"));
+                        return;
+                    }
+                    if (!result.acknowledged) {
+                        finish(result.errorCode);
+                        return;
+                    }
+                    if (result.removed) {
+                        auto finalized = saved_;
+                        finalized.emailConsumerBindings.removeIf(
+                            [&](const EmailConsumerBinding &value) {
+                                return value.accountId == operation_->accountId;
+                            });
+                        if (!save(finalized)) { finish(QStringLiteral("storage-error")); return; }
+                        publish();
+                    }
+                    finish(result.removed ? QString()
+                                          : QStringLiteral("emaild-work-retained"));
+                });
+            return;
+        }
+
+        // Stop new lease admission durably before asking Emaild to quiesce the
+        // exact current receipt. The receipt is deliberately not rotated until
+        // the generation-bound acknowledgement is validated.
+        const auto expectedReceipt = binding->bindingReceipt;
+        const auto pauseGeneration = nextEmailGeneration(binding->generation);
+        binding->activationState = QStringLiteral("pausing");
+        binding->backgroundEnabled = false;
+        if (!save(candidate)) { finish(QStringLiteral("storage-error")); return; }
+        publish();
+        const auto pending = *findEmailConsumerBinding(saved_, accountId);
+        emailConsumerBridge_->preparePause(operation_->id, pending, pauseGeneration,
+            [this, operationGeneration, activationState, expectedReceipt, pauseGeneration]
+            (EmailPauseResult result) {
+                if (!operation_ || operation_->generation != operationGeneration) return;
+                const auto *current = findEmailConsumerBinding(saved_, operation_->accountId);
+                if (!current || current->bindingReceipt != expectedReceipt
+                    || current->activationState != QStringLiteral("pausing")) {
+                    finish(QStringLiteral("binding-changed"));
+                    return;
+                }
+                if (!result.acknowledged || !result.safeToPause) {
+                    markEmailPauseUnconfirmed(operationGeneration, expectedReceipt,
+                                              result.errorCode);
+                    return;
+                }
+
+                auto finalized = saved_;
+                auto *finalBinding = findEmailConsumerBinding(finalized,
+                                                               operation_->accountId);
+                if (!finalBinding || finalBinding->bindingReceipt != expectedReceipt) {
+                    finish(QStringLiteral("binding-changed"));
+                    return;
+                }
+                if (activationState == QStringLiteral("off")) {
+                    const auto retiring = *finalBinding;
+                    emailConsumerBridge_->retire(operation_->id, retiring,
+                        pauseGeneration, QStringLiteral("remove-empty"),
+                        [this, operationGeneration, expectedReceipt, pauseGeneration]
+                        (EmailRetireResult retired) {
+                            if (!operation_ || operation_->generation != operationGeneration) return;
+                            const auto *current = findEmailConsumerBinding(saved_, operation_->accountId);
+                            if (!current || current->bindingReceipt != expectedReceipt
+                                || current->activationState != QStringLiteral("pausing")) {
+                                finish(QStringLiteral("binding-changed"));
+                                return;
+                            }
+                            if (!retired.acknowledged) {
+                                markEmailPauseUnconfirmed(operationGeneration,
+                                                          expectedReceipt,
+                                                          retired.errorCode);
+                                return;
+                            }
+                            auto completed = saved_;
+                            auto *completedBinding = findEmailConsumerBinding(
+                                completed, operation_->accountId);
+                            if (!completedBinding) {
+                                finish(QStringLiteral("binding-changed"));
+                                return;
+                            }
+                            if (retired.removed) {
+                                completed.emailConsumerBindings.removeIf(
+                                    [&](const EmailConsumerBinding &value) {
+                                        return value.accountId == operation_->accountId;
+                                    });
+                            } else {
+                                completedBinding->generation = pauseGeneration;
+                                completedBinding->activationState =
+                                    QStringLiteral("off-retained");
+                                completedBinding->backgroundEnabled = false;
+                            }
+                            if (!save(completed)) { finish(QStringLiteral("storage-error")); return; }
+                            publish();
+                            finish(retired.removed ? QString()
+                                : QStringLiteral("emaild-work-retained"));
+                        });
+                    return;
+                }
+
+                finalBinding->bindingReceipt = uuid();
+                finalBinding->generation = pauseGeneration;
+                finalBinding->activationState = QStringLiteral("paused");
+                finalBinding->backgroundEnabled = false;
+                if (!save(finalized)) { finish(QStringLiteral("storage-error")); return; }
+                publish();
+                const auto paused = *findEmailConsumerBinding(saved_, operation_->accountId);
+                reconcileEmailBinding(uuid(), paused,
+                    [this, operationGeneration](EmailReconcileResult) {
+                        if (!operation_ || operation_->generation != operationGeneration) return;
+                        // PrepareProfilePause already established the safety
+                        // barrier. Owner-replacement replay repairs a lost
+                        // post-barrier receipt acknowledgement.
+                        finish();
+                    });
+            });
+    });
+    return true;
+}
+
+void AccountsService::markEmailPauseUnconfirmed(quint64 operationGeneration,
+                                                const QString &expectedReceipt,
+                                                const QString &)
+{
+    if (!operation_ || operation_->generation != operationGeneration) return;
+    auto candidate = saved_;
+    auto *binding = findEmailConsumerBinding(candidate, operation_->accountId);
+    if (!binding || binding->bindingReceipt != expectedReceipt) {
+        finish(QStringLiteral("binding-changed"));
+        return;
+    }
+    binding->activationState = QStringLiteral("pause-unconfirmed");
+    binding->backgroundEnabled = false;
+    if (!save(candidate)) { finish(QStringLiteral("storage-error")); return; }
+    publish();
+    const auto retained = *findEmailConsumerBinding(saved_, operation_->accountId);
+    reconcileEmailBinding(uuid(), retained, [](EmailReconcileResult) {});
+    finish(QStringLiteral("pause-unconfirmed"));
+}
+
 bool AccountsService::DisconnectCalendars(const QString &id, const QString &accountId) {
     const auto *connection = findCalendarConnection(saved_, accountId);
     if (!connection || !connection->registered)
@@ -1971,6 +2352,9 @@ bool AccountsService::disconnectService(const QString &id, const QString &accoun
     if (!account || account->removalPending || !storedConnection
         || (kind != QStringLiteral("calendar") && kind != QStringLiteral("email") && kind != QStringLiteral("files")))
         return reject("InvalidRequest", "Choose a connected service to disconnect.");
+    if (kind == QStringLiteral("email") && findEmailConsumerBinding(saved_, accountId))
+        return reject("DependentService",
+            "Remove this account from Emaild before disconnecting its Email authorization.");
 
     const auto *storedAccount = findAccount(saved_, accountId);
     const auto *primary = storedAccount
@@ -3317,6 +3701,7 @@ void AccountsService::registeredServiceAuthorized(const RegisteredServiceAuthori
     connection.lastCheckedUtc = QDateTime::currentDateTimeUtc();
     connection.registered = authorization.details;
     candidate.serviceConnections.append(connection);
+    reconcileEmailConsumerBindings(candidate);
     if (!validAccountSnapshot(candidate)) { finish("invalid-response"); return; }
     operation_->accountId = accountId;
     operation_->candidateSnapshot = candidate;
@@ -3628,6 +4013,9 @@ bool AccountsService::RemoveAccount(const QString &id, const QString &accountId)
     if (!validAccountId(id) || !validAccountId(accountId) || indexOf(accountId) < 0)
         return reject("InvalidRequest", "Choose a saved account.");
     if (!storeReady_) return reject("Unavailable", "The local account records are unavailable.");
+    if (findEmailConsumerBinding(saved_, accountId))
+        return reject("DependentService",
+            "Remove this account from Emaild before removing its Online Account.");
     if (queuedRemoval_ || (operation_ && (operation_->accountId != accountId || operation_->kind == "remove")))
         return reject("Busy", "An account operation is already running.");
     auto candidate = saved_;

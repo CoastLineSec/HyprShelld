@@ -10,6 +10,8 @@ foreach(required IN ITEMS
     COLORD_EXECUTABLE
     ACCOUNTSD_EXECUTABLE
     CALENDARD_EXECUTABLE
+    EMAIL_EXECUTABLE
+    EMAILD_EXECUTABLE
     WALLPAPER_IMAGE_EXECUTABLE
     HYPRPAPER_EXECUTABLE
     LOCK_EXECUTABLE
@@ -34,6 +36,8 @@ set(units
     hyprshelld-colord.service
     hyprshelld-accountsd.service
     hyprshelld-calendard.service
+    hyprshelld-email.service
+    hyprshelld-emaild.service
     hyprshelld-surfaced.service
     hyprshelld-hyprpaper.service
     hyprshelld-lock.service
@@ -65,6 +69,8 @@ quoted_systemd_argument(searchd "${SEARCHD_EXECUTABLE}")
 quoted_systemd_argument(colord "${COLORD_EXECUTABLE}")
 quoted_systemd_argument(accountsd "${ACCOUNTSD_EXECUTABLE}")
 quoted_systemd_argument(calendard "${CALENDARD_EXECUTABLE}")
+quoted_systemd_argument(email "${EMAIL_EXECUTABLE}")
+quoted_systemd_argument(emaild "${EMAILD_EXECUTABLE}")
 quoted_systemd_argument(wallpaper_image "${WALLPAPER_IMAGE_EXECUTABLE}")
 quoted_systemd_argument(hyprpaper "${HYPRPAPER_EXECUTABLE}")
 quoted_systemd_argument(lock "${LOCK_EXECUTABLE}")
@@ -81,6 +87,8 @@ foreach(service IN ITEMS
     hyprshelld-colord
     hyprshelld-accountsd
     hyprshelld-calendard
+    hyprshelld-email
+    hyprshelld-emaild
     hyprshelld-surfaced
     hyprshelld-hyprpaper
     hyprshelld-lock
@@ -111,6 +119,10 @@ file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-accountsd.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${accountsd}\n")
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-calendard.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${calendard} --run-service\n")
+file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-email.service.d/verify.conf"
+    "[Service]\nExecStart=\nExecStart=${email} --run-service\n")
+file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-emaild.service.d/verify.conf"
+    "[Service]\nExecStart=\nExecStart=${emaild}\n")
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-surfaced.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${quickshell} --path ${surfaced}\n"
 )

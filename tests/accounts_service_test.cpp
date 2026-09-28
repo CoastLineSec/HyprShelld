@@ -13,6 +13,7 @@
 #include "accountsd/webdav_provider.h"
 #include "accountsd/webdav_types.h"
 #include "accountsd/dropbox_provider.h"
+#include "accountsd/email_consumer_bridge.h"
 #include <QDir>
 #include <QCryptographicHash>
 #include <QFile>
@@ -239,6 +240,85 @@ public:
     }
     int count() { QMutexLocker lock(&mutex); return requests.size(); }
 };
+class FakeEmailConsumerBridge final : public EmailConsumerBridge {
+public:
+    QList<EmailConsumerBinding> reconciled;
+    QStringList reconciledProviders;
+    QStringList reconciledNames;
+    QList<EmailConsumerBinding> pauseRequests;
+    QList<quint64> pauseGenerations;
+    QList<EmailConsumerBinding> retireRequests;
+    QList<quint64> retireGenerations;
+    bool reconcileAcknowledged = true;
+    bool pauseAcknowledged = true;
+    bool safeToPause = true;
+    bool retireAcknowledged = true;
+    bool retireRemoved = true;
+    bool holdPause = false;
+    PauseCompleted pendingPause;
+
+    void reconcile(const QString &, const EmailConsumerBinding &binding,
+                   const QString &providerId, const QString &displayName,
+                   ReconcileCompleted completed) override {
+        reconciled.append(binding);
+        reconciledProviders.append(providerId);
+        reconciledNames.append(displayName);
+        QTimer::singleShot(0, this,
+            [this, completed = std::move(completed)]() mutable {
+                completed({reconcileAcknowledged,
+                    reconcileAcknowledged ? QString() : QStringLiteral("emaild-unavailable")});
+            });
+    }
+    void retire(const QString &, const EmailConsumerBinding &binding,
+                quint64 pauseGeneration, const QString &disposition,
+                RetireCompleted completed) override {
+        retireRequests.append(binding);
+        retireGenerations.append(pauseGeneration);
+        QTimer::singleShot(0, this,
+            [this, disposition, completed = std::move(completed)]() mutable {
+                EmailRetireResult result;
+                result.acknowledged = retireAcknowledged;
+                result.removed = retireAcknowledged && retireRemoved;
+                result.state = result.removed ? QStringLiteral("removed")
+                                              : QStringLiteral("retained");
+                result.storedItemCount = result.removed ? 0 : 1;
+                result.errorCode = retireAcknowledged ? QString()
+                    : QStringLiteral("emaild-unavailable");
+                QCOMPARE(disposition, QStringLiteral("remove-empty"));
+                completed(result);
+            });
+    }
+    void preparePause(const QString &, const EmailConsumerBinding &binding,
+                      quint64 pauseGeneration, PauseCompleted completed) override {
+        pauseRequests.append(binding);
+        pauseGenerations.append(pauseGeneration);
+        if (holdPause) {
+            pendingPause = std::move(completed);
+            return;
+        }
+        QTimer::singleShot(0, this,
+            [this, completed = std::move(completed)]() mutable {
+                EmailPauseResult result;
+                result.acknowledged = pauseAcknowledged;
+                result.safeToPause = pauseAcknowledged && safeToPause;
+                result.errorCode = result.safeToPause ? QString()
+                    : QStringLiteral("pause-unconfirmed");
+                completed(result);
+            });
+    }
+    void completePause() {
+        if (!pendingPause) return;
+        auto completed = std::move(pendingPause);
+        EmailPauseResult result;
+        result.acknowledged = pauseAcknowledged;
+        result.safeToPause = pauseAcknowledged && safeToPause;
+        result.errorCode = result.safeToPause ? QString()
+            : QStringLiteral("pause-unconfirmed");
+        QTimer::singleShot(0, this,
+            [completed = std::move(completed), result]() mutable { completed(result); });
+    }
+    void announceOwner() { emit ownerAvailable(); }
+};
 }
 
 class AccountsServiceTest final : public QObject {
@@ -257,6 +337,7 @@ class AccountsServiceTest final : public QObject {
     std::unique_ptr<ProtonBridgeCompanion> protonBridge_;
     std::unique_ptr<ProtonDriveCompanion> protonDrive_;
     std::unique_ptr<ICloudDriveAdapter> icloudDrive_;
+    std::unique_ptr<FakeEmailConsumerBridge> emailConsumerBridge_;
     std::unique_ptr<QTemporaryDir> companionDirectory_;
     std::shared_ptr<FakeVault> vault_;
     std::unique_ptr<AccountsService> service_;
@@ -297,7 +378,7 @@ class AccountsServiceTest final : public QObject {
             drivePath.isEmpty() ? missingDrive : drivePath);
         icloudDrive_ = std::make_unique<ICloudDriveAdapter>(
             icloudDrivePath.isEmpty() ? missingICloudDrive : icloudDrivePath);
-        service_ = std::make_unique<AccountsService>(QDBusConnection("no-session"), path_, vault_, provider_.get(), nullptr, google_.get(), microsoft_.get(), fastmail_.get(), caldav_.get(), mailProbe_, webdav_.get(), dropbox_.get(), protonBridge_.get(), protonDrive_.get(), icloudDrive_.get());
+        service_ = std::make_unique<AccountsService>(QDBusConnection("no-session"), path_, vault_, provider_.get(), nullptr, google_.get(), microsoft_.get(), fastmail_.get(), caldav_.get(), mailProbe_, webdav_.get(), dropbox_.get(), protonBridge_.get(), protonDrive_.get(), icloudDrive_.get(), emailConsumerBridge_.get());
     }
     static CalDavDiscovery calendarDiscovery(const QString &preset = "caldav", const QString &identity = "alice") {
         const auto server = CalDavProvider::canonicalServer(preset,
@@ -504,6 +585,7 @@ private slots:
         dropbox_ = std::make_unique<DropboxProvider>(network_.get(), dropboxOptions);
         QVERIFY(dropbox_->configured());
         vault_ = std::make_shared<FakeVault>();
+        emailConsumerBridge_ = std::make_unique<FakeEmailConsumerBridge>();
         createService();
     }
     void cleanup() {
@@ -512,18 +594,288 @@ private slots:
         service_.reset(); protonBridge_.reset(); protonDrive_.reset(); icloudDrive_.reset();
         provider_.reset(); google_.reset(); microsoft_.reset(); fastmail_.reset();
         caldav_.reset(); webdav_.reset(); dropbox_.reset(); mailProbe_.reset(); mailBackend_.reset(); network_.reset();
+        emailConsumerBridge_.reset();
         companionDirectory_.reset();
     }
 
     void readsNeverTouchVaultOrProvider() {
         const auto snapshot = QJsonDocument::fromJson(service_->GetSnapshot().toUtf8()).object();
-        QCOMPARE(snapshot.value("serviceModelVersion").toInt(), 5);
+        QCOMPARE(snapshot.value("serviceModelVersion").toInt(), 6);
         QVERIFY(!snapshot.value("icloudDriveAvailable").toBool());
         QVERIFY(snapshot.value("dropboxAvailable").toBool());
         QCOMPARE(snapshot.value("accounts").toArray().size(), 0);
         QCOMPARE(vault_->calls.load(), 0);
         QVERIFY(!provider_->busy());
         QVERIFY(!QFile::exists(path_));
+    }
+
+    void emailConsumerBridgeProtocolIsExactAndSecretFree() {
+        EmailConsumerBinding binding;
+        binding.profileId = QStringLiteral("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+        binding.accountId = QStringLiteral("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
+        binding.serviceConnectionId = QStringLiteral("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
+        binding.adapterKind = QStringLiteral("imap-smtp");
+        binding.credentialGenerations = {QStringLiteral("PRIVATE_CREDENTIAL_GENERATION")};
+        binding.bindingReceipt = QStringLiteral("dddddddd-dddd-4ddd-8ddd-dddddddddddd");
+        binding.generation = 7;
+        binding.activationState = QStringLiteral("active");
+        binding.backgroundEnabled = true;
+        const auto request = QStringLiteral("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee");
+
+        const auto projected = emailConsumerBindingMap(
+            binding, QStringLiteral("yahoo"), QStringLiteral("Person"));
+        QCOMPARE(projected.size(), 13);
+        const auto bytes = QJsonDocument::fromVariant(projected).toJson();
+        QVERIFY(!bytes.contains("PRIVATE_CREDENTIAL_GENERATION"));
+        QVERIFY(!bytes.contains("credential"));
+        QVERIFY(!bytes.contains("password"));
+        QCOMPARE(projected.value(QStringLiteral("providerId")),
+                 QVariant(QStringLiteral("yahoo")));
+        QCOMPARE(projected.value(QStringLiteral("displayName")),
+                 QVariant(QStringLiteral("Person")));
+
+        QVariantMap reconcileAck{{QStringLiteral("version"), QVariant::fromValue<quint32>(1)},
+            {QStringLiteral("requestId"), request},
+            {QStringLiteral("profileId"), binding.profileId},
+            {QStringLiteral("bindingReceipt"), binding.bindingReceipt},
+            {QStringLiteral("generation"), QVariant::fromValue<qulonglong>(7)},
+            {QStringLiteral("state"), QStringLiteral("reconciled")}};
+        QVERIFY(validateEmailReconcileAck(reconcileAck, request, binding).acknowledged);
+        reconcileAck.insert(QStringLiteral("password"), QStringLiteral("PRIVATE_SENTINEL"));
+        QVERIFY(!validateEmailReconcileAck(reconcileAck, request, binding).acknowledged);
+
+        QVariantMap pauseAck{{QStringLiteral("version"), QVariant::fromValue<quint32>(1)},
+            {QStringLiteral("requestId"), request},
+            {QStringLiteral("profileId"), binding.profileId},
+            {QStringLiteral("bindingReceipt"), binding.bindingReceipt},
+            {QStringLiteral("pauseGeneration"), QVariant::fromValue<qulonglong>(8)},
+            {QStringLiteral("state"), QStringLiteral("prepared")},
+            {QStringLiteral("safeToPause"), true},
+            {QStringLiteral("draftsRetained"), true},
+            {QStringLiteral("outboxRetained"), true},
+            {QStringLiteral("dirtyDraftCount"), QVariant::fromValue<qulonglong>(1)},
+            {QStringLiteral("queuedOutboxCount"), QVariant::fromValue<qulonglong>(2)},
+            {QStringLiteral("unknownSubmissionCount"), QVariant::fromValue<qulonglong>(0)},
+            {QStringLiteral("pendingMutationCount"), QVariant::fromValue<qulonglong>(3)}};
+        const auto pause = validateEmailPauseAck(pauseAck, request, binding, 8);
+        QVERIFY(pause.acknowledged); QVERIFY(pause.safeToPause);
+        QCOMPARE(pause.dirtyDraftCount, quint64(1));
+        pauseAck.insert(QStringLiteral("outboxRetained"), false);
+        QVERIFY(!validateEmailPauseAck(pauseAck, request, binding, 8).acknowledged);
+
+        QVariantMap retireAck{
+            {QStringLiteral("version"), QVariant::fromValue<quint32>(1)},
+            {QStringLiteral("requestId"), request},
+            {QStringLiteral("profileId"), binding.profileId},
+            {QStringLiteral("bindingReceipt"), binding.bindingReceipt},
+            {QStringLiteral("pauseGeneration"), QVariant::fromValue<qulonglong>(8)},
+            {QStringLiteral("disposition"), QStringLiteral("remove-empty")},
+            {QStringLiteral("state"), QStringLiteral("removed")},
+            {QStringLiteral("removed"), true},
+            {QStringLiteral("dirtyDraftCount"), QVariant::fromValue<qulonglong>(0)},
+            {QStringLiteral("queuedOutboxCount"), QVariant::fromValue<qulonglong>(0)},
+            {QStringLiteral("unknownSubmissionCount"), QVariant::fromValue<qulonglong>(0)},
+            {QStringLiteral("pendingMutationCount"), QVariant::fromValue<qulonglong>(0)},
+            {QStringLiteral("storedItemCount"), QVariant::fromValue<qulonglong>(0)},
+            {QStringLiteral("cacheObjectCount"), QVariant::fromValue<qulonglong>(0)}};
+        QVERIFY(validateEmailRetireAck(retireAck, request, binding, 8,
+                                      QStringLiteral("remove-empty")).acknowledged);
+        retireAck.insert(QStringLiteral("storedItemCount"),
+                         QVariant::fromValue<qulonglong>(1));
+        QVERIFY(!validateEmailRetireAck(retireAck, request, binding, 8,
+                                       QStringLiteral("remove-empty")).acknowledged);
+    }
+
+    void emailConsumerActivationPauseOwnerLossAndProjectionStaySecretFree() {
+        addICloudMail();
+        auto stored = AccountStore(path_).load().snapshot;
+        QCOMPARE(stored.accounts.size(), 1);
+        const auto accountId = stored.accounts[0].id;
+        QVERIFY(stored.emailConsumerBindings.isEmpty());
+
+        auto publicSnapshot = QJsonDocument::fromJson(service_->GetSnapshot().toUtf8()).object();
+        auto emailService = publicSnapshot.value(QStringLiteral("accounts")).toArray()[0]
+            .toObject().value(QStringLiteral("services")).toObject()
+            .value(QStringLiteral("email")).toObject();
+        QCOMPARE(emailService.value(QStringLiteral("activationState")), QJsonValue(QStringLiteral("off")));
+        QCOMPARE(emailService.value(QStringLiteral("consumerGeneration")), QJsonValue(QStringLiteral("0")));
+        QVERIFY(!emailService.value(QStringLiteral("backgroundEnabled")).toBool());
+
+        QSignalSpy activated(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->SetEmailConsumerState(requestId(), accountId,
+            QStringLiteral("active"), true));
+        // Simulate the local caller disappearing before deferred persistence.
+        QVERIFY(QMetaObject::invokeMethod(service_.get(), "ownerChanged", Qt::DirectConnection,
+            Q_ARG(QString, QStringLiteral("local")), Q_ARG(QString, QStringLiteral("local")),
+            Q_ARG(QString, QString())));
+        QTRY_COMPARE(activated.size(), 1);
+        QCOMPARE(activated[0][2].toString(), QString());
+
+        stored = AccountStore(path_).load().snapshot;
+        QCOMPARE(stored.emailConsumerBindings.size(), 1);
+        const auto firstReceipt = stored.emailConsumerBindings[0].bindingReceipt;
+        QCOMPARE(stored.emailConsumerBindings[0].activationState, QStringLiteral("active"));
+        QVERIFY(stored.emailConsumerBindings[0].backgroundEnabled);
+        QTRY_COMPARE(emailConsumerBridge_->reconciled.size(), 1);
+        const auto bridgeBytes = QJsonDocument::fromVariant(
+            emailConsumerBindingMap(stored.emailConsumerBindings[0],
+                                    QStringLiteral("icloud"),
+                                    QStringLiteral("Person"))).toJson();
+        QVERIFY(!bridgeBytes.contains("sentinel-icloud-mail-password"));
+        QVERIFY(!bridgeBytes.contains("credentialGenerations"));
+        QCOMPARE(emailConsumerBridge_->reconciled[0].bindingReceipt, firstReceipt);
+        QCOMPARE(emailConsumerBridge_->reconciledProviders[0], QStringLiteral("icloud"));
+        QVERIFY(!emailConsumerBridge_->reconciledNames[0].isEmpty());
+        QVERIFY(!service_->DisconnectEmail(requestId(), accountId));
+        QVERIFY(!service_->RemoveAccount(requestId(), accountId));
+
+        const auto bytes = service_->GetSnapshot().toUtf8();
+        QVERIFY(!bytes.contains("sentinel-icloud-mail-password"));
+        QVERIFY(!bytes.contains("credentialGenerations"));
+        QVERIFY(!bytes.contains("serviceConnectionId"));
+        publicSnapshot = QJsonDocument::fromJson(bytes).object();
+        emailService = publicSnapshot.value(QStringLiteral("accounts")).toArray()[0]
+            .toObject().value(QStringLiteral("services")).toObject()
+            .value(QStringLiteral("email")).toObject();
+        QCOMPARE(emailService.value(QStringLiteral("activationState")), QJsonValue(QStringLiteral("active")));
+        QCOMPARE(emailService.value(QStringLiteral("consumerState")), QJsonValue(QStringLiteral("starting")));
+        QCOMPARE(emailService.value(QStringLiteral("mailboxMetadataState")),
+                 QJsonValue(QStringLiteral("not-requested")));
+
+        service_.reset();
+        createService();
+        const auto replayBefore = emailConsumerBridge_->reconciled.size();
+        emailConsumerBridge_->announceOwner();
+        QTRY_COMPARE(emailConsumerBridge_->reconciled.size(), replayBefore + 1);
+        QCOMPARE(emailConsumerBridge_->reconciled.constLast().bindingReceipt, firstReceipt);
+
+        emailConsumerBridge_->holdPause = true;
+        QSignalSpy paused(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->SetEmailConsumerState(requestId(), accountId,
+            QStringLiteral("paused"), false));
+        QTRY_COMPARE(emailConsumerBridge_->pauseRequests.size(), 1);
+        stored = AccountStore(path_).load().snapshot;
+        QCOMPARE(stored.emailConsumerBindings[0].activationState, QStringLiteral("pausing"));
+        QCOMPARE(stored.emailConsumerBindings[0].bindingReceipt, firstReceipt);
+        QCOMPARE(stored.emailConsumerBindings[0].generation, quint64(1));
+        emailConsumerBridge_->completePause();
+        QTRY_COMPARE(paused.size(), 1);
+        stored = AccountStore(path_).load().snapshot;
+        QCOMPARE(stored.emailConsumerBindings[0].activationState, QStringLiteral("paused"));
+        QVERIFY(!stored.emailConsumerBindings[0].backgroundEnabled);
+        QVERIFY(stored.emailConsumerBindings[0].bindingReceipt != firstReceipt);
+        QCOMPARE(stored.emailConsumerBindings[0].generation, quint64(2));
+
+        emailConsumerBridge_->holdPause = false;
+        QSignalSpy resumed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->SetEmailConsumerState(requestId(), accountId,
+            QStringLiteral("active"), false));
+        QTRY_COMPARE(resumed.size(), 1);
+        QCOMPARE(resumed[0][2].toString(), QString());
+        stored = AccountStore(path_).load().snapshot;
+        const auto resumedReceipt = stored.emailConsumerBindings[0].bindingReceipt;
+        QCOMPARE(stored.emailConsumerBindings[0].activationState, QStringLiteral("active"));
+        QCOMPARE(stored.emailConsumerBindings[0].generation, quint64(3));
+
+        emailConsumerBridge_->safeToPause = false;
+        QSignalSpy unconfirmed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->SetEmailConsumerState(requestId(), accountId,
+            QStringLiteral("paused"), false));
+        QTRY_COMPARE(unconfirmed.size(), 1);
+        QCOMPARE(unconfirmed[0][2].toString(), QStringLiteral("pause-unconfirmed"));
+        stored = AccountStore(path_).load().snapshot;
+        QCOMPARE(stored.emailConsumerBindings[0].activationState,
+                 QStringLiteral("pause-unconfirmed"));
+        QCOMPARE(stored.emailConsumerBindings[0].bindingReceipt, resumedReceipt);
+        QCOMPARE(stored.emailConsumerBindings[0].generation, quint64(3));
+        QVERIFY(!stored.emailConsumerBindings[0].backgroundEnabled);
+
+        emailConsumerBridge_->safeToPause = true;
+        QSignalSpy retried(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->SetEmailConsumerState(requestId(), accountId,
+            QStringLiteral("paused"), false));
+        QTRY_COMPARE(retried.size(), 1);
+        QCOMPARE(retried[0][2].toString(), QString());
+        stored = AccountStore(path_).load().snapshot;
+        QCOMPARE(stored.emailConsumerBindings[0].activationState, QStringLiteral("paused"));
+        QVERIFY(stored.emailConsumerBindings[0].bindingReceipt != resumedReceipt);
+        QCOMPARE(stored.emailConsumerBindings[0].generation, quint64(4));
+
+        const auto retainedProfileId = stored.emailConsumerBindings[0].profileId;
+        emailConsumerBridge_->retireRemoved = false;
+        QSignalSpy removed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->SetEmailConsumerState(requestId(), accountId,
+            QStringLiteral("off"), false));
+        QTRY_COMPARE(removed.size(), 1);
+        QCOMPARE(removed[0][2].toString(), QStringLiteral("emaild-work-retained"));
+        stored = AccountStore(path_).load().snapshot;
+        QCOMPARE(stored.emailConsumerBindings.size(), 1);
+        QCOMPARE(stored.emailConsumerBindings[0].activationState,
+                 QStringLiteral("off-retained"));
+        QCOMPARE(stored.emailConsumerBindings[0].profileId, retainedProfileId);
+        publicSnapshot = QJsonDocument::fromJson(service_->GetSnapshot().toUtf8()).object();
+        emailService = publicSnapshot.value(QStringLiteral("accounts")).toArray()[0]
+            .toObject().value(QStringLiteral("services")).toObject()
+            .value(QStringLiteral("email")).toObject();
+        QVERIFY(emailService.value(QStringLiteral("retainedProfile")).toBool());
+        QVERIFY(!emailService.value(QStringLiteral("consumerEnabled")).toBool());
+        QCOMPARE(emailService.value(QStringLiteral("consumerState")),
+                 QJsonValue(QStringLiteral("off")));
+
+        QSignalSpy reenabled(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->SetEmailConsumerState(requestId(), accountId,
+            QStringLiteral("active"), false));
+        QTRY_COMPARE(reenabled.size(), 1);
+        stored = AccountStore(path_).load().snapshot;
+        QCOMPARE(stored.emailConsumerBindings[0].profileId, retainedProfileId);
+        QCOMPARE(stored.emailConsumerBindings[0].activationState,
+                 QStringLiteral("active"));
+
+        emailConsumerBridge_->retireRemoved = true;
+        QSignalSpy removedEmpty(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->SetEmailConsumerState(requestId(), accountId,
+            QStringLiteral("off"), false));
+        QTRY_COMPARE(removedEmpty.size(), 1);
+        QVERIFY(AccountStore(path_).load().snapshot.emailConsumerBindings.isEmpty());
+    }
+    void interruptedEmailPauseRecoversFailClosedAndCanRetry() {
+        addICloudMail();
+        const auto accountId = AccountStore(path_).load().snapshot.accounts.constFirst().id;
+        QSignalSpy activated(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->SetEmailConsumerState(requestId(), accountId,
+            QStringLiteral("active"), true));
+        QTRY_COMPARE(activated.size(), 1);
+
+        emailConsumerBridge_->holdPause = true;
+        QVERIFY(service_->SetEmailConsumerState(requestId(), accountId,
+            QStringLiteral("paused"), false));
+        QTRY_COMPARE(emailConsumerBridge_->pauseRequests.size(), 1);
+        auto stored = AccountStore(path_).load().snapshot;
+        QCOMPARE(stored.emailConsumerBindings.constFirst().activationState,
+                 QStringLiteral("pausing"));
+
+        service_.reset();
+        emailConsumerBridge_->pendingPause = {};
+        emailConsumerBridge_->holdPause = false;
+        createService();
+        stored = AccountStore(path_).load().snapshot;
+        QCOMPARE(stored.emailConsumerBindings.constFirst().activationState,
+                 QStringLiteral("pause-unconfirmed"));
+        QVERIFY(!stored.emailConsumerBindings.constFirst().backgroundEnabled);
+        const auto snapshot = QJsonDocument::fromJson(service_->GetSnapshot().toUtf8())
+            .object().value(QStringLiteral("accounts")).toArray().at(0).toObject();
+        QCOMPARE(snapshot.value(QStringLiteral("services")).toObject()
+            .value(QStringLiteral("email")).toObject()
+            .value(QStringLiteral("consumerState")),
+            QJsonValue(QStringLiteral("pause-unconfirmed")));
+
+        QSignalSpy retried(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->SetEmailConsumerState(requestId(), accountId,
+            QStringLiteral("paused"), false));
+        QTRY_COMPARE(retried.size(), 1);
+        QCOMPARE(retried[0][2].toString(), QString());
+        QCOMPARE(AccountStore(path_).load().snapshot.emailConsumerBindings
+            .constFirst().activationState, QStringLiteral("paused"));
     }
     void registeredGoogleCalendarIsIndependentAndNeverEnablesEds() {
         addGoogle();
@@ -2987,7 +3339,7 @@ private slots:
         QVERIFY(!rclonePath.isEmpty());
         createService({}, {}, rclonePath);
         const auto available = QJsonDocument::fromJson(service_->GetSnapshot().toUtf8()).object();
-        QCOMPARE(available.value(QStringLiteral("serviceModelVersion")).toInt(), 5);
+        QCOMPARE(available.value(QStringLiteral("serviceModelVersion")).toInt(), 6);
         QVERIFY(available.value(QStringLiteral("icloudDriveAvailable")).toBool());
 
         const QString appleAccount = QStringLiteral("calendar-login@example.test");

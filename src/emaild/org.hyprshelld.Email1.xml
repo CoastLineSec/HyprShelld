@@ -1,0 +1,59 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="org.hyprshelld.Email1">
+    <method name="GetSnapshot">
+      <arg name="snapshot" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="SetPreferences">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="expectedRevision" type="t" direction="in"/>
+      <arg name="preferences" type="a{sv}" direction="in"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.In2" value="QVariantMap"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ReconcileProfile">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="binding" type="a{sv}" direction="in"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.In1" value="QVariantMap"/>
+      <arg name="acknowledgement" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="PrepareDisable">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="componentGeneration" type="t" direction="in"/>
+      <arg name="acknowledgement" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="CancelDisable">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="componentGeneration" type="t" direction="in"/>
+      <arg name="acknowledgement" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="PrepareProfilePause">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="pauseGeneration" type="t" direction="in"/>
+      <arg name="acknowledgement" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="RetireProfile">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="pauseGeneration" type="t" direction="in"/>
+      <arg name="disposition" type="s" direction="in"/>
+      <arg name="acknowledgement" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <signal name="SnapshotChanged">
+      <arg name="revision" type="t"/>
+    </signal>
+    <signal name="AuthorityChanged">
+      <arg name="available" type="b"/>
+    </signal>
+  </interface>
+</node>

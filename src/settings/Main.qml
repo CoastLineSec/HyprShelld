@@ -58,6 +58,7 @@ ApplicationWindow {
     readonly property bool sharedCompositorApplySafe: ConfigClient.available && CompositorClient.available && !root.sharedCompositorMutationBusy && root.sharedCompositorRevisionVerified && root.sharedCompositorApplySettled
     readonly property string workspaceComponentId: "io.github.coastlinesec.hyprshelld.workspace-switcher"
     readonly property string timeComponentId: "io.github.coastlinesec.hyprshelld.time"
+    readonly property string emaildComponentId: "io.github.coastlinesec.hyprshelld.emaild"
     readonly property string timeInstanceId: "f7a734d1-310f-414f-9d6b-dc316f607534"
     readonly property var timeInstanceState: timeStateFromSnapshot(ComponentConfigClient.snapshot,
         ComponentManagerClient.components, ComponentManagerClient.available,
@@ -74,6 +75,11 @@ ApplicationWindow {
         })
     readonly property var workspaceInstanceState: workspaceSettingsFromSnapshot(ComponentConfigClient.snapshot)
     readonly property var workspaceComponentState: workspaceComponentStateFromServices(ComponentManagerClient.available, ComponentManagerClient.catalogDigest, ComponentManagerClient.components, ComponentConfigClient.available, ComponentConfigClient.catalogAvailable, ComponentConfigClient.catalogDigest, ComponentConfigClient.snapshot)
+    readonly property var emaildComponentState: applicationComponentStateFromServices(
+        root.emaildComponentId, ComponentManagerClient.available,
+        ComponentManagerClient.catalogDigest, ComponentManagerClient.components,
+        ComponentConfigClient.available, ComponentConfigClient.catalogAvailable,
+        ComponentConfigClient.catalogDigest, ComponentConfigClient.snapshot)
     readonly property int failedComponentCount: shellHealthWarning.failedComponentCount
     readonly property string desktopStatusText: {
         if (CoordinatorClient.available) {
@@ -621,6 +627,30 @@ ApplicationWindow {
             previewEnabled: desired.enabled && instance.enabled,
             packageDigest: definition.packageDigest
         };
+    }
+
+    function applicationComponentStateFromServices(componentId, managerAvailable,
+            managerDigest, components, configAvailable, configCatalogAvailable,
+            configDigest, snapshot) {
+        const unavailable = { available: false, enabled: false };
+        const definition = root.catalogComponent(components, componentId);
+        if (!managerAvailable || !configAvailable || !configCatalogAvailable
+                || typeof managerDigest !== "string" || managerDigest.length !== 64
+                || managerDigest !== configDigest || !definition
+                || definition.type !== "shell-application"
+                || definition.origin !== "system"
+                || typeof definition.packageDigest !== "string"
+                || !/^[0-9a-f]{64}$/.test(definition.packageDigest)
+                || !snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)
+                || !snapshot.components || typeof snapshot.components !== "object"
+                || Array.isArray(snapshot.components))
+            return unavailable;
+        const desired = snapshot.components[componentId];
+        if (!desired || typeof desired !== "object" || Array.isArray(desired)
+                || desired.packageDigest !== definition.packageDigest
+                || typeof desired.enabled !== "boolean")
+            return unavailable;
+        return { available: true, enabled: desired.enabled };
     }
 
     function workspaceNaturalSettingsAvailable(state) {
@@ -3320,6 +3350,8 @@ ApplicationWindow {
 
                 OnlineAccountsPage {
                     serviceAvailable: AccountsClient.available
+                    emaildComponentAvailable: root.emaildComponentState.available
+                    emaildComponentEnabled: root.emaildComponentState.enabled
                     googleAvailable: AccountsClient.googleAvailable
                     microsoftAvailable: AccountsClient.microsoftAvailable
                     fastmailAvailable: AccountsClient.fastmailAvailable
@@ -3368,6 +3400,9 @@ ApplicationWindow {
                             outgoingHost, outgoingPort, outgoingSecurity, outgoingLogin, outgoingPassword)
                     onEmailCheckRequested: accountId => AccountsClient.checkEmail(accountId)
                     onEmailDisconnectRequested: accountId => AccountsClient.disconnectEmail(accountId)
+                    onEmailConsumerStateRequested: (accountId, activationState, backgroundEnabled) =>
+                        AccountsClient.setEmailConsumerState(accountId, activationState,
+                                                             backgroundEnabled)
                     onFilesConnectRequested: (accountId, provider, server, loginName, appPassword) =>
                         AccountsClient.connectFiles(accountId, provider, server, loginName, appPassword)
                     onFilesCheckRequested: accountId => AccountsClient.checkFiles(accountId)

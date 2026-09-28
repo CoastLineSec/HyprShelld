@@ -110,7 +110,9 @@ Synology, custom standards-based servers, Google Calendar/Gmail/Drive,
 Microsoft Calendar/Mail/Files, Dropbox Files, and separately managed Proton Mail
 Bridge and Proton Drive CLI companions. Registered and companion-backed provider
 access remains service-specific, with bounded connection checks and no automatic
-event, message or file consumer.
+event, message or file consumer. A connected Email account stays off until you
+separately enable its non-secret profile for Emaild. Emaild creates a private
+profile without requesting folders or messages and does not send mail.
 
 An explicitly labeled experimental iCloud Drive connection uses a qualified,
 isolated rclone adapter for bounded service/session validation only. It stays
@@ -118,7 +120,8 @@ independent from iCloud Calendar and Email and does not expose browsing,
 transfer, mounting, synchronization, writing, or indexing as completed
 capabilities.
 
-[Connect Online Accounts](docs/online-accounts.md) · [Use Calendard](docs/calendard.md)
+[Connect Online Accounts](docs/online-accounts.md) · [Use Calendard](docs/calendard.md) ·
+[Open Emaild](docs/emaild.md)
 
 ## Get started
 

@@ -84,7 +84,10 @@ class ArchPackageContract(unittest.TestCase):
                       "microsoft-crypto", "microsoft-provider", "fastmail-provider", "dropbox-provider",
                       "caldav-provider", "mail-probe", "webdav-provider",
                       "proton-bridge-companion", "proton-drive-companion", "icloud-drive-adapter",
-                      "qml-online-accounts-basic"):
+                      "email-credential-lease", "email-consumer-bridge-activation",
+                      "email-consumer-bridge-activation-failure", "emaild-component",
+                      "emaild-storage", "emaild-authorization", "email-client",
+                      "emaild-disable-lifecycle", "qml-online-accounts-basic", "qml-email-basic"):
             self.assertIn(f"|{suite}|", recipe.replace("'^(", "|"))
         for suite in ("accounts-handoff", "online-accounts-coverage"):
             self.assertIn(f"|{suite}|", recipe.replace("'^(", "|"))

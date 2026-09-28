@@ -12,6 +12,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QUuid>
+#include <limits>
 
 namespace HyprShelld {
 namespace {
@@ -73,7 +74,7 @@ bool memberOf(const QJsonValue &value, const QStringList &allowed) {
 }
 bool serviceProjection(const QJsonValue &value, QVariantMap &result, bool v2Connection = false,
                        bool v3Connection = false, bool v4Connection = false,
-                       bool v5Connection = false) {
+                       bool v5Connection = false, bool v6EmailConsumer = false) {
     if (!value.isObject()) return false;
     const auto object = value.toObject();
     QStringList connectionErrors{"", "offline", "vault-locked", "reconnect-required", "storage-error"};
@@ -112,13 +113,66 @@ bool serviceProjection(const QJsonValue &value, QVariantMap &result, bool v2Conn
         || !memberOf(object.value("consumerErrorCode"), {"", "offline", "backend-unavailable",
             "vault-locked", "binding-changed", "reconnect-required", "pause-unconfirmed",
             "storage-error"})) return false;
-    if (v2Connection && (object.value("consumerEnabled").toBool()
+    if (v2Connection && !v6EmailConsumer && (object.value("consumerEnabled").toBool()
             || object.value("consumerState").toString() != "off"
             || object.value("syncHealth").toString() != "not-running"
             || !object.value("consumerErrorCode").toString().isEmpty())) return false;
     for (const auto &key : {"providerCapability", "implementation", "readiness", "authorization", "validation",
              "lastValidated", "connectionErrorCode", "consumerEnabled", "consumerState", "syncHealth", "consumerErrorCode"})
         result.insert(QString::fromLatin1(key), object.value(QLatin1String(key)).toVariant());
+    if (v6EmailConsumer) {
+        const auto profileId = object.value(QStringLiteral("consumerProfileId")).toString();
+        const auto adapter = object.value(QStringLiteral("consumerAdapter")).toString();
+        const auto receipt = object.value(QStringLiteral("consumerBindingReceipt")).toString();
+        const auto generationText = object.value(QStringLiteral("consumerGeneration")).toString();
+        const auto activation = object.value(QStringLiteral("activationState")).toString();
+        const bool background = object.value(QStringLiteral("backgroundEnabled")).toBool();
+        const bool retainedProfile = object.value(QStringLiteral("retainedProfile")).toBool();
+        bool generationOk = false;
+        const auto generation = generationText.toULongLong(&generationOk, 10);
+        const bool off = activation == QStringLiteral("off");
+        const bool active = activation == QStringLiteral("active");
+        const bool paused = activation == QStringLiteral("paused");
+        const bool pausing = activation == QStringLiteral("pausing");
+        const bool pauseUnconfirmed = activation == QStringLiteral("pause-unconfirmed");
+        const bool offRetained = activation == QStringLiteral("off-retained");
+        if (!object.value(QStringLiteral("backgroundEnabled")).isBool()
+            || !object.value(QStringLiteral("retainedProfile")).isBool()
+            || object.value(QStringLiteral("mailboxMetadataState")) != QStringLiteral("not-requested")
+            || (!off && !active && !paused && !pausing && !pauseUnconfirmed && !offRetained)
+            || !generationOk
+            || generation > std::numeric_limits<quint32>::max()
+            || (off && (!profileId.isEmpty() || !adapter.isEmpty() || !receipt.isEmpty()
+                || generation != 0 || background || object.value("consumerEnabled").toBool()
+                || object.value("consumerState") != QStringLiteral("off")
+                || object.value("syncHealth") != QStringLiteral("not-running")))
+            || (!off && (!canonicalUuid(profileId) || !canonicalUuid(receipt) || generation == 0
+                || !QStringList{QStringLiteral("imap-smtp"), QStringLiteral("gmail-api"),
+                    QStringLiteral("microsoft-graph-mail"), QStringLiteral("fastmail-jmap-mail"),
+                    QStringLiteral("proton-mail-bridge")}.contains(adapter)))
+            || (off && retainedProfile)
+            || (!off && !offRetained && (retainedProfile
+                || !object.value("consumerEnabled").toBool()))
+            || (offRetained && (!retainedProfile || background
+                || object.value("consumerEnabled").toBool()
+                || object.value("consumerState") != QStringLiteral("off")
+                || object.value("syncHealth") != QStringLiteral("not-running")))
+            || (active && (object.value("consumerState") != QStringLiteral("starting")
+                || object.value("syncHealth") != QStringLiteral("unknown")))
+            || (paused && (background || object.value("consumerState") != QStringLiteral("paused")
+                || object.value("syncHealth") != QStringLiteral("not-running")))
+            || (pausing && (background || object.value("consumerState") != QStringLiteral("pausing")
+                || object.value("syncHealth") != QStringLiteral("not-running")))
+            || (pauseUnconfirmed && (background
+                || object.value("consumerState") != QStringLiteral("pause-unconfirmed")
+                || object.value("syncHealth") != QStringLiteral("not-running")))) return false;
+        // Profile IDs, receipts, adapter authority and generation counters are
+        // validated above but remain inside the Accounts/Emaild coordination
+        // boundary. QML receives only state needed to present user policy.
+        for (const auto &key : {"activationState", "backgroundEnabled",
+                 "retainedProfile", "mailboxMetadataState"})
+            result.insert(QString::fromLatin1(key), object.value(QLatin1String(key)).toVariant());
+    }
     return true;
 }
 
@@ -469,7 +523,8 @@ bool sharingOperation(const QString &operation) {
 bool persistentOperation(const QString &operation) {
     return operation == "remove" || operation == "disconnect-calendars"
         || operation == "disconnect-email" || operation == "disconnect-files"
-        || sharingOperation(operation);
+        || operation == "activate-emaild" || operation == "pause-emaild"
+        || operation == "remove-emaild" || sharingOperation(operation);
 }
 bool calendarEndpoint(const QString &provider, const QString &text, const QString &server) {
     if (!safeHttps(text, false) || text.size() > 4096) return false;
@@ -589,7 +644,7 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
         const auto version = object.value("serviceModelVersion");
         if (!version.isDouble() || (version.toDouble() != 1.0 && version.toDouble() != 2.0
                 && version.toDouble() != 3.0 && version.toDouble() != 4.0
-                && version.toDouble() != 5.0)) return false;
+                && version.toDouble() != 5.0 && version.toDouble() != 6.0)) return false;
         acceptedServiceModelVersion = version.toInt();
     }
     if (object.value("version").toInt() != 1 || (state != "ready" && state != "unavailable")
@@ -620,6 +675,7 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
         const bool v3 = acceptedServiceModelVersion >= 3;
         const bool v4 = acceptedServiceModelVersion >= 4;
         const bool v5 = acceptedServiceModelVersion >= 5;
+        const bool v6 = acceptedServiceModelVersion >= 6;
         const bool calendarProvider = QStringList{"nextcloud", "icloud", "yahoo", "fastmail", "caldav"}.contains(provider);
         const bool v2Provider = QStringList{"mailbox", "synology", "custom", "webdav"}.contains(provider);
         const bool servicePrimary = v2 && account.value("server").toString().isEmpty()
@@ -748,7 +804,8 @@ bool AccountsClient::acceptSnapshot(const QString &json) {
                         acceptedServiceModelVersion >= 4,
                         acceptedServiceModelVersion >= 5
                             && provider == QStringLiteral("icloud")
-                            && QString::fromLatin1(serviceName) == QStringLiteral("files"))) return false;
+                            && QString::fromLatin1(serviceName) == QStringLiteral("files"),
+                        v6 && QString::fromLatin1(serviceName) == QStringLiteral("email"))) return false;
                 services.insert(QString::fromLatin1(serviceName), service);
             }
         } else {
@@ -1238,6 +1295,34 @@ void AccountsClient::disconnectEmail(const QString &accountId) {
     }
 }
 
+void AccountsClient::setEmailConsumerState(const QString &accountId,
+                                           const QString &activationState,
+                                           bool backgroundEnabled) {
+    if (!canOperate() || serviceModelVersion_ < 6 || !hasAccount(accountId, false)
+        || !QStringList{QStringLiteral("active"), QStringLiteral("paused"),
+                        QStringLiteral("off")}.contains(activationState)
+        || (activationState != QStringLiteral("active") && backgroundEnabled)) return;
+    for (const auto &value : accounts_) {
+        const auto row = value.toMap();
+        if (row.value(QStringLiteral("id")) != accountId
+            || row.value(QStringLiteral("email")).toMap().isEmpty()) continue;
+        const auto email = row.value(QStringLiteral("services")).toMap()
+            .value(QStringLiteral("email")).toMap();
+        const auto current = email.value(QStringLiteral("activationState")).toString();
+        if (current.isEmpty() || (activationState == QStringLiteral("paused")
+            && current == QStringLiteral("off"))
+            || (activationState == QStringLiteral("off")
+                && current == QStringLiteral("off"))) return;
+        const QString operation = activationState == QStringLiteral("active")
+            ? QStringLiteral("activate-emaild")
+            : activationState == QStringLiteral("paused")
+                ? QStringLiteral("pause-emaild") : QStringLiteral("remove-emaild");
+        beginOperation(operation, QStringLiteral("SetEmailConsumerState"),
+                       {accountId, activationState, backgroundEnabled});
+        return;
+    }
+}
+
 void AccountsClient::connectFiles(const QString &accountId, const QString &provider,
                                   const QString &server, const QString &loginName,
                                   const QString &appPassword) {
@@ -1439,17 +1524,24 @@ void AccountsClient::finish(QString code) {
     }
     requestId_.clear(); operation_.clear(); operationProvider_.clear(); browserOpened_ = false; cancellationRequested_ = false; cancellationError_.clear();
     icloudDriveChallenge_ = terminalICloudPrompt; icloudDriveChallengeHint_.clear();
-    error_ = code.isEmpty() || code == "cancelled" ? QString{} : errorMessageFor(code);
+    const bool retainedEmailWork = code == QStringLiteral("emaild-work-retained");
+    error_ = code.isEmpty() || code == "cancelled" || retainedEmailWork
+        ? QString{} : errorMessageFor(code);
     if (code == QStringLiteral("authentication-rejected")
         && (icloudOperation || (completed == QStringLiteral("check-files")
             && completedProvider == QStringLiteral("icloud"))))
         error_ = tr("Apple rejected the iCloud Drive authentication. Check the Apple Account primary password or reconnect the saved session, then try again.");
     if (code == QStringLiteral("dependent-service")
         && completed == QStringLiteral("disconnect-email"))
-        error_ = tr("Disconnect iCloud Drive first, then disconnect Email. Calendar and Files remain unchanged.");
+        error_ = tr("Remove this account from Emaild and disconnect any dependent iCloud Drive service, then disconnect Email. Calendar and unrelated services remain unchanged.");
+    if (code == QStringLiteral("pause-unconfirmed")
+        && (completed == QStringLiteral("pause-emaild")
+            || completed == QStringLiteral("remove-emaild")))
+        error_ = tr("Emaild access is fail-closed, but Emaild did not confirm that its earlier work reached a safe pause barrier. Drafts, outbox entries and any retained local mail state remain stored. Retry before removing the Online Account Email authorization.");
     if (code == "identity-mismatch" && calendarOperation && completedProvider == "caldav")
         error_ = tr("The calendar server returned a different principal. The saved connection was retained. Verify the account and server; if the provider moved its calendar address, remove this local connection and add it again.");
-    if (code == "cancelled") notice_ = sharingOperation(completed)
+    if (retainedEmailWork) notice_ = tr("Emaild access is off, but protected local drafts, queued work or other retained local state remain. The provider Email authorization cannot be disconnected yet. Retry safe removal after reviewing the retained work, or resume the account in Emaild.");
+    else if (code == "cancelled") notice_ = sharingOperation(completed)
         ? tr("The calendar-sharing request stopped. Review its saved status; changes already accepted by the calendar service are not undone.")
         : completed.contains("calendar")
         ? tr("Calendar connection cancelled. Existing saved access is unchanged; manage provider-side revocation in your provider's security settings.")
@@ -1463,8 +1555,11 @@ void AccountsClient::finish(QString code) {
         : completed == "pause-calendar-sharing" ? tr("Calendar sharing is paused. Downloaded events and accepted offline changes remain on this computer and are available to compatible calendar applications.")
         : completed == "disconnect-calendars" ? tr("Calendar access was removed from this computer. No events or provider data were deleted, and provider-side access may still need to be revoked.")
         : completed == "disconnect-email" ? tr("Email access was removed from this computer. No messages or provider data were deleted, and any provider-side credential must still be revoked with the provider.")
+        : completed == "activate-emaild" ? tr("Emaild access is enabled for this account with the selected background policy. No mailbox metadata is claimed to have been read yet.")
+        : completed == "pause-emaild" ? tr("Emaild access is paused for this account. Earlier access is no longer accepted, and any retained local mail state remains stored.")
+        : completed == "remove-emaild" ? tr("This account was removed from Emaild. Its Online Account Email authorization remains saved, and no provider messages were deleted.")
         : completed == "disconnect-files" ? tr("Files access was removed from this computer. No remote files were changed, and provider-side access may still need to be revoked.")
-        : completed == "connect-email" || completed == "authorize-email" ? tr("Email sign-in verified and securely saved. No messages were downloaded, and no mail application or background service was started.")
+        : completed == "connect-email" || completed == "authorize-email" ? tr("Email sign-in verified and securely saved. It is ready for Emaild but remains off by default; no mailbox metadata or messages were downloaded, and no background service was started.")
         : completed == "check-email" ? tr("Email connection verified. No messages were downloaded.")
         : icloudOperation
         ? tr("The experimental iCloud Drive service/session was validated and securely saved. No root metadata or files were accessed, listed, downloaded, mounted or indexed.")
@@ -1511,10 +1606,13 @@ void AccountsClient::cancel() {
 
 QString AccountsClient::errorMessageFor(const QString &code) {
     if (code == "outcome-unconfirmed") return tr("The account service did not confirm the saved operation in time. It was not cancelled. Review the refreshed account and service status before trying again.");
-    if (code == "dependent-service") return tr("Disconnect iCloud Drive first, then retry changing this iCloud Calendar or Email identity. Calendar, Email, and Files remain unchanged.");
+    if (code == "dependent-service") return tr("Remove any Emaild binding or disconnect the dependent iCloud Drive service first, then retry. Calendar, Email, and Files remain unchanged.");
     if (code == "calendar-source-limit") return tr("The shared calendar limit has been reached. No additional calendars were enabled.");
     if (code == "backend-unavailable") return tr("Connected calendars require the compatible HyprShelld calendar backend. Sharing was not confirmed; local calendars and retained data remain available.");
     if (code == "pause-unconfirmed") return tr("Calendar sharing is set to pause, but the calendar service has not confirmed that earlier activity stopped. Cached data and offline changes are retained. Retry the pause before removing this account.");
+    if (code == "emaild-unavailable") return tr("The Emaild permission was saved, but the Emaild engine did not acknowledge it. No mailbox synchronization is being claimed; retry after Emaild is available.");
+    if (code == "emaild-work-retained") return tr("Emaild access is off, but protected local work remains. Retry safe removal or resume the account before disconnecting its Email authorization.");
+    if (code == "malformed-acknowledgement") return tr("A first-party service returned an invalid lifecycle acknowledgement. The saved authorization remains fail-closed; refresh and retry.");
     if (code == "binding-changed") return tr("The calendar source no longer matches its saved account connection. Credentials were not released. Cached data has been retained; review the connection before trying again.");
     if (code == "invalid-request") return tr("The account request is no longer valid. Reload accounts before trying again.");
     if (code == "invalid-server") return tr("Enter an HTTPS server address without a username, password, query or fragment.");

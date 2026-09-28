@@ -7,9 +7,11 @@ authority remains
 Accountsd owns account metadata, grants, credential renewal and removal; it does
 not become an event, message or file-content database.
 
-Only the CalDAV calendar path has an enabled consumer today. Email and Files
-connections are control-plane preparation for later applications, not dormant
-content engines.
+CalDAV calendar sharing and the explicit Emaild profile handoff are implemented.
+The Emaild handoff in this slice is deliberately limited to lifecycle,
+non-secret profile metadata and a qualified private credential-lease transport;
+it does not download mailbox content or send mail. Files connections remain
+control-plane preparation for a later consumer, not a dormant content engine.
 
 ## Current handoff status
 
@@ -17,7 +19,7 @@ content engines.
 | --- | --- | --- |
 | CalDAV Calendar | Accountsd publishes exact managed Evolution Data Server (EDS) source descriptors after explicit sharing. Calendard reads those sources through EDS. | Implemented when the qualified managed-calendar backend is present. |
 | Google or Microsoft provider-API Calendar | The authorization and bounded calendar-root metadata are retained. No EDS source or event engine is published. | Off; unavailable to Calendard. |
-| Email | Accountsd can validate and retain supported IMAP/SMTP, provider-API or official-companion connections. | Off; no mailbox download, send queue, cache or background mail engine. |
+| Email | After an explicit user action, Accountsd publishes an exact non-secret profile binding to Emaild and records foreground-only or background policy. | Implemented lifecycle handoff; off by default. No mailbox discovery, message download or sending is claimed. |
 | Files | Accountsd can validate and retain supported WebDAV, provider-API, official-companion or experimental connections. | Off; no listing, transfer, mount, offline copy or indexer. |
 
 An authorized and successfully validated connection is therefore only **ready
@@ -94,7 +96,7 @@ Disabling or closing Calendard is application lifecycle, not account lifecycle.
 It does not pause sharing or remove an account because another compatible
 same-user EDS application may still use the shared calendars.
 
-## Email and Files boundary
+## Emaild contract
 
 The account snapshot exposes bounded, non-secret connection metadata so Settings
 can explain what was authorized and checked. It is not executable connection
@@ -105,45 +107,69 @@ material:
   universal local binding identifier;
 - grant IDs, credential references, scopes, tokens, cookies, protected adapter
   state, local paths and raw provider responses are excluded;
-- Email and Files report `consumerEnabled=false`, `consumerState=off` and
+- pre-existing Email connections migrate with Emaild access off;
+- Files reports `consumerEnabled=false`, `consumerState=off` and
   `syncHealth=not-running`.
 
-A future Mail or Files application may observe this state to explain why a
-service is unavailable, but it must not connect directly from snapshot fields,
-claim that content is available, or turn authorization into background work.
-There is currently no public credential-return method, consumer profile, mount,
-mail engine or file engine to invoke.
+The durable version-1 `EmailConsumerBinding` is distinct from Calendar's
+`ConsumerBinding`. It binds an opaque profile and receipt to the exact account,
+Email service connection, adapter, credential generations, allowed resource
+IDs, sending identities, activation state and explicit background policy. The
+public service-model version 6 projection is secret-free. The native client
+validates its closed shape but removes profile IDs, adapter names, receipts and
+generations before exposing the presentation map to QML.
 
-Before either consumer can be enabled, its application/data-engine slice must
-add and qualify all of the following together:
+Accountsd reconciles active bindings through Email1, starts the fixed Emaild
+D-Bus service when needed, pins the unique owner for every reply, and replays
+saved active bindings when the owner or Email1 authority becomes available.
+Emaild component enablement is a separate authority: Settings preserves the
+account binding but prevents enable, pause, removal and background-policy
+changes while the component is disabled or its state is unavailable.
 
-1. A typed durable consumer binding with a stable opaque profile/source ID,
-   exact internal service-connection binding, permitted resource set, consumer
-   type and explicit activation state.
-2. A generation or receipt that prevents a replaced connection or credential
-   from inheriting old work or write authority.
-3. A fixed first-party adapter or engine with a direct credential callback.
-   Credentials must not be returned through a generic D-Bus, QML, command-line,
-   environment or configuration API.
-4. Separate connection, consumer and synchronization health. Provider
-   authorization alone must leave the consumer off.
-5. Admission stop and quiescence acknowledgement for pause, service disconnect
-   and account removal. Dirty uploads, outbox items and drafts are retained until
-   explicitly resolved; a timed-out send or upload has an unknown remote outcome.
-6. Owner-loss, vault-lock, dependency-loss, reconnect, replacement, crash and
-   restart behavior that fails closed without disabling unrelated services.
-7. Synthetic adapter coverage for activation, generation replacement,
-   pause/remove races, secret sentinels and retained dirty data before any live
-   provider claim.
+Pause and removal are two-phase operations. Accountsd first persists `pausing`
+and stops new credential leases, then requires an exact generation-bound
+Email1 quiescence acknowledgement before rotating or finalizing the binding.
+Unavailable, malformed, unsafe or stale replies leave `pause-unconfirmed`, a
+durable non-leasing state that can be retried. Removal asks Emaild to retire the
+prepared profile. Empty profiles disappear; profiles containing drafts, queued
+or unknown submissions, pending mutations, stored items or cache objects become
+hidden `off-retained` tombstones. Re-enabling reuses that profile and its local
+work. Accountsd never deletes retained Emaild data or claims provider Email
+authorization can be disconnected while protected work remains.
 
-The existing durable `ConsumerBinding` is Calendar-specific despite its generic
-name: validation currently admits only `eds-calendar` bindings with Calendar
-source records. It must not be overloaded with a fake Mail or Files binding.
+The private credential-lease prototype uses a mode-0600 AF_UNIX socket, strict
+bounded CBOR envelopes, single-use challenges, exact profile/role/receipt/
+generation/request binding and zeroization. Production admission revalidates
+the current Email1 owner PID, same UID, root-owned installed executable identity,
+systemd user unit/cgroup generation and invocation identity before the vault
+read and again before granting. The Emaild client independently authenticates
+the current Accounts1 owner on both sides of the response. Wrong identity,
+owner replacement, stale binding, replay, oversize input or concurrent pause is
+denied. Public D-Bus, QML, logs, arguments, environment, configuration and the
+account registry never carry lease bytes. Native provider API roles remain
+fail-closed; this prototype admits only the qualified password-based mail roles.
+
+No mailbox folders, labels, messages, bodies or attachments are requested in
+this slice, and no send operation runs. A reconciled profile proves only that
+Emaild observed the non-secret binding. Provider authorization, lifecycle
+activation and future mailbox synchronization health remain separate facts.
+
+## Files boundary
+
+A future Files application may observe the non-secret connection state only to
+explain why a service is unavailable. It must not connect from snapshot fields,
+claim content is available or turn authorization into background work. There is
+no Files consumer profile, mount, file engine or credential-return method.
+
+Before Files can be enabled, its application/data-engine slice must add and
+qualify a typed binding, exact generation/receipt, private credential delivery,
+separate synchronization health, pause/quiescence and retained-dirty-data
+semantics, owner/restart failure behavior and synthetic secret-sentinel tests.
 
 ## Compatibility rules
 
 The JSON envelope is version 1. `serviceModelVersion` currently progresses from
-1 through 5; an absent service-model version is the legacy Calendar projection.
+1 through 6; an absent service-model version is the legacy Calendar projection.
 The current native client accepts only those known versions.
 
 Unknown additional object members and unknown service names are additive and
@@ -167,7 +193,9 @@ credential generation without publishing grant or credential IDs.
 | Exact service owner and bounded snapshot parsing | [`AccountsClient`](../../src/qml/HyprShelld/Client/accounts_client.cpp) | [`accounts_client_test.cpp`](../../tests/accounts_client_test.cpp), [`accounts_dbus_test.cpp`](../../tests/accounts_dbus_test.cpp) |
 | Calendar source/grant publication, authentication, pause and removal | [`calendar_bridge.cpp`](../../src/accountsd/calendar_bridge.cpp), [`accounts_service.cpp`](../../src/accountsd/accounts_service.cpp) | [`accounts_calendar_test.cpp`](../../tests/accounts_calendar_test.cpp), [`accounts_eds_module_test.cpp`](../../tests/accounts_eds_module_test.cpp) |
 | Calendard descriptor, backend receipt and mutation gates | [`calendar_controller.cpp`](../../src/calendar/calendar_controller.cpp), [`accounts_handoff.cpp`](../../src/calendard/accounts_handoff.cpp) | [`calendar_connected_test.cpp`](../../tests/calendar_connected_test.cpp), [`accounts_handoff_test.cpp`](../../tests/accounts_handoff_test.cpp) |
-| Email and Files remain consumer-off and secret-free | [`accounts_service.cpp`](../../src/accountsd/accounts_service.cpp), [`Accounts1 XML`](../../interfaces/dbus/org.hyprshelld.Accounts1.xml) | [`accounts_service_test.cpp`](../../tests/accounts_service_test.cpp), [`accounts_client_test.cpp`](../../tests/accounts_client_test.cpp) |
+| Emaild binding, replay, two-phase pause and safe retirement | [`accounts_service.cpp`](../../src/accountsd/accounts_service.cpp), [`email_consumer_bridge.cpp`](../../src/accountsd/email_consumer_bridge.cpp), [`Accounts1 XML`](../../interfaces/dbus/org.hyprshelld.Accounts1.xml) | [`account_store_test.cpp`](../../tests/account_store_test.cpp), [`accounts_service_test.cpp`](../../tests/accounts_service_test.cpp), [`email_consumer_bridge_activation_test.cpp`](../../tests/email_consumer_bridge_activation_test.cpp), [`accounts_client_test.cpp`](../../tests/accounts_client_test.cpp) |
+| Private Emaild credential lease and secret-free public boundary | [`email_credential_lease_server.cpp`](../../src/accountsd/email_credential_lease_server.cpp), [`email_credential_lease_client.cpp`](../../src/emaild/email_credential_lease_client.cpp), [`email_credential_lease_protocol.h`](../../src/email_credential_lease_protocol.h) | [`email_credential_lease_test.cpp`](../../tests/email_credential_lease_test.cpp), secret-sentinel cases in [`accounts_service_test.cpp`](../../tests/accounts_service_test.cpp) |
+| Files remains consumer-off and secret-free | [`accounts_service.cpp`](../../src/accountsd/accounts_service.cpp), [`Accounts1 XML`](../../interfaces/dbus/org.hyprshelld.Accounts1.xml) | [`accounts_service_test.cpp`](../../tests/accounts_service_test.cpp), [`accounts_client_test.cpp`](../../tests/accounts_client_test.cpp) |
 
 The actual connected-calendar suites are opt-in because they load a qualified
 private EDS build. Configure `HYPRSHELLD_TEST_EDS_BUILD` and run

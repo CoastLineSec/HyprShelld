@@ -38,10 +38,11 @@ Supported Email and Files cards provide explicit **Connect**, **Check**,
 **Reconnect** and **Disconnect** actions. Standards-based Email authenticates
 the configured IMAP and SMTP endpoints once; standards-based Files reads only
 the configured WebDAV root's metadata. Provider API checks read bounded account,
-mailbox, calendar-root, drive-root or cursor metadata. None enables a consumer:
-no events or mail are downloaded, no message is sent, no files are listed or
-transferred, and no mail service, mount, offline sync or Searchd indexing is
-started. The
+mailbox, calendar-root, drive-root or cursor metadata. None automatically
+enables a consumer: no events or mail are downloaded, no message is sent, no
+files are listed or transferred, and no mount, offline sync or Searchd indexing
+is started. Calendar sharing and Emaild access each require a separate explicit
+choice. The
 **Security & connection** card identifies the sign-in method, server, local
 secret-storage state and last successful check.
 
@@ -58,25 +59,26 @@ calendar names; event downloading requires a separate **Enable calendar
 sharing** confirmation. Registered Google and Microsoft connections retain only
 provider API authorization and bounded root metadata, with no sharing control.
 With the qualified CalDAV backend, shared sources are available to
-[Calendard](calendard.md) and compatible same-user EDS calendar clients. Email
-and Files connection checks remain metadata/authentication probes until a future
-consumer is separately enabled; contacts are not accessed. You do not need a
-separate HyprShelld cloud account.
+[Calendard](calendard.md) and compatible same-user EDS calendar clients. An
+Email connection remains a metadata/authentication probe until you separately
+enable it for [Emaild](emaild.md). Emaild creates a private profile without
+requesting folders or messages. Files has no consumer;
+contacts are not accessed. You do not need a separate HyprShelld cloud account.
 
 ## What applications can use today
 
 | Connection | Available to applications now | What remains separate |
 | --- | --- | --- |
 | Shared CalDAV calendars | Calendard and compatible Evolution Data Server clients can use the exact managed calendar sources after you enable sharing. | Google and Microsoft provider-API calendars are connected but are not yet published to an event-sync consumer. |
-| Email | No mail consumer is enabled. The connection check proves only the saved provider grant or the configured IMAP and SMTP endpoints. | Message download, folders or labels, drafts, search, sending and delivery belong to the future Mail application and its data engine. |
+| Email | After connecting Email, you may explicitly enable its non-secret profile for Emaild and choose foreground-only or background permission. | Emaild does not request folders, labels, messages or bodies, and does not send mail. |
 | Files | No file consumer, mount or offline copy is enabled. The connection check validates only the bounded provider resource or WebDAV root described on its service card. | Listing, opening, transfers, sharing, mounts, conflict handling and offline synchronization belong to the future Files application and its adapters. |
 | Experimental iCloud Drive | No file access is published. The current adapter validates only its protected service session. | Root discovery, listing, download and every write operation need separate qualification before a Files consumer may offer them. |
 
-Disabling Calendard does not pause calendar sharing, and disabling a future
-HyprShelld application must not remove an account. Use the service card's own
-sharing or disconnect control when you intend to change account access. Searchd
-does not index cloud account metadata or content merely because a connection is
-saved.
+Disabling Calendard does not pause calendar sharing. Disabling Emaild safely
+quiesces its engine and retains its profiles; it does not remove an account or
+disconnect Email. Use the service card's own sharing, Emaild access or
+disconnect control when you intend to change account access. Searchd does not
+index cloud account metadata or content merely because a connection is saved.
 
 ## Before connecting
 
@@ -242,8 +244,11 @@ namespace, subscription and `INBOX` metadata. It does not enumerate arbitrary
 mailboxes, fetch message headers or bodies, send a test message, validate every
 possible sender address, create a mail cache, or start a background mail
 service. A successful SMTP login is not proof that a later message will be
-delivered. The saved metadata is preparation for a future mail consumer, not an
-enabled mail application.
+delivered. The saved metadata is preparation for Emaild, not an enabled mail
+application. After connecting, use **Enable in Emaild** on the Email card to
+create a generation-bound profile. This explicit second action does not read
+folders or messages. See
+[Give an account access](emaild.md#give-an-account-access).
 
 Use **Check email** to repeat the same bounded authentication probes. An offline,
 TLS or authentication failure leaves the existing saved connection intact and

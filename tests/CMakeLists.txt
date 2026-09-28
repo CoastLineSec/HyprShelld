@@ -13,6 +13,42 @@ foreach(accounts_test IN ITEMS account_store accounts_provider accounts_service 
     add_test(NAME ${accounts_test_name} COMMAND hyprshelld-${accounts_test_name}-test)
     set_tests_properties(${accounts_test_name} PROPERTIES TIMEOUT 30)
 endforeach()
+qt_add_executable(hyprshelld-email-credential-lease-test
+    email_credential_lease_test.cpp
+    ../src/emaild/email_credential_lease_client.cpp
+    ../src/emaild/email_credential_lease_client.h)
+target_include_directories(hyprshelld-email-credential-lease-test PRIVATE
+    "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/src/emaild")
+target_link_libraries(hyprshelld-email-credential-lease-test PRIVATE
+    hyprshelld-accounts-core Qt6::Network Qt6::Test PkgConfig::Systemd)
+add_test(NAME email-credential-lease COMMAND hyprshelld-email-credential-lease-test)
+set_tests_properties(email-credential-lease PROPERTIES TIMEOUT 30)
+qt_add_executable(hyprshelld-email-consumer-bridge-activation-test
+    email_consumer_bridge_activation_test.cpp)
+target_link_libraries(hyprshelld-email-consumer-bridge-activation-test PRIVATE
+    hyprshelld-accounts-core Qt6::DBus Qt6::Test)
+find_program(HYPRSHELLD_EMAIL_CONSUMER_DBUS_RUN_SESSION
+    NAMES dbus-run-session REQUIRED)
+set(HYPRSHELLD_EMAIL_CONSUMER_BRIDGE_ACTIVATION_DIRECTORY
+    "${CMAKE_CURRENT_BINARY_DIR}/email-consumer-bridge-activation-services")
+file(MAKE_DIRECTORY "${HYPRSHELLD_EMAIL_CONSUMER_BRIDGE_ACTIVATION_DIRECTORY}")
+file(GENERATE OUTPUT
+    "${HYPRSHELLD_EMAIL_CONSUMER_BRIDGE_ACTIVATION_DIRECTORY}/org.hyprshelld.Email1.service"
+    CONTENT "[D-BUS Service]\nName=org.hyprshelld.Email1\nExec=$<TARGET_FILE:hyprshelld-email-consumer-bridge-activation-test> --engine-endpoint\n")
+configure_file(email_consumer_bridge_activation_session.conf.in
+    "${CMAKE_CURRENT_BINARY_DIR}/email_consumer_bridge_activation_session.conf" @ONLY)
+add_test(NAME email-consumer-bridge-activation COMMAND
+    "${HYPRSHELLD_EMAIL_CONSUMER_DBUS_RUN_SESSION}"
+    "--config-file=${CMAKE_CURRENT_BINARY_DIR}/email_consumer_bridge_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-email-consumer-bridge-activation-test>")
+set_tests_properties(email-consumer-bridge-activation PROPERTIES TIMEOUT 35
+    ENVIRONMENT "HYPRSHELLD_EMAIL_CONSUMER_ACTIVATION=success")
+add_test(NAME email-consumer-bridge-activation-failure COMMAND
+    "${HYPRSHELLD_EMAIL_CONSUMER_DBUS_RUN_SESSION}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-email-consumer-bridge-activation-test>")
+set_tests_properties(email-consumer-bridge-activation-failure PROPERTIES TIMEOUT 15
+    ENVIRONMENT "HYPRSHELLD_EMAIL_CONSUMER_ACTIVATION=failure")
 set_tests_properties(accounts-service PROPERTIES TIMEOUT 90)
 target_link_options(hyprshelld-accounts-service-test PRIVATE "-Wl,--wrap=fsync")
 target_link_libraries(hyprshelld-google-crypto-test PRIVATE hyprshelld-jwt-cpp)
@@ -676,6 +712,17 @@ target_link_libraries(hyprshelld-calendard-component-test PRIVATE Qt6::Core Qt6:
     hyprshelld-configd-core hyprshelld-componentd-core hyprshelld-searchd-gio)
 add_test(NAME calendard-component COMMAND hyprshelld-calendard-component-test)
 
+qt_add_executable(hyprshelld-emaild-component-test emaild_component_test.cpp)
+target_compile_definitions(hyprshelld-emaild-component-test PRIVATE
+    HYPRSHELLD_COMPONENT_DEFAULTS_FILE="${HYPRSHELLD_COMPONENT_DEFAULTS_FILE}"
+    HYPRSHELLD_WORKSPACE_SCHEMA_FILE="${HYPRSHELLD_WORKSPACE_SCHEMA_FILE}")
+target_link_libraries(hyprshelld-emaild-component-test PRIVATE Qt6::Core Qt6::Test
+    hyprshelld-application-gate hyprshelld-configd-core
+    hyprshelld-componentd-core hyprshelld-searchd-gio)
+add_test(NAME emaild-component COMMAND hyprshelld-emaild-component-test)
+
+include(emaild.cmake)
+
 qt_add_executable(hyprshelld-calendard-activation-test calendard_activation_test.cpp
     ../src/calendard/application_lifecycle.cpp ../src/calendard/application_lifecycle.h
     ../src/calendard/application_preferences.cpp ../src/calendard/application_preferences.h)
@@ -685,8 +732,35 @@ target_compile_definitions(hyprshelld-calendard-activation-test PRIVATE
     CALENDARD_EXECUTABLE="$<TARGET_FILE:hyprshelld-calendard>"
     HYPRSHELLD_SETTINGS_EXECUTABLE_PATH="/not-used-by-test")
 target_link_libraries(hyprshelld-calendard-activation-test PRIVATE Qt6::Core Qt6::DBus Qt6::Quick Qt6::Test
-    hyprshelld-application-gate hyprshelld-configd-core hyprshelld-client)
+    hyprshelld-application-lifecycle hyprshelld-configd-core hyprshelld-client)
 add_dependencies(hyprshelld-calendard-activation-test hyprshelld-calendard)
+
+qt_add_executable(hyprshelld-emaild-disable-lifecycle-test
+    emaild_disable_lifecycle_test.cpp)
+set(HYPRSHELLD_EMAILD_ACTIVATION_SERVICE_DIRECTORY
+    "${CMAKE_CURRENT_BINARY_DIR}/emaild-activation-services")
+set(HYPRSHELLD_EMAILD_ACTIVATION_FAILURE_SENTINEL
+    "${CMAKE_CURRENT_BINARY_DIR}/emaild-activation-failure")
+file(MAKE_DIRECTORY "${HYPRSHELLD_EMAILD_ACTIVATION_SERVICE_DIRECTORY}")
+file(GENERATE
+    OUTPUT "${HYPRSHELLD_EMAILD_ACTIVATION_SERVICE_DIRECTORY}/org.hyprshelld.Email1.service"
+    CONTENT "[D-BUS Service]\nName=org.hyprshelld.Email1\nExec=$<TARGET_FILE:hyprshelld-emaild-disable-lifecycle-test> --engine-endpoint\n")
+configure_file(emaild_activation_session.conf.in
+    "${CMAKE_CURRENT_BINARY_DIR}/emaild_activation_session.conf" @ONLY)
+target_compile_definitions(hyprshelld-emaild-disable-lifecycle-test PRIVATE
+    HYPRSHELLD_COMPONENT_DEFAULTS_FILE="${HYPRSHELLD_COMPONENT_DEFAULTS_FILE}"
+    HYPRSHELLD_WORKSPACE_SCHEMA_FILE="${HYPRSHELLD_WORKSPACE_SCHEMA_FILE}"
+    HYPRSHELLD_EMAILD_ACTIVATION_FAILURE_SENTINEL="${HYPRSHELLD_EMAILD_ACTIVATION_FAILURE_SENTINEL}")
+target_link_libraries(hyprshelld-emaild-disable-lifecycle-test PRIVATE
+    Qt6::Core Qt6::DBus Qt6::Test hyprshelld-configd-core)
+
+qt_add_executable(hyprshelld-email-client-test email_client_test.cpp)
+target_link_libraries(hyprshelld-email-client-test PRIVATE
+    Qt6::Core Qt6::DBus Qt6::Test hyprshelld-email-client)
+add_test(NAME email-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-email-client-test>")
+set_tests_properties(email-client PROPERTIES TIMEOUT 30 LABELS "email;dbus")
 
 qt_add_executable(hyprshelld-calendar-event-test calendar_event_test.cpp)
 target_link_libraries(hyprshelld-calendar-event-test PRIVATE hyprshelld-calendar Qt6::Test PkgConfig::CALENDAR_EDS)
@@ -2223,6 +2297,11 @@ add_test(NAME calendard-activation COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUT
     "$<TARGET_FILE:hyprshelld-calendard-activation-test>")
 set_tests_properties(calendard-activation PROPERTIES TIMEOUT 90)
 
+add_test(NAME emaild-disable-lifecycle COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_BINARY_DIR}/emaild_activation_session.conf" --
+    "$<TARGET_FILE:hyprshelld-emaild-disable-lifecycle-test>")
+set_tests_properties(emaild-disable-lifecycle PROPERTIES TIMEOUT 90)
+
 set_tests_properties(
     component-config-dbus
     PROPERTIES
@@ -2684,7 +2763,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard calendar_views calendar_editor)
+foreach(page IN ITEMS launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -2818,6 +2897,13 @@ hyprshelld_add_visual_capture_test(calendard-visual-scale-125 tst_calendard_visu
 hyprshelld_add_visual_capture_test(calendard-visual-scale-200 tst_calendard_visual.qml 2)
 set_tests_properties(calendard-visual calendard-visual-scale-125 calendard-visual-scale-200
     PROPERTIES ENVIRONMENT "QT_QUICK_CONTROLS_STYLE=Basic;QT_QPA_PLATFORMTHEME=generic")
+hyprshelld_add_visual_capture_test(emaild-visual tst_email_visual.qml 1)
+hyprshelld_add_visual_capture_test(emaild-visual-scale-125 tst_email_visual.qml 1.25)
+hyprshelld_add_visual_capture_test(emaild-visual-scale-150 tst_email_visual.qml 1.5)
+hyprshelld_add_visual_capture_test(emaild-visual-scale-200 tst_email_visual.qml 2)
+set_tests_properties(emaild-visual emaild-visual-scale-125
+    emaild-visual-scale-150 emaild-visual-scale-200
+    PROPERTIES LABELS "email;visual" ENVIRONMENT "QT_QUICK_CONTROLS_STYLE=Basic;QT_QPA_PLATFORMTHEME=generic")
 hyprshelld_add_visual_capture_test(calendar-views-visual tst_calendar_views_visual.qml 1)
 hyprshelld_add_visual_capture_test(calendar-views-visual-scale-125 tst_calendar_views_visual.qml 1.25)
 hyprshelld_add_visual_capture_test(calendar-views-visual-scale-200 tst_calendar_views_visual.qml 2)
@@ -2920,6 +3006,7 @@ target_compile_definitions(
         HYPRSHELLD_SEARCH1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_SEARCH1_ACTIVATION_FILE}"
         HYPRSHELLD_COLOR1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_COLOR1_ACTIVATION_FILE}"
         HYPRSHELLD_ACCOUNTS1_ACTIVATION_FILE="${PROJECT_BINARY_DIR}/data/dbus/org.hyprshelld.Accounts1.service"
+        HYPRSHELLD_EMAIL1_ACTIVATION_FILE="${PROJECT_BINARY_DIR}/data/dbus/org.hyprshelld.Email1.service"
         HYPRSHELLD_INSTALL_COORDINATOR="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld"
         HYPRSHELLD_INSTALL_CONFIGD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-configd"
         HYPRSHELLD_INSTALL_COMPONENTD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-componentd"
@@ -2927,6 +3014,8 @@ target_compile_definitions(
         HYPRSHELLD_INSTALL_SEARCHD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-searchd"
         HYPRSHELLD_INSTALL_COLORD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-colord"
         HYPRSHELLD_INSTALL_ACCOUNTSD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-accountsd"
+        HYPRSHELLD_INSTALL_EMAIL="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-email"
+        HYPRSHELLD_INSTALL_EMAILD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-emaild"
         HYPRSHELLD_INSTALL_SURFACED="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/surfaced"
         HYPRSHELLD_INSTALL_QML="${HYPRSHELLD_INSTALL_QML_DIRECTORY}"
         HYPRSHELLD_QUICKSHELL_EXECUTABLE="${QUICKSHELL_EXECUTABLE}"
@@ -2965,6 +3054,8 @@ add_test(
         "-DCOLORD_EXECUTABLE=$<TARGET_FILE:hyprshelld-colord>"
         "-DACCOUNTSD_EXECUTABLE=$<TARGET_FILE:hyprshelld-accountsd>"
         "-DCALENDARD_EXECUTABLE=$<TARGET_FILE:hyprshelld-calendard>"
+        "-DEMAIL_EXECUTABLE=$<TARGET_FILE:hyprshelld-email>"
+        "-DEMAILD_EXECUTABLE=$<TARGET_FILE:hyprshelld-emaild>"
         "-DWALLPAPER_IMAGE_EXECUTABLE=$<TARGET_FILE:hyprshelld-wallpaper-image>"
         "-DLOCK_EXECUTABLE=$<TARGET_FILE:hyprshelld-lock>"
         "-DIDLE_EXECUTABLE=$<TARGET_FILE:hyprshelld-idle>"

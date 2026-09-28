@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Emaild
+GenericName=Email Client
+Comment=Mail in step with your desktop
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld --launch-email
+Icon=internet-mail
+Terminal=false
+Categories=Network;Email;
+Keywords=email;mail;inbox;
+StartupNotify=true

@@ -1,0 +1,200 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Window
+import QtTest
+import HyprShelld.UI
+import "../../src/email" as EmailApp
+
+TestCase {
+    id: testCase
+    name: "EmaildVisual"
+    when: windowShown
+
+    Component {
+        id: harness
+
+        ApplicationWindow {
+            id: window
+
+            width: 1240
+            height: 820
+            visible: true
+            color: ShellTheme.canvas
+            font.family: ShellTheme.fontFamily
+            property alias view: view
+            property alias mail: fakeMail
+            property alias preferences: fakePreferences
+            property alias captureRoot: captureRoot
+
+            palette.window: ShellTheme.canvas
+            palette.windowText: ShellTheme.onSurface
+            palette.base: ShellTheme.card
+            palette.text: ShellTheme.onSurface
+            palette.button: ShellTheme.floating
+            palette.buttonText: ShellTheme.onSurface
+            palette.highlight: ShellTheme.primary
+            palette.highlightedText: ShellTheme.primaryForeground
+            palette.placeholderText: ShellTheme.onSurfaceMuted
+            palette.mid: ShellTheme.outline
+            palette.dark: ShellTheme.outlineStrong
+            palette.light: ShellTheme.floating
+
+            QtObject {
+                id: fakeMail
+
+                property bool ready: true
+                property bool busy: false
+                property string errorMessage: ""
+                property string notice: ""
+                property var profiles: []
+                property var folders: []
+                property var messages: []
+                function selectProfile(profileId) {}
+                function selectFolder(profileId, folderId) {}
+                function selectMessage(messageId) {}
+                function refresh() {}
+                function openOnlineAccounts() {}
+            }
+
+            QtObject {
+                id: fakePreferences
+
+                property bool available: true
+                property bool busy: false
+                property string errorMessage: ""
+                property string density: "comfortable"
+                property string readingPane: "right"
+                signal saved()
+                signal saveFailed()
+                function save(density, readingPane) {}
+            }
+
+            Rectangle {
+                id: captureRoot
+                anchors.fill: parent
+                color: ShellTheme.canvas
+
+                EmailApp.EmailView {
+                    id: view
+                    anchors.fill: parent
+                    mail: fakeMail
+                    preferences: fakePreferences
+                }
+
+                Component.onCompleted: view.Overlay.overlay.parent = captureRoot
+            }
+        }
+    }
+
+    function profiles() {
+        return [
+            {profileId: "coastline", accountName: "CoastLine", identity: "james@coastline.test", color: "#16c9dd", unread: 3},
+            {profileId: "studio", accountName: "Studio", identity: "hello@studio.test", color: "#9d86f4", unread: 1}
+        ];
+    }
+
+    function folders() {
+        return [
+            {profileId: "coastline", folderId: "coastline-inbox", role: "inbox", name: "Inbox", unread: 3},
+            {profileId: "coastline", folderId: "coastline-drafts", role: "drafts", name: "Drafts", unread: 0},
+            {profileId: "coastline", folderId: "coastline-sent", role: "sent", name: "Sent", unread: 0},
+            {profileId: "coastline", folderId: "coastline-archive", role: "archive", name: "Archive", unread: 0},
+            {profileId: "studio", folderId: "studio-inbox", role: "inbox", name: "Inbox", unread: 1}
+        ];
+    }
+
+    function messages() {
+        return [
+            {profileId: "coastline", folderId: "coastline-inbox", messageId: "design", senderName: "Avery Stone", senderAddress: "avery@example.test",
+                subject: "The new shell direction", preview: "I collected the final notes from our design review.",
+                bodyText: "Hi James,\n\nI collected the final notes from our design review. The quieter surfaces and stronger hierarchy feel exactly right.\n\nAvery",
+                receivedLabel: "10:42", unread: true, flagged: true, hasAttachment: true, attachmentName: "review-notes.pdf",
+                remoteContentBlocked: true, accountColor: "#16c9dd"},
+            {profileId: "coastline", folderId: "coastline-inbox", messageId: "mountains", senderName: "Morgan Lee", senderAddress: "morgan@example.test",
+                subject: "Mountain wallpaper studies", preview: "The evening variation is especially calm.",
+                bodyText: "The evening variation is especially calm. I added a few notes about contrast around the watermark.",
+                receivedLabel: "Yesterday", unread: true, flagged: false, hasAttachment: false, remoteContentBlocked: false,
+                accountColor: "#16c9dd"},
+            {profileId: "coastline", folderId: "coastline-inbox", messageId: "calendar", senderName: "Calendard", senderAddress: "calendar@example.test",
+                subject: "This week at a glance", preview: "Three events are coming up this week.", bodyText: "Three events are coming up this week.",
+                receivedLabel: "Monday", unread: false, flagged: false, hasAttachment: false, remoteContentBlocked: false,
+                accountColor: "#16c9dd"},
+            {profileId: "studio", folderId: "studio-inbox", messageId: "studio-one", senderName: "Studio", senderAddress: "hello@studio.test",
+                subject: "A deliberately long subject that proves the message list remains composed", preview: "A compact preview.",
+                bodyText: "A compact preview.", receivedLabel: "Sep 22", unread: true, flagged: false, hasAttachment: false,
+                remoteContentBlocked: false, accountColor: "#9d86f4"}
+        ];
+    }
+
+    function test_capture_data() {
+        const rows = [];
+        for (const mode of ["light", "dark"])
+            for (const state of ["mail", "empty", "error", "preferences", "reader"])
+                for (const layout of ["wide", "compact", "minimum", "rtl"])
+                    rows.push({tag: mode + "-" + state + "-" + layout, mode, state, layout});
+        return rows;
+    }
+
+    function test_capture(data) {
+        ShellTheme.previewMode = data.mode;
+        const window = createTemporaryObject(harness, testCase, {
+            width: data.layout === "wide" ? 1240 : 480,
+            height: data.layout === "wide" ? 820 : data.layout === "minimum" ? 480 : 620
+        });
+        verify(window !== null);
+        window.view.LayoutMirroring.enabled = data.layout === "rtl";
+        window.view.LayoutMirroring.childrenInherit = true;
+
+        if (data.state !== "empty") {
+            window.mail.profiles = profiles();
+            window.mail.folders = folders();
+            window.mail.messages = messages();
+            tryCompare(window.view, "selectedProfileId", "coastline");
+            tryCompare(window.view, "selectedFolderId", "coastline-inbox");
+        } else {
+            const banner = findChild(window, "emailFoundationBanner");
+            verify(banner !== null);
+            for (const objectName of ["emailFoundationIcon",
+                                      "emailFoundationCopy",
+                                      "emailFoundationOpenAccounts"]) {
+                const child = findChild(window, objectName);
+                verify(child !== null);
+                const position = child.mapToItem(banner, 0, 0);
+                verify(position.x >= -0.5);
+                verify(position.y >= -0.5);
+                verify(position.x + child.width <= banner.width + 0.5);
+                verify(position.y + child.height <= banner.height + 0.5);
+                verify(Math.abs(position.y + child.height / 2 - banner.height / 2) <= 0.5);
+            }
+        }
+        if (data.state === "error") {
+            window.mail.ready = false;
+            window.mail.errorMessage = "Emaild could not reload its local status. No mailbox data was changed.";
+        } else if (data.state === "preferences") {
+            window.view.preferencesEditor.showPreferences();
+            window.view.preferencesEditor.draftDensity = "compact";
+            tryCompare(window.view.preferencesEditor, "opened", true);
+        } else if (data.state === "reader") {
+            window.view.selectMessage("design");
+            if (window.view.compact)
+                compare(window.view.compactPage, 2);
+        }
+
+        waitForRendering(window.view);
+        wait(120);
+        const path = "/tmp/hyprshelld-emaild-scale-"
+            + Math.round(window.view.Screen.devicePixelRatio * 100) + "-" + data.tag + ".png";
+        let complete = false;
+        let saved = false;
+        window.captureRoot.grabToImage(result => {
+            saved = result.saveToFile(path);
+            complete = true;
+        }, Qt.size(window.width, window.height));
+        tryVerify(() => complete, 5000);
+        verify(saved, path);
+    }
+
+    function cleanup() { ShellTheme.previewMode = ""; }
+}

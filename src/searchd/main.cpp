@@ -95,8 +95,9 @@ int main(int argc, char *argv[]) {
   HyprShelld::Searchd::GioApplicationCatalog catalog;
   HyprShelld::Searchd::GioSystemApplicationLaunchExecutor executor;
   HyprShelld::Searchd::GioApplicationActivationBackend activation(catalog,
-      executor, [connection] {
-        const auto state = HyprShelld::readCalendardAvailability(connection);
+      executor, [connection](const HyprShelld::FirstPartyApplication application) {
+        const auto state = HyprShelld::readApplicationAvailability(application,
+                                                                    connection);
         return state.available && state.enabled;
       });
   HyprShelld::Searchd::LauncherCore core(catalog, activation);
@@ -174,14 +175,22 @@ int main(int argc, char *argv[]) {
   static_cast<void>(service.applyCatalogState(
       initialState.status, initialState.generation, initialState.errorCode));
 
-  HyprShelld::ApplicationAvailabilityObserver calendardAvailability(connection);
-  QObject::connect(&calendardAvailability, &HyprShelld::ApplicationAvailabilityObserver::changed,
-      &application, [&] {
-        const auto &state = calendardAvailability.state();
-        catalog.setCalendardEnabled(state.available && state.enabled);
+  HyprShelld::ApplicationAvailabilityObserver calendardAvailability(
+      HyprShelld::FirstPartyApplication::Calendard, connection);
+  HyprShelld::ApplicationAvailabilityObserver emaildAvailability(
+      HyprShelld::FirstPartyApplication::Emaild, connection);
+  const auto observeAvailability = [&](HyprShelld::ApplicationAvailabilityObserver &observer) {
+    QObject::connect(&observer, &HyprShelld::ApplicationAvailabilityObserver::changed,
+      &application, [&, observerPointer = &observer] {
+        const auto &state = observerPointer->state();
+        catalog.setProtectedApplicationEnabled(
+            observerPointer->application(), state.available && state.enabled);
         static_cast<void>(monitor.requestRefresh());
       });
-  calendardAvailability.start();
+    observer.start();
+  };
+  observeAvailability(calendardAvailability);
+  observeAvailability(emaildAvailability);
 
   return application.exec();
 }

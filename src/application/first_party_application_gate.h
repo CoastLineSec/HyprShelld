@@ -5,21 +5,70 @@
 #include <QObject>
 #include <QVariantMap>
 
+#include <span>
+
 namespace HyprShelld {
 
 inline constexpr auto calendardId = "io.github.coastlinesec.hyprshelld.calendard";
 inline constexpr auto calendardBus = "org.hyprshelld.Calendard1";
 inline constexpr auto calendardPath = "/org/hyprshelld/Calendard1";
+inline constexpr auto emaildId = "io.github.coastlinesec.hyprshelld.emaild";
+inline constexpr auto emaildBus = "org.hyprshelld.EmailApp1";
+inline constexpr auto emaildPath = "/org/hyprshelld/EmailApp1";
+
+enum class FirstPartyApplication {
+    Calendard,
+    Emaild,
+};
+
+enum class FirstPartyDisableProtocol {
+    ApplicationBooleanV1,
+    EmailEngineRetainedWorkV1,
+};
+
+struct FirstPartyApplicationEndpoint final {
+    const char *bus;
+    const char *path;
+    const char *interfaceName;
+    const char *displayName;
+    FirstPartyDisableProtocol disableProtocol;
+};
+
+struct FirstPartyApplicationDescriptor final {
+    FirstPartyApplication application;
+    const char *componentId;
+    const char *displayName;
+    const char *entrypoint;
+    const char *systemdUnit;
+    const char *bus;
+    const char *path;
+    const char *desktopId;
+};
+
+[[nodiscard]] const FirstPartyApplicationDescriptor &firstPartyApplicationDescriptor(
+    FirstPartyApplication application);
+[[nodiscard]] std::span<const FirstPartyApplication> firstPartyApplications();
+[[nodiscard]] std::span<const FirstPartyApplicationEndpoint>
+firstPartyApplicationDisableEndpoints(FirstPartyApplication application);
 
 struct ApplicationAvailability {
     bool available = false;
     bool enabled = false;
+    quint64 revision = 0;
     QString error;
     QString packageDigest;
     QVariantMap settings;
 };
 
-// Fixed first-party entry point only. No author-controlled command is executed.
+// Closed first-party entry points only. No author-controlled command is executed.
+ApplicationAvailability decodeApplicationAvailability(FirstPartyApplication application,
+    const QVariantMap &properties, const QDBusMessage &snapshot, const QDBusMessage &component);
+ApplicationAvailability readApplicationAvailability(FirstPartyApplication application,
+    const QDBusConnection &connection);
+bool launchFirstPartyApplication(FirstPartyApplication application,
+    const QDBusConnection &connection, QString &error);
+
+// Compatibility wrappers retained for Calendard callers.
 ApplicationAvailability decodeCalendardAvailability(const QVariantMap &properties,
     const QDBusMessage &snapshot, const QDBusMessage &component);
 ApplicationAvailability readCalendardAvailability(const QDBusConnection &connection);
@@ -31,6 +80,9 @@ class ApplicationAvailabilityObserver final : public QObject {
     Q_OBJECT
 public:
     explicit ApplicationAvailabilityObserver(QDBusConnection connection, QObject *parent = nullptr);
+    ApplicationAvailabilityObserver(FirstPartyApplication application,
+        QDBusConnection connection, QObject *parent = nullptr);
+    [[nodiscard]] FirstPartyApplication application() const { return application_; }
     const ApplicationAvailability &state() const { return state_; }
     void start();
 public slots:
@@ -39,6 +91,7 @@ signals:
     void changed();
 private:
     void publish(ApplicationAvailability state);
+    FirstPartyApplication application_ = FirstPartyApplication::Calendard;
     QDBusConnection connection_;
     ApplicationAvailability state_;
     quint64 generation_ = 0;

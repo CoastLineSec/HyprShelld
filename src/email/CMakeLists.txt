@@ -1,0 +1,37 @@
+qt_add_library(hyprshelld-email-client STATIC
+    email_client.cpp email_client.h)
+set_target_properties(hyprshelld-email-client PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(hyprshelld-email-client PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(hyprshelld-email-client PUBLIC Qt6::Core Qt6::DBus)
+target_compile_definitions(hyprshelld-email-client PRIVATE
+    HYPRSHELLD_SETTINGS_EXECUTABLE_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-settings")
+
+qt_add_executable(hyprshelld-email
+    main.cpp
+    application_lifecycle.cpp application_lifecycle.h)
+
+qt_add_qml_module(hyprshelld-email
+    URI HyprShelld.Email
+    QML_FILES
+        Main.qml
+        EmailView.qml
+        EmailSidebar.qml
+        EmailMessageList.qml
+        EmailReader.qml
+        EmailPreferences.qml
+        EmailButton.qml)
+
+target_link_libraries(hyprshelld-email PRIVATE
+    Qt6::DBus
+    Qt6::Gui
+    Qt6::Qml
+    Qt6::Quick
+    Qt6::QuickControls2
+    hyprshelld-email-client
+    hyprshelld-application-lifecycle
+    hyprshelld-client
+    hyprshelld-ui)
+file(RELATIVE_PATH email_library_path "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
+set_target_properties(hyprshelld-email PROPERTIES
+    INSTALL_RPATH "\$ORIGIN/${email_library_path}")
+install(TARGETS hyprshelld-email RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

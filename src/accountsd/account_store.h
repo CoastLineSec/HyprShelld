@@ -140,6 +140,26 @@ struct ConsumerBinding {
     bool operator==(const ConsumerBinding &) const = default;
 };
 
+// Versioned, first-party authorization for Emaild. This is deliberately
+// separate from the EDS Calendar binding: enabling one consumer must never
+// broaden the other. credentialGenerations are private registry linkage and
+// are never projected on the public Accounts1 interface.
+struct EmailConsumerBinding {
+    int version = 1;
+    QString profileId;
+    QString accountId;
+    QString serviceConnectionId;
+    QString adapterKind;
+    QStringList credentialGenerations;
+    QString bindingReceipt;
+    quint64 generation = 1;
+    QString activationState = QStringLiteral("paused");
+    bool backgroundEnabled = false;
+    QStringList allowedResourceIds;
+    QStringList sendingIdentityIds;
+    bool operator==(const EmailConsumerBinding &) const = default;
+};
+
 struct CleanupRecord {
     QString kind = QStringLiteral("vault-credential");
     CredentialReference credential;
@@ -151,6 +171,7 @@ struct AccountSnapshot {
     QList<AuthorizationGrant> grants;
     QList<ServiceConnection> serviceConnections;
     QList<ConsumerBinding> consumerBindings;
+    QList<EmailConsumerBinding> emailConsumerBindings;
     QList<CleanupRecord> cleanupRecords;
     bool operator==(const AccountSnapshot &) const = default;
 };
@@ -216,6 +237,7 @@ struct ResolvedAccount {
     std::optional<CompanionServiceDetails> companionEmail;
     std::optional<CompanionServiceDetails> companionFiles;
     std::optional<ExperimentalFilesConnection> experimentalFiles;
+    std::optional<EmailConsumerBinding> emailConsumer;
     bool calendarSharing = false;
     QList<CalendarSourceBinding> calendarSources;
     bool operator==(const ResolvedAccount &) const = default;
@@ -265,6 +287,8 @@ ConsumerBinding *findConsumerBinding(AccountSnapshot &snapshot, const QString &i
 const ConsumerBinding *findConsumerBinding(const AccountSnapshot &snapshot, const QString &id);
 ConsumerBinding *findCalendarBinding(AccountSnapshot &snapshot, const QString &accountId);
 const ConsumerBinding *findCalendarBinding(const AccountSnapshot &snapshot, const QString &accountId);
+EmailConsumerBinding *findEmailConsumerBinding(AccountSnapshot &snapshot, const QString &accountId);
+const EmailConsumerBinding *findEmailConsumerBinding(const AccountSnapshot &snapshot, const QString &accountId);
 std::optional<ResolvedAccount> resolveAccount(const AccountSnapshot &snapshot, const QString &accountId);
 
 class AccountStore final {

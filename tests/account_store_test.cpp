@@ -250,6 +250,27 @@ class AccountStoreTest final : public QObject {
         connection.email = EmailServiceDetails{in, out};
         snapshot.serviceConnections.append(connection);
     }
+    static void attachEmailConsumer(AccountSnapshot &snapshot,
+                                    const QString &state = QStringLiteral("active"),
+                                    bool background = true) {
+        const auto *connection = findEmailConnection(snapshot, snapshot.accounts[0].id);
+        QVERIFY(connection);
+        EmailConsumerBinding binding;
+        binding.profileId = uuid();
+        binding.accountId = snapshot.accounts[0].id;
+        binding.serviceConnectionId = connection->id;
+        binding.adapterKind = connection->adapter;
+        for (const auto &grantId : connection->grantIds) {
+            const auto *grant = findGrant(snapshot, grantId);
+            QVERIFY(grant);
+            binding.credentialGenerations.append(grant->credential.generation);
+        }
+        binding.bindingReceipt = uuid();
+        binding.generation = 7;
+        binding.activationState = state;
+        binding.backgroundEnabled = background;
+        snapshot.emailConsumerBindings.append(binding);
+    }
     static void attachFiles(AccountSnapshot &snapshot) {
         auto &account = snapshot.accounts[0];
         QString server = QStringLiteral("https://files.example.test/dav/");
@@ -405,7 +426,7 @@ private slots:
         QVERIFY(!QFile::exists(directory.filePath(QStringLiteral("new"))));
     }
 
-    void roundTripVersionTenIsPrivateAtomicAndSecretFree() {
+    void roundTripVersionElevenIsPrivateAtomicAndSecretFree() {
         QTemporaryDir directory;
         const auto path = directory.filePath(QStringLiteral("accounts/accounts.json"));
         const AccountStore store(path);
@@ -415,7 +436,7 @@ private slots:
         QCOMPARE(store.save(snapshot), StoreStatus::Ready);
         QCOMPARE(AccountStore(path).load().snapshot, snapshot);
         const auto root = QJsonDocument::fromJson(read(path)).object();
-        QCOMPARE(root.value(QStringLiteral("version")).toInt(), 10);
+        QCOMPARE(root.value(QStringLiteral("version")).toInt(), 11);
         QVERIFY(root.contains(QStringLiteral("grants")));
         QVERIFY(root.contains(QStringLiteral("serviceConnections")));
         QVERIFY(root.contains(QStringLiteral("consumerBindings")));
@@ -448,7 +469,7 @@ private slots:
         QTest::newRow("duplicate")
             << QByteArray(R"({"version":1,"accounts":[],"accounts":[],"pendingCleanup":[]})")
             << StoreStatus::Invalid;
-        QTest::newRow("future") << QByteArray(R"({"version":11,"futureRecords":[]})")
+        QTest::newRow("future") << QByteArray(R"({"version":12,"futureRecords":[]})")
                                 << StoreStatus::Unsupported;
         QTest::newRow("fractional")
             << QByteArray(R"({"version":1.5,"accounts":[],"pendingCleanup":[]})")
@@ -595,7 +616,7 @@ private slots:
             QCOMPARE(loaded.snapshot.grants.size(), version == 4 ? 2 : 1);
             QCOMPARE(loaded.snapshot.serviceConnections.size(), version == 4 ? 1 : 0);
             QCOMPARE(store.save(loaded.snapshot), StoreStatus::Ready);
-            QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()[QStringLiteral("version")].toInt(), 10);
+            QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()[QStringLiteral("version")].toInt(), 11);
             QCOMPARE(store.load().snapshot, loaded.snapshot);
         }
     }
@@ -658,7 +679,7 @@ private slots:
         QCOMPARE(first.snapshot.cleanupRecords[0].credential.generation, cleanupGeneration);
 
         QCOMPARE(store.save(first.snapshot), StoreStatus::Ready);
-        QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()[QStringLiteral("version")].toInt(), 10);
+        QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()[QStringLiteral("version")].toInt(), 11);
         QCOMPARE(store.load().snapshot, first.snapshot);
     }
 
@@ -673,6 +694,7 @@ private slots:
 
         auto root = QJsonDocument::fromJson(read(store.path())).object();
         root[QStringLiteral("version")] = 6;
+        root.remove(QStringLiteral("emailConsumerBindings"));
         QJsonArray grants;
         for (const auto &value : root.value(QStringLiteral("grants")).toArray()) {
             auto grant = value.toObject();
@@ -699,7 +721,7 @@ private slots:
         QCOMPARE(read(store.path()), versionSix);
         QCOMPARE(store.save(loaded.snapshot), StoreStatus::Ready);
         QCOMPARE(QJsonDocument::fromJson(read(store.path())).object()
-            .value(QStringLiteral("version")).toInt(), 10);
+            .value(QStringLiteral("version")).toInt(), 11);
         QCOMPARE(store.load().snapshot, expected);
 
         QJsonArray excessiveCleanup;
@@ -761,7 +783,7 @@ private slots:
         const auto normalizedBytes = read(store.path());
         QVERIFY(normalizedBytes.size() > 256 * 1024);
         QVERIFY(normalizedBytes.size() <= 2 * 1024 * 1024);
-        QCOMPARE(QJsonDocument::fromJson(normalizedBytes).object()[QStringLiteral("version")].toInt(), 10);
+        QCOMPARE(QJsonDocument::fromJson(normalizedBytes).object()[QStringLiteral("version")].toInt(), 11);
         QCOMPARE(store.load().snapshot, migrated.snapshot);
     }
 
@@ -1007,6 +1029,76 @@ private slots:
         QVERIFY(bytes.contains("18446744073709551615"));
         QVERIFY(!bytes.contains("app-password-sentinel"));
         QVERIFY(!bytes.contains("refreshToken"));
+    }
+
+    void emailConsumerBindingIsVersionedRotatableAndSecretFree() {
+        auto snapshot = fastmail();
+        attachEmail(snapshot, false);
+        attachEmailConsumer(snapshot);
+        QVERIFY(validAccountSnapshot(snapshot));
+        const auto resolved = resolveAccount(snapshot, snapshot.accounts[0].id);
+        QVERIFY(resolved && resolved->emailConsumer);
+        QCOMPARE(resolved->emailConsumer->activationState, QStringLiteral("active"));
+        QCOMPARE(resolved->emailConsumer->generation, quint64(7));
+
+        QTemporaryDir directory;
+        const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
+        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
+        const auto bytes = read(store.path());
+        QVERIFY(bytes.contains("emailConsumerBindings"));
+        QVERIFY(!bytes.contains("accessToken"));
+        QVERIFY(!bytes.contains("refreshToken"));
+        QCOMPARE(store.load().snapshot, snapshot);
+
+        auto retained = snapshot;
+        retained.emailConsumerBindings[0].activationState = QStringLiteral("off-retained");
+        retained.emailConsumerBindings[0].backgroundEnabled = false;
+        QVERIFY(validAccountSnapshot(retained));
+        QCOMPARE(store.save(retained), StoreStatus::Ready);
+        QCOMPARE(store.load().snapshot, retained);
+
+        auto invalid = snapshot;
+        invalid.emailConsumerBindings[0].credentialGenerations[0] = uuid();
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = snapshot;
+        invalid.emailConsumerBindings[0].adapterKind = QStringLiteral("gmail-api");
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid = snapshot;
+        invalid.emailConsumerBindings[0].activationState = QStringLiteral("paused");
+        QVERIFY(!validAccountSnapshot(invalid));
+        invalid.emailConsumerBindings[0].backgroundEnabled = false;
+        QVERIFY(validAccountSnapshot(invalid));
+
+        auto root = QJsonDocument::fromJson(bytes).object();
+        auto bindings = root.value(QStringLiteral("emailConsumerBindings")).toArray();
+        auto binding = bindings[0].toObject();
+        binding.insert(QStringLiteral("password"), QStringLiteral("SECRET_SENTINEL"));
+        bindings[0] = binding;
+        root[QStringLiteral("emailConsumerBindings")] = bindings;
+        QVERIFY(write(store.path(), QJsonDocument(root).toJson(QJsonDocument::Compact)));
+        QCOMPARE(store.load().status, StoreStatus::Invalid);
+    }
+
+    void versionTenEmailConnectionMigratesToEmaildOffWithoutRewrite() {
+        auto snapshot = fastmail();
+        attachEmail(snapshot, false);
+        QTemporaryDir directory;
+        const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
+        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
+        auto root = QJsonDocument::fromJson(read(store.path())).object();
+        root[QStringLiteral("version")] = 10;
+        root.remove(QStringLiteral("emailConsumerBindings"));
+        const auto versionTen = QJsonDocument(root).toJson(QJsonDocument::Compact);
+        QVERIFY(write(store.path(), versionTen));
+        const auto loaded = store.load();
+        QCOMPARE(loaded.status, StoreStatus::Ready);
+        QVERIFY(loaded.snapshot.emailConsumerBindings.isEmpty());
+        QCOMPARE(loaded.snapshot, snapshot);
+        QCOMPARE(read(store.path()), versionTen);
+        QCOMPARE(store.save(loaded.snapshot), StoreStatus::Ready);
+        const auto upgraded = QJsonDocument::fromJson(read(store.path())).object();
+        QCOMPARE(upgraded.value(QStringLiteral("version")).toInt(), 11);
+        QVERIFY(upgraded.value(QStringLiteral("emailConsumerBindings")).toArray().isEmpty());
     }
 
     void serviceOnlyAccountsAndNextcloudCredentialReuseAreStrict() {
@@ -1263,7 +1355,7 @@ private slots:
         QCOMPARE(store.save(snapshot), StoreStatus::Ready);
         QCOMPARE(store.load().snapshot, snapshot);
         const auto bytes = read(store.path());
-        QCOMPARE(QJsonDocument::fromJson(bytes).object().value(QStringLiteral("version")).toInt(), 10);
+        QCOMPARE(QJsonDocument::fromJson(bytes).object().value(QStringLiteral("version")).toInt(), 11);
         QVERIFY(!bytes.contains("accessToken"));
         QVERIFY(!bytes.contains("refreshToken"));
         if (kind == QStringLiteral("files")) QVERIFY(bytes.contains("18446744073709551615"));
@@ -1328,7 +1420,7 @@ private slots:
         QVERIFY(!validAccountSnapshot(invalid));
     }
 
-    void versionSevenLoadsWithoutRewriteAndUpgradesToTen() {
+    void versionSevenLoadsWithoutRewriteAndUpgradesToEleven() {
         auto snapshot = nextcloud();
         attachCalendar(snapshot, false, true);
         const auto sourceUid = snapshot.consumerBindings[0].sources[0].sourceUid;
@@ -1337,6 +1429,7 @@ private slots:
         QCOMPARE(store.save(snapshot), StoreStatus::Ready);
         auto root = QJsonDocument::fromJson(read(store.path())).object();
         root[QStringLiteral("version")] = 7;
+        root.remove(QStringLiteral("emailConsumerBindings"));
         const auto oldBytes = QJsonDocument(root).toJson(QJsonDocument::Compact);
         QVERIFY(write(store.path(), oldBytes));
         const auto loaded = store.load();
@@ -1345,13 +1438,14 @@ private slots:
         QCOMPARE(read(store.path()), oldBytes);
         QCOMPARE(loaded.snapshot.consumerBindings[0].sources[0].sourceUid, sourceUid);
         QCOMPARE(store.save(loaded.snapshot), StoreStatus::Ready);
-        QCOMPARE(QJsonDocument::fromJson(read(store.path())).object().value(QStringLiteral("version")).toInt(), 10);
+        QCOMPARE(QJsonDocument::fromJson(read(store.path())).object().value(QStringLiteral("version")).toInt(), 11);
 
         auto registeredSnapshot = registered(QStringLiteral("google"));
         attachRegistered(registeredSnapshot, QStringLiteral("calendar"));
         QCOMPARE(store.save(registeredSnapshot), StoreStatus::Ready);
         root = QJsonDocument::fromJson(read(store.path())).object();
         root[QStringLiteral("version")] = 7;
+        root.remove(QStringLiteral("emailConsumerBindings"));
         QVERIFY(write(store.path(), QJsonDocument(root).toJson(QJsonDocument::Compact)));
         QCOMPARE(store.load().status, StoreStatus::Invalid);
     }
@@ -1406,7 +1500,7 @@ private slots:
             QCOMPARE(store.load().status, StoreStatus::Ready);
             QCOMPARE(store.load().snapshot, snapshot);
             const auto bytes = read(store.path());
-            QCOMPARE(QJsonDocument::fromJson(bytes).object().value(QStringLiteral("version")).toInt(), 10);
+            QCOMPARE(QJsonDocument::fromJson(bytes).object().value(QStringLiteral("version")).toInt(), 11);
             QVERIFY(!bytes.contains("\"password\""));
             QVERIFY(!bytes.contains("accessToken"));
             QVERIFY(!bytes.contains("refreshToken"));
@@ -1447,7 +1541,7 @@ private slots:
         QCOMPARE(loaded.snapshot, snapshot);
         const auto bytes = read(store.path());
         const auto root = QJsonDocument::fromJson(bytes).object();
-        QCOMPARE(root.value(QStringLiteral("version")).toInt(), 10);
+        QCOMPARE(root.value(QStringLiteral("version")).toInt(), 11);
         QVERIFY(bytes.contains("rclone-icloud-drive"));
         QVERIFY(bytes.contains("drive-service-validation"));
         QVERIFY(bytes.contains("retainedPasswordGeneration"));
@@ -1545,7 +1639,7 @@ private slots:
         QCOMPARE(store.load().status, StoreStatus::Invalid);
     }
 
-    void versionNineRowsLoadLosslesslyAndUpgradeToTen() {
+    void versionNineRowsLoadLosslesslyAndUpgradeToEleven() {
         auto ordinaryMail = calendarOnly(QStringLiteral("icloud"),
             QStringLiteral("https://caldav.icloud.com"));
         attachEmail(ordinaryMail, false);
@@ -1562,6 +1656,7 @@ private slots:
             QCOMPARE(store.save(snapshot), StoreStatus::Ready);
             auto root = QJsonDocument::fromJson(read(store.path())).object();
             root[QStringLiteral("version")] = 9;
+            root.remove(QStringLiteral("emailConsumerBindings"));
             const auto versionNine = QJsonDocument(root).toJson(QJsonDocument::Compact);
             QVERIFY(write(store.path(), versionNine));
             const auto loaded = store.load();
@@ -1570,7 +1665,7 @@ private slots:
             QCOMPARE(read(store.path()), versionNine);
             QCOMPARE(store.save(loaded.snapshot), StoreStatus::Ready);
             const auto upgraded = QJsonDocument::fromJson(read(store.path())).object();
-            QCOMPARE(upgraded.value(QStringLiteral("version")).toInt(), 10);
+            QCOMPARE(upgraded.value(QStringLiteral("version")).toInt(), 11);
             QCOMPARE(store.load().snapshot, snapshot);
         }
     }
@@ -1634,7 +1729,7 @@ private slots:
         QVERIFY(!validAccountSnapshot(drive));
     }
 
-    void versionEightMailLoadsWithoutRewriteAndUpgradesToTen() {
+    void versionEightMailLoadsWithoutRewriteAndUpgradesToEleven() {
         auto snapshot = fastmail();
         attachEmail(snapshot, true);
         QTemporaryDir directory;
@@ -1642,6 +1737,7 @@ private slots:
         QCOMPARE(store.save(snapshot), StoreStatus::Ready);
         auto root = QJsonDocument::fromJson(read(store.path())).object();
         root[QStringLiteral("version")] = 8;
+        root.remove(QStringLiteral("emailConsumerBindings"));
         auto connections = root.value(QStringLiteral("serviceConnections")).toArray();
         auto connection = connections[0].toObject();
         auto details = connection.value(QStringLiteral("details")).toObject();
@@ -1661,7 +1757,7 @@ private slots:
         QCOMPARE(read(store.path()), versionEight);
         QCOMPARE(store.save(loaded.snapshot), StoreStatus::Ready);
         root = QJsonDocument::fromJson(read(store.path())).object();
-        QCOMPARE(root.value(QStringLiteral("version")).toInt(), 10);
+        QCOMPARE(root.value(QStringLiteral("version")).toInt(), 11);
         details = root.value(QStringLiteral("serviceConnections")).toArray()[0]
             .toObject().value(QStringLiteral("details")).toObject();
         QVERIFY(details.value(QStringLiteral("incoming")).toObject()

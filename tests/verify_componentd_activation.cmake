@@ -63,9 +63,29 @@ if(position EQUAL -1)
     )
 endif()
 string(REPLACE "${expected}" "${replacement}" activation "${activation}")
+# The private bus has no matching systemd user manager. Exercise the packaged
+# Exec activation path directly; the SystemdService contract is covered by the
+# dedicated unit/activation-file tests.
+string(REGEX REPLACE "\nSystemdService=[^\n]*" "" activation "${activation}")
 file(WRITE
     "${service_directory}/org.hyprshelld.ComponentManager1.service"
     "${activation}"
+)
+set(bus_config "${FIXTURE_DIRECTORY}/session.conf")
+file(WRITE "${bus_config}"
+    "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\" \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n"
+    "<busconfig>\n"
+    "  <type>session</type>\n"
+    "  <keep_umask/>\n"
+    "  <listen>unix:tmpdir=/tmp</listen>\n"
+    "  <auth>EXTERNAL</auth>\n"
+    "  <servicedir>${service_directory}</servicedir>\n"
+    "  <policy context=\"default\">\n"
+    "    <allow send_destination=\"*\" eavesdrop=\"true\"/>\n"
+    "    <allow eavesdrop=\"true\"/>\n"
+    "    <allow own=\"*\"/>\n"
+    "  </policy>\n"
+    "</busconfig>\n"
 )
 
 set(list_response_file "${FIXTURE_DIRECTORY}/list-response.txt")
@@ -83,6 +103,7 @@ execute_process(
         "XDG_STATE_HOME=${state_home}"
         "XDG_RUNTIME_DIR=${runtime_home}"
         "${DBUS_RUN_SESSION}"
+        "--config-file=${bus_config}"
         --
         /bin/sh
         "${ACTIVATION_DRIVER}"
@@ -131,7 +152,7 @@ endforeach()
 file(READ "${list_response_file}" list_response)
 string(STRIP "${list_response}" list_response)
 if(NOT list_response MATCHES
-    "^ass 4 \"io\\.github\\.coastlinesec\\.hyprshelld\\.calendard\" \"io\\.github\\.coastlinesec\\.hyprshelld\\.launcher\" \"io\\.github\\.coastlinesec\\.hyprshelld\\.time\" \"io\\.github\\.coastlinesec\\.hyprshelld\\.workspace-switcher\" \"([0-9a-f]+)\"$"
+    "^ass 5 \"io\\.github\\.coastlinesec\\.hyprshelld\\.calendard\" \"io\\.github\\.coastlinesec\\.hyprshelld\\.emaild\" \"io\\.github\\.coastlinesec\\.hyprshelld\\.launcher\" \"io\\.github\\.coastlinesec\\.hyprshelld\\.time\" \"io\\.github\\.coastlinesec\\.hyprshelld\\.workspace-switcher\" \"([0-9a-f]+)\"$"
 )
     message(FATAL_ERROR
         "Unexpected activated ListComponents response: ${list_response}"

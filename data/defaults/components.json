@@ -12,6 +12,12 @@
         "defaultDurationMinutes": 60
       }
     },
+    "io.github.coastlinesec.hyprshelld.emaild": {
+      "packageDigest": "39c35b6b5caad8944041dc4e383c967bc6f24ddda9103d82cf26c2a22ee7a92c",
+      "enabled": true,
+      "grantedCapabilities": [],
+      "settings": {}
+    },
     "io.github.coastlinesec.hyprshelld.time": {
       "packageDigest": "b65ea18ba90e590f632c1592e3a6d0666c63cd5eba6d1db5c61fe102e69fb2ad",
       "enabled": true,

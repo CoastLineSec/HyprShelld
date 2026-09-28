@@ -1,11 +1,11 @@
 # Online Accounts requirement coverage
 
-This record freezes the Online Accounts foundation contract delivered through
-service-model version 5. It separates a connection that HyprShelld can safely
-retain and recheck from a data consumer that can read calendars, messages, or
-files. The implementation baseline entered Slice 6 at `b65701d`; this record
-accompanies the completed Slice 6 source tree and freezes its automated
-acceptance boundary.
+This record freezes the Online Accounts foundation contract through
+service-model version 6. It separates a connection that HyprShelld can safely
+retain and recheck from Calendar and Emaild consumer handoffs, and separates
+those handoffs from claims that messages or files have been read. The original
+provider-connection baseline entered Slice 6 at `b65701d`; the current contract
+adds the version-11 Emaild binding, lifecycle and credential-lease boundary.
 
 A row marked **Implemented** has source and focused automated evidence. A row
 marked **Experimental** is implemented behind an explicit warning but depends
@@ -18,8 +18,8 @@ registration, or production credential was used for this record.
 
 | Item | Accepted contract | Local Slice 6 environment |
 | --- | --- | --- |
-| Account registry | Version 10; versions 1–9 migrate through the validated loader; unsupported future versions fail closed | `account-store` and `accounts-service` focused tests |
-| Public projection | `org.hyprshelld.Accounts1`, service-model versions 1–5 | `accounts-client`, `accounts-dbus`, and QML parser tests |
+| Account registry | Version 11; versions 1–10 migrate through the validated loader; unsupported future versions fail closed | `account-store` and `accounts-service` focused tests |
+| Public projection | `org.hyprshelld.Accounts1`, service-model versions 1–6 | `accounts-client`, `accounts-dbus`, and QML parser tests |
 | Qt | 6.8 or newer | 6.11.2 |
 | Secret Service client | libsecret 0.21 or newer | 0.21.7 |
 | TLS and token crypto | OpenSSL 3.0 or newer; bundled jwt-cpp 0.7.2 | OpenSSL 3.6.4; jwt-cpp 0.7.2 |
@@ -64,7 +64,10 @@ screen reader or physical-pointer session was used for this record.
 | Uncommitted requests are caller-owned, bounded, cancellable, and invalidated when the D-Bus owner disappears. Late replies cannot publish. Once removal is durably committed, it continues independently so cleanup cannot be abandoned with half-removed state. | **Implemented** | [Accounts1 contract](../../interfaces/dbus/org.hyprshelld.Accounts1.xml), [D-Bus tests](../../tests/accounts_dbus_test.cpp), and cancellation/generation cases in every provider suite |
 | A registered provider's HTTP 429, including a `Retry-After` header, ends the bounded operation as `server-unavailable` after one request. HyprShelld does not automatically replay an authorization or rotating-token operation; the user starts a new Check or reconnect after the provider's wait. | **Implemented no-auto-replay policy** | Rate-limit cases in the Google, Microsoft, Fastmail, and Dropbox provider suites assert one request, no accepted result, and no delayed retry |
 | Calendar sharing is separately consented and receipt-qualified. Pausing or removal never claims completion while the EDS consumer outcome is unknown. | **Implemented** | [calendar integration tests](../../tests/accounts_calendar_test.cpp), [EDS module tests](../../tests/accounts_eds_module_test.cpp), and pause/removal cases in [service tests](../../tests/accounts_service_test.cpp) |
-| Email and Files remain connection metadata only: no consumer, mailbox cache, mount, transfer, sync job, or cloud index is started. | **Implemented negative contract** | Accounts1 always publishes `consumerEnabled=false`, `consumerState=off`, and `syncHealth=not-running`; locked by [service tests](../../tests/accounts_service_test.cpp) and [client tests](../../tests/accounts_client_test.cpp) |
+| Emaild access is a distinct versioned, receipt-qualified binding and is off by default for every pre-existing Email connection. Account authorization, Emaild lifecycle and background permission remain separate. | **Implemented** | [account store](../../src/accountsd/account_store.cpp), [Accounts service](../../src/accountsd/accounts_service.cpp), [Email bridge](../../src/accountsd/email_consumer_bridge.cpp), [store tests](../../tests/account_store_test.cpp), [service tests](../../tests/accounts_service_test.cpp), and [client tests](../../tests/accounts_client_test.cpp) |
+| Emaild pause/removal first stops leases, then requires exact quiescence and retirement acknowledgements. Unknown outcomes remain non-leasing and retryable; non-empty profiles are hidden as `off-retained`, never silently deleted. | **Implemented** | Two-phase, owner-loss, replay, retained-work and empty-removal cases in [service tests](../../tests/accounts_service_test.cpp), [bridge activation tests](../../tests/email_consumer_bridge_activation_test.cpp), and [Emaild storage tests](../../tests/emaild_storage_test.cpp) |
+| Emaild's credential lease is private, bounded, mutually peer-authenticated, generation-bound and zeroized. Public D-Bus, QML and durable account configuration remain secret-free. | **Implemented prototype** | [lease server](../../src/accountsd/email_credential_lease_server.cpp), [lease client](../../src/emaild/email_credential_lease_client.cpp), and wrong-UID/PID/unit/executable/receipt/generation/challenge/size/replay/race cases in [lease tests](../../tests/email_credential_lease_test.cpp) |
+| No mailbox folder, label, message, body or attachment is requested and no mail is sent. Files remains connection metadata only: no Files consumer, mount, transfer, offline copy, sync job or cloud index is started. | **Implemented negative contract** | Emaild profile/storage and Accounts client tests; Files continues to publish `consumerEnabled=false`, `consumerState=off`, and `syncHealth=not-running` in [service tests](../../tests/accounts_service_test.cpp) and [client tests](../../tests/accounts_client_test.cpp) |
 | Saving an account never enables Searchd cloud indexing or bulk download. | **Implemented negative contract** | No account-to-Search1 data path exists; user-facing boundary is documented in [Online Accounts](../../docs/online-accounts.md) |
 
 ## Connector records
@@ -119,7 +122,7 @@ endpoints plus explicit Nextcloud, Synology, and Custom endpoints.
 | Endpoint trust | Normal PKI for remote hosts; no insecure fallback. The only self-signed exception is an exact SHA-256 pin on numeric IPv4 loopback for Proton Mail Bridge. |
 | Identity / authorization | Incoming login is the local account label. Attaching a standards service to another account is explicit user grouping, not cross-service provider proof. |
 | Renewal / reconnect | No refresh. Both replacement endpoints must validate before the old connection changes. |
-| Pause / removal | No mail consumer exists and therefore no pause state exists. Disconnect removes only the owned Email credential/metadata and preserves unrelated services. |
+| Pause / removal | Emaild access is off by default. When enabled, pause/removal uses the exact receipt and a two-phase quiescence barrier. Empty profiles can be removed; protected local work becomes `off-retained` and blocks Email disconnect until safely resolved. |
 | Automated evidence | `mail-probe`, provider-preset cases, and mail transaction/lifecycle cases in `accounts-service`; the fail-closed production Camel fixture covers IMAP implicit TLS, IMAP STARTTLS, SMTP implicit TLS, and SMTP STARTTLS, asserts exactly one authentication attempt on successful/auth-rejected probes and none before transport qualification, bounds every accepted command, exposes a non-empty `INBOX`, and rejects content access |
 | Live evidence | **Pending authorized live check** for all listed providers and Bridge. |
 | Limits | Connection does not certify message download, folder behavior, sending, delivery, quotas, or a future Mail cache |
@@ -152,7 +155,7 @@ and Custom/WebDAV roots.
 | Endpoint trust | Fixed HTTPS endpoints, manual redirect policy, ephemeral IPv4 loopback callback, exact state/nonce/issuer/audience/JWKS checks |
 | Identity / scopes | Stable OIDC subject. Identity is exactly `openid email`; a service grant adds exactly Calendar, `gmail.modify`, or Drive scope. |
 | Renewal / reconnect | Refresh and token rotation are staged; reconnect and added services must return the same subject/issuer. |
-| Pause / removal | Each service grant disconnects independently. No Email/Files consumer exists; provider Calendar currently publishes no EDS source. Local removal does not assert remote revocation. |
+| Pause / removal | Emaild can retain a non-secret Gmail profile, but native API credential leasing and mailbox access remain fail-closed. Any enabled profile must pass the same two-phase pause/retirement barrier before the Email grant can disconnect. Files has no consumer; provider Calendar currently publishes no EDS source. |
 | Automated evidence | `google-crypto`, `google-callback`, `google-provider`, and registered-service transaction cases in `accounts-service` |
 | Live evidence | **Pending authorized live check** — no registration, consent review, account, MFA, or refresh cycle was exercised. |
 | Limits | Granted operations describe token authority, not proof that every returned resource is writable; no event/message/file consumer; no automatic pagination or provider links followed |
@@ -167,7 +170,7 @@ and Custom/WebDAV roots.
 | Endpoint trust | Fixed global endpoints and loopback callback; exact state, tenant, issuer, audience, and JWKS validation |
 | Identity / scopes | Stable subject and verified tenant/client. Identity scopes plus exactly `Calendars.ReadWrite`, `Mail.ReadWrite` + `Mail.Send`, or `Files.ReadWrite`. |
 | Renewal / reconnect | Staged refresh/rotation; same tenant and subject required. |
-| Pause / removal | Service-scoped local disconnect; no Calendar EDS, Mail, or Files consumer exists. |
+| Pause / removal | Emaild can retain a non-secret Graph Mail profile, but native API credential leasing and mailbox access remain fail-closed. Email removal requires safe Emaild pause/retirement. No Calendar EDS or Files consumer exists. |
 | Automated evidence | `microsoft-crypto`, `google-callback`, `microsoft-provider`, and Microsoft transaction cases in `accounts-service` |
 | Live evidence | **Pending authorized live check** — no tenant policy, registration, consent, MFA, or refresh was exercised. |
 | Limits | Global Entra cloud only; granted operations do not prove a specific resource writable; no content consumer or pagination/link following |
@@ -182,7 +185,7 @@ and Custom/WebDAV roots.
 | Endpoint trust | Fixed HTTPS endpoints and loopback callback; one bounded, non-read-only personal account required |
 | Identity / scopes | Stable JMAP personal account ID. Identity uses Core only; Email requires exactly Core, Mail, and Submission scopes/capabilities. Separate DAV/password services are not inferred as the same identity. |
 | Renewal / reconnect | Durable `renewalPending` is written before the single-use refresh; an interrupted uncertain rotation requires reconnect. Identity must remain the same. |
-| Pause / removal | Local service/account removal only; no mail consumer or pause state. |
+| Pause / removal | Emaild can retain a non-secret JMAP profile, but native API credential leasing and mailbox access remain fail-closed. Email removal requires safe Emaild pause/retirement. |
 | Automated evidence | `fastmail-provider`, Fastmail uncertainty/rotation cases in `accounts-service`, and shared CalDAV/mail/WebDAV suites |
 | Live evidence | **Pending authorized live check** — no project registration or account was used. |
 | Limits | No JMAP content operation; OAuth, CalDAV, IMAP/SMTP, and WebDAV credentials remain independent |
@@ -212,7 +215,7 @@ and Custom/WebDAV roots.
 | Endpoint trust | Numeric `127.0.0.1` only, mandatory TLS/STARTTLS, and exact SHA-256 self-signed certificate pin |
 | Identity / authorization | Verified local mailbox label, session owner UID, and fixed `default` slot; not a verified Proton person identity |
 | Renewal / reconnect | No cloud refresh by HyprShelld. Reconnect copies currently displayed Bridge details and revalidates both endpoints. |
-| Pause / removal | No mail consumer. Disconnect/remove never starts, stops, logs out, updates, or deletes Bridge state. |
+| Pause / removal | Emaild may use the qualified local password-role lease only after explicit enablement. Pause/removal is receipt- and generation-bound; it never starts, stops, logs out, updates or deletes Bridge state. |
 | Automated evidence | `proton-bridge-companion`, production Camel loopback fixture, and Proton Mail lifecycle cases in `accounts-service` |
 | Live evidence | **Pending authorized live check** — no real Bridge installation/account was used. |
 | Limits | No message consumer; supported versions are deliberately closed; mailbox and Proton Drive root are separate account records |
@@ -305,8 +308,9 @@ The live matrix is:
    cleanup disclosure;
 5. Calendar CRUD, recurrence, invitations, offline/conflict behavior only for
    a separately qualified consumer;
-6. Mail folders/messages/drafts/send/delivery only after the future Mail engine
-   has its own contract;
+6. Mail folders/messages/bodies/attachments, provider-specific synchronization,
+   drafts, send and delivery only after each Emaild adapter is separately
+   qualified; the current profile/lifecycle/lease contract is not content proof;
 7. Files listing/read/write/large transfer/resume/share/conflict/offline only
    after the future Files engine has its own contract; and
 8. companion upgrade plus experimental iCloud ADP and rate-limit behavior.
@@ -320,11 +324,13 @@ The public snapshot is a control-plane observation, not a credential or data
 API. The exact current and future-consumer rules are frozen in the
 [Online Accounts consumer contract](online-accounts-consumer-contract.md).
 
-Today, only explicitly shared CalDAV sources enter the data plane through the
-native EDS credential module. Google and Microsoft Calendar grants remain
-connection-only. Email and Files must remain consumer-off until a versioned,
-typed binding provides exact service identity and generation, direct credential
-delivery to a fixed engine, pause/quiescence acknowledgement, dirty-cache and
-unknown-outcome policy, and removal participation. No generic secret-returning
-D-Bus method, generic HTTP proxy, raw rclone command, or QML credential path is
-permitted.
+Explicitly shared CalDAV sources enter the calendar data plane through the native
+EDS credential module. Google and Microsoft Calendar grants remain
+connection-only. Emaild receives a versioned, typed, non-secret profile with
+exact service identity and receipt, and password-based adapters have a private
+qualified credential-lease prototype. Reconciliation, component authority,
+two-phase pause, dirty/outbox retention and safe retirement are implemented;
+mailbox content synchronization and send remain outside this slice. Files stays
+consumer-off until it gains an equally qualified binding and engine. No generic
+secret-returning D-Bus method, generic HTTP proxy, raw rclone command or QML
+credential path is permitted.

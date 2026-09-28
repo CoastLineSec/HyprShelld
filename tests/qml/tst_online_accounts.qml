@@ -60,6 +60,8 @@ TestCase {
                 anchors.fill: parent
                 serviceAvailable: true
                 storeReady: true
+                emaildComponentAvailable: true
+                emaildComponentEnabled: true
             }
         }
     }
@@ -85,6 +87,7 @@ TestCase {
     SignalSpy { id: mailConnectSpy; signalName: "mailConnectRequested" }
     SignalSpy { id: emailCheckSpy; signalName: "emailCheckRequested" }
     SignalSpy { id: emailDisconnectSpy; signalName: "emailDisconnectRequested" }
+    SignalSpy { id: emailConsumerStateSpy; signalName: "emailConsumerStateRequested" }
     SignalSpy { id: filesConnectSpy; signalName: "filesConnectRequested" }
     SignalSpy { id: filesCheckSpy; signalName: "filesCheckRequested" }
     SignalSpy { id: filesDisconnectSpy; signalName: "filesDisconnectRequested" }
@@ -231,6 +234,26 @@ TestCase {
         }
         return value;
     }
+    function emaildAccount(activationState = "off", backgroundEnabled = false) {
+        const value = registeredAccount("google", "email", true);
+        const retained = activationState === "off-retained";
+        const hasBinding = activationState !== "off";
+        const enabled = hasBinding && !retained;
+        const active = activationState === "active";
+        const email = value.services.email;
+        email.consumerEnabled = enabled;
+        email.consumerState = active ? "starting" : retained ? "off" : activationState;
+        email.syncHealth = active ? "unknown" : "not-running";
+        email.consumerProfileId = hasBinding ? "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" : "";
+        email.consumerAdapter = hasBinding ? "gmail-api" : "";
+        email.consumerBindingReceipt = hasBinding ? "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" : "";
+        email.consumerGeneration = hasBinding ? "2" : "0";
+        email.activationState = activationState;
+        email.backgroundEnabled = active && backgroundEnabled;
+        email.retainedProfile = retained;
+        email.mailboxMetadataState = "not-requested";
+        return value;
+    }
     function protonAccount(kind = "email", connected = true) {
         const linked = service({providerCapability: "available", implementation: "implemented", readiness: "ready",
             authorization: connected ? "authorized" : "not-authorized", validation: connected ? "valid" : "not-checked",
@@ -297,6 +320,7 @@ TestCase {
         calendarsDisconnectSpy.target = window.page;
         sharingSpy.target = window.page;
         mailConnectSpy.target = window.page; emailCheckSpy.target = window.page; emailDisconnectSpy.target = window.page;
+        emailConsumerStateSpy.target = window.page;
         filesConnectSpy.target = window.page; filesCheckSpy.target = window.page; filesDisconnectSpy.target = window.page;
         waitForRendering(window.page);
         return window;
@@ -377,6 +401,7 @@ TestCase {
         mailConnectSpy.target = null; mailConnectSpy.clear();
         emailCheckSpy.target = null; emailCheckSpy.clear();
         emailDisconnectSpy.target = null; emailDisconnectSpy.clear();
+        emailConsumerStateSpy.target = null; emailConsumerStateSpy.clear();
         filesConnectSpy.target = null; filesConnectSpy.clear();
         filesCheckSpy.target = null; filesCheckSpy.clear();
         filesDisconnectSpy.target = null; filesDisconnectSpy.clear();
@@ -1784,6 +1809,75 @@ TestCase {
         clickPage(window, "onlineAccountsFilesDisconnect"); tryCompare(dialog, "opened", true);
         compare(dialog.kind, "files"); mouseClick(control(window, "onlineAccountsServiceDisconnectConfirm"));
         compare(filesDisconnectSpy.count, 1); compare(filesDisconnectSpy.signalArguments[0][0], "standards");
+    }
+    function test_emaildPolicyIsExplicitTruthfulAndServiceScoped() {
+        const window = make();
+        window.page.serviceModelVersion = 6;
+        window.page.accounts = [emaildAccount()];
+
+        const policy = control(window, "onlineAccountsEmaildPolicy");
+        verify(policy.visible);
+        verify(policy.text.indexOf("off by default") >= 0);
+        verify(policy.text.indexOf("metadata not requested") >= 0);
+        compare(control(window, "onlineAccountsEmaildBackground").visible, false);
+        compare(control(window, "onlineAccountsEmaildPause").visible, false);
+        compare(control(window, "onlineAccountsEmaildRemove").visible, false);
+        clickPage(window, "onlineAccountsEmaildEnable");
+        compare(emailConsumerStateSpy.count, 1);
+        compare(Array.from(emailConsumerStateSpy.signalArguments[0]), ["registered", "active", false]);
+
+        window.page.accounts = [emaildAccount("active", true)];
+        tryVerify(() => policy.text.indexOf("background operation allowed") >= 0);
+        verify(policy.text.indexOf("generation") < 0);
+        const background = control(window, "onlineAccountsEmaildBackground");
+        verify(background.visible); verify(background.checked);
+        clickPage(window, "onlineAccountsEmaildBackground");
+        compare(emailConsumerStateSpy.count, 2);
+        compare(Array.from(emailConsumerStateSpy.signalArguments[1]), ["registered", "active", false]);
+        clickPage(window, "onlineAccountsEmaildPause");
+        compare(emailConsumerStateSpy.count, 3);
+        compare(Array.from(emailConsumerStateSpy.signalArguments[2]), ["registered", "paused", false]);
+
+        window.page.accounts = [emaildAccount("paused")];
+        tryVerify(() => policy.text.indexOf("paused") >= 0);
+        compare(control(window, "onlineAccountsEmaildBackground").visible, false);
+        clickPage(window, "onlineAccountsEmaildRemove");
+        compare(emailConsumerStateSpy.count, 4);
+        compare(Array.from(emailConsumerStateSpy.signalArguments[3]), ["registered", "off", false]);
+    }
+    function test_emaildComponentAuthorityGatesAllLifecycleActions() {
+        const window = make();
+        window.page.serviceModelVersion = 6;
+        window.page.emaildComponentEnabled = false;
+        window.page.accounts = [emaildAccount()];
+
+        const policy = control(window, "onlineAccountsEmaildPolicy");
+        verify(policy.text.indexOf("component off") >= 0);
+        verify(policy.text.indexOf("Components") >= 0);
+        const enable = control(window, "onlineAccountsEmaildEnable");
+        verify(enable.visible); verify(!enable.enabled);
+        enable.clicked();
+        compare(emailConsumerStateSpy.count, 0);
+
+        window.page.accounts = [emaildAccount("active", true)];
+        const background = control(window, "onlineAccountsEmaildBackground");
+        verify(background.visible); verify(!background.enabled);
+        const pause = control(window, "onlineAccountsEmaildPause");
+        const remove = control(window, "onlineAccountsEmaildRemove");
+        verify(pause.visible); verify(!pause.enabled);
+        verify(remove.visible); verify(!remove.enabled);
+        pause.clicked();
+        compare(emailConsumerStateSpy.count, 0);
+
+        window.page.accounts = [emaildAccount("off-retained")];
+        tryVerify(() => remove.visible);
+        compare(remove.text, "Retry safe removal");
+        verify(control(window, "onlineAccountsEmaildEnable").visible);
+        verify(!control(window, "onlineAccountsEmaildEnable").enabled);
+        verify(!remove.enabled);
+
+        window.page.emaildComponentAvailable = false;
+        verify(policy.text.indexOf("status unavailable") >= 0);
     }
     function test_serviceDisconnectClosesWhenAccountOrCapabilityDisappears_data() {
         return [{tag: "account", reason: "account"}, {tag: "service", reason: "service"},

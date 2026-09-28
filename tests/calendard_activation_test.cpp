@@ -345,7 +345,10 @@ private slots:
         const auto state = decodeCalendardAvailability(p, reply(s), reply(c));
         QCOMPARE(state.available, mutation == 0);
         QCOMPARE(state.enabled, mutation == 0);
-        if (mutation == 0) QCOMPARE(state.settings, Components::calendardDefaultSettings().toVariantMap());
+        if (mutation == 0) {
+            QCOMPARE(state.revision, quint64(0));
+            QCOMPARE(state.settings, Components::calendardDefaultSettings().toVariantMap());
+        }
         else { QVERIFY(state.settings.isEmpty()); QVERIFY(!state.error.isEmpty()); }
     }
 
