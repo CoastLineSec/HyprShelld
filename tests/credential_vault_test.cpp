@@ -591,6 +591,109 @@ private slots:
         QVERIFY(service_->opaqueAttributes);
         QCOMPARE(vault.removeAccount(ref.accountId, false, nullptr), VaultStatus::Ready);
     }
+    void iCloudDriveCredentialsAreStrictlySplitByPurpose() {
+        Credential sessionOnly;
+        sessionOnly.providerId = "icloud-drive-session";
+        sessionOnly.loginName = QStringLiteral("person@example.test");
+        sessionOnly.sessionState = QByteArrayLiteral(
+            "[hsd-icloud]\ntype = iclouddrive\ntrust_token = opaque-session-sentinel\n");
+        sessionOnly.rootBinding = QString(64, u'a');
+        const auto bytes = serializeCredential(sessionOnly);
+        QVERIFY(!bytes.isEmpty());
+        const auto object = QJsonDocument::fromJson(bytes).object();
+        QCOMPARE(object.size(), 5);
+        QCOMPARE(object.value(QStringLiteral("version")).toInt(), 9);
+        QCOMPARE(object.value(QStringLiteral("provider")).toString(),
+                 QStringLiteral("icloud-drive-session"));
+        QVERIFY(!object.contains(QStringLiteral("passwordBase64")));
+        QVERIFY(!bytes.contains("opaque-session-sentinel"));
+        QCOMPARE(parseCredential(bytes).status, VaultStatus::Ready);
+        QCOMPARE(parseCredential(bytes).credential, sessionOnly);
+
+        SecretServiceVault vault;
+        const auto sessionReference = reference();
+        QCOMPARE(vault.write(sessionReference, sessionOnly, false, nullptr), VaultStatus::Ready);
+        QCOMPARE(vault.read(sessionReference, false, nullptr).credential, sessionOnly);
+        QVERIFY(service_->opaqueAttributes);
+
+        Credential retained;
+        retained.providerId = QStringLiteral("icloud-drive-reconnect-password");
+        retained.loginName = sessionOnly.loginName;
+        retained.password = "primary-password-sentinel";
+        retained.rootBinding = sessionOnly.rootBinding;
+        const auto retainedBytes = serializeCredential(retained);
+        QVERIFY(!retainedBytes.isEmpty());
+        const auto retainedObject = QJsonDocument::fromJson(retainedBytes).object();
+        QCOMPARE(retainedObject.size(), 5);
+        QVERIFY(!retainedObject.contains(QStringLiteral("sessionStateBase64")));
+        QCOMPARE(parseCredential(retainedBytes).credential, retained);
+        const auto retainedReference = reference();
+        QCOMPARE(vault.write(retainedReference, retained, false, nullptr), VaultStatus::Ready);
+        QCOMPARE(vault.read(retainedReference, false, nullptr).credential, retained);
+
+        auto invalid = sessionOnly; invalid.password = "not-session-only";
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = retained; invalid.password.clear();
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = retained; invalid.password = QByteArray(1025, 'x');
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = retained; invalid.sessionState = "provider-confusion";
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = sessionOnly; invalid.sessionState.clear();
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = sessionOnly; invalid.sessionState = QByteArray(16385, 'x');
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = sessionOnly; invalid.sessionState += "password = obscured-secret\n";
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = sessionOnly; invalid.sessionState += "_auth_session = secret\n";
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = sessionOnly; invalid.rootBinding = QStringLiteral("https://www.icloud.com/drive");
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = sessionOnly; invalid.rootBinding = QStringLiteral("root/child");
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = sessionOnly; invalid.rootBinding = QStringLiteral("root child");
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = sessionOnly; invalid.refreshToken = "provider-confusion";
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = sessionOnly; invalid.clientId = QStringLiteral("provider-confusion");
+        QVERIFY(serializeCredential(invalid).isEmpty());
+        invalid = sessionOnly; invalid.authorities = {QStringLiteral("https://www.icloud.com")};
+        QVERIFY(serializeCredential(invalid).isEmpty());
+
+        auto malformed = object;
+        malformed[QStringLiteral("sessionStateBase64")] = QStringLiteral("!!!!");
+        QCOMPARE(parseCredential(QJsonDocument(malformed).toJson()).status,
+                 VaultStatus::Invalid);
+        malformed = retainedObject;
+        malformed[QStringLiteral("passwordBase64")] = QStringLiteral("A");
+        QCOMPARE(parseCredential(QJsonDocument(malformed).toJson()).status,
+                 VaultStatus::Invalid);
+        malformed = object;
+        malformed[QStringLiteral("accessToken")] = QStringLiteral("not-retained");
+        QCOMPARE(parseCredential(QJsonDocument(malformed).toJson()).status,
+                 VaultStatus::Invalid);
+        malformed = object;
+        malformed[QStringLiteral("provider")] = QStringLiteral("icloud-drive-reconnect-password");
+        QCOMPARE(parseCredential(QJsonDocument(malformed).toJson()).status,
+                 VaultStatus::Invalid);
+        malformed = retainedObject;
+        malformed[QStringLiteral("provider")] = QStringLiteral("icloud-drive-session");
+        QCOMPARE(parseCredential(QJsonDocument(malformed).toJson()).status,
+                 VaultStatus::Invalid);
+
+        const QByteArray combined = R"({"version":9,"provider":"icloud-drive","loginName":"person@example.test","passwordBase64":"c2VjcmV0","sessionStateBase64":"c2Vzc2lvbg==","rootBinding":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","retentionMode":"primary-password-retained"})";
+        QCOMPARE(parseCredential(combined).status, VaultStatus::Invalid);
+
+        const Credential legacy{QStringLiteral("legacy"), QByteArray("legacy-password")};
+        const auto parsedLegacy = parseCredential(serializeCredential(legacy));
+        QCOMPARE(parsedLegacy.status, VaultStatus::Ready);
+        QVERIFY(parsedLegacy.credential.sessionState.isEmpty());
+        QVERIFY(parsedLegacy.credential.rootBinding.isEmpty());
+        QCOMPARE(vault.removeAccount(sessionReference.accountId, false, nullptr),
+                 VaultStatus::Ready);
+        QCOMPARE(vault.removeAccount(retainedReference.accountId, false, nullptr),
+                 VaultStatus::Ready);
+    }
     void caldavEnvelopeHasCanonicalEndpointAndNoOAuthFields() {
         Credential credential{"calendar-user@example.test", "app-password-sentinel"};
         credential.providerId = "caldav";

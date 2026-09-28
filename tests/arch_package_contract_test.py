@@ -75,10 +75,13 @@ class ArchPackageContract(unittest.TestCase):
         for dependency in ("libsecret>=0.21", "openssl>=3.0"):
             self.assertIn(f"'{dependency}'", recipe)
         self.assertIn("gnome-keyring: persistent Secret Service vault", recipe)
+        self.assertIn("rclone=1.75.1: qualified experimental iCloud Drive service-validation", recipe)
         for suite in ("account-store", "accounts-provider", "accounts-service",
                       "accounts-client", "accounts-dbus", "accounts-eds-module", "credential-vault",
                       "google-crypto", "google-callback", "google-provider",
-                      "microsoft-crypto", "microsoft-provider", "fastmail-provider", "caldav-provider"):
+                      "microsoft-crypto", "microsoft-provider", "fastmail-provider", "caldav-provider",
+                      "proton-bridge-companion", "proton-drive-companion", "icloud-drive-adapter",
+                      "qml-online-accounts-basic"):
             self.assertIn(f"|{suite}|", recipe.replace("'^(", "|"))
 
     def test_login_is_an_inert_optional_component_with_guarded_removal(self):

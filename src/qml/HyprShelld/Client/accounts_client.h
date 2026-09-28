@@ -24,6 +24,7 @@ class AccountsClient final : public QObject {
     Q_PROPERTY(bool dropboxAvailable READ dropboxAvailable NOTIFY changed)
     Q_PROPERTY(bool protonMailAvailable READ protonMailAvailable NOTIFY changed)
     Q_PROPERTY(bool protonDriveAvailable READ protonDriveAvailable NOTIFY changed)
+    Q_PROPERTY(bool icloudDriveAvailable READ icloudDriveAvailable NOTIFY changed)
     Q_PROPERTY(bool caldavAvailable READ caldavAvailable NOTIFY changed)
     Q_PROPERTY(bool calendarSharingAvailable READ calendarSharingAvailable NOTIFY changed)
     Q_PROPERTY(int serviceModelVersion READ serviceModelVersion NOTIFY changed)
@@ -32,6 +33,8 @@ class AccountsClient final : public QObject {
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
     Q_PROPERTY(QString notice READ notice NOTIFY changed)
     Q_PROPERTY(QString operation READ operation NOTIFY changed)
+    Q_PROPERTY(QString icloudDriveChallenge READ icloudDriveChallenge NOTIFY changed)
+    Q_PROPERTY(QString icloudDriveChallengeHint READ icloudDriveChallengeHint NOTIFY changed)
     Q_PROPERTY(bool cancelling READ cancelling NOTIFY changed)
 public:
     explicit AccountsClient(QObject *parent = nullptr);
@@ -47,6 +50,7 @@ public:
     bool dropboxAvailable() const { return available_ && dropboxAvailable_; }
     bool protonMailAvailable() const { return available_ && protonMailAvailable_; }
     bool protonDriveAvailable() const { return available_ && protonDriveAvailable_; }
+    bool icloudDriveAvailable() const { return available_ && icloudDriveAvailable_; }
     bool caldavAvailable() const { return available_ && caldavAvailable_; }
     bool calendarSharingAvailable() const { return available_ && calendarSharingAvailable_; }
     int serviceModelVersion() const { return serviceModelVersion_; }
@@ -57,6 +61,8 @@ public:
     QString errorMessage() const { return error_; }
     QString notice() const { return notice_; }
     QString operation() const { return operation_; }
+    QString icloudDriveChallenge() const { return icloudDriveChallenge_; }
+    QString icloudDriveChallengeHint() const { return icloudDriveChallengeHint_; }
     bool cancelling() const { return cancellationRequested_; }
     void setActive(bool active);
     Q_INVOKABLE void refresh();
@@ -73,6 +79,10 @@ public:
                                             int smtpPort, const QString &smtpSecurity,
                                             const QString &certificateSha256);
     Q_INVOKABLE void beginProtonDriveFiles(const QString &reconnectAccountId = {});
+    Q_INVOKABLE void beginICloudDriveFiles(const QString &accountId, const QString &appleAccount,
+                                           const QString &primaryPassword, bool retainPrimaryPassword);
+    Q_INVOKABLE void submitICloudDriveChallenge(const QString &response);
+    Q_INVOKABLE void clearICloudDrivePrompt();
     Q_INVOKABLE void beginCalDav(const QString &provider, const QString &server, const QString &loginName,
                                 const QString &appPassword, const QString &reconnectAccountId = {});
     Q_INVOKABLE void connectCalendars(const QString &accountId, const QString &loginName = {}, const QString &appPassword = {});
@@ -100,6 +110,8 @@ signals:
 private slots:
     void snapshotChanged(const QString &json, const QDBusMessage &message);
     void authorizationRequired(const QString &requestId, const QString &url, const QDBusMessage &message);
+    void icloudDriveChallengeRequired(const QString &requestId, const QString &challenge,
+                                      const QString &hint, const QDBusMessage &message);
     void operationFinished(const QString &requestId, const QString &code, const QString &accountId,
                            const QDBusMessage &message);
 private:
@@ -125,6 +137,7 @@ private:
     bool dropboxAvailable_ = false;
     bool protonMailAvailable_ = false;
     bool protonDriveAvailable_ = false;
+    bool icloudDriveAvailable_ = false;
     bool caldavAvailable_ = false;
     bool calendarSharingAvailable_ = false;
     int serviceModelVersion_ = 0;
@@ -137,6 +150,8 @@ private:
     QString requestId_;
     QString operation_;
     QString operationProvider_;
+    QString icloudDriveChallenge_;
+    QString icloudDriveChallengeHint_;
     QString error_;
     QString notice_;
 };

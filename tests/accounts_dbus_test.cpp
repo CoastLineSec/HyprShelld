@@ -1,19 +1,31 @@
+#include "accountsd/account_store.h"
+#include "accountsd/accounts_service.h"
+#include "accountsd/credential_vault.h"
+#include "accountsd/icloud_drive_adapter.h"
+#include "accounts1_test_adaptor.h"
+
 #include <QDBusConnectionInterface>
 #include <QDBusMetaType>
 #include <QDBusObjectPath>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QDBusReply>
 #include <QDBusVirtualObject>
 #include <QDir>
 #include <QFileInfo>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMutex>
 #include <QProcess>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QUuid>
 #include <QXmlStreamReader>
 #include <QtTest>
+
+#include <memory>
 
 namespace {
 const QString service = QStringLiteral("org.hyprshelld.Accounts1");
@@ -51,6 +63,123 @@ public:
         return false;
     }
 };
+
+class FixtureVault final : public HyprShelld::Accounts::CredentialVault {
+public:
+    QMutex mutex;
+    QHash<QString, HyprShelld::Accounts::Credential> credentials;
+
+    static QString key(const HyprShelld::Accounts::CredentialReference &reference) {
+        return reference.accountId + u'/' + reference.generation;
+    }
+    HyprShelld::Accounts::VaultStatus ensureReady(bool, GCancellable *) override {
+        return HyprShelld::Accounts::VaultStatus::Ready;
+    }
+    HyprShelld::Accounts::VaultResult read(
+            const HyprShelld::Accounts::CredentialReference &reference,
+            bool, GCancellable *) override {
+        QMutexLocker lock(&mutex);
+        if (!credentials.contains(key(reference)))
+            return {HyprShelld::Accounts::VaultStatus::NotFound, {}};
+        return {HyprShelld::Accounts::VaultStatus::Ready, credentials.value(key(reference))};
+    }
+    HyprShelld::Accounts::VaultStatus write(
+            const HyprShelld::Accounts::CredentialReference &reference,
+            const HyprShelld::Accounts::Credential &credential,
+            bool, GCancellable *) override {
+        QMutexLocker lock(&mutex);
+        credentials.insert(key(reference), credential);
+        return HyprShelld::Accounts::VaultStatus::Ready;
+    }
+    HyprShelld::Accounts::VaultStatus remove(
+            const HyprShelld::Accounts::CredentialReference &reference,
+            bool, GCancellable *) override {
+        QMutexLocker lock(&mutex);
+        credentials.remove(key(reference));
+        return HyprShelld::Accounts::VaultStatus::Ready;
+    }
+    HyprShelld::Accounts::VaultStatus removeAccount(
+            const QString &accountId, bool, GCancellable *) override {
+        QMutexLocker lock(&mutex);
+        credentials.removeIf([&](const auto &entry) {
+            return entry.key().startsWith(accountId + u'/');
+        });
+        return HyprShelld::Accounts::VaultStatus::Ready;
+    }
+};
+
+QString heldExecutable(const QString &directory) {
+    const auto executable = QDir(directory).filePath(QStringLiteral("rclone-fixture"));
+    QFile file(executable);
+    const QByteArray contents("#!/bin/sh\nset -eu\nwhile :; do /usr/bin/sleep 1; done\n");
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)
+        || file.write(contents) != contents.size() || !file.flush()) return {};
+    file.close();
+    if (!QFile::setPermissions(executable, QFileDevice::ReadOwner
+            | QFileDevice::WriteOwner | QFileDevice::ExeOwner)) return {};
+    return executable;
+}
+
+struct ICloudFixture final {
+    HyprShelld::Accounts::AccountSnapshot snapshot;
+    HyprShelld::Accounts::CredentialReference primaryReference;
+    HyprShelld::Accounts::CredentialReference sessionReference;
+    HyprShelld::Accounts::CredentialReference passwordReference;
+    QString accountId;
+    QString appleAccount = QStringLiteral("fixture@example.test");
+};
+
+ICloudFixture icloudFixture() {
+    using namespace HyprShelld::Accounts;
+    ICloudFixture result;
+    result.accountId = uuid();
+    const auto grantId = uuid();
+    const auto connectionId = uuid();
+    result.primaryReference = {result.accountId, uuid()};
+    result.sessionReference = {result.accountId, uuid()};
+    result.passwordReference = {result.accountId, uuid()};
+    const auto checked = QDateTime::currentDateTimeUtc();
+    const QString server = QStringLiteral("https://caldav.icloud.com");
+    const QString principal = server + QStringLiteral("/principals/fixture/");
+    const QString home = server + QStringLiteral("/calendars/fixture/");
+    result.snapshot.accounts.append({result.accountId, QStringLiteral("icloud"), server,
+        principal, QStringLiteral("Fixture"), grantId, checked, false, false});
+    result.snapshot.grants.append({grantId, result.accountId,
+        QStringLiteral("caldav-password"), result.primaryReference, {}, {}, false});
+    ServiceConnection connection;
+    connection.id = connectionId;
+    connection.accountId = result.accountId;
+    connection.kind = QStringLiteral("calendar");
+    connection.adapter = QStringLiteral("caldav");
+    connection.grantIds = {grantId};
+    connection.lastCheckedUtc = checked;
+    connection.calendar = CalendarServiceDetails{server, principal, home,
+        {{home + QStringLiteral("personal/"), QStringLiteral("Personal")}}};
+    result.snapshot.serviceConnections.append(connection);
+    result.snapshot.consumerBindings.append({uuid(), result.accountId, connectionId,
+        QStringLiteral("eds-calendar"), false, {}});
+    const auto filesGrantId = uuid();
+    AuthorizationGrant filesGrant{filesGrantId, result.accountId,
+        QStringLiteral("icloud-drive-session"), result.sessionReference, {}, {}, false};
+    filesGrant.roles = {QStringLiteral("files")};
+    result.snapshot.grants.append(filesGrant);
+    ServiceConnection files;
+    files.id = uuid();
+    files.accountId = result.accountId;
+    files.kind = QStringLiteral("files");
+    files.adapter = QStringLiteral("rclone-icloud-drive");
+    files.grantIds = {filesGrantId};
+    files.lastCheckedUtc = checked;
+    files.experimental = ExperimentalServiceDetails{QStringLiteral("1.75.1"),
+        QString(64, u'b'), QStringLiteral("iCloud Drive"),
+        QStringLiteral("hyprshelld-secret-service"),
+        QStringLiteral("apple-account-verified"),
+        QStringLiteral("primary-password-retained"),
+        {QStringLiteral("drive-service-validation")},
+        result.passwordReference.generation};
+    result.snapshot.serviceConnections.append(files);
+    return result;
+}
 }
 
 class AccountsSignalReceiver final : public QObject {
@@ -60,9 +189,13 @@ public slots:
         emit operation(id, code, accountId);
     }
     void authorization(const QString &id, const QString &url) { emit browser(id, url); }
+    void icloudChallenge(const QString &id, const QString &challenge, const QString &hint) {
+        emit driveChallenge(id, challenge, hint);
+    }
 signals:
     void operation(const QString &id, const QString &code, const QString &accountId);
     void browser(const QString &id, const QString &url);
+    void driveChallenge(const QString &id, const QString &challenge, const QString &hint);
 };
 
 class AccountsDbusTest final : public QObject {
@@ -93,7 +226,9 @@ class AccountsDbusTest final : public QObject {
         return connection.connect(service, path, service, "OperationFinished", receiver,
                                   SLOT(finished(QString,QString,QString))) &&
                connection.connect(service, path, service, "AuthorizationRequired", receiver,
-                                  SLOT(authorization(QString,QString)));
+                                  SLOT(authorization(QString,QString))) &&
+               connection.connect(service, path, service, "ICloudDriveChallenge", receiver,
+                                  SLOT(icloudChallenge(QString,QString,QString)));
     }
     void installHeldVault() {
         QVERIFY(!bus_.interface()->isServiceRegistered(vaultService).value());
@@ -159,8 +294,8 @@ private slots:
             } else if (xml.isEndElement() && xml.name() == u"interface") currentInterface.clear();
         }
         QVERIFY(!xml.hasError());
-        QCOMPARE(methods, QSet<QString>({"GetSnapshot", "BeginNextcloud", "BeginGoogle", "BeginMicrosoft", "BeginFastmail", "BeginServiceAuthorization", "BeginDropboxFiles", "BeginProtonBridgeEmail", "BeginProtonDriveFiles", "BeginCalDav", "ConnectCalendars", "CheckCalendars", "DisconnectCalendars", "BeginMailPassword", "CheckEmail", "DisconnectEmail", "ConnectFiles", "CheckFiles", "DisconnectFiles", "CheckAccount", "SetCalendarSharing", "RequestCalendarAuthentication", "RemoveAccount", "Cancel"}));
-        QCOMPARE(signalNames, QSet<QString>({"SnapshotChanged", "AuthorizationRequired", "OperationFinished"}));
+        QCOMPARE(methods, QSet<QString>({"GetSnapshot", "BeginNextcloud", "BeginGoogle", "BeginMicrosoft", "BeginFastmail", "BeginServiceAuthorization", "BeginDropboxFiles", "BeginProtonBridgeEmail", "BeginProtonDriveFiles", "BeginICloudDriveFiles", "SubmitICloudDriveChallenge", "BeginCalDav", "ConnectCalendars", "CheckCalendars", "DisconnectCalendars", "BeginMailPassword", "CheckEmail", "DisconnectEmail", "ConnectFiles", "CheckFiles", "DisconnectFiles", "CheckAccount", "SetCalendarSharing", "RequestCalendarAuthentication", "RemoveAccount", "Cancel"}));
+        QCOMPARE(signalNames, QSet<QString>({"SnapshotChanged", "AuthorizationRequired", "ICloudDriveChallenge", "OperationFinished"}));
         QVERIFY(properties.isEmpty());
         QCOMPARE(arguments["GetSnapshot"], QStringList({"s:out"}));
         QCOMPARE(arguments["BeginNextcloud"], QStringList({"s:in", "s:in", "s:in", "b:out"}));
@@ -178,6 +313,13 @@ private slots:
             "smtpSecurity", "certificateSha256", "accepted"}));
         QCOMPARE(arguments["BeginProtonDriveFiles"], QStringList({"s:in", "s:in", "b:out"}));
         QCOMPARE(argumentNames["BeginProtonDriveFiles"], QStringList({"requestId", "reconnectAccountId", "accepted"}));
+        QCOMPARE(arguments["BeginICloudDriveFiles"],
+            QStringList({"s:in", "s:in", "s:in", "s:in", "b:in", "b:out"}));
+        QCOMPARE(argumentNames["BeginICloudDriveFiles"], QStringList({"requestId", "accountId",
+            "appleAccount", "primaryPassword", "retainPrimaryPassword", "accepted"}));
+        QCOMPARE(arguments["SubmitICloudDriveChallenge"], QStringList({"s:in", "s:in", "b:out"}));
+        QCOMPARE(argumentNames["SubmitICloudDriveChallenge"],
+            QStringList({"requestId", "response", "accepted"}));
         QCOMPARE(arguments["BeginCalDav"], QStringList({"s:in", "s:in", "s:in", "s:in", "s:in", "s:in", "b:out"}));
         QCOMPARE(arguments["ConnectCalendars"], QStringList({"s:in", "s:in", "s:in", "s:in", "b:out"}));
         QCOMPARE(arguments["CheckCalendars"], QStringList({"s:in", "s:in", "b:out"}));
@@ -204,14 +346,17 @@ private slots:
         QCOMPARE(arguments["Cancel"], QStringList({"s:in", "b:out"}));
         QCOMPARE(arguments["SnapshotChanged"], QStringList({"s:"}));
         QCOMPARE(arguments["AuthorizationRequired"], QStringList({"s:", "s:"}));
+        QCOMPARE(arguments["ICloudDriveChallenge"], QStringList({"s:", "s:", "s:"}));
+        QCOMPARE(argumentNames["ICloudDriveChallenge"],
+            QStringList({"requestId", "challenge", "hint"}));
         QCOMPARE(arguments["OperationFinished"], QStringList({"s:", "s:", "s:"}));
         for (const auto &member : {"operationCompleted", "authorizationRequested", "loginAuthenticated"})
             QVERIFY(!reply.value().contains(member));
         const auto first = snapshot();
         QCOMPARE(first.value("version").toInt(), 1);
-        QCOMPARE(first.value("serviceModelVersion").toInt(), 4);
+        QCOMPARE(first.value("serviceModelVersion").toInt(), 5);
         for (const auto &key : {"googleAvailable", "microsoftAvailable", "fastmailAvailable", "dropboxAvailable",
-                 "protonMailAvailable", "protonDriveAvailable"})
+                 "protonMailAvailable", "protonDriveAvailable", "icloudDriveAvailable"})
             QVERIFY(first.value(key).isBool());
         QVERIFY(first.value("accounts").toArray().isEmpty());
         QVERIFY(!first.value("busy").toBool());
@@ -247,6 +392,7 @@ private slots:
                  {"ConnectFiles", {invalidId, "", "fastmail", "", "user", "private-secret"}},
                  {"CheckFiles", {uuid(), uuid()}},
                  {"DisconnectFiles", {uuid(), uuid()}},
+                 {"SubmitICloudDriveChallenge", {uuid(), "123456"}},
                  {"CheckAccount", {uuid(), uuid()}}, {"RemoveAccount", {uuid(), uuid()}}}) {
             const auto reply = invoke(request.first, request.second);
             QCOMPARE(reply.type(), QDBusMessage::ErrorMessage);
@@ -289,6 +435,28 @@ private slots:
 
         QCOMPARE(browser.size(), 0); QCOMPARE(finished.size(), 0);
         QCOMPARE(snapshot(), before); QVERIFY(!QFileInfo::exists(registry()));
+    }
+
+    void icloudDriveMethodsFailClosedBeforeAnyAccountOrSecretSideEffect() {
+        QSignalSpy challenge(&ownerSignals_, &AccountsSignalReceiver::driveChallenge);
+        QSignalSpy leaked(&observerSignals_, &AccountsSignalReceiver::driveChallenge);
+        QSignalSpy finished(&ownerSignals_, &AccountsSignalReceiver::operation);
+        const auto before = snapshot();
+        const auto begin = invoke("BeginICloudDriveFiles", {QStringLiteral("invalid-private-sentinel"),
+            uuid(), QStringLiteral("fixture@example.test"), QStringLiteral("private-secret"), false});
+        QCOMPARE(begin.type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(begin.errorName(), service + (before.value("icloudDriveAvailable").toBool()
+            ? ".Error.InvalidRequest" : ".Error.ProviderUnavailable"));
+        QVERIFY(!begin.errorMessage().contains(QStringLiteral("private")));
+        const auto response = invoke("SubmitICloudDriveChallenge", {uuid(), QStringLiteral("private-secret")});
+        QCOMPARE(response.type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(response.errorName(), service + QStringLiteral(".Error.InvalidRequest"));
+        QVERIFY(!response.errorMessage().contains(QStringLiteral("private")));
+        QCOMPARE(challenge.size(), 0);
+        QCOMPARE(leaked.size(), 0);
+        QCOMPARE(finished.size(), 0);
+        QCOMPARE(snapshot(), before);
+        QVERIFY(!QFileInfo::exists(registry()));
     }
 
     void unconfiguredGoogleNeverOpensVaultOrBrowser_data() {
@@ -351,6 +519,101 @@ private slots:
         QVERIFY(!bus_.interface()->isServiceRegistered(vaultService).value());
         QVERIFY(!QFileInfo::exists(registry()));
         QVERIFY(!snapshot().value("busy").toBool());
+    }
+
+    void icloudDriveChallengeIsUnicastToItsInitiatingConnection() {
+        using namespace HyprShelld;
+        using namespace HyprShelld::Accounts;
+        const QString fixtureConnectionName = QStringLiteral("accounts-icloud-challenge-service");
+        const QString fixtureService = QStringLiteral("org.hyprshelld.AccountsChallengeTest");
+        auto fixtureBus = QDBusConnection::connectToBus(
+            QDBusConnection::SessionBus, fixtureConnectionName);
+        QVERIFY(fixtureBus.isConnected());
+        QVERIFY(fixtureBus.registerService(fixtureService));
+        QTemporaryDir fixtureDirectory(
+            QDir::currentPath() + QStringLiteral("/accounts-icloud-dbus-XXXXXX"));
+        QVERIFY(fixtureDirectory.isValid());
+        const auto fixture = icloudFixture();
+        const auto fixtureRegistry = fixtureDirectory.filePath(QStringLiteral("accounts.json"));
+        QCOMPARE(AccountStore(fixtureRegistry).save(fixture.snapshot), StoreStatus::Ready);
+        auto vault = std::make_shared<FixtureVault>();
+        Credential primary{fixture.appleAccount, QByteArrayLiteral("app-specific-password")};
+        primary.providerId = QStringLiteral("caldav");
+        primary.issuer = QStringLiteral("https://caldav.icloud.com");
+        vault->credentials.insert(FixtureVault::key(fixture.primaryReference), primary);
+        Credential session;
+        session.providerId = QStringLiteral("icloud-drive-session");
+        session.loginName = fixture.appleAccount;
+        session.sessionState = QByteArrayLiteral(
+            "[hsd-icloud]\ntype = iclouddrive\ntrust_token = private-session\n");
+        session.rootBinding = QString(64, u'c');
+        vault->credentials.insert(FixtureVault::key(fixture.sessionReference), session);
+        Credential password;
+        password.providerId = QStringLiteral("icloud-drive-reconnect-password");
+        password.loginName = fixture.appleAccount;
+        password.password = QByteArrayLiteral("private-retained-password");
+        password.rootBinding = session.rootBinding;
+        vault->credentials.insert(FixtureVault::key(fixture.passwordReference), password);
+        const auto executable = heldExecutable(fixtureDirectory.path());
+        QVERIFY(!executable.isEmpty());
+        ICloudDriveAdapter adapter(executable);
+        QVERIFY(adapter.availability().available);
+
+        AccountsSignalReceiver initiatingSignals;
+        AccountsSignalReceiver observingSignals;
+        QVERIFY(bus_.connect(fixtureService, path, service, "ICloudDriveChallenge",
+            &initiatingSignals, SLOT(icloudChallenge(QString,QString,QString))));
+        QVERIFY(observer_.connect(fixtureService, path, service, "ICloudDriveChallenge",
+            &observingSignals, SLOT(icloudChallenge(QString,QString,QString))));
+        QSignalSpy received(&initiatingSignals, &AccountsSignalReceiver::driveChallenge);
+        QSignalSpy leaked(&observingSignals, &AccountsSignalReceiver::driveChallenge);
+
+        {
+            AccountsService fixtureAccounts(fixtureBus, fixtureRegistry, vault,
+                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                std::shared_ptr<MailProbe>{}, nullptr, nullptr, nullptr, nullptr, &adapter);
+            Accounts1TestAdaptor adaptor(&fixtureAccounts);
+            QVERIFY(fixtureBus.registerObject(path, &fixtureAccounts,
+                QDBusConnection::ExportAdaptors));
+            const auto invokeFixture = [&](const QString &method, const QVariantList &arguments) {
+                auto request = QDBusMessage::createMethodCall(
+                    fixtureService, path, service, method);
+                request.setArguments(arguments);
+                return bus_.asyncCall(request, 2000);
+            };
+            QDBusPendingCallWatcher snapshotCall(invokeFixture("GetSnapshot", {}));
+            QTRY_VERIFY(snapshotCall.isFinished());
+            const QDBusPendingReply<QString> snapshotReply = snapshotCall;
+            QVERIFY(snapshotReply.isValid());
+            const auto publicSnapshot = snapshotReply.value();
+            QVERIFY(!publicSnapshot.contains(fixture.passwordReference.generation));
+            QVERIFY(!publicSnapshot.contains(session.rootBinding));
+            QVERIFY(!publicSnapshot.contains(QStringLiteral("private-retained-password")));
+            QVERIFY(!publicSnapshot.contains(QStringLiteral("retainedPasswordGeneration")));
+            const auto id = uuid();
+            QDBusPendingCallWatcher beginCall(invokeFixture("BeginICloudDriveFiles",
+                {id, fixture.accountId, fixture.appleAccount,
+                 QStringLiteral("primary-account-password"), false}));
+            QTRY_VERIFY(beginCall.isFinished());
+            const QDBusPendingReply<bool> accepted = beginCall;
+            QVERIFY2(accepted.isValid(), qPrintable(accepted.error().message()));
+            QVERIFY(accepted.value());
+            QTRY_VERIFY(adapter.busy());
+            emit adapter.challengeRequested({ICloudDriveChallengeKind::TwoFactor, true});
+            QTRY_COMPARE(received.size(), 1);
+            QCOMPARE(received.constFirst(), QVariantList({id,
+                QStringLiteral("two-factor"), QStringLiteral("sms-available")}));
+            QTest::qWait(50);
+            QCOMPARE(leaked.size(), 0);
+            QDBusPendingCallWatcher cancelCall(invokeFixture("Cancel", {id}));
+            QTRY_VERIFY(cancelCall.isFinished());
+            const QDBusPendingReply<bool> cancelled = cancelCall;
+            QVERIFY(cancelled.isValid() && cancelled.value());
+            QTRY_VERIFY(!adapter.busy());
+            fixtureBus.unregisterObject(path);
+        }
+        QVERIFY(fixtureBus.unregisterService(fixtureService));
+        QDBusConnection::disconnectFromBus(fixtureConnectionName);
     }
 
     void foreignCancellationCannotStopAnOwnersVaultRequest() {

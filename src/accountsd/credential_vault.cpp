@@ -94,6 +94,20 @@ bool validPasswordPair(const Credential &credential, bool colonAllowed,
         && validPasswordText(password, 4096, true) && password.toUtf8() == credential.password;
 }
 
+bool validICloudSessionState(const QByteArray &state)
+{
+    if (state.isEmpty() || state.size() > 16384 || state.contains('\0')
+        || QString::fromUtf8(state).toUtf8() != state) return false;
+    for (const auto &line : QString::fromUtf8(state).split(u'\n')) {
+        const auto separator = line.indexOf(u'=');
+        if (separator < 0) continue;
+        const auto key = line.first(separator).trimmed();
+        if (key == QStringLiteral("password") || key == QStringLiteral("_auth_session"))
+            return false;
+    }
+    return true;
+}
+
 bool validMailAuthority(const QString &authority)
 {
     if (authority.size() > 1024) return false;
@@ -137,6 +151,27 @@ Attributes attributes(const QString &account, const QString &generation = {})
 
 bool validCredential(const Credential &credential)
 {
+    if (credential.providerId == "icloud-drive-session") {
+        if (!credential.clientId.isEmpty() || !credential.identity.isEmpty()
+            || !credential.refreshToken.isEmpty() || !credential.dpopKey.isEmpty()
+            || !credential.nonce.isEmpty() || !credential.oidcNonce.isEmpty()
+            || !credential.issuer.isEmpty() || !credential.authorities.isEmpty()
+            || !validPasswordText(credential.loginName, 1024, false)
+            || !credential.password.isEmpty()
+            || !validICloudSessionState(credential.sessionState)
+            || !validExperimentalAccountBinding(credential.rootBinding)) return false;
+        return true;
+    }
+    if (credential.providerId == "icloud-drive-reconnect-password") {
+        return credential.clientId.isEmpty() && credential.identity.isEmpty()
+            && credential.refreshToken.isEmpty() && credential.dpopKey.isEmpty()
+            && credential.nonce.isEmpty() && credential.oidcNonce.isEmpty()
+            && credential.issuer.isEmpty() && credential.authorities.isEmpty()
+            && credential.sessionState.isEmpty()
+            && validExperimentalAccountBinding(credential.rootBinding)
+            && validPasswordPair(credential, false, 1024);
+    }
+    if (!credential.sessionState.isEmpty() || !credential.rootBinding.isEmpty()) return false;
     if (credential.providerId == "dropbox") {
         static const QRegularExpression identityPattern(QStringLiteral("\\Adbid:[A-Za-z0-9_-]{1,255}\\z"));
         if (!credential.loginName.isEmpty() || !credential.password.isEmpty()
@@ -381,6 +416,40 @@ VaultResult parseCredential(const QByteArray &bytes)
     const auto parsed = Components::parseStrictJsonObject(bytes, {32768, 2});
     if (!parsed) return {VaultStatus::Invalid, {}};
     const auto &object = *parsed.value;
+    if (object.value("version") == QJsonValue(9)) {
+        const auto provider = object.value("provider");
+        if (object.size() != 5 || !provider.isString()
+            || !object.value("loginName").isString()
+            || !object.value("rootBinding").isString())
+            return {VaultStatus::Invalid, {}};
+        Credential credential;
+        credential.providerId = provider.toString();
+        credential.loginName = object.value("loginName").toString();
+        credential.rootBinding = object.value("rootBinding").toString();
+        if (credential.providerId == QStringLiteral("icloud-drive-session")) {
+            if (!object.value("sessionStateBase64").isString()
+                || object.contains("passwordBase64")) return {VaultStatus::Invalid, {}};
+            const auto encoded = object.value("sessionStateBase64").toString().toLatin1();
+            const auto decoded = QByteArray::fromBase64Encoding(
+                encoded, QByteArray::AbortOnBase64DecodingErrors);
+            if (!decoded || decoded.decoded.toBase64() != encoded)
+                return {VaultStatus::Invalid, {}};
+            credential.sessionState = decoded.decoded;
+        } else if (credential.providerId == QStringLiteral("icloud-drive-reconnect-password")) {
+            if (!object.value("passwordBase64").isString()
+                || object.contains("sessionStateBase64")) return {VaultStatus::Invalid, {}};
+            const auto encoded = object.value("passwordBase64").toString().toLatin1();
+            const auto decoded = QByteArray::fromBase64Encoding(
+                encoded, QByteArray::AbortOnBase64DecodingErrors);
+            if (!decoded || decoded.decoded.toBase64() != encoded)
+                return {VaultStatus::Invalid, {}};
+            credential.password = decoded.decoded;
+        } else {
+            return {VaultStatus::Invalid, {}};
+        }
+        return validCredential(credential) ? VaultResult{VaultStatus::Ready, credential}
+                                           : VaultResult{VaultStatus::Invalid, {}};
+    }
     if (object.value("version") == QJsonValue(8)) {
         if (object.size() != 6 || object.value("provider") != QJsonValue("dropbox"))
             return {VaultStatus::Invalid, {}};
@@ -491,7 +560,17 @@ QByteArray serializeCredential(const Credential &credential)
 {
     if (!validCredential(credential)) return {};
     QJsonObject object;
-    if (credential.providerId == "dropbox") {
+    if (credential.providerId == "icloud-drive-session") {
+        object = {{"version", 9}, {"provider", "icloud-drive-session"},
+            {"loginName", credential.loginName},
+            {"sessionStateBase64", QString::fromLatin1(credential.sessionState.toBase64())},
+            {"rootBinding", credential.rootBinding}};
+    } else if (credential.providerId == "icloud-drive-reconnect-password") {
+        object = {{"version", 9}, {"provider", "icloud-drive-reconnect-password"},
+            {"loginName", credential.loginName},
+            {"passwordBase64", QString::fromLatin1(credential.password.toBase64())},
+            {"rootBinding", credential.rootBinding}};
+    } else if (credential.providerId == "dropbox") {
         object = {{"version", 8}, {"provider", "dropbox"}, {"clientId", credential.clientId},
             {"identity", credential.identity}, {"refreshToken", QString::fromUtf8(credential.refreshToken)},
             {"issuer", credential.issuer}};

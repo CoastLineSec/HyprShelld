@@ -15,6 +15,8 @@ FocusScope {
     property bool protonDriveAvailable: false
     property bool caldavAvailable: false
     property bool standardsAvailable: false
+    property bool experimentalServicesAvailable: false
+    property bool icloudDriveAvailable: false
     readonly property var providers: ["nextcloud", "google", "microsoft", "fastmail", "icloud", "yahoo", "mailbox", "synology", "custom", "caldav", "dropbox", "proton"]
     readonly property var names: [qsTr("Nextcloud"), qsTr("Google"), qsTr("Microsoft"), qsTr("Fastmail"), qsTr("iCloud"), qsTr("Yahoo"), qsTr("mailbox.org"), qsTr("Synology NAS"), qsTr("Custom server"), qsTr("CalDAV"), qsTr("Dropbox"), qsTr("Proton")]
     readonly property string currentText: names[currentIndex] || ""
@@ -32,7 +34,8 @@ FocusScope {
         if (provider === "fastmail") return fastmailAvailable || caldavAvailable || standardsAvailable;
         if (provider === "dropbox") return dropboxAvailable;
         if (provider === "proton") return protonMailAvailable || protonDriveAvailable;
-        if (provider === "icloud" || provider === "yahoo") return caldavAvailable || standardsAvailable;
+        if (provider === "icloud") return caldavAvailable || standardsAvailable;
+        if (provider === "yahoo") return caldavAvailable || standardsAvailable;
         if (provider === "mailbox" || provider === "synology") return standardsAvailable;
         if (provider === "custom") return standardsAvailable || caldavAvailable;
         return caldavAvailable;
@@ -54,7 +57,13 @@ FocusScope {
         if (provider === "proton") return protonMailAvailable && protonDriveAvailable
             ? qsTr("Mail Bridge or Drive CLI")
             : protonMailAvailable ? qsTr("Mail Bridge") : qsTr("Drive CLI");
-        if (provider === "icloud" || provider === "yahoo")
+        if (provider === "icloud") {
+            if (experimentalServicesAvailable)
+                return qsTr("Calendar, email, or Experimental Drive");
+            return standardsAvailable && caldavAvailable ? qsTr("Calendar or email")
+                : standardsAvailable ? qsTr("Email app password") : qsTr("Calendar app password");
+        }
+        if (provider === "yahoo")
             return standardsAvailable && caldavAvailable ? qsTr("Calendar or email")
                 : standardsAvailable ? qsTr("Email app password") : qsTr("Calendar app password");
         if (provider === "mailbox") return qsTr("Email or files");
@@ -81,6 +90,9 @@ FocusScope {
                 : qsTr("Connect Calendar with a dedicated app password");
         if (provider === "dropbox") return qsTr("Connect Files with a dedicated provider authorization");
         if (provider === "proton") return qsTr("Link an existing official companion without copying its cloud session");
+        if (provider === "icloud" && experimentalServicesAvailable) return icloudDriveAvailable
+            ? qsTr("Connect Calendar or Email first, then add experimental iCloud Drive from the saved account. Drive uses a separate primary-password and two-factor flow.")
+            : qsTr("Connect Calendar or Email first. Experimental iCloud Drive then requires exactly rclone 1.75.1 at /usr/bin/rclone; Calendar and Email remain independent.");
         if (provider === "icloud" || provider === "yahoo") return standardsAvailable && caldavAvailable
             ? qsTr("Choose Calendar or Email with a dedicated app password")
             : standardsAvailable ? qsTr("Connect Email with a dedicated app password")

@@ -161,6 +161,29 @@ TestCase {
         value[kind] = common;
         return value;
     }
+    function iCloudDriveAccount(connected = false, readiness = "ready", rtl = false) {
+        const linked = service({providerCapability: "conditional", implementation: "experimental",
+            readiness: readiness, authorization: connected ? "authorized" : "not-authorized",
+            validation: connected ? "valid" : "not-checked",
+            lastValidated: connected ? "2026-09-27T16:32:00.000Z" : ""});
+        const value = {id: "icloud-drive", provider: "icloud", server: "https://caldav.icloud.com",
+            identity: "sample@example.invalid", displayName: rtl ? "حساب آي كلاود" : "Sample iCloud",
+            status: "saved", lastChecked: "2026-09-27T16:30:00.000Z", busy: false,
+            removalPending: false, calendarOnly: true,
+            services: {calendar: service({providerCapability: "available", implementation: "implemented",
+                    readiness: "ready", authorization: "authorized", validation: "valid",
+                    lastValidated: "2026-09-27T16:30:00.000Z", consumerState: "off"}),
+                email: service({providerCapability: "available", implementation: "implemented",
+                    readiness: "ready", authorization: "not-authorized", validation: "not-checked"}),
+                files: linked}};
+        if (connected) value.files = {connectionMethod: "experimental-adapter",
+            adapter: "rclone-icloud-drive", version: "1.75.1", resourceId: "a".repeat(64),
+            displayName: "iCloud Drive", credentialOwner: "hyprshelld-secret-service",
+            accountBinding: "apple-account-verified", retentionMode: "session-only",
+            authorizedOperations: ["drive-service-validation"],
+            lastChecked: "2026-09-27T16:32:00.000Z"};
+        return value;
+    }
     function test_capture_data() {
         const rows = [];
         for (const mode of ["light", "dark"])
@@ -176,7 +199,9 @@ TestCase {
                 "v3-fastmail-consent", "v3-dropbox-choose", "v3-dropbox-review", "v3-dropbox-unavailable",
                 "v3-dropbox-disconnect", "v4-proton-choose", "v4-proton-mail", "v4-proton-mail-unavailable",
                 "v4-proton-drive", "v4-proton-drive-unavailable", "v4-proton-mail-details",
-                "v4-proton-drive-details", "v4-proton-mail-disconnect", "v4-proton-disconnect"])
+                "v4-proton-drive-details", "v4-proton-mail-disconnect", "v4-proton-disconnect",
+                "v5-icloud-connect", "v5-icloud-challenge", "v5-icloud-adp", "v5-icloud-details",
+                "v5-icloud-unavailable", "v5-icloud-disconnect"])
                 for (const rtl of [false, true])
                     rows.push({tag: mode + "-" + state + (rtl ? "-rtl" : "-ltr"), mode, state, rtl});
         return rows;
@@ -197,7 +222,9 @@ TestCase {
         const standardsState = ["standards-overview", "standards-choose", "email-connect", "email-separate", "email-details",
             "files-connect", "files-nextcloud", "files-details", "service-disconnect"].indexOf(data.state) >= 0;
         const companionState = data.state.indexOf("v4-proton-") === 0;
-        window.page.serviceModelVersion = companionState ? 4 : data.state.indexOf("v3-") === 0 ? 3 : standardsState ? 2 : 1;
+        const experimentalState = data.state.indexOf("v5-icloud-") === 0;
+        window.page.serviceModelVersion = experimentalState ? 5 : companionState ? 4
+            : data.state.indexOf("v3-") === 0 ? 3 : standardsState ? 2 : 1;
         if (data.state !== "empty") window.page.accounts = [{
             id: "example", provider: "nextcloud", identity: data.rtl ? "مستخدم-تجريبي" : "sample-user",
             displayName: data.rtl ? "حساب تجريبي" : "Sample User", server: "https://cloud.example.com/nextcloud",
@@ -283,8 +310,44 @@ TestCase {
                 window.page.accounts = [protonAccount("files", data.rtl)];
             else window.page.accounts = [];
         }
+        if (experimentalState) {
+            const connected = data.state === "v5-icloud-details"
+                || data.state === "v5-icloud-disconnect";
+            const readiness = data.state === "v5-icloud-unavailable"
+                ? "dependency-unavailable" : "ready";
+            window.page.icloudDriveAvailable = data.state !== "v5-icloud-unavailable";
+            window.page.accounts = [iCloudDriveAccount(connected, readiness, data.rtl)];
+        }
         waitForRendering(window.page); wait(100);
-        if (companionState) {
+        if (experimentalState) {
+            if (data.state === "v5-icloud-details") {
+                const scroll = findChild(window, "onlineAccountsScroll");
+                const card = findChild(window, "onlineAccountsFilesService");
+                scroll.contentItem.contentY = Math.max(0,
+                    card.mapToItem(scroll.contentItem.contentItem, 0, 0).y - 48);
+            } else if (data.state === "v5-icloud-disconnect") {
+                window.page.requestServiceDisconnect("files");
+                tryCompare(findChild(window, "onlineAccountsServiceDisconnectDialog"), "opened", true);
+            } else {
+                window.page.openFiles(window.page.accounts[0]);
+                const dialog = findChild(window, "onlineAccountsICloudDriveDialog");
+                tryCompare(dialog, "opened", true);
+                if (data.state === "v5-icloud-connect") {
+                    findChild(window, "onlineAccountsICloudDrivePrimaryPassword").text =
+                        "synthetic-primary-password";
+                    findChild(window, "onlineAccountsICloudDriveRetainPassword").checked = true;
+                } else if (data.state === "v5-icloud-challenge") {
+                    window.page.operation = "connect-icloud-files";
+                    window.page.busy = true;
+                    window.page.icloudDriveChallenge = "two-factor";
+                    window.page.icloudDriveChallengeHint = "sms-available";
+                    findChild(window, "onlineAccountsICloudDriveChallenge").text = "123456";
+                } else if (data.state === "v5-icloud-adp") {
+                    window.page.icloudDriveChallenge = "adp";
+                    window.page.icloudDriveChallengeHint = "";
+                }
+            }
+        } else if (companionState) {
             if (data.state === "v4-proton-choose" || data.state === "v4-proton-mail"
                     || data.state === "v4-proton-mail-unavailable" || data.state === "v4-proton-drive"
                     || data.state === "v4-proton-drive-unavailable") {

@@ -3,9 +3,10 @@
 [User guide](index.md) · [Settings basics](settings.md)
 
 Connect an existing account in **Settings → Online Accounts**.
-HyprShelld verifies the account and retains its sign-in credential securely on
-this computer. You can connect several accounts, including accounts on different
-Nextcloud servers.
+HyprShelld verifies the connection and securely retains the credentials or
+service references it owns on this computer. Companion-managed services keep
+their sign-in state with their companion. You can connect several accounts,
+including accounts on different Nextcloud servers.
 
 Choose a provider card, then choose the service you want and review its access
 before connecting. Account identity, Calendar, Email and Files are independent:
@@ -13,7 +14,7 @@ before connecting. Account identity, Calendar, Email and Files are independent:
 | Provider | Account / Calendar | Email | Files |
 | --- | --- | --- | --- |
 | Nextcloud | Browser sign-in; saved accounts can discover CalDAV calendars. | Explicit IMAP and SMTP servers for the actual mailbox host. | WebDAV root check using the retained Nextcloud authorization. |
-| Apple / iCloud | CalDAV with an app-specific password. | Fixed iCloud IMAP/SMTP endpoints with an app-specific password. | iCloud Drive is not connected. |
+| Apple / iCloud | CalDAV with an app-specific password. | Fixed iCloud IMAP/SMTP endpoints with an app-specific password. | Experimental iCloud Drive adapter with a separately authorized, service-validation-only session. |
 | Yahoo | CalDAV with an app password. | Fixed Yahoo IMAP/SMTP endpoints with an app password. | Yahoo Files is not offered. |
 | Fastmail | CalDAV app password, or optional browser account sign-in. | A saved browser account can authorize JMAP Mail, or use fixed IMAP/SMTP endpoints with an app password. | Fixed Fastmail Files WebDAV root with an app password. |
 | mailbox.org | Use Custom CalDAV when the account exposes a compatible Calendar endpoint. | Fixed mailbox.org IMAP/SMTP endpoints. | Fixed mailbox.org WebDAV root. |
@@ -80,6 +81,17 @@ Email endpoint checks use Evolution Data Server's Camel library. This is a
 protocol dependency, not the Evolution Mail application, and connecting Email
 does not create a mail cache. WebDAV Files checks use the account service's
 bounded HTTPS client and do not require or create a desktop filesystem mount.
+
+Experimental iCloud Drive additionally requires the exact qualified
+**rclone 1.75.1** executable at `/usr/bin/rclone`. HyprShelld uses a private,
+temporary configuration and cache under a verified private, memory-backed
+per-user runtime directory for each bounded adapter operation. It has no
+ordinary `/tmp` or disk-directory fallback and never reads, changes or imports
+your normal rclone configuration. If the runtime directory is unavailable or
+unsafe, the adapter fails closed. Installing rclone does not connect Apple
+access by itself. See
+[Connect experimental iCloud Drive](#connect-experimental-icloud-drive) before
+entering an Apple Account password.
 
 Proton Email and Files are optional companion connections. Install and sign in
 to Proton's official Bridge or Drive CLI yourself before linking it in Settings.
@@ -151,7 +163,8 @@ Use your Apple Account identifier and an
 Generating one requires two-factor authentication on the Apple Account. Changing
 or resetting the main account password revokes app-specific passwords; reconnect
 with a newly generated one. This is iCloud Calendar access, not **Sign in with
-Apple**, iCloud Drive or Contacts access.
+Apple**, iCloud Drive or Contacts access. The experimental Drive connection
+below is authorized and retained separately.
 
 HyprShelld permits only iCloud's bootstrap and qualified numeric calendar-pool
 hosts over HTTPS. A later provider move that changes the saved principal URL is
@@ -225,6 +238,84 @@ For Synology, use the direct or VPN-accessible servers configured by MailPlus or
 Mail Server. A Synology account or QuickConnect label is not an IMAP/SMTP
 endpoint. For Custom server, copy settings from the provider or administrator;
 HyprShelld does not scan the local network or guess alternate mail hosts.
+
+## Connect experimental iCloud Drive
+
+First connect iCloud Calendar or Email, then select that saved iCloud account's
+**Files** card and choose **Connect iCloud Drive**. Drive is deliberately
+separate: connecting, checking, reconnecting or disconnecting it does not
+replace the app-specific passwords used by Calendar or Email.
+
+To keep the private Apple Account binding coherent, disconnect Drive before
+reconnecting the primary iCloud Calendar identity, disconnecting a primary
+iCloud Email service, or changing the incoming identifier of an Email-primary
+iCloud account. Removing a secondary service and a password-only Email reconnect
+using the same incoming identifier remain independent. CalDAV Calendar
+connections are not independently removable; removing the entire local account
+can still remove all its services together. Reconnect Drive afterward to
+validate and bind a replacement session.
+
+This adapter uses [rclone's community-maintained iCloud Drive backend](https://rclone.org/iclouddrive/)
+and Apple's private web interfaces, which Apple can change without notice. It is
+not **Sign in with Apple**, WebDAV or an official Apple desktop integration.
+Only rclone **1.75.1** at `/usr/bin/rclone` is accepted. HyprShelld does not use
+another executable from `PATH`, import browser cookies, or read your normal
+`rclone.conf`. Refresh Online Accounts after installing or replacing rclone;
+accountsd safely rechecks and pins the executable for each adapter operation.
+
+Use this experimental primary-password flow only in a trusted local desktop
+session. Settings sends the password and one-time verification reply to the
+per-user account service over that user's session bus. This protects them from
+other users and from persistence in the public account registry, but it is not
+an application sandbox against malicious software already running as your Unix
+user.
+
+1. Enter the Apple Account identifier belonging to the selected iCloud account.
+2. Enter the Apple Account's primary password—**not** the app-specific password
+   used by Calendar or Email.
+3. Leave **Keep my Apple Account password for reconnect** off unless you
+   explicitly want that password retained in Secret Service. The protected
+   Drive session is retained either way; without the password, expired trust
+   requires you to enter it again.
+4. Approve the sign-in on a trusted device and enter the verification code when
+   requested. A verification code is used only by the active attempt and is
+   never saved. SMS fallback currently works only when the Apple Account has one
+   trusted phone number. If Apple requires choosing between multiple numbers,
+   use trusted-device approval instead.
+5. Wait for the bounded Drive service/session check and secure save to finish.
+
+This experimental connection authorizes exactly **Drive service/session
+validation**. It does not fetch Drive root metadata, list file or folder names,
+download, upload, rename, delete, mount, synchronize or index anything. A green
+**Connected** status confirms only that the protected session could initialize
+the qualified Drive backend and service; it does not imply root access,
+file-browser support or write support.
+
+Advanced Data Protection can remain enabled, but rclone requires **Access iCloud
+Data on the Web** to be turned on in Apple's settings. Approve any resulting
+trusted-device prompt, then retry. HyprShelld cannot change this setting,
+disable Advanced Data Protection, accept updated Apple terms, or change account
+security. This version also fails closed for an unqualified
+hardware-security-key sign-in flow. Repeated attempts after Apple rate-limits
+sign-in make recovery slower; stop and try again later instead.
+
+**Check Drive session** is non-interactive. If trust has expired, it reports
+**Reconnect required** rather than opening a prompt loop. Reconnect validates a
+replacement session and the same private Apple Account binding before replacing
+the saved one. If password retention was previously enabled, reconnect can
+explicitly use that Secret Service password without displaying or returning it;
+clear the retention option during reconnect to remove it from the replacement
+credential. The retained password and reusable adapter session are separate
+Secret Service items. Routine **Check Drive session** operations read only the
+session item and never request or deserialize the retained password. The reusable
+adapter session never contains the real password or rclone's reversible
+obscured form. A failed attempt leaves the previous Drive record and the
+independent Calendar and Email connections unchanged.
+
+**Disconnect Drive** forgets HyprShelld's protected local Drive session, any
+opted-in reconnect password, and its local account-binding record. It does not
+delete files or prove that Apple revoked the session remotely. Use Apple Account
+security controls separately when remote revocation is your intent.
 
 ## Connect Files over WebDAV
 
@@ -608,8 +699,10 @@ provider-side authorization. Revoke that access separately:
 - For Nextcloud, open personal **Security → Devices & sessions** settings and
   remove the app credential.
 - For Apple, revoke the app-specific password in your Apple Account security
-  settings. For Yahoo and custom CalDAV, delete the app credential at the provider
-  or ask the server administrator.
+  settings. Disconnecting experimental iCloud Drive forgets only HyprShelld's
+  local adapter session; use Apple Account security controls separately for
+  remote session review or revocation. For Yahoo and custom CalDAV, delete the
+  app credential at the provider or ask the server administrator.
 - For Google, review HyprShelld in your Google Account's linked-app connections
   and remove its access. Google's [connection-management help](https://support.google.com/accounts/answer/13533235?hl=en)
   describes the available removal controls.
@@ -658,7 +751,9 @@ authorization URLs, or your metadata file in a public bug report.
 
 Keyring storage protects secrets at rest under the keyring provider's policy.
 It is not an application sandbox against malicious programs already running
-as your Unix user.
+as your Unix user. Online Accounts also assumes the per-user session bus is
+inside that same trust boundary; do not enter credentials while untrusted
+same-user software is running.
 
 ## Other providers and calendar applications
 
@@ -668,14 +763,21 @@ an unchecked password is never saved as a successful connection.
 - **Proton Calendar:** [Proton Calendar does not support CalDAV](https://proton.me/support/subscribe-to-external-calendar).
   A read-only shared calendar link is not an authenticated two-way calendar
   account. Proton Mail Bridge does not provide this calendar connection; its
-  separate Email companion setup is described above.
+  separate Email companion setup is described above. No reviewed bridge
+  currently meets HyprShelld's write-integrity, conflict-resolution, credential
+  ownership, reconnect and maintained-release gates, so a writable Proton
+  Calendar connector is intentionally unsupported rather than simulated. On a
+  paid Proton plan, its official [share-with-anyone link](https://proton.me/support/share-calendar-via-link)
+  can provide a read-only feed once Calendard has a separately consented
+  URL-subscription feature; it must stay visibly read-only and must not be
+  presented as an Online Account grant.
 - **Generic IMAP/SMTP and WebDAV:** these are independent service connections.
   Successful Calendar discovery never authorizes them, and successful endpoint
   authentication never enables a mail or file consumer.
 - **Google Drive, Microsoft Files and Dropbox:** these use their native APIs,
-  not a fabricated WebDAV endpoint. iCloud Drive remains outside the implemented
-  connection set. No generic WebDAV badge is shown for a provider that does not
-  offer WebDAV.
+  not a fabricated WebDAV endpoint. Experimental iCloud Drive is a separately
+  identified rclone adapter, not WebDAV and not an official Apple API. No
+  generic WebDAV badge is shown for a provider that does not offer WebDAV.
 - **GNOME Calendar and other clients:** saving a HyprShelld connection does not
   enable event sharing. After explicit sharing and successful backend setup,
   compatible applications using the same user's EDS registry can access those

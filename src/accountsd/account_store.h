@@ -2,6 +2,7 @@
 
 #include "caldav_types.h"
 #include "companion_service_types.h"
+#include "experimental_service_types.h"
 #include "registered_service_types.h"
 
 #include <QDateTime>
@@ -106,6 +107,7 @@ struct ServiceConnection {
     std::optional<FilesServiceDetails> files;
     std::optional<RegisteredServiceDetails> registered;
     std::optional<CompanionServiceDetails> companion;
+    std::optional<ExperimentalServiceDetails> experimental;
     bool operator==(const ServiceConnection &) const = default;
 };
 
@@ -185,6 +187,13 @@ struct FilesConnection {
     bool operator==(const FilesConnection &) const = default;
 };
 
+struct ExperimentalFilesConnection {
+    ExperimentalServiceDetails details;
+    QString credentialGeneration;
+    QDateTime lastCheckedUtc;
+    bool operator==(const ExperimentalFilesConnection &) const = default;
+};
+
 struct ResolvedAccount {
     QString id;
     QString providerId;
@@ -206,6 +215,7 @@ struct ResolvedAccount {
     std::optional<RegisteredServiceDetails> registeredFiles;
     std::optional<CompanionServiceDetails> companionEmail;
     std::optional<CompanionServiceDetails> companionFiles;
+    std::optional<ExperimentalFilesConnection> experimentalFiles;
     bool calendarSharing = false;
     QList<CalendarSourceBinding> calendarSources;
     bool operator==(const ResolvedAccount &) const = default;

@@ -27,6 +27,12 @@ struct Credential {
     // Exact, transport-qualified service authorities for a password grant.
     // Empty for every legacy/identity credential and for single-root DAV.
     QStringList authorities;
+    // Experimental iCloud Drive vault items are deliberately split. A
+    // passwordless session item uses sessionState; a reconnect-password item
+    // uses password. rootBinding privately binds either item to the exact
+    // Apple Account without exposing that identity through the registry API.
+    QByteArray sessionState;
+    QString rootBinding;
     bool operator==(const Credential &) const = default;
 };
 

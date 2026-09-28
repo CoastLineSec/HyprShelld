@@ -29,6 +29,7 @@ qt_add_qml_module(
     QML_FILES
         Main.qml
         AccountFilesDialog.qml
+        AccountICloudDriveDialog.qml
         AccountMailDialog.qml
         AccountProtonDialog.qml
         AccountProviderIcon.qml

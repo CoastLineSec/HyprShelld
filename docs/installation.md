@@ -64,6 +64,20 @@ login, logout, process, cache, keyring entry or update lifecycle. Follow the
 [Proton Drive](online-accounts.md#link-proton-drive-cli) connection guide before
 linking one in Settings.
 
+Experimental iCloud Drive is an optional, separately classified connection. It
+requires the exact qualified **rclone 1.75.1** executable at `/usr/bin/rclone`;
+another version or an executable discovered elsewhere on `PATH` is refused.
+HyprShelld does not download or update rclone, sign into it during installation,
+or import the user's global rclone configuration or browser cookies. Refresh
+Online Accounts after installing or replacing the qualified executable. During an
+explicit connection/check it creates isolated transient configuration and cache
+state, then keeps the protected reusable session in Secret Service. The initial
+feature authorizes bounded Drive service/session validation only—no root
+metadata fetch, listing, download, upload,
+mount, synchronization, write operation or indexing. Read
+[Experimental iCloud Drive](online-accounts.md#connect-experimental-icloud-drive)
+before enabling it.
+
 The local package recipe leaves Google, Microsoft, Fastmail and Dropbox browser
 sign-in unavailable unless its packager supplies project-owned OAuth client
 registration at build time. Dropbox additionally requires its packager to
@@ -85,8 +99,10 @@ user session. Without it, locking and the other available controls still work.
 Calendard uses Evolution Data Server 3.50 or newer and libical 4.0 or newer for
 local calendar storage.
 The package includes these libraries, not the Evolution mail application.
-Connecting Email does not create a mail cache or start a mail client; connecting
-Files validates bounded root metadata and does not create a mount or sync.
+Connecting Email does not create a mail cache or start a mail client. WebDAV and
+qualified companion Files connections validate bounded root metadata without
+creating a mount or sync. Experimental iCloud Drive validates only its protected
+service/session and deliberately does not fetch root metadata.
 Online calendar sharing additionally needs a compatible HyprShelld-enabled EDS
 backend supplied by your distribution or packager. Settings reports an unavailable
 backend instead of sending credentials to an incompatible one. Installing the

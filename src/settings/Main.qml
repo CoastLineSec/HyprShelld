@@ -3326,6 +3326,9 @@ ApplicationWindow {
                     dropboxAvailable: AccountsClient.dropboxAvailable
                     protonMailAvailable: AccountsClient.protonMailAvailable
                     protonDriveAvailable: AccountsClient.protonDriveAvailable
+                    icloudDriveAvailable: AccountsClient.icloudDriveAvailable
+                    icloudDriveChallenge: AccountsClient.icloudDriveChallenge
+                    icloudDriveChallengeHint: AccountsClient.icloudDriveChallengeHint
                     caldavAvailable: AccountsClient.caldavAvailable
                     calendarSharingAvailable: AccountsClient.calendarSharingAvailable
                     serviceModelVersion: AccountsClient.serviceModelVersion
@@ -3347,6 +3350,11 @@ ApplicationWindow {
                         AccountsClient.beginProtonBridgeEmail(accountId, mailboxIdentity, bridgePassword,
                             imapPort, imapSecurity, smtpPort, smtpSecurity, certificateSha256)
                     onProtonDriveConnectRequested: accountId => AccountsClient.beginProtonDriveFiles(accountId)
+                    onIcloudDriveConnectRequested: (accountId, appleAccount, primaryPassword,
+                        retainPrimaryPassword) => AccountsClient.beginICloudDriveFiles(accountId,
+                            appleAccount, primaryPassword, retainPrimaryPassword)
+                    onIcloudDriveChallengeSubmitted: response => AccountsClient.submitICloudDriveChallenge(response)
+                    onIcloudDrivePromptResetRequested: AccountsClient.clearICloudDrivePrompt()
                     onServiceAuthorizationRequested: (accountId, serviceKind) => AccountsClient.authorizeService(accountId, serviceKind)
                     onCaldavAddRequested: (provider, server, loginName, appPassword, accountId) => AccountsClient.beginCalDav(provider, server, loginName, appPassword, accountId)
                     onCalendarsConnectRequested: (accountId, loginName, appPassword) => AccountsClient.connectCalendars(accountId, loginName, appPassword)

@@ -2,6 +2,7 @@
 
 #include "account_store.h"
 #include "credential_vault.h"
+#include "icloud_drive_adapter.h"
 #include <QDBusConnection>
 #include <QDBusContext>
 #include <QHash>
@@ -45,7 +46,8 @@ public:
         CalDavProvider *caldav = nullptr, std::shared_ptr<Accounts::MailProbe> mailProbe = {},
         WebDavProvider *webdav = nullptr, DropboxProvider *dropbox = nullptr,
         Accounts::ProtonBridgeCompanion *protonBridge = nullptr,
-        ProtonDriveCompanion *protonDrive = nullptr);
+        ProtonDriveCompanion *protonDrive = nullptr,
+        ICloudDriveAdapter *icloudDrive = nullptr);
     ~AccountsService() override;
 
 public slots:
@@ -62,6 +64,10 @@ public slots:
                                int smtpPort, const QString &smtpSecurity,
                                const QString &certificateSha256);
     bool BeginProtonDriveFiles(const QString &requestId, const QString &reconnectAccountId);
+    bool BeginICloudDriveFiles(const QString &requestId, const QString &accountId,
+                              const QString &appleAccount, const QString &primaryPassword,
+                              bool retainPrimaryPassword);
+    bool SubmitICloudDriveChallenge(const QString &requestId, const QString &response);
     bool BeginCalDav(const QString &requestId, const QString &provider, const QString &server,
                     const QString &loginName, const QString &appPassword, const QString &reconnectAccountId);
     bool ConnectCalendars(const QString &requestId, const QString &accountId,
@@ -93,9 +99,13 @@ signals:
     // Declared for introspection only. Sensitive/operation replies are sent
     // explicitly to the initiating unique name, never emitted as broadcasts.
     void AuthorizationRequired(const QString &requestId, const QString &loginUrl);
+    void ICloudDriveChallenge(const QString &requestId, const QString &challenge,
+                              const QString &hint);
     void OperationFinished(const QString &requestId, const QString &code, const QString &accountId);
     void operationCompleted(const QString &owner, const QString &requestId, const QString &code, const QString &accountId);
     void authorizationRequested(const QString &owner, const QString &requestId, const QString &loginUrl);
+    void icloudDriveChallengeRequested(const QString &owner, const QString &requestId,
+                                       const QString &challenge, const QString &hint);
 
 private slots:
     void ownerChanged(const QString &name, const QString &oldOwner, const QString &newOwner);
@@ -122,6 +132,13 @@ private:
     void protonBridgeQualified(const Accounts::ProtonBridgeCompanionResult &bridgeResult);
     void protonDriveChecked(const ProtonDriveCompanionResult &result);
     void protonDriveFailed(const QString &code);
+    void icloudDriveChallenge(const HyprShelld::ICloudDriveChallenge &challenge);
+    void icloudDriveCompleted(const ICloudDriveResult &result);
+    void icloudDriveFailed(ICloudDriveError error);
+    void readICloudIdentityCredential();
+    void readICloudRetainedPassword();
+    void readICloudSessionCredential();
+    void prepareICloudDriveCandidate(const ICloudDriveResult &result);
     bool checkRegisteredService(const QString &requestId, const QString &accountId, const QString &kind);
     void retainCredential(Accounts::ResolvedAccount candidate, const Accounts::Credential &credential);
     void calendarDiscovered(const CalDavDiscovery &discovery);
@@ -174,6 +191,7 @@ private:
     DropboxProvider *dropbox_;
     Accounts::ProtonBridgeCompanion *protonBridge_;
     ProtonDriveCompanion *protonDrive_;
+    ICloudDriveAdapter *icloudDrive_;
     QThreadPool workers_;
     QTimer vaultDeadline_;
     std::shared_ptr<GCancellable> cancellation_;

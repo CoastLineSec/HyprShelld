@@ -17,12 +17,16 @@ Page {
     property bool dropboxAvailable: false
     property bool protonMailAvailable: false
     property bool protonDriveAvailable: false
+    property bool icloudDriveAvailable: false
+    property string icloudDriveChallenge: ""
+    property string icloudDriveChallengeHint: ""
     property bool caldavAvailable: false
     property bool calendarSharingAvailable: false
     property int serviceModelVersion: 0
     readonly property bool standardsAvailable: serviceModelVersion >= 2
     readonly property bool registeredServicesAvailable: serviceModelVersion >= 3
     readonly property bool companionServicesAvailable: serviceModelVersion >= 4
+    readonly property bool experimentalServicesAvailable: serviceModelVersion >= 5
     property bool busy: false
     property var accounts: []
     property string errorText: ""
@@ -47,6 +51,10 @@ Page {
         string bridgePassword, int imapPort, string imapSecurity,
         int smtpPort, string smtpSecurity, string certificateSha256)
     signal protonDriveConnectRequested(string reconnectAccountId)
+    signal icloudDriveConnectRequested(string accountId, string appleAccount,
+        string primaryPassword, bool retainPrimaryPassword)
+    signal icloudDriveChallengeSubmitted(string response)
+    signal icloudDrivePromptResetRequested()
     signal serviceAuthorizationRequested(string accountId, string serviceKind)
     signal caldavAddRequested(string provider, string server, string loginName, string appPassword, string reconnectAccountId)
     signal calendarsConnectRequested(string accountId, string loginName, string appPassword)
@@ -89,6 +97,9 @@ Page {
     function officialCompanion(connection) {
         return connection && connection.connectionMethod === "official-companion";
     }
+    function experimentalAdapter(connection) {
+        return connection && connection.connectionMethod === "experimental-adapter";
+    }
     function browserService(account, kind) {
         if (!registeredServicesAvailable || !account) return false;
         if (account.provider === "google" || account.provider === "microsoft") return true;
@@ -109,7 +120,15 @@ Page {
         }
         case "dropbox": return registeredServicesAvailable ? ["files"] : [];
         case "proton": return companionServicesAvailable ? ["email", "files"] : [];
-        case "icloud": case "yahoo": {
+        case "icloud": {
+            const kinds = [];
+            if (caldavAvailable) kinds.push("calendar");
+            if (standardsAvailable) kinds.push("email");
+            if (existingAccount && experimentalServicesAvailable) kinds.push("files");
+            if (kinds.length === 0) kinds.push("calendar");
+            return kinds;
+        }
+        case "yahoo": {
             const kinds = [];
             if (caldavAvailable) kinds.push("calendar");
             if (standardsAvailable) kinds.push("email");
@@ -142,6 +161,19 @@ Page {
         if (account.email && account.email.incoming) return account.email.incoming.loginName || "";
         if (account.files) return account.files.loginName || "";
         return account.displayName || "";
+    }
+    function iCloudAppleAccountHint(account) {
+        if (!account) return "";
+        const candidates = [account.email && account.email.incoming
+            ? account.email.incoming.loginName : "", account.displayName || "", account.identity || ""];
+        for (let index = 0; index < candidates.length; ++index) {
+            const candidate = String(candidates[index] || "").trim();
+            const at = candidate.indexOf("@");
+            if (candidate.length > 0 && candidate.length <= 254 && at > 0
+                    && at === candidate.lastIndexOf("@") && at < candidate.length - 1
+                    && !/[:\[\]=\r\n]/.test(candidate)) return candidate;
+        }
+        return "";
     }
     function authorizedOperationsText(connection) {
         if (!providerApi(connection) || !connection.authorizedOperations) return "";
@@ -185,9 +217,17 @@ Page {
             target ? target.email : null, accountLogin(target));
     }
     function openFiles(account) {
-        if (!standardsAvailable) return;
         const target = account || null;
         const provider = target ? target.provider : providerPicker.currentProvider;
+        if (provider === "icloud") {
+            if (!experimentalServicesAvailable || !target || target.removalPending) return;
+            icloudDriveDialog.accountId = target.id;
+            icloudDriveDialog.openFor(iCloudAppleAccountHint(target),
+                experimentalAdapter(target.files)
+                    && target.files.retentionMode === "primary-password-retained");
+            return;
+        }
+        if (!standardsAvailable) return;
         if (provider === "proton") {
             protonDialog.openFor("files", target ? target.id : "");
             return;
@@ -309,6 +349,13 @@ Page {
     }
     function filesServiceSummary(account, service) {
         if (!service) return qsTr("Files service details are unavailable for this saved account.");
+        if (account && account.provider === "icloud" && experimentalServicesAvailable) {
+            if (service.readiness === "dependency-unavailable")
+                return qsTr("Experimental iCloud Drive needs exactly rclone 1.75.1 at /usr/bin/rclone. Calendar and Email remain connected and independent.");
+            if (service.authorization === "not-authorized")
+                return qsTr("Connect experimental iCloud Drive separately with your primary Apple Account password and two-factor approval. Only the bounded Drive service/session is validated.");
+            return qsTr("The experimental adapter validated the Drive service/session only. It did not fetch root metadata or list, download, upload, rename, delete, mount, synchronize or index files.");
+        }
         if (serviceImplemented(service)) {
             if (account && officialCompanion(account.files)) return service.authorization === "not-authorized"
                 ? qsTr("Link the current user's existing Proton Drive CLI session.")
@@ -466,6 +513,9 @@ Page {
         if (protonDialog.opened && protonDialog.reconnectAccountId.length > 0
                 && (!accountForId(protonDialog.reconnectAccountId)
                     || accountForId(protonDialog.reconnectAccountId).removalPending)) protonDialog.close();
+        if (icloudDriveDialog.opened && (!accountForId(icloudDriveDialog.accountId)
+                || accountForId(icloudDriveDialog.accountId).provider !== "icloud"
+                || accountForId(icloudDriveDialog.accountId).removalPending)) icloudDriveDialog.close();
         if (disconnectDialog.opened && (!accountForId(disconnectDialog.accountId)
                 || accountForId(disconnectDialog.accountId).removalPending)) disconnectDialog.close();
         if (serviceAuthorizationDialog.opened && (!accountForId(serviceAuthorizationDialog.accountId)
@@ -476,12 +526,14 @@ Page {
             addDialog.close(); removeDialog.close(); sharingDialog.close();
             mailDialog.close(); filesDialog.close(); protonDialog.close(); disconnectDialog.close();
             serviceAuthorizationDialog.close();
+            if (!serviceAvailable || !storeReady) icloudDriveDialog.close();
         }
     }
     onStandardsAvailableChanged: if (!standardsAvailable) {
         mailDialog.close(); filesDialog.close(); protonDialog.close(); disconnectDialog.close();
     }
     onCompanionServicesAvailableChanged: if (!companionServicesAvailable) protonDialog.close()
+    onExperimentalServicesAvailableChanged: if (!experimentalServicesAvailable) icloudDriveDialog.close()
     onProtonMailAvailableChanged: if (!protonMailAvailable && protonDialog.opened
             && protonDialog.emailMode) protonDialog.close()
     onProtonDriveAvailableChanged: if (!protonDriveAvailable && protonDialog.opened
@@ -489,8 +541,20 @@ Page {
     onCalendarSharingAvailableChanged: if (!calendarSharingAvailable) sharingDialog.close()
     onVisibleChanged: if (!visible) {
         addDialog.close(); removeDialog.close(); sharingDialog.close();
-        mailDialog.close(); filesDialog.close(); protonDialog.close(); disconnectDialog.close(); serviceAuthorizationDialog.close();
+        mailDialog.close(); filesDialog.close(); protonDialog.close();
+        if (icloudDriveDialog.opened) {
+            const activeICloudDriveOperation = root.busy
+                && (root.operation === "connect-icloud-files"
+                    || root.operation === "reconnect-icloud-files");
+            if (activeICloudDriveOperation) icloudDriveDialog.reject();
+            else icloudDriveDialog.close();
+        }
+        disconnectDialog.close(); serviceAuthorizationDialog.close();
     }
+    onBusyChanged: if (!busy && icloudDriveDialog.opened) Qt.callLater(() => {
+        if (icloudDriveDialog.opened && !root.busy && root.icloudDriveChallenge.length === 0)
+            icloudDriveDialog.close();
+    })
     function revealStatus() {
         Qt.callLater(() => {
             if (root.visible && (root.errorText.length > 0 || root.notice.length > 0 || root.operation.length > 0))
@@ -1016,7 +1080,10 @@ Page {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             Layout.preferredWidth: 1
-                            title: qsTr("Files")
+                            title: root.selectedAccount && root.selectedAccount.provider === "icloud"
+                                && root.experimentalServicesAvailable ? qsTr("iCloud Drive") : qsTr("Files")
+                            badgeText: root.selectedAccount && root.selectedAccount.provider === "icloud"
+                                && root.experimentalServicesAvailable ? qsTr("Experimental") : ""
                             iconName: "files"
                             statusText: root.serviceStatusText(root.selectedFilesService, "files")
                             statusTone: root.serviceStatusTone(root.selectedFilesService)
@@ -1027,7 +1094,9 @@ Page {
                                 Layout.fillWidth: true
                                 visible: Boolean(root.selectedAccount && root.selectedAccount.files)
                                 text: root.selectedAccount && root.selectedAccount.files
-                                    ? root.officialCompanion(root.selectedAccount.files)
+                                    ? root.experimentalAdapter(root.selectedAccount.files)
+                                        ? (root.selectedAccount.files.displayName || qsTr("iCloud Drive session"))
+                                        : root.officialCompanion(root.selectedAccount.files)
                                         ? (root.selectedAccount.files.displayName || qsTr("Proton Drive CLI session"))
                                         : root.providerApi(root.selectedAccount.files)
                                         ? (root.selectedAccount.files.displayName || qsTr("Provider Files root"))
@@ -1045,6 +1114,8 @@ Page {
                                 text: {
                                     const files = root.selectedAccount ? root.selectedAccount.files : null;
                                     if (!files) return "";
+                                    if (root.experimentalAdapter(files))
+                                        return qsTr("Experimental adapter · rclone 1.75.1 · Drive service/session validation only · no file access");
                                     if (root.officialCompanion(files))
                                         return qsTr("Official CLI · bounded root validation only · one session per Linux user");
                                     if (root.providerApi(files))
@@ -1077,8 +1148,10 @@ Page {
                                 Button {
                                     objectName: "onlineAccountsFilesOpen"
                                     text: root.selectedAccount && root.selectedAccount.files
-                                        ? root.officialCompanion(root.selectedAccount.files) ? qsTr("Relink CLI") : qsTr("Reauthorize Files")
-                                        : qsTr("Connect Files")
+                                        ? root.experimentalAdapter(root.selectedAccount.files) ? qsTr("Reconnect iCloud Drive")
+                                            : root.officialCompanion(root.selectedAccount.files) ? qsTr("Relink CLI") : qsTr("Reauthorize Files")
+                                        : root.selectedAccount && root.selectedAccount.provider === "icloud"
+                                            && root.experimentalServicesAvailable ? qsTr("Connect iCloud Drive") : qsTr("Connect Files")
                                     implicitHeight: 44
                                     enabled: root.selectedUsable && (!root.browserService(root.selectedAccount, "files")
                                         || (root.selectedFilesService && root.selectedFilesService.readiness === "ready"))
@@ -1091,9 +1164,13 @@ Page {
                                 Button {
                                     objectName: "onlineAccountsFilesCheck"
                                     visible: Boolean(root.selectedAccount && root.selectedAccount.files)
-                                    text: qsTr("Check files")
+                                    text: root.selectedAccount && root.selectedAccount.provider === "icloud"
+                                        ? qsTr("Check Drive session") : qsTr("Check files")
                                     implicitHeight: 44
-                                    enabled: root.selectedUsable
+                                    enabled: root.selectedUsable && (!root.selectedAccount
+                                        || root.selectedAccount.provider !== "icloud"
+                                        || (root.selectedFilesService
+                                            && root.selectedFilesService.readiness === "ready"))
                                     onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                                     onClicked: if (enabled) root.filesCheckRequested(root.selectedAccountId)
                                 }
@@ -1420,6 +1497,8 @@ Page {
                     protonDriveAvailable: root.protonDriveAvailable
                     caldavAvailable: root.caldavAvailable
                     standardsAvailable: root.standardsAvailable
+                    experimentalServicesAvailable: root.experimentalServicesAvailable
+                    icloudDriveAvailable: root.icloudDriveAvailable
                     visible: !addDialog.reviewing
                     enabled: !addDialog.reviewing
                     onCurrentProviderChanged: addDialog.syncKind()
@@ -1815,6 +1894,29 @@ Page {
         onDriveConnectRequested: reconnectAccountId => root.protonDriveConnectRequested(reconnectAccountId)
     }
 
+    AccountICloudDriveDialog {
+        id: icloudDriveDialog
+        property string accountId: ""
+        available: root.icloudDriveAvailable && root.experimentalServicesAvailable
+        busy: root.busy && root.icloudDriveChallenge.length === 0
+            && (root.operation === "connect-icloud-files"
+                || root.operation === "reconnect-icloud-files")
+        challengeKind: root.icloudDriveChallenge.length > 0 ? root.icloudDriveChallenge : "none"
+        challengeHint: root.icloudDriveChallengeHint
+        mirrorLayout: root.LayoutMirroring.enabled
+        onConnectRequested: (appleAccount, primaryPassword, retainPrimaryPassword) =>
+            root.icloudDriveConnectRequested(accountId, appleAccount, primaryPassword,
+                retainPrimaryPassword)
+        onChallengeSubmitted: response => root.icloudDriveChallengeSubmitted(response)
+        onCancelRequested: {
+            if (root.busy && (root.operation === "connect-icloud-files"
+                    || root.operation === "reconnect-icloud-files")) root.cancelRequested();
+            else root.icloudDrivePromptResetRequested();
+        }
+        onRetryRequested: root.icloudDrivePromptResetRequested()
+        onClosed: accountId = ""
+    }
+
     AccountFilesDialog {
         id: filesDialog
         controlsEnabled: root.controlsEnabled && root.standardsAvailable
@@ -1971,6 +2073,9 @@ Page {
                     ? disconnectDialog.kind === "email"
                         ? qsTr("This unlinks HyprShelld from the local Bridge endpoints and deletes its retained Bridge-generated password and certificate pin. It does not log out, stop, disable, or alter Proton Mail Bridge, and it does not delete messages.")
                         : qsTr("This removes only HyprShelld's reference to the current Proton Drive CLI session. It does not run CLI logout, clear its cache, delete its keyring entry, list or change remote files, or affect Proton Mail Bridge.")
+                    : disconnectDialog.account && disconnectDialog.account.provider === "icloud"
+                        && disconnectDialog.kind === "files"
+                    ? qsTr("This forgets only HyprShelld's local experimental iCloud Drive session and its dedicated keyring credential. It does not revoke Apple-side trust, sign out another application, list or change remote files, or affect this account's independent Calendar and Email connections. Review your Apple Account security settings if you also want to revoke provider-side access.")
                     : disconnectDialog.kind === "calendar"
                     ? qsTr("This removes only the saved Calendar authorization and its dedicated keyring credential. It does not delete provider events or remove independent Email or Files access. HyprShelld has not enabled event synchronization for this provider connection. Provider-side authorization may still need to be revoked in your provider's security settings.")
                     : disconnectDialog.kind === "email"

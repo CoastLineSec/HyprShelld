@@ -13,6 +13,8 @@ Frame {
     property string statusText: ""
     property string statusTone: "neutral"
     property string summaryText: ""
+    property string badgeText: ""
+    property string badgeTone: "warning"
     property string statusObjectName: objectName.length > 0 ? objectName + "Status" : ""
     property string summaryObjectName: objectName.length > 0 ? objectName + "Summary" : ""
     default property alias bodyData: body.data
@@ -21,7 +23,10 @@ Frame {
     padding: 14
     implicitHeight: contentColumn.implicitHeight + topPadding + bottomPadding
     Accessible.role: Accessible.Grouping
-    Accessible.name: statusText.length > 0 ? qsTr("%1. %2").arg(title).arg(statusText) : title
+    Accessible.name: {
+        const heading = badgeText.length > 0 ? qsTr("%1, %2").arg(title).arg(badgeText) : title;
+        return statusText.length > 0 ? qsTr("%1. %2").arg(heading).arg(statusText) : heading;
+    }
     Accessible.description: summaryText
 
     function statusFill() {
@@ -141,6 +146,27 @@ Frame {
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
                 Accessible.role: Accessible.Heading
+            }
+
+            Label {
+                objectName: root.objectName.length > 0 ? root.objectName + "Badge" : ""
+                visible: root.badgeText.length > 0
+                text: root.badgeText
+                textFormat: Text.PlainText
+                color: root.badgeTone === "warning"
+                    ? ShellTheme.warningContainerForeground : ShellTheme.onSurface
+                font.pixelSize: 11
+                font.weight: Font.DemiBold
+                leftPadding: 8
+                rightPadding: 8
+                topPadding: 4
+                bottomPadding: 4
+                background: Rectangle {
+                    radius: 8
+                    color: root.badgeTone === "warning" ? ShellTheme.warningContainer : ShellTheme.well
+                    border.color: root.badgeTone === "warning" ? ShellTheme.warningOutline : ShellTheme.outline
+                }
+                Accessible.ignored: true
             }
         }
 

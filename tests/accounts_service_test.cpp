@@ -9,10 +9,12 @@
 #include "accountsd/mail_types.h"
 #include "accountsd/proton_bridge_companion.h"
 #include "accountsd/proton_drive_companion.h"
+#include "accountsd/icloud_drive_adapter.h"
 #include "accountsd/webdav_provider.h"
 #include "accountsd/webdav_types.h"
 #include "accountsd/dropbox_provider.h"
 #include <QDir>
+#include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -128,6 +130,24 @@ bool containsSessionMutation(const QStringList &commands) {
     return false;
 }
 
+QString icloudBinding(const QString &appleAccount) {
+    return QString::fromLatin1(QCryptographicHash::hash(
+        appleAccount.trimmed().toCaseFolded().toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
+ICloudDriveResult icloudResult(const QString &appleAccount, const QByteArray &cookie) {
+    ICloudDriveResult result;
+    result.version = QStringLiteral("1.75.1");
+    result.rootBinding = icloudBinding(appleAccount);
+    result.rootLabel = QStringLiteral("iCloud Drive");
+    result.protectedConfigState = QByteArrayLiteral("[hsd-icloud]\n"
+        "type = iclouddrive\n"
+        "service = drive\n"
+        "apple_id = ") + appleAccount.toUtf8()
+        + QByteArrayLiteral("\ntrust_token = trusted-token\ncookies = ") + cookie + '\n';
+    return result;
+}
+
 quint16 availableLoopbackPort() {
     QTcpServer reservation;
     if (!reservation.listen(QHostAddress::LocalHost, 0)) return 0;
@@ -155,22 +175,29 @@ public:
     std::atomic<VaultStatus> state{VaultStatus::Ready};
     std::atomic<VaultStatus> removeState{VaultStatus::Ready};
     std::atomic<bool> holdWrite{false}, writing{false};
-    std::atomic<int> calls{0};
+    std::atomic<int> calls{0}, writes{0}, failWriteAt{-1};
     QMutex mutex;
     QHash<QString, Credential> items;
+    QHash<QString, int> removalCounts;
+    QList<QPair<CredentialReference, bool>> reads;
+    std::atomic<bool> lastReadAllowedPrompt{true};
     static QString key(const CredentialReference &ref) { return ref.accountId + '/' + ref.generation; }
     VaultStatus ensureReady(bool, GCancellable *) override { ++calls; return state.load(); }
-    VaultResult read(const CredentialReference &ref, bool, GCancellable *) override {
+    VaultResult read(const CredentialReference &ref, bool allowPrompt, GCancellable *) override {
+        lastReadAllowedPrompt = allowPrompt;
         ++calls; QMutexLocker lock(&mutex);
+        reads.append({ref, allowPrompt});
         if (state != VaultStatus::Ready) return {state.load(), {}};
         if (!items.contains(key(ref))) return {VaultStatus::NotFound, {}};
         return {VaultStatus::Ready, items.value(key(ref))};
     }
     VaultStatus write(const CredentialReference &ref, const Credential &value, bool, GCancellable *) override {
         ++calls; writing = true;
+        const int writeNumber = ++writes;
         while (holdWrite) QThread::msleep(1);
         QMutexLocker lock(&mutex);
         if (state != VaultStatus::Ready) return state.load();
+        if (failWriteAt == writeNumber) return VaultStatus::Failed;
         items.insert(key(ref), value);
         return VaultStatus::Ready;
     }
@@ -178,6 +205,7 @@ public:
         ++calls; QMutexLocker lock(&mutex);
         if (state != VaultStatus::Ready) return state.load();
         if (removeState != VaultStatus::Ready) return removeState.load();
+        ++removalCounts[key(ref)];
         items.remove(key(ref)); return VaultStatus::Ready;
     }
     VaultStatus removeAccount(const QString &accountId, bool, GCancellable *) override {
@@ -228,6 +256,7 @@ class AccountsServiceTest final : public QObject {
     std::unique_ptr<DropboxProvider> dropbox_;
     std::unique_ptr<ProtonBridgeCompanion> protonBridge_;
     std::unique_ptr<ProtonDriveCompanion> protonDrive_;
+    std::unique_ptr<ICloudDriveAdapter> icloudDrive_;
     std::unique_ptr<QTemporaryDir> companionDirectory_;
     std::shared_ptr<FakeVault> vault_;
     std::unique_ptr<AccountsService> service_;
@@ -253,17 +282,22 @@ class AccountsServiceTest final : public QObject {
         Q_ASSERT(binding);
         return *binding;
     }
-    void createService(const QString &bridgePath = {}, const QString &drivePath = {}) {
+    void createService(const QString &bridgePath = {}, const QString &drivePath = {},
+                       const QString &icloudDrivePath = {}) {
         service_.reset();
         protonBridge_.reset();
         protonDrive_.reset();
+        icloudDrive_.reset();
         const auto missingBridge = companionDirectory_->filePath(QStringLiteral("missing-bridge"));
         const auto missingDrive = companionDirectory_->filePath(QStringLiteral("missing-drive"));
+        const auto missingICloudDrive = companionDirectory_->filePath(QStringLiteral("missing-rclone"));
         protonBridge_ = std::make_unique<ProtonBridgeCompanion>(
             bridgePath.isEmpty() ? missingBridge : bridgePath);
         protonDrive_ = std::make_unique<ProtonDriveCompanion>(
             drivePath.isEmpty() ? missingDrive : drivePath);
-        service_ = std::make_unique<AccountsService>(QDBusConnection("no-session"), path_, vault_, provider_.get(), nullptr, google_.get(), microsoft_.get(), fastmail_.get(), caldav_.get(), mailProbe_, webdav_.get(), dropbox_.get(), protonBridge_.get(), protonDrive_.get());
+        icloudDrive_ = std::make_unique<ICloudDriveAdapter>(
+            icloudDrivePath.isEmpty() ? missingICloudDrive : icloudDrivePath);
+        service_ = std::make_unique<AccountsService>(QDBusConnection("no-session"), path_, vault_, provider_.get(), nullptr, google_.get(), microsoft_.get(), fastmail_.get(), caldav_.get(), mailProbe_, webdav_.get(), dropbox_.get(), protonBridge_.get(), protonDrive_.get(), icloudDrive_.get());
     }
     static CalDavDiscovery calendarDiscovery(const QString &preset = "caldav", const QString &identity = "alice") {
         const auto server = CalDavProvider::canonicalServer(preset,
@@ -413,6 +447,18 @@ class AccountsServiceTest final : public QObject {
         QTRY_COMPARE(completed.size(), 1);
         QCOMPARE(completed[0][2].toString(), QString());
     }
+    void addICloudMail(const QString &accountId = {}) {
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginMailPassword(requestId(), accountId, QStringLiteral("icloud"),
+            QStringLiteral("imap.mail.me.com"), 993, QStringLiteral("implicit-tls"),
+            QStringLiteral("calendar-login@example.test"),
+            QStringLiteral("sentinel-icloud-mail-password"),
+            QStringLiteral("smtp.mail.me.com"), 587, QStringLiteral("starttls-required"),
+            QStringLiteral("calendar-login@example.test"),
+            QStringLiteral("sentinel-icloud-mail-password")));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed[0][2].toString(), QString());
+    }
     void addFastmailFiles(const QString &accountId = {},
                           const QString &login = "alice@example.test") {
         QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
@@ -463,7 +509,7 @@ private slots:
     void cleanup() {
         failNextDirectorySync = false;
         vault_->holdWrite = false;
-        service_.reset(); protonBridge_.reset(); protonDrive_.reset();
+        service_.reset(); protonBridge_.reset(); protonDrive_.reset(); icloudDrive_.reset();
         provider_.reset(); google_.reset(); microsoft_.reset(); fastmail_.reset();
         caldav_.reset(); webdav_.reset(); dropbox_.reset(); mailProbe_.reset(); mailBackend_.reset(); network_.reset();
         companionDirectory_.reset();
@@ -471,7 +517,8 @@ private slots:
 
     void readsNeverTouchVaultOrProvider() {
         const auto snapshot = QJsonDocument::fromJson(service_->GetSnapshot().toUtf8()).object();
-        QCOMPARE(snapshot.value("serviceModelVersion").toInt(), 4);
+        QCOMPARE(snapshot.value("serviceModelVersion").toInt(), 5);
+        QVERIFY(!snapshot.value("icloudDriveAvailable").toBool());
         QVERIFY(snapshot.value("dropboxAvailable").toBool());
         QCOMPARE(snapshot.value("accounts").toArray().size(), 0);
         QCOMPARE(vault_->calls.load(), 0);
@@ -724,7 +771,7 @@ private slots:
             {"google/0", "implemented", "not-authorized", "available", "implemented", "available", "implemented"},
             {"microsoft/0", "implemented", "not-authorized", "available", "implemented", "available", "implemented"},
             {"fastmail/0", "implemented", "not-authorized", "available", "implemented", "available", "implemented"},
-            {"icloud/1", "implemented", "authorized", "available", "implemented", "conditional", "not-implemented"},
+            {"icloud/1", "implemented", "authorized", "available", "implemented", "conditional", "experimental"},
             {"yahoo/1", "implemented", "authorized", "available", "implemented", "not-offered", "not-implemented"},
             {"fastmail/1", "implemented", "authorized", "available", "implemented", "available", "implemented"},
             {"caldav/1", "implemented", "authorized", "not-offered", "not-implemented", "not-offered", "not-implemented"},
@@ -746,6 +793,8 @@ private slots:
             const auto files = services.value("files").toObject();
             QCOMPARE(files.value("providerCapability").toString(), entry.filesCapability);
             QCOMPARE(files.value("implementation").toString(), entry.filesImplementation);
+            if (entry.filesImplementation == QStringLiteral("experimental"))
+                QCOMPARE(files.value("readiness").toString(), QStringLiteral("dependency-unavailable"));
             QVERIFY(!files.value("consumerEnabled").toBool());
             QCOMPARE(files.value("consumerState").toString(), QString("off"));
         }
@@ -2914,6 +2963,784 @@ private slots:
         createService({}, {});
         QVERIFY(!service_->BeginProtonDriveFiles(requestId(), {}));
         QCOMPARE(vault_->calls.load(), vaultCalls);
+    }
+
+    void experimentalICloudDriveAttachCheckRetainedReconnectAndForgetStayIsolated() {
+        addCalendar(QStringLiteral("icloud"));
+        const auto before = AccountStore(path_).load().snapshot;
+        const auto account = resolved(before, 0);
+        const auto primaryGrantId = before.accounts.constFirst().primaryGrantId;
+        const auto primaryReference = findGrant(before, primaryGrantId)->credential;
+        const auto calendarBefore = *findCalendarConnection(before, account.id);
+        const auto rclonePath = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("rclone"), QByteArrayLiteral("while :; do /usr/bin/sleep 1; done\n"));
+        QVERIFY(!rclonePath.isEmpty());
+        createService({}, {}, rclonePath);
+        const auto available = QJsonDocument::fromJson(service_->GetSnapshot().toUtf8()).object();
+        QCOMPARE(available.value(QStringLiteral("serviceModelVersion")).toInt(), 5);
+        QVERIFY(available.value(QStringLiteral("icloudDriveAvailable")).toBool());
+
+        const QString appleAccount = QStringLiteral("calendar-login@example.test");
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QSignalSpy challenge(service_.get(), &AccountsService::icloudDriveChallengeRequested);
+        QSignalSpy adapterFailures(icloudDrive_.get(), &ICloudDriveAdapter::failed);
+        const auto connectId = requestId();
+        QVERIFY(service_->BeginICloudDriveFiles(connectId, account.id, appleAccount,
+            QStringLiteral("sentinel-primary-password"), false));
+        QTRY_VERIFY(icloudDrive_->busy());
+        icloudDrive_->cancel();
+        emit icloudDrive_->challengeRequested(
+            {ICloudDriveChallengeKind::TwoFactor, true});
+        QCOMPARE(challenge.size(), 1);
+        QCOMPARE(challenge.constFirst().at(0).toString(), QStringLiteral("local"));
+        QCOMPARE(challenge.constFirst().at(1).toString(), connectId);
+        QCOMPARE(challenge.constFirst().at(2).toString(), QStringLiteral("two-factor"));
+        QCOMPARE(challenge.constFirst().at(3).toString(), QStringLiteral("sms-available"));
+        QVERIFY(!service_->SubmitICloudDriveChallenge(QStringLiteral("wrong-request"),
+            QStringLiteral("123456")));
+        QVERIFY(service_->SubmitICloudDriveChallenge(connectId, QStringLiteral("sms")));
+        emit icloudDrive_->challengeRequested({ICloudDriveChallengeKind::Sms, false});
+        QCOMPARE(challenge.size(), 2);
+        QCOMPARE(challenge.at(1).at(2).toString(), QStringLiteral("sms"));
+        QVERIFY(service_->SubmitICloudDriveChallenge(connectId, QStringLiteral("123456")));
+        emit icloudDrive_->completed(icloudResult(appleAccount, QByteArrayLiteral("session-one")));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed.constFirst().at(2).toString(), QString());
+
+        auto attached = AccountStore(path_).load().snapshot;
+        QVERIFY(validAccountSnapshot(attached));
+        QCOMPARE(attached.accounts.size(), 1);
+        QCOMPARE(attached.accounts.constFirst().primaryGrantId, primaryGrantId);
+        QCOMPARE(*findCalendarConnection(attached, account.id), calendarBefore);
+        const auto *attachedFiles = findFilesConnection(attached, account.id);
+        QVERIFY(attachedFiles && attachedFiles->experimental);
+        QCOMPARE(attachedFiles->adapter, QStringLiteral("rclone-icloud-drive"));
+        const auto publicResourceId = attachedFiles->experimental->resourceId;
+        static const QRegularExpression opaqueResource(QStringLiteral("\\A[0-9a-f]{64}\\z"));
+        QVERIFY(opaqueResource.match(publicResourceId).hasMatch());
+        QVERIFY(publicResourceId != icloudBinding(appleAccount));
+        QCOMPARE(attachedFiles->experimental->retentionMode, QStringLiteral("session-only"));
+        QVERIFY(!attachedFiles->experimental->retainedPasswordGeneration);
+        QCOMPARE(attachedFiles->experimental->authorizedOperations,
+            QStringList{QStringLiteral("drive-service-validation")});
+        QCOMPARE(attachedFiles->experimental->accountBinding,
+            QStringLiteral("apple-account-verified"));
+        QCOMPARE(attachedFiles->grantIds.size(), 1);
+        const auto firstDriveReference = findGrant(attached,
+            attachedFiles->grantIds.constFirst())->credential;
+        {
+            QMutexLocker lock(&vault_->mutex);
+            const auto stored = vault_->items.value(FakeVault::key(firstDriveReference));
+            QCOMPARE(stored.providerId, QStringLiteral("icloud-drive-session"));
+            QCOMPARE(stored.loginName, appleAccount);
+            QVERIFY(stored.password.isEmpty());
+            QCOMPARE(stored.rootBinding, icloudBinding(appleAccount));
+            QVERIFY(stored.sessionState.contains("session-one"));
+            QVERIFY(!stored.sessionState.contains("password"));
+            QVERIFY(!stored.sessionState.contains("_auth_session"));
+            QVERIFY(vault_->items.contains(FakeVault::key(primaryReference)));
+        }
+        const auto publicState = service_->GetSnapshot();
+        QVERIFY(!publicState.contains(QStringLiteral("sentinel-primary-password")));
+        QVERIFY(!publicState.contains(QStringLiteral("session-one")));
+        QVERIFY(!publicState.contains(QStringLiteral("retainedPasswordGeneration")));
+        QVERIFY(!publicState.contains(icloudBinding(appleAccount)));
+        const auto attachedRow = accounts().first().toObject();
+        QCOMPARE(attachedRow.value(QStringLiteral("calendar")).toObject()
+            .value(QStringLiteral("principal")).toString(), calendarBefore.calendar->principalUrl);
+        const auto projectedFiles = attachedRow.value(QStringLiteral("files")).toObject();
+        QCOMPARE(projectedFiles.value(QStringLiteral("connectionMethod")).toString(),
+            QStringLiteral("experimental-adapter"));
+        QCOMPARE(projectedFiles.value(QStringLiteral("authorizedOperations")).toArray(),
+            QJsonArray{QStringLiteral("drive-service-validation")});
+        QCOMPARE(projectedFiles.value(QStringLiteral("accountBinding")).toString(),
+            QStringLiteral("apple-account-verified"));
+        QCOMPARE(attachedRow.value(QStringLiteral("services")).toObject()
+            .value(QStringLiteral("files")).toObject()
+            .value(QStringLiteral("implementation")).toString(), QStringLiteral("experimental"));
+
+        const auto retainId = requestId();
+        QVERIFY(service_->BeginICloudDriveFiles(retainId, account.id, appleAccount,
+            QStringLiteral("sentinel-retained-primary"), true));
+        QTRY_VERIFY(icloudDrive_->busy());
+        icloudDrive_->cancel();
+        emit icloudDrive_->completed(icloudResult(appleAccount, QByteArrayLiteral("session-two")));
+        QTRY_COMPARE(completed.size(), 2);
+        attached = AccountStore(path_).load().snapshot;
+        const auto *retainedFiles = findFilesConnection(attached, account.id);
+        QCOMPARE(retainedFiles->experimental->resourceId, publicResourceId);
+        QCOMPARE(retainedFiles->experimental->retentionMode,
+                 QStringLiteral("primary-password-retained"));
+        QVERIFY(retainedFiles->experimental->retainedPasswordGeneration);
+        const auto retainedReference = findGrant(attached,
+            retainedFiles->grantIds.constFirst())->credential;
+        const CredentialReference retainedPasswordReference{account.id,
+            *retainedFiles->experimental->retainedPasswordGeneration};
+        QVERIFY(retainedReference != firstDriveReference);
+        {
+            QMutexLocker lock(&vault_->mutex);
+            const auto session = vault_->items.value(FakeVault::key(retainedReference));
+            QCOMPARE(session.providerId, QStringLiteral("icloud-drive-session"));
+            QVERIFY(session.password.isEmpty());
+            const auto password = vault_->items.value(
+                FakeVault::key(retainedPasswordReference));
+            QCOMPARE(password.providerId,
+                     QStringLiteral("icloud-drive-reconnect-password"));
+            QCOMPARE(password.password,
+                     QByteArrayLiteral("sentinel-retained-primary"));
+            QVERIFY(password.sessionState.isEmpty());
+            QCOMPARE(vault_->removalCounts.value(FakeVault::key(firstDriveReference)), 1);
+        }
+
+        vault_->lastReadAllowedPrompt = false;
+        {
+            QMutexLocker lock(&vault_->mutex);
+            vault_->reads.clear();
+        }
+        const auto retainedReconnectId = requestId();
+        QVERIFY(service_->BeginICloudDriveFiles(retainedReconnectId, account.id, appleAccount,
+            QString(), true));
+        QTRY_VERIFY(icloudDrive_->busy() || completed.size() >= 3);
+        const auto reconnectFailure = completed.size() >= 3
+            ? completed.at(2).at(2).toString() : QStringLiteral("adapter did not start");
+        const auto adapterFailure = adapterFailures.isEmpty() ? QString()
+            : QString::number(int(qvariant_cast<ICloudDriveError>(adapterFailures.last().at(0))));
+        QVERIFY2(icloudDrive_->busy(), qPrintable(reconnectFailure + u'/' + adapterFailure));
+        QVERIFY(vault_->lastReadAllowedPrompt.load());
+        icloudDrive_->cancel();
+        emit icloudDrive_->completed(icloudResult(appleAccount, QByteArrayLiteral("session-three")));
+        QTRY_COMPARE(completed.size(), 3);
+        attached = AccountStore(path_).load().snapshot;
+        const auto *reconnectedFiles = findFilesConnection(attached, account.id);
+        QCOMPARE(reconnectedFiles->experimental->resourceId, publicResourceId);
+        const auto reconnectedReference = findGrant(attached,
+            reconnectedFiles->grantIds.constFirst())->credential;
+        QVERIFY(reconnectedFiles->experimental->retainedPasswordGeneration);
+        const CredentialReference reconnectedPasswordReference{account.id,
+            *reconnectedFiles->experimental->retainedPasswordGeneration};
+        QVERIFY(reconnectedReference != retainedReference);
+        QVERIFY(reconnectedPasswordReference != retainedPasswordReference);
+        {
+            QMutexLocker lock(&vault_->mutex);
+            QCOMPARE(vault_->reads,
+                (QList<QPair<CredentialReference, bool>>{{primaryReference, true},
+                    {retainedPasswordReference, true}}));
+            QVERIFY(vault_->items.value(FakeVault::key(reconnectedReference)).password.isEmpty());
+            QCOMPARE(vault_->items.value(FakeVault::key(reconnectedReference)).providerId,
+                QStringLiteral("icloud-drive-session"));
+            QCOMPARE(vault_->items.value(FakeVault::key(reconnectedPasswordReference)).password,
+                QByteArrayLiteral("sentinel-retained-primary"));
+            QCOMPARE(vault_->items.value(FakeVault::key(reconnectedPasswordReference)).providerId,
+                QStringLiteral("icloud-drive-reconnect-password"));
+            QCOMPARE(vault_->removalCounts.value(FakeVault::key(retainedReference)), 1);
+            QCOMPARE(vault_->removalCounts.value(FakeVault::key(retainedPasswordReference)), 1);
+        }
+
+        // Health checks operate only on the passwordless session reference.
+        // A failed check preserves both retained credentials and every other
+        // service; a successful check rotates only the session generation.
+        const auto retainedBeforeFailure = attached;
+        QHash<QString, Credential> retainedCredentialsBeforeFailure;
+        {
+            QMutexLocker lock(&vault_->mutex);
+            retainedCredentialsBeforeFailure = vault_->items;
+            vault_->reads.clear();
+        }
+        QVERIFY(service_->CheckFiles(requestId(), account.id));
+        QTRY_VERIFY(icloudDrive_->busy());
+        icloudDrive_->cancel();
+        emit icloudDrive_->failed(ICloudDriveError::AuthenticationFailed);
+        QTRY_COMPARE(completed.size(), 4);
+        QCOMPARE(AccountStore(path_).load().snapshot, retainedBeforeFailure);
+        {
+            QMutexLocker lock(&vault_->mutex);
+            QCOMPARE(vault_->reads,
+                (QList<QPair<CredentialReference, bool>>{{reconnectedReference, false}}));
+            QCOMPARE(vault_->items, retainedCredentialsBeforeFailure);
+        }
+
+        {
+            QMutexLocker lock(&vault_->mutex);
+            vault_->reads.clear();
+        }
+        QVERIFY(service_->CheckFiles(requestId(), account.id));
+        QTRY_VERIFY(icloudDrive_->busy());
+        icloudDrive_->cancel();
+        emit icloudDrive_->completed(
+            icloudResult(appleAccount, QByteArrayLiteral("session-retained-check")));
+        QTRY_COMPARE(completed.size(), 5);
+        attached = AccountStore(path_).load().snapshot;
+        const auto *checkedRetainedFiles = findFilesConnection(attached, account.id);
+        QVERIFY(checkedRetainedFiles->experimental->retainedPasswordGeneration);
+        QCOMPARE(*checkedRetainedFiles->experimental->retainedPasswordGeneration,
+                 reconnectedPasswordReference.generation);
+        const auto checkedRetainedReference = findGrant(attached,
+            checkedRetainedFiles->grantIds.constFirst())->credential;
+        QVERIFY(checkedRetainedReference != reconnectedReference);
+        {
+            QMutexLocker lock(&vault_->mutex);
+            QCOMPARE(vault_->reads,
+                (QList<QPair<CredentialReference, bool>>{{reconnectedReference, false}}));
+            QVERIFY(vault_->items.contains(FakeVault::key(reconnectedPasswordReference)));
+            QCOMPARE(vault_->items.value(FakeVault::key(reconnectedPasswordReference)).password,
+                     QByteArrayLiteral("sentinel-retained-primary"));
+            QCOMPARE(vault_->removalCounts.value(FakeVault::key(reconnectedReference)), 1);
+            QCOMPARE(vault_->removalCounts.value(FakeVault::key(reconnectedPasswordReference)), 0);
+        }
+
+        // An explicit reconnect may consume the previously retained password
+        // while simultaneously opting back out of retention. The replacement
+        // keeps only the passwordless session, and the old retained generation
+        // is removed after the registry commit.
+        vault_->lastReadAllowedPrompt = false;
+        {
+            QMutexLocker lock(&vault_->mutex);
+            vault_->reads.clear();
+        }
+        const auto sessionOnlyReconnectId = requestId();
+        QVERIFY(service_->BeginICloudDriveFiles(sessionOnlyReconnectId, account.id,
+            appleAccount, QString(), false));
+        QTRY_VERIFY(icloudDrive_->busy() || completed.size() >= 6);
+        const auto sessionOnlyReconnectFailure = completed.size() >= 6
+            ? completed.at(5).at(2).toString() : QStringLiteral("adapter did not start");
+        QVERIFY2(icloudDrive_->busy(), qPrintable(sessionOnlyReconnectFailure));
+        QVERIFY(vault_->lastReadAllowedPrompt.load());
+        icloudDrive_->cancel();
+        emit icloudDrive_->completed(
+            icloudResult(appleAccount, QByteArrayLiteral("session-session-only")));
+        QTRY_COMPARE(completed.size(), 6);
+        attached = AccountStore(path_).load().snapshot;
+        const auto *sessionOnlyFiles = findFilesConnection(attached, account.id);
+        QCOMPARE(sessionOnlyFiles->experimental->resourceId, publicResourceId);
+        QCOMPARE(sessionOnlyFiles->experimental->retentionMode, QStringLiteral("session-only"));
+        QVERIFY(!sessionOnlyFiles->experimental->retainedPasswordGeneration);
+        const auto sessionOnlyReference = findGrant(attached,
+            sessionOnlyFiles->grantIds.constFirst())->credential;
+        QVERIFY(sessionOnlyReference != reconnectedReference);
+        {
+            QMutexLocker lock(&vault_->mutex);
+            QCOMPARE(vault_->reads,
+                (QList<QPair<CredentialReference, bool>>{{primaryReference, true},
+                    {reconnectedPasswordReference, true}}));
+            const auto stored = vault_->items.value(FakeVault::key(sessionOnlyReference));
+            QVERIFY(stored.password.isEmpty());
+            QCOMPARE(stored.providerId, QStringLiteral("icloud-drive-session"));
+            QVERIFY(stored.sessionState.contains("session-session-only"));
+            QVERIFY(!stored.sessionState.contains("password"));
+            QVERIFY(!stored.sessionState.contains("_auth_session"));
+            QVERIFY(!vault_->items.contains(FakeVault::key(checkedRetainedReference)));
+            QVERIFY(!vault_->items.contains(FakeVault::key(reconnectedPasswordReference)));
+            QCOMPARE(vault_->removalCounts.value(FakeVault::key(checkedRetainedReference)), 1);
+            QCOMPARE(vault_->removalCounts.value(FakeVault::key(reconnectedPasswordReference)), 1);
+        }
+
+        const auto beforeFailure = AccountStore(path_).load().snapshot;
+        const auto accountStatusBefore = accounts().first().toObject()
+            .value(QStringLiteral("status")).toString();
+        vault_->lastReadAllowedPrompt = true;
+        QVERIFY(service_->CheckFiles(requestId(), account.id));
+        QTRY_VERIFY(!vault_->lastReadAllowedPrompt.load());
+        QTRY_VERIFY(icloudDrive_->busy());
+        icloudDrive_->cancel();
+        emit icloudDrive_->failed(ICloudDriveError::AuthenticationFailed);
+        QTRY_COMPARE(completed.size(), 7);
+        QCOMPARE(completed.at(6).at(2).toString(), QStringLiteral("authentication-rejected"));
+        QCOMPARE(AccountStore(path_).load().snapshot, beforeFailure);
+        const auto failureRow = accounts().first().toObject();
+        QCOMPARE(failureRow.value(QStringLiteral("status")).toString(), accountStatusBefore);
+        QCOMPARE(failureRow.value(QStringLiteral("services")).toObject()
+            .value(QStringLiteral("files")).toObject()
+            .value(QStringLiteral("connectionErrorCode")).toString(),
+            QStringLiteral("authentication-rejected"));
+        QVERIFY(!failureRow.value(QStringLiteral("calendar")).isNull());
+
+        vault_->lastReadAllowedPrompt = true;
+        QVERIFY(service_->CheckFiles(requestId(), account.id));
+        QTRY_VERIFY(!vault_->lastReadAllowedPrompt.load());
+        QTRY_VERIFY(icloudDrive_->busy());
+        icloudDrive_->cancel();
+        emit icloudDrive_->completed(icloudResult(appleAccount, QByteArrayLiteral("session-four")));
+        QTRY_COMPARE(completed.size(), 8);
+        const auto checked = AccountStore(path_).load().snapshot;
+        const auto *checkedFiles = findFilesConnection(checked, account.id);
+        QCOMPARE(checkedFiles->experimental->resourceId, publicResourceId);
+        const auto checkedReference = findGrant(checked,
+            checkedFiles->grantIds.constFirst())->credential;
+        QVERIFY(checkedReference != sessionOnlyReference);
+        {
+            QMutexLocker lock(&vault_->mutex);
+            QCOMPARE(vault_->removalCounts.value(FakeVault::key(sessionOnlyReference)), 1);
+            QCOMPARE(vault_->items.size(), 2);
+        }
+        QCOMPARE(*findCalendarConnection(checked, account.id), calendarBefore);
+
+        QVERIFY(service_->DisconnectFiles(requestId(), account.id));
+        QTRY_COMPARE(completed.size(), 9);
+        const auto forgotten = AccountStore(path_).load().snapshot;
+        QVERIFY(validAccountSnapshot(forgotten));
+        QCOMPARE(forgotten.accounts.size(), 1);
+        QVERIFY(findCalendarConnection(forgotten, account.id));
+        QVERIFY(!findFilesConnection(forgotten, account.id));
+        QCOMPARE(forgotten.accounts.constFirst().primaryGrantId, primaryGrantId);
+        {
+            QMutexLocker lock(&vault_->mutex);
+            QCOMPARE(vault_->items.size(), 1);
+            QVERIFY(vault_->items.contains(FakeVault::key(primaryReference)));
+            QVERIFY(!vault_->items.contains(FakeVault::key(checkedReference)));
+            QCOMPARE(vault_->removalCounts.value(FakeVault::key(checkedReference)), 1);
+        }
+    }
+
+    void experimentalICloudDriveSplitStagingFailureRemovesBothNewItems() {
+        addCalendar(QStringLiteral("icloud"));
+        const auto before = AccountStore(path_).load().snapshot;
+        QHash<QString, Credential> credentialsBefore;
+        {
+            QMutexLocker lock(&vault_->mutex);
+            credentialsBefore = vault_->items;
+        }
+        const auto account = resolved(before, 0);
+        const auto rclonePath = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("rclone"), QByteArrayLiteral("while :; do /usr/bin/sleep 1; done\n"));
+        QVERIFY(!rclonePath.isEmpty());
+        createService({}, {}, rclonePath);
+        vault_->failWriteAt = vault_->writes.load() + 2;
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginICloudDriveFiles(requestId(), account.id,
+            QStringLiteral("calendar-login@example.test"),
+            QStringLiteral("retained-password-sentinel"), true));
+        QTRY_VERIFY(icloudDrive_->busy());
+        icloudDrive_->cancel();
+        emit icloudDrive_->completed(icloudResult(
+            QStringLiteral("calendar-login@example.test"), QByteArrayLiteral("new-session")));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed.constFirst().at(2).toString(), QStringLiteral("vault-error"));
+        QCOMPARE(AccountStore(path_).load().snapshot, before);
+        {
+            QMutexLocker lock(&vault_->mutex);
+            QCOMPARE(vault_->items, credentialsBefore);
+            QCOMPARE(vault_->removalCounts.size(), 2);
+            for (auto count : vault_->removalCounts) QCOMPARE(count, 1);
+        }
+    }
+
+    void experimentalICloudDriveDisconnectCleansSessionAndReconnectPassword() {
+        addCalendar(QStringLiteral("icloud"));
+        const auto before = AccountStore(path_).load().snapshot;
+        const auto account = resolved(before, 0);
+        const auto primaryReference = findGrant(before,
+            before.accounts.constFirst().primaryGrantId)->credential;
+        const auto rclonePath = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("rclone"), QByteArrayLiteral("while :; do /usr/bin/sleep 1; done\n"));
+        QVERIFY(!rclonePath.isEmpty());
+        createService({}, {}, rclonePath);
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginICloudDriveFiles(requestId(), account.id,
+            QStringLiteral("calendar-login@example.test"),
+            QStringLiteral("retained-password-sentinel"), true));
+        QTRY_VERIFY(icloudDrive_->busy());
+        icloudDrive_->cancel();
+        emit icloudDrive_->completed(icloudResult(
+            QStringLiteral("calendar-login@example.test"), QByteArrayLiteral("new-session")));
+        QTRY_COMPARE(completed.size(), 1);
+        const auto attached = AccountStore(path_).load().snapshot;
+        const auto *files = findFilesConnection(attached, account.id);
+        QVERIFY(files && files->experimental
+            && files->experimental->retainedPasswordGeneration);
+        const auto sessionReference = findGrant(attached,
+            files->grantIds.constFirst())->credential;
+        const CredentialReference passwordReference{account.id,
+            *files->experimental->retainedPasswordGeneration};
+
+        QVERIFY(service_->DisconnectFiles(requestId(), account.id));
+        QTRY_COMPARE(completed.size(), 2);
+        const auto disconnected = AccountStore(path_).load().snapshot;
+        QVERIFY(findCalendarConnection(disconnected, account.id));
+        QVERIFY(!findFilesConnection(disconnected, account.id));
+        {
+            QMutexLocker lock(&vault_->mutex);
+            QCOMPARE(vault_->items.size(), 1);
+            QVERIFY(vault_->items.contains(FakeVault::key(primaryReference)));
+            QCOMPARE(vault_->removalCounts.value(FakeVault::key(sessionReference)), 1);
+            QCOMPARE(vault_->removalCounts.value(FakeVault::key(passwordReference)), 1);
+        }
+    }
+
+    void experimentalICloudDriveBlocksRemovingTheOnlyIdentityService() {
+        addICloudMail();
+        const auto mailOnly = AccountStore(path_).load().snapshot;
+        const auto account = resolved(mailOnly, 0);
+        const auto rclonePath = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("rclone"), QByteArrayLiteral("while :; do /usr/bin/sleep 1; done\n"));
+        QVERIFY(!rclonePath.isEmpty());
+        createService({}, {}, rclonePath);
+
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginICloudDriveFiles(requestId(), account.id,
+            QStringLiteral("calendar-login@example.test"),
+            QStringLiteral("sentinel-primary-password"), true));
+        QTRY_VERIFY(icloudDrive_->busy());
+        icloudDrive_->cancel();
+        emit icloudDrive_->completed(icloudResult(
+            QStringLiteral("calendar-login@example.test"), QByteArrayLiteral("stable-session")));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed.constFirst().at(2).toString(), QString());
+
+        const auto beforeDisconnect = AccountStore(path_).load().snapshot;
+        QHash<QString, Credential> credentialsBefore;
+        QHash<QString, int> removalsBefore;
+        {
+            QMutexLocker lock(&vault_->mutex);
+            credentialsBefore = vault_->items;
+            removalsBefore = vault_->removalCounts;
+        }
+        QVERIFY(findEmailConnection(beforeDisconnect, account.id));
+        QVERIFY(findFilesConnection(beforeDisconnect, account.id));
+
+        QVERIFY(!service_->DisconnectEmail(requestId(), account.id));
+        QCOMPARE(completed.size(), 1);
+        QCOMPARE(AccountStore(path_).load().snapshot, beforeDisconnect);
+        {
+            QMutexLocker lock(&vault_->mutex);
+            QCOMPARE(vault_->items, credentialsBefore);
+            QCOMPARE(vault_->removalCounts, removalsBefore);
+        }
+
+        QVERIFY(service_->DisconnectFiles(requestId(), account.id));
+        QTRY_COMPARE(completed.size(), 2);
+        QCOMPARE(completed.at(1).at(2).toString(), QString());
+        const auto filesDisconnected = AccountStore(path_).load().snapshot;
+        QVERIFY(findEmailConnection(filesDisconnected, account.id));
+        QVERIFY(!findFilesConnection(filesDisconnected, account.id));
+    }
+
+    void experimentalICloudDrivePrimaryDisconnectRejectsUnverifiedReplacement() {
+        addCalendar(QStringLiteral("icloud"));
+        auto saved = AccountStore(path_).load().snapshot;
+        const auto account = resolved(saved, 0);
+        addICloudMail(account.id);
+        saved = AccountStore(path_).load().snapshot;
+        const auto *calendar = findCalendarConnection(saved, account.id);
+        QVERIFY(calendar && calendar->grantIds.size() == 1);
+        const auto calendarReference = findGrant(saved,
+            calendar->grantIds.constFirst())->credential;
+        const auto *email = findEmailConnection(saved, account.id);
+        QVERIFY(email && !email->grantIds.isEmpty());
+        const auto emailPrimaryGrantId = email->grantIds.constFirst();
+        auto *seededAccount = findAccount(saved, account.id);
+        QVERIFY(seededAccount);
+        seededAccount->primaryGrantId = emailPrimaryGrantId;
+        seededAccount->server.clear();
+        seededAccount->identity = email->email->incoming.loginName;
+        seededAccount->lastCheckedUtc = email->lastCheckedUtc;
+        QVERIFY(validAccountSnapshot(saved));
+        QCOMPARE(AccountStore(path_).save(saved), StoreStatus::Ready);
+        {
+            QMutexLocker lock(&vault_->mutex);
+            auto replacement = vault_->items.value(FakeVault::key(calendarReference));
+            replacement.loginName = QStringLiteral("different-calendar@example.test");
+            vault_->items.insert(FakeVault::key(calendarReference), replacement);
+        }
+
+        const auto rclonePath = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("rclone"), QByteArrayLiteral("while :; do /usr/bin/sleep 1; done\n"));
+        QVERIFY(!rclonePath.isEmpty());
+        createService({}, {}, rclonePath);
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginICloudDriveFiles(requestId(), account.id,
+            QStringLiteral("calendar-login@example.test"),
+            QStringLiteral("sentinel-primary-password"), false));
+        QTRY_VERIFY(icloudDrive_->busy());
+        icloudDrive_->cancel();
+        emit icloudDrive_->completed(icloudResult(
+            QStringLiteral("calendar-login@example.test"), QByteArrayLiteral("stable-session")));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed.constFirst().at(2).toString(), QString());
+
+        const auto beforeDisconnect = AccountStore(path_).load().snapshot;
+        QHash<QString, Credential> credentialsBefore;
+        QHash<QString, int> removalsBefore;
+        {
+            QMutexLocker lock(&vault_->mutex);
+            credentialsBefore = vault_->items;
+            removalsBefore = vault_->removalCounts;
+        }
+        const auto vaultCalls = vault_->calls.load();
+
+        QVERIFY(!service_->DisconnectEmail(requestId(), account.id));
+        QCOMPARE(completed.size(), 1);
+        QCOMPARE(vault_->calls.load(), vaultCalls);
+        QCOMPARE(AccountStore(path_).load().snapshot, beforeDisconnect);
+        {
+            QMutexLocker lock(&vault_->mutex);
+            QCOMPARE(vault_->items, credentialsBefore);
+            QCOMPARE(vault_->removalCounts, removalsBefore);
+        }
+
+    }
+
+    void experimentalICloudDriveAmbiguousCommitKeepsBothLiveSplitItems() {
+        addCalendar(QStringLiteral("icloud"));
+        const auto before = AccountStore(path_).load().snapshot;
+        const auto account = resolved(before, 0);
+        const auto rclonePath = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("rclone"), QByteArrayLiteral("while :; do /usr/bin/sleep 1; done\n"));
+        QVERIFY(!rclonePath.isEmpty());
+        createService({}, {}, rclonePath);
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginICloudDriveFiles(requestId(), account.id,
+            QStringLiteral("calendar-login@example.test"),
+            QStringLiteral("retained-password-sentinel"), true));
+        QTRY_VERIFY(icloudDrive_->busy());
+        icloudDrive_->cancel();
+        vault_->writing = false;
+        vault_->holdWrite = true;
+        emit icloudDrive_->completed(icloudResult(
+            QStringLiteral("calendar-login@example.test"), QByteArrayLiteral("new-session")));
+        QTRY_VERIFY(vault_->writing.load());
+        const auto staged = AccountStore(path_).load().snapshot;
+        QCOMPARE(staged.accounts, before.accounts);
+        QCOMPARE(staged.grants, before.grants);
+        QCOMPARE(staged.serviceConnections, before.serviceConnections);
+        QCOMPARE(staged.consumerBindings, before.consumerBindings);
+        QCOMPARE(staged.cleanupRecords.size(), 2);
+
+        failNextDirectorySync = true;
+        vault_->holdWrite = false;
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed.constFirst().at(2).toString(), QStringLiteral("storage-error"));
+        QCOMPARE(injectedDirectoryFailures.load(), 1);
+        const auto visible = AccountStore(path_).load();
+        QCOMPARE(visible.status, StoreStatus::Ready);
+        QVERIFY(validAccountSnapshot(visible.snapshot));
+        const auto *files = findFilesConnection(visible.snapshot, account.id);
+        QVERIFY(files && files->experimental
+            && files->experimental->retainedPasswordGeneration);
+        const auto sessionReference = findGrant(visible.snapshot,
+            files->grantIds.constFirst())->credential;
+        const CredentialReference passwordReference{account.id,
+            *files->experimental->retainedPasswordGeneration};
+        {
+            QMutexLocker lock(&vault_->mutex);
+            QCOMPARE(vault_->items.value(FakeVault::key(sessionReference)).providerId,
+                     QStringLiteral("icloud-drive-session"));
+            QCOMPARE(vault_->items.value(FakeVault::key(passwordReference)).providerId,
+                     QStringLiteral("icloud-drive-reconnect-password"));
+            QCOMPARE(vault_->items.value(FakeVault::key(passwordReference)).password,
+                     QByteArrayLiteral("retained-password-sentinel"));
+        }
+    }
+
+    void experimentalICloudDriveRejectsPrimaryMailIdentityChangeBeforeAdmission() {
+        addICloudMail();
+        const auto account = resolved(AccountStore(path_).load().snapshot, 0);
+        const auto rclonePath = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("rclone"), QByteArrayLiteral("while :; do /usr/bin/sleep 1; done\n"));
+        QVERIFY(!rclonePath.isEmpty());
+        createService({}, {}, rclonePath);
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginICloudDriveFiles(requestId(), account.id,
+            QStringLiteral("calendar-login@example.test"),
+            QStringLiteral("sentinel-primary-password"), true));
+        QTRY_VERIFY(icloudDrive_->busy());
+        icloudDrive_->cancel();
+        emit icloudDrive_->completed(icloudResult(
+            QStringLiteral("calendar-login@example.test"), QByteArrayLiteral("stable-session")));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed.constFirst().at(2).toString(), QString());
+
+        const auto before = AccountStore(path_).load().snapshot;
+        QHash<QString, Credential> credentialsBefore;
+        {
+            QMutexLocker lock(&vault_->mutex);
+            credentialsBefore = vault_->items;
+        }
+        const auto vaultCalls = vault_->calls.load();
+        QVERIFY(!service_->BeginMailPassword(requestId(), account.id, QStringLiteral("icloud"),
+            QStringLiteral("imap.mail.me.com"), 993, QStringLiteral("implicit-tls"),
+            QStringLiteral("different@example.test"), QStringLiteral("new-mail-password"),
+            QStringLiteral("smtp.mail.me.com"), 587, QStringLiteral("starttls-required"),
+            QStringLiteral("different@example.test"), QStringLiteral("new-mail-password")));
+        QCOMPARE(completed.size(), 1);
+        QCOMPARE(vault_->calls.load(), vaultCalls);
+        QCOMPARE(AccountStore(path_).load().snapshot, before);
+        {
+            QMutexLocker lock(&vault_->mutex);
+            QCOMPARE(vault_->items, credentialsBefore);
+        }
+        QVERIFY(!service_->GetSnapshot().contains(QStringLiteral("new-mail-password")));
+    }
+
+    void experimentalICloudDriveCalendarIdentityGuardAndSecondaryEmailPreserveStatus() {
+        addCalendar(QStringLiteral("icloud"));
+        const auto account = resolved(AccountStore(path_).load().snapshot, 0);
+        const auto rclonePath = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("rclone"), QByteArrayLiteral("while :; do /usr/bin/sleep 1; done\n"));
+        QVERIFY(!rclonePath.isEmpty());
+        createService({}, {}, rclonePath);
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginICloudDriveFiles(requestId(), account.id,
+            QStringLiteral("calendar-login@example.test"),
+            QStringLiteral("sentinel-primary-password"), false));
+        QTRY_VERIFY(icloudDrive_->busy());
+        icloudDrive_->cancel();
+        emit icloudDrive_->completed(icloudResult(
+            QStringLiteral("calendar-login@example.test"), QByteArrayLiteral("stable-session")));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed.constFirst().at(2).toString(), QString());
+
+        const auto before = AccountStore(path_).load().snapshot;
+        QHash<QString, Credential> credentialsBefore;
+        {
+            QMutexLocker lock(&vault_->mutex);
+            credentialsBefore = vault_->items;
+        }
+        const auto vaultCalls = vault_->calls.load();
+        QVERIFY(!service_->BeginCalDav(requestId(), QStringLiteral("icloud"), {},
+            QStringLiteral("different@example.test"), QStringLiteral("new-calendar-password"),
+            account.id));
+        QCOMPARE(completed.size(), 1);
+        QCOMPARE(vault_->calls.load(), vaultCalls);
+        QCOMPARE(AccountStore(path_).load().snapshot, before);
+        {
+            QMutexLocker lock(&vault_->mutex);
+            QCOMPARE(vault_->items, credentialsBefore);
+        }
+
+        QVERIFY(service_->CheckCalendars(requestId(), account.id));
+        QTRY_VERIFY(caldav_->busy());
+        caldav_->cancel();
+        emit caldav_->failed(QStringLiteral("credentials-rejected"));
+        QTRY_COMPARE(completed.size(), 2);
+        QCOMPARE(accounts().first().toObject().value(QStringLiteral("status")),
+            QJsonValue(QStringLiteral("reconnect-required")));
+
+        addICloudMail(account.id);
+        QTRY_COMPARE(completed.size(), 3);
+        QCOMPARE(accounts().first().toObject().value(QStringLiteral("status")),
+            QJsonValue(QStringLiteral("reconnect-required")));
+
+        QVERIFY(service_->DisconnectEmail(requestId(), account.id));
+        QTRY_COMPARE(completed.size(), 4);
+        QCOMPARE(accounts().first().toObject().value(QStringLiteral("status")),
+            QJsonValue(QStringLiteral("reconnect-required")));
+        QVERIFY(findFilesConnection(AccountStore(path_).load().snapshot, account.id));
+    }
+
+    void experimentalICloudDriveAdmissionAndBindingFailuresHaveNoCrossServiceEffects() {
+        const auto rclonePath = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("rclone"), QByteArrayLiteral("while :; do /usr/bin/sleep 1; done\n"));
+        QVERIFY(!rclonePath.isEmpty());
+        add();
+        auto saved = AccountStore(path_).load().snapshot;
+        const auto nextcloud = resolved(saved, 0);
+        createService({}, {}, rclonePath);
+        const auto calls = vault_->calls.load();
+        QVERIFY(!service_->BeginICloudDriveFiles(requestId(), nextcloud.id,
+            QStringLiteral("user@example.test"), QStringLiteral("primary-password"), false));
+        QCOMPARE(vault_->calls.load(), calls);
+        QCOMPARE(AccountStore(path_).load().snapshot, saved);
+
+        service_.reset();
+        path_ = directory_.filePath(requestId() + QStringLiteral("/accounts.json"));
+        createService({}, {}, rclonePath);
+        addCalendar(QStringLiteral("icloud"));
+        saved = AccountStore(path_).load().snapshot;
+        const auto icloud = resolved(saved, 0);
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginICloudDriveFiles(requestId(), icloud.id,
+            QStringLiteral("different@example.test"), QStringLiteral("primary-password"), false));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed.constFirst().at(2).toString(), QStringLiteral("identity-mismatch"));
+        QCOMPARE(AccountStore(path_).load().snapshot, saved);
+        QVERIFY(!icloudDrive_->busy());
+        QVERIFY(!service_->BeginICloudDriveFiles(requestId(), icloud.id,
+            QStringLiteral("calendar-login@example.test"), QString(), true));
+        QCOMPARE(AccountStore(path_).load().snapshot, saved);
+    }
+
+    void experimentalICloudDriveCompletionBindingMismatchPreservesExistingServices() {
+        const QString appleAccount = QStringLiteral("calendar-login@example.test");
+        addCalendar(QStringLiteral("icloud"));
+        auto saved = AccountStore(path_).load().snapshot;
+        const auto account = resolved(saved, 0);
+
+        QSignalSpy mailCompleted(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginMailPassword(requestId(), account.id, QStringLiteral("icloud"),
+            QStringLiteral("imap.mail.me.com"), 993, QStringLiteral("implicit-tls"),
+            appleAccount, QStringLiteral("sentinel-mail-password"),
+            QStringLiteral("smtp.mail.me.com"), 587, QStringLiteral("starttls-required"),
+            appleAccount, QStringLiteral("sentinel-mail-password")));
+        QTRY_COMPARE(mailCompleted.size(), 1);
+        QCOMPARE(mailCompleted.constFirst().at(2).toString(), QString());
+
+        const auto rclonePath = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("rclone"), QByteArrayLiteral("while :; do /usr/bin/sleep 1; done\n"));
+        QVERIFY(!rclonePath.isEmpty());
+        createService({}, {}, rclonePath);
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginICloudDriveFiles(requestId(), account.id, appleAccount,
+            QStringLiteral("sentinel-primary-password"), true));
+        QTRY_VERIFY(icloudDrive_->busy());
+        icloudDrive_->cancel();
+        emit icloudDrive_->completed(
+            icloudResult(appleAccount, QByteArrayLiteral("stable-session")));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed.constFirst().at(2).toString(), QString());
+
+        const auto attached = AccountStore(path_).load().snapshot;
+        QVERIFY(validAccountSnapshot(attached));
+        QVERIFY(findCalendarConnection(attached, account.id));
+        QVERIFY(findEmailConnection(attached, account.id));
+        const auto *files = findFilesConnection(attached, account.id);
+        QVERIFY(files && files->experimental && files->grantIds.size() == 1
+            && files->experimental->retainedPasswordGeneration);
+        const auto filesReference = findGrant(attached,
+            files->grantIds.constFirst())->credential;
+        const CredentialReference passwordReference{account.id,
+            *files->experimental->retainedPasswordGeneration};
+        const auto beforeRow = accounts().first().toObject();
+        QHash<QString, Credential> credentialsBefore;
+        QHash<QString, int> removalsBefore;
+        {
+            QMutexLocker lock(&vault_->mutex);
+            credentialsBefore = vault_->items;
+            removalsBefore = vault_->removalCounts;
+            QVERIFY(vault_->items.contains(FakeVault::key(filesReference)));
+            QVERIFY(vault_->items.contains(FakeVault::key(passwordReference)));
+        }
+
+        QVERIFY(service_->BeginICloudDriveFiles(requestId(), account.id, appleAccount,
+            QStringLiteral("replacement-primary-password"), false));
+        QTRY_VERIFY(icloudDrive_->busy());
+        icloudDrive_->cancel();
+        emit icloudDrive_->completed(icloudResult(
+            QStringLiteral("different@example.test"), QByteArrayLiteral("foreign-session")));
+        QTRY_COMPARE(completed.size(), 2);
+        QCOMPARE(completed.at(1).at(2).toString(),
+            QStringLiteral("apple-account-binding-mismatch"));
+
+        QCOMPARE(AccountStore(path_).load().snapshot, attached);
+        const auto afterRow = accounts().first().toObject();
+        QCOMPARE(afterRow.value(QStringLiteral("status")),
+            beforeRow.value(QStringLiteral("status")));
+        QCOMPARE(afterRow.value(QStringLiteral("calendar")),
+            beforeRow.value(QStringLiteral("calendar")));
+        QCOMPARE(afterRow.value(QStringLiteral("email")),
+            beforeRow.value(QStringLiteral("email")));
+        QCOMPARE(afterRow.value(QStringLiteral("files")),
+            beforeRow.value(QStringLiteral("files")));
+        QCOMPARE(afterRow.value(QStringLiteral("services")).toObject()
+            .value(QStringLiteral("files")).toObject()
+            .value(QStringLiteral("connectionErrorCode")).toString(),
+            QStringLiteral("apple-account-binding-mismatch"));
+        {
+            QMutexLocker lock(&vault_->mutex);
+            QCOMPARE(vault_->items, credentialsBefore);
+            QCOMPARE(vault_->removalCounts, removalsBefore);
+            QVERIFY(vault_->items.contains(FakeVault::key(filesReference)));
+            QVERIFY(vault_->items.contains(FakeVault::key(passwordReference)));
+        }
     }
 };
 QTEST_GUILESS_MAIN(AccountsServiceTest)

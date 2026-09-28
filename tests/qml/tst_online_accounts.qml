@@ -28,6 +28,29 @@ TestCase {
         }
     }
     Component {
+        id: iCloudDriveDialogHarness
+        ApplicationWindow {
+            id: iCloudDriveWindow
+            width: 423
+            height: 480
+            visible: true
+            property alias dialog: iCloudDriveDialog
+            property var connectArguments: []
+            property string submittedChallenge: ""
+            property int cancelCount: 0
+            property int retryCount: 0
+            Settings.AccountICloudDriveDialog {
+                id: iCloudDriveDialog
+                onConnectRequested: (appleId, primaryPassword, retainPassword) => {
+                    iCloudDriveWindow.connectArguments = [appleId, primaryPassword, retainPassword];
+                }
+                onChallengeSubmitted: value => iCloudDriveWindow.submittedChallenge = value
+                onCancelRequested: iCloudDriveWindow.cancelCount += 1
+                onRetryRequested: iCloudDriveWindow.retryCount += 1
+            }
+        }
+    }
+    Component {
         id: harness
         ApplicationWindow {
             width: 423; height: 480; visible: true
@@ -47,6 +70,9 @@ TestCase {
     SignalSpy { id: dropboxAddSpy; signalName: "dropboxAddRequested" }
     SignalSpy { id: protonMailConnectSpy; signalName: "protonMailConnectRequested" }
     SignalSpy { id: protonDriveConnectSpy; signalName: "protonDriveConnectRequested" }
+    SignalSpy { id: icloudDriveConnectSpy; signalName: "icloudDriveConnectRequested" }
+    SignalSpy { id: icloudDriveChallengeSpy; signalName: "icloudDriveChallengeSubmitted" }
+    SignalSpy { id: icloudDrivePromptResetSpy; signalName: "icloudDrivePromptResetRequested" }
     SignalSpy { id: serviceAuthorizationSpy; signalName: "serviceAuthorizationRequested" }
     SignalSpy { id: checkSpy; signalName: "checkRequested" }
     SignalSpy { id: removeSpy; signalName: "removeRequested" }
@@ -218,6 +244,24 @@ TestCase {
         }
         return value;
     }
+    function iCloudDriveAccount(connected = false, readiness = "ready", retentionMode = "session-only") {
+        const value = caldavAccount("icloud");
+        value.id = "icloud";
+        value.identity = "sample@example.invalid";
+        value.displayName = "Sample iCloud";
+        value.services.files = service({providerCapability: "conditional", implementation: "experimental",
+            readiness: readiness, authorization: connected ? "authorized" : "not-authorized",
+            validation: connected ? "valid" : "not-checked",
+            lastValidated: connected ? "2026-09-27T16:32:00.000Z" : ""});
+        if (connected) {
+            value.files = {connectionMethod: "experimental-adapter", adapter: "rclone-icloud-drive",
+                version: "1.75.1", resourceId: "a".repeat(64), displayName: "iCloud Drive",
+                credentialOwner: "hyprshelld-secret-service", accountBinding: "apple-account-verified",
+                retentionMode: retentionMode, authorizedOperations: ["drive-service-validation"],
+                lastChecked: "2026-09-27T16:32:00.000Z"};
+        }
+        return value;
+    }
     function make(properties = {}) {
         const window = createTemporaryObject(harness, testCase, properties);
         verify(window !== null);
@@ -225,6 +269,8 @@ TestCase {
         removeSpy.target = window.page; cancelSpy.target = window.page; fastmailAddSpy.target = window.page;
         dropboxAddSpy.target = window.page; serviceAuthorizationSpy.target = window.page;
         protonMailConnectSpy.target = window.page; protonDriveConnectSpy.target = window.page;
+        icloudDriveConnectSpy.target = window.page; icloudDriveChallengeSpy.target = window.page;
+        icloudDrivePromptResetSpy.target = window.page;
         caldavAddSpy.target = window.page; calendarsConnectSpy.target = window.page; calendarsCheckSpy.target = window.page;
         calendarsDisconnectSpy.target = window.page;
         sharingSpy.target = window.page;
@@ -288,6 +334,9 @@ TestCase {
         dropboxAddSpy.target = null; dropboxAddSpy.clear();
         protonMailConnectSpy.target = null; protonMailConnectSpy.clear();
         protonDriveConnectSpy.target = null; protonDriveConnectSpy.clear();
+        icloudDriveConnectSpy.target = null; icloudDriveConnectSpy.clear();
+        icloudDriveChallengeSpy.target = null; icloudDriveChallengeSpy.clear();
+        icloudDrivePromptResetSpy.target = null; icloudDrivePromptResetSpy.clear();
         serviceAuthorizationSpy.target = null; serviceAuthorizationSpy.clear();
         caldavAddSpy.target = null; caldavAddSpy.clear();
         calendarsConnectSpy.target = null; calendarsConnectSpy.clear();
@@ -1121,6 +1170,393 @@ TestCase {
                      "onlineAccountsProtonCertificate"])
                 verify(control(window, name).width <= dialog.contentItem.availableWidth + 1, name);
         }
+    }
+    function test_iCloudDriveDialogConnectIsExplicitAndClearsSecrets() {
+        const window = createTemporaryObject(iCloudDriveDialogHarness, testCase);
+        verify(window !== null);
+        const dialog = window.dialog;
+        dialog.available = true;
+        dialog.openFor("");
+        tryCompare(dialog, "opened", true);
+
+        const identifier = control(window, "onlineAccountsICloudDriveAppleId");
+        const password = control(window, "onlineAccountsICloudDrivePrimaryPassword");
+        const retain = control(window, "onlineAccountsICloudDriveRetainPassword");
+        const action = control(window, "onlineAccountsICloudDriveAction");
+        const badge = control(window, "onlineAccountsICloudDriveExperimentalBadge");
+        compare(badge.text, "Experimental");
+        compare(badge.Accessible.name, "Experimental iCloud Drive adapter");
+        verify(textChildContaining(dialog.contentItem, "not an app-specific password") !== null);
+        verify(textChildContaining(dialog.contentItem,
+                                   "does not fetch root metadata or list, download, upload") !== null);
+        compare(identifier.maximumLength, 254);
+        compare(password.maximumLength, 1024);
+        compare(password.echoMode, TextInput.Password);
+        compare(identifier.Accessible.name, "Apple Account email");
+        compare(password.Accessible.name, "Apple Account password");
+        compare(retain.checked, false);
+        verify(!action.enabled);
+
+        identifier.text = "not-an-email";
+        password.text = "synthetic-primary-password";
+        verify(!action.enabled, "The dialog must not enable a request the service will reject");
+
+        identifier.text = " sample@example.invalid ";
+        password.text = "synthetic-primary-password";
+        retain.checked = true;
+        verify(action.enabled);
+        mouseClick(action);
+        compare(window.connectArguments, ["sample@example.invalid", "synthetic-primary-password", true]);
+        compare(password.text, "");
+        compare(retain.checked, false);
+        compare(window.submittedChallenge, "");
+        verify(dialog.opened, "The backend owns completion and any following challenge");
+        dialog.close();
+        tryCompare(dialog, "opened", false);
+        compare(identifier.text, "");
+    }
+    function test_iCloudDriveDialogChallengeStates_data() {
+        return [
+            {tag: "two-factor", kind: "two-factor", phrase: "trusted Apple device", action: "code"},
+            {tag: "sms", kind: "sms", phrase: "trusted phone number", action: "code"},
+            {tag: "adp", kind: "adp", phrase: "can remain enabled", action: "retry"},
+            {tag: "terms", kind: "terms", phrase: "review updated terms", action: "retry"},
+            {tag: "security-key", kind: "security-key", phrase: "security-key flow", action: "none"},
+            {tag: "rate-limited", kind: "rate-limited", phrase: "Stop retrying", action: "none"}
+        ];
+    }
+    function test_iCloudDriveDialogChallengeStates(data) {
+        const window = createTemporaryObject(iCloudDriveDialogHarness, testCase);
+        verify(window !== null);
+        const dialog = window.dialog;
+        dialog.available = true;
+        dialog.challengeKind = data.kind;
+        dialog.challengeHint = "";
+        dialog.openFor("sample@example.invalid");
+        tryCompare(dialog, "opened", true);
+        verify(textChildContaining(dialog.contentItem, data.phrase) !== null, data.phrase);
+        const action = control(window, "onlineAccountsICloudDriveAction");
+
+        if (data.action === "code") {
+            const challenge = control(window, "onlineAccountsICloudDriveChallenge");
+            const smsFallback = control(window, "onlineAccountsICloudDriveUseSms");
+            verify(challenge.visible);
+            verify(!smsFallback.visible, "SMS fallback requires the backend's closed capability marker");
+            verify(smsFallback.height >= 44);
+            compare(challenge.maximumLength, 6);
+            compare(challenge.echoMode, TextInput.Password);
+            verify(challenge.Accessible.name.indexOf("verification code") >= 0);
+            challenge.text = "123";
+            verify(!dialog.challengeInputValid);
+            verify(!action.enabled);
+            challenge.text = "123456";
+            verify(dialog.challengeInputValid);
+            verify(action.enabled);
+            mouseClick(action);
+            compare(window.submittedChallenge, "123456");
+            compare(challenge.text, "");
+            compare(window.retryCount, 0);
+        } else if (data.action === "retry") {
+            compare(action.text, "Retry");
+            verify(action.visible);
+            verify(action.enabled);
+            mouseClick(action);
+            compare(window.retryCount, 1);
+            compare(window.submittedChallenge, "");
+        } else {
+            verify(!action.visible);
+            compare(window.retryCount, 0);
+            compare(window.submittedChallenge, "");
+        }
+        dialog.close();
+    }
+    function test_iCloudDriveSmsFallbackRequiresClosedCapabilityMarker() {
+        const window = createTemporaryObject(iCloudDriveDialogHarness, testCase);
+        verify(window !== null);
+        const dialog = window.dialog;
+        dialog.available = true;
+        dialog.challengeKind = "two-factor";
+        dialog.challengeHint = "sms-available";
+        dialog.openFor("sample@example.invalid");
+        tryCompare(dialog, "opened", true);
+        const smsFallback = control(window, "onlineAccountsICloudDriveUseSms");
+        const smsLimit = control(window, "onlineAccountsICloudDriveSmsLimit");
+        verify(smsFallback.visible);
+        verify(smsFallback.height >= 44);
+        verify(smsLimit.visible);
+        verify(smsLimit.text.indexOf("multiple numbers") >= 0);
+        verify(textChildContaining(dialog.contentItem, "sms-available") === null,
+            "The closed SMS capability marker must never be rendered as user-facing text");
+        smsFallback.clicked();
+        compare(window.submittedChallenge, "sms");
+        dialog.close();
+    }
+    function test_iCloudDriveDialogSecretsClearOnDismissal_data() {
+        return ["reject", "escape", "close", "unavailable"].map(reason => ({tag: reason, reason}));
+    }
+    function test_iCloudDriveDialogSecretsClearOnDismissal(data) {
+        const window = createTemporaryObject(iCloudDriveDialogHarness, testCase);
+        verify(window !== null);
+        const dialog = window.dialog;
+        dialog.available = true;
+        dialog.openFor("sample@example.invalid");
+        tryCompare(dialog, "opened", true);
+        const password = control(window, "onlineAccountsICloudDrivePrimaryPassword");
+        const retain = control(window, "onlineAccountsICloudDriveRetainPassword");
+        password.text = "synthetic-primary-password";
+        retain.checked = true;
+
+        if (data.reason === "reject") dialog.reject();
+        else if (data.reason === "escape") keyClick(Qt.Key_Escape);
+        else if (data.reason === "close") dialog.close();
+        else dialog.available = false;
+
+        if (data.reason !== "unavailable") tryCompare(dialog, "opened", false);
+        compare(password.text, "");
+        compare(retain.checked, false);
+        compare(window.cancelCount, data.reason === "reject" || data.reason === "escape" ? 1 : 0);
+        compare(window.connectArguments, []);
+        if (dialog.opened) dialog.close();
+    }
+    function test_iCloudDriveDialogUnavailabilityClearsChallenge() {
+        const window = createTemporaryObject(iCloudDriveDialogHarness, testCase);
+        verify(window !== null);
+        const dialog = window.dialog;
+        dialog.available = true;
+        dialog.challengeKind = "two-factor";
+        dialog.openFor("sample@example.invalid");
+        tryCompare(dialog, "opened", true);
+        const challenge = control(window, "onlineAccountsICloudDriveChallenge");
+        challenge.text = "123456";
+        verify(dialog.challengeInputValid);
+        dialog.available = false;
+        compare(challenge.text, "");
+        verify(!dialog.challengeInputValid);
+        verify(textChildContaining(dialog.contentItem, "exactly rclone 1.75.1") !== null);
+        dialog.close();
+    }
+    function test_iCloudDriveIsExistingAccountOnlyAndNeverUsesWebDav() {
+        const window = make();
+        window.page.serviceModelVersion = 5;
+        window.page.accounts = [iCloudDriveAccount(false, "dependency-unavailable")];
+        compare(window.page.providerKinds("icloud", false).indexOf("files"), -1);
+        verify(window.page.providerKinds("icloud", true).indexOf("files") >= 0);
+
+        const card = control(window, "onlineAccountsFilesService");
+        compare(card.title, "iCloud Drive");
+        compare(card.badgeText, "Experimental");
+        verify(card.Accessible.name.indexOf("Experimental") >= 0);
+        compare(control(window, "onlineAccountsFilesServiceBadge").text, "Experimental");
+        verify(control(window, "onlineAccountsFilesServiceSummary").text.indexOf("exactly rclone 1.75.1") >= 0);
+        verify(!control(window, "onlineAccountsFilesCheck").enabled,
+            "A missing qualified worker must not expose a guaranteed-failure Drive-session check");
+
+        clickPage(window, "onlineAccountsFilesOpen");
+        const dialog = control(window, "onlineAccountsICloudDriveDialog");
+        tryCompare(dialog, "opened", true);
+        verify(!control(window, "onlineAccountsFilesDialog").opened,
+            "iCloud Drive must never route through the generic WebDAV dialog");
+        verify(textChildContaining(dialog.contentItem, "exactly rclone 1.75.1 at /usr/bin/rclone") !== null);
+        verify(!control(window, "onlineAccountsICloudDriveAction").enabled);
+        dialog.close();
+
+        const principalAccount = iCloudDriveAccount(false, "dependency-unavailable");
+        principalAccount.identity = "https://calendar.example.test/principals/users/sample/";
+        principalAccount.displayName = "Sample calendar";
+        window.page.accounts = [principalAccount];
+        window.page.openFiles(window.page.accounts[0]);
+        tryCompare(dialog, "opened", true);
+        compare(control(window, "onlineAccountsICloudDriveAppleId").text, "",
+            "A CalDAV principal URL must never be shown as an Apple Account identifier");
+        dialog.close();
+
+        window.page.openAdd("");
+        const picker = control(window, "onlineAccountsProvider");
+        picker.currentIndex = 4;
+        tryCompare(picker, "currentProvider", "icloud");
+        verify(picker.methodText(4).indexOf("Experimental Drive") >= 0);
+        verify(picker.methodDescription(4).indexOf("exactly rclone 1.75.1") >= 0);
+        control(window, "onlineAccountsAddDialog").close();
+    }
+    function test_iCloudDrivePageConnectChallengeTerminalAndSuccessLifecycle() {
+        const window = make();
+        window.page.serviceModelVersion = 5;
+        window.page.icloudDriveAvailable = true;
+        window.page.accounts = [iCloudDriveAccount()];
+        clickPage(window, "onlineAccountsFilesOpen");
+        const dialog = control(window, "onlineAccountsICloudDriveDialog");
+        tryCompare(dialog, "opened", true);
+        compare(control(window, "onlineAccountsICloudDriveAppleId").text, "sample@example.invalid");
+        control(window, "onlineAccountsICloudDrivePrimaryPassword").text = "synthetic-primary-password";
+        control(window, "onlineAccountsICloudDriveRetainPassword").checked = true;
+        mouseClick(control(window, "onlineAccountsICloudDriveAction"));
+        compare(icloudDriveConnectSpy.count, 1);
+        compare(Array.from(icloudDriveConnectSpy.signalArguments[0]), ["icloud", "sample@example.invalid",
+            "synthetic-primary-password", true]);
+
+        window.page.operation = "connect-icloud-files";
+        window.page.busy = true;
+        window.page.icloudDriveChallenge = "two-factor";
+        window.page.icloudDriveChallengeHint = "sms-available";
+        tryVerify(() => control(window, "onlineAccountsICloudDriveChallenge").enabled);
+        verify(dialog.opened, "The challenge must remain visible while the account operation is active");
+        verify(textChildContaining(dialog.contentItem, "sms-available") === null);
+        control(window, "onlineAccountsICloudDriveUseSms").clicked();
+        compare(icloudDriveChallengeSpy.count, 1);
+        compare(icloudDriveChallengeSpy.signalArguments[0][0], "sms");
+
+        window.page.icloudDriveChallenge = "adp";
+        window.page.icloudDriveChallengeHint = "";
+        window.page.operation = "";
+        window.page.busy = false;
+        wait(0);
+        verify(dialog.opened, "A terminal ADP prompt must remain visible after the operation stops");
+        verify(textChildContaining(dialog.contentItem, "can remain enabled") !== null);
+        mouseClick(control(window, "onlineAccountsICloudDriveAction"));
+        compare(icloudDrivePromptResetSpy.count, 1);
+
+        window.page.icloudDriveChallenge = "";
+        tryVerify(() => control(window, "onlineAccountsICloudDriveAppleId").visible);
+        window.page.operation = "reconnect-icloud-files";
+        window.page.busy = true;
+        verify(dialog.opened);
+        window.page.operation = "";
+        window.page.busy = false;
+        tryCompare(dialog, "opened", false);
+    }
+    function test_iCloudDrivePageHideCancelsOnlyAnActiveOperation() {
+        const window = make();
+        window.page.serviceModelVersion = 5;
+        window.page.icloudDriveAvailable = true;
+        window.page.accounts = [iCloudDriveAccount()];
+        clickPage(window, "onlineAccountsFilesOpen");
+        const dialog = control(window, "onlineAccountsICloudDriveDialog");
+        tryCompare(dialog, "opened", true);
+
+        window.page.operation = "connect-icloud-files";
+        window.page.busy = true;
+        window.page.icloudDriveChallenge = "two-factor";
+        window.page.icloudDriveChallengeHint = "sms-available";
+        tryVerify(() => control(window, "onlineAccountsICloudDriveChallenge").enabled);
+        window.page.visible = false;
+        tryCompare(dialog, "opened", false);
+        compare(cancelSpy.count, 1,
+            "Hiding the page must cancel an interactive iCloud Drive operation whose prompt can no longer be answered");
+        compare(icloudDrivePromptResetSpy.count, 0);
+
+        window.page.busy = false;
+        window.page.operation = "";
+        window.page.icloudDriveChallenge = "adp";
+        window.page.icloudDriveChallengeHint = "";
+        window.page.visible = true;
+        window.page.openFiles(window.page.accounts[0]);
+        tryCompare(dialog, "opened", true);
+        verify(textChildContaining(dialog.contentItem, "can remain enabled") !== null);
+        window.page.visible = false;
+        tryCompare(dialog, "opened", false);
+        compare(cancelSpy.count, 1,
+            "Closing a terminal prompt after its operation ended must not send a stale cancellation");
+        compare(icloudDrivePromptResetSpy.count, 0);
+    }
+    function test_iCloudDriveRetainedPasswordIsExplicitAndReconnectOnly() {
+        const retainedWindow = make();
+        retainedWindow.page.serviceModelVersion = 5;
+        retainedWindow.page.icloudDriveAvailable = true;
+        retainedWindow.page.accounts = [iCloudDriveAccount(true, "ready", "primary-password-retained")];
+        clickPage(retainedWindow, "onlineAccountsFilesOpen");
+        const retainedDialog = control(retainedWindow, "onlineAccountsICloudDriveDialog");
+        tryCompare(retainedDialog, "opened", true);
+        verify(retainedDialog.savedPasswordAvailable);
+        compare(control(retainedWindow, "onlineAccountsICloudDrivePrimaryPassword").text, "");
+        verify(control(retainedWindow, "onlineAccountsICloudDriveRetainPassword").checked);
+        verify(textChildContaining(retainedDialog.contentItem, "already saved in Secret Service") !== null);
+        const retainedAction = control(retainedWindow, "onlineAccountsICloudDriveAction");
+        verify(retainedAction.enabled, "A retained-password reconnect must not require retyping the password");
+        mouseClick(retainedAction);
+        compare(icloudDriveConnectSpy.count, 1);
+        compare(Array.from(icloudDriveConnectSpy.signalArguments[0]),
+            ["icloud", "sample@example.invalid", "", true]);
+        retainedDialog.close();
+        tryCompare(retainedDialog, "opened", false);
+
+        clickPage(retainedWindow, "onlineAccountsFilesOpen");
+        tryCompare(retainedDialog, "opened", true);
+        const downgradeRetention = control(retainedWindow,
+            "onlineAccountsICloudDriveRetainPassword");
+        verify(downgradeRetention.checked);
+        downgradeRetention.checked = false;
+        const downgradeAction = control(retainedWindow, "onlineAccountsICloudDriveAction");
+        verify(downgradeAction.enabled,
+            "A retained password can authorize this reconnect while being removed afterward");
+        mouseClick(downgradeAction);
+        compare(icloudDriveConnectSpy.count, 2);
+        compare(Array.from(icloudDriveConnectSpy.signalArguments[1]),
+            ["icloud", "sample@example.invalid", "", false]);
+        retainedDialog.close();
+
+        const sessionWindow = make();
+        sessionWindow.page.serviceModelVersion = 5;
+        sessionWindow.page.icloudDriveAvailable = true;
+        sessionWindow.page.accounts = [iCloudDriveAccount(true, "ready", "session-only")];
+        clickPage(sessionWindow, "onlineAccountsFilesOpen");
+        const sessionDialog = control(sessionWindow, "onlineAccountsICloudDriveDialog");
+        tryCompare(sessionDialog, "opened", true);
+        verify(!sessionDialog.savedPasswordAvailable);
+        verify(!control(sessionWindow, "onlineAccountsICloudDriveAction").enabled,
+            "A session-only reconnect must still require the primary password");
+        sessionDialog.close();
+    }
+    function test_iCloudDriveConnectedCardUsesScopedActionsAndLocalForgetCopy() {
+        const window = make();
+        window.page.serviceModelVersion = 5;
+        window.page.icloudDriveAvailable = true;
+        window.page.accounts = [iCloudDriveAccount(true)];
+        compare(control(window, "onlineAccountsFilesOpen").text, "Reconnect iCloud Drive");
+        compare(control(window, "onlineAccountsFilesCheck").text, "Check Drive session");
+        verify(control(window, "onlineAccountsFilesCapabilities").text.indexOf("service/session validation only") >= 0);
+        clickPage(window, "onlineAccountsFilesCheck");
+        compare(filesCheckSpy.count, 1);
+        compare(filesCheckSpy.signalArguments[0][0], "icloud");
+
+        clickPage(window, "onlineAccountsFilesDisconnect");
+        const disconnect = control(window, "onlineAccountsServiceDisconnectDialog");
+        tryCompare(disconnect, "opened", true);
+        verify(textChildContaining(disconnect.contentItem, "forgets only HyprShelld's local") !== null);
+        verify(textChildContaining(disconnect.contentItem, "independent Calendar and Email") !== null);
+        mouseClick(control(window, "onlineAccountsServiceDisconnectConfirm"));
+        compare(filesDisconnectSpy.count, 1);
+        compare(filesDisconnectSpy.signalArguments[0][0], "icloud");
+    }
+    function test_iCloudDriveDialogCompactAndMirrored_data() {
+        return [{tag: "ltr", rtl: false}, {tag: "rtl", rtl: true}];
+    }
+    function test_iCloudDriveDialogCompactAndMirrored(data) {
+        const window = createTemporaryObject(iCloudDriveDialogHarness, testCase);
+        verify(window !== null);
+        const dialog = window.dialog;
+        dialog.available = true;
+        dialog.mirrorLayout = data.rtl;
+        dialog.openFor("");
+        tryCompare(dialog, "opened", true);
+        verify(dialog.width <= window.width);
+        verify(dialog.height <= window.height);
+        const scroll = control(window, "onlineAccountsICloudDriveScroll");
+        const identifier = control(window, "onlineAccountsICloudDriveAppleId");
+        const password = control(window, "onlineAccountsICloudDrivePrimaryPassword");
+        const cancel = control(window, "onlineAccountsICloudDriveCancel");
+        const action = control(window, "onlineAccountsICloudDriveAction");
+        compare(scroll.LayoutMirroring.enabled, data.rtl);
+        verify(scroll.contentItem.contentWidth <= scroll.availableWidth + 1,
+            "iCloud Drive content must not overflow horizontally");
+        verify(identifier.width <= scroll.availableWidth + 1);
+        verify(password.width <= scroll.availableWidth + 1);
+        for (const item of [cancel, action]) {
+            verify(item.height >= 44);
+            const point = item.mapToItem(window.contentItem, 0, 0);
+            verify(point.x >= -1 && point.x + item.width <= window.width + 1);
+            verify(point.y >= -1 && point.y + item.height <= window.height + 1);
+        }
+        dialog.close();
     }
     function test_registeredConsentCompactAndMirrored_data() {
         return [{tag: "ltr", rtl: false}, {tag: "rtl", rtl: true}];

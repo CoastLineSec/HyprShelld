@@ -4,13 +4,14 @@ qt_add_executable(
 )
 
 qt_add_executable(hyprshelld-color-config-test color_config_test.cpp)
-foreach(accounts_test IN ITEMS account_store accounts_provider accounts_service google_crypto google_callback google_provider microsoft_crypto microsoft_provider fastmail_provider dropbox_provider caldav_provider mail_probe webdav_provider proton_bridge_companion proton_drive_companion)
+foreach(accounts_test IN ITEMS account_store accounts_provider accounts_service google_crypto google_callback google_provider microsoft_crypto microsoft_provider fastmail_provider dropbox_provider caldav_provider mail_probe webdav_provider proton_bridge_companion proton_drive_companion icloud_drive_adapter)
     string(REPLACE "_" "-" accounts_test_name "${accounts_test}")
     qt_add_executable(hyprshelld-${accounts_test_name}-test ${accounts_test}_test.cpp)
     target_link_libraries(hyprshelld-${accounts_test_name}-test PRIVATE hyprshelld-accounts-core Qt6::Test)
     add_test(NAME ${accounts_test_name} COMMAND hyprshelld-${accounts_test_name}-test)
     set_tests_properties(${accounts_test_name} PROPERTIES TIMEOUT 30)
 endforeach()
+set_tests_properties(accounts-service PROPERTIES TIMEOUT 90)
 target_link_options(hyprshelld-accounts-service-test PRIVATE "-Wl,--wrap=fsync")
 target_link_libraries(hyprshelld-google-crypto-test PRIVATE hyprshelld-jwt-cpp)
 target_link_libraries(hyprshelld-google-provider-test PRIVATE hyprshelld-jwt-cpp)
@@ -1607,8 +1608,16 @@ add_test(NAME credential-vault COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE
     -- "$<TARGET_FILE:hyprshelld-credential-vault-test>")
 set_tests_properties(credential-vault PROPERTIES TIMEOUT 40)
 
-qt_add_executable(hyprshelld-accounts-dbus-test accounts_dbus_test.cpp)
-target_link_libraries(hyprshelld-accounts-dbus-test PRIVATE Qt6::Core Qt6::DBus Qt6::Test)
+qt_add_dbus_adaptor(accounts_dbus_adaptor_sources
+    "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Accounts1.xml"
+    "${PROJECT_SOURCE_DIR}/src/accountsd/accounts_service.h"
+    HyprShelld::AccountsService accounts1_test_adaptor Accounts1TestAdaptor)
+qt_add_executable(hyprshelld-accounts-dbus-test
+    accounts_dbus_test.cpp ${accounts_dbus_adaptor_sources})
+target_include_directories(hyprshelld-accounts-dbus-test PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-accounts-dbus-test PRIVATE
+    hyprshelld-accounts-core Qt6::Core Qt6::DBus Qt6::Test)
 target_compile_definitions(hyprshelld-accounts-dbus-test PRIVATE
     ACCOUNTSD_EXECUTABLE="$<TARGET_FILE:hyprshelld-accountsd>")
 add_dependencies(hyprshelld-accounts-dbus-test hyprshelld-accountsd)

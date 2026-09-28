@@ -13,12 +13,14 @@
 #include "proton_bridge_companion.h"
 #include "proton_drive_companion.h"
 #include <QDBusMessage>
+#include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRunnable>
 #include <QUuid>
 #include <QRegularExpression>
+#include <QRandomGenerator>
 #include <unistd.h>
 #include <algorithm>
 #include <utility>
@@ -46,6 +48,51 @@ bool credentialInput(const QString &login, const QString &password) {
         if (character.isNull() || character.category() == QChar::Other_Control
             || character.category() == QChar::Other_Format || character == QChar::LineSeparator
             || character == QChar::ParagraphSeparator) return false;
+    return true;
+}
+
+bool appleAccountIdentity(const QString &appleAccount) {
+    if (appleAccount.isEmpty() || appleAccount != appleAccount.trimmed()
+        || appleAccount.size() > 254 || !appleAccount.isValidUtf16()
+        || appleAccount.count(u'@') != 1 || appleAccount.startsWith(u'@')
+        || appleAccount.endsWith(u'@') || appleAccount.contains(u'[')
+        || appleAccount.contains(u']') || appleAccount.contains(u'=')) return false;
+    for (const auto character : appleAccount)
+        if (character.isNull() || character.category() == QChar::Other_Control
+            || character.category() == QChar::Other_Format || character == QChar::LineSeparator
+            || character == QChar::ParagraphSeparator) return false;
+    return true;
+}
+
+bool applePrimaryPassword(const QString &primaryPassword) {
+    return credentialInput(QStringLiteral("apple-account"), primaryPassword)
+        && primaryPassword.toUtf8().size() <= 1024;
+}
+
+QString icloudRootBinding(const QString &appleAccount) {
+    return QString::fromLatin1(QCryptographicHash::hash(
+        appleAccount.trimmed().toCaseFolded().toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
+QString opaqueExperimentalResourceId() {
+    QByteArray bytes(32, Qt::Uninitialized);
+    auto *random = QRandomGenerator::system();
+    for (qsizetype index = 0; index < bytes.size(); ++index)
+        bytes[index] = char(random->generate() & 0xffU);
+    return QString::fromLatin1(bytes.toHex());
+}
+
+bool passwordlessICloudSession(const QByteArray &state) {
+    if (state.isEmpty() || state.size() > 16384 || state.contains('\0')
+        || QString::fromUtf8(state).toUtf8() != state) return false;
+    const auto lines = QString::fromUtf8(state).split(u'\n');
+    for (const auto &line : lines) {
+        const auto separator = line.indexOf(u'=');
+        if (separator < 0) continue;
+        const auto key = line.first(separator).trimmed();
+        if (key == QStringLiteral("password") || key == QStringLiteral("_auth_session"))
+            return false;
+    }
     return true;
 }
 bool calendarInput(const QString &login, const QString &password) {
@@ -120,6 +167,14 @@ QString storedMailTransport(MailTransportSecurity security) {
         ? QStringLiteral("tls") : QStringLiteral("starttls");
 }
 
+bool canBecomePrimaryGrant(const AuthorizationGrant &grant,
+                           const ServiceConnection &connection) {
+    if (!connection.grantIds.contains(grant.id)) return false;
+    return (grant.authType == QStringLiteral("caldav-password") && connection.calendar)
+        || (grant.authType == QStringLiteral("mail-password") && connection.email)
+        || (grant.authType == QStringLiteral("webdav-password") && connection.files);
+}
+
 MailConnection mailConnection(const StoredMailEndpoint &endpoint) {
     MailConnection result;
     result.protocol = endpoint.protocol == QStringLiteral("imap") ? MailProtocol::Imap : MailProtocol::Smtp;
@@ -150,6 +205,80 @@ QJsonObject companionProjection(const ServiceConnection &connection) {
         {"resourceId", details.resourceId}, {"displayName", details.displayName},
         {"accountBinding", binding},
         {"lastChecked", connection.lastCheckedUtc.toUTC().toString(Qt::ISODateWithMs)}};
+}
+
+QJsonObject experimentalProjection(const ServiceConnection &connection) {
+    const auto &details = *connection.experimental;
+    return {{"connectionMethod", QStringLiteral("experimental-adapter")},
+        {"adapter", connection.adapter}, {"version", details.adapterVersion},
+        {"credentialOwner", details.credentialOwner}, {"resourceId", details.resourceId},
+        {"displayName", details.displayName}, {"accountBinding", details.accountBinding},
+        {"retentionMode", details.retentionMode},
+        {"authorizedOperations", QJsonArray::fromStringList(details.authorizedOperations)},
+        {"lastChecked", connection.lastCheckedUtc.toUTC().toString(Qt::ISODateWithMs)}};
+}
+
+QString icloudDriveFailure(ICloudDriveError error) {
+    switch (error) {
+    case ICloudDriveError::None: return {};
+    case ICloudDriveError::CompanionUnavailable: return QStringLiteral("icloud-drive-unavailable");
+    case ICloudDriveError::UnsafeExecutable:
+    case ICloudDriveError::ExecutableChanged:
+        return QStringLiteral("icloud-drive-unsafe-executable");
+    case ICloudDriveError::UnsupportedVersion:
+        return QStringLiteral("icloud-drive-unsupported-version");
+    case ICloudDriveError::TimedOut: return QStringLiteral("timed-out");
+    case ICloudDriveError::AuthenticationFailed: return QStringLiteral("authentication-rejected");
+    case ICloudDriveError::ReconnectRequired:
+    case ICloudDriveError::InvalidState:
+        return QStringLiteral("reconnect-required");
+    case ICloudDriveError::AdpWebApprovalRequired:
+        return QStringLiteral("advanced-data-protection-approval-required");
+    case ICloudDriveError::TermsRequired: return QStringLiteral("terms-required");
+    case ICloudDriveError::SecurityKeyUnsupported: return QStringLiteral("security-key-unsupported");
+    case ICloudDriveError::RateLimited: return QStringLiteral("rate-limited");
+    case ICloudDriveError::InvalidInput:
+    case ICloudDriveError::InvalidResponse:
+    case ICloudDriveError::UnsupportedChallenge:
+    case ICloudDriveError::ProtocolError:
+        return QStringLiteral("adapter-protocol-changed");
+    }
+    return QStringLiteral("adapter-protocol-changed");
+}
+
+bool exactICloudDriveSessionCredential(const Credential &credential,
+                                       const ExperimentalFilesConnection &connection) {
+    return credential.providerId == QStringLiteral("icloud-drive-session")
+        && credential.loginName == credential.loginName.trimmed()
+        && credential.loginName.size() <= 254 && credential.loginName.count(u'@') == 1
+        && credential.password.isEmpty()
+        && credential.clientId.isEmpty() && credential.identity.isEmpty()
+        && credential.refreshToken.isEmpty() && credential.dpopKey.isEmpty()
+        && credential.nonce.isEmpty() && credential.oidcNonce.isEmpty()
+        && credential.issuer.isEmpty() && credential.authorities.isEmpty()
+        && !credential.sessionState.isEmpty() && credential.sessionState.size() <= 16384
+        && passwordlessICloudSession(credential.sessionState)
+        && validExperimentalAccountBinding(credential.rootBinding)
+        && credential.rootBinding == icloudRootBinding(credential.loginName)
+        && validExperimentalRetentionMode(connection.details.retentionMode);
+}
+
+bool exactICloudDriveReconnectCredential(const Credential &credential,
+                                         const QString &appleAccount) {
+    const auto password = QString::fromUtf8(credential.password);
+    return credential.providerId == QStringLiteral("icloud-drive-reconnect-password")
+        && credential.loginName.toCaseFolded() == appleAccount.toCaseFolded()
+        && credential.loginName == credential.loginName.trimmed()
+        && credential.clientId.isEmpty() && credential.identity.isEmpty()
+        && credential.refreshToken.isEmpty() && credential.dpopKey.isEmpty()
+        && credential.nonce.isEmpty() && credential.oidcNonce.isEmpty()
+        && credential.issuer.isEmpty() && credential.authorities.isEmpty()
+        && credential.sessionState.isEmpty()
+        && credential.rootBinding == icloudRootBinding(credential.loginName)
+        && validExperimentalAccountBinding(credential.rootBinding)
+        && !credential.password.isEmpty() && credential.password.size() <= 1024
+        && password.toUtf8() == credential.password
+        && applePrimaryPassword(password);
 }
 
 QString bridgeFailure(ProtonBridgeCompanionError error) {
@@ -206,6 +335,13 @@ bool exactNextcloudCredential(const Credential &credential) {
 
 bool credentialReferenced(const AccountSnapshot &snapshot, const CredentialReference &reference) {
     for (const auto &grant : snapshot.grants) if (grant.credential == reference) return true;
+    for (const auto &connection : snapshot.serviceConnections) {
+        if (!connection.experimental || !connection.experimental->retainedPasswordGeneration)
+            continue;
+        if (CredentialReference{connection.accountId,
+                *connection.experimental->retainedPasswordGeneration} == reference)
+            return true;
+    }
     return false;
 }
 
@@ -325,7 +461,7 @@ QJsonObject serviceStates(const ResolvedAccount &account, const QString &calenda
                           const QString &sharingState, const QString &sharingError,
                           bool storeReady, bool caldavReady, bool mailReady,
                           bool webDavReady, bool sharingReady, bool registrationReady,
-                          bool protonMailReady, bool protonDriveReady,
+                          bool protonMailReady, bool protonDriveReady, bool icloudDriveReady,
                           const QDateTime &registeredCalendarChecked,
                           const QDateTime &registeredEmailChecked,
                           const QDateTime &registeredFilesChecked) {
@@ -435,10 +571,15 @@ QJsonObject serviceStates(const ResolvedAccount &account, const QString &calenda
         emailRegistered ? registrationReady : account.providerId == QStringLiteral("proton") ? protonMailReady : mailReady,
         account.email.has_value() || account.registeredEmail.has_value() || account.companionEmail.has_value(),
         account.email ? account.email->lastCheckedUtc : registeredEmailChecked, emailState);
-    auto files = service(QStringLiteral("files"), filesProvider(account.providerId) || filesRegistered || proton,
-        filesRegistered ? registrationReady : account.providerId == QStringLiteral("proton") ? protonDriveReady : webDavReady,
-        account.files.has_value() || account.registeredFiles.has_value() || account.companionFiles.has_value(),
-        account.files ? account.files->lastCheckedUtc : registeredFilesChecked, filesState);
+    const bool icloud = account.providerId == QStringLiteral("icloud");
+    auto files = service(QStringLiteral("files"), filesProvider(account.providerId) || filesRegistered || proton || icloud,
+        filesRegistered ? registrationReady : proton ? protonDriveReady : icloud ? icloudDriveReady : webDavReady,
+        account.files.has_value() || account.registeredFiles.has_value() || account.companionFiles.has_value()
+            || account.experimentalFiles.has_value(),
+        account.files ? account.files->lastCheckedUtc
+            : account.experimentalFiles ? account.experimentalFiles->lastCheckedUtc : registeredFilesChecked,
+        filesState);
+    if (icloud) files.implementation = QStringLiteral("experimental");
     if (emailRegistered && !registrationReady) email.readiness = QStringLiteral("registration-unavailable");
     if (filesRegistered && !registrationReady) files.readiness = QStringLiteral("registration-unavailable");
     return {{"calendar", calendar.json()}, {"email", email.json()}, {"files", files.json()}};
@@ -452,6 +593,7 @@ struct AccountsService::Operation {
     AccountSnapshot candidateSnapshot;
     Credential calendarCredential;
     CredentialReference stagedReference;
+    CredentialReference icloudRetainedReference;
     QString replacedGeneration;
     MailConnection incomingMail;
     MailConnection outgoingMail;
@@ -459,6 +601,12 @@ struct AccountsService::Operation {
     MailProbeResult outgoingProbe;
     QString filesPreset;
     Credential filesCredential;
+    Credential icloudCredential;
+    Credential icloudReconnectCredential;
+    QByteArray icloudAuthenticationPassword;
+    QString icloudAppleAccount;
+    std::optional<ICloudDriveChallengeKind> icloudChallenge;
+    bool icloudSmsAlternative = false;
     CompanionServiceDetails companion;
     QList<CredentialReference> stagedReferences;
     QList<CredentialReference> replacedReferences;
@@ -473,13 +621,25 @@ struct AccountsService::Operation {
     bool reusePrimary = false;
     bool incomingReady = false;
     bool mailShared = false;
+    bool icloudRetainPrimaryPassword = false;
     ~Operation() {
         calendarCredential.password.fill('\0');
         filesCredential.password.fill('\0');
+        filesCredential.sessionState.fill('\0');
+        icloudCredential.password.fill('\0');
+        icloudCredential.sessionState.fill('\0');
+        icloudReconnectCredential.password.fill('\0');
+        icloudReconnectCredential.sessionState.fill('\0');
+        icloudAuthenticationPassword.fill('\0');
+        icloudCredential.loginName.fill(QChar{});
+        icloudReconnectCredential.loginName.fill(QChar{});
+        icloudAppleAccount.fill(QChar{});
         for (auto &credential : serviceCredentials) {
             credential.password.fill('\0');
             credential.refreshToken.fill('\0');
             credential.dpopKey.fill('\0');
+            credential.sessionState.fill('\0');
+            credential.loginName.fill(QChar{});
             credential.nonce.fill(QChar{});
             credential.oidcNonce.fill(QChar{});
         }
@@ -490,7 +650,8 @@ AccountsService::AccountsService(QDBusConnection bus, QString registry,
         std::shared_ptr<CredentialVault> vault, NextcloudProvider *provider, QObject *parent, GoogleProvider *google,
         MicrosoftProvider *microsoft, FastmailProvider *fastmail, CalDavProvider *caldav,
         std::shared_ptr<MailProbe> mailProbe, WebDavProvider *webdav, DropboxProvider *dropbox,
-        ProtonBridgeCompanion *protonBridge, ProtonDriveCompanion *protonDrive)
+        ProtonBridgeCompanion *protonBridge, ProtonDriveCompanion *protonDrive,
+        ICloudDriveAdapter *icloudDrive)
     : QObject(parent), bus_(std::move(bus)), store_(std::move(registry)),
       vault_(vault ? std::move(vault) : std::make_shared<SecretServiceVault>()),
       provider_(provider ? provider : new NextcloudProvider(this)),
@@ -502,7 +663,8 @@ AccountsService::AccountsService(QDBusConnection bus, QString registry,
       webdav_(webdav ? webdav : new WebDavProvider(this)),
       dropbox_(dropbox ? dropbox : new DropboxProvider(this)),
       protonBridge_(protonBridge ? protonBridge : new ProtonBridgeCompanion({}, this)),
-      protonDrive_(protonDrive ? protonDrive : new ProtonDriveCompanion(this)) {
+      protonDrive_(protonDrive ? protonDrive : new ProtonDriveCompanion(this)),
+      icloudDrive_(icloudDrive ? icloudDrive : new ICloudDriveAdapter(this)) {
     const auto loaded = store_.load();
     storeReady_ = loaded.status == StoreStatus::Ready;
     if (storeReady_) saved_ = loaded.snapshot;
@@ -588,6 +750,12 @@ AccountsService::AccountsService(QDBusConnection bus, QString registry,
         this, &AccountsService::protonBridgeQualified);
     connect(protonDrive_, &ProtonDriveCompanion::checked, this, &AccountsService::protonDriveChecked);
     connect(protonDrive_, &ProtonDriveCompanion::failed, this, &AccountsService::protonDriveFailed);
+    connect(icloudDrive_, &ICloudDriveAdapter::challengeRequested,
+        this, &AccountsService::icloudDriveChallenge);
+    connect(icloudDrive_, &ICloudDriveAdapter::completed,
+        this, &AccountsService::icloudDriveCompleted);
+    connect(icloudDrive_, &ICloudDriveAdapter::failed,
+        this, &AccountsService::icloudDriveFailed);
     connect(caldav_, &CalDavProvider::discovered, this, &AccountsService::calendarDiscovered);
     connect(caldav_, &CalDavProvider::failed, this, &AccountsService::providerFailed);
     connect(webdav_, &WebDavProvider::discovered, this, &AccountsService::webDavDiscovered);
@@ -606,6 +774,15 @@ AccountsService::AccountsService(QDBusConnection bus, QString registry,
             signal.setArguments({id, code, accountId});
             bus_.send(signal);
         });
+    connect(this, &AccountsService::icloudDriveChallengeRequested, this,
+        [this](const QString &owner, const QString &id, const QString &challenge,
+               const QString &hint) {
+            if (owner == QStringLiteral("local")) return;
+            auto signal = QDBusMessage::createTargetedSignal(
+                owner, objectPath, interface, QStringLiteral("ICloudDriveChallenge"));
+            signal.setArguments({id, challenge, hint});
+            bus_.send(signal);
+        });
     bus_.connect("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
         "NameOwnerChanged", this, SLOT(ownerChanged(QString,QString,QString)));
 }
@@ -621,6 +798,7 @@ AccountsService::~AccountsService() {
     dropbox_->cancel();
     protonBridge_->cancel();
     protonDrive_->cancel();
+    icloudDrive_->cancel();
     cancelVaultOperation(cancellation_);
     workers_.waitForDone();
 }
@@ -727,6 +905,8 @@ QString AccountsService::GetSnapshot() const {
             connection && connection->registered) files = registeredProjection(*connection);
         if (const auto *connection = findFilesConnection(saved_, account.id);
             connection && connection->companion) files = companionProjection(*connection);
+        if (const auto *connection = findFilesConnection(saved_, account.id);
+            connection && connection->experimental) files = experimentalProjection(*connection);
         rows.append(QJsonObject{{"id", account.id}, {"provider", account.providerId},
             {"server", account.server}, {"identity", account.identity}, {"displayName", account.displayName},
             {"emailVerified", account.emailVerified},
@@ -772,7 +952,8 @@ QString AccountsService::GetSnapshot() const {
                 : emailStatus_.value(account.id, account.email || account.registeredEmail || account.companionEmail ? "saved" : "not-connected"),
             registeredRenewalPending(saved_, findFilesConnection(saved_, account.id))
                 ? QStringLiteral("reconnect-required")
-                : filesStatus_.value(account.id, account.files || account.registeredFiles || account.companionFiles ? "saved" : "not-connected"),
+                : filesStatus_.value(account.id, account.files || account.registeredFiles
+                    || account.companionFiles || account.experimentalFiles ? "saved" : "not-connected"),
             sharingStatus, sharingError, storeReady_, true, bool(mailProbe_), bool(webdav_), sharingReady_,
             account.providerId == QStringLiteral("google") ? google_->configured() && account.clientId == google_->clientId()
                 : account.providerId == QStringLiteral("microsoft") ? microsoft_->configured() && account.clientId == microsoft_->clientId()
@@ -781,11 +962,13 @@ QString AccountsService::GetSnapshot() const {
                     && validDropboxClientId(dropbox_->clientId()) && account.clientId == dropbox_->clientId()
                 : true,
             protonBridge_->available(), protonDrive_->available(),
+            icloudDrive_->availability().available,
             account.registeredCalendar && findCalendarConnection(saved_, account.id)
                 ? findCalendarConnection(saved_, account.id)->lastCheckedUtc : QDateTime{},
             (account.registeredEmail || account.companionEmail) && findEmailConnection(saved_, account.id)
                 ? findEmailConnection(saved_, account.id)->lastCheckedUtc : QDateTime{},
-            (account.registeredFiles || account.companionFiles) && findFilesConnection(saved_, account.id)
+            (account.registeredFiles || account.companionFiles || account.experimentalFiles)
+                    && findFilesConnection(saved_, account.id)
                 ? findFilesConnection(saved_, account.id)->lastCheckedUtc : QDateTime{}));
         rows.append(row);
     }
@@ -802,7 +985,7 @@ QString AccountsService::GetSnapshot() const {
             {"errorCode", !bridgeReady ? QStringLiteral("storage-error")
                                         : current ? sourceErrors_.value(source.sourceUid) : QString()}});
     }
-    return QString::fromUtf8(QJsonDocument(QJsonObject{{"version", 1}, {"serviceModelVersion", 4},
+    return QString::fromUtf8(QJsonDocument(QJsonObject{{"version", 1}, {"serviceModelVersion", 5},
         {"storeState", storeReady_ ? "ready" : "unavailable"},
         {"errorCode", storeReady_ ? "" : "store-unavailable"},
         {"accounts", rows}, {"busy", bool(operation_)}, {"googleAvailable", google_->configured()},
@@ -810,6 +993,7 @@ QString AccountsService::GetSnapshot() const {
         {"dropboxAvailable", dropbox_->configured() && validDropboxClientId(dropbox_->clientId())},
         {"protonMailAvailable", protonBridge_->available()},
         {"protonDriveAvailable", protonDrive_->available()},
+        {"icloudDriveAvailable", icloudDrive_->availability().available},
         {"caldavAvailable", true}, {"calendarSharingAvailable", storeReady_ && sharingReady_},
         {"calendarSources", sources}}).toJson(QJsonDocument::Compact));
 }
@@ -910,6 +1094,14 @@ bool AccountsService::BeginMailPassword(const QString &id, const QString &accoun
     if ((!accountId.isEmpty() && (!account || account->providerId != providerId || account->removalPending))
         || (accountId.isEmpty() && providerId == QStringLiteral("nextcloud")))
         return reject("InvalidRequest", "Choose a compatible saved account for this mail connection.");
+    if (account && account->providerId == QStringLiteral("icloud") && account->experimentalFiles) {
+        const auto *record = findAccount(saved_, accountId);
+        const auto *primary = record ? findGrant(saved_, record->primaryGrantId) : nullptr;
+        if (primary && primary->authType == QStringLiteral("mail-password")
+            && incomingLogin.toCaseFolded() != record->identity.toCaseFolded())
+            return reject("DependentService",
+                "Disconnect iCloud Drive before changing the iCloud Email identity.");
+    }
     if (accountId.isEmpty()) {
         if (saved_.accounts.size() >= 32)
             return reject("InvalidRequest", "The account limit has been reached.");
@@ -1297,10 +1489,29 @@ void AccountsService::writeServiceCredential(qsizetype index) {
     if (index >= operation_->stagedReferences.size()) { commitServiceCandidate(); return; }
     if (index >= operation_->serviceCredentials.size()) { abandonServiceCandidate("storage-error"); return; }
     const auto reference = operation_->stagedReferences.at(index);
-    const auto credential = operation_->serviceCredentials.at(index);
-    vaultWork([reference, credential](CredentialVault &vault, GCancellable *cancel) {
-        return result(vault.write(reference, credential, true, cancel));
+    auto credential = operation_->serviceCredentials.at(index);
+    vaultWork([reference, credential = std::move(credential)](
+                  CredentialVault &vault, GCancellable *cancel) mutable {
+        const auto status = vault.write(reference, credential, true, cancel);
+        credential.password.fill('\0');
+        credential.refreshToken.fill('\0');
+        credential.dpopKey.fill('\0');
+        credential.sessionState.fill('\0');
+        credential.loginName.fill(QChar{});
+        credential.nonce.fill(QChar{});
+        credential.oidcNonce.fill(QChar{});
+        return result(status);
     }, [this, index](VaultResult value) {
+        if (index < operation_->serviceCredentials.size()) {
+            auto &credential = operation_->serviceCredentials[index];
+            credential.password.fill('\0');
+            credential.refreshToken.fill('\0');
+            credential.dpopKey.fill('\0');
+            credential.sessionState.fill('\0');
+            credential.loginName.fill(QChar{});
+            credential.nonce.fill(QChar{});
+            credential.oidcNonce.fill(QChar{});
+        }
         const QString failure = operation_->cancelled ? QStringLiteral("cancelled")
             : operation_->timedOut ? QStringLiteral("timed-out") : vaultError(value.status);
         if (!failure.isEmpty()) { abandonServiceCandidate(failure); return; }
@@ -1332,13 +1543,24 @@ void AccountsService::commitServiceCandidate() {
         emailStatus_[operation_->accountId] = QStringLiteral("connected");
     else if (operation_->kind == QStringLiteral("connect-files"))
         filesStatus_[operation_->accountId] = QStringLiteral("connected");
+    else if (operation_->kind == QStringLiteral("connect-icloud-files")
+        || operation_->kind == QStringLiteral("check-icloud-files"))
+        filesStatus_[operation_->accountId] = QStringLiteral("connected");
     else if (operation_->kind == QStringLiteral("connect-service")
         || operation_->kind == QStringLiteral("check-service")) {
         auto &serviceStatus = operation_->serviceKind == QStringLiteral("calendar") ? calendarStatus_
             : operation_->serviceKind == QStringLiteral("email") ? emailStatus_ : filesStatus_;
         serviceStatus[operation_->accountId] = QStringLiteral("connected");
     }
-    status_[operation_->accountId] = QStringLiteral("connected");
+    const auto *record = findAccount(saved_, operation_->accountId);
+    const auto *primary = record ? findGrant(saved_, record->primaryGrantId) : nullptr;
+    const bool secondaryICloudEmail = operation_->kind == QStringLiteral("connect-email")
+        && operation_->providerId == QStringLiteral("icloud")
+        && primary && primary->authType != QStringLiteral("mail-password");
+    if (operation_->kind != QStringLiteral("connect-icloud-files")
+        && operation_->kind != QStringLiteral("check-icloud-files")
+        && !secondaryICloudEmail)
+        status_[operation_->accountId] = QStringLiteral("connected");
     publish();
     cleanReferences(operation_->accountId, false, [this](QString code) {
         finish(code.isEmpty() ? QString() : QStringLiteral("cleanup-required"));
@@ -1451,6 +1673,27 @@ bool AccountsService::CheckFiles(const QString &id, const QString &accountId) {
     const auto account = resolveAccount(saved_, accountId);
     const auto *connection = account ? findFilesConnection(saved_, accountId) : nullptr;
     if (connection && connection->registered) return checkRegisteredService(id, accountId, QStringLiteral("files"));
+    if (connection && connection->experimental) {
+        if (!icloudDrive_->availability().available)
+            return reject("ProviderUnavailable", "The qualified iCloud Drive adapter is unavailable.");
+        if (!account || account->providerId != QStringLiteral("icloud") || account->removalPending
+            || !account->experimentalFiles || connection->adapter != QStringLiteral("rclone-icloud-drive")
+            || connection->grantIds.size() != 1)
+            return reject("InvalidRequest", "Choose a valid experimental iCloud Drive connection.");
+        const auto *grant = findGrant(saved_, connection->grantIds.constFirst());
+        if (!grant || grant->authType != QStringLiteral("icloud-drive-session"))
+            return reject("InvalidRequest", "The iCloud Drive authorization is unavailable.");
+        if (!admit(id, QStringLiteral("check-icloud-files"), accountId)) return false;
+        operation_->providerId = QStringLiteral("icloud");
+        operation_->serviceKind = QStringLiteral("files");
+        operation_->readReferences = {grant->credential};
+        const auto generation = operation_->generation;
+        QTimer::singleShot(0, this, [this, generation] {
+            if (!operation_ || operation_->generation != generation) return;
+            readICloudSessionCredential();
+        });
+        return true;
+    }
     if (connection && connection->companion) {
         if (!account || account->providerId != QStringLiteral("proton") || account->removalPending
             || connection->adapter != QStringLiteral("proton-drive-cli") || !connection->grantIds.isEmpty())
@@ -1486,6 +1729,44 @@ bool AccountsService::CheckFiles(const QString &id, const QString &accountId) {
         });
     });
     return true;
+}
+
+void AccountsService::readICloudSessionCredential() {
+    if (!operation_ || operation_->kind != QStringLiteral("check-icloud-files")
+        || operation_->readReferences.size() != 1) {
+        finish(QStringLiteral("storage-error"));
+        return;
+    }
+    const auto reference = operation_->readReferences.constFirst();
+    vaultWork([reference](CredentialVault &vault, GCancellable *cancel) {
+        // A routine health check must never open an unlock prompt.
+        return vault.read(reference, false, cancel);
+    }, [this](VaultResult value) mutable {
+        if (operation_->cancelled || operation_->timedOut) {
+            value.credential.password.fill('\0');
+            value.credential.sessionState.fill('\0');
+            finish(operation_->timedOut ? QStringLiteral("timed-out") : QStringLiteral("cancelled"));
+            return;
+        }
+        const auto error = vaultError(value.status);
+        const auto account = resolveAccount(saved_, operation_->accountId);
+        if (!error.isEmpty() || !account || !account->experimentalFiles
+            || !exactICloudDriveSessionCredential(value.credential,
+                                                   *account->experimentalFiles)) {
+            value.credential.password.fill('\0');
+            value.credential.sessionState.fill('\0');
+            const auto code = !error.isEmpty() ? error : QStringLiteral("reconnect-required");
+            filesStatus_[operation_->accountId] = code;
+            finish(code);
+            return;
+        }
+        operation_->icloudCredential = std::move(value.credential);
+        QByteArray state = operation_->icloudCredential.sessionState;
+        icloudDrive_->check(state);
+        state.fill('\0');
+        value.credential.password.fill('\0');
+        value.credential.sessionState.fill('\0');
+    });
 }
 
 void AccountsService::readFilesCredential() {
@@ -1689,6 +1970,43 @@ bool AccountsService::disconnectService(const QString &id, const QString &accoun
     if (!account || account->removalPending || !storedConnection
         || (kind != QStringLiteral("calendar") && kind != QStringLiteral("email") && kind != QStringLiteral("files")))
         return reject("InvalidRequest", "Choose a connected service to disconnect.");
+
+    const auto *storedAccount = findAccount(saved_, accountId);
+    const auto *primary = storedAccount
+        ? findGrant(saved_, storedAccount->primaryGrantId) : nullptr;
+    const bool keepsIdentityGrant = primary
+        && QStringList{QStringLiteral("nextcloud-login"), QStringLiteral("google-oauth"),
+                       QStringLiteral("microsoft-oauth"), QStringLiteral("fastmail-oauth")}
+               .contains(primary->authType);
+    const bool removesPrimary = primary && storedConnection->grantIds.contains(primary->id)
+        && !keepsIdentityGrant;
+    const auto *experimentalFiles = findFilesConnection(saved_, accountId);
+    if (removesPrimary && account->providerId == QStringLiteral("icloud")
+        && experimentalFiles && experimentalFiles->experimental) {
+        return reject("DependentService",
+            "Disconnect iCloud Drive before removing the primary iCloud identity service.");
+    }
+    bool hasRemainingConnection = false;
+    bool hasPrimaryReplacement = false;
+    if (removesPrimary) {
+        for (const auto &connection : saved_.serviceConnections) {
+            if (connection.accountId != accountId || connection.id == storedConnection->id)
+                continue;
+            hasRemainingConnection = true;
+            for (const auto &grantId : connection.grantIds) {
+                const auto *grant = findGrant(saved_, grantId);
+                if (grant && canBecomePrimaryGrant(*grant, connection)) {
+                    hasPrimaryReplacement = true;
+                    break;
+                }
+            }
+        }
+    }
+    if (hasRemainingConnection && !hasPrimaryReplacement)
+        return reject("DependentService",
+            "Disconnect iCloud Drive before removing the last iCloud identity service.");
+
+    const bool experimentalICloudDrive = storedConnection->experimental.has_value();
     if (!admit(id, QStringLiteral("disconnect-") + kind, accountId)) return false;
 
     auto candidate = saved_;
@@ -1715,6 +2033,11 @@ bool AccountsService::disconnectService(const QString &id, const QString &accoun
         return true;
     }
     QList<CredentialReference> removedReferences;
+    if (storedConnection->experimental
+        && storedConnection->experimental->retainedPasswordGeneration) {
+        removedReferences.append({accountId,
+            *storedConnection->experimental->retainedPasswordGeneration});
+    }
     for (const auto &grantId : targetGrantIds) {
         const auto *grant = findGrant(candidate, grantId);
         if (!grant) continue;
@@ -1739,9 +2062,11 @@ bool AccountsService::disconnectService(const QString &id, const QString &accoun
             if (connection.accountId != accountId) continue;
             for (const auto &grantId : connection.grantIds) {
                 if (const auto *grant = findGrant(candidate, grantId)) {
-                    replacement = grant;
-                    replacementConnection = &connection;
-                    break;
+                    if (canBecomePrimaryGrant(*grant, connection)) {
+                        replacement = grant;
+                        replacementConnection = &connection;
+                        break;
+                    }
                 }
             }
             if (replacement) break;
@@ -1780,7 +2105,11 @@ bool AccountsService::disconnectService(const QString &id, const QString &accoun
     if (kind == QStringLiteral("calendar")) calendarStatus_.remove(accountId);
     else if (kind == QStringLiteral("email")) emailStatus_.remove(accountId);
     else filesStatus_.remove(accountId);
-    status_[accountId] = QStringLiteral("saved");
+    if (kind == QStringLiteral("email") && account->providerId == QStringLiteral("icloud")) {
+        if (removesPrimary) status_[accountId] = calendarStatus_.value(accountId, QStringLiteral("saved"));
+    } else if (!experimentalICloudDrive) {
+        status_[accountId] = QStringLiteral("saved");
+    }
     publish();
     cleanReferences(accountId, false, [this](QString code) {
         finish(code.isEmpty() ? QString() : QStringLiteral("cleanup-required"));
@@ -2005,6 +2334,328 @@ void AccountsService::protonDriveFailed(const QString &code) {
     finish(projectedCode);
 }
 
+bool AccountsService::BeginICloudDriveFiles(const QString &id, const QString &accountId,
+        const QString &appleAccount, const QString &primaryPassword,
+        bool retainPrimaryPassword) {
+    const auto availability = icloudDrive_->availability();
+    if (!availability.available)
+        return reject("ProviderUnavailable", "The qualified iCloud Drive adapter is unavailable.");
+    const auto account = resolveAccount(saved_, accountId);
+    const auto *record = findAccount(saved_, accountId);
+    const auto *primary = record ? findGrant(saved_, record->primaryGrantId) : nullptr;
+    const auto *files = findFilesConnection(saved_, accountId);
+    const bool useRetainedPassword = primaryPassword.isEmpty() && files && files->experimental
+        && files->experimental->retentionMode == QStringLiteral("primary-password-retained")
+        && files->experimental->retainedPasswordGeneration.has_value();
+    if (!appleAccountIdentity(appleAccount)
+        || (!useRetainedPassword && !applePrimaryPassword(primaryPassword)))
+        return reject("InvalidRequest", "Enter a valid Apple Account and its primary password.");
+    if (!account || account->providerId != QStringLiteral("icloud") || account->removalPending
+        || !primary || !QStringList{QStringLiteral("caldav-password"),
+                                    QStringLiteral("mail-password")}.contains(primary->authType)
+        || (files && (!files->experimental
+            || files->adapter != QStringLiteral("rclone-icloud-drive"))))
+        return reject("InvalidRequest", "Choose an existing iCloud account with a compatible identity credential.");
+    if (!admit(id, QStringLiteral("connect-icloud-files"), accountId)) return false;
+    operation_->providerId = QStringLiteral("icloud");
+    operation_->serviceKind = QStringLiteral("files");
+    operation_->icloudAppleAccount = appleAccount;
+    operation_->icloudAuthenticationPassword = primaryPassword.toUtf8();
+    operation_->icloudCredential.loginName = appleAccount;
+    operation_->icloudCredential.providerId = QStringLiteral("icloud-drive-session");
+    operation_->icloudRetainPrimaryPassword = retainPrimaryPassword;
+    if (retainPrimaryPassword && !operation_->icloudAuthenticationPassword.isEmpty()) {
+        operation_->icloudReconnectCredential.providerId =
+            QStringLiteral("icloud-drive-reconnect-password");
+        operation_->icloudReconnectCredential.loginName = appleAccount;
+        operation_->icloudReconnectCredential.password = operation_->icloudAuthenticationPassword;
+        operation_->icloudReconnectCredential.rootBinding = icloudRootBinding(appleAccount);
+    }
+    operation_->readReferences = {primary->credential};
+    if (files && files->experimental && files->experimental->retainedPasswordGeneration)
+        operation_->icloudRetainedReference = {accountId,
+            *files->experimental->retainedPasswordGeneration};
+    if (useRetainedPassword && !validCredentialReference(operation_->icloudRetainedReference)) {
+        finish(QStringLiteral("reconnect-required"));
+        return true;
+    }
+    const auto generation = operation_->generation;
+    QTimer::singleShot(0, this, [this, generation] {
+        if (!operation_ || operation_->generation != generation) return;
+        readICloudIdentityCredential();
+    });
+    return true;
+}
+
+void AccountsService::readICloudIdentityCredential() {
+    if (!operation_ || operation_->kind != QStringLiteral("connect-icloud-files")
+        || operation_->readReferences.size() != 1) {
+        finish(QStringLiteral("storage-error"));
+        return;
+    }
+    const auto reference = operation_->readReferences.constFirst();
+    vaultWork([reference](CredentialVault &vault, GCancellable *cancel) {
+        return vault.read(reference, true, cancel);
+    }, [this](VaultResult value) mutable {
+        if (operation_->cancelled || operation_->timedOut) {
+            value.credential.password.fill('\0');
+            finish(operation_->timedOut ? QStringLiteral("timed-out") : QStringLiteral("cancelled"));
+            return;
+        }
+        const auto error = vaultError(value.status);
+        if (!error.isEmpty()) {
+            value.credential.password.fill('\0');
+            finish(error);
+            return;
+        }
+        const auto *record = findAccount(saved_, operation_->accountId);
+        const auto *primary = record ? findGrant(saved_, record->primaryGrantId) : nullptr;
+        const bool expectedCredential = primary
+            && ((primary->authType == QStringLiteral("caldav-password")
+                    && value.credential.providerId == QStringLiteral("caldav"))
+                || (primary->authType == QStringLiteral("mail-password")
+                    && value.credential.providerId == QStringLiteral("mail-password")));
+        const bool sameIdentity = expectedCredential
+            && value.credential.loginName.trimmed().toCaseFolded()
+                == operation_->icloudAppleAccount.toCaseFolded();
+        value.credential.password.fill('\0');
+        value.credential.sessionState.fill('\0');
+        if (!sameIdentity) {
+            finish(QStringLiteral("identity-mismatch"));
+            return;
+        }
+        if (operation_->icloudAuthenticationPassword.isEmpty()) {
+            readICloudRetainedPassword();
+            return;
+        }
+        QByteArray password = operation_->icloudAuthenticationPassword;
+        operation_->icloudAuthenticationPassword.fill('\0');
+        operation_->icloudAuthenticationPassword.clear();
+        icloudDrive_->begin(operation_->icloudAppleAccount, password);
+        password.fill('\0');
+    });
+}
+
+void AccountsService::readICloudRetainedPassword() {
+    if (!operation_ || operation_->kind != QStringLiteral("connect-icloud-files")
+        || !validCredentialReference(operation_->icloudRetainedReference)) {
+        finish(QStringLiteral("reconnect-required"));
+        return;
+    }
+    const auto reference = operation_->icloudRetainedReference;
+    vaultWork([reference](CredentialVault &vault, GCancellable *cancel) {
+        // This is an explicit reconnect, so unlocking the saved opt-in secret
+        // is permitted. Routine CheckFiles never reaches this path.
+        return vault.read(reference, true, cancel);
+    }, [this](VaultResult value) mutable {
+        if (operation_->cancelled || operation_->timedOut) {
+            value.credential.password.fill('\0');
+            value.credential.sessionState.fill('\0');
+            finish(operation_->timedOut ? QStringLiteral("timed-out") : QStringLiteral("cancelled"));
+            return;
+        }
+        const auto error = vaultError(value.status);
+        const auto account = resolveAccount(saved_, operation_->accountId);
+        if (!error.isEmpty() || !account || !account->experimentalFiles
+            || account->experimentalFiles->details.retentionMode
+                != QStringLiteral("primary-password-retained")
+            || !account->experimentalFiles->details.retainedPasswordGeneration
+            || *account->experimentalFiles->details.retainedPasswordGeneration
+                != operation_->icloudRetainedReference.generation
+            || !exactICloudDriveReconnectCredential(value.credential,
+                                                     operation_->icloudAppleAccount)) {
+            value.credential.password.fill('\0');
+            value.credential.sessionState.fill('\0');
+            finish(!error.isEmpty() ? error : QStringLiteral("reconnect-required"));
+            return;
+        }
+        QByteArray password = std::move(value.credential.password);
+        if (operation_->icloudRetainPrimaryPassword) {
+            operation_->icloudReconnectCredential = value.credential;
+            operation_->icloudReconnectCredential.password = password;
+        }
+        value.credential.sessionState.fill('\0');
+        icloudDrive_->begin(operation_->icloudAppleAccount, password);
+        password.fill('\0');
+    });
+}
+
+bool AccountsService::SubmitICloudDriveChallenge(const QString &id, const QString &response) {
+    if (!operation_ || operation_->id != id || operation_->owner != caller()
+        || operation_->kind != QStringLiteral("connect-icloud-files")
+        || !operation_->icloudChallenge)
+        return reject("InvalidRequest", "No iCloud Drive challenge is awaiting this caller.");
+    const auto pending = *operation_->icloudChallenge;
+    const bool smsSwitch = pending == ICloudDriveChallengeKind::TwoFactor
+        && operation_->icloudSmsAlternative && response == QStringLiteral("sms");
+    static const QRegularExpression codePattern(QStringLiteral("\\A[0-9]{6}\\z"));
+    if (!smsSwitch || response != QStringLiteral("sms")) {
+        if (!codePattern.match(response).hasMatch())
+            return reject("InvalidRequest", "Enter the six-digit verification code.");
+    }
+    const auto submitKind = smsSwitch ? ICloudDriveChallengeKind::Sms : pending;
+    operation_->icloudChallenge.reset();
+    operation_->icloudSmsAlternative = false;
+    QString secret = smsSwitch ? QString() : response;
+    icloudDrive_->submitChallenge(submitKind, secret);
+    secret.fill(QChar{});
+    return true;
+}
+
+void AccountsService::icloudDriveChallenge(const HyprShelld::ICloudDriveChallenge &challenge) {
+    if (!operation_ || operation_->kind != QStringLiteral("connect-icloud-files")
+        || operation_->cancelled) return;
+    operation_->icloudChallenge = challenge.kind;
+    operation_->icloudSmsAlternative = challenge.smsAlternativeAvailable;
+    emit icloudDriveChallengeRequested(operation_->owner, operation_->id,
+        challenge.kind == ICloudDriveChallengeKind::TwoFactor
+            ? QStringLiteral("two-factor") : QStringLiteral("sms"),
+        challenge.smsAlternativeAvailable ? QStringLiteral("sms-available") : QString());
+}
+
+void AccountsService::icloudDriveCompleted(const ICloudDriveResult &result) {
+    if (!operation_ || operation_->cancelled
+        || (operation_->kind != QStringLiteral("connect-icloud-files")
+            && operation_->kind != QStringLiteral("check-icloud-files"))) return;
+    const auto expectedRoot = icloudRootBinding(operation_->kind == QStringLiteral("connect-icloud-files")
+        ? operation_->icloudAppleAccount : operation_->icloudCredential.loginName);
+    if (result.version != QStringLiteral("1.75.1")
+        || result.rootLabel != QStringLiteral("iCloud Drive")
+        || !validExperimentalAccountBinding(result.rootBinding)
+        || !passwordlessICloudSession(result.protectedConfigState)) {
+        filesStatus_[operation_->accountId] = QStringLiteral("adapter-protocol-changed");
+        finish(QStringLiteral("adapter-protocol-changed"));
+        return;
+    }
+    const auto account = resolveAccount(saved_, operation_->accountId);
+    if (!account || result.rootBinding != expectedRoot) {
+        filesStatus_[operation_->accountId] = QStringLiteral("apple-account-binding-mismatch");
+        finish(QStringLiteral("apple-account-binding-mismatch"));
+        return;
+    }
+    prepareICloudDriveCandidate(result);
+}
+
+void AccountsService::prepareICloudDriveCandidate(const ICloudDriveResult &result) {
+    if (!operation_) return;
+    const bool checking = operation_->kind == QStringLiteral("check-icloud-files");
+    auto candidate = saved_;
+    auto *record = findAccount(candidate, operation_->accountId);
+    auto *connection = findFilesConnection(candidate, operation_->accountId);
+    const QString connectionId = connection ? connection->id : uuid();
+    const QString existingRetentionMode = connection && connection->experimental
+        ? connection->experimental->retentionMode : QString();
+    const std::optional<QString> existingRetainedPasswordGeneration =
+        connection && connection->experimental
+            ? connection->experimental->retainedPasswordGeneration : std::nullopt;
+    QString grantId;
+    CredentialReference replaced;
+    if (connection && connection->grantIds.size() == 1) {
+        grantId = connection->grantIds.constFirst();
+        if (const auto *grant = findGrant(candidate, grantId)) replaced = grant->credential;
+    } else {
+        grantId = uuid();
+    }
+    if (!record || (connection && (!connection->experimental
+            || connection->adapter != QStringLiteral("rclone-icloud-drive")))) {
+        finish(QStringLiteral("storage-error"));
+        return;
+    }
+    const CredentialReference reference{operation_->accountId, uuid()};
+    auto *grant = findGrant(candidate, grantId);
+    if (!grant) {
+        AuthorizationGrant created;
+        created.id = grantId;
+        created.accountId = operation_->accountId;
+        created.authType = QStringLiteral("icloud-drive-session");
+        created.credential = reference;
+        created.roles = {QStringLiteral("files")};
+        candidate.grants.append(created);
+    } else {
+        grant->credential = reference;
+        grant->authType = QStringLiteral("icloud-drive-session");
+        grant->clientId.clear();
+        grant->grantedScopes.clear();
+        grant->renewalPending = false;
+        grant->audiences.clear();
+        grant->roles = {QStringLiteral("files")};
+    }
+    candidate.serviceConnections.removeIf([&](const ServiceConnection &value) {
+        return value.accountId == operation_->accountId && value.kind == QStringLiteral("files");
+    });
+    const auto checked = QDateTime::currentDateTimeUtc();
+    QString resourceId;
+    if (const auto existing = resolveAccount(saved_, operation_->accountId);
+        existing && existing->experimentalFiles)
+        resourceId = existing->experimentalFiles->details.resourceId;
+    do {
+        if (resourceId.isEmpty() || resourceId == result.rootBinding)
+            resourceId = opaqueExperimentalResourceId();
+    } while (!validExperimentalResourceId(resourceId) || resourceId == result.rootBinding);
+    ServiceConnection replacement;
+    replacement.id = connectionId;
+    replacement.accountId = operation_->accountId;
+    replacement.kind = QStringLiteral("files");
+    replacement.adapter = QStringLiteral("rclone-icloud-drive");
+    replacement.grantIds = {grantId};
+    replacement.lastCheckedUtc = checked;
+    std::optional<QString> retainedPasswordGeneration;
+    QString retentionMode = QStringLiteral("session-only");
+    if (checking) {
+        retentionMode = existingRetentionMode;
+        retainedPasswordGeneration = existingRetainedPasswordGeneration;
+    } else if (operation_->icloudRetainPrimaryPassword) {
+        retentionMode = QStringLiteral("primary-password-retained");
+        retainedPasswordGeneration = uuid();
+    }
+    replacement.experimental = ExperimentalServiceDetails{
+        QStringLiteral("1.75.1"), resourceId, QStringLiteral("iCloud Drive"),
+        QStringLiteral("hyprshelld-secret-service"),
+        QStringLiteral("apple-account-verified"), retentionMode,
+        {QStringLiteral("drive-service-validation")}, retainedPasswordGeneration};
+    candidate.serviceConnections.append(replacement);
+
+    operation_->icloudCredential.sessionState = result.protectedConfigState;
+    operation_->icloudCredential.rootBinding = result.rootBinding;
+    operation_->stagedReferences = {reference};
+    operation_->replacedReferences.clear();
+    if (validCredentialReference(replaced)) operation_->replacedReferences.append(replaced);
+    operation_->serviceCredentials.clear();
+    operation_->serviceCredentials.append(operation_->icloudCredential);
+    if (!checking && validCredentialReference(operation_->icloudRetainedReference)
+        && !operation_->replacedReferences.contains(operation_->icloudRetainedReference))
+        operation_->replacedReferences.append(operation_->icloudRetainedReference);
+    if (!checking && retainedPasswordGeneration) {
+        const CredentialReference passwordReference{
+            operation_->accountId, *retainedPasswordGeneration};
+        operation_->icloudReconnectCredential.rootBinding = result.rootBinding;
+        if (!exactICloudDriveReconnectCredential(operation_->icloudReconnectCredential,
+                                                  operation_->icloudAppleAccount)) {
+            finish(QStringLiteral("storage-error"));
+            return;
+        }
+        operation_->stagedReferences.append(passwordReference);
+        operation_->serviceCredentials.append(operation_->icloudReconnectCredential);
+    }
+    operation_->icloudCredential.password.fill('\0');
+    operation_->icloudCredential.sessionState.fill('\0');
+    operation_->icloudReconnectCredential.password.fill('\0');
+    operation_->candidateSnapshot = candidate;
+    if (!validAccountSnapshot(candidate)) {
+        finish(QStringLiteral("storage-error"));
+        return;
+    }
+    stageServiceCandidate();
+}
+
+void AccountsService::icloudDriveFailed(ICloudDriveError error) {
+    if (!operation_ || (operation_->kind != QStringLiteral("connect-icloud-files")
+        && operation_->kind != QStringLiteral("check-icloud-files"))) return;
+    const auto code = icloudDriveFailure(error);
+    if (!operation_->accountId.isEmpty()) filesStatus_[operation_->accountId] = code;
+    finish(code);
+}
+
 bool AccountsService::BeginCalDav(const QString &id, const QString &preset, const QString &server,
         const QString &loginName, const QString &appPassword, const QString &reconnect) {
     if ((!calendarAccount(preset) && preset != "fastmail") || !calendarInput(loginName, appPassword))
@@ -2016,6 +2667,9 @@ bool AccountsService::BeginCalDav(const QString &id, const QString &preset, cons
     if (!reconnect.isEmpty() && (!account || !calendarAccount(*account)
         || account->providerId != preset || account->server != canonical || account->removalPending))
         return reject("InvalidRequest", "Choose the original calendar account to reconnect.");
+    if (account && account->providerId == QStringLiteral("icloud") && account->experimentalFiles)
+        return reject("DependentService",
+            "Disconnect iCloud Drive before reconnecting the iCloud Calendar identity.");
     if (reconnect.isEmpty() && saved_.accounts.size() >= 32)
         return reject("InvalidRequest", "The account limit has been reached.");
     if (!admit(id, reconnect.isEmpty() ? "add" : "reconnect", reconnect)) return false;
@@ -2999,6 +3653,7 @@ bool AccountsService::RemoveAccount(const QString &id, const QString &accountId)
         dropbox_->cancel();
         protonBridge_->cancel();
         protonDrive_->cancel();
+        icloudDrive_->cancel();
         publish();
         if (vaultBusy_) cancelVaultOperation(cancellation_);
         else finish("cancelled");
@@ -3071,6 +3726,7 @@ void AccountsService::cancelOperation() {
     dropbox_->cancel();
     protonBridge_->cancel();
     protonDrive_->cancel();
+    icloudDrive_->cancel();
     if (vaultBusy_) cancelVaultOperation(cancellation_);
     else finish("cancelled");
 }

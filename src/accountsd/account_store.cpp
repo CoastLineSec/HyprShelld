@@ -24,7 +24,7 @@
 namespace HyprShelld::Accounts {
 namespace {
 // Versions 1-5 accepted at most 256 KiB and version 6 accepted 512 KiB. Version
-// 7 through 9 keep both complete input domains while allowing 32 accounts to carry one
+// 7 through 10 keep both complete input domains while allowing 32 accounts to carry one
 // Calendar, Email and Files connection, distinct incoming/outgoing mail grants,
 // and twice the old cleanup backlog. Beyond the old 512-KiB envelope, the new
 // bounded metadata budget is conservatively 160*2048 bytes for grants,
@@ -201,6 +201,24 @@ bool validCompanionDetails(const CompanionServiceDetails &details, const QString
         && details.sessionSlot == QStringLiteral("auth-session")
         && details.displayName == QStringLiteral("Proton Drive")
         && driveRootUid.match(details.resourceId).hasMatch();
+}
+
+bool validExperimentalDetails(const ExperimentalServiceDetails &details,
+                              const QString &adapter)
+{
+    const bool retained = details.retentionMode
+        == QStringLiteral("primary-password-retained");
+    return adapter == QStringLiteral("rclone-icloud-drive")
+        && details.adapterVersion == QStringLiteral("1.75.1")
+        && validExperimentalResourceId(details.resourceId)
+        && details.displayName == QStringLiteral("iCloud Drive")
+        && details.credentialOwner == QStringLiteral("hyprshelld-secret-service")
+        && details.accountBinding == QStringLiteral("apple-account-verified")
+        && validExperimentalRetentionMode(details.retentionMode)
+        && retained == details.retainedPasswordGeneration.has_value()
+        && (!details.retainedPasswordGeneration
+            || validAccountId(*details.retainedPasswordGeneration))
+        && details.authorizedOperations == QStringList{QStringLiteral("drive-service-validation")};
 }
 
 bool keys(const QJsonObject &object, std::initializer_list<QString> expected)
@@ -510,6 +528,37 @@ bool parseCompanionDetails(const QJsonValue &value, CompanionServiceDetails &res
               object.value(QStringLiteral("credentialOwner")).toString(),
               object.value(QStringLiteral("resourceId")).toString(),
               object.value(QStringLiteral("displayName")).toString()};
+    return true;
+}
+
+bool parseExperimentalDetails(const QJsonValue &value, ExperimentalServiceDetails &result)
+{
+    if (!value.isObject()) return false;
+    const auto object = value.toObject();
+    if (!keys(object, {QStringLiteral("adapterVersion"), QStringLiteral("resourceId"),
+                       QStringLiteral("displayName"), QStringLiteral("credentialOwner"),
+                       QStringLiteral("accountBinding"), QStringLiteral("retentionMode"),
+                       QStringLiteral("authorizedOperations"),
+                       QStringLiteral("retainedPasswordGeneration")})
+        || !object.value(QStringLiteral("adapterVersion")).isString()
+        || !object.value(QStringLiteral("resourceId")).isString()
+        || !object.value(QStringLiteral("displayName")).isString()
+        || !object.value(QStringLiteral("credentialOwner")).isString()
+        || !object.value(QStringLiteral("accountBinding")).isString()
+        || !object.value(QStringLiteral("retentionMode")).isString()
+        || (!object.value(QStringLiteral("retainedPasswordGeneration")).isNull()
+            && !object.value(QStringLiteral("retainedPasswordGeneration")).isString())
+        || !parseStringList(object.value(QStringLiteral("authorizedOperations")),
+                            result.authorizedOperations)) return false;
+    result.adapterVersion = object.value(QStringLiteral("adapterVersion")).toString();
+    result.resourceId = object.value(QStringLiteral("resourceId")).toString();
+    result.displayName = object.value(QStringLiteral("displayName")).toString();
+    result.credentialOwner = object.value(QStringLiteral("credentialOwner")).toString();
+    result.accountBinding = object.value(QStringLiteral("accountBinding")).toString();
+    result.retentionMode = object.value(QStringLiteral("retentionMode")).toString();
+    const auto retainedPassword = object.value(QStringLiteral("retainedPasswordGeneration"));
+    if (retainedPassword.isNull()) result.retainedPasswordGeneration.reset();
+    else result.retainedPasswordGeneration = retainedPassword.toString();
     return true;
 }
 
@@ -929,8 +978,8 @@ std::optional<AccountSnapshot> parseVersionSevenOrLater(const QJsonObject &root,
         if (!parseStringList(object.value(QStringLiteral("grantIds")), connection.grantIds)
             || !utcTimestamp(object.value(QStringLiteral("lastCheckedUtc")), connection.lastCheckedUtc))
             return std::nullopt;
-        const bool versionNine = version == 9;
-        if (versionNine && connection.adapter == QStringLiteral("proton-mail-bridge")) {
+        const bool versionNineFields = version >= 9;
+        if (versionNineFields && connection.adapter == QStringLiteral("proton-mail-bridge")) {
             const auto detailsValue = object.value(QStringLiteral("details"));
             if (!detailsValue.isObject()) return std::nullopt;
             const auto details = detailsValue.toObject();
@@ -944,11 +993,16 @@ std::optional<AccountSnapshot> parseVersionSevenOrLater(const QJsonObject &root,
                 return std::nullopt;
             connection.email = email;
             connection.companion = companion;
-        } else if (versionNine && connection.adapter == QStringLiteral("proton-drive-cli")) {
+        } else if (versionNineFields && connection.adapter == QStringLiteral("proton-drive-cli")) {
             CompanionServiceDetails companion;
             if (!parseCompanionDetails(object.value(QStringLiteral("details")), companion))
                 return std::nullopt;
             connection.companion = companion;
+        } else if (version >= 10 && connection.adapter == QStringLiteral("rclone-icloud-drive")) {
+            ExperimentalServiceDetails details;
+            if (!parseExperimentalDetails(object.value(QStringLiteral("details")), details))
+                return std::nullopt;
+            connection.experimental = details;
         } else if (version >= 8 && connection.adapter != QStringLiteral("caldav")
             && connection.adapter != QStringLiteral("imap-smtp")
             && connection.adapter != QStringLiteral("webdav")) {
@@ -965,8 +1019,10 @@ std::optional<AccountSnapshot> parseVersionSevenOrLater(const QJsonObject &root,
             const auto details = detailsObject.toObject();
             if (!keys(details, {QStringLiteral("incoming"), QStringLiteral("outgoing")})) return std::nullopt;
             EmailServiceDetails parsed;
-            if (!parseMailEndpoint(details.value(QStringLiteral("incoming")), parsed.incoming, versionNine)
-                || !parseMailEndpoint(details.value(QStringLiteral("outgoing")), parsed.outgoing, versionNine))
+            if (!parseMailEndpoint(details.value(QStringLiteral("incoming")), parsed.incoming,
+                                   versionNineFields)
+                || !parseMailEndpoint(details.value(QStringLiteral("outgoing")), parsed.outgoing,
+                                      versionNineFields))
                 return std::nullopt;
             connection.email = parsed;
         } else if (connection.kind == QStringLiteral("files")) {
@@ -1024,8 +1080,8 @@ StoreResult parse(const QByteArray &bytes)
     const auto &root = *parsed.value;
     if (!root.value(QStringLiteral("version")).isDouble()) return {StoreStatus::Invalid, {}};
     const double rawVersion = root.value(QStringLiteral("version")).toDouble();
-    if (rawVersion > 9 && rawVersion == std::floor(rawVersion)) return {StoreStatus::Unsupported, {}};
-    if (rawVersion < 1 || rawVersion > 9 || rawVersion != std::floor(rawVersion))
+    if (rawVersion > 10 && rawVersion == std::floor(rawVersion)) return {StoreStatus::Unsupported, {}};
+    if (rawVersion < 1 || rawVersion > 10 || rawVersion != std::floor(rawVersion))
         return {StoreStatus::Invalid, {}};
     const int version = static_cast<int>(rawVersion);
     if (version < 6 && bytes.size() > maximumLegacyBytes) return {StoreStatus::Invalid, {}};
@@ -1480,7 +1536,26 @@ std::optional<ResolvedAccount> resolveAccount(const AccountSnapshot &snapshot, c
         }
     }
     if (const auto *connection = findFilesConnection(snapshot, accountId)) {
-        if (connection->companion) {
+        if (connection->experimental) {
+            if (account->providerId != QStringLiteral("icloud")
+                || connection->kind != QStringLiteral("files")
+                || connection->adapter != QStringLiteral("rclone-icloud-drive")
+                || connection->grantIds.size() != 1 || connection->calendar
+                || connection->email || connection->files || connection->registered
+                || connection->companion
+                || !validExperimentalDetails(*connection->experimental,
+                                             connection->adapter)) return std::nullopt;
+            const auto *grant = findGrant(snapshot, connection->grantIds.first());
+            if (!grant || grant->accountId != accountId
+                || grant->id == account->primaryGrantId
+                || grant->authType != QStringLiteral("icloud-drive-session")
+                || !grant->clientId.isEmpty() || !grant->grantedScopes.isEmpty()
+                || grant->renewalPending || !grant->audiences.isEmpty()
+                || grant->roles != QStringList{QStringLiteral("files")}) return std::nullopt;
+            result.experimentalFiles = ExperimentalFilesConnection{
+                *connection->experimental, grant->credential.generation,
+                connection->lastCheckedUtc};
+        } else if (connection->companion) {
             if (connection->adapter != QStringLiteral("proton-drive-cli")
                 || !connection->grantIds.isEmpty() || connection->files
                 || !validCompanionDetails(*connection->companion, connection->adapter)) return std::nullopt;
@@ -1583,12 +1658,18 @@ bool validAccountSnapshot(const AccountSnapshot &snapshot)
             && account->providerId == QStringLiteral("dropbox") && validDropboxClientId(grant.clientId)
             && validDropboxServiceScopes(grant.grantedScopes, role) && !grant.renewalPending
             && grant.audiences == QStringList{QStringLiteral("https://api.dropboxapi.com")};
+        const bool experimentalICloudDrive = grant.authType == QStringLiteral("icloud-drive-session")
+            && account->providerId == QStringLiteral("icloud") && grant.clientId.isEmpty()
+            && grant.grantedScopes.isEmpty() && !grant.renewalPending
+            && grant.audiences.isEmpty()
+            && grant.roles == QStringList{QStringLiteral("files")};
         if (mail) {
             for (qsizetype index = 0; index < grant.roles.size(); ++index)
                 if (!canonicalMailAudienceForRole(grant.audiences[index], grant.roles[index])) return false;
         }
         if (!nextcloud && !google && !microsoft && !fastmail && !caldav && !mail && !webdav
-            && !googleService && !microsoftService && !fastmailService && !dropboxService) return false;
+            && !googleService && !microsoftService && !fastmailService && !dropboxService
+            && !experimentalICloudDrive) return false;
         grantIds.insert(grant.id);
         liveCredentials.insert(credentialKey);
     }
@@ -1699,9 +1780,30 @@ bool validAccountSnapshot(const AccountSnapshot &snapshot)
             connectionGrantIds.insert(grantId);
         }
         const auto *primary = findGrant(snapshot, account->primaryGrantId);
-        if (connection.companion) {
+        if (connection.experimental) {
+            if (account->providerId != QStringLiteral("icloud")
+                || connection.kind != QStringLiteral("files")
+                || connection.adapter != QStringLiteral("rclone-icloud-drive")
+                || connection.grantIds.size() != 1 || connection.calendar
+                || connection.email || connection.files || connection.registered
+                || connection.companion
+                || !validExperimentalDetails(*connection.experimental,
+                                             connection.adapter)) return false;
+            const auto *grant = findGrant(snapshot, connection.grantIds.first());
+            if (!grant || grant->authType != QStringLiteral("icloud-drive-session")
+                || grant->roles != QStringList{QStringLiteral("files")}
+                || grant->id == account->primaryGrantId) return false;
+            if (connection.experimental->retainedPasswordGeneration) {
+                const QString credentialKey = account->id + u'/'
+                    + *connection.experimental->retainedPasswordGeneration;
+                if (liveCredentials.contains(credentialKey)) return false;
+                liveCredentials.insert(credentialKey);
+            }
+            referencedGrants.insert(grant->id);
+        } else if (connection.companion) {
             if (!validCompanionDetails(*connection.companion, connection.adapter)
-                || connection.calendar || connection.files || connection.registered) return false;
+                || connection.calendar || connection.files || connection.registered
+                || connection.experimental) return false;
             if (connection.adapter == QStringLiteral("proton-mail-bridge")) {
                 if (account->providerId != QStringLiteral("proton")
                     || connection.kind != QStringLiteral("email") || !connection.email || !primary
@@ -1738,7 +1840,7 @@ bool validAccountSnapshot(const AccountSnapshot &snapshot)
             return false;
         } else if (connection.registered) {
             if (connection.calendar || connection.email || connection.files || connection.companion
-                || connection.grantIds.size() != 1
+                || connection.experimental || connection.grantIds.size() != 1
                 || !validRegisteredDetails(*connection.registered, connection.kind)) return false;
             const auto *grant = findGrant(snapshot, connection.grantIds.first());
             if (!grant || grant->roles != QStringList{connection.kind}
@@ -1765,7 +1867,8 @@ bool validAccountSnapshot(const AccountSnapshot &snapshot)
         } else if (connection.kind == QStringLiteral("calendar")) {
             ++calendarConnectionCount;
             if (connection.adapter != QStringLiteral("caldav") || connection.grantIds.size() != 1
-                || !connection.calendar || connection.email || connection.files || connection.companion) return false;
+                || !connection.calendar || connection.email || connection.files || connection.companion
+                || connection.experimental) return false;
             const auto *grant = findGrant(snapshot, connection.grantIds.first());
             const QString preset = calendarPreset(account->providerId);
             const auto &details = *connection.calendar;
@@ -1785,6 +1888,7 @@ bool validAccountSnapshot(const AccountSnapshot &snapshot)
         } else if (connection.kind == QStringLiteral("email")) {
             if (connection.adapter != QStringLiteral("imap-smtp") || !connection.email
                 || connection.calendar || connection.files || connection.companion
+                || connection.experimental
                 || !mailProvider(account->providerId)
                 || (connection.grantIds.size() != 1 && connection.grantIds.size() != 2)
                 || !validStoredMailEndpoint(connection.email->incoming, QStringLiteral("incoming"))
@@ -1821,6 +1925,7 @@ bool validAccountSnapshot(const AccountSnapshot &snapshot)
         } else if (connection.kind == QStringLiteral("files")) {
             if (connection.adapter != QStringLiteral("webdav") || connection.grantIds.size() != 1
                 || !connection.files || connection.calendar || connection.email || connection.companion
+                || connection.experimental
                 || !filesProvider(account->providerId)
                 || !validStoredWebDavEndpoint(connection.files->endpoint)
                 || !HyprShelld::validWebDavRoot(filesPreset(account->providerId),
@@ -1993,7 +2098,20 @@ StoreStatus AccountStore::save(const AccountSnapshot &snapshot) const
                 {QStringLiteral("loginName"), endpoint.loginName},
                 {QStringLiteral("certificateSha256"), endpoint.certificateSha256}};
         };
-        if (connection.companion) {
+        if (connection.experimental) {
+            details = {{QStringLiteral("adapterVersion"), connection.experimental->adapterVersion},
+                {QStringLiteral("resourceId"), connection.experimental->resourceId},
+                {QStringLiteral("displayName"), connection.experimental->displayName},
+                {QStringLiteral("credentialOwner"), connection.experimental->credentialOwner},
+                {QStringLiteral("accountBinding"), connection.experimental->accountBinding},
+                {QStringLiteral("retentionMode"), connection.experimental->retentionMode},
+                {QStringLiteral("authorizedOperations"),
+                 QJsonArray::fromStringList(connection.experimental->authorizedOperations)},
+                {QStringLiteral("retainedPasswordGeneration"),
+                 connection.experimental->retainedPasswordGeneration
+                    ? QJsonValue(*connection.experimental->retainedPasswordGeneration)
+                    : QJsonValue(QJsonValue::Null)}};
+        } else if (connection.companion) {
             const QJsonObject companion{{QStringLiteral("companionId"), connection.companion->companionId},
                 {QStringLiteral("version"), connection.companion->version},
                 {QStringLiteral("sessionOwnerUid"), connection.companion->sessionOwnerUid},
@@ -2063,7 +2181,7 @@ StoreStatus AccountStore::save(const AccountSnapshot &snapshot) const
     for (const auto &record : snapshot.cleanupRecords)
         cleanup.append(QJsonObject{{QStringLiteral("kind"), record.kind},
                                    {QStringLiteral("credential"), credentialObject(record.credential)}});
-    const QByteArray bytes = QJsonDocument(QJsonObject{{QStringLiteral("version"), 9},
+    const QByteArray bytes = QJsonDocument(QJsonObject{{QStringLiteral("version"), 10},
         {QStringLiteral("accounts"), accounts}, {QStringLiteral("grants"), grants},
         {QStringLiteral("serviceConnections"), connections},
         {QStringLiteral("consumerBindings"), bindings},

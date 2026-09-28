@@ -63,6 +63,9 @@ Proton Email and Files use optional official companions at runtime. Arch's
 CLI is distributed by Proton as a standalone executable; no Arch package name
 is declared by this project. Neither companion is a build dependency, and the
 build does not download, install, start or sign in to one.
+Experimental iCloud Drive optionally uses **rclone 1.75.1** at the fixed
+canonical path `/usr/bin/rclone`. It is not a build dependency. Another version
+or path is deliberately unavailable rather than silently accepted.
 
 ## Configure, build, and test
 
@@ -226,6 +229,45 @@ before describing a distributed build as live-provider tested. The end-user
 [Bridge](../docs/online-accounts.md#connect-proton-mail-bridge) and
 [Drive CLI](../docs/online-accounts.md#link-proton-drive-cli) instructions cover
 the separately owned sign-in steps.
+
+Experimental iCloud Drive is not an official companion and does not use Apple's
+OAuth registration. Accountsd qualifies only `/usr/bin/rclone` version
+**1.75.1**, including its file identity and non-writable owner/directory chain.
+It invokes a closed command sequence in a private transient directory with an
+isolated config and cache. That directory must be beneath a descriptor-verified,
+owner-only `XDG_RUNTIME_DIR` on tmpfs; there is no `/tmp` or persistent-path
+fallback. Stale unlocked operation directories are removed with bounded,
+same-device, no-follow cleanup, while an active lease is preserved. This is a
+no-persistent-filesystem-path claim, not a no-disk claim: tmpfs may be swapped.
+Apple Account passwords and verification replies use private process input,
+never argv, environment variables, logs or D-Bus
+broadcasts. Settings-to-accountsd method inputs still cross the per-user session
+bus and therefore share the graphical session's same-UID trust boundary; this
+experimental flow is not a sandbox against a malicious same-user process. The
+user's global rclone config, browser cookies and environment
+overrides are neither read nor imported. The captured configuration is bounded
+secret session state and is stored only in Secret Service after the Apple
+password and rclone's reversible obscured form have been removed; the metadata
+registry retains a random opaque connection identifier and the explicit
+retention choice; only the private vault envelope keeps the account-binding
+hash used to reject cross-account replay. An opted-in primary password is
+stored in a separate Secret Service item and may be consumed only by an
+explicit reconnect, never by a routine check.
+
+The current adapter authorizes only `drive-service-validation`. The qualified
+probe initializes the Drive backend/service but deliberately does not fetch or
+claim Drive root metadata. It must not add generic
+rclone command execution, RC service access, file listing, transfer, write,
+mount, sync or indexing as a convenience. Primary-password retention is opt-in.
+Advanced Data Protection approval and Apple terms remain user actions in
+Apple's own interface; unsupported security-key flows and unrecognized prompts
+fail closed. A non-interactive check may refresh protected session state but
+must never begin a challenge flow. Synthetic adapter tests prove process and
+schema boundaries, not Apple interoperability. Before distributing the feature,
+qualify initial sign-in, trusted-device 2FA, Advanced Data Protection web
+approval, trust expiry, reconnect, local disconnect and provider rate limiting
+with an owner-authorized test account. See the
+[end-user limitations](../docs/online-accounts.md#connect-experimental-icloud-drive).
 
 Connected sharing requires the actual EDS CalDAV backend to implement the
 [managed calendar protocol](../packaging/eds/README.md). Stock EDS remains usable

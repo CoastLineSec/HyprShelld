@@ -98,9 +98,12 @@ schedules.
 Online Accounts keeps Calendar, Email, and Files authorization independent.
 Connect calendars to Calendard and compatible EDS applications, validate
 encrypted IMAP/SMTP access without downloading or sending mail, or check a
-WebDAV collection without mounting, indexing, or transferring files. Each
-service can be checked, reconnected, or disconnected without tearing down the
-others, while reusable credentials remain in your system keyring.
+WebDAV collection without mounting, indexing, or transferring files. Services
+can generally be checked, reconnected, or disconnected independently, while
+reusable credentials remain in your system keyring. Experimental iCloud Drive
+must be disconnected before reconnecting the primary iCloud Calendar or
+removing or changing the primary Email identity; a password-only reconnect for
+the same primary Email identity remains available.
 
 Provider-aware setup covers Nextcloud, iCloud, Yahoo, Fastmail, mailbox.org,
 Synology, custom standards-based servers, Google Calendar/Gmail/Drive,
@@ -108,6 +111,12 @@ Microsoft Calendar/Mail/Files, Dropbox Files, and separately managed Proton Mail
 Bridge and Proton Drive CLI companions. Registered and companion-backed provider
 access remains service-specific, with bounded connection checks and no automatic
 event, message or file consumer.
+
+An explicitly labeled experimental iCloud Drive connection uses a qualified,
+isolated rclone adapter for bounded service/session validation only. It stays
+independent from iCloud Calendar and Email and does not expose browsing,
+transfer, mounting, synchronization, writing, or indexing as completed
+capabilities.
 
 [Connect Online Accounts](docs/online-accounts.md) · [Use Calendard](docs/calendard.md)
 

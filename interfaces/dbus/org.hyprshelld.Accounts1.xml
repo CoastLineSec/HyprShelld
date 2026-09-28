@@ -56,6 +56,20 @@
          tokens, authorization URLs, provider payloads, mail content, calendar
          events or file listings. API authorization does not enable a consumer.
 
+         serviceModelVersion 4 adds official-companion projections for Proton
+         Mail Bridge and Proton Drive CLI. The external companion remains the
+         cloud-session owner; HyprShelld never copies its cloud credential.
+
+         serviceModelVersion 5 adds an experimental-adapter Files projection
+         for iCloud Drive. HyprShelld owns that adapter session in Secret
+         Service, and advertises only bounded Drive-service validation. It
+         never exposes Apple credentials, verification codes, cookies, trust
+         state, configuration text, local paths or file names. It does not
+         fetch or claim Drive root metadata. Its resourceId is a random local
+         connection identifier, never an Apple Account identifier or hash. This
+         connection is independent from an iCloud account's Calendar and Email
+         services.
+
          Known fields are closed and type checked. Unknown additional members or
          service names are additive: consumers ignore them and must not expose
          them as trusted fields. Missing or malformed known members are
@@ -67,9 +81,9 @@
          is caller-scoped. -->
     <!-- Rejected mutating requests use org.hyprshelld.Accounts1.Error.InvalidRequest,
          .Error.Busy, .Error.ProviderUnavailable, .Error.ReconnectRequired,
-         .Error.DuplicateAccount or .Error.Unavailable. Accepted requests finish
-         asynchronously; OperationFinished carries a closed user-safe result
-         code, empty on success. -->
+         .Error.DependentService, .Error.DuplicateAccount or .Error.Unavailable.
+         Accepted requests finish asynchronously; OperationFinished carries a
+         closed user-safe result code, empty on success. -->
     <method name="GetSnapshot"><arg name="snapshotJson" type="s" direction="out"/></method>
     <method name="BeginNextcloud">
       <arg name="requestId" type="s" direction="in"/>
@@ -128,6 +142,37 @@
     <method name="BeginProtonDriveFiles">
       <arg name="requestId" type="s" direction="in"/>
       <arg name="reconnectAccountId" type="s" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
+    <!-- Attach experimental iCloud Drive access to an explicitly selected,
+         existing iCloud account. primaryPassword is the Apple Account
+         password, not an app-specific password. It and all challenge replies
+         are operation inputs and are never returned or broadcast. The password
+         is retained only after explicit opt-in and a successful commit. They
+         cross the per-user session bus, whose trust boundary is the Unix user's
+         graphical session; this interface is not an isolation boundary against
+         a malicious same-user process. On an existing connection whose durable
+         retention mode is primary-password-retained, an empty primaryPassword
+         explicitly reuses that vault-owned password; every other empty value
+         is rejected. retainPrimaryPassword selects the replacement
+         connection's retention mode. The protected adapter session remains
+         vault-owned in either mode and contains no obscured Apple password. -->
+    <method name="BeginICloudDriveFiles">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="accountId" type="s" direction="in"/>
+      <arg name="appleAccount" type="s" direction="in"/>
+      <arg name="primaryPassword" type="s" direction="in"/>
+      <arg name="retainPrimaryPassword" type="b" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
+    <!-- Continue only the initiating caller's active iCloud Drive operation.
+         Closed challenge types are delivered by ICloudDriveChallenge. The
+         response is exactly six ASCII digits, or the literal sms only when a
+         two-factor challenge advertised sms-available. It is never persisted
+         after the adapter consumes it. -->
+    <method name="SubmitICloudDriveChallenge">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="response" type="s" direction="in"/>
       <arg name="accepted" type="b" direction="out"/>
     </method>
     <!-- Credentials supplied by Settings are operation inputs, never returned
@@ -246,6 +291,10 @@
     <!-- These signals are unicast to the initiating D-Bus connection. They
          must never be relayed by the generated adaptor as broadcast signals. -->
     <signal name="AuthorizationRequired"><arg name="requestId" type="s"/><arg name="loginUrl" type="s"/></signal>
+    <!-- Closed vocabulary: challenge is two-factor or sms. hint is empty,
+         except two-factor may carry the non-display capability marker
+         sms-available. No provider prose or phone/account identifier is sent. -->
+    <signal name="ICloudDriveChallenge"><arg name="requestId" type="s"/><arg name="challenge" type="s"/><arg name="hint" type="s"/></signal>
     <signal name="OperationFinished"><arg name="requestId" type="s"/><arg name="code" type="s"/><arg name="accountId" type="s"/></signal>
   </interface>
 </node>

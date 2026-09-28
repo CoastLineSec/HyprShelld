@@ -41,8 +41,9 @@ Reading account metadata does not unlock the vault or initiate discovery.
 Previously enabled calendar sharing can continue independently in the background.
 Reading a retained account reports `saved`, not a fresh connection.
 
-Clients supply an opaque UUID for every operation. `AuthorizationRequired` and
-`OperationFinished` are sent only to the initiating D-Bus unique name.
+Clients supply an opaque UUID for every operation. `AuthorizationRequired`,
+`ICloudDriveChallenge`, and `OperationFinished` are sent only to the initiating
+D-Bus unique name.
 `SnapshotChanged` broadcasts bounded, non-secret account metadata. Only an
 operation's owner can cancel it. Losing that owner cancels uncommitted sign-in
 and validation; a persisted removal continues independently. Removal deletes
@@ -125,6 +126,38 @@ saved account, grant, UID, URI, login and generation and sends transient credent
 directly through native EDS after actual backend capability checks. The EDS module
 never prompts for, stores or returns a second password copy. No new credential
 broker, event database or synchronization daemon is introduced.
+
+Service-model version 5 adds an experimental iCloud Drive Files projection to
+an existing iCloud account. `BeginICloudDriveFiles` accepts the Apple Account
+identifier, a primary password that is never returned or broadcast, and an
+explicit retention choice; the password is retained only after explicit opt-in
+and a successful commit.
+`SubmitICloudDriveChallenge` accepts only the initiating caller's six-digit code
+or the closed `sms` response when advertised. `ICloudDriveChallenge` is a
+caller-targeted signal containing only a closed challenge kind and capability
+hint. Neither credentials, provider prose nor protected adapter state may enter
+the public snapshot or a broadcast signal.
+
+The connection owns two independent Secret Service items: a passwordless
+adapter session and, only after explicit opt-in, a reconnect password. Routine
+`CheckFiles` reads only the session item and cannot unlock or deserialize the
+reconnect password. `DisconnectFiles` removes both items for this connection
+without changing the account's Calendar or Email services. The exact qualified
+adapter uses only a verified private per-user tmpfs runtime directory, with no
+ordinary `/tmp` or persistent-path fallback. It validates only Drive
+service/session initialization; it does not fetch
+root metadata, enumerate or transfer files, mount, synchronize, write or index.
+`Error.DependentService` refuses replacement of the iCloud identity bound to
+Drive and service-scoped removal of a primary iCloud Email identity while Drive
+remains attached, even when another service could otherwise become primary.
+Primary Calendar reconnect, a primary Email service disconnect, and a primary
+Email identifier change therefore require disconnecting Drive first. Removing a
+secondary service and a password-only Email reconnect with the same identifier
+remain admissible. CalDAV Calendar connections retain the existing API rule that
+they cannot be disconnected independently; `RemoveAccount` can still remove the
+complete local graph together.
+All operation results retain the existing caller-scoped `OperationFinished`
+contract.
 
 ## Searchd
 
