@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QSet>
 #include <cmath>
 #include <sys/stat.h>
@@ -469,6 +470,12 @@ void ColorService::pump() {
                 job->output += job->process.readAllStandardOutput();
                 if (job->output.size() > 64 * 1024) finishJob(job, QStringLiteral("Image color extraction exceeded its response limit."));
             });
+            QProcessEnvironment environment;
+            environment.insert(QStringLiteral("LANG"), QStringLiteral("C.UTF-8"));
+            job->process.setProcessEnvironment(environment);
+            job->process.setUnixProcessParameters(QProcess::UnixProcessFlag::CloseFileDescriptors);
+            job->process.setWorkingDirectory(QStringLiteral("/"));
+            job->process.setStandardInputFile(QProcess::nullDevice());
             job->process.setStandardErrorFile(QProcess::nullDevice());
             connect(&job->process, &QProcess::errorOccurred, this, [this, job](QProcess::ProcessError error) {
                 if (error == QProcess::FailedToStart) finishJob(job, QStringLiteral("The color image helper could not start."));

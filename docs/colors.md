@@ -87,6 +87,10 @@ area of a cropped wallpaper.
 Analysis is local, with at most 150 × 150 samples and 32 extracted swatches.
 It creates no persistent image database and requires no online color service,
 Matugen or ImageMagick. The saved preferences retain your selected image paths.
+The palette service's systemd unit restricts new sockets to Unix sockets.
+Each image worker receives the
+selected path and a fixed locale. Its launch closes inherited file descriptors
+and clears desktop environment variables, including session bus and agent addresses.
 
 ## Preview, override and save
 
