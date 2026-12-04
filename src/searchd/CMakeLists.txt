@@ -52,7 +52,7 @@ pkg_check_modules(
     poppler-cpp>=26.08
 )
 
-pkg_check_modules(Exiv2 REQUIRED IMPORTED_TARGET exiv2>=0.28)
+pkg_check_modules(Exiv2 REQUIRED IMPORTED_TARGET GLOBAL exiv2>=0.28)
 pkg_check_modules(TagLib REQUIRED IMPORTED_TARGET taglib>=2.0)
 pkg_check_modules(Attr REQUIRED IMPORTED_TARGET libattr>=2.5)
 

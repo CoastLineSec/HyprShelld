@@ -3392,6 +3392,7 @@ target_link_libraries(
     hyprshelld-searchd-media-metadata-extractor-test
     PRIVATE
         hyprshelld-searchd-document
+        PkgConfig::Exiv2
         Qt6::Core
 )
 
@@ -3642,6 +3643,7 @@ target_link_libraries(
     hyprshelld-searchd-advanced-indexing-service-test
     PRIVATE
         hyprshelld-searchd-service
+        PkgConfig::Exiv2
         Qt6::Core
         Qt6::DBus
         Qt6::Test
