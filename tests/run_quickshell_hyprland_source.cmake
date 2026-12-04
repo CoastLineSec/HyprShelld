@@ -1,7 +1,7 @@
 foreach(required_variable
         QUICKSHELL_EXECUTABLE
         QML_IMPORT_PATH
-        SURFACED_SOURCE_DIR
+        BARD_SOURCE_DIR
         TEST_BUILD_ROOT
         TEST_ROOT
         TEST_QML)
@@ -43,7 +43,7 @@ file(
 )
 
 set(test_config "${TEST_ROOT}/fixture")
-file(MAKE_DIRECTORY "${test_config}/surfaced")
+file(MAKE_DIRECTORY "${test_config}/bard")
 configure_file("${TEST_QML}" "${test_config}/shell.qml" COPYONLY)
 foreach(source_file
         HyprlandWorkspaceSource.qml
@@ -51,8 +51,8 @@ foreach(source_file
         HyprlandEventStream.qml
         HyprlandWorkspaceProtocol.js)
     configure_file(
-        "${SURFACED_SOURCE_DIR}/${source_file}"
-        "${test_config}/surfaced/${source_file}"
+        "${BARD_SOURCE_DIR}/${source_file}"
+        "${test_config}/bard/${source_file}"
         COPYONLY
     )
 endforeach()

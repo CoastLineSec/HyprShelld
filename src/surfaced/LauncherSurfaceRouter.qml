@@ -91,6 +91,12 @@ QtObject {
         );
     }
 
+    function toggleOutput(outputName) {
+        return root.hasOutput(outputName)
+            && !/[\u0000-\u001f\u007f]/.test(outputName)
+            && root.toggle(outputName);
+    }
+
     function toggleMode(requestedOutputName, requestedSurfaceMode) {
         const outputName = root.resolvedOutputName(requestedOutputName);
         if (outputName.length === 0

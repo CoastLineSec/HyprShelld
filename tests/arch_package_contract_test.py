@@ -37,6 +37,10 @@ class ArchPackageContract(unittest.TestCase):
                 for name in (
                     "src/settings/Main.qml",
                     "src/searchd/main.cpp",
+                    "src/bard/LauncherRequest.qml",
+                    "tests/quickshell_launcher_ipc_test.py",
+                    "tests/quickshell/launcher-ipc/sender.qml",
+                    "tests/quickshell/launcher-ipc/receiver.qml",
                     "CMakeLists.txt",
                     "third_party/jwt-cpp/CMakeLists.txt",
                     "third_party/jwt-cpp/include/jwt-cpp/jwt.h",
@@ -73,6 +77,10 @@ class ArchPackageContract(unittest.TestCase):
         self.assertNotIn("systemctl ", recipe)
         self.assertNotIn("hyprctl ", recipe)
         self.assertNotIn("install=", recipe)
+
+    def test_package_runs_launcher_ipc_regression(self):
+        recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
+        self.assertIn("|quickshell-launcher-ipc|", recipe)
 
     def test_permission_prompt_dependency_is_required_without_running_it(self):
         configuration = (ROOT / "CMakeLists.txt").read_text()

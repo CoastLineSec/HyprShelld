@@ -17,6 +17,7 @@ foreach(required IN ITEMS
     LOCK_EXECUTABLE
     IDLE_EXECUTABLE
     QUICKSHELL_EXECUTABLE
+    BARD_DIRECTORY
     SURFACED_DIRECTORY
 )
     if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
@@ -38,6 +39,7 @@ set(units
     hyprshelld-calendard.service
     hyprshelld-email.service
     hyprshelld-emaild.service
+    hyprshelld-bard.service
     hyprshelld-surfaced.service
     hyprshelld-hyprpaper.service
     hyprshelld-lock.service
@@ -76,6 +78,7 @@ quoted_systemd_argument(hyprpaper "${HYPRPAPER_EXECUTABLE}")
 quoted_systemd_argument(lock "${LOCK_EXECUTABLE}")
 quoted_systemd_argument(idle "${IDLE_EXECUTABLE}")
 quoted_systemd_argument(quickshell "${QUICKSHELL_EXECUTABLE}")
+quoted_systemd_argument(bard "${BARD_DIRECTORY}")
 quoted_systemd_argument(surfaced "${SURFACED_DIRECTORY}")
 
 foreach(service IN ITEMS
@@ -89,6 +92,7 @@ foreach(service IN ITEMS
     hyprshelld-calendard
     hyprshelld-email
     hyprshelld-emaild
+    hyprshelld-bard
     hyprshelld-surfaced
     hyprshelld-hyprpaper
     hyprshelld-lock
@@ -123,6 +127,9 @@ file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-email.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${email} --run-service\n")
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-emaild.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${emaild}\n")
+file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-bard.service.d/verify.conf"
+    "[Service]\nExecStart=\nExecStart=${quickshell} --path ${bard}\n"
+)
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-surfaced.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${quickshell} --path ${surfaced}\n"
 )

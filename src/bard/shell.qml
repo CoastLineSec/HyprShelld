@@ -1,0 +1,261 @@
+//@ pragma ShellId hyprshelld-bard
+//@ pragma StateDir $BASE/hyprshelld/bard
+//@ pragma CacheDir $BASE/hyprshelld/bard
+//@ pragma DataDir $BASE/hyprshelld/bard
+
+pragma ComponentBehavior: Bound
+
+// Quickshell 0.3's Hyprland tooling metadata is missing its dependency on
+// the module that provides PostReloadHook.
+// qmllint disable import
+import QtQuick
+import Quickshell
+import Quickshell.Hyprland
+import HyprShelld.Client
+import HyprShelld.UI
+
+ShellRoot {
+    id: root
+
+    Binding { target: ShellTheme; property: "appearanceProvider"; value: ConfigClient }
+    Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
+    Binding { target: ShellTime; property: "preferenceProvider"; value: ConfigClient }
+
+    property bool failureNoticeVisible: false
+    property string failureNoticeScreenName: ""
+    property string failureNoticeText: ""
+    property bool coordinatorFailureLatched: false
+    readonly property bool targetQuiescing: shellRuntimeStatus.available
+        && (shellRuntimeStatus.targetState === "inactive"
+            || shellRuntimeStatus.targetState === "deactivating")
+    readonly property int stoppedComponentCount: CoordinatorClient.available
+        ? Object.keys(CoordinatorClient.componentStates).filter(unit =>
+            unit !== root.bardUnitName && CoordinatorClient.componentStates[unit] === "inactive").length
+        : 0
+    readonly property bool shellDegraded: !targetQuiescing && (
+        coordinatorFailureLatched || !CoordinatorClient.healthy || stoppedComponentCount > 0)
+    readonly property string healthSummary: {
+        if (coordinatorFailureLatched && !CoordinatorClient.healthy)
+            return qsTr("Multiple HyprShelld components need attention.");
+        if (coordinatorFailureLatched)
+            return qsTr("Shell health needs attention.");
+        if (CoordinatorClient.failureSummary.length > 0)
+            return CoordinatorClient.failureSummary;
+        if (stoppedComponentCount > 0)
+            return stoppedComponentCount === 1 ? qsTr("1 desktop service stopped")
+                : qsTr("%1 desktop services stopped").arg(stoppedComponentCount);
+        return CoordinatorClient.healthy
+            ? ""
+            : qsTr("A HyprShelld component needs attention.");
+    }
+    readonly property string bardUnitName: "hyprshelld-bard.service"
+    readonly property string coordinatorUnitName: "hyprshelld.service"
+
+    HyprlandWorkspaceSource {
+        id: hyprlandWorkspaceSource
+
+        requestSocketPath: Hyprland.requestSocketPath
+        eventSocketPath: Hyprland.eventSocketPath
+        onDispatchRequested: command => Hyprland.dispatch(command)
+    }
+
+    function containsDisplayableFailure(unitNames) {
+        for (let index = 0; index < unitNames.length; ++index) {
+            if (unitNames[index] !== root.bardUnitName)
+                return true;
+        }
+
+        return false;
+    }
+
+    function firstScreenName() {
+        return Quickshell.screens.length > 0
+            ? Quickshell.screens[0].name
+            : "";
+    }
+
+    function hasDisplayableFailure() {
+        return !root.targetQuiescing && (root.coordinatorFailureLatched
+            || root.containsDisplayableFailure(CoordinatorClient.failedUnits));
+    }
+
+    function setCoordinatorFailureLatched(failed) {
+        if (root.coordinatorFailureLatched === failed)
+            return;
+
+        root.coordinatorFailureLatched = failed;
+        if (failed) {
+            root.showFailureNotice(
+                root.healthSummary,
+                [root.coordinatorUnitName]
+            );
+        } else {
+            root.reconcileFailureNotice();
+        }
+    }
+
+    function reconcileCoordinatorFailure() {
+        if (CoordinatorClient.available || root.targetQuiescing) {
+            root.setCoordinatorFailureLatched(false);
+            if (root.targetQuiescing)
+                root.dismissFailureNotice();
+            return;
+        }
+
+        if (!shellRuntimeStatus.available)
+            return;
+
+        if (shellRuntimeStatus.coordinatorState === "failed")
+            root.setCoordinatorFailureLatched(true);
+        else if (shellRuntimeStatus.coordinatorState === "active")
+            root.setCoordinatorFailureLatched(false);
+    }
+
+    function dismissFailureNotice() {
+        failureNoticeTimer.stop();
+        root.failureNoticeVisible = false;
+        root.failureNoticeScreenName = "";
+        root.failureNoticeText = "";
+    }
+
+    function showFailureNotice(summary, newlyFailedUnits) {
+        if (root.targetQuiescing || !root.containsDisplayableFailure(newlyFailedUnits))
+            return;
+
+        const screenName = root.firstScreenName();
+        if (screenName.length === 0)
+            return;
+
+        root.failureNoticeScreenName = screenName;
+        root.failureNoticeText = summary.length > 0
+            ? summary
+            : qsTr("A HyprShelld component needs attention.");
+        root.failureNoticeVisible = true;
+        failureNoticeTimer.restart();
+    }
+
+    function reconcileFailureNotice() {
+        if (!root.hasDisplayableFailure()) {
+            root.dismissFailureNotice();
+        } else if (root.failureNoticeVisible) {
+            root.failureNoticeText = root.healthSummary.length > 0
+                ? root.healthSummary
+                : qsTr("A HyprShelld component needs attention.");
+        }
+    }
+
+    function reconcileFailureNoticeScreen() {
+        if (!root.failureNoticeVisible)
+            return;
+
+        for (let index = 0; index < Quickshell.screens.length; ++index) {
+            if (Quickshell.screens[index].name
+                    === root.failureNoticeScreenName) {
+                return;
+            }
+        }
+
+        const screenName = root.firstScreenName();
+        if (screenName.length === 0) {
+            root.dismissFailureNotice();
+        } else {
+            root.failureNoticeScreenName = screenName;
+        }
+    }
+
+    function authorizeRuntimePlan() {
+        if (Quickshell.screens.length === 0) {
+            ComponentRuntimeClient.cancelCurrentPlanAuthorization();
+            return;
+        }
+        if (!ComponentRuntimeClient.planCurrent) {
+            return;
+        }
+        ComponentRuntimeClient.authorizeCurrentPlan();
+    }
+
+    Component.onCompleted: root.authorizeRuntimePlan()
+    Component.onDestruction: ComponentRuntimeClient.cancelCurrentPlanAuthorization()
+
+    LauncherRequest { id: launcherRequest }
+
+    Connections {
+        target: ComponentRuntimeClient
+
+        function onPlanChanged() {
+            Qt.callLater(root.authorizeRuntimePlan);
+        }
+
+        function onPlanStateChanged() {
+            Qt.callLater(root.authorizeRuntimePlan);
+        }
+    }
+
+    ShellRuntimeStatus {
+        id: shellRuntimeStatus
+
+        active: !CoordinatorClient.available
+        onAvailableChanged: root.reconcileCoordinatorFailure()
+        onStatesChanged: root.reconcileCoordinatorFailure()
+    }
+
+    Connections {
+        target: CoordinatorClient
+
+        function onPersistentFailureAdded(summary, unitNames) {
+            root.showFailureNotice(
+                root.healthSummary.length > 0
+                    ? root.healthSummary
+                    : summary,
+                unitNames
+            );
+        }
+
+        function onHealthChanged() {
+            root.reconcileCoordinatorFailure();
+            root.reconcileFailureNotice();
+        }
+
+        function onAvailableChanged() {
+            root.reconcileCoordinatorFailure();
+        }
+    }
+
+    Connections {
+        target: Quickshell
+
+        function onScreensChanged() {
+            root.reconcileFailureNoticeScreen();
+            root.authorizeRuntimePlan();
+        }
+    }
+
+    Timer {
+        id: failureNoticeTimer
+
+        interval: 6000
+        repeat: false
+        onTriggered: root.dismissFailureNotice()
+    }
+
+    Variants {
+        model: Quickshell.screens
+
+        BarSurface {
+            workspaceSource: hyprlandWorkspaceSource
+            shellInnerSpacing: ConfigClient.shellInnerSpacing
+            shellOuterSpacing: ConfigClient.shellOuterSpacing
+            shellDegraded: root.shellDegraded
+            healthSummary: root.healthSummary
+            failureNoticeActive: root.failureNoticeVisible
+            failureNoticeScreenName: root.failureNoticeScreenName
+            failureNoticeText: root.failureNoticeText
+
+            onLauncherRequested: outputName =>
+                launcherRequest.toggle(outputName)
+            onTimeSettingsRequested: Quickshell.execDetached([
+                "hyprshelld-settings", "--route", "settings.time"
+            ])
+        }
+    }
+}

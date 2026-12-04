@@ -26,6 +26,7 @@ import time
 COORDINATOR = "hyprshelld.service"
 TARGET = "hyprshelld.target"
 SURFACED = "hyprshelld-surfaced.service"
+BARD = "hyprshelld-bard.service"
 LOCK = "hyprshelld-lock.service"
 ACCOUNTS = "hyprshelld-accountsd.service"
 GRAPHICAL = "graphical-session.target"
@@ -38,7 +39,7 @@ BACKENDS = {
     "hyprshelld-searchd.service": "Search1",
     "hyprshelld-colord.service": "Color1",
 }
-CHILDREN = (SURFACED, *BACKENDS)
+CHILDREN = (SURFACED, BARD, *BACKENDS)
 SHELL = (COORDINATOR, TARGET, *CHILDREN, *COMPANIONS)
 RUNTIME = Path("/run/fixture-user")
 DISPLAY = "wayland-8"
@@ -167,7 +168,7 @@ def assert_stays_stopped(extra_units=()):
     while time.monotonic() < end:
         check(
             "shell services unexpectedly resurrected",
-            inactive(COORDINATOR, TARGET, SURFACED, *COMPANIONS, *extra_units),
+            inactive(COORDINATOR, TARGET, SURFACED, BARD, *COMPANIONS, *extra_units),
         )
         time.sleep(0.15)
 
@@ -271,6 +272,8 @@ def exercise_verified_session(lock_pid, accounts_pid, product_coordinator):
     call_peer("Coordinator1")
     announce("the session hook starts the shell and a crashed surface restarts without interrupting peers")
 
+    qualify_bard_isolation(product_coordinator)
+
     configd = "hyprshelld-configd.service"
     if product_coordinator:
         control_component(configd, "stop")
@@ -302,7 +305,7 @@ def exercise_verified_session(lock_pid, accounts_pid, product_coordinator):
     announce("a coordinator crash stops shell units and enabled companions without restarting the shell")
 
     check("D-Bus unexpectedly activated the coordinator", call_peer("Coordinator1", check=False).returncode != 0)
-    ctl("start", SURFACED, check=False)
+    ctl("start", SURFACED, BARD, check=False)
     for name in BACKENDS.values():
         check(f"D-Bus unexpectedly activated the {name} backend",
               activate(name).returncode != 0 and call_peer(name, check=False).returncode != 0)
@@ -310,7 +313,7 @@ def exercise_verified_session(lock_pid, accounts_pid, product_coordinator):
     call_peer("Accounts1")
     assert_stays_stopped(BACKENDS)
     check("Accounts changed during denied shell activation", main_pid(ACCOUNTS) == accounts_pid)
-    announce("surface start and shell D-Bus activation are denied while independent Accounts still responds")
+    announce("surface and bar start and shell D-Bus activation are denied while independent Accounts still responds")
 
     ctl("start", TARGET)
     wait_for_shell()
@@ -361,6 +364,35 @@ def qualify_failed_retry():
              lambda: reported_state(colors) == "active" and main_pid(colors) > 0)
     call_peer("Color1")
     announce("the real coordinator reports a failed child and retries it after its systemd budget is exhausted")
+
+
+def qualify_bard_isolation(product_coordinator):
+    peers = (COORDINATOR, SURFACED, *BACKENDS, *COMPANIONS, LOCK, ACCOUNTS)
+    previous = pids(peers)
+    bar_pid = main_pid(BARD)
+    ctl("kill", "--kill-whom=main", "--signal=SIGKILL", BARD)
+    wait_for("the bar did not recover after SIGKILL",
+             lambda: main_pid(BARD) not in {0, bar_pid})
+    check("the bar crash disturbed the launcher owner or another peer", pids(peers) == previous)
+
+    if product_coordinator:
+        control_component(BARD, "stop")
+        wait_for("coordinator did not report the explicit bar stop",
+                 lambda: reported_state(BARD) == "inactive")
+    else:
+        stop_and_wait(BARD)
+    end = time.monotonic() + 3
+    while time.monotonic() < end:
+        check("the manually stopped bar restarted", inactive(BARD))
+        check("stopping the bar disturbed the launcher owner", main_pid(SURFACED) == previous[SURFACED])
+        time.sleep(0.15)
+    if product_coordinator:
+        control_component(BARD, "start")
+    else:
+        ctl("start", BARD)
+    wait_for("the explicitly requested bar did not start", lambda: main_pid(BARD) > 0)
+    check("restarting the bar disturbed the launcher owner or another peer", pids(peers) == previous)
+    announce("bar crash and explicit stop and start leave the launcher owner and its peers running")
 
 
 if __name__ == "__main__":

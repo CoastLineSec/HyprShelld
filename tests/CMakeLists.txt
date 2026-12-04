@@ -244,7 +244,7 @@ add_test(
         "-DQUICKSHELL_EXECUTABLE=${QUICKSHELL_EXECUTABLE}"
         "-DQML_IMPORT_PATH=${QT_QML_OUTPUT_DIRECTORY}"
         "-DSHARED_UI_SOURCE_DIR=${PROJECT_SOURCE_DIR}/src/qml/HyprShelld/UI"
-        "-DSURFACED_SOURCE_DIR=${PROJECT_SOURCE_DIR}/src/surfaced"
+        "-DBARD_SOURCE_DIR=${PROJECT_SOURCE_DIR}/src/bard"
         "-DTEST_BUILD_ROOT=${PROJECT_BINARY_DIR}"
         "-DTEST_ROOT=${HYPRSHELLD_COMPONENT_HOSTS_TEST_ROOT}"
         "-DTEST_QML=${CMAKE_CURRENT_SOURCE_DIR}/quickshell/component-hosts/shell.qml"
@@ -272,7 +272,7 @@ add_test(
         "${CMAKE_COMMAND}"
         "-DQUICKSHELL_EXECUTABLE=${QUICKSHELL_EXECUTABLE}"
         "-DQML_IMPORT_PATH=${QT_QML_OUTPUT_DIRECTORY}"
-        "-DSURFACED_SOURCE_DIR=${PROJECT_SOURCE_DIR}/src/surfaced"
+        "-DBARD_SOURCE_DIR=${PROJECT_SOURCE_DIR}/src/bard"
         "-DTEST_BUILD_ROOT=${PROJECT_BINARY_DIR}"
         "-DTEST_ROOT=${HYPRSHELLD_HYPRLAND_SOURCE_TEST_ROOT}"
         "-DTEST_QML=${CMAKE_CURRENT_SOURCE_DIR}/quickshell/hyprland-source-shell.qml"
@@ -288,6 +288,17 @@ set_tests_properties(
         TIMEOUT 25
         RUN_SERIAL TRUE
 )
+
+add_test(
+    NAME quickshell-launcher-ipc
+    COMMAND
+        "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/quickshell_launcher_ipc_test.py"
+        --quickshell "${QUICKSHELL_EXECUTABLE}"
+        --bard-source "${PROJECT_SOURCE_DIR}/src/bard"
+        --surfaced-source "${PROJECT_SOURCE_DIR}/src/surfaced"
+)
+set_tests_properties(quickshell-launcher-ipc PROPERTIES TIMEOUT 25)
 
 set(
     HYPRSHELLD_QUALIFICATION_QML
@@ -410,26 +421,28 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}"
         -I
         "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}"
+        "${PROJECT_SOURCE_DIR}/src/bard/shell.qml"
+        "${PROJECT_SOURCE_DIR}/src/bard/LauncherRequest.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/shell.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/ColorPickerSurface.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/WallpaperTransitionRouter.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/WallpaperTransitionRouting.js"
         "${PROJECT_SOURCE_DIR}/src/surfaced/WallpaperTransitionSurface.qml"
-        "${PROJECT_SOURCE_DIR}/src/surfaced/BarSurface.qml"
+        "${PROJECT_SOURCE_DIR}/src/bard/BarSurface.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/LauncherSurface.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/LauncherSurfaceRouter.qml"
-        "${PROJECT_SOURCE_DIR}/src/surfaced/HyprlandWorkspaceSource.qml"
-        "${PROJECT_SOURCE_DIR}/src/surfaced/HyprlandSocketRequest.qml"
-        "${PROJECT_SOURCE_DIR}/src/surfaced/HyprlandEventStream.qml"
-        "${PROJECT_SOURCE_DIR}/src/surfaced/HyprlandWorkspaceProtocol.js"
-        "${PROJECT_SOURCE_DIR}/src/surfaced/WorkspaceProjection.js"
-        "${PROJECT_SOURCE_DIR}/src/surfaced/components/BarComponentHost.qml"
-        "${PROJECT_SOURCE_DIR}/src/surfaced/components/BuiltinComponentFactory.qml"
-        "${PROJECT_SOURCE_DIR}/src/surfaced/components/ComponentFactory.qml"
-        "${PROJECT_SOURCE_DIR}/src/surfaced/components/DeclarativeComponentFactory.qml"
-        "${PROJECT_SOURCE_DIR}/src/surfaced/components/LauncherButtonComponent.qml"
-        "${PROJECT_SOURCE_DIR}/src/surfaced/components/WorkspaceSwitcherComponent.qml"
-        "${PROJECT_SOURCE_DIR}/src/surfaced/components/TimeComponent.qml"
+        "${PROJECT_SOURCE_DIR}/src/bard/HyprlandWorkspaceSource.qml"
+        "${PROJECT_SOURCE_DIR}/src/bard/HyprlandSocketRequest.qml"
+        "${PROJECT_SOURCE_DIR}/src/bard/HyprlandEventStream.qml"
+        "${PROJECT_SOURCE_DIR}/src/bard/HyprlandWorkspaceProtocol.js"
+        "${PROJECT_SOURCE_DIR}/src/bard/WorkspaceProjection.js"
+        "${PROJECT_SOURCE_DIR}/src/bard/components/BarComponentHost.qml"
+        "${PROJECT_SOURCE_DIR}/src/bard/components/BuiltinComponentFactory.qml"
+        "${PROJECT_SOURCE_DIR}/src/bard/components/ComponentFactory.qml"
+        "${PROJECT_SOURCE_DIR}/src/bard/components/DeclarativeComponentFactory.qml"
+        "${PROJECT_SOURCE_DIR}/src/bard/components/LauncherButtonComponent.qml"
+        "${PROJECT_SOURCE_DIR}/src/bard/components/WorkspaceSwitcherComponent.qml"
+        "${PROJECT_SOURCE_DIR}/src/bard/components/TimeComponent.qml"
 )
 
 set(HYPRSHELLD_COORDINATOR_PROXY_SOURCES)
@@ -2963,6 +2976,7 @@ target_compile_definitions(
         HYPRSHELLD_INSTALL_ACCOUNTSD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-accountsd"
         HYPRSHELLD_INSTALL_EMAIL="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-email"
         HYPRSHELLD_INSTALL_EMAILD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-emaild"
+        HYPRSHELLD_INSTALL_BARD="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/bard"
         HYPRSHELLD_INSTALL_SURFACED="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/surfaced"
         HYPRSHELLD_INSTALL_QML="${HYPRSHELLD_INSTALL_QML_DIRECTORY}"
         HYPRSHELLD_QUICKSHELL_EXECUTABLE="${QUICKSHELL_EXECUTABLE}"
@@ -3016,6 +3030,7 @@ add_test(
         "-DIDLE_EXECUTABLE=$<TARGET_FILE:hyprshelld-idle>"
         "-DHYPRPAPER_EXECUTABLE=${HYPRPAPER_EXECUTABLE}"
         "-DQUICKSHELL_EXECUTABLE=${QUICKSHELL_EXECUTABLE}"
+        "-DBARD_DIRECTORY=${PROJECT_SOURCE_DIR}/src/bard"
         "-DSURFACED_DIRECTORY=${PROJECT_SOURCE_DIR}/src/surfaced"
         -P
         "${CMAKE_CURRENT_SOURCE_DIR}/verify_systemd_units.cmake"

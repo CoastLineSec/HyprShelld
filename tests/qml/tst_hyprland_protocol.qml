@@ -1,7 +1,7 @@
 import QtQuick
 import QtTest
-import "../../src/surfaced/HyprlandWorkspaceProtocol.js" as Protocol
-import "../../src/surfaced/WorkspaceProjection.js" as Projection
+import "../../src/bard/HyprlandWorkspaceProtocol.js" as Protocol
+import "../../src/bard/WorkspaceProjection.js" as Projection
 
 TestCase {
     name: "HyprlandWorkspaceProtocol"

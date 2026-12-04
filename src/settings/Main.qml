@@ -2432,6 +2432,7 @@ ApplicationWindow {
                     compositorState: shellRuntimeStatus.compositorState
                     searchState: shellRuntimeStatus.searchState
                     colorState: shellRuntimeStatus.colorState
+                    barState: shellRuntimeStatus.barState
                     surfaceState: shellRuntimeStatus.surfaceState
 
                     onRestartRequested: unitName => {

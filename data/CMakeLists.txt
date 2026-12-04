@@ -33,6 +33,7 @@ set(
     hyprshelld-calendard.service.in
     hyprshelld-email.service.in
     hyprshelld-emaild.service.in
+    hyprshelld-bard.service.in
     hyprshelld-surfaced.service.in
     hyprshelld-hyprpaper.service.in
     hyprshelld-lock.service.in
@@ -283,9 +284,8 @@ install(
     DESTINATION "${CMAKE_INSTALL_DATADIR}/mime/packages"
 )
 
-# Searchd replaces the former Launchd service.  Package upgrades must remove
-# only the exact obsolete installed artifacts; user configuration, Favorites,
-# and the still-current Launcher component are deliberately outside this list.
+# Direct installs can leave old artifacts behind. Remove only known retired
+# installation paths and leave user configuration and data alone.
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/remove_obsolete_artifacts.cmake.in"
     "${CMAKE_CURRENT_BINARY_DIR}/remove_obsolete_artifacts.cmake"

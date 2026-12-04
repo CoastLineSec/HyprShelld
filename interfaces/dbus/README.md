@@ -229,10 +229,14 @@ persistent failure requires action. `Healthy` is true exactly when that list is
 empty. Successful `RestartComponent` means the bounded recovery request was
 accepted; health changes only after systemd reports recovery.
 
-Coordinator1 accepts only `hyprshelld-configd.service`,
-`hyprshelld-componentd.service`, `hyprshelld-compositord.service`,
-`hyprshelld-searchd.service`, and `hyprshelld-surfaced.service`. The method
-cannot be used as a generic systemd restart endpoint.
+`ComponentStates` maps each managed unit name to its systemd state.
+`ControlComponent` accepts `start`, `stop`, or `restart` for
+`hyprshelld-bard.service`, `hyprshelld-surfaced.service`,
+`hyprshelld-configd.service`, `hyprshelld-componentd.service`,
+`hyprshelld-compositord.service`, `hyprshelld-searchd.service`, and
+`hyprshelld-colord.service`. Success means systemd accepted the job.
+Watch `ComponentStates` for the result. `RestartComponent` remains
+available for persistent failures.
 
 Restart errors have these meanings:
 
@@ -1028,7 +1032,7 @@ Component configuration errors have these meanings:
 ## Component runtime
 
 ComponentRuntime1 is the coordinator-owned activation boundary used by
-surfaced. Its plan joins one complete ComponentManager1 catalog generation
+bard. Its plan joins one complete ComponentManager1 catalog generation
 with one complete ComponentConfig1 desired-state revision. It never publishes
 a partially hydrated host plan or a package path, package QML, or an
 author-controlled loader target.
@@ -1052,13 +1056,13 @@ with `StaleSurfacePlanRevision`; revision zero or a missing plan fails with
 `PlanUnavailable`. Consumers validate the bytes atomically against both the
 returned digest and the installed `surface-plan.schema.json` contract.
 
-Before its first authoritative plan, surfaced may render only the compiled
+Before its first authoritative plan, bard may render only the compiled
 first-run built-in plan. Once any authoritative plan is accepted, including an
-authoritative empty plan, surfaced retains that last-known-good authority
-through ordinary coordinator loss and never resurrects the compiled fallback.
+authoritative empty plan, bard retains that last-known-good authority
+while it runs. Losing a catalog or configuration service leaves that authority intact.
 Retained, unavailable, malformed, and locally stale plans strip every
 third-party instance; protected built-ins may remain. An authoritative plan
-may request only factories compiled into surfaced's built-in allowlist or the
+may request only factories compiled into bard's built-in allowlist or the
 trusted `declarative-v1` text-pill renderer. Declarative plan entries inline
 only coordinator-resolved plain text, an optional plain-text tooltip, and a
 bounded maximum width. Desired enablement, component settings, output
@@ -1066,16 +1070,16 @@ matching, and bar placement still come from ComponentConfig1. Version one
 keeps declarative placements in the active `main` bar layout; other layouts are
 dormant for this runtime.
 
-Surfaced must explicitly authorize the current complete plan before it exposes
+Bard must explicitly authorize the current complete plan before it exposes
 any declarative entries. The coordinator writes all renderable declarative
 instances to its private runtime-health recovery snapshot in one transaction
 before authorization succeeds. The trusted renderer reports success only
 after a two-second stabilization window, or reports a bounded render failure.
 An eight-second coordinator deadline quarantines the exact component package
 digest when activation does not complete. A normal last-screen removal or
-graceful surfaced shutdown cancels the whole plan authorization; an interrupted
+graceful bard shutdown cancels the whole plan authorization; an interrupted
 activation retained across coordinator restart is conservatively quarantined
-without claiming which process caused the interruption. The surfaced systemd
+without claiming which process caused the interruption. The bard systemd
 restart budget is sized so quarantine and a safe-plan restart occur before its
 start limit is exhausted.
 
@@ -1100,7 +1104,7 @@ to `GetComponent` so metadata and the trusted settings schema cannot be combined
 across catalog generations. For `declarative-v1`, the caller then passes both
 that catalog digest and the entry's exact package digest to
 `GetDeclarativeRuntime`. The reply contains only compact canonical JSON for the
-manager-validated trusted primitive; it never exposes or asks surfaced to open
+manager-validated trusted primitive; it never exposes or asks bard to open
 the author-controlled package entrypoint.
 `CatalogDigest` is the exact 64-character lowercase hexadecimal SHA-256 of the
 catalog entries sorted by component ID. Each entry is framed as an unsigned

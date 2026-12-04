@@ -80,6 +80,28 @@ TestCase {
         compare(closedSpy.signalArguments[0][0], "toggle");
     }
 
+    function test_barToggleUsesOnlyTheClickedOutput() {
+        const router = createRouter({
+            availableOutputNames: ["DP-1", "HDMI-A-1", "malformed\noutput"],
+            focusedOutputName: "DP-1"
+        });
+        compare(router.toggleOutput(""), false);
+        compare(router.toggleOutput("missing"), false);
+        compare(router.toggleOutput("malformed\noutput"), false);
+        compare(router.presented, false);
+
+        verify(router.toggleOutput("HDMI-A-1"));
+        compare(router.targetOutputName, "HDMI-A-1");
+        compare(router.toggleOutput("missing"), false);
+        compare(router.targetOutputName, "HDMI-A-1");
+
+        router.availableOutputNames = ["DP-1"];
+        compare(router.toggleOutput("HDMI-A-1"), false);
+        compare(router.presented, false);
+        verify(router.toggle("HDMI-A-1"));
+        compare(router.targetOutputName, "DP-1");
+    }
+
     function test_defaultAndExplicitModesRemainClosedAndDeliberate() {
         const router = createRouter({
             availableOutputNames: ["DP-1"],

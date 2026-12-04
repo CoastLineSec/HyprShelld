@@ -29,13 +29,28 @@ endforeach()
 file(REMOVE_RECURSE "${STAGE_DIRECTORY}")
 file(MAKE_DIRECTORY "${STAGE_DIRECTORY}")
 
-# Model an in-place installation over the old service and activation files.
+# Model an in-place installation over the old service, activation and bar files.
 set(shell_bus_names
     org.hyprshelld.Config1
     org.hyprshelld.ComponentManager1
     org.hyprshelld.Compositor1
     org.hyprshelld.Search1
     org.hyprshelld.Color1
+)
+set(moved_bar_assets
+    BarSurface.qml
+    HyprlandWorkspaceSource.qml
+    HyprlandSocketRequest.qml
+    HyprlandEventStream.qml
+    HyprlandWorkspaceProtocol.js
+    WorkspaceProjection.js
+    components/BarComponentHost.qml
+    components/BuiltinComponentFactory.qml
+    components/ComponentFactory.qml
+    components/DeclarativeComponentFactory.qml
+    components/LauncherButtonComponent.qml
+    components/TimeComponent.qml
+    components/WorkspaceSwitcherComponent.qml
 )
 set(preinstalled_obsolete_files
     "${STAGE_DIRECTORY}${INSTALL_BINDIR}/hyprshelld-launchd"
@@ -47,16 +62,22 @@ set(preinstalled_obsolete_files
 foreach(name IN LISTS shell_bus_names)
     list(APPEND preinstalled_obsolete_files "${STAGE_DIRECTORY}${INSTALL_DATADIR}/dbus-1/services/${name}.service")
 endforeach()
+foreach(asset IN LISTS moved_bar_assets)
+    list(APPEND preinstalled_obsolete_files "${STAGE_DIRECTORY}${INSTALL_DATADIR}/hyprshelld/surfaced/${asset}")
+endforeach()
 foreach(path IN LISTS preinstalled_obsolete_files)
     cmake_path(GET path PARENT_PATH parent)
     file(MAKE_DIRECTORY "${parent}")
     file(WRITE "${path}" "obsolete test artifact\n")
 endforeach()
 set(activation_symlink "${STAGE_DIRECTORY}${INSTALL_DATADIR}/dbus-1/services/org.hyprshelld.Color1.service")
-set(activation_symlink_target "${STAGE_DIRECTORY}/activation-symlink-target")
-file(REMOVE "${activation_symlink}")
-file(WRITE "${activation_symlink_target}" "keep this file\n")
-file(CREATE_LINK "${activation_symlink_target}" "${activation_symlink}" SYMBOLIC)
+set(bar_symlink "${STAGE_DIRECTORY}${INSTALL_DATADIR}/hyprshelld/surfaced/BarSurface.qml")
+set(obsolete_symlink_target "${STAGE_DIRECTORY}/obsolete-symlink-target")
+file(WRITE "${obsolete_symlink_target}" "keep this file\n")
+foreach(path IN ITEMS "${activation_symlink}" "${bar_symlink}")
+    file(REMOVE "${path}")
+    file(CREATE_LINK "${obsolete_symlink_target}" "${path}" SYMBOLIC)
+endforeach()
 
 set(install_command "${CMAKE_EXECUTABLE}" --install "${BUILD_DIRECTORY}")
 if(DEFINED BUILD_CONFIG AND NOT "${BUILD_CONFIG}" STREQUAL "")
@@ -153,6 +174,7 @@ set(required_files
     "${systemd_root}/hyprshelld-calendard.service"
     "${systemd_root}/hyprshelld-email.service"
     "${systemd_root}/hyprshelld-emaild.service"
+    "${systemd_root}/hyprshelld-bard.service"
     "${systemd_root}/hyprshelld-surfaced.service"
     "${systemd_root}/hyprshelld-hyprpaper.service"
     "${systemd_root}/hyprshelld-lock.service"
@@ -202,26 +224,15 @@ set(required_files
     "${data_root}/hyprshelld/schemas/hyprland/v2/config-template.schema.json"
     "${data_root}/hyprshelld/schemas/hyprland/v2/generation-manifest.schema.json"
     "${data_root}/hyprshelld/schemas/hyprland/v2/source-manifest.schema.json"
+    "${data_root}/hyprshelld/bard/shell.qml"
+    "${data_root}/hyprshelld/bard/LauncherRequest.qml"
     "${data_root}/hyprshelld/surfaced/shell.qml"
-    "${data_root}/hyprshelld/surfaced/BarSurface.qml"
     "${data_root}/hyprshelld/surfaced/ColorPickerSurface.qml"
     "${data_root}/hyprshelld/surfaced/WallpaperTransitionRouter.qml"
     "${data_root}/hyprshelld/surfaced/WallpaperTransitionSurface.qml"
     "${data_root}/hyprshelld/surfaced/WallpaperTransitionRouting.js"
     "${data_root}/hyprshelld/surfaced/LauncherSurface.qml"
     "${data_root}/hyprshelld/surfaced/LauncherSurfaceRouter.qml"
-    "${data_root}/hyprshelld/surfaced/HyprlandWorkspaceSource.qml"
-    "${data_root}/hyprshelld/surfaced/HyprlandSocketRequest.qml"
-    "${data_root}/hyprshelld/surfaced/HyprlandEventStream.qml"
-    "${data_root}/hyprshelld/surfaced/HyprlandWorkspaceProtocol.js"
-    "${data_root}/hyprshelld/surfaced/WorkspaceProjection.js"
-    "${data_root}/hyprshelld/surfaced/components/BarComponentHost.qml"
-    "${data_root}/hyprshelld/surfaced/components/BuiltinComponentFactory.qml"
-    "${data_root}/hyprshelld/surfaced/components/ComponentFactory.qml"
-    "${data_root}/hyprshelld/surfaced/components/DeclarativeComponentFactory.qml"
-    "${data_root}/hyprshelld/surfaced/components/LauncherButtonComponent.qml"
-    "${data_root}/hyprshelld/surfaced/components/TimeComponent.qml"
-    "${data_root}/hyprshelld/surfaced/components/WorkspaceSwitcherComponent.qml"
     "${qml_root}/HyprShelld/Client/qmldir"
     "${qml_root}/HyprShelld/Client/hyprshelld-client.qmltypes"
     "${qml_root}/HyprShelld/Client/libhyprshelld-clientplugin.so"
@@ -247,9 +258,19 @@ set(required_files
     "${qml_root}/HyprShelld/UI/WorkspaceSwitcher.qml"
 )
 
+foreach(asset IN LISTS moved_bar_assets)
+    list(APPEND required_files "${data_root}/hyprshelld/bard/${asset}")
+endforeach()
 foreach(path IN LISTS required_files)
     if(NOT EXISTS "${path}")
         message(FATAL_ERROR "Staged installation is missing: ${path}")
+    endif()
+endforeach()
+
+foreach(shell IN ITEMS bard surfaced)
+    file(STRINGS "${data_root}/hyprshelld/${shell}/shell.qml" shell_id REGEX "^//@ pragma ShellId ")
+    if(NOT shell_id STREQUAL "//@ pragma ShellId hyprshelld-${shell}")
+        message(FATAL_ERROR "Staged ${shell} must declare its own Quickshell runtime ID: ${shell_id}")
     endif()
 endforeach()
 
@@ -303,10 +324,41 @@ foreach(path IN LISTS preinstalled_obsolete_files)
         message(FATAL_ERROR "Staged installation contains an obsolete HyprShelld artifact: ${path}")
     endif()
 endforeach()
-file(READ "${activation_symlink_target}" activation_symlink_contents)
-if(NOT activation_symlink_contents STREQUAL "keep this file\n")
-    message(FATAL_ERROR "Retiring an old D-Bus descriptor changed its symlink target")
+file(READ "${obsolete_symlink_target}" obsolete_symlink_contents)
+if(NOT obsolete_symlink_contents STREQUAL "keep this file\n")
+    message(FATAL_ERROR "Retiring old artifacts modified their symbolic link target")
 endif()
+
+function(verify_retired_directory_symlink ancestor obsolete_file)
+    string(REPLACE "/" "-" fixture "${ancestor}")
+    set(probe_stage "${STAGE_DIRECTORY}/${fixture}-symlink-stage")
+    set(link "${probe_stage}${INSTALL_DATADIR}/hyprshelld/${ancestor}")
+    set(target "${STAGE_DIRECTORY}/${fixture}-symlink-target")
+    cmake_path(GET link PARENT_PATH parent)
+    file(MAKE_DIRECTORY "${parent}" "${target}")
+    file(WRITE "${target}/${obsolete_file}" "keep this file\n")
+    file(CREATE_LINK "${target}" "${link}" SYMBOLIC)
+
+    execute_process(
+        COMMAND "${CMAKE_EXECUTABLE}" -E env "DESTDIR=${probe_stage}"
+            "${CMAKE_EXECUTABLE}" "-DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX}"
+            -P "${BUILD_DIRECTORY}/data/remove_obsolete_artifacts.cmake"
+        RESULT_VARIABLE result
+        ERROR_VARIABLE error
+        TIMEOUT 3
+    )
+    if(NOT result EQUAL 0 OR NOT IS_SYMLINK "${link}"
+        OR NOT EXISTS "${target}/${obsolete_file}")
+        message(FATAL_ERROR "Artifact cleanup changed symlinked directory ${ancestor}: ${error}")
+    endif()
+    file(READ "${target}/${obsolete_file}" contents)
+    if(NOT contents STREQUAL "keep this file\n")
+        message(FATAL_ERROR "Artifact cleanup modified the target of symlinked directory ${ancestor}")
+    endif()
+endfunction()
+
+verify_retired_directory_symlink(surfaced BarSurface.qml)
+verify_retired_directory_symlink(surfaced/components BarComponentHost.qml)
 
 # This bus loads only staged service files, with no activation via host systemd.
 set(staged_services "${data_root}/dbus-1/services")

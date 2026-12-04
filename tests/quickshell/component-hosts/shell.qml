@@ -8,7 +8,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import HyprShelld.UI
-import "surfaced/components" as SurfaceComponents
+import "bard/components" as SurfaceComponents
 
 ShellRoot {
     id: root
