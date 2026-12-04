@@ -28,12 +28,15 @@
 #include <QXmlStreamReader>
 #include <QtTest>
 
+#include <fcntl.h>
 #include <limits>
+#include <sys/stat.h>
 #include <utility>
 
 namespace {
 
 const QString busName = QStringLiteral("org.hyprshelld.Config1");
+const QString startupBusName = QStringLiteral("org.hyprshelld.Config1.Startup");
 const QString objectPath = QStringLiteral("/org/hyprshelld/Config1");
 const QString interfaceName = QStringLiteral("org.hyprshelld.Config1");
 const QString propertiesInterface =
@@ -187,6 +190,7 @@ private slots:
   void cleanup() {
     stopService();
     bus_.unregisterService(busName);
+    bus_.unregisterService(startupBusName);
     resetSignalCapture();
   }
 
@@ -478,12 +482,16 @@ private slots:
 
   void duplicateOwnerLeavesSnapshotsUntouched_data() {
     QTest::addColumn<bool>("existingSnapshots");
-    QTest::newRow("fresh-storage") << false;
-    QTest::newRow("damaged-storage") << true;
+    QTest::addColumn<QString>("ownerName");
+    QTest::newRow("public-owner-fresh-storage") << false << busName;
+    QTest::newRow("public-owner-damaged-storage") << true << busName;
+    QTest::newRow("startup-owner-fresh-storage") << false << startupBusName;
+    QTest::newRow("startup-owner-damaged-storage") << true << startupBusName;
   }
 
   void duplicateOwnerLeavesSnapshotsUntouched() {
     QFETCH(bool, existingSnapshots);
+    QFETCH(QString, ownerName);
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     const auto active =
@@ -498,7 +506,7 @@ private slots:
       QVERIFY(writeFile(active, activeBytes));
       QVERIFY(writeFile(recovery, recoveryBytes));
     }
-    QVERIFY(bus_.registerService(busName));
+    QVERIFY(bus_.registerService(ownerName));
     auto environment = QProcessEnvironment::systemEnvironment();
     environment.insert(QStringLiteral("DBUS_SYSTEM_BUS_ADDRESS"),
                        environment.value(QStringLiteral("DBUS_SESSION_BUS_ADDRESS")));
@@ -520,6 +528,47 @@ private slots:
     if (existingSnapshots) {
       QCOMPARE(readFile(active), activeBytes);
       QCOMPARE(readFile(recovery), recoveryBytes);
+    }
+  }
+
+  void publishesThePublicNameOnlyAfterLoadingAndExporting() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = directory.filePath(QStringLiteral("config/hyprshelld/settings.json"));
+    QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+    const auto filesystemPath = QFile::encodeName(path);
+    QCOMPARE(::mkfifo(filesystemPath.constData(), 0600), 0);
+    QVERIFY2(launchService(directory.path()), qPrintable(processError_));
+
+    // Hold the snapshot read open until the well-known names have been checked.
+    int writerFd = -1;
+    QTRY_VERIFY_WITH_TIMEOUT(writerFd >= 0 || (writerFd = ::open(filesystemPath.constData(),
+        O_WRONLY | O_NONBLOCK | O_CLOEXEC)) >= 0, 3000);
+    QFile writer;
+    QVERIFY(writer.open(writerFd, QIODevice::WriteOnly, QFileDevice::AutoCloseHandle));
+    const auto reserved = bus_.interface()->isServiceRegistered(startupBusName);
+    QVERIFY(reserved.isValid());
+    QVERIFY(reserved.value());
+    const auto publicName = bus_.interface()->isServiceRegistered(busName);
+    QVERIFY(publicName.isValid());
+    QVERIFY(!publicName.value());
+
+    const auto snapshot = QByteArrayLiteral("{\"formatVersion\":1,\"revision\":\"9\",\"barHeight\":32}\n");
+    // The process keeps the open pipe, while migration sees a normal file.
+    QVERIFY(QFile::remove(path));
+    QVERIFY(writeFile(path, snapshot));
+    QCOMPARE(writer.write(snapshot), snapshot.size());
+    writer.close();
+    const bool started = waitForService();
+    QVERIFY2(started, qPrintable(processError_));
+
+    OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+    QCOMPARE(proxy.barHeight(), 32U);
+    for (const auto &child : {QStringLiteral("/Components"), QStringLiteral("/Login")}) {
+      auto request = QDBusMessage::createMethodCall(busName, objectPath + child,
+          QStringLiteral("org.freedesktop.DBus.Introspectable"), QStringLiteral("Introspect"));
+      const auto reply = bus_.call(request, QDBus::Block, 1000);
+      QCOMPARE(reply.type(), QDBusMessage::ReplyMessage);
     }
   }
 
@@ -2497,6 +2546,10 @@ private slots:
 
 private:
   bool startService(const QString &root) {
+    return launchService(root) && waitForService();
+  }
+
+  bool launchService(const QString &root) {
     stopService();
     resetSignalCapture();
     processError_.clear();
@@ -2531,7 +2584,10 @@ private:
       processError_ = process_.errorString();
       return false;
     }
+    return true;
+  }
 
+  bool waitForService() {
     QElapsedTimer timer;
     timer.start();
     while (timer.elapsed() < 5000) {
