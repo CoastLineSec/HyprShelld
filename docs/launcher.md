@@ -427,8 +427,9 @@ installing or starting the shell does not attach it to another shell's keymap.
 See [Shortcuts and submaps](keyboard-shortcuts.md) to change, disable, or reset
 it. Managed shortcut changes may require the next normal sign-in to take effect.
 
-You can open an interface without changing bindings. In Hyprland 0.56.2's Lua
-configuration, run the appropriate command:
+Under **Settings → Searchd → Experience**, **Open Full launcher** and **Open Search bar**
+work with either a Lua or a Hyprlang configuration. You can also open either
+interface from a terminal. With a Lua configuration, use one of these commands.
 
 ```bash
 hyprctl dispatch 'hl.dsp.global("hyprshelld:full-launcher")'
@@ -436,10 +437,11 @@ hyprctl dispatch 'hl.dsp.global("hyprshelld:search-bar")'
 hyprctl dispatch 'hl.dsp.global("hyprshelld:launcher")'
 ```
 
-The last command opens the saved default. These actions require the running
-shell's registered global shortcuts; the older `dispatch global NAME` syntax
-is not the Lua form. The same action names can be used for explicit custom
-shortcuts without changing the default interface.
+With a Hyprlang configuration, use `hyprctl dispatch global hyprshelld:search-bar`
+or substitute `hyprshelld:full-launcher` or `hyprshelld:launcher`.
+In either format, `hyprshelld:launcher` opens the saved default. The actions
+require the running shell's registered global shortcuts. You can use the same
+action names for custom shortcuts without changing the default interface.
 
 Related: [Bar and workspaces](bar.md) · [Settings](settings.md) ·
 [Troubleshooting](troubleshooting.md) · [User guide](index.md)

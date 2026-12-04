@@ -22,7 +22,7 @@ const QString searchBarMode = QStringLiteral("search-bar");
 const QString fullLauncherShortcut = QStringLiteral("hyprshelld:full-launcher");
 const QString searchBarShortcut = QStringLiteral("hyprshelld:search-bar");
 
-constexpr qsizetype maximumRegistrationOutputBytes = 256 * 1024;
+constexpr qsizetype maximumControlOutputBytes = 256 * 1024;
 constexpr qsizetype maximumRegistrationEntries = 4096;
 constexpr qsizetype maximumShortcutNameCodeUnits = 512;
 constexpr qsizetype maximumShortcutDescriptionCodeUnits = 4096;
@@ -164,11 +164,13 @@ void SearchdSurfaceController::handleProcessFinished(const int exitCode,
   process_->readAllStandardError();
 
   if (outputLimitExceeded_) {
-    finishFailure(tr("Hyprland returned too much shortcut information."));
+    finishFailure(processStage_ == ProcessStage::RegistrationCheck
+                      ? tr("Hyprland returned too much shortcut information.")
+                      : tr("Hyprland returned too much information."));
     return;
   }
   if (timedOut_) {
-    if (processStage_ == ProcessStage::RegistrationCheck) {
+    if (processStage_ != ProcessStage::Dispatch) {
       finishFailure(tr("The Searchd surface availability check timed out."));
     } else {
       finishFailure(
@@ -181,7 +183,7 @@ void SearchdSurfaceController::handleProcessFinished(const int exitCode,
     return;
   }
   if (exitCode != 0) {
-    if (processStage_ == ProcessStage::RegistrationCheck) {
+    if (processStage_ != ProcessStage::Dispatch) {
       finishFailure(tr("Searchd surface availability could not be checked."));
     } else {
       finishFailure(tr("Hyprland rejected the request."));
@@ -192,18 +194,20 @@ void SearchdSurfaceController::handleProcessFinished(const int exitCode,
   if (processStage_ == ProcessStage::RegistrationCheck) {
     if (!registrationIncludesActiveShortcut())
       return;
-    // Hyprland 0.56.2's Lua configuration manager wraps the dispatch argument
-    // in hl.dispatch(...). Keep the two supported expressions literal: legacy
-    // `global name` syntax is invalid Lua, and no caller text belongs here.
-    const auto expression = activeSurfaceMode_ == fullLauncherMode
-        ? QStringLiteral("hl.dsp.global(\"hyprshelld:full-launcher\")")
-        : QStringLiteral("hl.dsp.global(\"hyprshelld:search-bar\")");
-    startProcess(ProcessStage::Dispatch,
-                 {QStringLiteral("dispatch"), expression});
+    startProcess(ProcessStage::ProviderCheck,
+                 {QStringLiteral("-j"), QStringLiteral("status")});
+    return;
+  }
+  if (processStage_ == ProcessStage::ProviderCheck) {
+    dispatchActiveShortcut();
     return;
   }
   if (processStage_ == ProcessStage::Dispatch) {
-    finishSuccess();
+    // hyprctl also exits zero on replies such as "Invalid dispatcher".
+    if (standardOutput_.trimmed() == QByteArrayLiteral("ok"))
+      finishSuccess();
+    else
+      finishFailure(tr("Hyprland rejected the request."));
     return;
   }
   finishFailure(tr("The Searchd open request entered an invalid state."));
@@ -211,12 +215,11 @@ void SearchdSurfaceController::handleProcessFinished(const int exitCode,
 
 void SearchdSurfaceController::readStandardOutput() {
   const auto chunk = process_->readAllStandardOutput();
-  if (processStage_ != ProcessStage::RegistrationCheck ||
-      outputLimitExceeded_) {
+  if (outputLimitExceeded_) {
     return;
   }
 
-  if (chunk.size() > maximumRegistrationOutputBytes - standardOutput_.size()) {
+  if (chunk.size() > maximumControlOutputBytes - standardOutput_.size()) {
     outputLimitExceeded_ = true;
     standardOutput_.clear();
     if (process_->state() != QProcess::NotRunning)
@@ -224,6 +227,28 @@ void SearchdSurfaceController::readStandardOutput() {
     return;
   }
   standardOutput_.append(chunk);
+}
+
+void SearchdSurfaceController::dispatchActiveShortcut() {
+  const auto status = QJsonDocument::fromJson(standardOutput_);
+  const auto provider = status.object().value(QStringLiteral("configProvider")).toString();
+  const bool fullLauncher = activeSurfaceMode_ == fullLauncherMode;
+
+  QString argument;
+  if (provider == QStringLiteral("lua")) {
+    argument = fullLauncher
+        ? QStringLiteral("hl.dsp.global(\"hyprshelld:full-launcher\")")
+        : QStringLiteral("hl.dsp.global(\"hyprshelld:search-bar\")");
+  } else if (provider == QStringLiteral("hyprlang")) {
+    argument = fullLauncher
+        ? QStringLiteral("global hyprshelld:full-launcher")
+        : QStringLiteral("global hyprshelld:search-bar");
+  } else {
+    finishFailure(tr("Hyprland returned invalid configuration provider information."));
+    return;
+  }
+
+  startProcess(ProcessStage::Dispatch, {QStringLiteral("dispatch"), argument});
 }
 
 bool SearchdSurfaceController::registrationIncludesActiveShortcut() {
@@ -249,16 +274,6 @@ bool SearchdSurfaceController::registrationIncludesActiveShortcut() {
     }
 
     const auto object = registration.toObject();
-    // Hyprland 0.56.2 serializes each global-shortcut registration with
-    // exactly these two string fields. Reject schema drift instead of
-    // dispatching after a response we did not positively understand.
-    if (object.size() != 2 || !object.contains(QStringLiteral("name")) ||
-        !object.contains(QStringLiteral("description"))) {
-      finishFailure(
-          tr("Hyprland returned invalid global-shortcut information."));
-      return false;
-    }
-
     const auto nameValue = object.value(QStringLiteral("name"));
     const auto descriptionValue = object.value(QStringLiteral("description"));
     if (!nameValue.isString() || !descriptionValue.isString()) {
@@ -276,6 +291,25 @@ bool SearchdSurfaceController::registrationIncludesActiveShortcut() {
           tr("Hyprland returned invalid global-shortcut information."));
       return false;
     }
+
+    if (object.size() != 2) {
+      // Hyprland 0.57 lists portal hotkeys alongside the protocol shortcuts.
+      // A portal hotkey cannot establish that surfaced owns the requested ID.
+      const auto appId = object.value(QStringLiteral("app_id"));
+      const auto trigger = object.value(QStringLiteral("trigger"));
+      if (object.size() != 4 || !appId.isString() || !trigger.isString() ||
+          name != appId.toString() + u':' + trigger.toString()) {
+        finishFailure(
+            tr("Hyprland returned invalid global-shortcut information."));
+        return false;
+      }
+      if (name == activeShortcut_) {
+        finishFailure(tr("Hyprland returned an ambiguous Searchd shortcut."));
+        return false;
+      }
+      continue;
+    }
+
     if (name == activeShortcut_)
       ++matchingRegistrations;
   }
