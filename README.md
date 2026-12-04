@@ -62,7 +62,12 @@ at hand. Adjust its size, spacing, and shared border, and synchronize border
 geometry with managed Hyprland windows. Borders wrap the content: increasing
 their thickness preserves the space around your widgets.
 
-[Customize the bar](docs/bar.md) · [Shape your windows](docs/appearance.md)
+You can add third-party plain-text widgets to the bar without giving a
+downloaded package permission to run code. Settings shows the package identity,
+content digest, and requested capabilities before installation. If the contents
+change, you choose whether to adopt and enable the update.
+
+[Customize the bar](docs/bar.md) · [Manage components](docs/components.md) · [Shape your windows](docs/appearance.md)
 
 ## Colors with a personal touch
 
