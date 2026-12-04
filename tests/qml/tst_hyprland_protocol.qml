@@ -80,6 +80,43 @@ TestCase {
         );
     }
 
+    function addressed(row, address, type) {
+        if (row.id === null)
+            delete row.id;
+        return Object.assign(row, { address: address, type: type });
+    }
+
+    function addressedWorkspaceState(showSpecial) {
+        const numbered = addressed({ id: 7, name: "Editing" }, "7", "normal");
+        const named = addressed({ id: null, name: "Editing" }, "writing", "normal");
+        const special = addressed({
+            id: null, name: "special:scratchpad"
+        }, "special:scratchpad", "special");
+        const output = monitor(0, "DP-4", 7, "Editing", true);
+        output.activeWorkspace = named;
+        output.specialWorkspace = showSpecial
+            ? special : { address: "", type: "", name: "" };
+
+        const ordinaryWindow = client("abc", 7, "Editing", 0, 3);
+        ordinaryWindow.workspace = numbered;
+        const namedWindow = client("def", 0, "Editing", 0, 2);
+        namedWindow.workspace = named;
+        const specialWindow = client("aaa", 0, special.name, 0, 1);
+        specialWindow.workspace = special;
+        specialWindow.fullscreen = 1;
+
+        return build(
+            [
+                addressed(workspace(7, numbered.name, "DP-4", 0, 1), "7", "normal"),
+                addressed(workspace(null, named.name, "DP-4", 0, 1), "writing", "normal"),
+                addressed(workspace(null, special.name, "DP-4", 0, 1, false, true),
+                    "special:scratchpad", "special")
+            ],
+            [output],
+            [ordinaryWindow, namedWindow, specialWindow]
+        );
+    }
+
     function twoWorkspaceState(clients) {
         return build(
             [
@@ -148,6 +185,98 @@ TestCase {
         compare(result.snapshot.workspaces[1].persistent, false);
         compare(result.snapshot.monitors[0].specialWorkspaceId, 0);
         compare(result.snapshot.monitors[0].visibleWorkspaceId, 1);
+    }
+
+    function test_addressSnapshotKeepsNumberedAndRenamedWorkspaces() {
+        const result = addressedWorkspaceState(false);
+        verify(result.ok, result.error);
+        const snapshot = result.snapshot;
+        compare(snapshot.monitors[0].activeWorkspaceId, "name:writing");
+        compare(snapshot.monitors[0].specialWorkspaceId, 0);
+        compare(snapshot.workspaces[0].id, 7);
+        compare(snapshot.clients[0].workspaceId, 7);
+        compare(snapshot.clients[1].workspaceId, "name:writing");
+
+        const entries = Projection.project(snapshot, "DP-4");
+        compare(entries.length, 2);
+        compare(entries[0].numberLabel, "7");
+        compare(entries[1].name, "Editing");
+        compare(entries[1].active, true);
+        compare(entries[1].applications[0].activationKey, "0xdef");
+        compare(Projection.adjacentWorkspaceId(entries, 7, 1), "name:writing");
+        compare(Projection.adjacentWorkspaceId(entries, "name:writing", -1), 7);
+        compare(Protocol.findWorkspace(snapshot, "HDMI-A-1", "name:writing"), null);
+        compare(Protocol.workspaceDispatch(true, snapshot.workspaces[0]),
+            'hl.dsp.focus({ workspace = "7" })');
+        compare(Protocol.workspaceDispatch(true, snapshot.workspaces[1]),
+            'hl.dsp.focus({ workspace = "name:writing" })');
+    }
+
+    function test_specialAddressControlsCoveringModeAndUrgency() {
+        const result = addressedWorkspaceState(true);
+        verify(result.ok, result.error);
+        const snapshot = result.snapshot;
+        compare(snapshot.monitors[0].visibleWorkspaceId, "special:scratchpad");
+        compare(Projection.project(snapshot, "DP-4").length, 2);
+        compare(Protocol.visibleWorkspaceCoveringMode(snapshot, "DP-4"), 1);
+        compare(Protocol.workspaceDispatch(true, snapshot.workspaces[2]),
+            'hl.dsp.focus({ workspace = "special:scratchpad" })');
+
+        const urgent = { "0xabc": 3, "0xdef": 3, "0xaaa": 3 };
+        for (const event of [
+            "workspace>>writing",
+            "workspacev2>>writing,Editing",
+            "focusedmon>>DP-4,writing",
+            "focusedmonv2>>DP-4,writing"
+        ]) {
+            const remaining = Protocol.applyUrgentEvent(
+                urgent, Protocol.parseEvent(event), snapshot
+            );
+            compare(remaining["0xdef"], undefined);
+            compare(remaining["0xabc"], 3);
+            compare(remaining["0xaaa"], 3);
+        }
+        const showingSpecial = Protocol.applyUrgentEvent(
+            urgent, Protocol.parseEvent("activespecialv2>>special:scratchpad,special:scratchpad,DP-4"),
+            snapshot
+        );
+        compare(showingSpecial["0xaaa"], undefined);
+        compare(showingSpecial["0xdef"], 3);
+        const hidingSpecial = Protocol.applyUrgentEvent(
+            urgent, Protocol.parseEvent("activespecialv2>>,,DP-4"), snapshot
+        );
+        compare(hidingSpecial["0xaaa"], 3);
+    }
+
+    function test_pinnedWindowStaysWithItsPhysicalOutput() {
+        const workspaces = [
+            addressed(workspace(1, "1", "DP-4", 0, 1), "1", "normal"),
+            addressed(workspace(2, "2", "HDMI-A-1", 1, 0), "2", "normal")
+        ];
+        const monitors = [
+            monitor(0, "DP-4", 1, "1", true),
+            monitor(1, "HDMI-A-1", 2, "2", false)
+        ];
+        monitors[0].activeWorkspace = addressed({ id: 1, name: "1" }, "1", "normal");
+        monitors[1].activeWorkspace = addressed({ id: 2, name: "2" }, "2", "normal");
+        const pinnedWindow = client("abc", 1, "1", 1, 0);
+        pinnedWindow.workspace = addressed(pinnedWindow.workspace, "1", "normal");
+        pinnedWindow.pinned = true;
+        pinnedWindow.floating = true;
+
+        const result = build(workspaces, monitors, [pinnedWindow]);
+        verify(result.ok, result.error);
+        compare(result.snapshot.clients[0].workspaceId, 2);
+        compare(Projection.project(result.snapshot, "DP-4")[0].applications.length, 0);
+        const applications = Projection.project(result.snapshot, "HDMI-A-1")[0].applications;
+        compare(applications.length, 1);
+        compare(applications[0].activationKey, "0xabc");
+
+        pinnedWindow.pinned = false;
+        verify(!build(workspaces, monitors, [pinnedWindow]).ok);
+        pinnedWindow.pinned = true;
+        pinnedWindow.monitor = 3;
+        verify(!build(workspaces, monitors, [pinnedWindow]).ok);
     }
 
     function test_snapshotRejectsMalformedAndIncompleteRelations() {

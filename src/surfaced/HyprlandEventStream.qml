@@ -80,9 +80,11 @@ Scope {
 
         onConnectionStateChanged: root._connectionChanged()
 
-        // Quickshell 0.3 exposes an unregistered QLocalSocket enum here.
+        // Quickshell cleans up its socket after emitting error. Defer our
+        // disconnect so it cannot reenter that cleanup during the signal.
+        // The signal's QLocalSocket enum is not registered in QML.
         // qmllint disable signal-handler-parameters
-        onError: root._finishFailure(
+        onError: Qt.callLater(root._finishFailure,
             qsTr("Hyprland event connection failed.")
         )
         // qmllint enable signal-handler-parameters

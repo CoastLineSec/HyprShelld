@@ -91,6 +91,8 @@ Scope {
     }
 
     function _socketError() {
+        if (root._finished)
+            return;
         if (root._responseComplete) {
             requestSocket.connected = false;
             return;
@@ -118,9 +120,10 @@ Scope {
 
         onConnectionStateChanged: root._connectionChanged()
 
-        // Quickshell 0.3 exposes an unregistered QLocalSocket enum here.
+        // Defer disconnect until Quickshell finishes handling the error.
+        // The signal's QLocalSocket enum is not registered in QML.
         // qmllint disable signal-handler-parameters
-        onError: root._socketError()
+        onError: Qt.callLater(root._socketError)
         // qmllint enable signal-handler-parameters
     }
 

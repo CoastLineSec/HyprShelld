@@ -23,6 +23,60 @@ function isInteger(value) {
         && Math.floor(value) === value;
 }
 
+function workspaceKey(value) {
+    if (typeof value === "string"
+            && /^(name:|special:)./.test(value)) {
+        return value;
+    }
+    if (typeof value !== "number" && typeof value !== "string")
+        return null;
+
+    const number = Number(value);
+    return isInteger(number) && number !== 0 ? number : null;
+}
+
+// Hyprland 0.57 includes a stable address and type, with numeric IDs only
+// for numbered workspaces. In 0.56 every workspace has a numeric ID.
+function workspaceReference(row) {
+    if (!isObject(row) || typeof row.name !== "string")
+        return null;
+
+    if (row.address === undefined && isInteger(row.id)) {
+        return {
+            id: row.id,
+            name: row.name,
+            address: "",
+            special: row.name.startsWith("special:")
+        };
+    }
+
+    if (row.address === "" && row.type === "" && row.name === ""
+            && row.id === undefined) {
+        return { id: 0, name: "", address: "", special: false };
+    }
+
+    if (!validWorkspaceName(row.address)
+            || (row.type !== "normal" && row.type !== "special")) {
+        return null;
+    }
+
+    const special = row.type === "special";
+    if (special && !/^special:.+/.test(row.address))
+        return null;
+    if (row.id !== undefined
+            && (special || !isInteger(row.id) || row.id <= 0
+                || String(row.id) !== row.address)) {
+        return null;
+    }
+
+    return {
+        id: row.id ?? (special ? row.address : "name:" + row.address),
+        name: row.name,
+        address: row.address,
+        special: special
+    };
+}
+
 function normalizeAddress(value) {
     if (typeof value !== "string")
         return "";
@@ -112,12 +166,12 @@ function normalizeMonitors(rawMonitors) {
     for (let index = 0; index < rawMonitors.length; ++index) {
         const monitor = rawMonitors[index];
         const activeWorkspace = isObject(monitor)
-            ? monitor.activeWorkspace
+            ? workspaceReference(monitor.activeWorkspace)
             : null;
         const specialWorkspace = isObject(monitor)
-            ? monitor.specialWorkspace
+            ? workspaceReference(monitor.specialWorkspace)
             : null;
-        const specialWorkspaceActive = isObject(specialWorkspace)
+        const specialWorkspaceActive = specialWorkspace !== null
             && specialWorkspace.id !== 0;
         if (!isObject(monitor)
                 || !isInteger(monitor.id)
@@ -125,16 +179,14 @@ function normalizeMonitors(rawMonitors) {
                 || monitor.name.length === 0
                 || names[monitor.name]
                 || typeof monitor.focused !== "boolean"
-                || !isObject(activeWorkspace)
-                || !isInteger(activeWorkspace.id)
-                || typeof activeWorkspace.name !== "string"
+                || !activeWorkspace
+                || activeWorkspace.id === 0
+                || activeWorkspace.special
                 || activeWorkspace.name.length === 0
-                || !isObject(specialWorkspace)
-                || !isInteger(specialWorkspace.id)
-                || typeof specialWorkspace.name !== "string"
+                || !specialWorkspace
                 || (specialWorkspaceActive
                     && (specialWorkspace.name.length === 0
-                        || specialWorkspace.name.indexOf("special:") !== 0))
+                        || !specialWorkspace.special))
                 || (!specialWorkspaceActive
                     && specialWorkspace.name.length !== 0)) {
             ++skipped;
@@ -164,17 +216,15 @@ function normalizeMonitors(rawMonitors) {
 
 function normalizeWorkspaces(rawWorkspaces) {
     const workspaces = [];
-    const ids = {};
+    const ids = Object.create(null);
     let skipped = 0;
 
     for (let index = 0; index < rawWorkspaces.length; ++index) {
         const workspace = rawWorkspaces[index];
-        const id = isObject(workspace) ? workspace.id : null;
-        const idKey = String(id);
-        if (!isObject(workspace)
-                || !isInteger(id)
-                || ids[idKey]
-                || typeof workspace.name !== "string"
+        const ref = workspaceReference(workspace);
+        if (!ref
+                || ref.id === 0
+                || ids[ref.id]
                 || workspace.name.length === 0
                 || typeof workspace.monitor !== "string"
                 || workspace.monitor.length === 0
@@ -187,10 +237,12 @@ function normalizeWorkspaces(rawWorkspaces) {
             continue;
         }
 
-        ids[idKey] = true;
+        ids[ref.id] = true;
         workspaces.push({
-            id: id,
-            name: workspace.name,
+            id: ref.id,
+            name: ref.name,
+            address: ref.address,
+            special: ref.special,
             monitorName: workspace.monitor,
             monitorId: workspace.monitorID,
             windowCount: workspace.windows,
@@ -211,16 +263,15 @@ function normalizeClients(rawClients) {
 
     for (let index = 0; index < rawClients.length; ++index) {
         const client = rawClients[index];
-        const workspace = isObject(client) ? client.workspace : null;
+        const workspace = isObject(client)
+            ? workspaceReference(client.workspace) : null;
         const address = isObject(client)
             ? normalizeAddress(client.address)
             : "";
         if (!isObject(client)
                 || address.length === 0
                 || addresses[address]
-                || !isObject(workspace)
-                || !isInteger(workspace.id)
-                || typeof workspace.name !== "string"
+                || !workspace
                 || !isInteger(client.monitor)
                 || typeof client.mapped !== "boolean"
                 || typeof client.hidden !== "boolean"
@@ -248,6 +299,7 @@ function normalizeClients(rawClients) {
             initialApplicationId: client.initialClass,
             title: typeof client.title === "string" ? client.title : "",
             mapped: client.mapped,
+            pinned: client.pinned === true,
             hidden: client.hidden,
             visible: client.visible,
             floating: client.floating,
@@ -280,17 +332,22 @@ function copyAddressSet(addresses) {
     return copy;
 }
 
-function clearWorkspaceUrgency(addresses, snapshot, workspaceId, name) {
-    const hasId = isInteger(workspaceId);
-    const workspaceName = String(name || "");
+function clearWorkspaceUrgency(addresses, snapshot, identity, legacyId, legacyName) {
+    if (identity.length === 0 && legacyName.length === 0)
+        return;
+
+    const matchingIds = new Set(snapshot.workspaces.filter(workspace => {
+        if (workspace.address)
+            return workspace.address === identity;
+        if (legacyId !== null)
+            return workspace.id === legacyId;
+        return legacyName.length > 0 && workspace.name === legacyName;
+    }).map(workspace => workspace.id));
+
     for (let index = 0; index < snapshot.clients.length; ++index) {
         const client = snapshot.clients[index];
-        if ((hasId && client.workspaceId === workspaceId)
-                || (!hasId
-                    && workspaceName.length > 0
-                    && client.workspaceName === workspaceName)) {
+        if (matchingIds.has(client.workspaceId))
             delete addresses[client.address];
-        }
     }
 }
 
@@ -302,7 +359,7 @@ function reconcileUrgency(addresses, snapshot) {
     for (let index = 0; index < snapshot.monitors.length; ++index) {
         const monitor = snapshot.monitors[index];
         if (monitor.focused) {
-            focusedWorkspaceId = monitor.activeWorkspaceId;
+            focusedWorkspaceId = monitor.visibleWorkspaceId;
             break;
         }
     }
@@ -384,9 +441,12 @@ function buildSnapshot(
     }
 
     const monitorsByName = {};
-    const workspacesById = {};
-    for (let index = 0; index < monitors.values.length; ++index)
-        monitorsByName[monitors.values[index].name] = monitors.values[index];
+    const monitorsById = {};
+    const workspacesById = Object.create(null);
+    for (const monitor of monitors.values) {
+        monitorsByName[monitor.name] = monitor;
+        monitorsById[monitor.id] = monitor;
+    }
     for (let index = 0; index < workspaces.values.length; ++index) {
         const workspace = workspaces.values[index];
         const monitor = monitorsByName[workspace.monitorName];
@@ -402,6 +462,7 @@ function buildSnapshot(
         const monitor = monitors.values[index];
         const active = workspacesById[String(monitor.activeWorkspaceId)];
         if (!active
+                || active.special
                 || active.monitorName !== monitor.name
                 || active.name !== monitor.activeWorkspaceName) {
             return {
@@ -414,6 +475,7 @@ function buildSnapshot(
                 String(monitor.specialWorkspaceId)
             ];
             if (!special
+                    || !special.special
                     || special.monitorName !== monitor.name
                     || special.name !== monitor.specialWorkspaceName) {
                 return {
@@ -426,10 +488,11 @@ function buildSnapshot(
     for (let index = 0; index < clients.values.length; ++index) {
         const client = clients.values[index];
         const workspace = workspacesById[String(client.workspaceId)];
+        const monitor = monitorsById[client.monitorId];
         if (!workspace
                 || (client.mapped
-                    && (client.workspaceName !== workspace.name
-                        || client.monitorId !== workspace.monitorId))) {
+                    && (!monitor || client.workspaceName !== workspace.name
+                        || (!client.pinned && client.monitorId !== workspace.monitorId)))) {
             return {
                 ok: false,
                 error: "Hyprland returned a client outside its workspace."
@@ -442,6 +505,13 @@ function buildSnapshot(
                 ok: false,
                 error: "Hyprland returned an unknown fullscreen handler."
             };
+        }
+
+        // Hyprland can retain a pinned window's prior workspace after that
+        // workspace moves to another output. Keep the window on its own output.
+        if (client.mapped && client.pinned && client.monitorId !== workspace.monitorId) {
+            client.workspaceId = monitor.activeWorkspaceId;
+            client.workspaceName = monitor.activeWorkspaceName;
         }
         if (client.fullscreenMode !== 0
                 && client.floating
@@ -547,6 +617,10 @@ function secondField(data) {
         : remainder.slice(0, secondComma);
 }
 
+function legacyEventId(field) {
+    return /^-?[1-9][0-9]*$/.test(field) ? Number(field) : null;
+}
+
 function applyUrgentEvent(addresses, event, snapshot) {
     const next = copyAddressSet(addresses);
     if (!event || !event.valid)
@@ -561,31 +635,25 @@ function applyUrgentEvent(addresses, event, snapshot) {
         const address = normalizeAddress(firstField(event.data));
         if (address.length > 0)
             delete next[address];
-    } else if (event.name === "workspacev2") {
-        const id = Number(firstField(event.data));
-        clearWorkspaceUrgency(
-            next,
-            snapshot,
-            Number.isInteger(id) ? id : null,
-            secondField(event.data)
-        );
-    } else if (event.name === "workspace") {
-        clearWorkspaceUrgency(next, snapshot, null, event.data);
-    } else if (event.name === "focusedmonv2") {
-        const id = Number(secondField(event.data));
-        clearWorkspaceUrgency(
-            next,
-            snapshot,
-            Number.isInteger(id) ? id : null,
-            ""
-        );
-    } else if (event.name === "focusedmon") {
-        clearWorkspaceUrgency(
-            next,
-            snapshot,
-            null,
-            secondField(event.data)
-        );
+    } else if (event.name === "workspacev2"
+            || event.name === "activespecialv2") {
+        const identity = firstField(event.data);
+        const name = event.name === "workspacev2" ? secondField(event.data) : "";
+        clearWorkspaceUrgency(next, snapshot, identity, legacyEventId(identity), name);
+    } else if (event.name === "workspace"
+            || event.name === "activespecial") {
+        const name = event.name === "workspace" ? event.data : firstField(event.data);
+        clearWorkspaceUrgency(next, snapshot, name, null, name);
+    } else if (event.name === "focusedmon" || event.name === "focusedmonv2") {
+        // The workspace is the last field, including any commas in its name.
+        const separator = event.data.indexOf(",");
+        if (separator >= 0) {
+            const identity = event.data.slice(separator + 1);
+            if (event.name === "focusedmonv2")
+                clearWorkspaceUrgency(next, snapshot, identity, legacyEventId(identity), "");
+            else
+                clearWorkspaceUrgency(next, snapshot, identity, null, identity);
+        }
     }
     return next;
 }
@@ -605,7 +673,7 @@ function findWorkspace(snapshot, outputName, workspaceId) {
     if (!snapshot)
         return null;
     const name = String(outputName || "");
-    const id = Number(workspaceId);
+    const id = workspaceKey(workspaceId);
     for (let index = 0; index < snapshot.workspaces.length; ++index) {
         const workspace = snapshot.workspaces[index];
         if (workspace.monitorName === name && workspace.id === id)
@@ -710,11 +778,17 @@ function luaString(value) {
 }
 
 function workspaceDispatch(usingLua, workspace) {
-    if (!workspace || !isInteger(workspace.id) || workspace.id === 0)
+    if (!workspace || workspaceKey(workspace.id) === null)
         return "";
 
     let selector;
-    if (workspace.id > 0) {
+    if (workspace.address) {
+        if (!validWorkspaceName(workspace.address))
+            return "";
+        selector = typeof workspace.id === "number" || workspace.special
+            ? workspace.address
+            : "name:" + workspace.address;
+    } else if (workspace.id > 0) {
         selector = String(workspace.id);
     } else {
         if (!validWorkspaceName(workspace.name))

@@ -928,6 +928,27 @@ TestCase {
         compare(requestSpy.count, 4);
     }
 
+    function test_namedWorkspaceClickEmitsStableAddress() {
+        const testWindow = createTemporaryObject(switcherWindowComponent, this);
+        verify(testWindow !== null);
+        const switcher = testWindow.switcher;
+        switcher.workspaces = [Object.assign({}, sampleWorkspaces[0], {
+            key: "workspace:name:writing",
+            workspaceId: "name:writing",
+            name: "Editing",
+            numberLabel: "Editing"
+        })];
+        waitForRendering(switcher);
+        const button = findChild(switcher, "workspaceButton-name:writing");
+        verify(button !== null);
+
+        requestSpy.target = switcher;
+        requestSpy.clear();
+        mouseClick(button, button.width / 2, button.height / 2, Qt.LeftButton);
+        compare(requestSpy.count, 1);
+        compare(requestSpy.signalArguments[0][0], "name:writing");
+    }
+
     function test_applicationClickUsesDedicatedSignalOnlyWhenCurrent() {
         const testWindow = createTemporaryObject(
             switcherWindowComponent,
