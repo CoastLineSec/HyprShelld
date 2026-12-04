@@ -5,8 +5,8 @@
 
 #include <cerrno>
 #include <csignal>
-#include <cstdlib>
 #include <fcntl.h>
+#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -33,10 +33,12 @@ int main() {
     return 0;
   }
   case 'M': {
-    auto *allocation = std::malloc(maximumExtractionAddressSpaceBytes * 2);
-    if (!allocation)
-      return 77;
-    std::free(allocation);
+    constexpr auto reservationBytes = maximumExtractionAddressSpaceBytes * 2;
+    void *reservation = ::mmap(nullptr, reservationBytes, PROT_NONE,
+                               MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (reservation == MAP_FAILED)
+      return errno == ENOMEM ? 77 : 1;
+    ::munmap(reservation, reservationBytes);
     return 1;
   }
   case 'P': {
