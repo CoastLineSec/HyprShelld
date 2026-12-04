@@ -11,6 +11,8 @@
 
 #include <QCoreApplication>
 #include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QDBusReply>
 #include <QDebug>
 
 #include <cstdlib>
@@ -19,6 +21,7 @@
 namespace {
 
 constexpr auto configBusName = "org.hyprshelld.Config1";
+constexpr auto startupBusName = "org.hyprshelld.Config1.Startup";
 constexpr auto configObjectPath = "/org/hyprshelld/Config1";
 constexpr auto componentConfigObjectPath = "/org/hyprshelld/Config1/Components";
 
@@ -52,12 +55,21 @@ int main(int argc, char *argv[]) {
     return EXIT_FAILURE;
   }
 
-  // Loading can migrate or repair both snapshots. A duplicate must fail
-  // before those writes, not merely before starting runtime companions.
-  if (!connection.registerService(QString::fromLatin1(configBusName))) {
+  // Loading can migrate or repair snapshots. Reserve startup before writing
+  // without advertising the public service until its objects are registered.
+  if (!connection.registerService(QString::fromLatin1(startupBusName))) {
     qCritical().noquote() << QStringLiteral(
-                                 "Cannot register Config1 service: %1")
+                                 "Cannot reserve Config1 startup: %1")
                                  .arg(connection.lastError().message());
+    return EXIT_FAILURE;
+  }
+  // An earlier version may own Config1 without the separate startup name.
+  const auto existingOwner = connection.interface()->isServiceRegistered(
+      QString::fromLatin1(configBusName));
+  if (!existingOwner.isValid() || existingOwner.value()) {
+    qCritical().noquote() << (existingOwner.isValid()
+        ? QStringLiteral("Config1 already has an owner")
+        : existingOwner.error().message());
     return EXIT_FAILURE;
   }
 
@@ -109,12 +121,6 @@ int main(int argc, char *argv[]) {
     return EXIT_FAILURE;
   }
 
-  // Do not start location or companion processes until this instance has
-  // exclusive ownership of Config1. A manually launched duplicate exits
-  // without racing the authoritative service for hyprsunset ownership.
-  service.attachAppearanceRuntime(&geoClue, &hyprsunset);
-  service.attachDesktopAppearance(&desktopAppearance);
-
   HyprShelld::Login::Publication loginPublication(connection, QDBusConnection::systemBus(),
       QStringLiteral(HYPRSHELLD_WALLPAPER_IMAGE_EXECUTABLE));
   QObject::connect(&service, &HyprShelld::ConfigService::publicationInputsChanged,
@@ -127,6 +133,15 @@ int main(int argc, char *argv[]) {
     qCritical() << "Cannot register login publication status";
     return EXIT_FAILURE;
   }
+  if (!connection.registerService(QString::fromLatin1(configBusName))) {
+    qCritical().noquote() << QStringLiteral("Cannot register Config1 service: %1")
+                                 .arg(connection.lastError().message());
+    return EXIT_FAILURE;
+  }
+
+  // Only the public owner can start location and compositor companions.
+  service.attachAppearanceRuntime(&geoClue, &hyprsunset);
+  service.attachDesktopAppearance(&desktopAppearance);
   loginPublication.start();
 
   HyprShelld::ComponentCatalogClient catalogClient(connection);
