@@ -34,11 +34,24 @@ class ArchPackageContract(unittest.TestCase):
                     self.assertNotIn(".git", parts)
                     self.assertNotIn("build", parts)
                     self.assertNotIn("__pycache__", parts)
-                for name in ("src/settings/Main.qml", "src/searchd/main.cpp", "CMakeLists.txt"):
-                    self.assertEqual(
-                        contents.extractfile(f"hyprshelld-source/{name}").read(),
-                        (ROOT / name).read_bytes(),
-                    )
+                for name in (
+                    "src/settings/Main.qml",
+                    "src/searchd/main.cpp",
+                    "CMakeLists.txt",
+                    "third_party/jwt-cpp/CMakeLists.txt",
+                    "third_party/jwt-cpp/include/jwt-cpp/jwt.h",
+                    "third_party/jwt-cpp/include/jwt-cpp/base.h",
+                    "third_party/jwt-cpp/include/jwt-cpp/traits/kazuho-picojson/defaults.h",
+                    "third_party/jwt-cpp/include/jwt-cpp/traits/kazuho-picojson/traits.h",
+                    "third_party/jwt-cpp/include/picojson/picojson.h",
+                    "third_party/jwt-cpp/LICENSE",
+                    "third_party/jwt-cpp/LICENSE.picojson",
+                ):
+                    with self.subTest(name=name):
+                        member = f"hyprshelld-source/{name}"
+                        self.assertIn(member, names)
+                        with contents.extractfile(member) as archived_file:
+                            self.assertEqual(archived_file.read(), (ROOT / name).read_bytes())
             # A mistaken retry must not overwrite already staged/package files.
             result = subprocess.run(command, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
