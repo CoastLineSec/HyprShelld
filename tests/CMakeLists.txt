@@ -1696,7 +1696,7 @@ target_link_libraries(hyprshelld-credential-vault-test PRIVATE hyprshelld-accoun
 add_test(NAME credential-vault COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
     -- "$<TARGET_FILE:hyprshelld-credential-vault-test>")
-set_tests_properties(credential-vault PROPERTIES TIMEOUT 40)
+set_tests_properties(credential-vault PROPERTIES TIMEOUT 40 ENVIRONMENT "G_DEBUG=fatal-criticals")
 
 qt_add_dbus_adaptor(accounts_dbus_adaptor_sources
     "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Accounts1.xml"
