@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Window
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Wayland
@@ -22,6 +23,8 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property bool searchBarMode: root.surfaceMode === "search-bar"
     readonly property Item activePanel: root.searchBarMode
         ? searchBarPanel : launcherPanel
+    readonly property bool windowActive: root.contentItem.Window.active
+    property bool hadKeyboardFocus: false
     readonly property int panelHorizontalMargin: root.width < 420 ? 8 : 24
     readonly property int panelVerticalMargin: root.height < 500 ? 8 : 32
 
@@ -79,9 +82,26 @@ PanelWindow { // qmllint disable uncreatable-type
             : launcherPanel.renderedOuterCornerRadius
     }
 
+    function dismissIfFocusLost() {
+        if (root.presented && focusGrab.active && root.hadKeyboardFocus
+                && !root.windowActive)
+            root.dismissRequested("focus-lost");
+    }
+
     onPresentedChanged: {
+        root.hadKeyboardFocus = root.presented && root.windowActive;
         if (root.presented)
             Qt.callLater(root.focusActivePanel);
+    }
+    // Hyprland can transfer the keyboard when another layer disappears
+    // without clearing this window's focus grab.
+    onWindowActiveChanged: {
+        if (!root.presented)
+            return;
+        if (root.windowActive)
+            root.hadKeyboardFocus = true;
+        else if (root.hadKeyboardFocus)
+            Qt.callLater(root.dismissIfFocusLost);
     }
     onSurfaceModeChanged: {
         if (root.presented)

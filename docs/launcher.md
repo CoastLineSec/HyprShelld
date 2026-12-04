@@ -28,6 +28,8 @@ Repeating the same open action on the same display closes Searchd. Requesting
 the other mode switches the existing surface instead of opening a second one.
 Without an explicitly selected display, it uses the focused display, then the
 first available display. Press **Escape** or use the Close button to dismiss it.
+Searchd also closes its launcher if Hyprland moves keyboard focus to another
+window. Use **Super+Space** to reopen the default interface.
 
 <a id="current-development-scope"></a>
 
