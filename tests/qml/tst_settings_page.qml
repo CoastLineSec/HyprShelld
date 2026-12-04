@@ -5873,7 +5873,7 @@ TestCase {
         mouseClick(status);
         tryCompare(dialog, "opened", true);
         compare(dialog.controlsAvailable, false);
-        compare(dialog.services.length, 7);
+        compare(dialog.services.length, 8);
         for (const service of dialog.services) {
             const control = findChild(dialog.contentItem, "desktopServiceStartStop-" + service.unit);
             verify(control !== null);
@@ -5930,7 +5930,8 @@ TestCase {
             { tag: "search", unit: "hyprshelld-searchd.service", label: "Searchd" },
             { tag: "colors", unit: "hyprshelld-colord.service", label: "Colors" },
             { tag: "bar", unit: "hyprshelld-bard.service", label: "Bar" },
-            { tag: "surface", unit: "hyprshelld-surfaced.service", label: "Launcher and overlays" }
+            { tag: "launcher", unit: "hyprshelld-launcherd.service", label: "Launcher" },
+            { tag: "surface", unit: "hyprshelld-surfaced.service", label: "Desktop overlays" }
         ];
     }
 
@@ -6069,7 +6070,7 @@ TestCase {
         ) !== null);
     }
 
-    function test_launcherFailureHasDedicatedRow() {
+    function test_searchBackendFailureHasDedicatedRow() {
         const testWindow = createTemporaryObject(healthWarningComponent, this);
         verify(testWindow !== null);
         const warning = testWindow.warning;
@@ -6109,10 +6110,11 @@ TestCase {
         warning.compositorState = "failed";
         warning.searchState = "failed";
         warning.colorState = "failed";
+        warning.launcherState = "failed";
         warning.surfaceState = "active";
         waitForRendering(warning);
         compare(warning.warningVisible, true);
-        compare(warning.failedComponentCount, 5);
+        compare(warning.failedComponentCount, 6);
         compare(warning.friendlyName("hyprshelld.service"), "Shell health");
         compare(
             warning.friendlyName("hyprshelld-componentd.service"),
@@ -6147,7 +6149,7 @@ TestCase {
         compare(compositorRestartButton.visible, false);
         const launcherRestartButton = findChild(
             warning,
-            "restartButton-hyprshelld-searchd.service"
+            "restartButton-hyprshelld-launcherd.service"
         );
         verify(launcherRestartButton !== null);
         compare(launcherRestartButton.visible, false);

@@ -32,45 +32,29 @@ Item {
     Item {
         id: componentLayout
 
-        property int layoutRevision: 0
-        property real spacing: 8
+        readonly property int spacing: 8
         width: root.width
         height: root.height
         implicitHeight: root.height
-        implicitWidth: {
-            layoutRevision;
-            let width = 0;
-            let visibleCount = 0;
-            for (let index = 0; index < componentRepeater.count; ++index) {
-                const component = componentRepeater.itemAt(index);
-                if (!component || component.width <= 0)
-                    continue;
-                if (visibleCount > 0)
-                    width += spacing;
-                width += component.width;
-                ++visibleCount;
-            }
-            return width;
-        }
 
-        function positionFor(targetIndex) {
-            let position = 0;
-            let visibleCount = 0;
-            for (let index = 0; index < targetIndex; ++index) {
-                const component = componentRepeater.itemAt(index);
-                if (!component || component.width <= 0)
+        // ScriptModel can move a delegate without changing its stacking order.
+        // Place widgets in their model order once the repeater finishes updating.
+        function updateLayout() {
+            let offset = 0;
+            let hasPrevious = false;
+            for (let i = 0; i < componentRepeater.count; ++i) {
+                const widget = componentRepeater.itemAt(i);
+                if (!widget)
                     continue;
-                if (visibleCount > 0)
-                    position += spacing;
-                position += component.width;
-                ++visibleCount;
+                if (widget.width > 0 && hasPrevious)
+                    offset += spacing;
+                widget.x = offset;
+                if (widget.width > 0) {
+                    offset += widget.width;
+                    hasPrevious = true;
+                }
             }
-            if (visibleCount > 0) {
-                const target = componentRepeater.itemAt(targetIndex);
-                if (target && target.width > 0)
-                    position += spacing;
-            }
-            return position;
+            implicitWidth = offset;
         }
 
         Repeater {
@@ -78,11 +62,11 @@ Item {
 
             model: instanceModel
 
-            onCountChanged: ++componentLayout.layoutRevision
+            onCountChanged: Qt.callLater(componentLayout.updateLayout)
 
             delegate: ComponentFactory {
-                required property var modelData
                 required property int index
+                required property var modelData
 
                 activation: modelData
                 outputName: root.outputName
@@ -91,15 +75,11 @@ Item {
                 keyboardNavigationEnabled:
                     root.keyboardNavigationEnabled
                 animationsEnabled: root.animationsEnabled
-                x: {
-                    componentLayout.layoutRevision;
-                    return componentLayout.positionFor(index);
-                }
                 width: implicitWidth
                 height: componentLayout.height
 
-                onWidthChanged: ++componentLayout.layoutRevision
-                onIndexChanged: ++componentLayout.layoutRevision
+                onWidthChanged: Qt.callLater(componentLayout.updateLayout)
+                onIndexChanged: Qt.callLater(componentLayout.updateLayout)
                 onLauncherRequested: outputName => {
                     root.launcherRequested(outputName);
                 }

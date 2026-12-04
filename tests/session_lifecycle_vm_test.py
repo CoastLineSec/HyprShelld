@@ -27,6 +27,7 @@ COORDINATOR = "hyprshelld.service"
 TARGET = "hyprshelld.target"
 SURFACED = "hyprshelld-surfaced.service"
 BARD = "hyprshelld-bard.service"
+LAUNCHERD = "hyprshelld-launcherd.service"
 LOCK = "hyprshelld-lock.service"
 ACCOUNTS = "hyprshelld-accountsd.service"
 GRAPHICAL = "graphical-session.target"
@@ -39,7 +40,7 @@ BACKENDS = {
     "hyprshelld-searchd.service": "Search1",
     "hyprshelld-colord.service": "Color1",
 }
-CHILDREN = (SURFACED, BARD, *BACKENDS)
+CHILDREN = (SURFACED, BARD, LAUNCHERD, *BACKENDS)
 SHELL = (COORDINATOR, TARGET, *CHILDREN, *COMPANIONS)
 RUNTIME = Path("/run/fixture-user")
 DISPLAY = "wayland-8"
@@ -168,7 +169,7 @@ def assert_stays_stopped(extra_units=()):
     while time.monotonic() < end:
         check(
             "shell services unexpectedly resurrected",
-            inactive(COORDINATOR, TARGET, SURFACED, BARD, *COMPANIONS, *extra_units),
+            inactive(COORDINATOR, TARGET, SURFACED, BARD, LAUNCHERD, *COMPANIONS, *extra_units),
         )
         time.sleep(0.15)
 
@@ -272,7 +273,8 @@ def exercise_verified_session(lock_pid, accounts_pid, product_coordinator):
     call_peer("Coordinator1")
     announce("the session hook starts the shell and a crashed surface restarts without interrupting peers")
 
-    qualify_bard_isolation(product_coordinator)
+    qualify_ui_isolation(BARD, product_coordinator)
+    qualify_ui_isolation(LAUNCHERD, product_coordinator)
 
     configd = "hyprshelld-configd.service"
     if product_coordinator:
@@ -305,7 +307,7 @@ def exercise_verified_session(lock_pid, accounts_pid, product_coordinator):
     announce("a coordinator crash stops shell units and enabled companions without restarting the shell")
 
     check("D-Bus unexpectedly activated the coordinator", call_peer("Coordinator1", check=False).returncode != 0)
-    ctl("start", SURFACED, BARD, check=False)
+    ctl("start", SURFACED, BARD, LAUNCHERD, check=False)
     for name in BACKENDS.values():
         check(f"D-Bus unexpectedly activated the {name} backend",
               activate(name).returncode != 0 and call_peer(name, check=False).returncode != 0)
@@ -313,7 +315,7 @@ def exercise_verified_session(lock_pid, accounts_pid, product_coordinator):
     call_peer("Accounts1")
     assert_stays_stopped(BACKENDS)
     check("Accounts changed during denied shell activation", main_pid(ACCOUNTS) == accounts_pid)
-    announce("surface and bar start and shell D-Bus activation are denied while independent Accounts still responds")
+    announce("starting UI services and activating shell D-Bus services are denied while independent Accounts still responds")
 
     ctl("start", TARGET)
     wait_for_shell()
@@ -366,33 +368,33 @@ def qualify_failed_retry():
     announce("the real coordinator reports a failed child and retries it after its systemd budget is exhausted")
 
 
-def qualify_bard_isolation(product_coordinator):
-    peers = (COORDINATOR, SURFACED, *BACKENDS, *COMPANIONS, LOCK, ACCOUNTS)
+def qualify_ui_isolation(unit, product_coordinator):
+    peers = [peer for peer in (COORDINATOR, *CHILDREN, *COMPANIONS, LOCK, ACCOUNTS)
+             if peer != unit]
     previous = pids(peers)
-    bar_pid = main_pid(BARD)
-    ctl("kill", "--kill-whom=main", "--signal=SIGKILL", BARD)
-    wait_for("the bar did not recover after SIGKILL",
-             lambda: main_pid(BARD) not in {0, bar_pid})
-    check("the bar crash disturbed the launcher owner or another peer", pids(peers) == previous)
+    old_pid = main_pid(unit)
+    ctl("kill", "--kill-whom=main", "--signal=SIGKILL", unit)
+    wait_for(f"{unit} did not recover after SIGKILL",
+             lambda: main_pid(unit) not in {0, old_pid})
+    check(f"{unit} crash disturbed a peer", pids(peers) == previous)
 
     if product_coordinator:
-        control_component(BARD, "stop")
-        wait_for("coordinator did not report the explicit bar stop",
-                 lambda: reported_state(BARD) == "inactive")
+        control_component(unit, "stop")
+        wait_for(f"coordinator did not report the explicit stop of {unit}",
+                 lambda: reported_state(unit) == "inactive")
     else:
-        stop_and_wait(BARD)
+        stop_and_wait(unit)
     end = time.monotonic() + 3
     while time.monotonic() < end:
-        check("the manually stopped bar restarted", inactive(BARD))
-        check("stopping the bar disturbed the launcher owner", main_pid(SURFACED) == previous[SURFACED])
+        check(f"{unit} restarted after an explicit stop", inactive(unit))
         time.sleep(0.15)
     if product_coordinator:
-        control_component(BARD, "start")
+        control_component(unit, "start")
     else:
-        ctl("start", BARD)
-    wait_for("the explicitly requested bar did not start", lambda: main_pid(BARD) > 0)
-    check("restarting the bar disturbed the launcher owner or another peer", pids(peers) == previous)
-    announce("bar crash and explicit stop and start leave the launcher owner and its peers running")
+        ctl("start", unit)
+    wait_for(f"{unit} did not start on request", lambda: main_pid(unit) > 0)
+    check(f"restarting {unit} disturbed a peer", pids(peers) == previous)
+    announce(f"{unit} crash, stop and start preserve all peer processes")
 
 
 if __name__ == "__main__":

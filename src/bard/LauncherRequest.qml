@@ -9,8 +9,8 @@ Scope {
 
     readonly property string executable:
         Quickshell.env("HYPRSHELLD_QUICKSHELL_EXECUTABLE") || "/usr/bin/quickshell"
-    readonly property string surfacedConfig:
-        Quickshell.shellPath("../surfaced/shell.qml")
+    readonly property string launcherConfig:
+        Quickshell.shellPath("../launcherd/shell.qml")
     property var pendingOutputs: []
     property bool requestInFlight: false
 
@@ -30,17 +30,21 @@ Scope {
         // Process.running changes later, after a burst can queue more clicks.
         root.requestInFlight = true;
         request.exec([
-            root.executable, "ipc", "--path", root.surfacedConfig,
+            root.executable, "ipc", "--path", root.launcherConfig,
             "call", "--", "launcher", "toggle", outputName
         ]);
     }
 
     Process {
         id: request
+    }
 
-        onExited: exitCode => {
+    Connections {
+        target: request
+
+        function onExited(exitCode: int) {
             root.requestInFlight = false;
-            // Drop this batch if surfaced disappears instead of replaying it
+            // Drop this batch if the launcher disappears instead of replaying it
             // against a later launcher instance.
             if (exitCode !== 0) {
                 root.pendingOutputs = [];

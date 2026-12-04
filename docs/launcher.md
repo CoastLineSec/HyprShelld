@@ -16,7 +16,9 @@ file-search configuration.
 
 Searchd's visible interfaces require a running HyprShelld shell in an active
 Hyprland session. See [Starting and stopping HyprShelld](managing.md) if the
-bar is not running. Opening Settings alone does not open a launcher surface.
+shell is stopped. If the bar works but the launcher does not open, check
+**Launcher** in **Settings → Desktop services**. The **Searchd** service
+provides results to both launcher modes.
 
 - Select the Launcher button on the bar to open your default interface.
 - In **Settings → Searchd → Experience**, select **Open Full launcher** or

@@ -185,7 +185,8 @@ Open Settings to see which component is affected. If the shell health service
 is available, **Restart** requests recovery; the warning clears only after
 recovery is confirmed. If the bar itself is down, open **Desktop services** in
 Settings to check or restart **Bar**. Its restart restores the bars across
-displays. An open launcher keeps its current search.
+displays. An open launcher keeps its search while it holds keyboard focus.
+If Hyprland transfers input to another window, the launcher closes.
 
 ## Troubleshooting
 

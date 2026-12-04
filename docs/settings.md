@@ -174,7 +174,7 @@ Do not work around an unavailable control by editing a service-owned JSON file.
 ## Desktop health and recovery
 
 Select the status at the bottom of the sidebar to open **Desktop services**.
-It lists the seven core services and their current states. While the shell is
+It lists the eight core services and their current states. While the shell is
 running, you can stop a service, start a stopped service, or restart a running
 one. A persistent failure also has a **Restart** action in the health warning.
 The warning clears once the service is running again.

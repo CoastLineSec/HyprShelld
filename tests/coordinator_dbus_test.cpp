@@ -42,6 +42,7 @@ const QString compositordUnit = QStringLiteral("hyprshelld-compositord.service")
 const QString searchdUnit = QStringLiteral("hyprshelld-searchd.service");
 const QString colordUnit = QStringLiteral("hyprshelld-colord.service");
 const QString barUnit = QStringLiteral("hyprshelld-bard.service");
+const QString launcherUnit = QStringLiteral("hyprshelld-launcherd.service");
 const QString surfacedUnit = QStringLiteral("hyprshelld-surfaced.service");
 
 const QString unknownComponentError = QStringLiteral(
@@ -137,6 +138,9 @@ QString unitPathForName(const QString &unitName)
             "/org/freedesktop/systemd1/unit/hyprshelld_2dsearchd_2eservice"
         );
     }
+
+    if (unitName == launcherUnit)
+        return QStringLiteral("/org/freedesktop/systemd1/unit/hyprshelld_2dlauncherd_2eservice");
 
     if (unitName == barUnit)
         return QStringLiteral("/org/freedesktop/systemd1/unit/hyprshelld_2dbard_2eservice");
@@ -298,6 +302,7 @@ public:
         activeStates_.insert(searchdUnit, QStringLiteral("active"));
         activeStates_.insert(colordUnit, QStringLiteral("active"));
         activeStates_.insert(barUnit, QStringLiteral("active"));
+        activeStates_.insert(launcherUnit, QStringLiteral("active"));
         activeStates_.insert(surfacedUnit, QStringLiteral("active"));
         listRequests_.clear();
         callLog_.clear();
@@ -657,6 +662,7 @@ private slots:
             colordUnit,
             surfacedUnit,
             barUnit,
+            launcherUnit,
         });
         for (auto request : fakeSystemd_.listRequests()) {
             QCOMPARE(sorted(request), expectedUnits);
@@ -790,7 +796,7 @@ private slots:
     {
         QTest::addColumn<QString>("unit");
         for (const auto &unit : {configdUnit, componentdUnit, compositordUnit,
-                                 searchdUnit, colordUnit, surfacedUnit, barUnit})
+                                 searchdUnit, colordUnit, surfacedUnit, barUnit, launcherUnit})
             QTest::newRow(qPrintable(unit)) << unit;
     }
 
@@ -846,8 +852,10 @@ private slots:
     {
         QTest::addColumn<QString>("controlledUnit");
         QTest::addColumn<QString>("siblingUnit");
-        QTest::newRow("bar") << barUnit << surfacedUnit;
-        QTest::newRow("launcher and overlays") << surfacedUnit << barUnit;
+        QTest::newRow("bar") << barUnit << launcherUnit;
+        QTest::newRow("launcher") << launcherUnit << searchdUnit;
+        QTest::newRow("overlays") << surfacedUnit << launcherUnit;
+        QTest::newRow("search backend") << searchdUnit << launcherUnit;
     }
 
     void controlsOnlyOwnedComponentsAndPublishesTheirActualStates()
@@ -858,7 +866,7 @@ private slots:
         QVERIFY(connectPropertiesSignal());
         OrgHyprshelldCoordinator1Interface proxy(coordinatorBusName, coordinatorObjectPath, bus_);
         QVERIFY(proxy.isValid());
-        QCOMPARE(proxy.componentStates().size(), 7);
+        QCOMPARE(proxy.componentStates().size(), 8);
         QVERIFY(!proxy.componentStates().contains(QStringLiteral("hyprshelld-lock.service")));
 
         auto unknown = proxy.ControlComponent(QStringLiteral("hyprshelld-lock.service"), QStringLiteral("stop"));

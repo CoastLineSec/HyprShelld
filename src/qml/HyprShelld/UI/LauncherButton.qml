@@ -108,8 +108,12 @@ Item {
             }
         }
 
-        ToolTip.visible: hovered && enabled
-        ToolTip.text: qsTr("Launcher")
-        ToolTip.delay: 500
+        ToolTip {
+            parent: button
+            popupType: Popup.Window
+            visible: button.hovered && button.enabled
+            text: qsTr("Launcher")
+            delay: 500
+        }
     }
 }

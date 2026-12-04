@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtTest
-import "../../src/surfaced" as Surface
+import "../../src/launcherd" as Surface
 
 TestCase {
     id: testCase

@@ -8,7 +8,7 @@ Scope {
     id: root
     property var targetScreen: null
     property string routedToken: ""
-    readonly property var request: presenter.request
+    readonly property var request: presentationClient.request
     readonly property bool motionEnabled: CompositorClient.appearanceProjectionAvailable
         && CompositorClient.appearanceValues["hyprland.animations.enabled"] !== false
     readonly property var matchingScreens: Quickshell.screens.filter(screen => screen.name === root.request.output)
@@ -25,19 +25,19 @@ Scope {
             return;
         }
         if (route.action === "fail") {
-            presenter.fail(request.token, route.reason === "motion"
+            presentationClient.fail(request.token, route.reason === "motion"
                 ? qsTr("Animations are disabled or their preference is unavailable. Using a static change.")
                 : qsTr("The wallpaper display is unavailable or changed."));
             return;
         }
         if (route.action === "prepare") {
             targetScreen = route.screen;
-            presenter.prepareImages(request.token, request.width, request.height, request.scale);
+            presentationClient.prepareImages(request.token, request.width, request.height, request.scale);
         }
     }
     onMatchingScreensChanged: Qt.callLater(reconcile)
     WallpaperPresentationClient {
-        id: presenter
+        id: presentationClient
         onRequestChanged: Qt.callLater(root.reconcile)
         Component.onCompleted: start()
     }
@@ -45,7 +45,7 @@ Scope {
         active: !!root.targetScreen && !!root.request.token && root.request.token === root.routedToken
         WallpaperTransitionSurface {
             screen: root.targetScreen
-            presenter: presenter
+            presenter: presentationClient
             request: root.request
             motionEnabled: root.motionEnabled
             targetScreen: root.targetScreen

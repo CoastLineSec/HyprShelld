@@ -32,12 +32,9 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property string outputName: root.modelData
         ? root.modelData.name
         : ""
-    readonly property int visibleWorkspaceCoveringMode: {
-        if (!root.workspaceSource || !root.workspaceSource.available)
-            return 0;
-        root.workspaceSource.snapshot;
-        return root.workspaceSource.coveringModeForOutput(root.outputName);
-    }
+    readonly property int visibleWorkspaceCoveringMode:
+        root.workspaceSource && root.workspaceSource.available
+            ? root.workspaceSource.coveringModeForOutput(root.outputName) : 0
     readonly property bool attachedToTopEdge:
         root.visibleWorkspaceCoveringMode === 1
     readonly property int outerMargin: root.attachedToTopEdge
@@ -45,38 +42,22 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property int sideMargin: root.outerMargin
     readonly property int inwardSpacing: root.attachedToTopEdge
         ? 0 : root.configuredInnerSpacing
-    readonly property var startComponentInstances: {
-        ComponentRuntimeClient.planRevision;
-        ComponentRuntimeClient.planDigest;
-        ComponentRuntimeClient.planCurrent;
-        ComponentRuntimeClient.usingFallback;
-        return ComponentRuntimeClient.barInstances(
-            "main",
-            root.outputName,
-            "start"
-        );
+    property var componentRegions: ({ start: [], center: [], end: [] })
+
+    function refreshComponentRegions() {
+        root.componentRegions = {
+            start: ComponentRuntimeClient.barInstances("main", root.outputName, "start"),
+            center: ComponentRuntimeClient.barInstances("main", root.outputName, "center"),
+            end: ComponentRuntimeClient.barInstances("main", root.outputName, "end")
+        };
     }
-    readonly property var centerComponentInstances: {
-        ComponentRuntimeClient.planRevision;
-        ComponentRuntimeClient.planDigest;
-        ComponentRuntimeClient.planCurrent;
-        ComponentRuntimeClient.usingFallback;
-        return ComponentRuntimeClient.barInstances(
-            "main",
-            root.outputName,
-            "center"
-        );
-    }
-    readonly property var endComponentInstances: {
-        ComponentRuntimeClient.planRevision;
-        ComponentRuntimeClient.planDigest;
-        ComponentRuntimeClient.planCurrent;
-        ComponentRuntimeClient.usingFallback;
-        return ComponentRuntimeClient.barInstances(
-            "main",
-            root.outputName,
-            "end"
-        );
+
+    Component.onCompleted: root.refreshComponentRegions()
+    onOutputNameChanged: root.refreshComponentRegions()
+    Connections {
+        target: ComponentRuntimeClient
+        function onPlanChanged() { root.refreshComponentRegions(); }
+        function onPlanStateChanged() { root.refreshComponentRegions(); }
     }
 
     screen: modelData
@@ -91,16 +72,16 @@ PanelWindow { // qmllint disable uncreatable-type
         right: true
     }
 
-    // qmllint disable unqualified
-    // qmllint disable unresolved-type
-    margins {
-        top: root.outerMargin
-        bottom: root.inwardSpacing
-        left: root.sideMargin
-        right: root.sideMargin
+    property margins barMargins
+    barMargins.top: root.outerMargin
+    barMargins.bottom: root.inwardSpacing
+    barMargins.left: root.sideMargin
+    barMargins.right: root.sideMargin
+    Binding {
+        target: root
+        property: "margins"
+        value: root.barMargins
     }
-    // qmllint enable unresolved-type
-    // qmllint enable unqualified
 
     surfaceFormat.opaque: false
 
@@ -128,7 +109,7 @@ PanelWindow { // qmllint disable uncreatable-type
         configurationAvailable: ConfigClient.available
         startComponent: Component {
             Components.BarComponentHost {
-                instances: root.startComponentInstances
+                instances: root.componentRegions.start
                 outputName: root.outputName
                 workspaceSource: root.workspaceSource
                 interactive: true
@@ -143,7 +124,7 @@ PanelWindow { // qmllint disable uncreatable-type
         }
         centerComponent: Component {
             Components.BarComponentHost {
-                instances: root.centerComponentInstances
+                instances: root.componentRegions.center
                 outputName: root.outputName
                 workspaceSource: root.workspaceSource
                 interactive: true
@@ -158,7 +139,7 @@ PanelWindow { // qmllint disable uncreatable-type
         }
         endComponent: Component {
             Components.BarComponentHost {
-                instances: root.endComponentInstances
+                instances: root.componentRegions.end
                 outputName: root.outputName
                 workspaceSource: root.workspaceSource
                 interactive: true

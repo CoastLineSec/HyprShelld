@@ -626,10 +626,18 @@ private slots:
         QCOMPARE(availabilitySpy.count(), 0);
     }
 
+    void controlsComponentAndObservesItsStateWithoutMarkingItFailed_data()
+    {
+        QTest::addColumn<QString>("unit");
+        QTest::newRow("configuration") << configUnit;
+        QTest::newRow("launcher") << QStringLiteral("hyprshelld-launcherd.service");
+    }
+
     void controlsComponentAndObservesItsStateWithoutMarkingItFailed()
     {
+        QFETCH(QString, unit);
         HyprShelld::CoordinatorClient client(bus_, nullptr);
-        client.controlComponent(configUnit, QStringLiteral("start"));
+        client.controlComponent(unit, QStringLiteral("start"));
         QVERIFY(!client.busy());
 
         QVERIFY(service_.start());
@@ -638,33 +646,33 @@ private slots:
         QSignalSpy persistentFailures(
             &client, &HyprShelld::CoordinatorClient::persistentFailureAdded);
 
-        client.controlComponent(configUnit, QStringLiteral("stop"));
+        client.controlComponent(unit, QStringLiteral("stop"));
         QVERIFY(client.busy());
-        QCOMPARE(client.controllingUnit(), configUnit);
+        QCOMPARE(client.controllingUnit(), unit);
         QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
-        QTRY_COMPARE_WITH_TIMEOUT(client.componentStates().value(configUnit).toString(),
+        QTRY_COMPARE_WITH_TIMEOUT(client.componentStates().value(unit).toString(),
             QStringLiteral("inactive"), 3000);
         QVERIFY(client.healthy());
         QCOMPARE(persistentFailures.count(), 0);
 
         client.controlComponent(QStringLiteral("hyprshelld-accountsd.service"), QStringLiteral("stop"));
-        client.controlComponent(configUnit, QStringLiteral("disable"));
+        client.controlComponent(unit, QStringLiteral("disable"));
         QVERIFY(!client.busy());
 
-        client.controlComponent(configUnit, QStringLiteral("start"));
+        client.controlComponent(unit, QStringLiteral("start"));
         QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
-        QTRY_COMPARE_WITH_TIMEOUT(client.componentStates().value(configUnit).toString(),
+        QTRY_COMPARE_WITH_TIMEOUT(client.componentStates().value(unit).toString(),
             QStringLiteral("active"), 3000);
 
-        client.controlComponent(configUnit, QStringLiteral("restart"));
+        client.controlComponent(unit, QStringLiteral("restart"));
         QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
-        QCOMPARE(client.lastErrorUnit(), configUnit);
+        QCOMPARE(client.lastErrorUnit(), unit);
         QCOMPARE(client.lastErrorName(),
             QStringLiteral("org.hyprshelld.Coordinator1.Error.ControlFailed"));
         QCOMPARE(service_.controls(), QStringList({
-            configUnit + QStringLiteral(":stop"),
-            configUnit + QStringLiteral(":start"),
-            configUnit + QStringLiteral(":restart")
+            unit + QStringLiteral(":stop"),
+            unit + QStringLiteral(":start"),
+            unit + QStringLiteral(":restart")
         }));
     }
 

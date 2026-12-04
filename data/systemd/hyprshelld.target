@@ -1,6 +1,6 @@
 [Unit]
 Description=HyprShelld desktop shell
-Wants=hyprshelld-configd.service hyprshelld-componentd.service hyprshelld-compositord.service hyprshelld-searchd.service hyprshelld-colord.service hyprshelld-bard.service hyprshelld-surfaced.service
+Wants=hyprshelld-configd.service hyprshelld-componentd.service hyprshelld-compositord.service hyprshelld-searchd.service hyprshelld-colord.service hyprshelld-bard.service hyprshelld-launcherd.service hyprshelld-surfaced.service
 BindsTo=hyprshelld.service
 Requisite=graphical-session.target
 After=graphical-session.target hyprshelld.service
