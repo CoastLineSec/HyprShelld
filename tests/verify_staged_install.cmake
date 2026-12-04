@@ -12,6 +12,7 @@ foreach(required IN ITEMS
     INSTALL_EDS_CREDENTIAL_MODULE_DIR
     QML_EXECUTABLE
     DBUS_RUN_SESSION
+    BUSCTL
     DBUS_CONFIG
     MODULE_PROBE
     DESKTOP_FILE_VALIDATE
@@ -28,8 +29,14 @@ endforeach()
 file(REMOVE_RECURSE "${STAGE_DIRECTORY}")
 file(MAKE_DIRECTORY "${STAGE_DIRECTORY}")
 
-# Model an in-place package upgrade, not only a clean install.  The installer
-# must remove these exact former Launchd artifacts while laying down Searchd.
+# Model an in-place installation over the old service and activation files.
+set(shell_bus_names
+    org.hyprshelld.Config1
+    org.hyprshelld.ComponentManager1
+    org.hyprshelld.Compositor1
+    org.hyprshelld.Search1
+    org.hyprshelld.Color1
+)
 set(preinstalled_obsolete_files
     "${STAGE_DIRECTORY}${INSTALL_BINDIR}/hyprshelld-launchd"
     "${STAGE_DIRECTORY}${INSTALL_SYSTEMD_UNIT_DIR}/hyprshelld-launchd.service"
@@ -37,11 +44,19 @@ set(preinstalled_obsolete_files
     "${STAGE_DIRECTORY}${INSTALL_DATADIR}/dbus-1/services/org.hyprshelld.Launcher1.service"
     "${STAGE_DIRECTORY}${INSTALL_DATADIR}/hyprshelld/dbus/org.hyprshelld.Launcher1.xml"
 )
+foreach(name IN LISTS shell_bus_names)
+    list(APPEND preinstalled_obsolete_files "${STAGE_DIRECTORY}${INSTALL_DATADIR}/dbus-1/services/${name}.service")
+endforeach()
 foreach(path IN LISTS preinstalled_obsolete_files)
     cmake_path(GET path PARENT_PATH parent)
     file(MAKE_DIRECTORY "${parent}")
-    file(WRITE "${path}" "obsolete Launchd test artifact\n")
+    file(WRITE "${path}" "obsolete test artifact\n")
 endforeach()
+set(activation_symlink "${STAGE_DIRECTORY}${INSTALL_DATADIR}/dbus-1/services/org.hyprshelld.Color1.service")
+set(activation_symlink_target "${STAGE_DIRECTORY}/activation-symlink-target")
+file(REMOVE "${activation_symlink}")
+file(WRITE "${activation_symlink_target}" "keep this file\n")
+file(CREATE_LINK "${activation_symlink_target}" "${activation_symlink}" SYMBOLIC)
 
 set(install_command "${CMAKE_EXECUTABLE}" --install "${BUILD_DIRECTORY}")
 if(DEFINED BUILD_CONFIG AND NOT "${BUILD_CONFIG}" STREQUAL "")
@@ -91,6 +106,7 @@ set(required_files
     "${data_root}/doc/hyprshelld/packaging/arch/PKGBUILD.in"
     "${bin_root}/hyprshelld"
     "${bin_root}/hyprshelld-session-start"
+    "${libexec_root}/hyprshelld/hyprshelld-session-verify"
     "${bin_root}/hyprshelld-configd"
     "${bin_root}/hyprshelld-componentd"
     "${bin_root}/hyprshelld-compositord"
@@ -140,11 +156,6 @@ set(required_files
     "${systemd_root}/hyprshelld-surfaced.service"
     "${systemd_root}/hyprshelld-hyprpaper.service"
     "${systemd_root}/hyprshelld-lock.service"
-    "${data_root}/dbus-1/services/org.hyprshelld.Config1.service"
-    "${data_root}/dbus-1/services/org.hyprshelld.ComponentManager1.service"
-    "${data_root}/dbus-1/services/org.hyprshelld.Compositor1.service"
-    "${data_root}/dbus-1/services/org.hyprshelld.Search1.service"
-    "${data_root}/dbus-1/services/org.hyprshelld.Color1.service"
     "${data_root}/dbus-1/services/org.hyprshelld.Accounts1.service"
     "${data_root}/dbus-1/services/org.hyprshelld.Email1.service"
     "${data_root}/applications/${SETTINGS_DESKTOP_ID}.desktop"
@@ -287,19 +298,39 @@ foreach(appearance IN ITEMS light dark)
     endif()
 endforeach()
 
-set(forbidden_files
-    "${bin_root}/hyprshelld-launchd"
-    "${systemd_root}/hyprshelld-launchd.service"
-    "${systemd_root}/hyprshelld.target.wants/hyprshelld-launchd.service"
-    "${data_root}/dbus-1/services/org.hyprshelld.Launcher1.service"
-    "${data_root}/hyprshelld/dbus/org.hyprshelld.Launcher1.xml"
-)
-
-foreach(path IN LISTS forbidden_files)
+foreach(path IN LISTS preinstalled_obsolete_files)
     if(EXISTS "${path}" OR IS_SYMLINK "${path}")
-        message(FATAL_ERROR "Staged installation contains obsolete Launchd artifact: ${path}")
+        message(FATAL_ERROR "Staged installation contains an obsolete HyprShelld artifact: ${path}")
     endif()
 endforeach()
+file(READ "${activation_symlink_target}" activation_symlink_contents)
+if(NOT activation_symlink_contents STREQUAL "keep this file\n")
+    message(FATAL_ERROR "Retiring an old D-Bus descriptor changed its symlink target")
+endif()
+
+# This bus loads only staged service files, with no activation via host systemd.
+set(staged_services "${data_root}/dbus-1/services")
+string(REPLACE "&" "&amp;" staged_services "${staged_services}")
+string(REPLACE "<" "&lt;" staged_services "${staged_services}")
+string(REPLACE ">" "&gt;" staged_services "${staged_services}")
+file(READ "${DBUS_CONFIG}" staged_bus_configuration)
+string(REPLACE "</busconfig>"
+    "    <servicedir>${staged_services}</servicedir>\n</busconfig>"
+    staged_bus_configuration "${staged_bus_configuration}")
+set(staged_bus_config "${STAGE_DIRECTORY}/staged-private-bus.conf")
+file(WRITE "${staged_bus_config}" "${staged_bus_configuration}")
+execute_process(
+    COMMAND "${DBUS_RUN_SESSION}" "--config-file=${staged_bus_config}" --
+        "${CMAKE_EXECUTABLE}" "-DBUSCTL=${BUSCTL}" "-DSHELL_BUS_NAMES=${shell_bus_names}"
+        -P "${CMAKE_CURRENT_LIST_DIR}/verify_shell_activation_disabled.cmake"
+    RESULT_VARIABLE activation_result
+    OUTPUT_VARIABLE activation_output
+    ERROR_VARIABLE activation_error
+    TIMEOUT 10
+)
+if(NOT activation_result EQUAL 0)
+    message(FATAL_ERROR "Staged D-Bus activation boundary failed\n${activation_output}\n${activation_error}")
+endif()
 
 file(
     GLOB_RECURSE installed_shortcut_reference_files

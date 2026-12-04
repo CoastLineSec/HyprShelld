@@ -245,9 +245,9 @@ stopping application search. Rebuilding is not secure erasure.
 
 Turn **Search files and folders** off and select **Save folders**. This stops
 traversal, watches, and file/folder results, but retains the stored index.
-Changing folders while search is off does not turn it on. Opening Settings can
-activate the search service and resume previously saved, enabled indexing even
-when the bar is stopped; use the saved off switch when you want indexing off.
+Changing folders while search is off does not turn it on. The shell starts Searchd on startup and resumes indexing if enabled. Stopping
+the shell or Searchd stops indexing. Use the saved off switch to keep indexing
+off across shell starts.
 
 ### Delete the stored index
 

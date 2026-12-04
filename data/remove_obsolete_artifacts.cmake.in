@@ -16,22 +16,27 @@ hyprshelld_install_root(
 )
 
 set(
-    hyprshelld_obsolete_launchd_artifacts
+    hyprshelld_obsolete_artifacts
     "${hyprshelld_bindir}/hyprshelld-launchd"
     "${hyprshelld_systemd_user_dir}/hyprshelld-launchd.service"
     "${hyprshelld_systemd_user_dir}/hyprshelld.target.wants/hyprshelld-launchd.service"
     "${hyprshelld_datadir}/dbus-1/services/org.hyprshelld.Launcher1.service"
     "${hyprshelld_datadir}/hyprshelld/dbus/org.hyprshelld.Launcher1.xml"
+    "${hyprshelld_datadir}/dbus-1/services/org.hyprshelld.Config1.service"
+    "${hyprshelld_datadir}/dbus-1/services/org.hyprshelld.ComponentManager1.service"
+    "${hyprshelld_datadir}/dbus-1/services/org.hyprshelld.Compositor1.service"
+    "${hyprshelld_datadir}/dbus-1/services/org.hyprshelld.Search1.service"
+    "${hyprshelld_datadir}/dbus-1/services/org.hyprshelld.Color1.service"
 )
 
-foreach(path IN LISTS hyprshelld_obsolete_launchd_artifacts)
+foreach(path IN LISTS hyprshelld_obsolete_artifacts)
     if(EXISTS "${path}" OR IS_SYMLINK "${path}")
         file(REMOVE "${path}")
         if(EXISTS "${path}" OR IS_SYMLINK "${path}")
             message(FATAL_ERROR
-                "Could not remove obsolete HyprShelld Launchd artifact: ${path}"
+                "Could not remove obsolete HyprShelld artifact: ${path}"
             )
         endif()
-        message(STATUS "Removed obsolete HyprShelld Launchd artifact: ${path}")
+        message(STATUS "Removed obsolete HyprShelld artifact: ${path}")
     endif()
 endforeach()

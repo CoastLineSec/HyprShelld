@@ -42,8 +42,11 @@ set(
 set(hyprshelld_systemd_units)
 set(HYPRSHELLD_SESSION_SYSTEMCTL "/usr/bin/systemctl")
 configure_file(login/session-start.in login/hyprshelld-session-start @ONLY)
+configure_file(login/session-verify.in login/hyprshelld-session-verify @ONLY)
 install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/login/hyprshelld-session-start"
     DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/login/hyprshelld-session-verify"
+    DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/hyprshelld")
 if(HYPRSHELLD_BUILD_LOGIN)
     configure_file(login/hyprshelld-legacy-session@.service.in login/hyprshelld-legacy-session@.service @ONLY)
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/login/hyprshelld-legacy-session@.service"
@@ -124,43 +127,8 @@ configure_file(dbus/org.hyprshelld.Accounts1.service.in
 configure_file(dbus/org.hyprshelld.Email1.service.in
     "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Email1.service" @ONLY)
 
-configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.hyprshelld.Color1.service.in"
-    "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Color1.service"
-    @ONLY
-)
-
-configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.hyprshelld.Config1.service.in"
-    "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Config1.service"
-    @ONLY
-)
-
-configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.hyprshelld.ComponentManager1.service.in"
-    "${hyprshelld_dbus_binary_dir}/org.hyprshelld.ComponentManager1.service"
-    @ONLY
-)
-
-configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.hyprshelld.Compositor1.service.in"
-    "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Compositor1.service"
-    @ONLY
-)
-
-configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.hyprshelld.Search1.service.in"
-    "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Search1.service"
-    @ONLY
-)
-
 install(
     FILES
-        "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Config1.service"
-        "${hyprshelld_dbus_binary_dir}/org.hyprshelld.ComponentManager1.service"
-        "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Compositor1.service"
-        "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Search1.service"
-        "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Color1.service"
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Accounts1.service"
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Email1.service"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/dbus-1/services"
@@ -319,8 +287,8 @@ install(
 # only the exact obsolete installed artifacts; user configuration, Favorites,
 # and the still-current Launcher component are deliberately outside this list.
 configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/remove_obsolete_launchd.cmake.in"
-    "${CMAKE_CURRENT_BINARY_DIR}/remove_obsolete_launchd.cmake"
+    "${CMAKE_CURRENT_SOURCE_DIR}/remove_obsolete_artifacts.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/remove_obsolete_artifacts.cmake"
     @ONLY
 )
-install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/remove_obsolete_launchd.cmake")
+install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/remove_obsolete_artifacts.cmake")

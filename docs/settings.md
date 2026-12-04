@@ -16,13 +16,10 @@ Open **HyprShelld Settings** from an application launcher, or run:
 hyprshelld-settings
 ```
 
-Settings can open while the shell is stopped. It may start the background
-services needed to read and save preferences, but does not start the bar or
-take control of Hyprland merely by opening. Keep this distinction in mind when
-[stopping or updating](managing.md) the shell.
-
-Previously enabled Night Light or file indexing can resume when their background
-services are activated. Closing Settings does not stop those services.
+Settings opens independently and can show desktop status while the shell is
+stopped. To edit preferences backed by a shell service, start the shell from
+your Hyprland session. Settings reconnects as each service becomes available.
+See [Manage HyprShelld](managing.md).
 
 You can open a known destination directly:
 
@@ -176,9 +173,11 @@ Do not work around an unavailable control by editing a service-owned JSON file.
 
 ## Desktop health and recovery
 
-The sidebar reports desktop health. An affected service may offer **Restart**;
-the warning remains until the service is observed running again. This is a
-service restart, not a compositor restart.
+Select the status at the bottom of the sidebar to open **Desktop services**.
+It lists the six core services and their current states. While the shell is
+running, you can stop a service, start a stopped service, or restart a running
+one. A persistent failure also has a **Restart** action in the health warning.
+The warning clears once the service is running again.
 
 **Retry apply** retries a saved compositor configuration. **Restore last
 working configuration** is broader: after confirmation, it can replace pending

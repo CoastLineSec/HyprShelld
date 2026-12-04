@@ -98,7 +98,7 @@ foreach(service IN ITEMS
 endforeach()
 
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld.service.d/verify.conf"
-    "[Service]\nExecStart=\nExecStart=${coordinator}\n"
+    "[Service]\nExecStartPre=\nExecStart=\nExecStart=${coordinator}\n"
 )
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-configd.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${configd}\n"

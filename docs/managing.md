@@ -41,13 +41,20 @@ upstream wallpaper service for the same job.
 ## Check status
 
 ```sh
-systemctl --user status hyprshelld.target
+systemctl --user status hyprshelld.service hyprshelld.target
 systemctl --user --failed
 ```
 
-An active target alone does not mean every component is healthy. Settings shows
-the combined desktop status and names failed parts. To see logs for a specific
-core service, for example:
+The coordinator owns the shell session. Settings shows the systemd state of
+each of its six core services. Select the status at the bottom of the Settings
+sidebar to open **Desktop services**. While the coordinator is running, you can
+start, stop, or restart an individual service there. The bar and launcher share
+`hyprshelld-surfaced.service`, so restarting that service restarts both.
+A service that repeatedly crashes appears as failed. Its peers keep running.
+Individual controls apply to the current run. The next shell start requests
+all six core services again.
+
+To read the coordinator log, run
 
 ```sh
 journalctl --user -b -u hyprshelld.service -n 80 --no-pager
@@ -58,22 +65,23 @@ privacy checks before sharing a log.
 
 ## Stop the shell
 
-Close Settings and stop the target:
+To stop the coordinator and its components, run:
 
 ```sh
-systemctl --user stop hyprshelld.target
+systemctl --user stop hyprshelld.service
 ```
 
-The bar, Searchd surfaces, and target services stop. This does not log you out
-or stop Hyprland, and it does not erase preferences or restore an entrypoint
-you previously let HyprShelld replace.
+Stopping `hyprshelld.target` also stops the group. If the coordinator process
+is killed or exits unexpectedly, systemd stops the shell surfaces, search,
+colors, configuration, component management, compositor management, and any
+shell-owned wallpaper or idle companion. They stay down until you start the
+shell again with `hyprshelld-session-start`.
 
-Settings is independent. Opening it again can start configuration, component,
-compositor-settings, search, or color services even while the target remains
-stopped. Previously enabled Night Light or indexing can resume with those
-services; closing Settings alone does not stop them. Turn those features off
-in Settings if that is your intent, or stop the target again after closing it.
-Wallpaper management still requires the active shell.
+Hyprland and ordinary applications continue running. Settings can stay open to
+show the stopped desktop. Reading a page leaves stopped components alone.
+Controls backed by a stopped service become available when you start it again.
+Opening a first-party application that needs shell component policy can also
+require the shell to be running.
 
 Online Accounts has an independent session service. Stopping the shell does
 not disconnect accounts or stop this service. To stop it as well, close Settings
@@ -81,13 +89,10 @@ and run `systemctl --user stop hyprshelld-accountsd.service`. Saved connections
 remain; reopening Online Accounts can activate the service again. Reading that
 page does not contact account providers.
 
-If you enrolled automatic login-appearance sharing, configd can also publish
-saved appearance changes while the shell is stopped. Manage this separately
-in [Lock & Login](lock-login.md#share-a-saved-appearance). Stopping the shell
-does not stop the system login manager or revoke appearance sharing.
-It stops the shell's automatic idle-locking companion, but does not stop an
-already-running lock screen or disable the independent manual lock command.
-See [Lock & Login](lock-login.md#choose-automatic-locking) for the distinction.
+Saved login appearance and its sharing preference survive a shell stop.
+Publishing new changes resumes with the configuration service. The system
+login manager, your keyring, and an already-active screen lock run independently.
+See [Lock & Login](lock-login.md#choose-automatic-locking).
 
 ## Start automatically at login
 

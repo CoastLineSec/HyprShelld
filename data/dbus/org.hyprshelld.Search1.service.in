@@ -1,4 +1,0 @@
-[D-BUS Service]
-Name=org.hyprshelld.Search1
-Exec=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-searchd
-SystemdService=hyprshelld-searchd.service

@@ -1,0 +1,43 @@
+#!/usr/bin/bash
+set -euo pipefail
+
+runtime_dir=${XDG_RUNTIME_DIR:-}
+display=${WAYLAND_DISPLAY:-}
+signature=${HYPRLAND_INSTANCE_SIGNATURE:-}
+if [[ $runtime_dir != /* || ! $display =~ ^wayland-[0-9]+$ ||
+      ! $signature =~ ^[a-zA-Z0-9_-]+$ ]]; then
+    printf 'Run hyprshelld-session-start from a Hyprland session.\n' >&2
+    exit 1
+fi
+
+instance_dir=$runtime_dir/hypr/$signature
+
+session_ready() {
+    local pid instance_display manager_environment
+
+    [[ -S $runtime_dir/$display && -S $instance_dir/.socket.sock &&
+       -f $instance_dir/hyprland.lock ]] || return 1
+    {
+        IFS= read -r pid && IFS= read -r instance_display
+    } < "$instance_dir/hyprland.lock" || return 1
+    [[ $pid =~ ^[1-9][0-9]*$ && $instance_display == "$display" ]] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+
+    /usr/bin/timeout 1s "@HYPRSHELLD_SESSION_SYSTEMCTL@" --user is-active --quiet graphical-session.target || return 1
+    manager_environment=$(/usr/bin/timeout 1s "@HYPRSHELLD_SESSION_SYSTEMCTL@" --user show-environment) || return 1
+    manager_environment=$'\n'$manager_environment$'\n'
+    [[ $manager_environment == *$'\n'"WAYLAND_DISPLAY=$display"$'\n'* &&
+       $manager_environment == *$'\n'"HYPRLAND_INSTANCE_SIGNATURE=$signature"$'\n'* ]] || return 1
+
+    /usr/bin/timeout 1s "@HYPRCTL_EXECUTABLE@" -i "$signature" -j monitors >/dev/null 2>&1
+}
+
+# Hyprland and UWSM publish the session environment independently of this hook.
+deadline=$((SECONDS + 5))
+while ! session_ready; do
+    if (( SECONDS >= deadline )); then
+        printf 'HyprShelld could not verify the current Hyprland session. Check the graphical target and the systemd user environment.\n' >&2
+        exit 1
+    fi
+    /usr/bin/sleep 0.1
+done

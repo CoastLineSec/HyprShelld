@@ -152,6 +152,12 @@ private slots:
             QStringLiteral("property=FailureSummary:s:read"),
             QStringLiteral("annotation=property:FailureSummary:org.freedesktop."
                            "DBus.Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=ComponentStates:a{sv}:read"),
+            QStringLiteral("annotation=property:ComponentStates:org.qtproject.QtDBus.QtTypeName:QVariantMap"),
+            QStringLiteral("annotation=property:ComponentStates:org.freedesktop.DBus.Property.EmitsChangedSignal:true"),
+            QStringLiteral("method=ControlComponent"),
+            QStringLiteral("arg=method:ControlComponent:unitName:s:in"),
+            QStringLiteral("arg=method:ControlComponent:action:s:in"),
             QStringLiteral("method=RestartComponent"),
             QStringLiteral("arg=method:RestartComponent:unitName:s:in"),
         });

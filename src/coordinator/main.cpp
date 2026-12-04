@@ -123,6 +123,24 @@ int main(int argc, char *argv[])
                 return;
             }
 
+            if (!connection.registerObject(
+                    QStringLiteral("/org/hyprshelld/Coordinator1/Wallpaper"), &wallpaper,
+                    QDBusConnection::ExportAllProperties | QDBusConnection::ExportScriptableSlots
+                        | QDBusConnection::ExportScriptableSignals)) {
+                qCritical() << "Cannot register wallpaper runtime object";
+                application.exit(EXIT_FAILURE);
+                return;
+            }
+            if (!connection.registerObject(
+                    QStringLiteral("/org/hyprshelld/Coordinator1/IdleLock"), &idleLock,
+                    QDBusConnection::ExportAllProperties | QDBusConnection::ExportScriptableSlots
+                        | QDBusConnection::ExportScriptableSignals)) {
+                qCritical() << "Cannot register automatic-locking runtime object";
+                application.exit(EXIT_FAILURE);
+                return;
+            }
+
+            // systemd considers the coordinator ready as soon as it owns this name.
             if (!connection.registerService(QString::fromLatin1(coordinatorBusName))) {
                 qCritical().noquote() << QStringLiteral("Cannot register Coordinator1 service: %1")
                                             .arg(connection.lastError().message());
@@ -141,23 +159,7 @@ int main(int argc, char *argv[])
             }
 
             componentPlanHydrator.start();
-            if (!connection.registerObject(
-                    QStringLiteral("/org/hyprshelld/Coordinator1/Wallpaper"), &wallpaper,
-                    QDBusConnection::ExportAllProperties | QDBusConnection::ExportScriptableSlots
-                        | QDBusConnection::ExportScriptableSignals)) {
-                qCritical() << "Cannot register wallpaper runtime object";
-                application.exit(EXIT_FAILURE);
-                return;
-            }
             wallpaper.start();
-            if (!connection.registerObject(
-                    QStringLiteral("/org/hyprshelld/Coordinator1/IdleLock"), &idleLock,
-                    QDBusConnection::ExportAllProperties | QDBusConnection::ExportScriptableSlots
-                        | QDBusConnection::ExportScriptableSignals)) {
-                qCritical() << "Cannot register automatic-locking runtime object";
-                application.exit(EXIT_FAILURE);
-                return;
-            }
             idleLock.start();
         }
     );

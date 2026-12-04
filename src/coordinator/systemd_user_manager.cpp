@@ -121,102 +121,55 @@ bool SystemdUserManager::start(QString &error)
     return true;
 }
 
-void SystemdUserManager::restartUnit(
-    const QString &unitName,
-    RestartCallback callback
+void SystemdUserManager::controlUnit(
+    const QString &unitName, const QString &method, bool resetFailed, JobCallback callback
 )
 {
+    if (!resetFailed) {
+        queueUnitJob(unitName, method, std::move(callback));
+        return;
+    }
+
     auto reset = QDBusMessage::createMethodCall(
-        systemdService,
-        managerPath,
-        managerInterface,
-        QStringLiteral("ResetFailedUnit")
-    );
+        systemdService, managerPath, managerInterface, QStringLiteral("ResetFailedUnit"));
     reset << unitName;
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(reset, systemdCallTimeout), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this,
+        [this, unitName, method, callback = std::move(callback)](QDBusPendingCallWatcher *completed) mutable {
+            const auto reply = completed->reply();
+            completed->deleteLater();
+            if (reply.type() == QDBusMessage::ErrorMessage) {
+                callback(false, dbusFailure(QStringLiteral("ResetFailedUnit"), reply));
+            } else if (reply.type() != QDBusMessage::ReplyMessage || !reply.arguments().isEmpty()) {
+                callback(false, QStringLiteral("ResetFailedUnit returned an invalid reply"));
+            } else {
+                queueUnitJob(unitName, method, std::move(callback));
+            }
+        });
+}
 
-    auto *resetWatcher = new QDBusPendingCallWatcher(
-        connection_.asyncCall(reset, systemdCallTimeout),
-        this
-    );
-    connect(
-        resetWatcher,
-        &QDBusPendingCallWatcher::finished,
-        this,
-        [this, unitName, callback = std::move(callback)](
-            QDBusPendingCallWatcher *watcher
-        ) mutable {
-            const auto resetReply = watcher->reply();
-            watcher->deleteLater();
-
-            if (resetReply.type() == QDBusMessage::ErrorMessage) {
-                callback(
-                    false,
-                    dbusFailure(QStringLiteral("ResetFailedUnit"), resetReply)
-                );
+void SystemdUserManager::queueUnitJob(const QString &unitName, const QString &method, JobCallback callback)
+{
+    auto request = QDBusMessage::createMethodCall(systemdService, managerPath, managerInterface, method);
+    // An individual control request must never replace a pending shell shutdown.
+    request << unitName << QStringLiteral("fail");
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(request, systemdCallTimeout), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this,
+        [method, callback = std::move(callback)](QDBusPendingCallWatcher *completed) {
+            const auto reply = completed->reply();
+            completed->deleteLater();
+            if (reply.type() == QDBusMessage::ErrorMessage) {
+                callback(false, dbusFailure(method, reply));
                 return;
             }
-            if (resetReply.type() != QDBusMessage::ReplyMessage
-                || !resetReply.arguments().isEmpty()) {
-                callback(
-                    false,
-                    QStringLiteral("ResetFailedUnit returned an invalid reply")
-                );
+            const auto path = reply.arguments().value(0).value<QDBusObjectPath>().path();
+            if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != 1
+                || path.isEmpty() || path == QStringLiteral("/")) {
+                callback(false, QStringLiteral("%1 returned an invalid job path").arg(method));
                 return;
             }
-
-            auto restart = QDBusMessage::createMethodCall(
-                systemdService,
-                managerPath,
-                managerInterface,
-                QStringLiteral("RestartUnit")
-            );
-            restart << unitName << QStringLiteral("replace");
-
-            auto *restartWatcher = new QDBusPendingCallWatcher(
-                connection_.asyncCall(restart, systemdCallTimeout),
-                this
-            );
-            connect(
-                restartWatcher,
-                &QDBusPendingCallWatcher::finished,
-                this,
-                [callback = std::move(callback)](
-                    QDBusPendingCallWatcher *restartWatcher
-                ) {
-                    const auto restartReply = restartWatcher->reply();
-                    restartWatcher->deleteLater();
-
-                    if (restartReply.type() == QDBusMessage::ErrorMessage) {
-                        callback(
-                            false,
-                            dbusFailure(
-                                QStringLiteral("RestartUnit"),
-                                restartReply
-                            )
-                        );
-                        return;
-                    }
-                    if (restartReply.type() != QDBusMessage::ReplyMessage
-                        || restartReply.arguments().size() != 1
-                        || !restartReply.arguments().constFirst()
-                                .canConvert<QDBusObjectPath>()
-                        || restartReply.arguments().constFirst()
-                                .value<QDBusObjectPath>().path().isEmpty()
-                        || restartReply.arguments().constFirst()
-                                .value<QDBusObjectPath>().path()
-                            == QStringLiteral("/")) {
-                        callback(
-                            false,
-                            QStringLiteral("RestartUnit returned an invalid reply")
-                        );
-                        return;
-                    }
-
-                    callback(true, {});
-                }
-            );
-        }
-    );
+            callback(true, {});
+        });
 }
 
 void SystemdUserManager::managerUnitNew(

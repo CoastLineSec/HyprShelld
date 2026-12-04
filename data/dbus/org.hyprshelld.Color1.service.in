@@ -1,4 +1,0 @@
-[D-BUS Service]
-Name=org.hyprshelld.Color1
-Exec=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-colord
-SystemdService=hyprshelld-colord.service

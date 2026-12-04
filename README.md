@@ -50,8 +50,8 @@ and appearance, while structured editors handle the details of Hyprland's Lua
 configuration. Display changes use a timed Keep/Revert test, and settings that
 need a new session can be saved for your next sign-in.
 
-Settings opens independently of the running shell, so its configuration and
-diagnostic tools remain within reach when the bar is stopped.
+Settings can show desktop status even after the shell stops. While the shell
+is running, you can start, stop, or restart individual component services.
 
 [Explore Settings](docs/settings.md) · [Configure displays](docs/displays.md)
 

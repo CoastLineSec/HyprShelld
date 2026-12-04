@@ -10,9 +10,9 @@ shell colors from the original image without changing the artwork.
 
 ## Before you begin
 
-Wallpaper management starts **off**. You can browse, preview, and save choices
-while the shell is stopped, but rendering and rotation require the running
-shell, a Hyprland session, and the installed hyprpaper dependency. See
+Wallpaper management starts **off**. With the shell running, you can browse,
+preview, and save choices before enabling management. Rendering and rotation
+require a Hyprland session and the installed hyprpaper dependency. See
 [Installation](installation.md) and [Managing HyprShelld](managing.md).
 
 If another desktop or wallpaper application manages your background, turn off
@@ -29,7 +29,7 @@ require taking control of your Hyprland configuration.
 3. Choose an **Image fit** from the table below.
 4. Turn on **Manage wallpapers with HyprShelld** if you want to start using it.
 5. Select **Save & apply**. The button reads **Save preferences** when management
-   is off or the shell is stopped.
+   is off. Saving requires the running configuration service.
 
 | Image fit | Result |
 | --- | --- |
@@ -147,8 +147,8 @@ choose its folder in the rotation card instead.
 Only the selected folder's immediate visible PNG/JPEG files are listed. Hidden
 entries, symlink entries, and subfolders are not included; a selected folder
 that is itself a symlink is rejected. There is no background library scan.
-Browsing works while the shell is stopped, provided Settings can read its
-preferences. Thumbnails stay in memory for the current page.
+Browsing a configured folder requires Settings to have loaded its preferences.
+Thumbnails stay in memory for the current page.
 
 **Remove folder** removes the folder only from the draft library list. Saving
 that change neither deletes files nor clears image or rotation assignments
