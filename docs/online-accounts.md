@@ -90,6 +90,11 @@ compatible provider can remain in use—do not start two competing Secret
 Service providers. Companion-owned connections, such as the Proton Drive CLI,
 keep their session in the companion's own credential store instead.
 
+If you already use platformd-secretd, HyprShelld reaches it through that same
+Secret Service interface. Selecting a keyring is a desktop-wide choice. Installing
+HyprShelld leaves that choice with you. If a collection is locked when you remove
+an account, unlock it and retry so HyprShelld can verify credential removal.
+
 Use a persistent, password-protected keyring. HyprShelld does not create a
 passwordless keyring, alter your login/PAM configuration, or fall back to a
 plaintext credential file. Your desktop may ask you to unlock the keyring,

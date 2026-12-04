@@ -268,7 +268,7 @@ struct Connection {
     {
         if (cancelled(cancel)) return VaultStatus::Cancelled;
         Error error;
-        service.reset(secret_service_open_sync(SECRET_TYPE_SERVICE, nullptr, SECRET_SERVICE_OPEN_SESSION,
+        service.reset(secret_service_open_sync(SECRET_TYPE_SERVICE, nullptr, SECRET_SERVICE_NONE,
                                                cancel, &error.value));
         if (!service) return error.value ? errorStatus(error) : VaultStatus::Unavailable;
         return VaultStatus::Ready;
@@ -305,6 +305,10 @@ struct Connection {
             || g_strcmp0(path, "/org/freedesktop/secrets/collection/session") == 0;
         g_variant_unref(alias);
         if (ephemeral) return VaultStatus::Unavailable;
+        // Resolve the persistent collection before negotiating a transfer session.
+        // A desktop without a keyring is an ordinary availability failure.
+        if (!secret_service_ensure_session_sync(service.get(), cancel, &error.value))
+            return errorStatus(error);
         return unlock(G_DBUS_PROXY(collection.get()), secret_collection_get_locked(collection.get()),
                       allowPrompt, cancel);
     }
