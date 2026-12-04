@@ -36,15 +36,14 @@ const QString server = QStringLiteral("https://cloud.example.invalid/nextcloud")
 
 QString uuid() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
 
-// A private fixture holds the initial keyring session exchange. It never
-// supplies a session, credential or Ready result, so provider HTTP cannot start.
+// Hold the persistent collection lookup so the caller can cancel an in-flight
+// vault operation before sign-in reaches the provider.
 class HeldVault final : public QDBusVirtualObject {
 public:
-    int opens = 0;
+    int aliasLookups = 0;
     QString introspect(const QString &) const override {
         return QStringLiteral(R"(<interface name="org.freedesktop.Secret.Service">
-          <method name="OpenSession"><arg type="s" direction="in"/>
-          <arg type="v" direction="in"/><arg type="v" direction="out"/>
+          <method name="ReadAlias"><arg type="s" direction="in"/>
           <arg type="o" direction="out"/></method>
           <property name="Collections" type="ao" access="read"/>
         </interface>)");
@@ -55,8 +54,8 @@ public:
             bus.send(message.createReply(QVariantList{properties}));
             return true;
         }
-        if (message.interface() == "org.freedesktop.Secret.Service" && message.member() == "OpenSession") {
-            ++opens;
+        if (message.interface() == "org.freedesktop.Secret.Service" && message.member() == "ReadAlias") {
+            ++aliasLookups;
             message.setDelayedReply(true);
             return true;
         }
@@ -231,6 +230,7 @@ class AccountsDbusTest final : public QObject {
                                   SLOT(icloudChallenge(QString,QString,QString)));
     }
     void installHeldVault() {
+        if (fixtureRegistered_) return;
         QVERIFY(!bus_.interface()->isServiceRegistered(vaultService).value());
         QVERIFY(bus_.registerVirtualObject(vaultPath, &vault_));
         QVERIFY(bus_.registerService(vaultService));
@@ -627,14 +627,14 @@ private slots:
         QSignalSpy leaked(&observerSignals_, &AccountsSignalReceiver::operation);
         QSignalSpy browser(&ownerSignals_, &AccountsSignalReceiver::browser);
         const auto id = uuid();
-        const int before = vault_.opens;
+        const int before = vault_.aliasLookups;
         QVERIFY(!snapshot().value("busy").toBool());
         QVERIFY(snapshot().value("accounts").toArray().isEmpty());
         QTest::qWait(30);
-        QCOMPARE(vault_.opens, before);
+        QCOMPARE(vault_.aliasLookups, before);
         const QDBusReply<bool> accepted = invoke("BeginNextcloud", {id, server, ""});
         QVERIFY(accepted.isValid() && accepted.value());
-        QTRY_COMPARE(vault_.opens, before + 1);
+        QTRY_COMPARE(vault_.aliasLookups, before + 1);
         const QDBusReply<bool> refused = invoke("Cancel", {id}, &observer_);
         QVERIFY(refused.isValid());
         QVERIFY(!refused.value());
@@ -651,10 +651,10 @@ private slots:
     }
 
     void ownerLossCancelsPendingSignIn() {
-        QVERIFY(fixtureRegistered_);
+        installHeldVault();
         QSignalSpy leaked(&observerSignals_, &AccountsSignalReceiver::operation);
         QSignalSpy browser(&observerSignals_, &AccountsSignalReceiver::browser);
-        const int before = vault_.opens;
+        const int before = vault_.aliasLookups;
         const auto id = uuid();
         const QString connectionName = "accounts-disappearing-owner";
         {
@@ -662,7 +662,7 @@ private slots:
             QVERIFY(transient.isConnected());
             const QDBusReply<bool> accepted = invoke("BeginNextcloud", {id, server, ""}, &transient);
             QVERIFY(accepted.isValid() && accepted.value());
-            QTRY_COMPARE(vault_.opens, before + 1);
+            QTRY_COMPARE(vault_.aliasLookups, before + 1);
             QVERIFY(snapshot().value("busy").toBool());
             QDBusConnection::disconnectFromBus(connectionName);
         }
