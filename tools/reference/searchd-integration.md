@@ -8,9 +8,13 @@ in the [Searchd user guide](../../docs/launcher.md).
 
 `hyprshelld-searchd` owns one native application catalog, provider coordination,
 and a private SQLite filesystem index. `hyprshelld-surfaced` owns both Full
-launcher and Search bar presentation, focus, and output routing. Config1 writes
-preferences; Searchd observes preferences and Favorites. There is no separate
-Launchd service or catalog.
+launcher and Search bar presentation, focus, and output routing.
+`hyprshelld-bard` owns the launcher button on each bar. Clicking it sends a
+Quickshell IPC request to the running surfaced instance with the clicked
+output's name. Surfaced checks that the output still exists before toggling
+the configured default mode there. Keyboard shortcuts go directly to surfaced
+and use its focused-output routing. Config1 writes preferences, and Searchd
+observes preferences and Favorites.
 
 Applications, filesystem, Settings, and Web have independent bounded query and
 action work. A slow browser or file-manager handler cannot consume application

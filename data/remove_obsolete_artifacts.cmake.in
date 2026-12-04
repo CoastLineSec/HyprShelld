@@ -29,6 +29,33 @@ set(
     "${hyprshelld_datadir}/dbus-1/services/org.hyprshelld.Color1.service"
 )
 
+# A retired file may itself be a symlink. Keep cleanup inside the installed
+# project tree when an old directory has been replaced with a symlink.
+set(hyprshelld_old_surfaced "${hyprshelld_datadir}/hyprshelld/surfaced")
+if(NOT IS_SYMLINK "${hyprshelld_datadir}/hyprshelld"
+    AND NOT IS_SYMLINK "${hyprshelld_old_surfaced}")
+    foreach(asset IN ITEMS
+        BarSurface.qml
+        HyprlandWorkspaceSource.qml
+        HyprlandSocketRequest.qml
+        HyprlandEventStream.qml
+        HyprlandWorkspaceProtocol.js
+        WorkspaceProjection.js
+        components/BarComponentHost.qml
+        components/BuiltinComponentFactory.qml
+        components/ComponentFactory.qml
+        components/DeclarativeComponentFactory.qml
+        components/LauncherButtonComponent.qml
+        components/TimeComponent.qml
+        components/WorkspaceSwitcherComponent.qml
+    )
+        if(asset MATCHES "^components/" AND IS_SYMLINK "${hyprshelld_old_surfaced}/components")
+            continue()
+        endif()
+        list(APPEND hyprshelld_obsolete_artifacts "${hyprshelld_old_surfaced}/${asset}")
+    endforeach()
+endif()
+
 foreach(path IN LISTS hyprshelld_obsolete_artifacts)
     if(EXISTS "${path}" OR IS_SYMLINK "${path}")
         file(REMOVE "${path}")

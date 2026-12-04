@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Window
 import QtTest
 import HyprShelld.UI
-import "../../src/surfaced/WorkspaceProjection.js" as WorkspaceProjection
+import "../../src/bard/WorkspaceProjection.js" as WorkspaceProjection
 
 TestCase {
     id: testCase

@@ -183,8 +183,9 @@ badge then remains on every bar while the failure persists.
 
 Open Settings to see which component is affected. If the shell health service
 is available, **Restart** requests recovery; the warning clears only after
-recovery is confirmed. If the desktop surface itself is unavailable, it cannot
-draw a notice, but Settings can still show the persistent warning.
+recovery is confirmed. If the bar itself is down, open **Desktop services** in
+Settings to check or restart **Bar**. Its restart restores the bars across
+displays. An open launcher keeps its current search.
 
 ## Troubleshooting
 

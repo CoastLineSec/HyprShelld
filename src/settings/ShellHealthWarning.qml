@@ -29,9 +29,11 @@ Frame {
     property string compositorState: "unknown"
     property string searchState: "unknown"
     property string colorState: "unknown"
+    property string barState: "unknown"
     property string surfaceState: "unknown"
 
     readonly property var managedUnits: [
+        "hyprshelld-bard.service",
         "hyprshelld-surfaced.service",
         "hyprshelld-configd.service",
         "hyprshelld-componentd.service",
@@ -46,6 +48,7 @@ Frame {
             "hyprshelld-compositord.service": compositorState,
             "hyprshelld-searchd.service": searchState,
             "hyprshelld-colord.service": colorState,
+            "hyprshelld-bard.service": barState,
             "hyprshelld-surfaced.service": surfaceState
         };
         return managedUnits.map(unit => ({
@@ -85,6 +88,8 @@ Frame {
             units.push("hyprshelld-searchd.service");
         if (colorState === "failed")
             units.push("hyprshelld-colord.service");
+        if (barState === "failed")
+            units.push("hyprshelld-bard.service");
         if (surfaceState === "failed")
             units.push("hyprshelld-surfaced.service");
         return units;
@@ -136,8 +141,10 @@ Frame {
             return qsTr("Searchd");
         if (unitName === "hyprshelld-colord.service")
             return qsTr("Colors");
+        if (unitName === "hyprshelld-bard.service")
+            return qsTr("Bar");
         if (unitName === "hyprshelld-surfaced.service")
-            return qsTr("Desktop shell");
+            return qsTr("Launcher and overlays");
         return qsTr("Shell component");
     }
 
@@ -154,8 +161,10 @@ Frame {
             return qsTr("Provides application launching and local search results.");
         if (unitName === "hyprshelld-colord.service")
             return qsTr("Generates shared palettes from colors and wallpaper images.");
+        if (unitName === "hyprshelld-bard.service")
+            return qsTr("Displays the bar and its widgets on each screen.");
         if (unitName === "hyprshelld-surfaced.service")
-            return qsTr("Displays the bar and other desktop surfaces.");
+            return qsTr("Displays the launcher, color picker, and wallpaper transitions.");
         return qsTr("Provides part of the HyprShelld desktop.");
     }
 

@@ -24,6 +24,7 @@ const QString componentUnit = QStringLiteral("hyprshelld-componentd.service");
 const QString compositorUnit = QStringLiteral("hyprshelld-compositord.service");
 const QString searchUnit = QStringLiteral("hyprshelld-searchd.service");
 const QString colorUnit = QStringLiteral("hyprshelld-colord.service");
+const QString barUnit = QStringLiteral("hyprshelld-bard.service");
 const QString surfaceUnit = QStringLiteral("hyprshelld-surfaced.service");
 
 const QStringList expectedUnits {
@@ -35,6 +36,7 @@ const QStringList expectedUnits {
     searchUnit,
     colorUnit,
     surfaceUnit,
+    barUnit,
 };
 
 struct TestSystemdUnitRecord {
@@ -127,6 +129,7 @@ TestSystemdUnitRecords completeSnapshot()
         unitRecord(searchUnit, QStringLiteral("active")),
         unitRecord(colorUnit, QStringLiteral("active")),
         unitRecord(surfaceUnit, QStringLiteral("failed")),
+        unitRecord(barUnit, QStringLiteral("active")),
     };
 }
 
@@ -260,6 +263,7 @@ private slots:
         QCOMPARE(status.compositorState(), QStringLiteral("unknown"));
         QCOMPARE(status.searchState(), QStringLiteral("unknown"));
         QCOMPARE(status.colorState(), QStringLiteral("unknown"));
+        QCOMPARE(status.barState(), QStringLiteral("unknown"));
         QCOMPARE(status.surfaceState(), QStringLiteral("unknown"));
         QVERIFY(status.lastErrorName().isEmpty());
         QCOMPARE(manager_.requests().size(), 0);
@@ -279,6 +283,7 @@ private slots:
         QCOMPARE(status.componentManagerState(), QStringLiteral("active"));
         QCOMPARE(status.compositorState(), QStringLiteral("active"));
         QCOMPARE(status.searchState(), QStringLiteral("active"));
+        QCOMPARE(status.barState(), QStringLiteral("active"));
         QCOMPARE(status.surfaceState(), QStringLiteral("failed"));
         QVERIFY(status.lastErrorName().isEmpty());
         QVERIFY(status.lastErrorMessage().isEmpty());
@@ -300,6 +305,7 @@ private slots:
         updated[5].activeState = QStringLiteral("failed");
         updated[6].activeState = QStringLiteral("failed");
         updated[7].activeState = QStringLiteral("active");
+        updated[8].activeState = QStringLiteral("failed");
         manager_.setRecords(std::move(updated));
         QTRY_VERIFY_WITH_TIMEOUT(
             manager_.requests().size() > initialRequests,
@@ -313,6 +319,7 @@ private slots:
         QCOMPARE(status.componentManagerState(), QStringLiteral("failed"));
         QCOMPARE(status.compositorState(), QStringLiteral("failed"));
         QCOMPARE(status.searchState(), QStringLiteral("failed"));
+        QCOMPARE(status.barState(), QStringLiteral("failed"));
         QCOMPARE(status.surfaceState(), QStringLiteral("active"));
         QTRY_VERIFY_WITH_TIMEOUT(!status.busy(), 1000);
 

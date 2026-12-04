@@ -46,13 +46,17 @@ systemctl --user --failed
 ```
 
 The coordinator owns the shell session. Settings shows the systemd state of
-each of its six core services. Select the status at the bottom of the Settings
+each of its seven core services. Select the status at the bottom of the Settings
 sidebar to open **Desktop services**. While the coordinator is running, you can
-start, stop, or restart an individual service there. The bar and launcher share
-`hyprshelld-surfaced.service`, so restarting that service restarts both.
+start, stop, or restart an individual service there. The **Bar** service
+(`hyprshelld-bard.service`) owns the bars on every display. You can restart
+it with the launcher open and keep typing. **Launcher and overlays**
+(`hyprshelld-surfaced.service`) owns the launcher, color picker, and
+wallpaper transitions. When it is stopped, the bar and workspace switcher
+keep running.
 A service that repeatedly crashes appears as failed. Its peers keep running.
 Individual controls apply to the current run. The next shell start requests
-all six core services again.
+all seven core services again.
 
 To read the coordinator log, run
 
@@ -72,7 +76,7 @@ systemctl --user stop hyprshelld.service
 ```
 
 Stopping `hyprshelld.target` also stops the group. If the coordinator process
-is killed or exits unexpectedly, systemd stops the shell surfaces, search,
+is killed or exits unexpectedly, systemd stops the bar, launcher and overlays, search,
 colors, configuration, component management, compositor management, and any
 shell-owned wallpaper or idle companion. They stay down until you start the
 shell again with `hyprshelld-session-start`.

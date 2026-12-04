@@ -1,0 +1,19 @@
+[Unit]
+Description=HyprShelld desktop bar
+PartOf=hyprshelld.target graphical-session.target
+Requisite=graphical-session.target hyprshelld.service
+After=graphical-session.target hyprshelld.service
+StartLimitIntervalSec=30s
+StartLimitBurst=10
+
+[Service]
+Type=exec
+ExecStart="@QUICKSHELL_EXECUTABLE@" --path "@CMAKE_INSTALL_FULL_DATADIR@/hyprshelld/bard"
+Environment="QML_IMPORT_PATH=@HYPRSHELLD_QML_INSTALL_DIR@"
+Environment="HYPRSHELLD_QUICKSHELL_EXECUTABLE=@QUICKSHELL_EXECUTABLE@"
+Environment=QS_DISABLE_CRASH_HANDLER=1
+Slice=session-hyprshelld.slice
+Restart=always
+RestartMode=direct
+RestartSec=2s
+TimeoutStopSec=5s

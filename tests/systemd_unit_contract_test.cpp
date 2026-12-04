@@ -245,6 +245,9 @@ private slots:
         colord_ = std::make_unique<IniFile>(
             unitDirectory + QStringLiteral("/hyprshelld-colord.service")
         );
+        bard_ = std::make_unique<IniFile>(
+            unitDirectory + QStringLiteral("/hyprshelld-bard.service")
+        );
         surfaced_ = std::make_unique<IniFile>(
             unitDirectory + QStringLiteral("/hyprshelld-surfaced.service")
         );
@@ -259,6 +262,7 @@ private slots:
                  compositord_.get(),
                  searchd_.get(),
                  colord_.get(),
+                 bard_.get(),
                  surfaced_.get(),
              }) {
             QVERIFY2(file->error().isEmpty(), qPrintable(file->error()));
@@ -275,6 +279,7 @@ private slots:
                 QStringLiteral("hyprshelld-compositord.service"),
                 QStringLiteral("hyprshelld-searchd.service"),
                 QStringLiteral("hyprshelld-colord.service"),
+                QStringLiteral("hyprshelld-bard.service"),
                 QStringLiteral("hyprshelld-surfaced.service"),
             })
         );
@@ -374,8 +379,10 @@ private slots:
                  compositord_.get(),
                  searchd_.get(),
                  colord_.get(),
+                 bard_.get(),
                  surfaced_.get(),
              }) {
+            const bool quickshellService = service == bard_.get() || service == surfaced_.get();
             QCOMPARE(
                 sorted(service->words(QStringLiteral("Unit"), QStringLiteral("PartOf"))),
                 sorted({
@@ -399,7 +406,7 @@ private slots:
                     QStringLiteral("Unit"),
                     QStringLiteral("StartLimitBurst")
                 ),
-                QStringList{service == surfaced_.get()
+                QStringList{quickshellService
                     ? QStringLiteral("10") : QStringLiteral("5")}
             );
             QCOMPARE(
@@ -422,7 +429,7 @@ private slots:
                     QStringLiteral("Service"),
                     QStringLiteral("RestartSec")
                 ),
-                QStringList{service == surfaced_.get()
+                QStringList{quickshellService
                     ? QStringLiteral("2s") : QStringLiteral("1s")}
             );
             QCOMPARE(
@@ -439,15 +446,14 @@ private slots:
                 QVERIFY2(service->values("Unit", QString::fromLatin1(relation)).isEmpty(), relation);
         }
 
-        // A bad declarative process is quarantined after eight seconds. With
-        // two-second retries, the safe-plan restart occurs well before the
-        // surfaced unit can consume its ten-attempt, thirty-second budget.
+        // The bar retries long enough for the component plan to quarantine
+        // an unhealthy declarative component before its start budget runs out.
         constexpr auto activationDeadlineSeconds = 8;
-        constexpr auto surfacedRestartSeconds = 2;
-        constexpr auto surfacedStartLimitBurst = 10;
+        constexpr auto bardRestartSeconds = 2;
+        constexpr auto bardStartLimitBurst = 10;
         const auto startsThroughSafePlan =
-            activationDeadlineSeconds / surfacedRestartSeconds + 2;
-        QVERIFY(startsThroughSafePlan < surfacedStartLimitBurst);
+            activationDeadlineSeconds / bardRestartSeconds + 2;
+        QVERIFY(startsThroughSafePlan < bardStartLimitBurst);
 
         QCOMPARE(
             slice_->values(
@@ -570,6 +576,17 @@ private slots:
             QStringList{QStringLiteral(HYPRSHELLD_INSTALL_COLORD)}
         );
 
+        QCOMPARE(bard_->values("Service", "Type"), QStringList{"exec"});
+        QVERIFY(bard_->values("Service", "BusName").isEmpty());
+        QCOMPARE(bard_->words("Service", "ExecStart"),
+                 (QStringList{QStringLiteral(HYPRSHELLD_QUICKSHELL_EXECUTABLE),
+                              QStringLiteral("--path"), QStringLiteral(HYPRSHELLD_INSTALL_BARD)}));
+        QCOMPARE(sorted(bard_->words("Service", "Environment")), sorted({
+            QStringLiteral("QML_IMPORT_PATH=") + QStringLiteral(HYPRSHELLD_INSTALL_QML),
+            QStringLiteral("HYPRSHELLD_QUICKSHELL_EXECUTABLE=") + QStringLiteral(HYPRSHELLD_QUICKSHELL_EXECUTABLE),
+            QStringLiteral("QS_DISABLE_CRASH_HANDLER=1"),
+        }));
+
         QCOMPARE(
             surfaced_->values(QStringLiteral("Service"), QStringLiteral("Type")),
             QStringList{QStringLiteral("exec")}
@@ -613,6 +630,7 @@ private:
     std::unique_ptr<IniFile> compositord_;
     std::unique_ptr<IniFile> searchd_;
     std::unique_ptr<IniFile> colord_;
+    std::unique_ptr<IniFile> bard_;
     std::unique_ptr<IniFile> surfaced_;
 };
 

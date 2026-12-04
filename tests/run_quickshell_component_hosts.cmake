@@ -2,7 +2,7 @@ foreach(required_variable
         QUICKSHELL_EXECUTABLE
         QML_IMPORT_PATH
         SHARED_UI_SOURCE_DIR
-        SURFACED_SOURCE_DIR
+        BARD_SOURCE_DIR
         TEST_BUILD_ROOT
         TEST_ROOT
         TEST_QML)
@@ -33,16 +33,16 @@ file(
 )
 
 set(test_config "${TEST_ROOT}/fixture")
-file(MAKE_DIRECTORY "${test_config}/surfaced/components")
+file(MAKE_DIRECTORY "${test_config}/bard/components")
 configure_file("${TEST_QML}" "${test_config}/shell.qml" COPYONLY)
 configure_file(
-    "${SURFACED_SOURCE_DIR}/WorkspaceProjection.js"
-    "${test_config}/surfaced/WorkspaceProjection.js"
+    "${BARD_SOURCE_DIR}/WorkspaceProjection.js"
+    "${test_config}/bard/WorkspaceProjection.js"
     COPYONLY
 )
 configure_file(
-    "${SURFACED_SOURCE_DIR}/HyprlandWorkspaceProtocol.js"
-    "${test_config}/surfaced/HyprlandWorkspaceProtocol.js"
+    "${BARD_SOURCE_DIR}/HyprlandWorkspaceProtocol.js"
+    "${test_config}/bard/HyprlandWorkspaceProtocol.js"
     COPYONLY
 )
 foreach(source_file
@@ -54,8 +54,8 @@ foreach(source_file
         TimeComponent.qml
         WorkspaceSwitcherComponent.qml)
     configure_file(
-        "${SURFACED_SOURCE_DIR}/components/${source_file}"
-        "${test_config}/surfaced/components/${source_file}"
+        "${BARD_SOURCE_DIR}/components/${source_file}"
+        "${test_config}/bard/components/${source_file}"
         COPYONLY
     )
 endforeach()

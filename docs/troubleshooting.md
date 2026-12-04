@@ -65,7 +65,9 @@ Use the unit matching the failing part: `hyprshelld.service` for coordination,
 `hyprshelld-componentd.service` for installed components,
 `hyprshelld-compositord.service` for managed Hyprland configuration,
 `hyprshelld-searchd.service` for search, `hyprshelld-colord.service` for
-colors, or `hyprshelld-surfaced.service` for the bar and search surfaces.
+colors, `hyprshelld-bard.service` for the bar and workspace widgets, or
+`hyprshelld-surfaced.service` for the launcher, color picker, and wallpaper
+transitions.
 
 For a single third-party widget's **Try Again** or safe-mode message, use the
 [Components guide](components.md#if-a-component-cannot-run), not a repeated

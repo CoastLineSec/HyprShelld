@@ -5873,7 +5873,7 @@ TestCase {
         mouseClick(status);
         tryCompare(dialog, "opened", true);
         compare(dialog.controlsAvailable, false);
-        compare(dialog.services.length, 6);
+        compare(dialog.services.length, 7);
         for (const service of dialog.services) {
             const control = findChild(dialog.contentItem, "desktopServiceStartStop-" + service.unit);
             verify(control !== null);
@@ -5929,7 +5929,8 @@ TestCase {
             { tag: "compositor", unit: "hyprshelld-compositord.service", label: "Compositor settings" },
             { tag: "search", unit: "hyprshelld-searchd.service", label: "Searchd" },
             { tag: "colors", unit: "hyprshelld-colord.service", label: "Colors" },
-            { tag: "surface", unit: "hyprshelld-surfaced.service", label: "Desktop shell" }
+            { tag: "bar", unit: "hyprshelld-bard.service", label: "Bar" },
+            { tag: "surface", unit: "hyprshelld-surfaced.service", label: "Launcher and overlays" }
         ];
     }
 
