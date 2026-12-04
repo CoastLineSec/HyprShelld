@@ -1,6 +1,7 @@
 [Unit]
 Description=HyprShelld shell surfaces
 PartOf=hyprshelld.target graphical-session.target
+Requisite=graphical-session.target
 After=graphical-session.target
 StartLimitIntervalSec=30s
 StartLimitBurst=10

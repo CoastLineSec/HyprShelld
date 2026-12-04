@@ -2,7 +2,35 @@
 set -euo pipefail
 export PATH=/usr/local/bin:/usr/bin
 /usr/lib/hyprshelld/login-desktop-session --publish-context
+
+start_legacy_session() {
+    local signature=${HYPRLAND_INSTANCE_SIGNATURE:-}
+    local display=${WAYLAND_DISPLAY:-}
+    local state version manager_environment deadline
+
+    state=$(/usr/bin/timeout 1s /usr/bin/systemctl --user show -p ActiveState --value graphical-session.target) || return 0
+    [[ $state == inactive ]] || return 0
+    /usr/lib/hyprshelld/login-desktop-session --validate-legacy-instance "$signature" || return 0
+    version=$(/usr/bin/timeout 1s /usr/bin/hyprctl -i "$signature" version) || return 0
+    [[ $version == 'Hyprland 0.56.2 built from branch '* ]] || return 0
+
+    deadline=$((SECONDS + 4))
+    while (( SECONDS < deadline )); do
+        state=$(/usr/bin/timeout 1s /usr/bin/systemctl --user show -p ActiveState --value graphical-session.target) || return 0
+        [[ $state == inactive ]] || return 0
+        manager_environment=$(/usr/bin/timeout 1s /usr/bin/systemctl --user show-environment) || return 0
+        manager_environment=$'\n'$manager_environment$'\n'
+        if [[ $manager_environment == *$'\n'"WAYLAND_DISPLAY=$display"$'\n'* &&
+              $manager_environment == *$'\n'"HYPRLAND_INSTANCE_SIGNATURE=$signature"$'\n'* ]]; then
+            /usr/lib/hyprshelld/login-desktop-session --validate-legacy-instance "$signature" || return 0
+            /usr/bin/systemctl --user --job-mode=fail start "hyprshelld-legacy-session@$signature.service"
+            return
+        fi
+        /usr/bin/sleep 0.1
+    done
+}
+
+start_legacy_session || printf 'Could not start the packaged Hyprland 0.56.2 session service.\n' >&2
 # A failed aggregate job is not proof that the shell's fallback failed to map.
 # The bounded native frame hook supplies advisory startup feedback separately.
-/usr/bin/systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP XDG_SESSION_TYPE PATH
-/usr/bin/systemctl --user start graphical-session.target hyprshelld.target
+exec /usr/bin/hyprshelld-session-start

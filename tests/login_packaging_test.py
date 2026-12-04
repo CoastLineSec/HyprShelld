@@ -72,6 +72,17 @@ def main():
     for name in ("hyprshelld-lock-clock", "hyprshelld-lock-control"):
         check("usr/lib/hyprshelld/" + name in base, f"missing shared base helper {name}")
     check("usr/bin/hyprshelld-wallpaper-image" in base, "missing shared image worker")
+    session_start = base.get("usr/bin/hyprshelld-session-start")
+    check(session_start is not None and os.access(session_start, os.X_OK), "missing session starter")
+    subprocess.run(["bash", "-n", str(session_start)], check=True)
+    check(login["usr/lib/hyprshelld/login-start-shell"].read_text().splitlines()[-1] ==
+          "exec /usr/bin/hyprshelld-session-start", "login shell bootstrap bypasses the base session starter")
+    legacy_session = login["usr/lib/systemd/user/hyprshelld-legacy-session@.service"].read_text()
+    check("\nBindsTo=graphical-session.target\n" in legacy_session and "\n[Install]" not in legacy_session,
+          "legacy session lease does not belong to the optional login companion")
+    check("--hold-legacy-instance %i\n" in legacy_session and
+          "login-desktop-cleanup %i --legacy-instance\n" in legacy_session,
+          "legacy session lease is not tied to the compositor instance")
     native = login["usr/lib/hyprshelld/hyprshelld-hyprlogin"].read_bytes()
     check(b"/usr/lib/hyprshelld/login-desktop-session" in native, "native startup-helper prefix mismatch")
     check(b"/usr/lib/hyprshelld/hyprshelld-lock-control" in native, "native controls-helper prefix mismatch")
