@@ -1,0 +1,9 @@
+[Unit]
+Description=HyprShelld's packaged Hyprland 0.56.2 session (%i)
+BindsTo=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=exec
+ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/hyprshelld/login-desktop-session --hold-legacy-instance %i
+ExecStopPost=@CMAKE_INSTALL_FULL_LIBEXECDIR@/hyprshelld/login-desktop-cleanup %i --legacy-instance

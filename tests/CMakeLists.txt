@@ -3033,6 +3033,13 @@ add_test(
     COMMAND hyprshelld-systemd-unit-contract-test
 )
 
+add_test(NAME session-start COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/session_start_test.py"
+    "${PROJECT_SOURCE_DIR}/data/login/session-start.in"
+    "${PROJECT_SOURCE_DIR}/data/login/login-desktop-cleanup"
+    "${PROJECT_SOURCE_DIR}/data/login/login-start-shell")
+set_tests_properties(session-start PROPERTIES TIMEOUT 20)
+
 find_program(
     HYPRSHELLD_SYSTEMD_ANALYZE_EXECUTABLE
     NAMES systemd-analyze

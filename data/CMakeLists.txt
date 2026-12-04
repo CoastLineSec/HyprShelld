@@ -40,7 +40,14 @@ set(
 )
 
 set(hyprshelld_systemd_units)
+set(HYPRSHELLD_SESSION_SYSTEMCTL "/usr/bin/systemctl")
+configure_file(login/session-start.in login/hyprshelld-session-start @ONLY)
+install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/login/hyprshelld-session-start"
+    DESTINATION "${CMAKE_INSTALL_BINDIR}")
 if(HYPRSHELLD_BUILD_LOGIN)
+    configure_file(login/hyprshelld-legacy-session@.service.in login/hyprshelld-legacy-session@.service @ONLY)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/login/hyprshelld-legacy-session@.service"
+        DESTINATION "${HYPRSHELLD_SYSTEMD_USER_UNIT_DIR}" COMPONENT Login EXCLUDE_FROM_ALL)
     configure_file(login/org.hyprshelld.Login1.service.in login/org.hyprshelld.Login1.service @ONLY)
     configure_file(login/hyprshelld-login-system.service.in login/hyprshelld-login-system.service @ONLY)
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/login/org.hyprshelld.Login1.service"

@@ -90,6 +90,7 @@ set(required_files
     "${data_root}/doc/hyprshelld/tools/reference/emaild-requirement-coverage.md"
     "${data_root}/doc/hyprshelld/packaging/arch/PKGBUILD.in"
     "${bin_root}/hyprshelld"
+    "${bin_root}/hyprshelld-session-start"
     "${bin_root}/hyprshelld-configd"
     "${bin_root}/hyprshelld-componentd"
     "${bin_root}/hyprshelld-compositord"

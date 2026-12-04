@@ -19,6 +19,7 @@
 #include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -258,15 +259,64 @@ Process process(pid_t pid) {
     p.pid = pid;
     return p;
 }
-bool compositor(const Process& p, pid_t watchdog) {
-    if (p.pid <= 0 || p.parent != watchdog) return false;
+bool sameExecutable(const Process& p, const char* path) {
+    if (p.pid <= 0) return false;
     struct stat actual{}, expected{};
     const auto exe = "/proc/" + std::to_string(p.pid) + "/exe";
-    return stat(exe.c_str(), &actual) == 0 && stat(HSD_SESSION_COMPOSITOR, &expected) == 0 &&
+    return stat(exe.c_str(), &actual) == 0 && stat(path, &expected) == 0 &&
         actual.st_dev == expected.st_dev && actual.st_ino == expected.st_ino && process(p.pid) == p;
 }
+bool compositor(const Process& p, pid_t watchdog) {
+    return p.parent == watchdog && sameExecutable(p, HSD_SESSION_COMPOSITOR);
+}
+
+Process legacyInstance(std::string_view instance) {
+    if (!signature(instance) || env("HYPRLAND_INSTANCE_SIGNATURE") != instance) return {};
+    Runtime runtime;
+    if (!runtime.root) return {};
+    const auto instances = directory(runtime.root.n, "hypr", false, false);
+    if (!instances) return {};
+    const auto name = std::string(instance);
+    const auto candidate = directory(instances.n, name.c_str(), false, false);
+    if (!candidate) return {};
+    Fd lock(openat(candidate.n, "hyprland.lock", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+    if (!lock || !owned(lock.n, S_IFREG, 0600, false)) return {};
+
+    std::array<char, 256> bytes{};
+    const auto length = read(lock.n, bytes.data(), bytes.size());
+    if (length <= 0 || length >= ssize_t(bytes.size())) return {};
+    const std::string_view text(bytes.data(), size_t(length));
+    const auto firstLine = text.find('\n');
+    const auto display = env("WAYLAND_DISPLAY");
+    if (firstLine == std::string_view::npos || !display.starts_with("wayland-") ||
+        !signature(display) || text.substr(firstLine + 1) != display + "\n") return {};
+    pid_t pid = -1;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + firstLine, pid);
+    if (error != std::errc{} || end != text.data() + firstLine || pid <= 0) return {};
+
+    const auto found = process(pid);
+    const auto watchdog = process(found.parent);
+    if (!compositor(found, watchdog.pid) || !sameExecutable(watchdog, HSD_SESSION_WATCHDOG) ||
+        !sameExecutable(process(watchdog.parent), "/proc/self/exe")) return {};
+    return found;
+}
+
+int holdLegacyInstance(std::string_view instance) {
+    const auto expected = legacyInstance(instance);
+    if (expected.pid <= 0) return 1;
+    Fd lifetime(static_cast<int>(syscall(SYS_pidfd_open, expected.pid, 0)));
+    if (!lifetime || process(expected.pid) != expected) return 1;
+    pollfd end{lifetime.n, POLLIN, 0};
+    int result;
+    do {
+        result = poll(&end, 1, -1);
+    } while (result < 0 && errno == EINTR);
+    return result > 0 && (end.revents & POLLIN) ? 0 : 1;
+}
+
 struct Observations {
     Process current;
+    std::string shellInstance;
     bool ready = false, stopping = false, started = false;
     void notify(const Datagram& d, pid_t watchdog) {
         if (!d.valid || (d.text != "READY=1" && d.text != "STOPPING=1")) return;
@@ -299,7 +349,7 @@ ShellStart boundedShellStart(ShellStart result, Deadline deadline) {
 }
 // A fixed launcher command, sent only to the already observed direct-child
 // compositor. No public command, path, or arbitrary IPC argument is accepted.
-ShellStart startShell(const Runtime& runtime, const Process& expected, pid_t watchdog) {
+ShellStart startShell(const Runtime& runtime, const Process& expected, pid_t watchdog, std::string& shellInstance) {
     if (!runtime.root || !compositor(expected, watchdog)) return ShellStart::Waiting;
     Fd instances(openat(runtime.root.n, "hypr", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
     if (!instances || !owned(instances.n, S_IFDIR, 0700, false)) return ShellStart::Waiting;
@@ -348,11 +398,11 @@ ShellStart startShell(const Runtime& runtime, const Process& expected, pid_t wat
     // A partial/unknown send must not be repeated and start a second helper.
     if (sent != ssize_t(command.size())) return ShellStart::Unconfirmed;
     pollfd reply{socketFd.n, POLLIN, 0};
-    if (poll(&reply, 1, 250) <= 0) return ShellStart::Unconfirmed;
     std::array<char, 32> bytes{};
-    const auto length = recv(socketFd.n, bytes.data(), bytes.size(), 0);
-    if (length <= 0) return ShellStart::Unconfirmed;
-    return std::string_view(bytes.data(), size_t(length)) == "ok" ? ShellStart::Sent : ShellStart::Failed;
+    const auto length = poll(&reply, 1, 250) > 0 ? recv(socketFd.n, bytes.data(), bytes.size(), 0) : 0;
+    if (length > 0 && std::string_view(bytes.data(), size_t(length)) != "ok") return ShellStart::Failed;
+    shellInstance = selected;
+    return length > 0 ? ShellStart::Sent : ShellStart::Unconfirmed;
 }
 
 std::string selectedConfig(const std::string& configRoot) {
@@ -420,7 +470,7 @@ int waitSession(pid_t child, int signals, Channel* ch, Observations& seen, bool&
                 bootstrapDeadline = Clock::now() + std::chrono::seconds(10);
             }
             if (shell == ShellStart::Waiting) {
-                shell = boundedShellStart(startShell(ch->runtime, seen.current, child), bootstrapDeadline);
+                shell = boundedShellStart(startShell(ch->runtime, seen.current, child, seen.shellInstance), bootstrapDeadline);
                 if (shell == ShellStart::Failed) {
                     ch->attempt.report(Op::Failed);
                     kill(child, SIGTERM);
@@ -472,8 +522,10 @@ int run() {
         else if (seen.ready && seen.stopping) a.report(Op::EndedCleanly);
         // Zero with insufficient observation is unconfirmed, never inferred success/failure.
     }
-    char* cleanup[]{const_cast<char*>(HSD_SESSION_CLEANUP), nullptr};
-    waitSession(spawn(cleanup[0], cleanup, original), signals.n, nullptr, seen, interrupted);
+    if (!seen.shellInstance.empty()) {
+        char* cleanup[]{const_cast<char*>(HSD_SESSION_CLEANUP), seen.shellInstance.data(), nullptr};
+        waitSession(spawn(cleanup[0], cleanup, original), signals.n, nullptr, seen, interrupted);
+    }
     return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
 }
@@ -486,6 +538,10 @@ int main(int argc, char** argv) {
         publishContext(Attempt(env("HSD_LOGIN_ATTEMPT")));
         return 0;
     }
+    if (argc == 3 && std::string_view(argv[1]) == "--validate-legacy-instance")
+        return legacyInstance(argv[2]).pid > 0 ? 0 : 1;
+    if (argc == 3 && std::string_view(argv[1]) == "--hold-legacy-instance")
+        return holdLegacyInstance(argv[2]);
     if (argc != 1) return 2;
     return run();
 }

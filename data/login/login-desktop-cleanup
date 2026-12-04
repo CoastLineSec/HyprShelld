@@ -1,4 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $# == 0 && $EUID != 0 ]]
-/usr/bin/systemctl --user stop graphical-session.target
+[[ $EUID != 0 && ${1:-} =~ ^[a-zA-Z0-9_-]+$ ]]
+[[ $# == 1 || ( $# == 2 && $2 == --legacy-instance ) ]]
+if [[ $# == 2 && ( ${EXIT_CODE:-} != exited || ${EXIT_STATUS:-} != 0 ) ]]; then
+    exit 0
+fi
+
+manager_environment=$(/usr/bin/systemctl --user show-environment)
+manager_environment=$'\n'$manager_environment$'\n'
+owner_variable=$'\n'HYPRLAND_INSTANCE_SIGNATURE=
+if [[ $manager_environment == *"$owner_variable$1"$'\n'* ||
+      ( $# == 2 &&
+        ( $manager_environment != *"$owner_variable"* || $manager_environment == *"$owner_variable"$'\n'* ) ) ]]; then
+    exec /usr/bin/systemctl --user --job-mode=fail stop hyprshelld.target
+fi

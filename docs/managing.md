@@ -11,31 +11,28 @@ Hyprland configuration are separate choices.
 
 ## Start for this session
 
-From a terminal inside your working Hyprland session, check that the graphical
-session and user manager are available:
+From a terminal inside your Hyprland session, run:
+
+```sh
+hyprshelld-session-start
+```
+
+The command waits briefly for the Hyprland instance and the systemd user
+manager to agree on the current display before starting the shell. If it
+cannot verify the session, check the graphical target and the two session
+values from that same terminal:
 
 ```sh
 systemctl --user is-active graphical-session.target
-systemctl --user show-environment | rg '^(WAYLAND_DISPLAY|HYPRLAND_INSTANCE_SIGNATURE)='
+systemctl --user show-environment | grep -E '^(WAYLAND_DISPLAY|HYPRLAND_INSTANCE_SIGNATURE)='
 ```
 
-The target should be active, and the manager's environment should identify
-your current `WAYLAND_DISPLAY` and `HYPRLAND_INSTANCE_SIGNATURE`. Do not
-publish the complete environment; it may contain private values. The filter
-uses `rg` from Arch's `ripgrep` package (or use `grep -E` with the same pattern).
-If these values are missing or belong to an older session, correct your
-session's systemd integration before starting. Do not copy another session's
-values.
-
-Then start the shell:
-
-```sh
-systemctl --user start hyprshelld.target
-```
-
-This starts the shell services and bar for the current session. It does not
-enable future startup or adopt your Hyprland configuration. Saved, explicitly
-enabled features can run when their services start.
+Startup applies to the current session. Saved, explicitly enabled features
+can run when their services start. For a manually launched Hyprland 0.56.2
+session, use a session manager such as UWSM to supply the graphical target.
+Hyprland 0.57 starts its target itself. The packaged HyprShelld login companion
+supplies the target for its native 0.56.2 session. Only one HyprShelld session
+can use the systemd user manager at a time.
 
 Wallpaper management starts its hyprpaper companion only when both management
 and the shell are active. Do not separately enable the companion unit or an
@@ -94,34 +91,32 @@ See [Lock & Login](lock-login.md#choose-automatic-locking) for the distinction.
 
 ## Start automatically at login
 
-First confirm that manual startup works and that your session starts and stops
-`graphical-session.target` correctly.
+After confirming manual startup, add this hook to the Lua configuration for
+the Hyprland session where you want to run HyprShelld:
 
-```sh
-systemctl --user enable hyprshelld.target
+```lua
+hl.on("hyprland.start", function()
+    hl.exec_cmd("/usr/bin/hyprshelld-session-start")
+end)
 ```
 
-Enablement applies to future starts of `graphical-session.target`; it does not
-start HyprShelld immediately. It is not restricted to Hyprland by a login-screen
-selector. If you also use other graphical desktops, choose session-specific
-startup instead of enabling it for all graphical sessions.
-
-The optional packaged **HyprShelld** login session starts the shell explicitly;
-it does not need this global user-target enablement. Choosing a display manager
-is a separate administrator action in
+The hook runs in that Hyprland session. Systemd stops the desktop shell
+services when the graphical session stops. The optional packaged **HyprShelld**
+login session runs the same starter and needs no added hook. Choosing a display
+manager is a separate administrator action in
 [Lock & Login](lock-login.md#select-login-for-the-next-boot).
 
-To disable automatic startup and stop it now:
+### Migrate an earlier systemd enablement
+
+If you previously ran `systemctl --user enable hyprshelld.target`, remove the
+old startup link for all graphical desktops before adding the Hyprland hook:
 
 ```sh
-systemctl --user disable --now hyprshelld.target
+systemctl --user disable hyprshelld.target
 ```
 
-Disablement removes this systemd startup link. It does not remove an explicit
-start command you added elsewhere, block Settings from activating a backend,
-or restore Hyprland configuration.
-
-For these command distinctions, see `man systemctl` on your system.
+To turn off the new automatic startup, remove the Lua hook. To stop the shell
+in the current session as well, run `systemctl --user stop hyprshelld.target`.
 
 ## Update
 
@@ -134,7 +129,7 @@ For these command distinctions, see `man systemctl` on your system.
    `hyprshelld-accountsd.service` with `systemctl --user stop`.
 4. Install the exact new package with the
    [reviewed pacman transaction](installation.md#install-the-package-deliberately).
-5. Run `systemctl --user daemon-reload`, then start the target and check status.
+5. Run `systemctl --user daemon-reload`, then use `hyprshelld-session-start` and check status.
 
 Keep the existing startup policy unless you intentionally want to change it.
 Do not run the old processes against replaced libraries or mix files from two
@@ -168,10 +163,11 @@ Remove the inactive companion before the base package; its dependency on the
 matching base prevents accidentally removing the shell underneath it. Do not
 bypass the login package's pre-transaction guard.
 
-1. Close Settings and disable/stop automatic startup:
+1. Remove the Hyprland startup hook if you added one, close Settings, and stop
+   the shell:
 
    ```sh
-   systemctl --user disable --now hyprshelld.target
+   systemctl --user stop hyprshelld.target
    systemctl --user stop hyprshelld-accountsd.service
    ```
 

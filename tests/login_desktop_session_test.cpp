@@ -61,9 +61,57 @@ void bootstrapFixture(const Temporary& temp, const char* reply, bool wrongPid, S
     close(pipes[0]);
     Runtime runtime;
     const auto identity = process(wrongPid ? getpid() : child);
-    check(startShell(runtime, identity, wrongPid ? getppid() : getpid()) == expected, "bootstrap authenticated result");
+    std::string shellInstance;
+    check(startShell(runtime, identity, wrongPid ? getppid() : getpid(), shellInstance) == expected, "bootstrap authenticated result");
+    if (expected == ShellStart::Sent || expected == ShellStart::Unconfirmed)
+        check(shellInstance == "instance-boot", "only the requested instance may clean up the shell");
+    else
+        check(shellInstance.empty(), "failed bootstrap does not own shell cleanup");
     int status = 0;
     check(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0, "bootstrap fixed request and child cleanup");
+    std::filesystem::remove_all(base);
+}
+
+void legacyLifetimeFixture(const Temporary& temp) {
+    const auto base = temp.path + "/hypr/legacy-instance";
+    std::filesystem::create_directories(base);
+    int pids[2];
+    check(pipe2(pids, O_CLOEXEC) == 0, "watchdog fixture pipe");
+    const auto watchdog = fork();
+    check(watchdog >= 0, "watchdog fixture forked");
+    if (watchdog == 0) {
+        close(pids[0]);
+        const auto child = fork();
+        if (child == 0) {
+            close(pids[1]);
+            pause();
+            _exit(22);
+        }
+        if (child < 0 || write(pids[1], &child, sizeof(child)) != sizeof(child)) _exit(20);
+        _exit(waitpid(child, nullptr, 0) == child ? 0 : 21);
+    }
+
+    close(pids[1]);
+    pid_t compositorPid = -1;
+    check(read(pids[0], &compositorPid, sizeof(compositorPid)) == sizeof(compositorPid), "watchdog published child");
+    close(pids[0]);
+    writeFixture(base + "/hyprland.lock", std::to_string(compositorPid) + "\nwayland-3\n");
+    setenv("HYPRLAND_INSTANCE_SIGNATURE", "legacy-instance", 1);
+    setenv("WAYLAND_DISPLAY", "wayland-3", 1);
+    check(legacyInstance("other-instance").pid < 0, "reject wrong legacy signature");
+    check(legacyInstance("legacy-instance") == process(compositorPid), "authenticate packaged legacy ancestry");
+
+    const auto stop = fork();
+    check(stop >= 0, "legacy lifetime end fixture forked");
+    if (stop == 0) {
+        usleep(250000);
+        _exit(kill(compositorPid, SIGTERM) == 0 ? 0 : 23);
+    }
+    check(holdLegacyInstance("legacy-instance") == 0, "legacy lifetime follows the exact compositor through exit");
+    int stopped = 0, reaped = 0;
+    check(waitpid(stop, &stopped, 0) == stop && stopped == 0, "legacy compositor fixture stopped");
+    check(waitpid(watchdog, &reaped, 0) == watchdog && reaped == 0, "legacy watchdog reaped");
+    check(legacyInstance("legacy-instance").pid < 0, "reject exited legacy compositor");
     std::filesystem::remove_all(base);
 }
 }
@@ -149,11 +197,14 @@ int main(int argc, char** argv) {
         check(selectedConfig(temp.path).empty(), "broken existing user main is not replaced by fallback");
         std::filesystem::remove(temp.path + "/hypr/hyprland.lua");
         check(selectedConfig("relative").empty(), "relative config root rejected");
-        check(startShell(Runtime(), process(getpid()), getppid()) == ShellStart::Waiting, "missing native instance waits");
+        std::string shellInstance;
+        check(startShell(Runtime(), process(getpid()), getppid(), shellInstance) == ShellStart::Waiting, "missing native instance waits");
+        check(shellInstance.empty(), "missing native instance cannot authorize cleanup");
         bootstrapFixture(temp, "ok", false, ShellStart::Sent);
         bootstrapFixture(temp, "error", false, ShellStart::Failed);
         bootstrapFixture(temp, nullptr, false, ShellStart::Unconfirmed);
         bootstrapFixture(temp, "ok", true, ShellStart::Waiting);
+        legacyLifetimeFixture(temp);
         check(boundedShellStart(ShellStart::Waiting, Clock::now() - std::chrono::seconds(1)) == ShellStart::Failed, "missing instance deadline fails safely");
         check(boundedShellStart(ShellStart::Waiting, Clock::now() + std::chrono::seconds(10)) == ShellStart::Waiting, "delayed instance may retry before deadline");
         check(boundedShellStart(ShellStart::Unconfirmed, Deadline{}) == ShellStart::Unconfirmed, "ambiguous sent request never retried");

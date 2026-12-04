@@ -307,10 +307,8 @@ private slots:
             target_->words(QStringLiteral("Unit"), QStringLiteral("PartOf")),
             QStringList{QStringLiteral("graphical-session.target")}
         );
-        QCOMPARE(
-            target_->words(QStringLiteral("Install"), QStringLiteral("WantedBy")),
-            QStringList{QStringLiteral("graphical-session.target")}
-        );
+        QCOMPARE(target_->words("Unit", "Requisite"), QStringList{"graphical-session.target"});
+        QVERIFY(target_->values("Install", "WantedBy").isEmpty());
 
         QVERIFY(target_->values(QStringLiteral("Unit"), QStringLiteral("Requires")).isEmpty());
         QVERIFY(target_->values(QStringLiteral("Unit"), QStringLiteral("BindsTo")).isEmpty());
@@ -444,7 +442,9 @@ private slots:
             );
             QVERIFY(!service->hasSection(QStringLiteral("Install")));
             QVERIFY(service->values(QStringLiteral("Unit"), QStringLiteral("Requires")).isEmpty());
-            QVERIFY(service->values(QStringLiteral("Unit"), QStringLiteral("Requisite")).isEmpty());
+            const auto graphicalPrerequisite = service == coordinator_.get() || service == surfaced_.get()
+                ? QStringList{QStringLiteral("graphical-session.target")} : QStringList{};
+            QCOMPARE(service->words("Unit", "Requisite"), graphicalPrerequisite);
             QVERIFY(!service->words(QStringLiteral("Unit"), QStringLiteral("After"))
                          .contains(QStringLiteral("hyprshelld-surfaced.service")));
             QVERIFY(!service->words(QStringLiteral("Unit"), QStringLiteral("Wants"))
