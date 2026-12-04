@@ -40,6 +40,11 @@ configure_file(
     "${test_config}/surfaced/WorkspaceProjection.js"
     COPYONLY
 )
+configure_file(
+    "${SURFACED_SOURCE_DIR}/HyprlandWorkspaceProtocol.js"
+    "${test_config}/surfaced/HyprlandWorkspaceProtocol.js"
+    COPYONLY
+)
 foreach(source_file
         BarComponentHost.qml
         ComponentFactory.qml

@@ -21,8 +21,8 @@ Item {
     property bool wheelCoolingDown: false
     property Item activeIndicator: null
 
-    signal workspaceRequested(int workspaceId)
-    signal applicationRequested(int workspaceId, string activationKey)
+    signal workspaceRequested(var workspaceId)
+    signal applicationRequested(var workspaceId, string activationKey)
     signal workspaceStepRequested(int direction)
 
     readonly property int effectiveMaximumApplications: Math.max(
@@ -51,6 +51,10 @@ Item {
     readonly property real rowHorizontalPadding: 2
     readonly property int transitionDuration: 150
 
+    function isAddressIdentity(value) {
+        return typeof value === "string" && value.startsWith("name:");
+    }
+
     function workspaceIdentifier(entry) {
         if (!entry || !root.showIdentifiers)
             return "";
@@ -61,7 +65,8 @@ Item {
         if (raw.length === 0)
             return "";
         const workspaceId = Number(entry.workspaceId);
-        if (Number.isFinite(workspaceId) && workspaceId < 0)
+        if (root.isAddressIdentity(entry.workspaceId)
+                || (Number.isFinite(workspaceId) && workspaceId < 0))
             return raw.charAt(0).toUpperCase();
         if (/^-?\d+$/.test(raw))
             return raw;
@@ -77,9 +82,9 @@ Item {
         if (name.length === 0)
             return "";
         const workspaceId = Number(entry.workspaceId);
-        const numberedWorkspace = Number.isFinite(workspaceId)
-            ? workspaceId >= 0
-            : /^-?\d+$/.test(numberLabel);
+        const numberedWorkspace = !root.isAddressIdentity(entry.workspaceId)
+            && (Number.isFinite(workspaceId) ? workspaceId >= 0
+                : /^-?\d+$/.test(numberLabel));
         if (numberedWorkspace
                 && name === numberLabel
                 && /^-?\d+$/.test(numberLabel)) {
@@ -274,12 +279,12 @@ Item {
                     readonly property bool validWorkspace:
                         workspaceData.workspaceId !== null
                         && workspaceData.workspaceId !== undefined
-                        && Number.isFinite(
-                            Number(workspaceData.workspaceId)
-                        )
-                    readonly property int workspaceId: validWorkspace
-                        ? Number(workspaceData.workspaceId)
-                        : 0
+                        && (root.isAddressIdentity(workspaceData.workspaceId)
+                            || Number.isFinite(Number(workspaceData.workspaceId)))
+                    readonly property var workspaceId:
+                        root.isAddressIdentity(workspaceData.workspaceId)
+                            ? workspaceData.workspaceId
+                            : validWorkspace ? Number(workspaceData.workspaceId) : 0
                     readonly property string workspaceName: String(
                         workspaceData.name
                             || workspaceData.numberLabel

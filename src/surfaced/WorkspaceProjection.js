@@ -1,4 +1,5 @@
 .pragma library
+.import "HyprlandWorkspaceProtocol.js" as Protocol
 
 function valuesOf(model) {
     if (!model)
@@ -12,7 +13,7 @@ function valuesOf(model) {
 
 function displayName(workspace) {
     const rawName = String(workspace && workspace.name || "");
-    if (rawName.startsWith("name:"))
+    if (!(workspace && workspace.address) && rawName.startsWith("name:"))
         return rawName.slice(5);
     return rawName.length > 0
         ? rawName
@@ -24,22 +25,24 @@ function displayName(workspace) {
 function isNormalWorkspaceOnOutput(workspace, outputName) {
     return workspace
         && workspace.monitorName === String(outputName || "")
-        && !String(workspace.name || "").startsWith("special:");
+        && !(workspace.special ?? String(workspace.name || "").startsWith("special:"));
 }
 
 function compareWorkspaces(left, right) {
-    const leftId = Number(left.id);
-    const rightId = Number(right.id);
-    const leftNumbered = leftId >= 0;
-    const rightNumbered = rightId >= 0;
+    const leftNumbered = left.id >= 0;
+    const rightNumbered = right.id >= 0;
 
     if (leftNumbered && rightNumbered)
-        return leftId - rightId;
+        return left.id - right.id;
     if (leftNumbered !== rightNumbered)
         return leftNumbered ? -1 : 1;
 
     const byName = displayName(left).localeCompare(displayName(right));
-    return byName !== 0 ? byName : leftId - rightId;
+    if (byName !== 0)
+        return byName;
+    if (typeof left.id === "number" && typeof right.id === "number")
+        return left.id - right.id;
+    return String(left.id).localeCompare(String(right.id));
 }
 
 function monitorForOutput(snapshot, outputName) {
@@ -58,10 +61,11 @@ function find(snapshot, outputName, workspaceId) {
     if (!snapshot)
         return null;
     const workspaces = valuesOf(snapshot.workspaces);
+    const id = Protocol.workspaceKey(workspaceId);
     for (let index = 0; index < workspaces.length; ++index) {
         const workspace = workspaces[index];
         if (isNormalWorkspaceOnOutput(workspace, outputName)
-                && Number(workspace.id) === Number(workspaceId)) {
+                && workspace.id === id) {
             return workspace;
         }
     }
@@ -71,7 +75,7 @@ function find(snapshot, outputName, workspaceId) {
 function outputAvailable(snapshot, outputName) {
     const monitor = monitorForOutput(snapshot, outputName);
     if (!monitor
-            || !Number.isInteger(monitor.activeWorkspaceId)
+            || Protocol.workspaceKey(monitor.activeWorkspaceId) === null
             || String(monitor.activeWorkspaceName || "").length === 0) {
         return false;
     }
@@ -91,7 +95,7 @@ function clientsForWorkspace(snapshot, workspaceId) {
     return valuesOf(snapshot.clients).filter(client => {
         return client
             && client.mapped === true
-            && Number(client.workspaceId) === Number(workspaceId);
+            && client.workspaceId === workspaceId;
     });
 }
 
@@ -187,7 +191,7 @@ function project(snapshot, outputName, options) {
         })
         .sort(compareWorkspaces)
         .map(workspace => {
-            const id = Number(workspace.id);
+            const id = workspace.id;
             const active = id === monitor.activeWorkspaceId;
             const clients = clientsForWorkspace(snapshot, id);
             const applications = settings.showApplications === false
@@ -219,13 +223,11 @@ function project(snapshot, outputName, options) {
 
 function adjacentWorkspaceId(entries, activeWorkspaceId, direction) {
     const workspaces = valuesOf(entries).filter(entry => {
-        return entry
-            && entry.workspaceId !== null
-            && entry.workspaceId !== undefined
-            && Number.isFinite(Number(entry.workspaceId));
+        return entry && Protocol.workspaceKey(entry.workspaceId) !== null;
     });
+    const activeId = Protocol.workspaceKey(activeWorkspaceId);
     const activeIndex = workspaces.findIndex(entry => {
-        return Number(entry.workspaceId) === Number(activeWorkspaceId);
+        return Protocol.workspaceKey(entry.workspaceId) === activeId;
     });
     if (activeIndex < 0)
         return null;
@@ -234,5 +236,5 @@ function adjacentWorkspaceId(entries, activeWorkspaceId, direction) {
     const targetIndex = activeIndex + step;
     if (targetIndex < 0 || targetIndex >= workspaces.length)
         return null;
-    return Number(workspaces[targetIndex].workspaceId);
+    return Protocol.workspaceKey(workspaces[targetIndex].workspaceId);
 }

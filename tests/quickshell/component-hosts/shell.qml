@@ -275,7 +275,7 @@ ShellRoot {
             return;
         }
 
-        console.log("COMPONENT_HOSTS_PASS");
+        console.info("COMPONENT_HOSTS_PASS");
         Qt.quit();
     }
 

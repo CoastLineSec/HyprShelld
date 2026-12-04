@@ -353,7 +353,7 @@ ShellRoot {
                     "reconnect query cycle was out of order")) {
                 return;
             }
-            console.log("HYPRLAND_SOURCE_PASS");
+            console.info("HYPRLAND_SOURCE_PASS");
             Qt.quit();
         }
     }

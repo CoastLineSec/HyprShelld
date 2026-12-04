@@ -135,6 +135,10 @@ workspaces in numeric order, then named workspaces alphabetically. Persistent
 empty workspaces are included; special workspaces and invented empty places
 are not. Workspaces appear, disappear, or move as Hyprland's state changes.
 
+On Hyprland 0.57, renaming a workspace updates its label while the bar
+continues to open the same workspace. Application icons for pinned windows
+stay on the display where the windows appear.
+
 To create persistent workspaces or change switching rules rather than their
 bar presentation, use [Workspaces settings](workspaces.md).
 
