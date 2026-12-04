@@ -430,7 +430,7 @@ ShellRoot {
             return;
         }
 
-        console.log("SCRIPT_MODEL_RECONCILIATION_PASS");
+        console.info("SCRIPT_MODEL_RECONCILIATION_PASS");
         Qt.quit();
     }
 
