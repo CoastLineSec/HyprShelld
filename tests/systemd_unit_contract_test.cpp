@@ -751,6 +751,9 @@ private slots:
             QVERIFY2(colord_->values("Unit", QString::fromLatin1(relation)).isEmpty(), relation);
         QVERIFY(!colord_->words("Unit", "PartOf").contains("hyprshelld.service"));
         QVERIFY(!colord_->hasSection("Install"));
+        QCOMPARE(colord_->values("Service", "NoNewPrivileges"), QStringList{"yes"});
+        QCOMPARE(colord_->values("Service", "SystemCallArchitectures"), QStringList{"native"});
+        QCOMPARE(colord_->words("Service", "RestrictAddressFamilies"), QStringList{"AF_UNIX"});
     }
 
 private:

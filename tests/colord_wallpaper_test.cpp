@@ -3,14 +3,21 @@
 #include <QDBusConnectionInterface>
 #include <QDBusVariant>
 #include <QDBusVirtualObject>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QJsonDocument>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
+
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
 
 using namespace HyprShelld;
 
@@ -139,6 +146,22 @@ private slots:
         authority_.reset();
         directory_.reset();
         QCOMPARE(writes, 0);
+    }
+    void workerGetsOnlyTheImageAndItsOwnProcessContext() {
+        QVERIFY(qEnvironmentVariableIsSet("DBUS_SESSION_BUS_ADDRESS"));
+        QFile marker(QStringLiteral("/dev/null"));
+        QVERIFY(marker.open(QIODevice::ReadOnly));
+        // A high, deliberately inheritable descriptor avoids the helper's own startup descriptors.
+        const int descriptor = fcntl(marker.handle(), F_DUPFD, 64);
+        QVERIFY(descriptor >= 64);
+        const auto cleanup = qScopeGuard([descriptor] { close(descriptor); });
+        const auto path = image(QStringLiteral("worker-context-%1.png").arg(descriptor), Qt::red);
+        QVERIFY(!path.isEmpty());
+        configureRotation(path);
+        start();
+        QTRY_VERIFY2_WITH_TIMEOUT(snapshot().value("status").toString() == "ready",
+            qPrintable(snapshot().value("error").toString()), 10000);
+        QCOMPARE(source(), path);
     }
     void initialSnapshotAndChangesUseAcceptedOriginals() {
         const auto red = image("red.png", Qt::red);
@@ -445,6 +468,15 @@ int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     const auto args = app.arguments();
     if (args.size() == 3 && args[1] == "--colors") {
+        const auto base = QFileInfo(args[2]).completeBaseName();
+        if (base.startsWith("worker-context-")) {
+            bool ok = false;
+            const int descriptor = base.sliced(QStringLiteral("worker-context-").size()).toInt(&ok);
+            if (!ok || descriptor < 64 || fcntl(descriptor, F_GETFD) != -1 || errno != EBADF
+                || qEnvironmentVariableIsSet("DBUS_SESSION_BUS_ADDRESS")
+                || qgetenv("LANG") != "C.UTF-8" || QDir::currentPath() != QStringLiteral("/"))
+                return 1;
+        }
         if (args[2].contains("slow-")) QThread::msleep(400);
         QProcess process;
         process.start(QStringLiteral(WALLPAPER_IMAGE_HELPER), args.mid(1));
