@@ -35,6 +35,8 @@ set(hyprshelld_old_surfaced "${hyprshelld_datadir}/hyprshelld/surfaced")
 if(NOT IS_SYMLINK "${hyprshelld_datadir}/hyprshelld"
     AND NOT IS_SYMLINK "${hyprshelld_old_surfaced}")
     foreach(asset IN ITEMS
+        LauncherSurface.qml
+        LauncherSurfaceRouter.qml
         BarSurface.qml
         HyprlandWorkspaceSource.qml
         HyprlandSocketRequest.qml

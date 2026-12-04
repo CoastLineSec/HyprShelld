@@ -14,7 +14,6 @@ Item {
     property bool interactive: true
     property bool keyboardNavigationEnabled: false
     property bool animationsEnabled: true
-    property int desktopEntriesRevision: 0
 
     readonly property var settings: root.activation.settings || ({})
     readonly property bool workspaceOutputAvailable:
@@ -24,8 +23,9 @@ Item {
             root.workspaceSource.snapshot,
             root.outputName
         )
-    readonly property var workspaceEntries: {
-        root.desktopEntriesRevision;
+    property var workspaceEntries: root.projectWorkspaces()
+
+    function projectWorkspaces() {
         return WorkspaceProjection.project(
             root.workspaceSource
                 ? root.workspaceSource.snapshot
@@ -124,7 +124,9 @@ Item {
         target: DesktopEntries
 
         function onApplicationsChanged() {
-            ++root.desktopEntriesRevision;
+            // DesktopEntries lookups are invokable methods. On catalog changes
+            // renew the binding so it tracks the replacement entries as well.
+            root.workspaceEntries = Qt.binding(root.projectWorkspaces);
         }
     }
 

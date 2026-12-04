@@ -294,7 +294,7 @@ bool SearchdSurfaceController::registrationIncludesActiveShortcut() {
 
     if (object.size() != 2) {
       // Hyprland 0.57 lists portal hotkeys alongside the protocol shortcuts.
-      // A portal hotkey cannot establish that surfaced owns the requested ID.
+      // A portal hotkey cannot establish that the launcher owns the requested ID.
       const auto appId = object.value(QStringLiteral("app_id"));
       const auto trigger = object.value(QStringLiteral("trigger"));
       if (object.size() != 4 || !appId.isString() || !trigger.isString() ||

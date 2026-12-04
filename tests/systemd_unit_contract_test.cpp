@@ -248,6 +248,9 @@ private slots:
         bard_ = std::make_unique<IniFile>(
             unitDirectory + QStringLiteral("/hyprshelld-bard.service")
         );
+        launcherd_ = std::make_unique<IniFile>(
+            unitDirectory + QStringLiteral("/hyprshelld-launcherd.service")
+        );
         surfaced_ = std::make_unique<IniFile>(
             unitDirectory + QStringLiteral("/hyprshelld-surfaced.service")
         );
@@ -263,6 +266,7 @@ private slots:
                  searchd_.get(),
                  colord_.get(),
                  bard_.get(),
+                 launcherd_.get(),
                  surfaced_.get(),
              }) {
             QVERIFY2(file->error().isEmpty(), qPrintable(file->error()));
@@ -280,6 +284,7 @@ private slots:
                 QStringLiteral("hyprshelld-searchd.service"),
                 QStringLiteral("hyprshelld-colord.service"),
                 QStringLiteral("hyprshelld-bard.service"),
+                QStringLiteral("hyprshelld-launcherd.service"),
                 QStringLiteral("hyprshelld-surfaced.service"),
             })
         );
@@ -380,9 +385,11 @@ private slots:
                  searchd_.get(),
                  colord_.get(),
                  bard_.get(),
+                 launcherd_.get(),
                  surfaced_.get(),
              }) {
-            const bool quickshellService = service == bard_.get() || service == surfaced_.get();
+            const bool quickshellService = service == bard_.get() || service == launcherd_.get()
+                || service == surfaced_.get();
             QCOMPARE(
                 sorted(service->words(QStringLiteral("Unit"), QStringLiteral("PartOf"))),
                 sorted({
@@ -587,30 +594,21 @@ private slots:
             QStringLiteral("QS_DISABLE_CRASH_HANDLER=1"),
         }));
 
-        QCOMPARE(
-            surfaced_->values(QStringLiteral("Service"), QStringLiteral("Type")),
-            QStringList{QStringLiteral("exec")}
-        );
-        QVERIFY(surfaced_->values(QStringLiteral("Service"), QStringLiteral("BusName")).isEmpty());
-        QCOMPARE(
-            surfaced_->words(QStringLiteral("Service"), QStringLiteral("ExecStart")),
-            QStringList({
+        for (const auto *service : {launcherd_.get(), surfaced_.get()}) {
+            QCOMPARE(service->values("Service", "Type"), QStringList{"exec"});
+            QVERIFY(service->values("Service", "BusName").isEmpty());
+            const auto profile = service == launcherd_.get()
+                ? QStringLiteral(HYPRSHELLD_INSTALL_LAUNCHERD)
+                : QStringLiteral(HYPRSHELLD_INSTALL_SURFACED);
+            QCOMPARE(service->words("Service", "ExecStart"), (QStringList{
                 QStringLiteral(HYPRSHELLD_QUICKSHELL_EXECUTABLE),
-                QStringLiteral("--path"),
-                QStringLiteral(HYPRSHELLD_INSTALL_SURFACED),
-            })
-        );
-        QCOMPARE(
-            sorted(surfaced_->words(
-                QStringLiteral("Service"),
-                QStringLiteral("Environment")
-            )),
-            sorted({
-                QStringLiteral("QML_IMPORT_PATH=")
-                    + QStringLiteral(HYPRSHELLD_INSTALL_QML),
+                QStringLiteral("--path"), profile,
+            }));
+            QCOMPARE(sorted(service->words("Service", "Environment")), sorted({
+                QStringLiteral("QML_IMPORT_PATH=") + QStringLiteral(HYPRSHELLD_INSTALL_QML),
                 QStringLiteral("QS_DISABLE_CRASH_HANDLER=1"),
-            })
-        );
+            }));
+        }
     }
 
     void colorServiceOnlyUsesUnixSockets()
@@ -631,6 +629,7 @@ private:
     std::unique_ptr<IniFile> searchd_;
     std::unique_ptr<IniFile> colord_;
     std::unique_ptr<IniFile> bard_;
+    std::unique_ptr<IniFile> launcherd_;
     std::unique_ptr<IniFile> surfaced_;
 };
 

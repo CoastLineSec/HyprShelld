@@ -52,7 +52,8 @@ need a new session can be saved for your next sign-in.
 
 Settings can show desktop status even after the shell stops. While the shell
 is running, you can start, stop, or restart individual component services.
-The bar runs in its own process, so restarting it preserves an open launcher.
+The bar, launcher, and desktop overlays each run in a separate process. You can
+restart a frozen launcher while the bar and workspace switcher stay available.
 
 [Explore Settings](docs/settings.md) · [Configure displays](docs/displays.md)
 

@@ -5,7 +5,7 @@
 
 namespace HyprShelld::Hyprland {
 
-// Only expose semantic shortcuts with an existing surfaced GlobalShortcut.
+// Only expose semantic shortcuts with a registered shell GlobalShortcut.
 // The catalog also preserves actions whose owning features do not exist yet.
 [[nodiscard]] inline QString bindingActionGlobalShortcut(
     const QStringView actionType, const QStringView actionId

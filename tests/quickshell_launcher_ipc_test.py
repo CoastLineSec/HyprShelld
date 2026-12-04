@@ -21,10 +21,10 @@ def wait_until(condition, description):
 def check_launcher_ipc(args, root):
     fixtures = Path(__file__).parent / "quickshell" / "launcher-ipc"
     bard = root / "bard" / "shell.qml"
-    surfaced = root / "surfaced" / "shell.qml"
+    launcherd = root / "launcherd" / "shell.qml"
     for config, fixture, component in (
         (bard, "sender.qml", args.bard_source / "LauncherRequest.qml"),
-        (surfaced, "receiver.qml", args.surfaced_source / "LauncherSurfaceRouter.qml"),
+        (launcherd, "receiver.qml", args.launcherd_source / "LauncherSurfaceRouter.qml"),
     ):
         config.parent.mkdir()
         shutil.copyfile(fixtures / fixture, config)
@@ -90,10 +90,10 @@ def check_launcher_ipc(args, root):
         wait_until(lambda: call(bard, "idle") == "true", "the bar request queue")
 
     def snapshot():
-        return json.loads(call(surfaced, "snapshot"))
+        return json.loads(call(launcherd, "snapshot"))
 
     with launch(bard):
-        with launch(surfaced):
+        with launch(launcherd):
             # A missing executable must release the queue so later clicks can run.
             call(bard, "burst")
             wait_for_idle()
@@ -115,8 +115,8 @@ def check_launcher_ipc(args, root):
         # A stopped launcher remains stopped and a later receiver sees no backlog.
         call(bard, "burst")
         wait_for_idle()
-        assert ipc(surfaced, "show").returncode != 0
-        with launch(surfaced):
+        assert ipc(launcherd, "show").returncode != 0
+        with launch(launcherd):
             assert snapshot() == []
             call(bard, "send", "DP-2")
             wait_for_idle()
@@ -127,7 +127,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--quickshell", type=Path, required=True)
     parser.add_argument("--bard-source", type=Path, required=True)
-    parser.add_argument("--surfaced-source", type=Path, required=True)
+    parser.add_argument("--launcherd-source", type=Path, required=True)
     # A short runtime path leaves room for the Quickshell AF_UNIX socket names.
     with tempfile.TemporaryDirectory(prefix="hyprshelld-ipc-", dir="/tmp") as root:
         check_launcher_ipc(parser.parse_args(), Path(root))

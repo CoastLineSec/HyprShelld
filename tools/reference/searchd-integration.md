@@ -7,12 +7,12 @@ in the [Searchd user guide](../../docs/launcher.md).
 ## Ownership and request identity
 
 `hyprshelld-searchd` owns one native application catalog, provider coordination,
-and a private SQLite filesystem index. `hyprshelld-surfaced` owns both Full
+and a private SQLite filesystem index. `hyprshelld-launcherd` owns both Full
 launcher and Search bar presentation, focus, and output routing.
 `hyprshelld-bard` owns the launcher button on each bar. Clicking it sends a
-Quickshell IPC request to the running surfaced instance with the clicked
-output's name. Surfaced checks that the output still exists before toggling
-the configured default mode there. Keyboard shortcuts go directly to surfaced
+Quickshell IPC request to the running launcher instance with the clicked
+output's name. Launcherd checks that the output still exists before toggling
+the configured default mode there. Keyboard shortcuts go directly to launcherd
 and use its focused-output routing. Config1 writes preferences, and Searchd
 observes preferences and Favorites.
 

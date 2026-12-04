@@ -32,6 +32,7 @@ const QString compositorUnit = QStringLiteral("hyprshelld-compositord.service");
 const QString searchUnit = QStringLiteral("hyprshelld-searchd.service");
 const QString colorUnit = QStringLiteral("hyprshelld-colord.service");
 const QString barUnit = QStringLiteral("hyprshelld-bard.service");
+const QString launcherUnit = QStringLiteral("hyprshelld-launcherd.service");
 const QString surfaceUnit = QStringLiteral("hyprshelld-surfaced.service");
 
 const QStringList &runtimeUnits()
@@ -46,6 +47,7 @@ const QStringList &runtimeUnits()
         colorUnit,
         surfaceUnit,
         barUnit,
+        launcherUnit,
     };
     return units;
 }
@@ -304,6 +306,7 @@ void ShellRuntimeStatus::refresh()
             const auto searchState = states.value(searchUnit);
             const auto colorState = states.value(colorUnit);
             const auto barState = states.value(barUnit);
+            const auto launcherState = states.value(launcherUnit);
             const auto surfaceState = states.value(surfaceUnit);
             const bool statesChanged = targetState != targetState_
                 || coordinatorState != coordinatorState_
@@ -313,6 +316,7 @@ void ShellRuntimeStatus::refresh()
                 || searchState != searchState_
                 || colorState != colorState_
                 || barState != barState_
+                || launcherState != launcherState_
                 || surfaceState != surfaceState_;
 
             targetState_ = targetState;
@@ -323,6 +327,7 @@ void ShellRuntimeStatus::refresh()
             searchState_ = searchState;
             colorState_ = colorState;
             barState_ = barState;
+            launcherState_ = launcherState;
             surfaceState_ = surfaceState;
 
             if (statesChanged) {

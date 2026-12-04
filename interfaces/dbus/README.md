@@ -231,7 +231,7 @@ accepted; health changes only after systemd reports recovery.
 
 `ComponentStates` maps each managed unit name to its systemd state.
 `ControlComponent` accepts `start`, `stop`, or `restart` for
-`hyprshelld-bard.service`, `hyprshelld-surfaced.service`,
+`hyprshelld-bard.service`, `hyprshelld-launcherd.service`, `hyprshelld-surfaced.service`,
 `hyprshelld-configd.service`, `hyprshelld-componentd.service`,
 `hyprshelld-compositord.service`, `hyprshelld-searchd.service`, and
 `hyprshelld-colord.service`. Success means systemd accepted the job.

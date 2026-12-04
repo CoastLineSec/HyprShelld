@@ -2433,6 +2433,7 @@ ApplicationWindow {
                     searchState: shellRuntimeStatus.searchState
                     colorState: shellRuntimeStatus.colorState
                     barState: shellRuntimeStatus.barState
+                    launcherState: shellRuntimeStatus.launcherState
                     surfaceState: shellRuntimeStatus.surfaceState
 
                     onRestartRequested: unitName => {

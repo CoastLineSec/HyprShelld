@@ -62,7 +62,7 @@ set(preinstalled_obsolete_files
 foreach(name IN LISTS shell_bus_names)
     list(APPEND preinstalled_obsolete_files "${STAGE_DIRECTORY}${INSTALL_DATADIR}/dbus-1/services/${name}.service")
 endforeach()
-foreach(asset IN LISTS moved_bar_assets)
+foreach(asset IN ITEMS ${moved_bar_assets} LauncherSurface.qml LauncherSurfaceRouter.qml)
     list(APPEND preinstalled_obsolete_files "${STAGE_DIRECTORY}${INSTALL_DATADIR}/hyprshelld/surfaced/${asset}")
 endforeach()
 foreach(path IN LISTS preinstalled_obsolete_files)
@@ -175,6 +175,7 @@ set(required_files
     "${systemd_root}/hyprshelld-email.service"
     "${systemd_root}/hyprshelld-emaild.service"
     "${systemd_root}/hyprshelld-bard.service"
+    "${systemd_root}/hyprshelld-launcherd.service"
     "${systemd_root}/hyprshelld-surfaced.service"
     "${systemd_root}/hyprshelld-hyprpaper.service"
     "${systemd_root}/hyprshelld-lock.service"
@@ -226,13 +227,14 @@ set(required_files
     "${data_root}/hyprshelld/schemas/hyprland/v2/source-manifest.schema.json"
     "${data_root}/hyprshelld/bard/shell.qml"
     "${data_root}/hyprshelld/bard/LauncherRequest.qml"
+    "${data_root}/hyprshelld/launcherd/shell.qml"
     "${data_root}/hyprshelld/surfaced/shell.qml"
     "${data_root}/hyprshelld/surfaced/ColorPickerSurface.qml"
     "${data_root}/hyprshelld/surfaced/WallpaperTransitionRouter.qml"
     "${data_root}/hyprshelld/surfaced/WallpaperTransitionSurface.qml"
     "${data_root}/hyprshelld/surfaced/WallpaperTransitionRouting.js"
-    "${data_root}/hyprshelld/surfaced/LauncherSurface.qml"
-    "${data_root}/hyprshelld/surfaced/LauncherSurfaceRouter.qml"
+    "${data_root}/hyprshelld/launcherd/LauncherSurface.qml"
+    "${data_root}/hyprshelld/launcherd/LauncherSurfaceRouter.qml"
     "${qml_root}/HyprShelld/Client/qmldir"
     "${qml_root}/HyprShelld/Client/hyprshelld-client.qmltypes"
     "${qml_root}/HyprShelld/Client/libhyprshelld-clientplugin.so"
@@ -267,7 +269,7 @@ foreach(path IN LISTS required_files)
     endif()
 endforeach()
 
-foreach(shell IN ITEMS bard surfaced)
+foreach(shell IN ITEMS bard launcherd surfaced)
     file(STRINGS "${data_root}/hyprshelld/${shell}/shell.qml" shell_id REGEX "^//@ pragma ShellId ")
     if(NOT shell_id STREQUAL "//@ pragma ShellId hyprshelld-${shell}")
         message(FATAL_ERROR "Staged ${shell} must declare its own Quickshell runtime ID: ${shell_id}")

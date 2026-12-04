@@ -5,9 +5,6 @@
 
 pragma ComponentBehavior: Bound
 
-// Quickshell 0.3's Hyprland tooling metadata is missing its dependency on
-// the module that provides PostReloadHook.
-// qmllint disable import
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland

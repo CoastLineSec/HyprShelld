@@ -5,13 +5,9 @@
 
 pragma ComponentBehavior: Bound
 
-// Quickshell 0.3's Hyprland GlobalShortcut tooling metadata references its
-// PostReloadHook base without declaring that cross-module dependency.
-// qmllint disable import
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
-import Quickshell.Io
 import HyprShelld.Client
 import HyprShelld.UI
 
@@ -59,37 +55,6 @@ ShellRoot {
             ? String(Hyprland.focusedMonitor.name || "")
             : ""
 
-    Component.onDestruction: {
-        LauncherController.endSession();
-        SearchdController.endSession();
-    }
-
-    LauncherSurfaceRouter {
-        id: launcherSurfaceRouter
-
-        availableOutputNames: root.availableOutputNames
-        focusedOutputName: root.focusedOutputName
-        defaultSurfaceMode: ConfigClient.searchDefaultSurfaceMode
-
-        onOpened: {
-            LauncherController.beginSession();
-            SearchdController.beginSession();
-        }
-        onClosed: {
-            LauncherController.endSession();
-            SearchdController.endSession();
-        }
-    }
-
-    Binding {
-        target: SearchdController
-        property: "applicationResultsEnabled"
-        value: ConfigClient.searchApplicationResultsEnabled
-    }
-
-    // Quickshell exports this through Quickshell.Hyprland at runtime, but its
-    // 0.3 tooling metadata does not resolve the re-export for qmllint.
-    // qmllint disable unresolved-type
     GlobalShortcut {
         appid: "hyprshelld"
         name: "lock"
@@ -101,75 +66,5 @@ ShellRoot {
         name: "color-picker"
         description: qsTr("Open the color picker")
         onPressed: root.toggleColorPicker()
-    }
-    GlobalShortcut {
-        appid: "hyprshelld"
-        name: "launcher"
-        description: qsTr("Open the default Searchd interface")
-
-        onPressed: launcherSurfaceRouter.toggle(root.focusedOutputName)
-    }
-
-    GlobalShortcut {
-        appid: "hyprshelld"
-        name: "full-launcher"
-        description: qsTr("Open the Searchd Full launcher")
-
-        onPressed: launcherSurfaceRouter.toggleMode(
-            root.focusedOutputName,
-            "full-launcher"
-        )
-    }
-
-    GlobalShortcut {
-        appid: "hyprshelld"
-        name: "search-bar"
-        description: qsTr("Open the Searchd Search bar")
-
-        onPressed: launcherSurfaceRouter.toggleMode(
-            root.focusedOutputName,
-            "search-bar"
-        )
-    }
-    // qmllint enable unresolved-type
-
-    Connections {
-        target: LauncherController
-
-        function onActivationAccepted(desktopId, actionId) {
-            launcherSurfaceRouter.dismiss("activation-accepted");
-        }
-    }
-
-    Connections {
-        target: SearchdController
-
-        function onActivationAccepted(resultId, resultKind, actionId) {
-            launcherSurfaceRouter.dismiss("activation-accepted");
-        }
-    }
-
-    IpcHandler {
-        target: "launcher"
-
-        function toggle(outputName: string): bool {
-            return launcherSurfaceRouter.toggleOutput(outputName);
-        }
-    }
-
-    Variants {
-        model: Quickshell.screens
-
-        LauncherSurface {
-            id: launcherSurface
-
-            presented: launcherSurfaceRouter.presented
-                && launcherSurface.outputName
-                    === launcherSurfaceRouter.targetOutputName
-            surfaceMode: launcherSurfaceRouter.surfaceMode
-
-            onDismissRequested: reason =>
-                launcherSurfaceRouter.dismiss(reason)
-        }
     }
 }

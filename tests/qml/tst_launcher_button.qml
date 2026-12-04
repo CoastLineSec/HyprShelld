@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Window
+import QtQuick.Controls
 import QtTest
 import HyprShelld.UI
 
@@ -70,6 +71,28 @@ TestCase {
         compare(requestSpy.count, 2);
 
         window.destroy();
+    }
+
+    function test_stationaryPointerCanActivateButtonWithTooltipOpen() {
+        const window = createTemporaryObject(buttonWindowComponent, testCase, { height: 42 });
+        verify(window !== null);
+        const button = window.launcherButton;
+        button.y = 1;
+        const control = findChild(button, "launcherButtonControl");
+        verify(control !== null);
+        verify(waitForRendering(control));
+        requestSpy.target = button;
+
+        mouseMove(control, 20, 20);
+        tryCompare(control, "hovered", true);
+        const tooltip = Array.from(control.data).find(item => item instanceof ToolTip)
+            || control.ToolTip.toolTip;
+        tryCompare(tooltip, "opened", true, 3000);
+
+        mouseClick(control, 20, 20);
+        compare(requestSpy.count, 1);
+        mouseClick(control, 20, 20);
+        compare(requestSpy.count, 2);
     }
 
     function test_disabledButtonCannotRequestLauncher() {

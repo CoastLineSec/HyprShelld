@@ -296,7 +296,7 @@ add_test(
         "${CMAKE_CURRENT_SOURCE_DIR}/quickshell_launcher_ipc_test.py"
         --quickshell "${QUICKSHELL_EXECUTABLE}"
         --bard-source "${PROJECT_SOURCE_DIR}/src/bard"
-        --surfaced-source "${PROJECT_SOURCE_DIR}/src/surfaced"
+        --launcherd-source "${PROJECT_SOURCE_DIR}/src/launcherd"
 )
 set_tests_properties(quickshell-launcher-ipc PROPERTIES TIMEOUT 25)
 
@@ -410,6 +410,39 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/WorkspaceSwitcherSettings.qml"
 )
 
+# The static checker needs two declarations missing from Quickshell 0.3.x.
+# Use the installed type descriptions and scope each correction to its module.
+function(add_quickshell_lint_metadata submodule typeinfo affected_types existing_declaration declaration)
+    set(module_dir "Quickshell/${submodule}")
+    set(source_dir "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}/${module_dir}")
+    if(NOT EXISTS "${source_dir}/${typeinfo}.qmltypes")
+        return()
+    endif()
+
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${source_dir}/qmldir" "${source_dir}/${typeinfo}.qmltypes")
+    file(READ "${source_dir}/qmldir" qmldir)
+    file(READ "${source_dir}/${typeinfo}.qmltypes" types)
+    if(NOT types MATCHES "${affected_types}" OR qmldir MATCHES "${existing_declaration}")
+        return()
+    endif()
+
+    set(import_root "${CMAKE_CURRENT_BINARY_DIR}/lint-imports/${typeinfo}")
+    set(output_dir "${import_root}/${module_dir}")
+    configure_file("${source_dir}/${typeinfo}.qmltypes" "${output_dir}/${typeinfo}.qmltypes" COPYONLY)
+    file(CONFIGURE OUTPUT "${output_dir}/qmldir" CONTENT "${qmldir}\n${declaration}\n" @ONLY)
+    set(quickshell_lint_import_args ${quickshell_lint_import_args} -I "${import_root}" PARENT_SCOPE)
+endfunction()
+
+if(Qt6_VERSION VERSION_GREATER_EQUAL "6.12.1")
+    # Qt now resolves the umbrella module's version before following its re-exports.
+    add_quickshell_lint_metadata("Hyprland" "quickshell-hyprland"
+        "Module[ \t\r\n]*[{][ \t\r\n]*[}][ \t\r\n]*$" "(^|\n)export[ \t]" "export 0.0")
+endif()
+# GlobalShortcut's C++ base class PostReloadHook is described by the core module.
+add_quickshell_lint_metadata("Hyprland/_GlobalShortcuts" "quickshell-hyprland-global-shortcuts"
+    "prototype: \"PostReloadHook\"" "(^|\n)depends[ \t]+Quickshell([ \t\r\n]|$)" "depends Quickshell")
+
 add_test(
     NAME surfaced-qml-lint
     COMMAND
@@ -419,18 +452,20 @@ add_test(
         --bare
         -I
         "${QT_QML_OUTPUT_DIRECTORY}"
+        ${quickshell_lint_import_args}
         -I
         "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}"
         "${PROJECT_SOURCE_DIR}/src/bard/shell.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/LauncherRequest.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/shell.qml"
+        "${PROJECT_SOURCE_DIR}/src/launcherd/shell.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/ColorPickerSurface.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/WallpaperTransitionRouter.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/WallpaperTransitionRouting.js"
         "${PROJECT_SOURCE_DIR}/src/surfaced/WallpaperTransitionSurface.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/BarSurface.qml"
-        "${PROJECT_SOURCE_DIR}/src/surfaced/LauncherSurface.qml"
-        "${PROJECT_SOURCE_DIR}/src/surfaced/LauncherSurfaceRouter.qml"
+        "${PROJECT_SOURCE_DIR}/src/launcherd/LauncherSurface.qml"
+        "${PROJECT_SOURCE_DIR}/src/launcherd/LauncherSurfaceRouter.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/HyprlandWorkspaceSource.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/HyprlandSocketRequest.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/HyprlandEventStream.qml"
@@ -2977,6 +3012,7 @@ target_compile_definitions(
         HYPRSHELLD_INSTALL_EMAIL="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-email"
         HYPRSHELLD_INSTALL_EMAILD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-emaild"
         HYPRSHELLD_INSTALL_BARD="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/bard"
+        HYPRSHELLD_INSTALL_LAUNCHERD="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/launcherd"
         HYPRSHELLD_INSTALL_SURFACED="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/surfaced"
         HYPRSHELLD_INSTALL_QML="${HYPRSHELLD_INSTALL_QML_DIRECTORY}"
         HYPRSHELLD_QUICKSHELL_EXECUTABLE="${QUICKSHELL_EXECUTABLE}"
@@ -3031,6 +3067,7 @@ add_test(
         "-DHYPRPAPER_EXECUTABLE=${HYPRPAPER_EXECUTABLE}"
         "-DQUICKSHELL_EXECUTABLE=${QUICKSHELL_EXECUTABLE}"
         "-DBARD_DIRECTORY=${PROJECT_SOURCE_DIR}/src/bard"
+        "-DLAUNCHERD_DIRECTORY=${PROJECT_SOURCE_DIR}/src/launcherd"
         "-DSURFACED_DIRECTORY=${PROJECT_SOURCE_DIR}/src/surfaced"
         -P
         "${CMAKE_CURRENT_SOURCE_DIR}/verify_systemd_units.cmake"

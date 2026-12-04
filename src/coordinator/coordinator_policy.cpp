@@ -12,6 +12,7 @@ const QStringList &CoordinatorPolicy::allowedUnits()
         QStringLiteral("hyprshelld-colord.service"),
         QStringLiteral("hyprshelld-surfaced.service"),
         QStringLiteral("hyprshelld-bard.service"),
+        QStringLiteral("hyprshelld-launcherd.service"),
     };
     return units;
 }

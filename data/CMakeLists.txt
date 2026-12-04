@@ -34,6 +34,7 @@ set(
     hyprshelld-email.service.in
     hyprshelld-emaild.service.in
     hyprshelld-bard.service.in
+    hyprshelld-launcherd.service.in
     hyprshelld-surfaced.service.in
     hyprshelld-hyprpaper.service.in
     hyprshelld-lock.service.in

@@ -11,8 +11,8 @@ class QTimer;
 
 namespace HyprShelld {
 
-// Opens Searchd's two surfaced-owned interfaces through the exact Hyprland
-// global shortcuts registered by hyprshelld-surfaced. No caller-provided
+// Opens Searchd's two launcher interfaces through the exact Hyprland
+// global shortcuts registered by hyprshelld-launcherd. No caller-provided
 // dispatcher, command, or argument crosses this boundary.
 class SearchdSurfaceController final : public QObject {
   Q_OBJECT
