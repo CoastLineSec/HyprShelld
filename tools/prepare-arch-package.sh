@@ -30,7 +30,7 @@ tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
     --transform='s,^,hyprshelld-source/,' \
     -czf "$package_stage/hyprshelld-source.tar.gz" \
     -C "$source_root" \
-    CMakeLists.txt CMakePresets.json README.md data docs interfaces src tests tools packaging
+    CMakeLists.txt CMakePresets.json README.md data docs interfaces src tests tools packaging third_party
 
 snapshot_sha=$(sha256sum -- "$package_stage/hyprshelld-source.tar.gz")
 snapshot_sha=${snapshot_sha%% *}
