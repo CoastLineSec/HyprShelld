@@ -109,7 +109,11 @@ or arbitrary URL template exists.
 The default managed shortcut ID is `hyprshelld.default.shell.launcher`; it emits
 `hyprshelld:launcher` and participates in the same sparse default/override/
 disable/reset layers as other managed shortcuts. The surface also registers
-`hyprshelld:full-launcher` and `hyprshelld:search-bar`. Lua Hyprland dispatch
-uses one closed `hl.dsp.global(...)` expression, not legacy `dispatch global`.
+`hyprshelld:full-launcher` and `hyprshelld:search-bar`. Before opening a mode,
+Settings checks for a unique shell registration and reads the active configuration
+provider from `hyprctl -j status`. It dispatches a fixed `hl.dsp.global(...)`
+expression on Lua or a fixed `global NAME` command on Hyprlang. Settings reports
+acceptance only when Hyprland replies `ok`. Unrelated portal hotkeys may coexist
+with the shell's registrations.
 See the [surface controller](../../src/qml/HyprShelld/Client/searchd_surface_controller.cpp)
 and [shortcut layers](hyprland-keybinding-layers.md).

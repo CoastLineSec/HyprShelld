@@ -61,6 +61,7 @@ private:
   enum class ProcessStage {
     None,
     RegistrationCheck,
+    ProviderCheck,
     Dispatch,
   };
 
@@ -69,6 +70,7 @@ private:
   void handleProcessFinished(int exitCode, bool normalExit);
   void readStandardOutput();
   [[nodiscard]] bool registrationIncludesActiveShortcut();
+  void dispatchActiveShortcut();
   void finishSuccess();
   void finishFailure(const QString &message);
   void setState(bool busy, const QString &pendingSurfaceMode,

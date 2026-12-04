@@ -1,7 +1,6 @@
 #include "searchd_surface_controller.h"
 
 #include <QFile>
-#include <QProcess>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -39,10 +38,13 @@ class SearchdSurfaceControllerTest final : public QObject {
 private slots:
   void init();
   void cleanup();
+  void dispatchesOnlyTheTwoClosedSurfaceActions_data();
   void dispatchesOnlyTheTwoClosedSurfaceActions();
-  void fakeRejectsLegacyDispatchSyntax();
   void rejectsAnOverlappingRequest();
+  void reportsARejectedDispatchAndRecovers_data();
   void reportsARejectedDispatchAndRecovers();
+  void rejectsUnknownConfigurationProviders_data();
+  void rejectsUnknownConfigurationProviders();
   void reportsAMissingShortcutWithoutDispatching();
   void rejectsMalformedShortcutData_data();
   void rejectsMalformedShortcutData();
@@ -88,12 +90,23 @@ if [ "$1" = "-j" ] && [ "$2" = "globalshortcuts" ] && [ "$#" -eq 2 ]; then
     exit "${SEARCHD_SURFACE_TEST_PREFLIGHT_EXIT:-0}"
 fi
 
+provider="${SEARCHD_SURFACE_TEST_PROVIDER:-lua}"
+if [ "$1" = "-j" ] && [ "$2" = "status" ] && [ "$#" -eq 2 ]; then
+    if [ "${SEARCHD_SURFACE_TEST_STATUS_JSON+x}" ]; then
+        printf '%s\n' "$SEARCHD_SURFACE_TEST_STATUS_JSON"
+    else
+        printf '{"configProvider":"%s","backend":"drm"}\n' "$provider"
+    fi
+    exit 0
+fi
+
 if [ "$1" != "dispatch" ] || [ "$#" -ne 2 ]; then
     exit 7
 fi
-case "$2" in
-    'hl.dsp.global("hyprshelld:full-launcher")'|'hl.dsp.global("hyprshelld:search-bar")') ;;
-    *) exit 7 ;;
+case "$provider|$2" in
+    'lua|hl.dsp.global("hyprshelld:full-launcher")'|'lua|hl.dsp.global("hyprshelld:search-bar")') ;;
+    'hyprlang|global hyprshelld:full-launcher'|'hyprlang|global hyprshelld:search-bar') ;;
+    *) printf '%s\n' 'Invalid dispatcher'; exit 0 ;;
 esac
 
 delay="${SEARCHD_SURFACE_TEST_DISPATCH_DELAY:-0}"
@@ -102,6 +115,7 @@ if [ "$delay" = "forever" ]; then
 elif [ "$delay" != "0" ]; then
     sleep "$delay"
 fi
+printf '%s\n' "${SEARCHD_SURFACE_TEST_DISPATCH_OUTPUT-ok}"
 exit "${SEARCHD_SURFACE_TEST_DISPATCH_EXIT:-0}"
 )"));
   qputenv("SEARCHD_SURFACE_TEST_LOG", logPath_.toUtf8());
@@ -121,8 +135,11 @@ void SearchdSurfaceControllerTest::cleanup() {
   qunsetenv("SEARCHD_SURFACE_TEST_PREFLIGHT_DELAY");
   qunsetenv("SEARCHD_SURFACE_TEST_PREFLIGHT_EXIT");
   qunsetenv("SEARCHD_SURFACE_TEST_PREFLIGHT_OUTPUT_MODE");
+  qunsetenv("SEARCHD_SURFACE_TEST_PROVIDER");
+  qunsetenv("SEARCHD_SURFACE_TEST_STATUS_JSON");
   qunsetenv("SEARCHD_SURFACE_TEST_DISPATCH_DELAY");
   qunsetenv("SEARCHD_SURFACE_TEST_DISPATCH_EXIT");
+  qunsetenv("SEARCHD_SURFACE_TEST_DISPATCH_OUTPUT");
   directory_.reset();
 }
 
@@ -132,7 +149,38 @@ SearchdSurfaceControllerTest::options(const int timeoutMilliseconds) const {
           .timeoutMilliseconds = timeoutMilliseconds};
 }
 
+void SearchdSurfaceControllerTest::dispatchesOnlyTheTwoClosedSurfaceActions_data() {
+  QTest::addColumn<QByteArray>("provider");
+  QTest::addColumn<bool>("includePortalHotkey");
+  QTest::addColumn<QString>("fullLauncherDispatch");
+  QTest::addColumn<QString>("searchBarDispatch");
+
+  const auto luaFull = QStringLiteral("dispatch hl.dsp.global(\"hyprshelld:full-launcher\")");
+  const auto luaSearch = QStringLiteral("dispatch hl.dsp.global(\"hyprshelld:search-bar\")");
+  QTest::newRow("0.56-lua") << QByteArray("lua") << false << luaFull << luaSearch;
+  QTest::newRow("0.56-hyprlang")
+      << QByteArray("hyprlang") << false
+      << QStringLiteral("dispatch global hyprshelld:full-launcher")
+      << QStringLiteral("dispatch global hyprshelld:search-bar");
+  QTest::newRow("0.57-mixed-shortcut-protocols")
+      << QByteArray("lua") << true << luaFull << luaSearch;
+}
+
 void SearchdSurfaceControllerTest::dispatchesOnlyTheTwoClosedSurfaceActions() {
+  QFETCH(QByteArray, provider);
+  QFETCH(bool, includePortalHotkey);
+  QFETCH(QString, fullLauncherDispatch);
+  QFETCH(QString, searchBarDispatch);
+  qputenv("SEARCHD_SURFACE_TEST_PROVIDER", provider);
+  if (includePortalHotkey) {
+    auto shortcuts = qgetenv("SEARCHD_SURFACE_TEST_SHORTCUTS_JSON");
+    shortcuts.chop(1);
+    shortcuts.append(R"(,{"name":"org.example.Recorder:ALT+R","description":"Record","app_id":"org.example.Recorder","trigger":"ALT+R"})");
+    shortcuts.append(R"(,{"name":":ALT+F12","description":"Anonymous","app_id":"","trigger":"ALT+F12"})");
+    shortcuts.append(R"(,{"name":"org.example.Recorder:","description":"Unlabelled","app_id":"org.example.Recorder","trigger":""}])");
+    qputenv("SEARCHD_SURFACE_TEST_SHORTCUTS_JSON", shortcuts);
+  }
+
   HyprShelld::SearchdSurfaceController controller(options());
   QSignalSpy accepted(&controller,
                       &HyprShelld::SearchdSurfaceController::openAccepted);
@@ -151,7 +199,8 @@ void SearchdSurfaceControllerTest::dispatchesOnlyTheTwoClosedSurfaceActions() {
   QCOMPARE(readLines(logPath_),
            QStringList({
                QStringLiteral("-j globalshortcuts"),
-               QStringLiteral("dispatch hl.dsp.global(\"hyprshelld:full-launcher\")"),
+               QStringLiteral("-j status"),
+               fullLauncherDispatch,
            }));
 
   QVERIFY(controller.openSearchBar());
@@ -161,24 +210,13 @@ void SearchdSurfaceControllerTest::dispatchesOnlyTheTwoClosedSurfaceActions() {
   QCOMPARE(readLines(logPath_),
            QStringList({
                QStringLiteral("-j globalshortcuts"),
-               QStringLiteral("dispatch hl.dsp.global(\"hyprshelld:full-launcher\")"),
+               QStringLiteral("-j status"),
+               fullLauncherDispatch,
                QStringLiteral("-j globalshortcuts"),
-               QStringLiteral("dispatch hl.dsp.global(\"hyprshelld:search-bar\")"),
+               QStringLiteral("-j status"),
+               searchBarDispatch,
            }));
   QCOMPARE(failed.count(), 0);
-}
-
-void SearchdSurfaceControllerTest::fakeRejectsLegacyDispatchSyntax() {
-  for (const auto &shortcut : {QStringLiteral("hyprshelld:full-launcher"),
-                               QStringLiteral("hyprshelld:search-bar")}) {
-    QProcess process;
-    process.start(executablePath_,
-                  {QStringLiteral("dispatch"), QStringLiteral("global"),
-                   shortcut});
-    QVERIFY(process.waitForFinished(1000));
-    QCOMPARE(process.exitStatus(), QProcess::NormalExit);
-    QCOMPARE(process.exitCode(), 7);
-  }
 }
 
 void SearchdSurfaceControllerTest::rejectsAnOverlappingRequest() {
@@ -194,12 +232,24 @@ void SearchdSurfaceControllerTest::rejectsAnOverlappingRequest() {
   QCOMPARE(readLines(logPath_),
            QStringList({
                QStringLiteral("-j globalshortcuts"),
+               QStringLiteral("-j status"),
                QStringLiteral("dispatch hl.dsp.global(\"hyprshelld:full-launcher\")"),
            }));
 }
 
+void SearchdSurfaceControllerTest::reportsARejectedDispatchAndRecovers_data() {
+  QTest::addColumn<QByteArray>("exitCode");
+  QTest::addColumn<QByteArray>("reply");
+  QTest::newRow("failure-exit") << QByteArray("17") << QByteArray("error: syntax");
+  QTest::newRow("zero-exit-rejection") << QByteArray("0") << QByteArray("Invalid dispatcher");
+  QTest::newRow("zero-exit-no-reply") << QByteArray("0") << QByteArray("");
+}
+
 void SearchdSurfaceControllerTest::reportsARejectedDispatchAndRecovers() {
-  qputenv("SEARCHD_SURFACE_TEST_DISPATCH_EXIT", "17");
+  QFETCH(QByteArray, exitCode);
+  QFETCH(QByteArray, reply);
+  qputenv("SEARCHD_SURFACE_TEST_DISPATCH_EXIT", exitCode);
+  qputenv("SEARCHD_SURFACE_TEST_DISPATCH_OUTPUT", reply);
   HyprShelld::SearchdSurfaceController controller(options());
   QSignalSpy accepted(&controller,
                       &HyprShelld::SearchdSurfaceController::openAccepted);
@@ -208,15 +258,42 @@ void SearchdSurfaceControllerTest::reportsARejectedDispatchAndRecovers() {
 
   QVERIFY(controller.openFullLauncher());
   QTRY_COMPARE_WITH_TIMEOUT(failed.count(), 1, 2000);
+  QCOMPARE(accepted.count(), 0);
   QCOMPARE(failed.at(0).at(0).toString(), QStringLiteral("full-launcher"));
   QCOMPARE(controller.errorText(),
            QStringLiteral("Hyprland rejected the request."));
 
   qputenv("SEARCHD_SURFACE_TEST_DISPATCH_EXIT", "0");
+  qputenv("SEARCHD_SURFACE_TEST_DISPATCH_OUTPUT", "ok");
   QVERIFY(controller.openSearchBar());
   QVERIFY(controller.errorText().isEmpty());
   QTRY_COMPARE_WITH_TIMEOUT(accepted.count(), 1, 2000);
   QVERIFY(controller.errorText().isEmpty());
+}
+
+void SearchdSurfaceControllerTest::rejectsUnknownConfigurationProviders_data() {
+  QTest::addColumn<QByteArray>("status");
+  QTest::newRow("unknown-request") << QByteArray("unknown request");
+  QTest::newRow("wrong-type") << QByteArray(R"({"configProvider": 2})");
+  QTest::newRow("unknown-provider") << QByteArray(R"({"configProvider": "other"})");
+}
+
+void SearchdSurfaceControllerTest::rejectsUnknownConfigurationProviders() {
+  QFETCH(QByteArray, status);
+  qputenv("SEARCHD_SURFACE_TEST_STATUS_JSON", status);
+  HyprShelld::SearchdSurfaceController controller(options());
+  QSignalSpy accepted(&controller,
+                      &HyprShelld::SearchdSurfaceController::openAccepted);
+  QSignalSpy failed(&controller,
+                    &HyprShelld::SearchdSurfaceController::openFailed);
+
+  QVERIFY(controller.openFullLauncher());
+  QTRY_COMPARE_WITH_TIMEOUT(failed.count(), 1, 2000);
+  QCOMPARE(accepted.count(), 0);
+  QCOMPARE(controller.errorText(),
+           QStringLiteral("Hyprland returned invalid configuration provider information."));
+  QCOMPARE(readLines(logPath_),
+           (QStringList{QStringLiteral("-j globalshortcuts"), QStringLiteral("-j status")}));
 }
 
 void SearchdSurfaceControllerTest::reportsAMissingShortcutWithoutDispatching() {
@@ -267,6 +344,18 @@ void SearchdSurfaceControllerTest::rejectsMalformedShortcutData_data() {
       << QByteArray(
              R"([{"name":"hyprshelld:full-launcher","description":"One"},{"name":"hyprshelld:full-launcher","description":"Two"}])")
       << QStringLiteral("Hyprland returned a duplicate Searchd shortcut.");
+  QTest::newRow("bad-portal-hotkey")
+      << QByteArray(R"([{"name":"recorder:record","description":"Record","app_id":"recorder","trigger":true}])")
+      << invalidInformation;
+  QTest::newRow("bad-portal-app-id")
+      << QByteArray(R"([{"name":":ALT+F12","description":"Record","app_id":null,"trigger":"ALT+F12"}])")
+      << invalidInformation;
+  QTest::newRow("portal-cannot-register-product-shortcut")
+      << QByteArray(R"([{"name":"hyprshelld:full-launcher","description":"Open","app_id":"hyprshelld","trigger":"full-launcher"}])")
+      << QStringLiteral("Hyprland returned an ambiguous Searchd shortcut.");
+  QTest::newRow("portal-collides-with-product-shortcut")
+      << QByteArray(R"([{"name":"hyprshelld:full-launcher","description":"Open"},{"name":"hyprshelld:full-launcher","description":"Open","app_id":"hyprshelld","trigger":"full-launcher"}])")
+      << QStringLiteral("Hyprland returned an ambiguous Searchd shortcut.");
 }
 
 void SearchdSurfaceControllerTest::rejectsMalformedShortcutData() {
@@ -362,6 +451,7 @@ void SearchdSurfaceControllerTest::terminatesATimedOutDispatch() {
   QCOMPARE(readLines(logPath_),
            QStringList({
                QStringLiteral("-j globalshortcuts"),
+               QStringLiteral("-j status"),
                QStringLiteral("dispatch hl.dsp.global(\"hyprshelld:search-bar\")"),
            }));
 }
