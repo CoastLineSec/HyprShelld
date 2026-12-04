@@ -1,7 +1,8 @@
 [Unit]
 Description=HyprShelld color palette service
 PartOf=hyprshelld.target graphical-session.target
-After=graphical-session.target
+Requisite=graphical-session.target hyprshelld.service
+After=graphical-session.target hyprshelld.service
 StartLimitIntervalSec=30s
 StartLimitBurst=5
 

@@ -82,9 +82,25 @@ ApplicationWindow {
         ComponentConfigClient.catalogDigest, ComponentConfigClient.snapshot)
     readonly property int failedComponentCount: shellHealthWarning.failedComponentCount
     readonly property string desktopStatusText: {
+        if (shellRuntimeStatus.available) {
+            if (shellRuntimeStatus.targetState === "inactive")
+                return qsTr("Desktop services stopped");
+            if (shellRuntimeStatus.targetState === "deactivating")
+                return qsTr("Stopping desktop services…");
+            if (shellRuntimeStatus.targetState === "activating")
+                return qsTr("Starting desktop services…");
+        }
         if (CoordinatorClient.available) {
-            if (CoordinatorClient.healthy)
+            if (CoordinatorClient.healthy) {
+                const services = shellHealthWarning.serviceDetails;
+                if (services.some(row => row.state === "activating" || row.state === "deactivating"))
+                    return qsTr("Updating desktop services…");
+                const stopped = services.filter(row => row.state === "inactive").length;
+                if (stopped > 0)
+                    return stopped === 1 ? qsTr("1 desktop service stopped")
+                        : qsTr("%1 desktop services stopped").arg(stopped);
                 return qsTr("Desktop ready");
+            }
             return failedComponentCount === 1 ? qsTr("1 component failed") : qsTr("%1 components failed").arg(failedComponentCount);
         }
         if (shellRuntimeStatus.busy && !shellRuntimeStatus.available)
@@ -94,13 +110,17 @@ ApplicationWindow {
                 return qsTr("1 component failed");
             if (failedComponentCount > 1)
                 return qsTr("%1 components failed").arg(failedComponentCount);
-            return shellRuntimeStatus.targetState === "inactive" ? qsTr("Desktop services stopped") : qsTr("Health service unavailable");
+            return qsTr("Health service unavailable");
         }
         return qsTr("Status unavailable");
     }
     readonly property color desktopStatusColor: {
+        if (shellHealthWarning.targetQuiescing)
+            return root.palette.placeholderText;
         if (failedComponentCount > 0)
             return ShellTheme.error;
+        if (shellHealthWarning.serviceDetails.some(row => row.state === "inactive"))
+            return root.palette.placeholderText;
         if (CoordinatorClient.available && CoordinatorClient.healthy)
             return ShellTheme.success;
         return ShellTheme.warning;
@@ -794,7 +814,22 @@ ApplicationWindow {
     ShellRuntimeStatus {
         id: shellRuntimeStatus
 
-        active: !CoordinatorClient.available
+        active: root.visible
+    }
+
+    ShellServicesDialog {
+        id: desktopServicesDialog
+
+        parent: Overlay.overlay
+        services: shellHealthWarning.serviceDetails
+        controlsAvailable: CoordinatorClient.available && CoordinatorClient.componentControlsSupported
+            && (!shellRuntimeStatus.available || shellRuntimeStatus.targetState === "active")
+        busy: CoordinatorClient.busy
+        controllingUnit: CoordinatorClient.controllingUnit
+        statusText: root.desktopStatusText
+        errorUnit: CoordinatorClient.lastErrorUnit
+        errorMessage: CoordinatorClient.lastErrorMessage
+        onControlRequested: (unitName, action) => CoordinatorClient.controlComponent(unitName, action)
     }
 
     RowLayout {
@@ -2305,17 +2340,27 @@ ApplicationWindow {
                     }
                 }
 
-                Rectangle {
+                Button {
+                    id: desktopStatusButton
+
+                    objectName: "desktopStatusButton"
                     Layout.fillWidth: true
                     Layout.preferredHeight: 48
-                    radius: 12
-                    color: Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.04)
-                    border.color: root.palette.mid
+                    leftPadding: 14
+                    rightPadding: 14
+                    hoverEnabled: true
+                    Accessible.name: qsTr("Desktop services")
+                    Accessible.description: root.desktopStatusText
+                    onClicked: desktopServicesDialog.open()
 
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 14
-                        anchors.rightMargin: 14
+                    background: Rectangle {
+                        radius: 12
+                        color: desktopStatusButton.hovered ? ShellTheme.surfaceHover
+                            : Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.04)
+                        border.color: desktopStatusButton.activeFocus ? root.palette.highlight : root.palette.mid
+                    }
+
+                    contentItem: RowLayout {
                         spacing: 9
 
                         Rectangle {
@@ -2331,6 +2376,12 @@ ApplicationWindow {
                             color: root.palette.placeholderText
                             font.pixelSize: 12
                             elide: Text.ElideRight
+                        }
+
+                        Label {
+                            text: "›"
+                            color: root.palette.placeholderText
+                            Accessible.ignored: true
                         }
                     }
                 }
@@ -2365,10 +2416,12 @@ ApplicationWindow {
                     coordinatorAvailable: CoordinatorClient.available
                     coordinatorHealthy: CoordinatorClient.healthy
                     coordinatorFailedUnits: CoordinatorClient.failedUnits
+                    coordinatorComponentStates: CoordinatorClient.componentStates
                     restartBusy: CoordinatorClient.busy
                     restartingUnit: CoordinatorClient.restartingUnit
                     restartErrorUnit: CoordinatorClient.lastErrorUnit
-                    restartError: CoordinatorClient.lastErrorMessage
+                    restartError: CoordinatorClient.lastErrorName.endsWith(".ControlFailed")
+                        ? "" : CoordinatorClient.lastErrorMessage
                     fallbackActive: shellRuntimeStatus.active
                     fallbackAvailable: shellRuntimeStatus.available
                     fallbackBusy: shellRuntimeStatus.busy

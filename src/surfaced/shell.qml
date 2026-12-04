@@ -50,8 +50,15 @@ ShellRoot {
     property string failureNoticeScreenName: ""
     property string failureNoticeText: ""
     property bool coordinatorFailureLatched: false
-    readonly property bool shellDegraded: coordinatorFailureLatched
-        || !CoordinatorClient.healthy
+    readonly property bool targetQuiescing: shellRuntimeStatus.available
+        && (shellRuntimeStatus.targetState === "inactive"
+            || shellRuntimeStatus.targetState === "deactivating")
+    readonly property int stoppedComponentCount: CoordinatorClient.available
+        ? Object.keys(CoordinatorClient.componentStates).filter(unit =>
+            unit !== root.surfacedUnitName && CoordinatorClient.componentStates[unit] === "inactive").length
+        : 0
+    readonly property bool shellDegraded: !targetQuiescing && (
+        coordinatorFailureLatched || !CoordinatorClient.healthy || stoppedComponentCount > 0)
     readonly property string healthSummary: {
         if (coordinatorFailureLatched && !CoordinatorClient.healthy)
             return qsTr("Multiple HyprShelld components need attention.");
@@ -59,6 +66,9 @@ ShellRoot {
             return qsTr("Shell health needs attention.");
         if (CoordinatorClient.failureSummary.length > 0)
             return CoordinatorClient.failureSummary;
+        if (stoppedComponentCount > 0)
+            return stoppedComponentCount === 1 ? qsTr("1 desktop service stopped")
+                : qsTr("%1 desktop services stopped").arg(stoppedComponentCount);
         return CoordinatorClient.healthy
             ? ""
             : qsTr("A HyprShelld component needs attention.");
@@ -101,8 +111,8 @@ ShellRoot {
     }
 
     function hasDisplayableFailure() {
-        return root.coordinatorFailureLatched
-            || root.containsDisplayableFailure(CoordinatorClient.failedUnits);
+        return !root.targetQuiescing && (root.coordinatorFailureLatched
+            || root.containsDisplayableFailure(CoordinatorClient.failedUnits));
     }
 
     function setCoordinatorFailureLatched(failed) {
@@ -121,8 +131,10 @@ ShellRoot {
     }
 
     function reconcileCoordinatorFailure() {
-        if (CoordinatorClient.available) {
+        if (CoordinatorClient.available || root.targetQuiescing) {
             root.setCoordinatorFailureLatched(false);
+            if (root.targetQuiescing)
+                root.dismissFailureNotice();
             return;
         }
 
@@ -143,7 +155,7 @@ ShellRoot {
     }
 
     function showFailureNotice(summary, newlyFailedUnits) {
-        if (!root.containsDisplayableFailure(newlyFailedUnits))
+        if (root.targetQuiescing || !root.containsDisplayableFailure(newlyFailedUnits))
             return;
 
         const screenName = root.firstScreenName();

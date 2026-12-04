@@ -23,6 +23,9 @@ class CoordinatorClient final : public QObject {
     Q_PROPERTY(bool healthy READ healthy NOTIFY healthyChanged)
     Q_PROPERTY(QStringList failedUnits READ failedUnits NOTIFY failedUnitsChanged)
     Q_PROPERTY(QString failureSummary READ failureSummary NOTIFY failureSummaryChanged)
+    Q_PROPERTY(QVariantMap componentStates READ componentStates NOTIFY componentStatesChanged)
+    Q_PROPERTY(bool componentControlsSupported READ componentControlsSupported NOTIFY componentStatesChanged)
+    Q_PROPERTY(QString controllingUnit READ controllingUnit NOTIFY controllingUnitChanged)
     Q_PROPERTY(QString restartingUnit READ restartingUnit NOTIFY restartingUnitChanged)
     Q_PROPERTY(QString lastErrorUnit READ lastErrorUnit NOTIFY lastErrorChanged)
     Q_PROPERTY(QString lastErrorName READ lastErrorName NOTIFY lastErrorChanged)
@@ -37,12 +40,16 @@ public:
     [[nodiscard]] bool healthy() const;
     [[nodiscard]] QStringList failedUnits() const;
     [[nodiscard]] QString failureSummary() const;
+    [[nodiscard]] QVariantMap componentStates() const { return componentStates_; }
+    [[nodiscard]] bool componentControlsSupported() const { return componentControlsSupported_; }
+    [[nodiscard]] QString controllingUnit() const { return controllingUnit_; }
     [[nodiscard]] QString restartingUnit() const;
     [[nodiscard]] QString lastErrorUnit() const;
     [[nodiscard]] QString lastErrorName() const;
     [[nodiscard]] QString lastErrorMessage() const;
 
     Q_INVOKABLE void restartComponent(const QString &unitName);
+    Q_INVOKABLE void controlComponent(const QString &unitName, const QString &action);
     Q_INVOKABLE void clearError();
 
 signals:
@@ -51,6 +58,8 @@ signals:
     void healthyChanged();
     void failedUnitsChanged();
     void failureSummaryChanged();
+    void componentStatesChanged();
+    void controllingUnitChanged();
     void healthChanged();
     void restartingUnitChanged();
     void lastErrorChanged();
@@ -86,6 +95,7 @@ private:
         quint64 failureEpoch
     );
     void finishRestart(const QString &unitName);
+    void finishControl();
     void setAvailable(bool available);
     void setError(
         const QString &unitName,
@@ -105,6 +115,9 @@ private:
     bool healthy_ = true;
     QStringList failedUnits_;
     QString failureSummary_;
+    QVariantMap componentStates_;
+    bool componentControlsSupported_ = false;
+    QString controllingUnit_;
     QString lastErrorUnit_;
     QString lastErrorName_;
     QString lastErrorMessage_;

@@ -35,10 +35,9 @@ bar**, and see [managed shortcuts](launcher.md#managed-shortcut).
 
 ### Settings opens after the shell was stopped
 
-This is intentional: Settings runs independently and may activate its
-background services. Previously enabled indexing or Night Light may resume.
-It does not automatically restart the bar. See
-[Stop the shell](managing.md#stop-the-shell).
+Settings runs independently. A stopped shell stays stopped when you open its
+status or preferences. Run `hyprshelld-session-start` from your Hyprland session
+to restore shell services. See [Stop the shell](managing.md#stop-the-shell).
 
 ## Desktop health and recovery
 
@@ -78,8 +77,9 @@ Searchd and Colors have their own **Restart** actions when the health service
 is connected. If that service is unavailable, Settings instead shows read-only
 systemd status. You can use the terminal while recovery controls are unavailable.
 
-Inspect the affected service's log first. After addressing its reported cause,
-you can deliberately retry Searchd from a terminal in your desktop session:
+If the whole shell is stopped, run `hyprshelld-session-start` from your Hyprland
+session. If the coordinator is already running, inspect the affected service's
+log. After addressing the cause, you can retry Searchd individually:
 
 ```sh
 systemctl --user reset-failed hyprshelld-searchd.service

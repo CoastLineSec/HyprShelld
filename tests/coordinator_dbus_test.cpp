@@ -412,6 +412,20 @@ public slots:
         announceUnitChange(unitName);
     }
 
+    QDBusObjectPath StartUnit(const QString &unitName, const QString &mode)
+    {
+        callLog_.append(QStringLiteral("start:%1:%2").arg(unitName, mode));
+        setActiveState(unitName, QStringLiteral("active"));
+        return QDBusObjectPath(QStringLiteral("/org/freedesktop/systemd1/job/2"));
+    }
+
+    QDBusObjectPath StopUnit(const QString &unitName, const QString &mode)
+    {
+        callLog_.append(QStringLiteral("stop:%1:%2").arg(unitName, mode));
+        setActiveState(unitName, QStringLiteral("inactive"));
+        return QDBusObjectPath(QStringLiteral("/org/freedesktop/systemd1/job/3"));
+    }
+
     QDBusObjectPath RestartUnit(const QString &unitName, const QString &mode)
     {
         callLog_.append(
@@ -799,7 +813,7 @@ private slots:
             fakeSystemd_.callLog(),
             QStringList({
                 QStringLiteral("reset:%1").arg(unit),
-                QStringLiteral("restart:%1:replace").arg(unit),
+                QStringLiteral("restart:%1:fail").arg(unit),
             })
         );
         QCOMPARE(proxy.failedUnits(), QStringList({unit}));
@@ -820,6 +834,55 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(changedHistory_.size(), 2, 1000);
         QVERIFY(proxy.healthy());
         QVERIFY(proxy.failedUnits().isEmpty());
+    }
+
+    void controlsOnlyOwnedComponentsAndPublishesTheirActualStates()
+    {
+        QVERIFY2(startCoordinator(), qPrintable(processError_));
+        QVERIFY(connectPropertiesSignal());
+        OrgHyprshelldCoordinator1Interface proxy(coordinatorBusName, coordinatorObjectPath, bus_);
+        QVERIFY(proxy.isValid());
+        QCOMPARE(proxy.componentStates().size(), 6);
+        QVERIFY(!proxy.componentStates().contains(QStringLiteral("hyprshelld-lock.service")));
+
+        auto unknown = proxy.ControlComponent(QStringLiteral("hyprshelld-lock.service"), QStringLiteral("stop"));
+        QTRY_VERIFY(unknown.isFinished());
+        QCOMPARE(unknown.error().name(), unknownComponentError);
+        auto invalid = proxy.ControlComponent(surfacedUnit, QStringLiteral("enable"));
+        QTRY_VERIFY(invalid.isFinished());
+        QCOMPARE(invalid.error().name(), QStringLiteral("org.hyprshelld.Coordinator1.Error.InvalidAction"));
+        QVERIFY(fakeSystemd_.callLog().isEmpty());
+
+        for (const auto &action : {QStringLiteral("start"), QStringLiteral("stop"), QStringLiteral("restart")}) {
+            fakeSystemd_.clearCallLog();
+            lastComponentStates_.clear();
+            if (action == QStringLiteral("start")) {
+                fakeSystemd_.setActiveState(surfacedUnit, QStringLiteral("inactive"));
+                QTRY_COMPARE(proxy.componentStates().value(surfacedUnit).toString(), QStringLiteral("inactive"));
+            }
+            auto reply = proxy.ControlComponent(surfacedUnit, action);
+            QTRY_VERIFY(reply.isFinished());
+            QVERIFY2(!reply.isError(), qPrintable(reply.error().message()));
+            QCOMPARE(fakeSystemd_.callLog(), QStringList{action + ":" + surfacedUnit + ":fail"});
+            const auto expected = action == "stop" ? QStringLiteral("inactive")
+                : action == "restart" ? QStringLiteral("activating") : QStringLiteral("active");
+            QTRY_COMPARE(lastComponentStates_.value(surfacedUnit).toString(), expected);
+            QCOMPARE(proxy.componentStates().value(surfacedUnit).toString(), expected);
+        }
+        fakeSystemd_.setRestartFailure(true);
+        auto failed = proxy.ControlComponent(surfacedUnit, QStringLiteral("restart"));
+        QTRY_VERIFY(failed.isFinished());
+        QCOMPARE(failed.error().name(), QStringLiteral("org.hyprshelld.Coordinator1.Error.ControlFailed"));
+
+        fakeSystemd_.clearCallLog();
+        fakeSystemd_.setActiveState(surfacedUnit, QStringLiteral("failed"));
+        QTRY_VERIFY(proxy.failedUnits().contains(surfacedUnit));
+        auto recover = proxy.ControlComponent(surfacedUnit, QStringLiteral("start"));
+        QTRY_VERIFY(recover.isFinished());
+        QVERIFY2(!recover.isError(), qPrintable(recover.error().message()));
+        QCOMPARE(fakeSystemd_.callLog(), QStringList({QStringLiteral("reset:") + surfacedUnit,
+                                                     QStringLiteral("start:") + surfacedUnit + ":fail"}));
+        QTRY_VERIFY(proxy.failedUnits().isEmpty());
     }
 
     void boundsRestartRequestsAndMapsSystemdErrors()
@@ -859,7 +922,7 @@ private slots:
             fakeSystemd_.callLog(),
             QStringList({
                 QStringLiteral("reset:%1").arg(configdUnit),
-                QStringLiteral("restart:%1:replace").arg(configdUnit),
+                QStringLiteral("restart:%1:fail").arg(configdUnit),
             })
         );
         QTest::qWait(50);
@@ -897,7 +960,7 @@ private slots:
             fakeSystemd_.callLog(),
             QStringList({
                 QStringLiteral("reset:%1").arg(configdUnit),
-                QStringLiteral("restart:%1:replace").arg(configdUnit),
+                QStringLiteral("restart:%1:fail").arg(configdUnit),
             })
         );
         QTest::qWait(50);
@@ -916,7 +979,7 @@ private slots:
             fakeSystemd_.callLog(),
             QStringList({
                 QStringLiteral("reset:%1").arg(configdUnit),
-                QStringLiteral("restart:%1:replace").arg(configdUnit),
+                QStringLiteral("restart:%1:fail").arg(configdUnit),
             })
         );
         QCOMPARE(proxy.failedUnits(), QStringList({configdUnit}));
@@ -932,11 +995,17 @@ private slots:
             return;
         }
 
-        changedHistory_.append(changed);
+        if (changed.contains(QStringLiteral("ComponentStates")))
+            lastComponentStates_ = qdbus_cast<QVariantMap>(changed.value(QStringLiteral("ComponentStates")));
+        if (!changed.contains(QStringLiteral("Healthy"))) return;
+        auto health = changed;
+        health.remove(QStringLiteral("ComponentStates"));
+        changedHistory_.append(health);
         invalidatedHistory_.append(invalidated);
     }
 
 private:
+    QVariantMap lastComponentStates_;
     void assertAtomicChange(
         const QVariantMap &changed,
         bool healthy,

@@ -22,6 +22,21 @@
         value="true"/>
     </property>
 
+    <property name="ComponentStates" type="a{sv}" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QVariantMap"/>
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+
+    <!-- The action is start, stop, or restart. A success reply accepts the job.
+         ComponentStates reports subsequent systemd state changes.
+         Errors: org.hyprshelld.Coordinator1.Error.UnknownComponent,
+                 org.hyprshelld.Coordinator1.Error.InvalidAction,
+                 org.hyprshelld.Coordinator1.Error.ControlFailed. -->
+    <method name="ControlComponent">
+      <arg name="unitName" type="s" direction="in"/>
+      <arg name="action" type="s" direction="in"/>
+    </method>
+
     <!--
       Errors:
         org.hyprshelld.Coordinator1.Error.UnknownComponent

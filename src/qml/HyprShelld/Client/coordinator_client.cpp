@@ -2,6 +2,7 @@
 
 #include "coordinator1_interface.h"
 
+#include <QDBusArgument>
 #include <QDBusError>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
@@ -94,7 +95,7 @@ bool CoordinatorClient::available() const
 
 bool CoordinatorClient::busy() const
 {
-    return !pendingRestarts_.isEmpty();
+    return !pendingRestarts_.isEmpty() || !controllingUnit_.isEmpty();
 }
 
 bool CoordinatorClient::healthy() const
@@ -144,6 +145,44 @@ void CoordinatorClient::restartComponent(const QString &unitName)
     );
 }
 
+void CoordinatorClient::controlComponent(
+    const QString &unitName,
+    const QString &action
+)
+{
+    if (!available_ || !componentControlsSupported_ || busy()
+        || !allowedUnits().contains(unitName)
+        || (action != QStringLiteral("start")
+            && action != QStringLiteral("stop")
+            && action != QStringLiteral("restart"))) {
+        return;
+    }
+
+    auto message = QDBusMessage::createMethodCall(
+        serviceName, objectPath, interfaceName, QStringLiteral("ControlComponent")
+    );
+    message.setAutoStartService(false);
+    message.setArguments({unitName, action});
+
+    clearError();
+    const auto generation = ownerGeneration_;
+    controllingUnit_ = unitName;
+    emit controllingUnitChanged();
+    emit busyChanged();
+
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(message), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, generation, unitName] {
+        const QDBusPendingReply<> reply = *watcher;
+        watcher->deleteLater();
+        if (generation != ownerGeneration_)
+            return;
+
+        if (reply.isError())
+            setError(unitName, reply.error().name(), reply.error().message());
+        finishControl();
+    });
+}
+
 void CoordinatorClient::clearError()
 {
     if (lastErrorUnit_.isEmpty()
@@ -171,7 +210,8 @@ void CoordinatorClient::propertiesChanged(
     for (const auto &property : invalidated) {
         if (property == QStringLiteral("Healthy")
             || property == QStringLiteral("FailedUnits")
-            || property == QStringLiteral("FailureSummary")) {
+            || property == QStringLiteral("FailureSummary")
+            || property == QStringLiteral("ComponentStates")) {
             setAvailable(false);
             refresh();
             return;
@@ -199,6 +239,7 @@ void CoordinatorClient::serviceOwnerChanged(
     ++ownerGeneration_;
     ++refreshGeneration_;
     setAvailable(false);
+    finishControl();
     clearError();
 
     if (!newOwner.isEmpty()) {
@@ -214,6 +255,7 @@ void CoordinatorClient::refresh()
         propertiesInterface,
         QStringLiteral("GetAll")
     );
+    message.setAutoStartService(false);
     message.setArguments({interfaceName});
 
     const auto ownerGeneration = ownerGeneration_;
@@ -258,6 +300,8 @@ bool CoordinatorClient::applyProperties(
     auto failedUnits = failedUnits_;
     auto failureSummary = failureSummary_;
     auto failedUnitsSupplied = false;
+    auto componentStates = requireComplete ? QVariantMap{} : componentStates_;
+    auto componentControlsSupported = !requireComplete && componentControlsSupported_;
 
     const auto healthyProperty = properties.constFind(QStringLiteral("Healthy"));
     const auto failedUnitsProperty = properties.constFind(
@@ -265,6 +309,9 @@ bool CoordinatorClient::applyProperties(
     );
     const auto failureSummaryProperty = properties.constFind(
         QStringLiteral("FailureSummary")
+    );
+    const auto componentStatesProperty = properties.constFind(
+        QStringLiteral("ComponentStates")
     );
 
     if (requireComplete
@@ -307,6 +354,27 @@ bool CoordinatorClient::applyProperties(
         failureSummary = failureSummaryProperty->toString();
     }
 
+    if (componentStatesProperty != properties.cend()) {
+        if (componentStatesProperty->metaType() == QMetaType::fromType<QVariantMap>()) {
+            componentStates = componentStatesProperty->toMap();
+        } else if (componentStatesProperty->metaType() == QMetaType::fromType<QDBusArgument>()) {
+            const auto argument = componentStatesProperty->value<QDBusArgument>();
+            if (argument.currentSignature() != QStringLiteral("a{sv}"))
+                return false;
+            componentStates = qdbus_cast<QVariantMap>(argument);
+        } else {
+            return false;
+        }
+        for (auto state = componentStates.cbegin(); state != componentStates.cend(); ++state) {
+            if (!allowedUnits().contains(state.key())
+                || state->metaType() != QMetaType::fromType<QString>()
+                || state->toString().isEmpty()) {
+                return false;
+            }
+        }
+        componentControlsSupported = true;
+    }
+
     if (healthy != failedUnits.isEmpty()
         || healthy != failureSummary.isEmpty()) {
         return false;
@@ -324,6 +392,10 @@ bool CoordinatorClient::applyProperties(
     const auto healthyChanged = healthy != healthy_;
     const auto failedUnitsChanged = failedUnits != failedUnits_;
     const auto failureSummaryChanged = failureSummary != failureSummary_;
+    const auto recoveryCompleted = failedUnits_.contains(lastErrorUnit_)
+        && !failedUnits.contains(lastErrorUnit_);
+    const auto componentStatesChanged = componentStates != componentStates_
+        || componentControlsSupported != componentControlsSupported_;
 
     for (const auto &unitName : allowedUnits()) {
         if (failedUnits.contains(unitName) != failedUnits_.contains(unitName)) {
@@ -334,10 +406,10 @@ bool CoordinatorClient::applyProperties(
     healthy_ = healthy;
     failedUnits_ = failedUnits;
     failureSummary_ = failureSummary;
+    componentStates_ = std::move(componentStates);
+    componentControlsSupported_ = componentControlsSupported;
 
-    if (failedUnitsSupplied
-        && !lastErrorUnit_.isEmpty()
-        && !failedUnits_.contains(lastErrorUnit_)) {
+    if (failedUnitsSupplied && recoveryCompleted) {
         clearError();
     }
 
@@ -349,6 +421,9 @@ bool CoordinatorClient::applyProperties(
     }
     if (failureSummaryChanged) {
         emit this->failureSummaryChanged();
+    }
+    if (componentStatesChanged) {
+        emit this->componentStatesChanged();
     }
     if (healthyChanged || failedUnitsChanged || failureSummaryChanged) {
         emit healthChanged();
@@ -437,6 +512,17 @@ void CoordinatorClient::finishRestart(const QString &unitName)
     if (wasBusy && !busy()) {
         emit busyChanged();
     }
+}
+
+void CoordinatorClient::finishControl()
+{
+    if (controllingUnit_.isEmpty())
+        return;
+
+    controllingUnit_.clear();
+    emit controllingUnitChanged();
+    if (!busy())
+        emit busyChanged();
 }
 
 void CoordinatorClient::setAvailable(bool available)

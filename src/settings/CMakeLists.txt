@@ -92,6 +92,7 @@ qt_add_qml_module(
         SettingsSpinBoxRow.qml
         SettingsToggleRow.qml
         ShellHealthWarning.qml
+        ShellServicesDialog.qml
         ThemeAutomationCard.qml
         ThemeModeSelector.qml
         TimePage.qml

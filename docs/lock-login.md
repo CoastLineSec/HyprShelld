@@ -179,8 +179,8 @@ slightly from QML.
 2. In **Login appearance**, select **Share automatically** or **Share manually**.
 3. Read the privacy notice, then authorize the change as an administrator.
 4. With manual sharing, select **Publish saved appearance**. Automatic sharing
-   also publishes later saved appearance changes while Settings or configd runs;
-   the shell itself does not need to be running.
+   publishes later saved changes while the shell configuration service runs.
+   You can close Settings after saving.
 5. Check publication status and select **Published login** to inspect the copy.
 
 Only one account supplies the public appearance. Enrolling another account

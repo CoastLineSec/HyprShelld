@@ -10,6 +10,7 @@ import unittest
 
 
 TEMPLATE = Path(sys.argv.pop(1)).read_text()
+VERIFY = Path(sys.argv.pop(1)).read_text()
 CLEANUP = Path(sys.argv.pop(1)).read_text()
 PACKAGED_START = Path(sys.argv.pop(1)).read_text()
 
@@ -55,9 +56,12 @@ fi
 [[ $# == 4 && $1 == -i && $2 == "$HYPRLAND_INSTANCE_SIGNATURE" && $3 == -j && $4 == monitors ]]
 test -f "$XDG_RUNTIME_DIR/reachable"
 """)
-        self.starter = self.write_executable("starter", TEMPLATE.replace(
+        self.verify = self.write_executable("verify", VERIFY.replace(
             "@HYPRSHELLD_SESSION_SYSTEMCTL@", str(self.mock_systemctl)
         ).replace("@HYPRCTL_EXECUTABLE@", str(self.mock_hyprctl)))
+        self.starter = self.write_executable("starter", TEMPLATE.replace(
+            "@HYPRSHELLD_SESSION_SYSTEMCTL@", str(self.mock_systemctl)
+        ).replace("@CMAKE_INSTALL_FULL_LIBEXECDIR@/hyprshelld/hyprshelld-session-verify", str(self.verify)))
         self.cleanup = self.write_executable("cleanup", CLEANUP.replace(
             "/usr/bin/systemctl", str(self.mock_systemctl)
         ))
@@ -136,6 +140,14 @@ esac
         result = self.run_starter()
         self.assertEqual(result.returncode, 1)
         self.assertIn("from a Hyprland session", result.stderr)
+        self.assertFalse((self.runtime / "start").exists())
+
+    def test_direct_systemd_guard_checks_readiness_without_requesting_a_start(self):
+        self.set_ready()
+        subprocess.run([self.verify], env=self.environment, check=True, timeout=10)
+        self.assertFalse((self.runtime / "start").exists())
+        del self.environment["HYPRLAND_INSTANCE_SIGNATURE"]
+        self.assertNotEqual(subprocess.run([self.verify], env=self.environment, timeout=10).returncode, 0)
         self.assertFalse((self.runtime / "start").exists())
 
     def test_cleanup_stops_only_its_shell_instance(self):

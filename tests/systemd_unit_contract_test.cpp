@@ -248,21 +248,6 @@ private slots:
         surfaced_ = std::make_unique<IniFile>(
             unitDirectory + QStringLiteral("/hyprshelld-surfaced.service")
         );
-        activation_ = std::make_unique<IniFile>(
-            QStringLiteral(HYPRSHELLD_CONFIG1_ACTIVATION_FILE)
-        );
-        componentActivation_ = std::make_unique<IniFile>(
-            QStringLiteral(HYPRSHELLD_COMPONENT_MANAGER1_ACTIVATION_FILE)
-        );
-        compositorActivation_ = std::make_unique<IniFile>(
-            QStringLiteral(HYPRSHELLD_COMPOSITOR1_ACTIVATION_FILE)
-        );
-        searchActivation_ = std::make_unique<IniFile>(
-            QStringLiteral(HYPRSHELLD_SEARCH1_ACTIVATION_FILE)
-        );
-        colorActivation_ = std::make_unique<IniFile>(
-            QStringLiteral(HYPRSHELLD_COLOR1_ACTIVATION_FILE)
-        );
 
         for (const auto *file : {
                  target_.get(),
@@ -275,11 +260,6 @@ private slots:
                  searchd_.get(),
                  colord_.get(),
                  surfaced_.get(),
-                 activation_.get(),
-                 componentActivation_.get(),
-                 compositorActivation_.get(),
-                 searchActivation_.get(),
-                 colorActivation_.get(),
              }) {
             QVERIFY2(file->error().isEmpty(), qPrintable(file->error()));
         }
@@ -290,7 +270,6 @@ private slots:
         QCOMPARE(
             sorted(target_->words(QStringLiteral("Unit"), QStringLiteral("Wants"))),
             sorted({
-                QStringLiteral("hyprshelld.service"),
                 QStringLiteral("hyprshelld-configd.service"),
                 QStringLiteral("hyprshelld-componentd.service"),
                 QStringLiteral("hyprshelld-compositord.service"),
@@ -300,8 +279,8 @@ private slots:
             })
         );
         QCOMPARE(
-            target_->words(QStringLiteral("Unit"), QStringLiteral("After")),
-            QStringList{QStringLiteral("graphical-session.target")}
+            sorted(target_->words(QStringLiteral("Unit"), QStringLiteral("After"))),
+            sorted({"graphical-session.target", "hyprshelld.service"})
         );
         QCOMPARE(
             target_->words(QStringLiteral("Unit"), QStringLiteral("PartOf")),
@@ -311,13 +290,27 @@ private slots:
         QVERIFY(target_->values("Install", "WantedBy").isEmpty());
 
         QVERIFY(target_->values(QStringLiteral("Unit"), QStringLiteral("Requires")).isEmpty());
-        QVERIFY(target_->values(QStringLiteral("Unit"), QStringLiteral("BindsTo")).isEmpty());
+        QCOMPARE(target_->words("Unit", "BindsTo"), QStringList{"hyprshelld.service"});
         QVERIFY(target_->values(QStringLiteral("Unit"), QStringLiteral("Upholds")).isEmpty());
         QVERIFY(!target_->words(QStringLiteral("Unit"), QStringLiteral("Wants"))
                      .contains(QStringLiteral("hyprshelld-settings.service")));
     }
 
-    void wallpaperIsConditionalAndSurvivesCoordinatorRestart()
+    void coordinatorDefinesTheShellLifetime()
+    {
+        QCOMPARE(coordinator_->words("Unit", "Wants"), QStringList{"hyprshelld.target"});
+        QCOMPARE(sorted(coordinator_->words("Unit", "PartOf")),
+                 sorted({"graphical-session.target", "hyprshelld.target"}));
+        QCOMPARE(coordinator_->words("Unit", "Requisite"), QStringList{"graphical-session.target"});
+        QCOMPARE(coordinator_->words("Unit", "After"), QStringList{"graphical-session.target"});
+        QCOMPARE(coordinator_->words("Service", "ExecStartPre"),
+                 QStringList{QStringLiteral(HYPRSHELLD_INSTALL_SESSION_VERIFY)});
+        QCOMPARE(coordinator_->words("Service", "Restart"), QStringList{"no"});
+        QVERIFY(coordinator_->words("Service", "RestartMode").isEmpty());
+        QVERIFY(!coordinator_->hasSection("Install"));
+    }
+
+    void wallpaperIsConditionalAndFollowsShellLifetime()
     {
         IniFile paper(QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR)
                       + QStringLiteral("/hyprshelld-hyprpaper.service"));
@@ -376,7 +369,6 @@ private slots:
     void servicesUseBoundedSystemdRecovery()
     {
         for (const auto *service : {
-                 coordinator_.get(),
                  configd_.get(),
                  componentd_.get(),
                  compositord_.get(),
@@ -392,8 +384,8 @@ private slots:
                 })
             );
             QCOMPARE(
-                service->words(QStringLiteral("Unit"), QStringLiteral("After")),
-                QStringList{QStringLiteral("graphical-session.target")}
+                sorted(service->words(QStringLiteral("Unit"), QStringLiteral("After"))),
+                sorted({"graphical-session.target", "hyprshelld.service"})
             );
             QCOMPARE(
                 service->values(
@@ -441,14 +433,10 @@ private slots:
                 QStringList{QStringLiteral("5s")}
             );
             QVERIFY(!service->hasSection(QStringLiteral("Install")));
-            QVERIFY(service->values(QStringLiteral("Unit"), QStringLiteral("Requires")).isEmpty());
-            const auto graphicalPrerequisite = service == coordinator_.get() || service == surfaced_.get()
-                ? QStringList{QStringLiteral("graphical-session.target")} : QStringList{};
-            QCOMPARE(service->words("Unit", "Requisite"), graphicalPrerequisite);
-            QVERIFY(!service->words(QStringLiteral("Unit"), QStringLiteral("After"))
-                         .contains(QStringLiteral("hyprshelld-surfaced.service")));
-            QVERIFY(!service->words(QStringLiteral("Unit"), QStringLiteral("Wants"))
-                         .contains(QStringLiteral("hyprshelld-surfaced.service")));
+            QCOMPARE(sorted(service->words("Unit", "Requisite")),
+                     sorted({"graphical-session.target", "hyprshelld.service"}));
+            for (const auto *relation : {"Wants", "Requires", "BindsTo", "Upholds"})
+                QVERIFY2(service->values("Unit", QString::fromLatin1(relation)).isEmpty(), relation);
         }
 
         // A bad declarative process is quarantined after eight seconds. With
@@ -608,149 +596,8 @@ private slots:
         );
     }
 
-    void configActivationMatchesServiceUnit()
+    void colorServiceOnlyUsesUnixSockets()
     {
-        QVERIFY(activation_->hasSection(QStringLiteral("D-BUS Service")));
-        QCOMPARE(
-            activation_->values(
-                QStringLiteral("D-BUS Service"),
-                QStringLiteral("Name")
-            ),
-            configd_->values(QStringLiteral("Service"), QStringLiteral("BusName"))
-        );
-        QCOMPARE(
-            activation_->values(
-                QStringLiteral("D-BUS Service"),
-                QStringLiteral("SystemdService")
-            ),
-            QStringList{QStringLiteral("hyprshelld-configd.service")}
-        );
-        QCOMPARE(
-            activation_->words(
-                QStringLiteral("D-BUS Service"),
-                QStringLiteral("Exec")
-            ),
-            configd_->words(QStringLiteral("Service"), QStringLiteral("ExecStart"))
-        );
-        QVERIFY(activation_->values(
-                                   QStringLiteral("D-BUS Service"),
-                                   QStringLiteral("User")
-        ).isEmpty());
-    }
-
-    void componentActivationMatchesServiceUnit()
-    {
-        QVERIFY(componentActivation_->hasSection(QStringLiteral("D-BUS Service")));
-        QCOMPARE(
-            componentActivation_->values(
-                QStringLiteral("D-BUS Service"),
-                QStringLiteral("Name")
-            ),
-            componentd_->values(QStringLiteral("Service"), QStringLiteral("BusName"))
-        );
-        QCOMPARE(
-            componentActivation_->values(
-                QStringLiteral("D-BUS Service"),
-                QStringLiteral("SystemdService")
-            ),
-            QStringList{QStringLiteral("hyprshelld-componentd.service")}
-        );
-        QCOMPARE(
-            componentActivation_->words(
-                QStringLiteral("D-BUS Service"),
-                QStringLiteral("Exec")
-            ),
-            componentd_->words(QStringLiteral("Service"), QStringLiteral("ExecStart"))
-        );
-        QVERIFY(componentActivation_->values(
-                                            QStringLiteral("D-BUS Service"),
-                                            QStringLiteral("User")
-        ).isEmpty());
-    }
-
-    void compositorActivationMatchesServiceUnit()
-    {
-        QVERIFY(compositorActivation_->hasSection(QStringLiteral("D-BUS Service")));
-        QCOMPARE(
-            compositorActivation_->values(
-                QStringLiteral("D-BUS Service"),
-                QStringLiteral("Name")
-            ),
-            compositord_->values(QStringLiteral("Service"), QStringLiteral("BusName"))
-        );
-        QCOMPARE(
-            compositorActivation_->values(
-                QStringLiteral("D-BUS Service"),
-                QStringLiteral("SystemdService")
-            ),
-            QStringList{QStringLiteral("hyprshelld-compositord.service")}
-        );
-        QCOMPARE(
-            compositorActivation_->words(
-                QStringLiteral("D-BUS Service"),
-                QStringLiteral("Exec")
-            ),
-            compositord_->words(QStringLiteral("Service"), QStringLiteral("ExecStart"))
-        );
-        QVERIFY(compositorActivation_->values(
-                                             QStringLiteral("D-BUS Service"),
-                                             QStringLiteral("User")
-        ).isEmpty());
-    }
-
-    void searchActivationMatchesServiceUnit()
-    {
-        QVERIFY(searchActivation_->hasSection(QStringLiteral("D-BUS Service")));
-        QCOMPARE(
-            searchActivation_->values(
-                QStringLiteral("D-BUS Service"),
-                QStringLiteral("Name")
-            ),
-            searchd_->values(QStringLiteral("Service"), QStringLiteral("BusName"))
-        );
-        QCOMPARE(
-            searchActivation_->values(
-                QStringLiteral("D-BUS Service"),
-                QStringLiteral("SystemdService")
-            ),
-            QStringList{QStringLiteral("hyprshelld-searchd.service")}
-        );
-        QCOMPARE(
-            searchActivation_->words(
-                QStringLiteral("D-BUS Service"),
-                QStringLiteral("Exec")
-            ),
-            searchd_->words(QStringLiteral("Service"), QStringLiteral("ExecStart"))
-        );
-        QVERIFY(searchActivation_->values(
-                                         QStringLiteral("D-BUS Service"),
-                                         QStringLiteral("User")
-        ).isEmpty());
-    }
-
-    void colorActivationMatchesIndependentServiceUnit()
-    {
-        QVERIFY(colorActivation_->hasSection(QStringLiteral("D-BUS Service")));
-        QCOMPARE(
-            colorActivation_->values("D-BUS Service", "Name"),
-            colord_->values("Service", "BusName")
-        );
-        QCOMPARE(
-            colorActivation_->values("D-BUS Service", "SystemdService"),
-            QStringList{QStringLiteral("hyprshelld-colord.service")}
-        );
-        QCOMPARE(
-            colorActivation_->words("D-BUS Service", "Exec"),
-            colord_->words("Service", "ExecStart")
-        );
-        QVERIFY(colorActivation_->values("D-BUS Service", "User").isEmpty());
-
-        // Reading colors independently must not pull in the shell, surfaced,
-        // the wallpaper process, or a coordinator restart dependency.
-        for (const auto *relation : {"Wants", "Requires", "Requisite", "BindsTo", "Upholds"})
-            QVERIFY2(colord_->values("Unit", QString::fromLatin1(relation)).isEmpty(), relation);
-        QVERIFY(!colord_->words("Unit", "PartOf").contains("hyprshelld.service"));
-        QVERIFY(!colord_->hasSection("Install"));
         QCOMPARE(colord_->values("Service", "NoNewPrivileges"), QStringList{"yes"});
         QCOMPARE(colord_->values("Service", "SystemCallArchitectures"), QStringList{"native"});
         QCOMPARE(colord_->words("Service", "RestrictAddressFamilies"), QStringList{"AF_UNIX"});
@@ -767,11 +614,6 @@ private:
     std::unique_ptr<IniFile> searchd_;
     std::unique_ptr<IniFile> colord_;
     std::unique_ptr<IniFile> surfaced_;
-    std::unique_ptr<IniFile> activation_;
-    std::unique_ptr<IniFile> componentActivation_;
-    std::unique_ptr<IniFile> compositorActivation_;
-    std::unique_ptr<IniFile> searchActivation_;
-    std::unique_ptr<IniFile> colorActivation_;
 };
 
 QTEST_GUILESS_MAIN(SystemdUnitContractTest)

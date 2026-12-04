@@ -225,7 +225,7 @@ hyprshelld-colors --preset purple --mode light
 hyprshelld-colors --seed '#3b82f6'
 ```
 
-The first command reads the running color service and may activate it. The other
+The first command requires the running color service. The other
 two generate locally without a running shell. Use one preset or seed, not both.
 `--mode` selects the generated output's current alias; it neither changes your
 desktop's mode nor removes the other palette. Its default is `dark`, and it is

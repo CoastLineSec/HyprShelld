@@ -252,11 +252,10 @@ process HyprShelld started. HyprShelld calculates its own schedules and does
 not replace `~/.config/hypr/hyprsunset.conf`. Failed temperature application is
 reported separately from mode scheduling; it does not rewrite your saved choices.
 
-Night Light belongs to the independently activatable configuration service.
-Closing Settings does not stop it, and reopening Settings after stopping the
-shell can start that service and resume a previously enabled filter or saved
-GeoClue schedule. If you want those features to remain off, disable them before
-stopping the shell. See [Managing HyprShelld](managing.md).
+Night Light belongs to the shell configuration service. Closing Settings
+leaves that service running. Stopping the shell also stops its Night Light
+worker. Starting the shell again resumes previously enabled schedules. To
+keep Night Light off across shell starts, turn it off in Settings. See [Managing HyprShelld](managing.md).
 
 ## Required software
 

@@ -13,6 +13,7 @@ Frame {
     required property bool coordinatorAvailable
     required property bool coordinatorHealthy
     required property var coordinatorFailedUnits
+    property var coordinatorComponentStates: ({})
     property bool restartBusy: false
     property string restartingUnit: ""
     property string restartErrorUnit: ""
@@ -30,16 +31,40 @@ Frame {
     property string colorState: "unknown"
     property string surfaceState: "unknown"
 
+    readonly property var managedUnits: [
+        "hyprshelld-surfaced.service",
+        "hyprshelld-configd.service",
+        "hyprshelld-componentd.service",
+        "hyprshelld-compositord.service",
+        "hyprshelld-searchd.service",
+        "hyprshelld-colord.service"
+    ]
+    readonly property var serviceDetails: {
+        const fallbackStates = {
+            "hyprshelld-configd.service": configurationState,
+            "hyprshelld-componentd.service": componentManagerState,
+            "hyprshelld-compositord.service": compositorState,
+            "hyprshelld-searchd.service": searchState,
+            "hyprshelld-colord.service": colorState,
+            "hyprshelld-surfaced.service": surfaceState
+        };
+        return managedUnits.map(unit => ({
+            unit: unit,
+            name: root.friendlyName(unit),
+            state: (coordinatorAvailable && !root.targetQuiescing ? coordinatorComponentStates[unit] : "")
+                || (fallbackAvailable ? fallbackStates[unit] : "unknown")
+        }));
+    }
+    readonly property bool targetQuiescing: fallbackAvailable
+        && (targetState === "inactive" || targetState === "deactivating")
+
     readonly property var failedComponentUnits: {
         const units = [];
+        if (targetQuiescing)
+            return units;
         if (coordinatorAvailable) {
             for (const unitName of coordinatorFailedUnits) {
-                if (unitName === "hyprshelld-configd.service"
-                        || unitName === "hyprshelld-componentd.service"
-                        || unitName === "hyprshelld-compositord.service"
-                        || unitName === "hyprshelld-searchd.service"
-                        || unitName === "hyprshelld-colord.service"
-                        || unitName === "hyprshelld-surfaced.service")
+                if (managedUnits.includes(unitName))
                     units.push(unitName);
             }
             return units;
@@ -66,11 +91,14 @@ Frame {
     }
     readonly property int failedComponentCount: failedComponentUnits.length
     readonly property bool hasComponentFailures: failedComponentCount > 0
-    readonly property bool warningVisible: coordinatorAvailable
-        ? !coordinatorHealthy
-        : fallbackActive
+    readonly property bool warningVisible: targetQuiescing
+        || (coordinatorAvailable ? !coordinatorHealthy : fallbackActive)
     readonly property bool errorTone: hasComponentFailures
     readonly property string warningTitle: {
+        if (targetQuiescing)
+            return targetState === "deactivating"
+                ? qsTr("Desktop services are stopping")
+                : qsTr("HyprShelld is not running");
         if (hasComponentFailures)
             return failedComponentCount === 1
                 ? qsTr("A desktop component needs attention")
@@ -78,18 +106,16 @@ Frame {
         if (fallbackBusy && !fallbackAvailable)
             return qsTr("Checking desktop services");
         if (fallbackAvailable)
-            return targetState === "inactive"
-                ? qsTr("HyprShelld is not running")
-                : qsTr("Shell health service unavailable");
+            return qsTr("Shell health service unavailable");
         return qsTr("Service status unavailable");
     }
     readonly property string warningDescription: {
+        if (targetQuiescing)
+            return qsTr("Settings remains available while the desktop services are stopped.");
         if (coordinatorAvailable)
             return qsTr("Automatic recovery stopped after repeated attempts. Use Restart below to try again.");
         if (fallbackBusy && !fallbackAvailable)
             return qsTr("Settings is checking the current service state.");
-        if (fallbackAvailable && targetState === "inactive")
-            return qsTr("Settings remains available while the desktop services are stopped.");
         if (fallbackAvailable)
             return qsTr("Settings is reading service state directly from systemd. Restart controls will return when the health service reconnects.");
         return qsTr("Settings cannot verify the state of the desktop services right now.");

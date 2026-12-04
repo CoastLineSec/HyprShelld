@@ -1,6 +1,7 @@
 [Unit]
 Description=HyprShelld service coordinator
 PartOf=hyprshelld.target graphical-session.target
+Wants=hyprshelld.target
 Requisite=graphical-session.target
 After=graphical-session.target
 StartLimitIntervalSec=30s
@@ -9,9 +10,8 @@ StartLimitBurst=5
 [Service]
 Type=dbus
 BusName=org.hyprshelld.Coordinator1
+ExecStartPre="@CMAKE_INSTALL_FULL_LIBEXECDIR@/hyprshelld/hyprshelld-session-verify"
 ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld
 Slice=session-hyprshelld.slice
-Restart=always
-RestartMode=direct
-RestartSec=1s
+Restart=no
 TimeoutStopSec=5s

@@ -95,7 +95,7 @@ Frame {
             Layout.fillWidth: true
             visible: root.available && root.runtime.callerEnrolled
             text: root.runtime && root.runtime.mode === "automatic"
-                ? qsTr("Saved appearance changes are published while Settings or configd is running. Fixed schedules choose the mode when login opens; an open login screen keeps its appearance. Solar and desktop-follow modes retain the last published mode.")
+                ? qsTr("The shell configuration service publishes saved appearance changes, even after you close Settings. Fixed schedules choose the mode when login opens; an open login screen keeps its appearance. Solar and desktop-follow modes retain the last published mode.")
                 : qsTr("Changes stay personal until you select Publish saved appearance. The login screen keeps its last published copy.")
             color: ShellTheme.onSurfaceMuted
             wrapMode: Text.Wrap

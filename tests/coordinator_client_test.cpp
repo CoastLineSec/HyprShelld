@@ -30,6 +30,7 @@ class FakeCoordinator final : public QObject, protected QDBusContext {
     Q_PROPERTY(bool Healthy READ healthy)
     Q_PROPERTY(QStringList FailedUnits READ failedUnits)
     Q_PROPERTY(QString FailureSummary READ failureSummary)
+    Q_PROPERTY(QVariantMap ComponentStates READ componentStates)
 
 public:
     explicit FakeCoordinator(QDBusConnection connection)
@@ -56,6 +57,9 @@ public:
     {
         return restartCount_;
     }
+
+    [[nodiscard]] QVariantMap componentStates() const { return componentStates_; }
+    [[nodiscard]] QStringList controls() const { return controls_; }
 
     void setState(
         bool healthy,
@@ -152,12 +156,30 @@ public:
         failedUnits_.clear();
         failureSummary_.clear();
         restartCount_ = 0;
+        componentStates_.clear();
+        controls_.clear();
         failNextRestart_ = false;
         holdNextRestart_ = false;
         heldRestart_ = {};
     }
 
 public slots:
+    void ControlComponent(const QString &unitName, const QString &action)
+    {
+        controls_.append(unitName + u':' + action);
+        if (action == QStringLiteral("restart")) {
+            sendErrorReply(
+                QStringLiteral("org.hyprshelld.Coordinator1.Error.ControlFailed"),
+                QStringLiteral("systemd rejected the restart job")
+            );
+            return;
+        }
+
+        componentStates_.insert(unitName, action == QStringLiteral("stop")
+            ? QStringLiteral("inactive") : QStringLiteral("active"));
+        publishChanged({{QStringLiteral("ComponentStates"), componentStates_}});
+    }
+
     void RestartComponent(const QString &unitName)
     {
         if (!HyprShelld::CoordinatorPolicy::isKnown(unitName)) {
@@ -216,6 +238,8 @@ private:
     bool healthy_ = true;
     QStringList failedUnits_;
     QString failureSummary_;
+    QVariantMap componentStates_;
+    QStringList controls_;
     int restartCount_ = 0;
     bool failNextRestart_ = false;
     bool holdNextRestart_ = false;
@@ -600,6 +624,48 @@ private slots:
         QVERIFY(client.failureSummary().isEmpty());
         QVERIFY(client.available());
         QCOMPARE(availabilitySpy.count(), 0);
+    }
+
+    void controlsComponentAndObservesItsStateWithoutMarkingItFailed()
+    {
+        HyprShelld::CoordinatorClient client(bus_, nullptr);
+        client.controlComponent(configUnit, QStringLiteral("start"));
+        QVERIFY(!client.busy());
+
+        QVERIFY(service_.start());
+        QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+        QVERIFY(client.componentControlsSupported());
+        QSignalSpy persistentFailures(
+            &client, &HyprShelld::CoordinatorClient::persistentFailureAdded);
+
+        client.controlComponent(configUnit, QStringLiteral("stop"));
+        QVERIFY(client.busy());
+        QCOMPARE(client.controllingUnit(), configUnit);
+        QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(client.componentStates().value(configUnit).toString(),
+            QStringLiteral("inactive"), 3000);
+        QVERIFY(client.healthy());
+        QCOMPARE(persistentFailures.count(), 0);
+
+        client.controlComponent(QStringLiteral("hyprshelld-accountsd.service"), QStringLiteral("stop"));
+        client.controlComponent(configUnit, QStringLiteral("disable"));
+        QVERIFY(!client.busy());
+
+        client.controlComponent(configUnit, QStringLiteral("start"));
+        QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(client.componentStates().value(configUnit).toString(),
+            QStringLiteral("active"), 3000);
+
+        client.controlComponent(configUnit, QStringLiteral("restart"));
+        QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+        QCOMPARE(client.lastErrorUnit(), configUnit);
+        QCOMPARE(client.lastErrorName(),
+            QStringLiteral("org.hyprshelld.Coordinator1.Error.ControlFailed"));
+        QCOMPARE(service_.controls(), QStringList({
+            configUnit + QStringLiteral(":stop"),
+            configUnit + QStringLiteral(":start"),
+            configUnit + QStringLiteral(":restart")
+        }));
     }
 
     void restartsThroughCoordinatorAndPreservesTypedErrors_data()

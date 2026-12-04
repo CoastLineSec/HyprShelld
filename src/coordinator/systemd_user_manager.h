@@ -36,7 +36,7 @@ class SystemdUserManager final : public QObject {
     Q_OBJECT
 
 public:
-    using RestartCallback = std::function<void(bool accepted, const QString &error)>;
+    using JobCallback = std::function<void(bool accepted, const QString &error)>;
 
     explicit SystemdUserManager(
         QDBusConnection connection,
@@ -44,7 +44,7 @@ public:
     );
 
     [[nodiscard]] bool start(QString &error);
-    void restartUnit(const QString &unitName, RestartCallback callback);
+    void controlUnit(const QString &unitName, const QString &method, bool resetFailed, JobCallback callback);
 
 signals:
     void snapshotReady(const QHash<QString, QString> &activeStates);
@@ -66,6 +66,7 @@ private slots:
     );
 
 private:
+    void queueUnitJob(const QString &unitName, const QString &method, JobCallback callback);
     void subscribe();
     void requestSnapshot();
     void scheduleRefresh();

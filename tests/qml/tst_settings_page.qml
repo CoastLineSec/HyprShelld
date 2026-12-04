@@ -5859,6 +5859,69 @@ TestCase {
         compare(warning.visible, false);
     }
 
+    function test_desktopServicesOpenFromSettingsAndStayReadOnlyOffline() {
+        const window = createTemporaryObject(mainComponent, this, { visible: true });
+        verify(window !== null);
+        const status = findChild(window, "desktopStatusButton");
+        const dialog = findChild(window, "desktopServicesDialog");
+        verify(status !== null);
+        verify(dialog !== null);
+        compare(status.Accessible.name, "Desktop services");
+        compare(dialog.visible, false);
+
+        verify(waitForRendering(status));
+        mouseClick(status);
+        tryCompare(dialog, "opened", true);
+        compare(dialog.controlsAvailable, false);
+        compare(dialog.services.length, 6);
+        for (const service of dialog.services) {
+            const control = findChild(dialog.contentItem, "desktopServiceStartStop-" + service.unit);
+            verify(control !== null);
+            compare(control.visible, false);
+        }
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+    }
+
+    function test_desktopServicesActionsFollowModuleState() {
+        const window = createTemporaryObject(mainComponent, this, { visible: true });
+        verify(window !== null);
+        const dialog = findChild(window, "desktopServicesDialog");
+        const status = findChild(window, "desktopStatusButton");
+        verify(dialog !== null);
+        verify(status !== null);
+        const color = "hyprshelld-colord.service";
+        const search = "hyprshelld-searchd.service";
+        dialog.controlsAvailable = true;
+        dialog.services = [
+            { unit: color, name: "Colors", state: "active" },
+            { unit: search, name: "Searchd", state: "inactive" }
+        ];
+        verify(waitForRendering(status));
+        mouseClick(status);
+        tryCompare(dialog, "opened", true);
+        const stop = findChild(dialog.contentItem, "desktopServiceStartStop-" + color);
+        const start = findChild(dialog.contentItem, "desktopServiceStartStop-" + search);
+        const restart = findChild(dialog.contentItem, "desktopServiceRestart-" + color);
+        verify(stop !== null && start !== null && restart !== null);
+        compare(stop.text, "Stop");
+        compare(start.text, "Start");
+        compare(restart.visible, true);
+        compare(findChild(dialog.contentItem, "desktopServiceRestart-" + search).visible, false);
+
+        const operations = [];
+        dialog.controlRequested.connect((unit, action) => operations.push([unit, action]));
+        verify(waitForRendering(dialog.contentItem));
+        mouseClick(stop);
+        mouseClick(start);
+        mouseClick(restart);
+        compare(operations, [[color, "stop"], [search, "start"], [color, "restart"]]);
+        dialog.busy = true;
+        compare(start.enabled, false);
+        dialog.controlsAvailable = false;
+        compare(stop.visible, false);
+    }
+
     function test_coordinatorFailureOffersOneRestart_data() {
         return [
             { tag: "config", unit: "hyprshelld-configd.service", label: "Settings service" },
@@ -6095,6 +6158,29 @@ TestCase {
         compare(colorRestartButton.visible, false);
         compare(warning.friendlyName("hyprshelld-colord.service"), "Colors");
         verify(warning.warningDescription.includes("directly from systemd"));
+    }
+
+    function test_shutdownIgnoresFailureFromEarlierRuntimeState() {
+        const testWindow = createTemporaryObject(healthWarningComponent, this);
+        verify(testWindow !== null);
+        const warning = testWindow.warning;
+        warning.coordinatorHealthy = false;
+        warning.coordinatorFailedUnits = ["hyprshelld-colord.service"];
+        warning.coordinatorComponentStates = ({ "hyprshelld-colord.service": "failed" });
+        warning.fallbackAvailable = true;
+        warning.colorState = "deactivating";
+        warning.targetState = "deactivating";
+        compare(warning.warningTitle, "Desktop services are stopping");
+        compare(warning.failedComponentCount, 0);
+        compare(warning.serviceDetails.find(row => row.unit === "hyprshelld-colord.service").state,
+            "deactivating");
+
+        warning.colorState = "inactive";
+        warning.targetState = "inactive";
+        compare(warning.warningTitle, "HyprShelld is not running");
+        compare(warning.failedComponentCount, 0);
+        compare(warning.serviceDetails.find(row => row.unit === "hyprshelld-colord.service").state,
+            "inactive");
     }
 
     function test_appearanceUsesExactTrustedDefinitions() {

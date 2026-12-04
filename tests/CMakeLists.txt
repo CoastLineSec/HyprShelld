@@ -2397,34 +2397,6 @@ qt_add_dbus_adaptor(
 )
 
 qt_add_executable(
-    hyprshelld-componentd-activation-test-service
-    "${PROJECT_SOURCE_DIR}/src/componentd/main.cpp"
-    ${HYPRSHELLD_COMPONENT_MANAGER_TEST_ADAPTOR_SOURCES}
-)
-
-target_include_directories(
-    hyprshelld-componentd-activation-test-service
-    PRIVATE
-        "${CMAKE_CURRENT_BINARY_DIR}"
-        "${PROJECT_SOURCE_DIR}/src/componentd"
-)
-
-target_compile_definitions(
-    hyprshelld-componentd-activation-test-service
-    PRIVATE
-        HYPRSHELLD_COMPONENT_INSPECTOR_EXECUTABLE="$<TARGET_FILE:hyprshelld-component-inspector>"
-        HYPRSHELLD_SYSTEM_COMPONENT_DIR="${PROJECT_SOURCE_DIR}/data/components"
-)
-
-target_link_libraries(
-    hyprshelld-componentd-activation-test-service
-    PRIVATE
-        Qt6::Core
-        Qt6::DBus
-        hyprshelld-componentd-core
-)
-
-qt_add_executable(
     hyprshelld-componentd-dbus-test
     componentd_dbus_test.cpp
     ${HYPRSHELLD_COMPONENT_MANAGER_TEST_ADAPTOR_SOURCES}
@@ -2949,27 +2921,6 @@ set(
     HYPRSHELLD_GENERATED_SYSTEMD_DIRECTORY
     "${PROJECT_BINARY_DIR}/data/systemd"
 )
-set(
-    HYPRSHELLD_GENERATED_CONFIG1_ACTIVATION_FILE
-    "${PROJECT_BINARY_DIR}/data/dbus/org.hyprshelld.Config1.service"
-)
-set(
-    HYPRSHELLD_GENERATED_COMPONENT_MANAGER1_ACTIVATION_FILE
-    "${PROJECT_BINARY_DIR}/data/dbus/org.hyprshelld.ComponentManager1.service"
-)
-set(
-    HYPRSHELLD_GENERATED_COMPOSITOR1_ACTIVATION_FILE
-    "${PROJECT_BINARY_DIR}/data/dbus/org.hyprshelld.Compositor1.service"
-)
-set(
-    HYPRSHELLD_GENERATED_SEARCH1_ACTIVATION_FILE
-    "${PROJECT_BINARY_DIR}/data/dbus/org.hyprshelld.Search1.service"
-)
-set(
-    HYPRSHELLD_GENERATED_COLOR1_ACTIVATION_FILE
-    "${PROJECT_BINARY_DIR}/data/dbus/org.hyprshelld.Color1.service"
-)
-
 if(IS_ABSOLUTE "${QT6_INSTALL_QML}")
     set(HYPRSHELLD_INSTALL_QML_DIRECTORY "${QT6_INSTALL_QML}")
 else()
@@ -3000,14 +2951,10 @@ target_compile_definitions(
     hyprshelld-systemd-unit-contract-test
     PRIVATE
         HYPRSHELLD_SYSTEMD_UNIT_DIR="${HYPRSHELLD_GENERATED_SYSTEMD_DIRECTORY}"
-        HYPRSHELLD_CONFIG1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_CONFIG1_ACTIVATION_FILE}"
-        HYPRSHELLD_COMPONENT_MANAGER1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_COMPONENT_MANAGER1_ACTIVATION_FILE}"
-        HYPRSHELLD_COMPOSITOR1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_COMPOSITOR1_ACTIVATION_FILE}"
-        HYPRSHELLD_SEARCH1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_SEARCH1_ACTIVATION_FILE}"
-        HYPRSHELLD_COLOR1_ACTIVATION_FILE="${HYPRSHELLD_GENERATED_COLOR1_ACTIVATION_FILE}"
         HYPRSHELLD_ACCOUNTS1_ACTIVATION_FILE="${PROJECT_BINARY_DIR}/data/dbus/org.hyprshelld.Accounts1.service"
         HYPRSHELLD_EMAIL1_ACTIVATION_FILE="${PROJECT_BINARY_DIR}/data/dbus/org.hyprshelld.Email1.service"
         HYPRSHELLD_INSTALL_COORDINATOR="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld"
+        HYPRSHELLD_INSTALL_SESSION_VERIFY="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-session-verify"
         HYPRSHELLD_INSTALL_CONFIGD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-configd"
         HYPRSHELLD_INSTALL_COMPONENTD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-componentd"
         HYPRSHELLD_INSTALL_COMPOSITORD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-compositord"
@@ -3036,6 +2983,7 @@ add_test(
 add_test(NAME session-start COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/session_start_test.py"
     "${PROJECT_SOURCE_DIR}/data/login/session-start.in"
+    "${PROJECT_SOURCE_DIR}/data/login/session-verify.in"
     "${PROJECT_SOURCE_DIR}/data/login/login-desktop-cleanup"
     "${PROJECT_SOURCE_DIR}/data/login/login-start-shell")
 set_tests_properties(session-start PROPERTIES TIMEOUT 20)
@@ -3092,72 +3040,6 @@ find_program(
 )
 
 add_test(
-    NAME configd-activation
-    COMMAND
-        "${CMAKE_COMMAND}"
-        "-DCMAKE_EXECUTABLE=${CMAKE_COMMAND}"
-        "-DDBUS_RUN_SESSION=${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
-        "-DBUSCTL=${HYPRSHELLD_BUSCTL_EXECUTABLE}"
-        "-DSOURCE_ACTIVATION_FILE=${HYPRSHELLD_GENERATED_CONFIG1_ACTIVATION_FILE}"
-        "-DFIXTURE_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/configd-activation"
-        "-DINSTALL_CONFIGD_EXECUTABLE=${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-configd"
-        "-DBUILD_CONFIGD_EXECUTABLE=$<TARGET_FILE:hyprshelld-configd>"
-        "-DACTIVATION_DRIVER=${CMAKE_CURRENT_SOURCE_DIR}/configd_activation_driver.sh"
-        -P
-        "${CMAKE_CURRENT_SOURCE_DIR}/verify_configd_activation.cmake"
-)
-
-set_tests_properties(
-    configd-activation
-    PROPERTIES
-        TIMEOUT 30
-)
-
-add_test(
-    NAME searchd-activation
-    COMMAND
-        "${CMAKE_COMMAND}"
-        "-DCMAKE_EXECUTABLE=${CMAKE_COMMAND}"
-        "-DDBUS_RUN_SESSION=${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
-        "-DBUSCTL=${HYPRSHELLD_BUSCTL_EXECUTABLE}"
-        "-DSOURCE_ACTIVATION_FILE=${HYPRSHELLD_GENERATED_SEARCH1_ACTIVATION_FILE}"
-        "-DFIXTURE_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/searchd-activation"
-        "-DINSTALL_SEARCHD_EXECUTABLE=${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-searchd"
-        "-DBUILD_SEARCHD_EXECUTABLE=$<TARGET_FILE:hyprshelld-searchd>"
-        "-DACTIVATION_DRIVER=${CMAKE_CURRENT_SOURCE_DIR}/searchd_activation_driver.sh"
-        -P
-        "${CMAKE_CURRENT_SOURCE_DIR}/verify_searchd_activation.cmake"
-)
-
-set_tests_properties(
-    searchd-activation
-    PROPERTIES
-        TIMEOUT 30
-)
-
-add_test(
-    NAME componentd-activation
-    COMMAND
-        "${CMAKE_COMMAND}"
-        "-DCMAKE_EXECUTABLE=${CMAKE_COMMAND}"
-        "-DDBUS_RUN_SESSION=${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
-        "-DBUSCTL=${HYPRSHELLD_BUSCTL_EXECUTABLE}"
-        "-DSOURCE_ACTIVATION_FILE=${HYPRSHELLD_GENERATED_COMPONENT_MANAGER1_ACTIVATION_FILE}"
-        "-DFIXTURE_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/componentd-activation"
-        "-DINSTALL_COMPONENTD_EXECUTABLE=${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-componentd"
-        "-DTEST_COMPONENTD_EXECUTABLE=$<TARGET_FILE:hyprshelld-componentd-activation-test-service>"
-        "-DACTIVATION_DRIVER=${CMAKE_CURRENT_SOURCE_DIR}/componentd_activation_driver.sh"
-        -P
-        "${CMAKE_CURRENT_SOURCE_DIR}/verify_componentd_activation.cmake"
-)
-
-set_tests_properties(
-    componentd-activation
-    PROPERTIES
-        TIMEOUT 30
-)
-
-add_test(
     NAME staged-install
     COMMAND
         "${CMAKE_COMMAND}"
@@ -3176,6 +3058,7 @@ add_test(
         "-DQML_EXECUTABLE=$<TARGET_FILE:Qt6::qmltestrunner>"
         "-DINSTALL_EDS_CREDENTIAL_MODULE_DIR=${HYPRSHELLD_EDS_CREDENTIAL_MODULE_DIR}"
         "-DDBUS_RUN_SESSION=${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+        "-DBUSCTL=${HYPRSHELLD_BUSCTL_EXECUTABLE}"
         "-DDBUS_CONFIG=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
         "-DMODULE_PROBE=${CMAKE_CURRENT_SOURCE_DIR}/staged_module_probe.qml"
         "-DDESKTOP_FILE_VALIDATE=${HYPRSHELLD_DESKTOP_FILE_VALIDATE_EXECUTABLE}"

@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QVariantMap>
 
 namespace HyprShelld {
 
@@ -17,6 +18,7 @@ class CoordinatorService final : public QObject, protected QDBusContext {
     Q_PROPERTY(bool Healthy READ healthy)
     Q_PROPERTY(QStringList FailedUnits READ failedUnits)
     Q_PROPERTY(QString FailureSummary READ failureSummary)
+    Q_PROPERTY(QVariantMap ComponentStates READ componentStates)
 
 public:
     CoordinatorService(
@@ -28,10 +30,12 @@ public:
     [[nodiscard]] bool healthy() const;
     [[nodiscard]] QStringList failedUnits() const;
     [[nodiscard]] QString failureSummary() const;
+    [[nodiscard]] QVariantMap componentStates() const { return componentStates_; }
     [[nodiscard]] bool start(QString &error);
 
 public slots:
     void RestartComponent(const QString &unitName);
+    void ControlComponent(const QString &unitName, const QString &action);
 
 signals:
     void initialized();
@@ -39,11 +43,13 @@ signals:
 
 private:
     void applySnapshot(const QHash<QString, QString> &activeStates);
+    void requestUnitJob(const QString &unitName, const QString &method, const QString &errorName);
     void reportError(const QString &name, const QString &message) const;
-    void publishChange() const;
+    void publishChange(const QVariantMap &changed) const;
 
     SystemdUserManager *manager_;
     CoordinatorPolicy policy_;
+    QVariantMap componentStates_;
     QDBusConnection connection_;
     bool initialized_ = false;
 };

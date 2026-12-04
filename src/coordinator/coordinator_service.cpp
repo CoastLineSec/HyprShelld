@@ -88,23 +88,45 @@ void CoordinatorService::RestartComponent(const QString &unitName)
         return;
     }
 
+    requestUnitJob(unitName, QStringLiteral("RestartUnit"), restartFailedError);
+}
+
+void CoordinatorService::ControlComponent(const QString &unitName, const QString &action)
+{
+    if (!CoordinatorPolicy::isKnown(unitName)) {
+        reportError(unknownComponentError, QStringLiteral("The requested component is not managed by HyprShelld"));
+        return;
+    }
+
+    static const QHash<QString, QString> methods {
+        {QStringLiteral("start"), QStringLiteral("StartUnit")},
+        {QStringLiteral("stop"), QStringLiteral("StopUnit")},
+        {QStringLiteral("restart"), QStringLiteral("RestartUnit")},
+    };
+    const auto method = methods.constFind(action);
+    if (method == methods.cend()) {
+        reportError(QStringLiteral("org.hyprshelld.Coordinator1.Error.InvalidAction"),
+                    QStringLiteral("Choose start, stop or restart"));
+        return;
+    }
+    requestUnitJob(unitName, *method, QStringLiteral("org.hyprshelld.Coordinator1.Error.ControlFailed"));
+}
+
+void CoordinatorService::requestUnitJob(const QString &unitName, const QString &method, const QString &errorName)
+{
+    const bool resetFailed = method != QStringLiteral("StopUnit") && policy_.isFailed(unitName);
     if (!calledFromDBus()) {
-        manager_->restartUnit(
-            unitName,
-            [](bool accepted, const QString &error) {
-                if (!accepted) {
-                    qWarning().noquote() << error;
-                }
-            }
-        );
+        manager_->controlUnit(unitName, method, resetFailed, [](bool accepted, const QString &error) {
+            if (!accepted) qWarning().noquote() << error;
+        });
         return;
     }
 
     const auto request = message();
     setDelayedReply(true);
-    manager_->restartUnit(
-        unitName,
-        [connection = connection_, request](
+    manager_->controlUnit(
+        unitName, method, resetFailed,
+        [connection = connection_, request, errorName](
             bool accepted,
             const QString &error
         ) {
@@ -116,8 +138,8 @@ void CoordinatorService::RestartComponent(const QString &unitName)
             qWarning().noquote() << error;
             connection.send(
                 request.createErrorReply(
-                    restartFailedError,
-                    QStringLiteral("systemd did not accept the component restart")
+                    errorName,
+                    QStringLiteral("systemd did not accept the component job")
                 )
             );
         }
@@ -128,15 +150,27 @@ void CoordinatorService::applySnapshot(
     const QHash<QString, QString> &activeStates
 )
 {
-    const bool changed = policy_.applySnapshot(activeStates);
+    QVariantMap changed;
+    if (policy_.applySnapshot(activeStates)) {
+        changed.insert(QStringLiteral("Healthy"), healthy());
+        changed.insert(QStringLiteral("FailedUnits"), failedUnits());
+        changed.insert(QStringLiteral("FailureSummary"), failureSummary());
+    }
+    QVariantMap states;
+    for (auto it = activeStates.cbegin(); it != activeStates.cend(); ++it)
+        states.insert(it.key(), it.value());
+    if (states != componentStates_) {
+        componentStates_ = states;
+        changed.insert(QStringLiteral("ComponentStates"), states);
+    }
     if (!initialized_) {
         initialized_ = true;
         emit initialized();
         return;
     }
 
-    if (changed) {
-        publishChange();
+    if (!changed.isEmpty()) {
+        publishChange(changed);
     }
 }
 
@@ -150,13 +184,8 @@ void CoordinatorService::reportError(
     }
 }
 
-void CoordinatorService::publishChange() const
+void CoordinatorService::publishChange(const QVariantMap &changed) const
 {
-    QVariantMap changed;
-    changed.insert(QStringLiteral("Healthy"), healthy());
-    changed.insert(QStringLiteral("FailedUnits"), failedUnits());
-    changed.insert(QStringLiteral("FailureSummary"), failureSummary());
-
     auto signal = QDBusMessage::createSignal(
         coordinatorPath,
         QStringLiteral("org.freedesktop.DBus.Properties"),
