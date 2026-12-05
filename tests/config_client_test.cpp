@@ -90,6 +90,33 @@ private slots:
 
   void cleanup() { stopService(); }
 
+  void dockPreferenceDefaultsOffAndSurvivesServiceRestart() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.dockSupported());
+    QVERIFY(!client.dockEnabled());
+    QSignalSpy changes(&client, &HyprShelld::ConfigClient::dockEnabledChanged);
+    client.setDockEnabled(true);
+    QTRY_VERIFY(!client.busy());
+    QTRY_VERIFY(client.dockEnabled());
+    QCOMPARE(changes.count(), 1);
+    QCOMPARE(client.revision(), 1ULL);
+    client.setDockEnabled(true);
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(changes.count(), 1);
+    QCOMPARE(client.revision(), 1ULL);
+    stopService();
+    QTRY_VERIFY(!client.dockSupported());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(client.dockSupported());
+    QVERIFY(client.dockEnabled());
+    client.resetDockEnabled();
+    QTRY_VERIFY(!client.busy());
+    QTRY_VERIFY(!client.dockEnabled());
+    QCOMPARE(client.revision(), 2ULL);
+  }
+
   void barAttachmentModeSavesResetsAndRejectsInvalidValues() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -239,7 +266,8 @@ private slots:
     auto oldProperties = snapshot.value();
     for (const auto &key : {QStringLiteral("FontFamily"), QStringLiteral("IconTheme"),
                            QStringLiteral("TimeShowSeconds"), QStringLiteral("LockLoginSettingsJson"),
-                           QStringLiteral("IdleLockSettingsJson"), QStringLiteral("BarAttachmentMode")})
+                           QStringLiteral("IdleLockSettingsJson"), QStringLiteral("BarAttachmentMode"),
+                           QStringLiteral("DockEnabled")})
       oldProperties.remove(key);
     stopService();
     LegacyTimePropertiesFixture fixture(bus_, oldProperties);
@@ -247,6 +275,10 @@ private slots:
     HyprShelld::ConfigClient client(bus_, nullptr);
     QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
     QVERIFY(client.timePreferencesSupported());
+    QVERIFY(!client.dockSupported());
+    QVERIFY(!client.dockEnabled());
+    client.setDockEnabled(true);
+    client.resetDockEnabled();
     QVERIFY(!client.barAttachmentModeSupported());
     QCOMPARE(client.barAttachmentMode(), QStringLiteral("automatic"));
     client.setBarAttachmentMode(QStringLiteral("always-attached"));
@@ -277,6 +309,9 @@ private slots:
     QTest::newRow("bad-idle") << QVariantMap{{"IdleLockSettingsJson", "{}"}, {"Revision", qulonglong(1)}};
     QTest::newRow("idle-wrong-type") << QVariantMap{{"IdleLockSettingsJson", true}, {"Revision", qulonglong(1)}};
     const auto idle = HyprShelld::idleLockConfigToJson(HyprShelld::IdleLockConfig{true, 5, true});
+    QTest::newRow("dock-wrong-type") << QVariantMap{{"DockEnabled", "false"}, {"Revision", qulonglong(1)}};
+    QTest::newRow("dock-no-revision") << QVariantMap{{"DockEnabled", true}};
+    QTest::newRow("dock-reused-revision") << QVariantMap{{"DockEnabled", true}, {"Revision", qulonglong(0)}};
     QTest::newRow("attachment-mode-unknown") << QVariantMap{{"BarAttachmentMode", "floating"}, {"Revision", qulonglong(1)}};
     QTest::newRow("attachment-mode-no-revision") << QVariantMap{{"BarAttachmentMode", "always-attached"}};
     QTest::newRow("attachment-mode-reused-revision") << QVariantMap{{"BarAttachmentMode", "always-attached"}, {"Revision", qulonglong(0)}};

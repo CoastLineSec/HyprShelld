@@ -71,6 +71,7 @@ private slots:
     // from Full launcher's Settings category.
     const QStringList expected{
         QStringLiteral("settings.bar|"),
+        QStringLiteral("settings.dock|"),
         QStringLiteral("settings.searchd|"),
         QStringLiteral("settings.appearance|"),
         QStringLiteral("settings.time|"),
@@ -160,7 +161,7 @@ private slots:
                        "catalog-session-ecosystem"),
     };
     QCOMPARE(routeManifest(catalog), expected);
-    QCOMPARE(catalog.entries().size(), 66);
+    QCOMPARE(catalog.entries().size(), 67);
 
     QSet<QString> ids;
     for (const auto &entry : catalog.entries()) {

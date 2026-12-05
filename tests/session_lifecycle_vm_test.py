@@ -27,6 +27,7 @@ COORDINATOR = "hyprshelld.service"
 TARGET = "hyprshelld.target"
 SURFACED = "hyprshelld-surfaced.service"
 BARD = "hyprshelld-bard.service"
+DOCK = "hyprshelld-dockd.service"
 LAUNCHERD = "hyprshelld-launcherd.service"
 LOCK = "hyprshelld-lock.service"
 ACCOUNTS = "hyprshelld-accountsd.service"
@@ -41,7 +42,7 @@ BACKENDS = {
     "hyprshelld-colord.service": "Color1",
 }
 CHILDREN = (SURFACED, BARD, LAUNCHERD, *BACKENDS)
-SHELL = (COORDINATOR, TARGET, *CHILDREN, *COMPANIONS)
+SHELL = (COORDINATOR, TARGET, *CHILDREN, *COMPANIONS, DOCK)
 RUNTIME = Path("/run/fixture-user")
 DISPLAY = "wayland-8"
 INSTANCE = "lifecycle"
@@ -169,7 +170,7 @@ def assert_stays_stopped(extra_units=()):
     while time.monotonic() < end:
         check(
             "shell services unexpectedly resurrected",
-            inactive(COORDINATOR, TARGET, SURFACED, BARD, LAUNCHERD, *COMPANIONS, *extra_units),
+            inactive(COORDINATOR, TARGET, SURFACED, BARD, LAUNCHERD, DOCK, *COMPANIONS, *extra_units),
         )
         time.sleep(0.15)
 
@@ -213,7 +214,7 @@ def verified_compositor():
         compositor.wait(timeout=3)
 
 
-def exercise(product_coordinator):
+def exercise(product_coordinator, product_config):
     ctl("start", "dbus.socket")
     ctl("start", TARGET, check=False)
     wait_for("shell started without a graphical session", lambda: inactive(*SHELL))
@@ -233,7 +234,10 @@ def exercise(product_coordinator):
     ctl("reset-failed")
     ctl("set-environment", f"WAYLAND_DISPLAY={DISPLAY}", f"HYPRLAND_INSTANCE_SIGNATURE={INSTANCE}")
     with verified_compositor():
-        exercise_verified_session(lock_pid, accounts_pid, product_coordinator)
+        if product_config:
+            exercise_dock_session(lock_pid, accounts_pid)
+        else:
+            exercise_verified_session(lock_pid, accounts_pid, product_coordinator)
 
 
 def exercise_verified_session(lock_pid, accounts_pid, product_coordinator):
@@ -307,7 +311,7 @@ def exercise_verified_session(lock_pid, accounts_pid, product_coordinator):
     announce("a coordinator crash stops shell units and enabled companions without restarting the shell")
 
     check("D-Bus unexpectedly activated the coordinator", call_peer("Coordinator1", check=False).returncode != 0)
-    ctl("start", SURFACED, BARD, LAUNCHERD, check=False)
+    ctl("start", SURFACED, BARD, LAUNCHERD, DOCK, check=False)
     for name in BACKENDS.values():
         check(f"D-Bus unexpectedly activated the {name} backend",
               activate(name).returncode != 0 and call_peer(name, check=False).returncode != 0)
@@ -344,6 +348,60 @@ def exercise_verified_session(lock_pid, accounts_pid, product_coordinator):
     wait_for("stopping the session left shell or lock units active",
              lambda: inactive(GRAPHICAL, LOCK, ACCOUNTS, *SHELL))
     announce("the graphical session owns Accounts, the lock, and the complete shell lifetime")
+
+
+def set_dock_enabled(enabled):
+    run_as_user("busctl", "--user", "call", "org.hyprshelld.Config1", "/org/hyprshelld/Config1",
+                "org.hyprshelld.Config1", "SetDockEnabled", "b", str(enabled).lower())
+
+
+def exercise_dock_session(lock_pid, accounts_pid):
+    ctl("start", TARGET)
+    wait_for_shell()
+    check("the dock started with its default preference off", reported_state(DOCK) == "inactive")
+    qualify_dock_lifetime()
+
+    ctl("kill", "--kill-whom=main", "--signal=SIGKILL", COORDINATOR)
+    wait_for("killing the coordinator left its dock or other services running", lambda: inactive(*SHELL))
+    check("coordinator death affected independent services", pids((LOCK, ACCOUNTS)) == {LOCK: lock_pid, ACCOUNTS: accounts_pid})
+    assert_stays_stopped(BACKENDS)
+    announce("coordinator death stops the dock and its peers and preserves independent services")
+    ctl("start", DOCK, check=False)
+    assert_stays_stopped(BACKENDS)
+    announce("direct dock start cannot revive a stopped shell")
+
+    ctl("start", TARGET)
+    wait_for_shell()
+    wait_for("fresh shell did not restore the enabled dock", lambda: main_pid(DOCK) > 0)
+    announce("a new shell restores the saved dock choice after coordinator death")
+    stop_and_wait(COORDINATOR)
+    wait_for("explicit coordinator stop left its dock running", lambda: inactive(*SHELL))
+    announce("an intentional coordinator stop releases the dock and the rest of the shell")
+
+
+def qualify_dock_lifetime():
+    check("the supervisor admitted a start with the dock disabled",
+          control_component(DOCK, "start", check=False).returncode != 0)
+    set_dock_enabled(True)
+    wait_for("enabling the dock did not start it", lambda: reported_state(DOCK) == "active")
+    qualify_ui_isolation(DOCK, True)
+    control_component(DOCK, "stop")
+    wait_for("the dock did not stop", lambda: reported_state(DOCK) == "inactive")
+    configd = "hyprshelld-configd.service"
+    ctl("restart", configd)
+    call_peer("Config1")
+    set_dock_enabled(True)
+    run_as_user("busctl", "--user", "call", "org.hyprshelld.Config1", "/org/hyprshelld/Config1",
+                "org.hyprshelld.Config1", "SetBarHeight", "u", "48")
+    time.sleep(0.6)
+    check("Configd restart or unrelated config reactivated a manually stopped dock", inactive(DOCK))
+    control_component(DOCK, "start")
+    wait_for("explicit dock restart failed", lambda: main_pid(DOCK) > 0)
+    set_dock_enabled(False)
+    wait_for("clearing the preference left the dock active", lambda: reported_state(DOCK) == "inactive")
+    set_dock_enabled(True)
+    wait_for("the dock did not return after a real preference transition", lambda: main_pid(DOCK) > 0)
+    announce("dock opt-in and opt-out, retained manual stop, and explicit recovery through the coordinator")
 
 
 def qualify_failed_retry():
@@ -400,10 +458,10 @@ def qualify_ui_isolation(unit, product_coordinator):
 if __name__ == "__main__":
     if os.getuid() != 0 or not Path("/run/hsd-lifecycle-vm").is_file():
         sys.exit("This test requires the disposable HyprShelld lifecycle guest.")
-    if sys.argv[1:] not in ([], ["--product-coordinator"]):
-        sys.exit("Usage: session_lifecycle_vm_test.py [--product-coordinator]")
+    if sys.argv[1:] not in ([], ["--product-coordinator"], ["--product-coordinator", "--product-configd"]):
+        sys.exit("Usage: session_lifecycle_vm_test.py [--product-coordinator [--product-configd]]")
     try:
-        exercise(bool(sys.argv[1:]))
+        exercise("--product-coordinator" in sys.argv, "--product-configd" in sys.argv)
     except (AssertionError, subprocess.SubprocessError) as error:
         print(f"FAIL {error}", file=sys.stderr, flush=True)
         if isinstance(error, subprocess.CalledProcessError):

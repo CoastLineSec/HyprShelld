@@ -50,6 +50,8 @@ each of its eight core services. Select the status at the bottom of the Settings
 sidebar to open **Desktop services**. While the coordinator is running, you can
 start, stop, or restart an individual service there. The **Bar** service
 (`hyprshelld-bard.service`) owns the bars and workspace widgets on every display.
+**Dock** (`hyprshelld-dockd.service`) starts when **Dock → Show dock** is
+enabled. You can stop it for the current session from Desktop services.
 **Launcher** (`hyprshelld-launcherd.service`) owns the Full launcher, Search bar
 and their shortcuts. Restarting Launcher closes its open window and keeps the
 bar and search backend running. **Desktop overlays** (`hyprshelld-surfaced.service`)
@@ -58,7 +60,7 @@ that is already locked has its own service.
 
 A service that repeatedly crashes appears as failed. Its peers keep running.
 Individual controls apply to the current run. The next shell start requests
-all eight core services again.
+the eight core services and starts the dock if **Show dock** is enabled.
 
 To read the coordinator log, run
 
@@ -78,7 +80,7 @@ systemctl --user stop hyprshelld.service
 ```
 
 Stopping `hyprshelld.target` also stops the group. If the coordinator process
-is killed or exits unexpectedly, systemd stops the bar, launcher and overlays, search,
+is killed or exits unexpectedly, systemd stops the bar, enabled dock, launcher and overlays, search,
 colors, configuration, component management, compositor management, and any
 shell-owned wallpaper or idle companion. They stay down until you start the
 shell again with `hyprshelld-session-start`.

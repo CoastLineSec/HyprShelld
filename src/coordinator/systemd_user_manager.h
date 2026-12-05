@@ -44,7 +44,8 @@ public:
     );
 
     [[nodiscard]] bool start(QString &error);
-    void controlUnit(const QString &unitName, const QString &method, bool resetFailed, JobCallback callback);
+    void controlUnit(const QString &unitName, const QString &method, bool resetFailed, JobCallback callback,
+                     std::function<bool()> stillRequested = {});
 
 signals:
     void snapshotReady(const QHash<QString, QString> &activeStates);

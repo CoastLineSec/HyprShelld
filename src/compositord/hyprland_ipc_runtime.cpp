@@ -996,6 +996,9 @@ struct SignatureLookup final {
             return std::nullopt;
         }
     }
+    // Hyprland 0.56.2 can report the empty diagnostic as one empty string.
+    if (array.size() == 1 && array.first().toString().isEmpty())
+        return QByteArrayLiteral("[]");
     return QJsonDocument(array).toJson(QJsonDocument::Compact);
 }
 

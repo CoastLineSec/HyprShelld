@@ -42,6 +42,7 @@ set(units
     hyprshelld-emaild.service
     hyprshelld-bard.service
     hyprshelld-launcherd.service
+    hyprshelld-dockd.service
     hyprshelld-surfaced.service
     hyprshelld-hyprpaper.service
     hyprshelld-lock.service
@@ -81,6 +82,7 @@ quoted_systemd_argument(lock "${LOCK_EXECUTABLE}")
 quoted_systemd_argument(idle "${IDLE_EXECUTABLE}")
 quoted_systemd_argument(quickshell "${QUICKSHELL_EXECUTABLE}")
 quoted_systemd_argument(bard "${BARD_DIRECTORY}")
+quoted_systemd_argument(dockd "${DOCKD_DIRECTORY}")
 quoted_systemd_argument(launcherd "${LAUNCHERD_DIRECTORY}")
 quoted_systemd_argument(surfaced "${SURFACED_DIRECTORY}")
 
@@ -97,6 +99,7 @@ foreach(service IN ITEMS
     hyprshelld-emaild
     hyprshelld-bard
     hyprshelld-launcherd
+    hyprshelld-dockd
     hyprshelld-surfaced
     hyprshelld-hyprpaper
     hyprshelld-lock
@@ -133,6 +136,9 @@ file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-emaild.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${emaild}\n")
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-bard.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${quickshell} --path ${bard}\n"
+)
+file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-dockd.service.d/verify.conf"
+    "[Service]\nExecStart=\nExecStart=${quickshell} --path ${dockd}\n"
 )
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-launcherd.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${quickshell} --path ${launcherd}\n"

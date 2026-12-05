@@ -107,6 +107,9 @@
       <arg name="expectedRevision" type="t" direction="in"/>
       <arg name="revision" type="t" direction="out"/>
     </method>
+    <property name="DockEnabled" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
     <property name="BarAttachmentMode" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
@@ -397,6 +400,14 @@
         name="org.freedesktop.DBus.Property.EmitsChangedSignal"
         value="const"/>
     </property>
+
+    <method name="SetDockEnabled">
+      <arg name="enabled" type="b" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ResetDockEnabled">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
 
     <!-- Mode is automatic or always-attached. Reset selects automatic. -->
     <method name="SetBarAttachmentMode">

@@ -25,6 +25,7 @@ const QString compositorUnit = QStringLiteral("hyprshelld-compositord.service");
 const QString searchUnit = QStringLiteral("hyprshelld-searchd.service");
 const QString colorUnit = QStringLiteral("hyprshelld-colord.service");
 const QString barUnit = QStringLiteral("hyprshelld-bard.service");
+const QString dockUnit = QStringLiteral("hyprshelld-dockd.service");
 const QString launcherUnit = QStringLiteral("hyprshelld-launcherd.service");
 const QString surfaceUnit = QStringLiteral("hyprshelld-surfaced.service");
 
@@ -39,6 +40,7 @@ const QStringList expectedUnits {
     surfaceUnit,
     barUnit,
     launcherUnit,
+    dockUnit,
 };
 
 struct TestSystemdUnitRecord {
@@ -133,6 +135,7 @@ TestSystemdUnitRecords completeSnapshot()
         unitRecord(surfaceUnit, QStringLiteral("failed")),
         unitRecord(barUnit, QStringLiteral("active")),
         unitRecord(launcherUnit, QStringLiteral("inactive")),
+        unitRecord(dockUnit, QStringLiteral("inactive")),
     };
 }
 
@@ -268,6 +271,7 @@ private slots:
         QCOMPARE(status.colorState(), QStringLiteral("unknown"));
         QCOMPARE(status.barState(), QStringLiteral("unknown"));
         QCOMPARE(status.launcherState(), QStringLiteral("unknown"));
+        QCOMPARE(status.dockState(), QStringLiteral("unknown"));
         QCOMPARE(status.surfaceState(), QStringLiteral("unknown"));
         QVERIFY(status.lastErrorName().isEmpty());
         QCOMPARE(manager_.requests().size(), 0);

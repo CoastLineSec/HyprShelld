@@ -75,8 +75,8 @@ Dialog {
                         id: serviceRow
                         required property var modelData
                         readonly property bool running: modelData.state === "active"
-                        readonly property bool canStart: modelData.state === "inactive"
-                            || modelData.state === "failed"
+                        readonly property bool canStart: modelData.startAllowed !== false
+                            && (modelData.state === "inactive" || modelData.state === "failed")
                         Layout.fillWidth: true
                         spacing: 8
 
@@ -117,7 +117,7 @@ Dialog {
                         Button {
                             objectName: "desktopServiceRestart-" + serviceRow.modelData.unit
                             visible: root.controlsAvailable && serviceRow.running
-                            enabled: !root.busy
+                            enabled: !root.busy && serviceRow.modelData.startAllowed !== false
                             text: qsTr("Restart")
                             Accessible.name: qsTr("Restart %1").arg(serviceRow.modelData.name)
                             onClicked: root.controlRequested(serviceRow.modelData.unit, "restart")

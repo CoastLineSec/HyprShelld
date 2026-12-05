@@ -1,3 +1,4 @@
+#include "dock_settings_launcher.h"
 #include "launcher_controller.h"
 #include "searchd/search1_dbus_types.h"
 
@@ -393,6 +394,41 @@ private slots:
   void cleanup() {
     service_.reset();
     replacement_.reset();
+  }
+
+  void dockLaunchUsesTheCurrentOwnerAndExactSettingsEntry() {
+    HyprShelld::DockSettingsLauncher dock(clientBus_, nullptr);
+    QVERIFY(!dock.available());
+    dock.openSettings();
+    QVERIFY(!dock.busy());
+
+    QVERIFY(service_.start());
+    QTRY_VERIFY(dock.available());
+    service_.setState(QStringLiteral("initializing"), 0, QStringLiteral("none"));
+    dock.openSettings();
+    QTRY_VERIFY(!dock.busy());
+    QVERIFY(!dock.errorText().isEmpty());
+    QVERIFY(service_.activationDesktopId().isEmpty());
+
+    service_.setState(QStringLiteral("ready"), 17, QStringLiteral("none"));
+    dock.openSettings();
+    QVERIFY(dock.busy());
+    QTRY_VERIFY(!dock.busy());
+    QVERIFY(dock.errorText().isEmpty());
+    QCOMPARE(service_.activationDesktopId(), QStringLiteral("io.github.CoastLineSec.HyprShelld.Settings.desktop"));
+    QVERIFY(service_.activationActionId().isEmpty());
+    QVERIFY(service_.browseOffsets().isEmpty());
+
+    service_.stop();
+    QTRY_VERIFY(!dock.available());
+    replacement_.setState(QStringLiteral("degraded"), 42, QStringLiteral("monitor-unavailable"));
+    replacement_.setActivationStatus(QStringLiteral("entry-unavailable"));
+    QVERIFY(replacement_.start());
+    QTRY_VERIFY(dock.available());
+    dock.openSettings();
+    QTRY_VERIFY(!dock.busy());
+    QVERIFY(!dock.errorText().isEmpty());
+    QCOMPARE(replacement_.activationDesktopId(), service_.activationDesktopId());
   }
 
   void fixedCategoriesAndUnavailableStartup() {

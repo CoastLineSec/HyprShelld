@@ -42,6 +42,7 @@ const QString compositordUnit = QStringLiteral("hyprshelld-compositord.service")
 const QString searchdUnit = QStringLiteral("hyprshelld-searchd.service");
 const QString colordUnit = QStringLiteral("hyprshelld-colord.service");
 const QString barUnit = QStringLiteral("hyprshelld-bard.service");
+const QString dockUnit = QStringLiteral("hyprshelld-dockd.service");
 const QString launcherUnit = QStringLiteral("hyprshelld-launcherd.service");
 const QString surfacedUnit = QStringLiteral("hyprshelld-surfaced.service");
 
@@ -139,6 +140,8 @@ QString unitPathForName(const QString &unitName)
         );
     }
 
+    if (unitName == dockUnit)
+        return QStringLiteral("/org/freedesktop/systemd1/unit/hyprshelld_2ddockd_2eservice");
     if (unitName == launcherUnit)
         return QStringLiteral("/org/freedesktop/systemd1/unit/hyprshelld_2dlauncherd_2eservice");
 
@@ -302,6 +305,7 @@ public:
         activeStates_.insert(searchdUnit, QStringLiteral("active"));
         activeStates_.insert(colordUnit, QStringLiteral("active"));
         activeStates_.insert(barUnit, QStringLiteral("active"));
+        activeStates_.insert(dockUnit, QStringLiteral("inactive"));
         activeStates_.insert(launcherUnit, QStringLiteral("active"));
         activeStates_.insert(surfacedUnit, QStringLiteral("active"));
         listRequests_.clear();
@@ -663,6 +667,7 @@ private slots:
             surfacedUnit,
             barUnit,
             launcherUnit,
+            dockUnit,
         });
         for (auto request : fakeSystemd_.listRequests()) {
             QCOMPARE(sorted(request), expectedUnits);
@@ -866,7 +871,7 @@ private slots:
         QVERIFY(connectPropertiesSignal());
         OrgHyprshelldCoordinator1Interface proxy(coordinatorBusName, coordinatorObjectPath, bus_);
         QVERIFY(proxy.isValid());
-        QCOMPARE(proxy.componentStates().size(), 8);
+        QCOMPARE(proxy.componentStates().size(), 9);
         QVERIFY(!proxy.componentStates().contains(QStringLiteral("hyprshelld-lock.service")));
 
         auto unknown = proxy.ControlComponent(QStringLiteral("hyprshelld-lock.service"), QStringLiteral("stop"));

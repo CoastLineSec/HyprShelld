@@ -39,6 +39,8 @@ class ArchPackageContract(unittest.TestCase):
                     "src/searchd/main.cpp",
                     "src/bard/LauncherRequest.qml",
                     "src/launcherd/shell.qml",
+                    "src/dockd/shell.qml",
+                    "data/systemd/hyprshelld-dockd.service.in",
                     "data/systemd/hyprshelld-launcherd.service.in",
                     "tests/quickshell_launcher_ipc_test.py",
                     "tests/quickshell/launcher-ipc/sender.qml",

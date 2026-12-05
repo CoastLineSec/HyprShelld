@@ -231,12 +231,14 @@ accepted; health changes only after systemd reports recovery.
 
 `ComponentStates` maps each managed unit name to its systemd state.
 `ControlComponent` accepts `start`, `stop`, or `restart` for
-`hyprshelld-bard.service`, `hyprshelld-launcherd.service`, `hyprshelld-surfaced.service`,
+`hyprshelld-bard.service`, `hyprshelld-dockd.service`, `hyprshelld-launcherd.service`, `hyprshelld-surfaced.service`,
 `hyprshelld-configd.service`, `hyprshelld-componentd.service`,
 `hyprshelld-compositord.service`, `hyprshelld-searchd.service`, and
 `hyprshelld-colord.service`. Success means systemd accepted the job.
 Watch `ComponentStates` for the result. `RestartComponent` remains
 available for persistent failures.
+Dock start and restart require an enabled `Config1.DockEnabled` preference. A disabled dock returns
+`org.hyprshelld.Coordinator1.Error.ComponentDisabled`. Stopping the dock leaves the saved preference intact.
 
 Restart errors have these meanings:
 
@@ -271,6 +273,12 @@ or sleep-inhibitor receipt. `Retry()` requests another reconciliation of the
 saved preferences; it accepts no settings or service name, and its empty reply
 does not confirm that automatic locking has started. Settings reads and retries
 without D-Bus activation, so inspecting this state cannot start the shell.
+
+`DockEnabled` stores whether the optional bottom dock should run in the shell
+session. It defaults to false. `SetDockEnabled` and `ResetDockEnabled` return
+the configuration revision. Reset restores false. An unchanged choice keeps
+its revision and sends no change signal. The running coordinator observes
+this preference and owns service lifecycle.
 
 `BarAttachmentMode` accepts `automatic` and `always-attached`.
 `SetBarAttachmentMode` persists a change and `ResetBarAttachmentMode` restores
@@ -382,7 +390,7 @@ media metadata is enabled. Matched excerpts are valid only when at least one
 extracted source is enabled.
 `ResetSearchFilesystem` restores both baseline and advanced defaults.
 
-The current snapshot format is version 19. Valid version-1 through version-18
+The current snapshot format is version 20. Valid version-1 through version-19
 snapshots migrate during loading without incrementing their revision. Version 1
 receives the established border migration; later versions retain their complete
 border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing
@@ -414,6 +422,8 @@ fits, while subsequent layout saves must pass current geometry validation.
 
 Version 19 adds `barAttachmentMode`. Earlier profiles migrate to `automatic`
 with their existing revision, shared spacing and compositor synchronization choices.
+Version 20 adds the boolean `dockEnabled`. Earlier profiles start with the
+dock off and retain their other stored preferences.
 
 The active snapshot follows the XDG base directories at
 `$XDG_CONFIG_HOME/hyprshelld/settings.json`, normally

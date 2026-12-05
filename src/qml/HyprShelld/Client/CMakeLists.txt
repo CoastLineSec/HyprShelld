@@ -60,6 +60,8 @@ qt_add_qml_module(
         keyboard_shortcut_reference_model.h
         launcher_controller.cpp
         launcher_controller.h
+        dock_settings_launcher.cpp
+        dock_settings_launcher.h
         launcher_models.cpp
         launcher_models.h
         lock_client.h
@@ -113,6 +115,7 @@ target_compile_definitions(
     hyprshelld-client
     PRIVATE
         HYPRCTL_EXECUTABLE="${HYPRCTL_EXECUTABLE}"
+        HYPRSHELLD_SETTINGS_DESKTOP_ID="${HYPRSHELLD_SETTINGS_DESKTOP_ID}"
         HYPRSHELLD_HYPRPICKER_EXECUTABLE="${HYPRPICKER_EXECUTABLE}"
         HYPRSHELLD_CLIENT_BUILD_DIRECTORY="$<TARGET_FILE_DIR:hyprshelld-client>"
         HYPRSHELLD_BUILTIN_WALLPAPER_SOURCE_DIRECTORY="${PROJECT_SOURCE_DIR}/data/wallpaper/backgrounds"

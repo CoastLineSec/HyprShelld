@@ -76,6 +76,7 @@ TestCase {
     function test_topLevelDestinations_data() {
         return [
             {tag: "bar", destination: "bar", page: "bar"},
+            {tag: "dock", destination: "dock", page: "dock"},
             {tag: "time", destination: "time", page: "time"},
             {tag: "lock-login", destination: "lock-login", page: "lock-login"},
             {tag: "online-accounts", destination: "online-accounts", page: "online-accounts"},
