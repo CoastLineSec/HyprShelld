@@ -23,13 +23,18 @@ Visual component types may use only visual runtime kinds. Applications and
 services may use only `process-v1`. `builtin-v1` is available only to protected
 system components. The host activates the protected workspace switcher,
 Launcher and Time widgets and a strict, data-only `declarative-v1` subset for
-third-party bar widgets. The only supported `process-v1` application is protected
-system component `io.github.coastlinesec.hyprshelld.calendard`: its fixed native
-entrypoint is `hyprshelld-calendard` with the sole argument `--run-service`.
-This exception does not permit user packages or arbitrary executable paths.
-Other `process-v1`, `qml-full-trust-v1`, and desktop-widget runtimes remain inert.
-Calendard enablement means availability, not autostart; launch and disable use
-its dedicated application lifecycle without starting the full shell target.
+third-party bar widgets.
+
+Two protected first-party shell applications use `process-v1`:
+
+| Component ID | Fixed entrypoint | Arguments |
+| --- | --- | --- |
+| `io.github.coastlinesec.hyprshelld.calendard` | `hyprshelld-calendard` | `--run-service` |
+| `io.github.coastlinesec.hyprshelld.emaild` | `hyprshelld-email` | `--run-service` |
+
+Enabling either application makes it available to launch on demand. Each has
+a dedicated lifecycle and can open independently of the full shell target.
+Other process runtimes, full-trust QML, and desktop-widget runtimes remain inert.
 
 The `declarative-v1` entrypoint is a JSON document governed by
 `declarative.schema.json`, limited to 16 KiB and nesting depth 8. Version one
