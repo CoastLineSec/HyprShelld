@@ -11,9 +11,8 @@ PanelWindow { // qmllint disable uncreatable-type
     id: root
 
     property var modelData
-    readonly property int iconSize: 42
-    readonly property int dockPadding: 8
-    readonly property int edgeMargin: 8
+    readonly property bool connectedFrameEnabled: Quickshell.env("HYPRSHELLD_CONNECTED_FRAME") === "1"
+    readonly property int edgeMargin: root.connectedFrameEnabled ? FrameGeometry.railThickness : 8
 
     screen: modelData
     color: "transparent"
@@ -21,26 +20,42 @@ PanelWindow { // qmllint disable uncreatable-type
     surfaceFormat.opaque: false
     anchors { bottom: true; left: true; right: true }
     implicitHeight: dock.height + edgeMargin
-    exclusiveZone: implicitHeight
+    exclusionMode: root.connectedFrameEnabled ? ExclusionMode.Ignore : ExclusionMode.Auto
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.namespace: "hyprshelld:dock"
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
     mask: Region {
         item: dock
-        radius: dock.radius
+        topLeftRadius: dock.radius
+        topRightRadius: dock.radius
+        bottomLeftRadius: root.connectedFrameEnabled ? 0 : dock.radius
+        bottomRightRadius: root.connectedFrameEnabled ? 0 : dock.radius
     }
 
     Rectangle {
         id: dock
 
         anchors.horizontalCenter: parent.horizontalCenter
-        width: root.iconSize + 2 * root.dockPadding
+        width: FrameGeometry.dockBodySize
         height: width
-        radius: Math.min(width / 2, ConfigClient.shellBorderRadius)
-        color: ShellTheme.floating
-        border.width: ConfigClient.shellBorderEnabled ? ConfigClient.shellBorderWidth : 0
+        radius: root.connectedFrameEnabled ? FrameGeometry.dockCrestRadius
+            : Math.min(width / 2, ConfigClient.shellBorderRadius)
+        color: root.connectedFrameEnabled ? "transparent" : ShellTheme.floating
+        border.width: !root.connectedFrameEnabled && ConfigClient.shellBorderEnabled
+            ? ConfigClient.shellBorderWidth : 0
         border.color: ShellTheme.shellBorder
+
+        // The frame paints the island and its join. Overlap the aperture slightly
+        // so fractional scaling and layer remapping cannot expose the desktop.
+        Rectangle {
+            visible: root.connectedFrameEnabled
+            anchors.centerIn: parent
+            width: FrameGeometry.dockCutoutSize + 4
+            height: width
+            radius: 2
+            color: FrameGeometry.surfaceColor
+        }
 
         HoverHandler { id: dockHover }
 
@@ -62,7 +77,9 @@ PanelWindow { // qmllint disable uncreatable-type
 
             background: Rectangle {
                 anchors.fill: parent
-                anchors.margins: Math.max(2, dock.border.width)
+                anchors.margins: root.connectedFrameEnabled
+                    ? (FrameGeometry.dockBodySize - FrameGeometry.dockCutoutSize) / 2
+                    : Math.max(2, dock.border.width)
                 radius: Math.max(0, dock.radius - anchors.margins)
                 color: !button.canLaunch ? "transparent"
                     : button.down ? ShellTheme.surfacePressed
@@ -73,7 +90,7 @@ PanelWindow { // qmllint disable uncreatable-type
                     id: icon
 
                     anchors.centerIn: parent
-                    width: root.iconSize
+                    width: FrameGeometry.dockIconSize
                     height: width
                     sourceSize.width: width
                     sourceSize.height: height
@@ -84,8 +101,13 @@ PanelWindow { // qmllint disable uncreatable-type
                 Text {
                     anchors.centerIn: parent
                     visible: icon.status !== Image.Ready
+                    width: root.connectedFrameEnabled ? FrameGeometry.dockIconSize : implicitWidth
+                    height: root.connectedFrameEnabled ? FrameGeometry.dockIconSize : implicitHeight
+                    clip: root.connectedFrameEnabled
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
                     text: "⚙"
-                    font.pixelSize: root.iconSize
+                    font.pixelSize: FrameGeometry.dockIconSize
                     color: button.canLaunch ? ShellTheme.onSurface : ShellTheme.onSurfaceDisabled
                 }
             }

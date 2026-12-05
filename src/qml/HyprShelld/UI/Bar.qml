@@ -14,6 +14,7 @@ Item {
     property Component endComponent
     property bool animationsEnabled: true
     property bool attachedToTopEdge: false
+    property bool connectedFrameEnabled: false
     property bool shellDegraded: false
     property string healthSummary: ""
     property bool failureNoticeVisible: false
@@ -26,13 +27,13 @@ Item {
         0,
         width - renderedBorderWidth * 2
     )
-    readonly property int renderedCornerRadius: Math.floor(Math.min(
+    readonly property int renderedCornerRadius: connectedFrameEnabled ? 0 : Math.floor(Math.min(
         Math.max(0, Math.min(20, shellBorderRadius)),
         renderedBodyWidth / 2,
         barHeight / 2
     ))
     readonly property int renderedOuterCornerRadius:
-        renderedCornerRadius + renderedBorderWidth
+        connectedFrameEnabled ? 0 : renderedCornerRadius + renderedBorderWidth
     readonly property int cornerRadius: renderedCornerRadius
     readonly property int renderedTopLeftCornerRadius:
         attachedToTopEdge ? 0 : renderedCornerRadius
@@ -60,8 +61,8 @@ Item {
     Rectangle {
         objectName: "barBorderFrame"
         anchors.fill: parent
-        visible: root.renderedBorderWidth > 0
-        color: ShellTheme.shellBorder
+        visible: root.connectedFrameEnabled || root.renderedBorderWidth > 0
+        color: root.connectedFrameEnabled ? FrameGeometry.surfaceColor : ShellTheme.shellBorder
         radius: root.renderedOuterCornerRadius
         topLeftRadius: root.renderedOuterTopLeftCornerRadius
         topRightRadius: root.renderedOuterTopRightCornerRadius
@@ -69,7 +70,7 @@ Item {
         bottomRightRadius: root.renderedOuterBottomRightCornerRadius
 
         Behavior on color {
-            enabled: root.animationsEnabled
+            enabled: root.animationsEnabled && !root.connectedFrameEnabled
 
             ColorAnimation {
                 duration: ShellTheme.transitionDuration
@@ -84,7 +85,7 @@ Item {
             fill: parent
             margins: root.renderedBorderWidth
         }
-        color: ShellTheme.card
+        color: root.connectedFrameEnabled ? "transparent" : ShellTheme.card
         radius: root.renderedCornerRadius
         topLeftRadius: root.renderedTopLeftCornerRadius
         topRightRadius: root.renderedTopRightCornerRadius
@@ -93,7 +94,7 @@ Item {
         border.width: 0
 
         Behavior on color {
-            enabled: root.animationsEnabled
+            enabled: root.animationsEnabled && !root.connectedFrameEnabled
 
             ColorAnimation {
                 duration: ShellTheme.transitionDuration

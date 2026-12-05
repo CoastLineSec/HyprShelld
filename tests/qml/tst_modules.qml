@@ -200,6 +200,37 @@ TestCase {
         compare(bar.height, 24);
     }
 
+    function test_connectedBarKeepsItsControlsAndPaintsFlatChrome() {
+        const window = createTemporaryObject(barWindowComponent, this);
+        verify(window !== null);
+        const bar = window.bar;
+        tryCompare(bar, "width", 800);
+        const outer = findChild(bar, "barBorderFrame");
+        const body = findChild(bar, "barBackground");
+        const slot = findChild(bar, "barCenterComponentSlot");
+        tryVerify(() => slot.item !== null);
+        const originalSlot = slot.item;
+        const originalCenter = slot.x + slot.width / 2;
+
+        bar.connectedFrameEnabled = true;
+        compare(bar.implicitHeight, 42);
+        compare(outer.visible, true);
+        compare(outer.radius, 0);
+        compare(outer.color, FrameGeometry.surfaceColor);
+        compare(outer.color.a, 1);
+        compare(body.color.a, 0);
+        compare(slot.item, originalSlot);
+        compare(slot.x + slot.width / 2, originalCenter);
+
+        bar.shellBorderEnabled = false;
+        compare(bar.implicitHeight, 40);
+        compare(outer.visible, true);
+        bar.connectedFrameEnabled = false;
+        compare(outer.visible, false);
+        compare(body.color, ShellTheme.card);
+        tryCompare(body, "radius", 15);
+    }
+
     function test_barAttachedGeometrySquaresOnlyTheTopCorners() {
         const bar = createTemporaryObject(barComponent, this);
         verify(bar !== null);

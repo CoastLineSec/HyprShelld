@@ -15,6 +15,7 @@ PanelWindow { // qmllint disable uncreatable-type
     signal timeSettingsRequested()
 
     property var modelData
+    property bool connectedFrameEnabled: false
     required property bool shellDegraded
     required property string healthSummary
     required property bool failureNoticeActive
@@ -36,7 +37,7 @@ PanelWindow { // qmllint disable uncreatable-type
         root.workspaceSource && root.workspaceSource.available
             ? root.workspaceSource.coveringModeForOutput(root.outputName) : 0
     readonly property bool attachedToTopEdge:
-        ConfigClient.barAttachmentMode === "always-attached"
+        root.connectedFrameEnabled || ConfigClient.barAttachmentMode === "always-attached"
             || root.visibleWorkspaceCoveringMode === 1
     // Quickshell initially assumes its committed Wayland margins are zero.
     // Map with those margins so a first Configd or workspace update to zero
@@ -69,7 +70,7 @@ PanelWindow { // qmllint disable uncreatable-type
     color: "transparent"
     aboveWindows: true
     implicitHeight: bar.implicitHeight
-    exclusionMode: ExclusionMode.Auto
+    exclusionMode: root.connectedFrameEnabled ? ExclusionMode.Ignore : ExclusionMode.Auto
 
     anchors {
         top: true
@@ -106,6 +107,7 @@ PanelWindow { // qmllint disable uncreatable-type
         id: bar
 
         anchors.fill: parent
+        connectedFrameEnabled: root.connectedFrameEnabled
         barHeight: ConfigClient.barHeight
         shellBorderEnabled: ConfigClient.shellBorderEnabled
         shellBorderWidth: ConfigClient.shellBorderWidth

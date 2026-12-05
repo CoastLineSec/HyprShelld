@@ -152,7 +152,36 @@ function parseStatus(payload) {
     };
 }
 
+// Both supported Hyprland formats identify layers by output. A hidden
+// fullscreen layer remains mapped, preserving its work-area reservation.
+function dockOutputs(payload) {
+    let outputs;
+    try {
+        outputs = JSON.parse(payload);
+    } catch (error) {
+        return null;
+    }
+    if (!isObject(outputs))
+        return null;
+    const present = [];
+    for (const name of Object.keys(outputs)) {
+        const output = outputs[name];
+        if (!isObject(output))
+            return null;
+        const levels = output.levels === undefined ? output : output.levels;
+        if (!isObject(levels))
+            return null;
+        if (Object.values(levels).some(rows => Array.isArray(rows)
+                && rows.some(layer => layer && layer.namespace === "hyprshelld:dock"))) {
+            present.push(name);
+        }
+    }
+    return present;
+}
+
 function completeResponse(command, payload) {
+    if (command === "j/layers")
+        return dockOutputs(payload) !== null;
     if (command === "j/status")
         return parseStatus(payload).ok;
     return completeArrayPayload(payload);

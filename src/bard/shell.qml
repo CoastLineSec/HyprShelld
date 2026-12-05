@@ -18,6 +18,13 @@ ShellRoot {
     Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
     Binding { target: ShellTime; property: "preferenceProvider"; value: ConfigClient }
 
+    readonly property bool connectedFrame: Quickshell.env("HYPRSHELLD_CONNECTED_FRAME") === "1"
+    FrameDockOutputs {
+        id: frameDocks
+        enabled: root.connectedFrame
+        socketPath: Hyprland.requestSocketPath
+    }
+
     property bool failureNoticeVisible: false
     property string failureNoticeScreenName: ""
     property string failureNoticeText: ""
@@ -27,7 +34,9 @@ ShellRoot {
             || shellRuntimeStatus.targetState === "deactivating")
     readonly property int stoppedComponentCount: CoordinatorClient.available
         ? Object.keys(CoordinatorClient.componentStates).filter(unit =>
-            unit !== root.bardUnitName && CoordinatorClient.componentStates[unit] === "inactive").length
+            unit !== root.bardUnitName
+                && (unit !== "hyprshelld-dockd.service" || ConfigClient.dockEnabled)
+                && CoordinatorClient.componentStates[unit] === "inactive").length
         : 0
     readonly property bool shellDegraded: !targetQuiescing && (
         coordinatorFailureLatched || !CoordinatorClient.healthy || stoppedComponentCount > 0)
@@ -54,6 +63,7 @@ ShellRoot {
         requestSocketPath: Hyprland.requestSocketPath
         eventSocketPath: Hyprland.eventSocketPath
         onDispatchRequested: command => Hyprland.dispatch(command)
+        onDockLayersChanged: frameDocks.refresh()
     }
 
     function containsDisplayableFailure(unitNames) {
@@ -222,6 +232,7 @@ ShellRoot {
         target: Quickshell
 
         function onScreensChanged() {
+            frameDocks.refresh();
             root.reconcileFailureNoticeScreen();
             root.authorizeRuntimePlan();
         }
@@ -239,6 +250,16 @@ ShellRoot {
         model: Quickshell.screens
 
         BarSurface {
+            id: barSurface
+            connectedFrameEnabled: root.connectedFrame
+            LazyLoader {
+                active: barSurface.connectedFrameEnabled && !!barSurface.screen
+                ConnectedFrame {
+                    targetScreen: barSurface.screen
+                    barHeight: barSurface.implicitHeight
+                    hasDock: frameDocks.outputs.includes(barSurface.outputName)
+                }
+            }
             workspaceSource: hyprlandWorkspaceSource
             shellInnerSpacing: ConfigClient.shellInnerSpacing
             shellOuterSpacing: ConfigClient.shellOuterSpacing
