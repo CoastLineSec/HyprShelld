@@ -26,15 +26,15 @@ PanelWindow { // qmllint disable uncreatable-type
         right: true
     }
 
-    // qmllint disable unqualified
-    // qmllint disable unresolved-type
-    margins {
-        top: 12
-        left: 12
-        right: 12
+    property margins surfaceMargins
+    surfaceMargins.top: 12
+    surfaceMargins.left: 12
+    surfaceMargins.right: 12
+    Binding {
+        target: root
+        property: "margins"
+        value: root.surfaceMargins
     }
-    // qmllint enable unresolved-type
-    // qmllint enable unqualified
 
     surfaceFormat.opaque: false
 

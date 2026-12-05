@@ -333,8 +333,10 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
   // from Main.qml. The former legacy reference page is intentionally omitted:
   // it is not a current visible navigation destination.
   add("settings.bar", "", "Bar",
-      "Configure the shell bar, spacing, border, and workspace switcher.",
-      "preferences-desktop", {"panel", "shell border", "spacing", "widgets"},
+      "Choose bar placement, spacing, border, and workspace preferences.",
+      "preferences-desktop",
+      {"panel", "shell border", "spacing", "widgets", "bar attachment",
+       "always attached", "floating bar"},
       D::Bar);
   add("settings.searchd", "", "Searchd",
       "Shape the Full launcher and Search bar providers and preferences.",

@@ -13,7 +13,10 @@ Control {
     required property int shellBorderRadius
     property int shellInnerSpacing: 8
     property int shellOuterSpacing: 12
-    property bool attachedToTopEdge: false
+    required property string attachmentMode
+    required property bool maximizedWindow
+    readonly property bool attachedToTopEdge:
+        attachmentMode === "always-attached" || maximizedWindow
     required property bool workspaceShowIdentifiers
     required property bool workspaceShowNames
     required property bool workspaceShowApplications
@@ -314,7 +317,7 @@ Control {
                 }
 
                 objectName: "reservedWorkspaceLabel"
-                text: root.attachedToTopEdge
+                text: root.maximizedWindow
                     ? qsTr("Maximized workspace")
                     : qsTr("Reserved workspace")
                 color: root.palette.placeholderText
@@ -324,16 +327,16 @@ Control {
             Rectangle {
                 id: primaryWindow
 
-                x: root.attachedToTopEdge ? 0 : 34
+                x: root.maximizedWindow ? 0 : 34
                 y: reservedBoundary.y
-                    + (root.attachedToTopEdge ? 1 : 26)
-                width: root.attachedToTopEdge
+                    + (root.maximizedWindow ? 1 : 26)
+                width: root.maximizedWindow
                     ? parent.width
                     : Math.max(120, parent.width * 0.55)
-                height: root.attachedToTopEdge
+                height: root.maximizedWindow
                     ? Math.max(0, parent.height - y)
                     : Math.max(54, parent.height - y - 22)
-                radius: root.attachedToTopEdge ? 0 : 10
+                radius: root.maximizedWindow ? 0 : 10
                 color: Qt.rgba(
                     root.palette.base.r,
                     root.palette.base.g,
@@ -375,7 +378,7 @@ Control {
             }
 
             Rectangle {
-                visible: !root.attachedToTopEdge
+                visible: !root.maximizedWindow
                 x: primaryWindow.x + primaryWindow.width + 14
                 y: primaryWindow.y + 16
                 width: Math.max(70, parent.width - x - 34)

@@ -8,6 +8,13 @@ inline constexpr unsigned int minimumBarHeight = 24U;
 inline constexpr unsigned int maximumBarHeight = 96U;
 inline constexpr unsigned int defaultBarHeight = 40U;
 
+inline const QString automaticBarAttachmentMode = QStringLiteral("automatic");
+inline const QString alwaysAttachedBarMode = QStringLiteral("always-attached");
+
+[[nodiscard]] inline bool isValidBarAttachmentMode(const QString &mode) {
+  return mode == automaticBarAttachmentMode || mode == alwaysAttachedBarMode;
+}
+
 inline constexpr bool defaultShellBorderEnabled = true;
 inline constexpr unsigned int minimumShellBorderWidth = 0U;
 inline constexpr unsigned int maximumShellBorderWidth = 20U;

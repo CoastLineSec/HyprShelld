@@ -107,6 +107,9 @@
       <arg name="expectedRevision" type="t" direction="in"/>
       <arg name="revision" type="t" direction="out"/>
     </method>
+    <property name="BarAttachmentMode" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
     <property name="BarHeight" type="u" access="read">
       <annotation
         name="org.freedesktop.DBus.Property.EmitsChangedSignal"
@@ -394,6 +397,15 @@
         name="org.freedesktop.DBus.Property.EmitsChangedSignal"
         value="const"/>
     </property>
+
+    <!-- Mode is automatic or always-attached. Reset selects automatic. -->
+    <method name="SetBarAttachmentMode">
+      <arg name="mode" type="s" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ResetBarAttachmentMode">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
 
     <!--
       Valid height: 24 through 96 logical pixels.

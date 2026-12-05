@@ -21,7 +21,8 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 18;
+constexpr auto formatVersion = 19;
+constexpr auto idleLockFormatVersion = 18;
 constexpr auto lockLoginFormatVersion = 17;
 constexpr auto timePreferencesFormatVersion = 16;
 constexpr auto wallpaperRotationFormatVersion = 15;
@@ -151,6 +152,7 @@ QByteArray serialize(
   object.insert(QStringLiteral("revision"), QString::number(state.revision));
   object.insert(QStringLiteral("barHeight"),
                 static_cast<qint64>(state.barHeight));
+  object.insert(QStringLiteral("barAttachmentMode"), state.barAttachmentMode);
   object.insert(QStringLiteral("shellBorderEnabled"), state.shellBorderEnabled);
   object.insert(QStringLiteral("shellBorderWidth"),
                 static_cast<qint64>(state.shellBorderWidth));
@@ -589,7 +591,8 @@ ReadResult readSnapshot(const QString &path) {
       version != wallpaperTransitionsFormatVersion &&
       version != colorsFormatVersion &&
       version != wallpaperRotationFormatVersion && version != timePreferencesFormatVersion &&
-      version != lockLoginFormatVersion && version != formatVersion) {
+      version != lockLoginFormatVersion && version != idleLockFormatVersion &&
+      version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -658,7 +661,7 @@ ReadResult readSnapshot(const QString &path) {
     state.iconTheme = icons.toString();
     state.lockLogin = *parsedLayout;
   }
-  if (version >= formatVersion) {
+  if (version >= idleLockFormatVersion) {
     const auto idle = object.value(QStringLiteral("idleLock"));
     QString idleError;
     const auto parsedIdle = idle.isObject() ? idleLockConfigFromJson(QString::fromUtf8(
@@ -667,6 +670,14 @@ ReadResult readSnapshot(const QString &path) {
       return {.status = FileStatus::Damaged,
               .error = QStringLiteral("Invalid automatic locking preferences in %1").arg(path)};
     state.idleLock = *parsedIdle;
+  }
+  if (version >= formatVersion) {
+    const auto mode = object.value(QStringLiteral("barAttachmentMode")).toString();
+    if (!ConfigValues::isValidBarAttachmentMode(mode)) {
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid bar attachment mode in %1").arg(path)};
+    }
+    state.barAttachmentMode = mode;
   }
   state.barHeight = static_cast<quint32>(height);
   if (version == legacyFormatVersion) {
@@ -1067,6 +1078,11 @@ bool ConfigStore::persist(
     const ConfigState &current, const ConfigState &next,
     const std::optional<LegacyWorkspaceSettings> &legacyWorkspaceSettings,
     QString &error) const {
+  if (!ConfigValues::isValidBarAttachmentMode(current.barAttachmentMode) ||
+      !ConfigValues::isValidBarAttachmentMode(next.barAttachmentMode)) {
+    error = QStringLiteral("Invalid bar attachment mode");
+    return false;
+  }
   if (!isValidSharedTypographyName(current.fontFamily) || !isValidSharedTypographyName(next.fontFamily) ||
       !isValidSharedTypographyName(current.iconTheme) || !isValidSharedTypographyName(next.iconTheme) ||
       !isValidLockLoginConfig(current.lockLogin) || !isValidLockLoginConfig(next.lockLogin)) {
@@ -1134,6 +1150,10 @@ bool ConfigStore::persist(
 
 bool ConfigStore::retireLegacyWorkspaceSettings(const ConfigState &state,
                                                 QString &error) const {
+  if (!ConfigValues::isValidBarAttachmentMode(state.barAttachmentMode)) {
+    error = QStringLiteral("Invalid bar attachment mode");
+    return false;
+  }
   if (!TimePreferences::isValidHourCycle(state.timeHourCycle) ||
       !TimePreferences::isValidLocale(state.timeLocale)) {
     error = QStringLiteral("Invalid time preferences");
