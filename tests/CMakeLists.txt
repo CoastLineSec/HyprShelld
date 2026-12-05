@@ -329,6 +329,7 @@ add_test(
         -I
         "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/Bar.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameGeometry.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarHeightControl.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherActionDrawer.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherApplicationGrid.qml"
@@ -465,6 +466,9 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/surfaced/WallpaperTransitionRouting.js"
         "${PROJECT_SOURCE_DIR}/src/surfaced/WallpaperTransitionSurface.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/BarSurface.qml"
+        "${PROJECT_SOURCE_DIR}/src/bard/ConnectedFrame.qml"
+        "${PROJECT_SOURCE_DIR}/src/bard/FrameDockOutputs.qml"
+        "${PROJECT_SOURCE_DIR}/src/bard/FrameOutline.js"
         "${PROJECT_SOURCE_DIR}/src/dockd/shell.qml"
         "${PROJECT_SOURCE_DIR}/src/dockd/DockSurface.qml"
         "${PROJECT_SOURCE_DIR}/src/launcherd/LauncherSurface.qml"

@@ -1,6 +1,7 @@
 set_source_files_properties(
     ShellTheme.qml
     ShellTime.qml
+    FrameGeometry.qml
     PROPERTIES QT_QML_SINGLETON_TYPE TRUE
 )
 
@@ -24,6 +25,7 @@ qt_add_qml_module(
     QML_FILES
         ShellTheme.qml
         ShellTime.qml
+        FrameGeometry.qml
         TimeInput.qml
         TimeWidget.qml
         ColorPicker.qml

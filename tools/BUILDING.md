@@ -406,6 +406,27 @@ inspection. Administrator enrollment, public appearance publication and
 display-manager selection remain separate actions in
 [Lock & Login](../docs/lock-login.md#add-the-optional-login-screen).
 
+## Connected frame on a test desktop
+
+In a test Hyprland session with the shell stopped, set the frame opt-in in the
+systemd user manager before starting the shell. Bard and Dockd read it at
+startup. The frame also works with the dock switched off.
+
+```sh
+systemctl --user set-environment HYPRSHELLD_CONNECTED_FRAME=1
+hyprshelld-session-start
+```
+
+Turn on **Settings → Dock → Show dock** to see the Settings launcher joined
+to the bottom rail. Switch it off to return the space above the rail to
+applications. To return this test desktop to its usual layout, run
+
+```sh
+systemctl --user stop hyprshelld.target
+systemctl --user unset-environment HYPRSHELLD_CONNECTED_FRAME
+hyprshelld-session-start
+```
+
 ## Quickshell surface fixture
 
 The [qualification fixture](../tests/quickshell/qualification/README.md) is a
