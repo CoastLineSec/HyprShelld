@@ -3,14 +3,14 @@
 [User guide](index.md) · [Settings basics](settings.md)
 
 The bar gives each active display its own workspace switcher and a quick way
-to open Searchd. Use **Settings → Bar** to adjust its size, spacing, border,
+to open Searchd. Use **Settings → Bar** to adjust its placement, size, spacing, border,
 and workspace indicators. You can save these shell preferences without letting
 HyprShelld manage your Hyprland configuration.
 
 Changes on this page save automatically; there is no page-wide Save button.
 Each card's **Reset** saves only that card's defaults. The pinned **Desktop
 preview** uses sample workspaces and applications, not your live session.
-Its **Maximized** switch only demonstrates the attached bar.
+Its **Maximized** switch shows how the selected placement looks with a maximized window.
 
 ## What the bar shows
 
@@ -29,6 +29,20 @@ Click the Time widget or open **Settings → Time** for every clock display
 control: 12/24-hour format, region, 12-hour leading zero and AM/PM, and
 **Show seconds**. These controls stay together on the Time page; the Bar preview
 reflects the saved choices. See the [Time guide](time.md).
+
+## Choose when the bar attaches
+
+Under **Settings → Bar → Placement**, select how the bar sits along the top
+of your displays. The choice saves automatically and applies to every bar.
+
+- **Automatic** uses the saved floating spacing. When a maximized window
+  covers the current workspace, the bar on that display attaches to the edge.
+- **Always attached** keeps the bar flush with the top and sides on every
+  display, including empty workspaces. Its top corners are square and its
+  bottom corners follow the shared radius.
+
+Use **Reset** in Placement to return to **Automatic**. Your saved spacing is
+used again when the bar floats. Existing installations start in **Automatic**.
 
 ## Change the bar height
 
@@ -76,15 +90,16 @@ off, preserving prior window gaps until you opt in.
 
 ### When a window is maximized
 
-A covering maximized window makes that display's bar attach to the top edge:
-the margins disappear, the top corners become square, and the bottom corners
+In **Automatic**, a covering maximized window attaches that display's bar to
+the top edge. The margins disappear, the top corners become square, and the bottom corners
 keep the shared radius. Restoring or moving the window restores floating
 spacing when no covering maximized window remains on that display.
 
-Attachment follows the current workspace even without spacing synchronization.
+Automatic attachment follows the current workspace even when spacing synchronization is off.
 The matching gapless maximized-window geometry requires the managed maximize
-rule to have been applied. True fullscreen is separate from maximized mode and
-does not select this attached-bar presentation.
+rule to have been applied. In either placement, a true fullscreen window
+covers the bar on its own display. When you leave fullscreen, the bar follows
+your placement choice again.
 
 ## Customize the shared border
 

@@ -272,6 +272,10 @@ saved preferences; it accepts no settings or service name, and its empty reply
 does not confirm that automatic locking has started. Settings reads and retries
 without D-Bus activation, so inspecting this state cannot start the shell.
 
+`BarAttachmentMode` accepts `automatic` and `always-attached`.
+`SetBarAttachmentMode` persists a change and `ResetBarAttachmentMode` restores
+`automatic`. The bar applies the mode independently of managed Hyprland gaps.
+
 `BarHeight` is measured in logical pixels, defaults to 40, and accepts values
 from 24 through 96. `SetBarHeight` and `ResetBarHeight` persist a real change
 atomically before publishing it and return the resulting revision. An
@@ -378,7 +382,7 @@ media metadata is enabled. Matched excerpts are valid only when at least one
 extracted source is enabled.
 `ResetSearchFilesystem` restores both baseline and advanced defaults.
 
-The current snapshot format is version 18. Valid version-1 through version-17
+The current snapshot format is version 19. Valid version-1 through version-18
 snapshots migrate during loading without incrementing their revision. Version 1
 receives the established border migration; later versions retain their complete
 border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing
@@ -408,6 +412,9 @@ Versions through 17 receive the default-off automatic-locking tuple in version
 controls group; the native presentation can compact a layout that no longer
 fits, while subsequent layout saves must pass current geometry validation.
 
+Version 19 adds `barAttachmentMode`. Earlier profiles migrate to `automatic`
+with their existing revision, shared spacing and compositor synchronization choices.
+
 The active snapshot follows the XDG base directories at
 `$XDG_CONFIG_HOME/hyprshelld/settings.json`, normally
 `~/.config/hyprshelld/settings.json`. Its last-known-good recovery snapshot is
@@ -426,6 +433,7 @@ warning.
 
 Configuration errors have these meanings:
 
+- `org.hyprshelld.Config1.Error.InvalidBarAttachmentMode`: an unknown placement mode.
 - `org.hyprshelld.Config1.Error.InvalidBarHeight`: the requested height is
   outside the accepted range;
 - `org.hyprshelld.Config1.Error.InvalidSharedBorder`: the requested border

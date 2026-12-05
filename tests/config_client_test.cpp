@@ -90,6 +90,39 @@ private slots:
 
   void cleanup() { stopService(); }
 
+  void barAttachmentModeSavesResetsAndRejectsInvalidValues() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.barAttachmentModeSupported());
+    QCOMPARE(client.barAttachmentMode(), QStringLiteral("automatic"));
+    QSignalSpy changes(&client, &HyprShelld::ConfigClient::barAttachmentModeChanged);
+    client.setBarAttachmentMode(QStringLiteral("always-attached"));
+    QTRY_VERIFY(!client.busy());
+    QTRY_COMPARE(client.barAttachmentMode(), QStringLiteral("always-attached"));
+    QCOMPARE(changes.count(), 1);
+    QCOMPARE(client.revision(), 1ULL);
+    client.setBarAttachmentMode(QStringLiteral("always-attached"));
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(changes.count(), 1);
+    QCOMPARE(client.revision(), 1ULL);
+    client.setBarAttachmentMode(QStringLiteral("floating"));
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("bar-attachment-mode"));
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidBarAttachmentMode"));
+    QCOMPARE(client.revision(), 1ULL);
+    QCOMPARE(client.barAttachmentMode(), QStringLiteral("always-attached"));
+    stopService();
+    QTRY_VERIFY(!client.barAttachmentModeSupported());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(client.barAttachmentModeSupported());
+    QCOMPARE(client.barAttachmentMode(), QStringLiteral("always-attached"));
+    client.resetBarAttachmentMode();
+    QTRY_VERIFY(!client.busy());
+    QTRY_COMPARE(client.barAttachmentMode(), QStringLiteral("automatic"));
+    QCOMPARE(client.revision(), 2ULL);
+  }
+
   void idleLockPreferencesSaveConflictResetAndReconnect() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -206,7 +239,7 @@ private slots:
     auto oldProperties = snapshot.value();
     for (const auto &key : {QStringLiteral("FontFamily"), QStringLiteral("IconTheme"),
                            QStringLiteral("TimeShowSeconds"), QStringLiteral("LockLoginSettingsJson"),
-                           QStringLiteral("IdleLockSettingsJson")})
+                           QStringLiteral("IdleLockSettingsJson"), QStringLiteral("BarAttachmentMode")})
       oldProperties.remove(key);
     stopService();
     LegacyTimePropertiesFixture fixture(bus_, oldProperties);
@@ -214,6 +247,10 @@ private slots:
     HyprShelld::ConfigClient client(bus_, nullptr);
     QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
     QVERIFY(client.timePreferencesSupported());
+    QVERIFY(!client.barAttachmentModeSupported());
+    QCOMPARE(client.barAttachmentMode(), QStringLiteral("automatic"));
+    client.setBarAttachmentMode(QStringLiteral("always-attached"));
+    client.resetBarAttachmentMode();
     QVERIFY(!client.sharedTypographySupported());
     QVERIFY(!client.lockLoginSettingsSupported());
     QVERIFY(!client.timeShowSecondsSupported());
@@ -240,6 +277,9 @@ private slots:
     QTest::newRow("bad-idle") << QVariantMap{{"IdleLockSettingsJson", "{}"}, {"Revision", qulonglong(1)}};
     QTest::newRow("idle-wrong-type") << QVariantMap{{"IdleLockSettingsJson", true}, {"Revision", qulonglong(1)}};
     const auto idle = HyprShelld::idleLockConfigToJson(HyprShelld::IdleLockConfig{true, 5, true});
+    QTest::newRow("attachment-mode-unknown") << QVariantMap{{"BarAttachmentMode", "floating"}, {"Revision", qulonglong(1)}};
+    QTest::newRow("attachment-mode-no-revision") << QVariantMap{{"BarAttachmentMode", "always-attached"}};
+    QTest::newRow("attachment-mode-reused-revision") << QVariantMap{{"BarAttachmentMode", "always-attached"}, {"Revision", qulonglong(0)}};
     QTest::newRow("idle-no-revision") << QVariantMap{{"IdleLockSettingsJson", idle}};
     QTest::newRow("idle-reused-revision") << QVariantMap{{"IdleLockSettingsJson", idle}, {"Revision", qulonglong(0)}};
   }

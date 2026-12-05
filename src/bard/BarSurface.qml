@@ -36,11 +36,16 @@ PanelWindow { // qmllint disable uncreatable-type
         root.workspaceSource && root.workspaceSource.available
             ? root.workspaceSource.coveringModeForOutput(root.outputName) : 0
     readonly property bool attachedToTopEdge:
-        root.visibleWorkspaceCoveringMode === 1
-    readonly property int outerMargin: root.attachedToTopEdge
+        ConfigClient.barAttachmentMode === "always-attached"
+            || root.visibleWorkspaceCoveringMode === 1
+    // Quickshell initially assumes its committed Wayland margins are zero.
+    // Map with those margins so a first Configd or workspace update to zero
+    // cannot leave an earlier floating gap installed on the compositor.
+    property bool firstFramePresented: false
+    readonly property int outerMargin: !root.firstFramePresented || root.attachedToTopEdge
         ? 0 : root.configuredOuterSpacing
     readonly property int sideMargin: root.outerMargin
-    readonly property int inwardSpacing: root.attachedToTopEdge
+    readonly property int inwardSpacing: !root.firstFramePresented || root.attachedToTopEdge
         ? 0 : root.configuredInnerSpacing
     property var componentRegions: ({ start: [], center: [], end: [] })
 
@@ -158,6 +163,11 @@ PanelWindow { // qmllint disable uncreatable-type
             && root.modelData
             && root.modelData.name === root.failureNoticeScreenName
         failureNoticeText: root.failureNoticeText
+    }
+
+    Connections {
+        target: root.firstFramePresented ? null : bar.Window.window
+        function onFrameSwapped() { root.firstFramePresented = true; }
     }
 
     LoginStartupReporter {

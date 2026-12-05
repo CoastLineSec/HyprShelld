@@ -12,6 +12,8 @@ TestCase {
         id: pageComponent
 
         Settings.BarSettingsPage {
+            barAttachmentMode: "automatic"
+            barAttachmentModeSupported: true
             width: 720
             height: 520
             barHeight: 40
@@ -3845,6 +3847,68 @@ TestCase {
         compare(enabledControl.activeFocus, true);
     }
 
+    function test_barAttachmentChoiceAndPreviewWindowAreIndependent() {
+        const page = createTemporaryObject(pageComponent, this);
+        verify(page !== null);
+        const choice = findChild(page, "barAttachmentMode");
+        const reset = findChild(page, "resetBarAttachmentMode");
+        const frame = findChild(page, "previewBarFrame");
+        const bar = findChild(page, "previewBarVisual");
+        const label = findChild(page, "reservedWorkspaceLabel");
+        const maximize = findChild(page, "previewMaximizedWindow");
+
+        let requests = [];
+        let resets = 0;
+        page.barAttachmentModeRequested.connect(mode => {
+            requests.push(mode);
+            page.barAttachmentMode = mode;
+        });
+        page.resetBarAttachmentModeRequested.connect(() => {
+            ++resets;
+            page.barAttachmentMode = "automatic";
+        });
+        compare(choice.enabled, false);
+        enableCoreSettings(page);
+        compare(choice.enabled, true);
+        compare(choice.currentText, "Automatic");
+        compare(reset.enabled, false);
+        compare(frame.y, 12);
+
+        choice.activated(1);
+        compare(requests, ["always-attached"]);
+        compare(choice.currentText, "Always attached");
+        compare(reset.enabled, true);
+        compare(frame.x, 0);
+        compare(frame.y, 0);
+        compare(bar.renderedOuterTopLeftCornerRadius, 0);
+        compare(maximize.checked, false);
+        compare(label.text, "Reserved workspace");
+
+        page.previewMaximized = true;
+        compare(label.text, "Maximized workspace");
+        compare(bar.attachedToTopEdge, true);
+        reset.clicked();
+        compare(resets, 1);
+        compare(choice.currentText, "Automatic");
+        compare(reset.enabled, false);
+        compare(bar.attachedToTopEdge, true);
+        page.previewMaximized = false;
+        compare(frame.y, 12);
+        verify(bar.renderedOuterTopLeftCornerRadius > 0);
+
+        choice.activated(1);
+        choice.activated(0);
+        compare(requests, ["always-attached", "always-attached", "automatic"]);
+        compare(resets, 1);
+        page.coreBusy = true;
+        compare(choice.enabled, false);
+        page.coreBusy = false;
+        page.barAttachmentModeSupported = false;
+        compare(choice.enabled, false);
+        compare(reset.enabled, false);
+        compare(findChild(page, "barHeightControl").enabled, true);
+    }
+
     function test_sharedSpacingControlsUseOneAtomicRequestAndAttachedPreview() {
         const page = createTemporaryObject(pageComponent, this);
         verify(page !== null);
@@ -3919,10 +3983,10 @@ TestCase {
         verify(String(authority.text).includes("own normal window gaps"));
         compare(reset.enabled, true);
 
-        page.previewAttachedToTopEdge = true;
+        page.previewMaximized = true;
         wait(0);
         compare(maximize.checked, true);
-        compare(page.previewAttachedToTopEdge, true);
+        compare(page.previewMaximized, true);
         compare(preview.attachedToTopEdge, true);
         compare(frame.x, 0);
         compare(frame.y, 0);
@@ -4799,6 +4863,8 @@ TestCase {
             <= scrollView.contentWidth + 0.01);
         for (const control of [
             maximizePreview,
+            findChild(page, "barAttachmentMode"),
+            findChild(page, "resetBarAttachmentMode"),
             innerSpacing,
             outerSpacing,
             spacingSync,

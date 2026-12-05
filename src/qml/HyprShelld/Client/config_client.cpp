@@ -101,6 +101,7 @@ ConfigClient::ConfigClient(QObject *parent)
 ConfigClient::ConfigClient(QDBusConnection connection, QObject *parent)
     : QObject(parent), connection_(std::move(connection)),
       barHeight_(ConfigValues::defaultBarHeight),
+      barAttachmentMode_(ConfigValues::automaticBarAttachmentMode),
       shellBorderEnabled_(ConfigValues::defaultShellBorderEnabled),
       shellBorderWidth_(ConfigValues::defaultShellBorderWidth),
       shellBorderRadius_(ConfigValues::defaultShellBorderRadius),
@@ -173,6 +174,10 @@ bool ConfigClient::colorsSupported() const { return colorsSupported_; }
 QVariantList ConfigClient::recentColors() const { return recentColors_; }
 
 uint ConfigClient::barHeight() const { return barHeight_; }
+QString ConfigClient::barAttachmentMode() const { return barAttachmentMode_; }
+bool ConfigClient::barAttachmentModeSupported() const {
+  return available_ && barAttachmentModeSupported_;
+}
 
 bool ConfigClient::shellBorderEnabled() const { return shellBorderEnabled_; }
 
@@ -430,6 +435,24 @@ QString ConfigClient::lastErrorName() const { return lastErrorName_; }
 QString ConfigClient::lastErrorOperation() const { return lastErrorOperation_; }
 
 QString ConfigClient::lastErrorMessage() const { return lastErrorMessage_; }
+
+void ConfigClient::setBarAttachmentMode(const QString &mode) {
+  if (!barAttachmentModeSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Bar placement is unavailable"), QStringLiteral("bar-attachment-mode"));
+    return;
+  }
+  beginMutation(interface_->SetBarAttachmentMode(mode), QStringLiteral("bar-attachment-mode"));
+}
+
+void ConfigClient::resetBarAttachmentMode() {
+  if (!barAttachmentModeSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Bar placement is unavailable"), QStringLiteral("bar-attachment-mode"));
+    return;
+  }
+  beginMutation(interface_->ResetBarAttachmentMode(), QStringLiteral("bar-attachment-mode"));
+}
 
 void ConfigClient::setBarHeight(uint height) {
   beginMutation(interface_->SetBarHeight(height), QStringLiteral("bar-height"));
@@ -1302,6 +1325,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
     return false;
   }
   if ((properties.contains(QStringLiteral("BarHeight")) ||
+       properties.contains(QStringLiteral("BarAttachmentMode")) ||
        sharedBorderSupplied || sharedSpacingSupplied ||
        properties.contains(QStringLiteral("AppearanceMode")) ||
        *appearanceAutomationSupplied || *nightLightSupplied ||
@@ -1319,6 +1343,20 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   }
 
   auto nextBarHeight = barHeight_;
+  auto nextBarAttachmentMode = barAttachmentMode_;
+  auto nextBarAttachmentModeSupported = barAttachmentModeSupported_;
+  const auto mode = properties.constFind(QStringLiteral("BarAttachmentMode"));
+  if (mode != properties.cend()) {
+    if (mode->metaType().id() != QMetaType::QString ||
+        !ConfigValues::isValidBarAttachmentMode(mode->toString())) {
+      return false;
+    }
+    nextBarAttachmentMode = mode->toString();
+    nextBarAttachmentModeSupported = true;
+  } else if (requireComplete) {
+    nextBarAttachmentMode = ConfigValues::automaticBarAttachmentMode;
+    nextBarAttachmentModeSupported = false;
+  }
   auto nextFontFamily = fontFamily_;
   auto nextIconTheme = iconTheme_;
   auto nextTypographySupported = sharedTypographySupported_;
@@ -1922,6 +1960,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   }
 
   const auto barHeightChanged = nextBarHeight != barHeight_;
+  const bool attachmentChanged = nextBarAttachmentMode != barAttachmentMode_;
+  const bool attachmentSupportChanged = nextBarAttachmentModeSupported != barAttachmentModeSupported_;
   const auto typographyValueChanged = nextFontFamily != fontFamily_ || nextIconTheme != iconTheme_;
   const auto typographyChanged = typographyValueChanged || nextTypographySupported != sharedTypographySupported_;
   const auto lockLoginValueChanged = nextLockLoginSettings != lockLoginSettings_;
@@ -2031,6 +2071,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
       (nextRevision < revision_ ||
        (nextRevision == revision_ &&
         (barHeightChanged || sharedBorderChanged || sharedSpacingChanged ||
+         (barAttachmentModeSupported_ && nextBarAttachmentModeSupported && attachmentChanged) ||
          appearanceModeChanged || appearanceAutomationChanged ||
          nightLightChanged || launcherFavoritesChanged ||
          searchExperienceChanged || searchFilesystemChanged ||
@@ -2045,6 +2086,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   }
 
   barHeight_ = nextBarHeight;
+  barAttachmentMode_ = nextBarAttachmentMode;
+  barAttachmentModeSupported_ = nextBarAttachmentModeSupported;
   fontFamily_ = nextFontFamily;
   iconTheme_ = nextIconTheme;
   sharedTypographySupported_ = nextTypographySupported;
@@ -2141,6 +2184,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   recoveryState_ = nextRecoveryState;
   projectionEstablished_ = true;
 
+  if (attachmentChanged) emit barAttachmentModeChanged();
+  if (attachmentSupportChanged && available_) emit barAttachmentModeSupportChanged();
   if (barHeightChanged) {
     emit this->barHeightChanged();
   }
@@ -2220,7 +2265,8 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
             const auto typographyMutation = operation == QStringLiteral("shared-typography");
             const auto lockLoginMutation = operation == QStringLiteral("lock-login");
             const auto idleLockMutation = operation == QStringLiteral("idle-lock");
-            const auto ownerChanged = (wallpaperMutation || colorsMutation || recentMutation || timeMutation ||
+            const auto attachmentMutation = operation == QStringLiteral("bar-attachment-mode");
+            const auto ownerChanged = (attachmentMutation || wallpaperMutation || colorsMutation || recentMutation || timeMutation ||
                                        typographyMutation || lockLoginMutation || idleLockMutation) &&
                                       ownerGeneration != ownerGeneration_;
             if (ownerChanged) {
@@ -2290,6 +2336,7 @@ void ConfigClient::setAvailable(bool available) {
   if (sharedTypographySupported_) emit sharedTypographyChanged();
   if (lockLoginSettingsSupported_) emit lockLoginSettingsChanged();
   if (idleLockSettingsSupported_) emit idleLockSettingsChanged();
+  if (barAttachmentModeSupported_) emit barAttachmentModeSupportChanged();
 
   if (available_) {
     clearError();

@@ -2450,6 +2450,8 @@ ApplicationWindow {
                 BarSettingsPage {
                     id: barPage
 
+                    barAttachmentMode: ConfigClient.barAttachmentMode
+                    barAttachmentModeSupported: ConfigClient.barAttachmentModeSupported
                     barHeight: ConfigClient.barHeight
                     minimumBarHeight: ConfigClient.minimumBarHeight
                     maximumBarHeight: ConfigClient.maximumBarHeight
@@ -2486,6 +2488,8 @@ ApplicationWindow {
                     componentRecoveryState: ComponentConfigClient.loadState
                     contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
 
+                    onBarAttachmentModeRequested: mode => ConfigClient.setBarAttachmentMode(mode)
+                    onResetBarAttachmentModeRequested: ConfigClient.resetBarAttachmentMode()
                     onBarHeightRequested: height => ConfigClient.setBarHeight(height)
                     onResetBarHeightRequested: ConfigClient.resetBarHeight()
                     onSharedBorderRequested: (enabled, width, radius, syncHyprlandWindowBorders) => ConfigClient.setSharedBorder(enabled, width, radius, syncHyprlandWindowBorders)

@@ -228,6 +228,9 @@ private slots:
             QStringLiteral("method=ResetWallpaper"),
             QStringLiteral("arg=method:ResetWallpaper:expectedRevision:t:in"),
             QStringLiteral("arg=method:ResetWallpaper:revision:t:out"),
+            QStringLiteral("property=BarAttachmentMode:s:read"),
+            QStringLiteral("annotation=property:BarAttachmentMode:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
             QStringLiteral("property=BarHeight:u:read"),
             QStringLiteral("annotation=property:BarHeight:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
@@ -468,6 +471,11 @@ private slots:
             QStringLiteral("property=RecoveryState:s:read"),
             QStringLiteral("annotation=property:RecoveryState:org.freedesktop."
                            "DBus.Property.EmitsChangedSignal:const"),
+            QStringLiteral("method=SetBarAttachmentMode"),
+            QStringLiteral("arg=method:SetBarAttachmentMode:mode:s:in"),
+            QStringLiteral("arg=method:SetBarAttachmentMode:revision:t:out"),
+            QStringLiteral("method=ResetBarAttachmentMode"),
+            QStringLiteral("arg=method:ResetBarAttachmentMode:revision:t:out"),
             QStringLiteral("method=SetBarHeight"),
             QStringLiteral("arg=method:SetBarHeight:height:u:in"),
             QStringLiteral("arg=method:SetBarHeight:revision:t:out"),

@@ -27,6 +27,8 @@ class ConfigClient final : public QObject {
   Q_PROPERTY(bool colorsSupported READ colorsSupported NOTIFY colorsSettingsChanged)
   Q_PROPERTY(QVariantList recentColors READ recentColors NOTIFY recentColorsChanged)
   Q_PROPERTY(uint barHeight READ barHeight NOTIFY barHeightChanged)
+  Q_PROPERTY(QString barAttachmentMode READ barAttachmentMode NOTIFY barAttachmentModeChanged)
+  Q_PROPERTY(bool barAttachmentModeSupported READ barAttachmentModeSupported NOTIFY barAttachmentModeSupportChanged)
   Q_PROPERTY(bool shellBorderEnabled READ shellBorderEnabled NOTIFY
                  sharedBorderChanged)
   Q_PROPERTY(
@@ -217,6 +219,8 @@ public:
   [[nodiscard]] bool available() const;
   [[nodiscard]] bool busy() const;
   [[nodiscard]] uint barHeight() const;
+  [[nodiscard]] QString barAttachmentMode() const;
+  [[nodiscard]] bool barAttachmentModeSupported() const;
   [[nodiscard]] bool shellBorderEnabled() const;
   [[nodiscard]] uint shellBorderWidth() const;
   [[nodiscard]] uint shellBorderRadius() const;
@@ -327,6 +331,8 @@ public:
 
   Q_INVOKABLE void setBarHeight(uint height);
   Q_INVOKABLE void resetBarHeight();
+  Q_INVOKABLE void setBarAttachmentMode(const QString &mode);
+  Q_INVOKABLE void resetBarAttachmentMode();
   Q_INVOKABLE void setSharedBorder(bool enabled, uint width, uint radius,
                                    bool syncHyprlandWindowBorders);
   Q_INVOKABLE void resetSharedBorder();
@@ -392,6 +398,8 @@ signals:
   void availableChanged();
   void busyChanged();
   void barHeightChanged();
+  void barAttachmentModeChanged();
+  void barAttachmentModeSupportChanged();
   void sharedBorderChanged();
   void sharedSpacingChanged();
   void appearanceModeChanged();
@@ -464,6 +472,8 @@ private:
   int recentConflictRetries_ = 0;
   bool recentRefreshPending_ = false;
   uint barHeight_ = 0;
+  QString barAttachmentMode_;
+  bool barAttachmentModeSupported_ = false;
   bool shellBorderEnabled_ = true;
   uint shellBorderWidth_ = 0;
   uint shellBorderRadius_ = 0;

@@ -118,6 +118,7 @@ ConfigService::ConfigService(ConfigStore store, const ConfigLoadResult &loaded,
 }
 
 uint ConfigService::barHeight() const { return state_.barHeight; }
+QString ConfigService::barAttachmentMode() const { return state_.barAttachmentMode; }
 
 bool ConfigService::shellBorderEnabled() const {
   return state_.shellBorderEnabled;
@@ -417,6 +418,21 @@ void ConfigService::attachAppearanceRuntime(GeoClueClient *geoClue,
     connection_.send(signal);
   }
   reconcileRuntime();
+}
+
+qulonglong ConfigService::SetBarAttachmentMode(const QString &mode) {
+  if (!ConfigValues::isValidBarAttachmentMode(mode)) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidBarAttachmentMode"),
+                QStringLiteral("Bar attachment mode must be automatic or always-attached"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.barAttachmentMode = mode;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::ResetBarAttachmentMode() {
+  return SetBarAttachmentMode(ConfigValues::automaticBarAttachmentMode);
 }
 
 qulonglong ConfigService::SetBarHeight(uint height) {
@@ -1607,6 +1623,9 @@ void ConfigService::publishChange(const ConfigState &previous) const {
     changed.insert(QStringLiteral("RecentColorsJson"), recentColorsJson());
   if (state_.wallpaper != previous.wallpaper) {
     changed.insert(QStringLiteral("WallpaperJson"), wallpaperJson());
+  }
+  if (state_.barAttachmentMode != previous.barAttachmentMode) {
+    changed.insert(QStringLiteral("BarAttachmentMode"), state_.barAttachmentMode);
   }
   if (state_.barHeight != previous.barHeight) {
     changed.insert(QStringLiteral("BarHeight"), state_.barHeight);

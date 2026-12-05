@@ -6,6 +6,8 @@ import HyprShelld.UI
 Page {
     id: root
 
+    required property string barAttachmentMode
+    required property bool barAttachmentModeSupported
     required property int barHeight
     required property int minimumBarHeight
     required property int maximumBarHeight
@@ -50,7 +52,7 @@ Page {
     property int spacingDraftInner: shellInnerSpacing
     property int spacingDraftOuter: shellOuterSpacing
     property bool spacingDraftSync: syncHyprlandWindowSpacing
-    property bool previewAttachedToTopEdge: false
+    property bool previewMaximized: false
     readonly property bool compactPreview:
         root.width < 560 || root.height < 640
     readonly property bool defaultShellBorderEnabled: true
@@ -125,6 +127,8 @@ Page {
         && workspaceFeatureEnabled
         && !componentBusy
 
+    signal barAttachmentModeRequested(string mode)
+    signal resetBarAttachmentModeRequested()
     signal barHeightRequested(int height)
     signal resetBarHeightRequested()
     signal sharedBorderRequested(
@@ -324,12 +328,12 @@ Page {
                             implicitBackgroundHeight,
                             implicitContentHeight + topPadding + bottomPadding
                         )
-                        checked: root.previewAttachedToTopEdge
+                        checked: root.previewMaximized
                         text: qsTr("Maximized")
                         Accessible.name: qsTr("Preview a maximized window")
 
                         onClicked:
-                            root.previewAttachedToTopEdge = checked
+                            root.previewMaximized = checked
                     }
                 }
 
@@ -346,7 +350,8 @@ Page {
                     shellBorderRadius: root.borderDraftRadius
                     shellInnerSpacing: root.spacingDraftInner
                     shellOuterSpacing: root.spacingDraftOuter
-                    attachedToTopEdge: root.previewAttachedToTopEdge
+                    attachmentMode: root.barAttachmentMode
+                    maximizedWindow: root.previewMaximized
                     adjusting: heightControl.adjusting
                     configurationAvailable: root.coreServiceAvailable
                     timeComponentEnabled: root.timeFeatureAvailable && root.timeFeatureEnabled
@@ -465,7 +470,7 @@ Page {
 
                     Label {
                         anchors.fill: parent
-                        text: qsTr("Bar settings are unavailable. The displayed size, spacing, and border may be stale, and core Bar changes are disabled until settings reconnect.")
+                        text: qsTr("Bar settings are unavailable. The displayed bar preferences may be stale, and core Bar changes are disabled until settings reconnect.")
                         color: ShellTheme.warningContainerForeground
                         wrapMode: Text.Wrap
                         Accessible.role: Accessible.AlertMessage
@@ -610,6 +615,80 @@ Page {
                         wrapMode: Text.Wrap
                         Accessible.role: Accessible.AlertMessage
                         Accessible.name: text
+                    }
+                }
+
+                Frame {
+                    objectName: "barPlacementSettingsCard"
+                    Layout.fillWidth: true
+                    padding: 22
+
+                    background: Rectangle {
+                        color: root.palette.base
+                        radius: 16
+                        border.color: root.palette.mid
+                    }
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        spacing: 10
+
+                        Label {
+                            text: qsTr("Placement")
+                            color: root.palette.text
+                            font.pixelSize: 18
+                            font.weight: Font.DemiBold
+                            Accessible.role: Accessible.Heading
+                        }
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: root.coreServiceAvailable && !root.barAttachmentModeSupported
+                                ? qsTr("Update the configuration service to change bar attachment.")
+                                : qsTr("Automatic attaches the bar when a window is maximized on its display. Always attached keeps it against the top edge.")
+                            color: root.palette.placeholderText
+                            font.pixelSize: 13
+                            wrapMode: Text.Wrap
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 12
+
+                            ComboBox {
+                                id: attachmentControl
+
+                                objectName: "barAttachmentMode"
+                                Layout.preferredWidth: Math.max(160, implicitWidth)
+                                implicitContentWidthPolicy: ComboBox.WidestTextWhenCompleted
+                                implicitHeight: Math.max(44, implicitContentHeight + topPadding + bottomPadding)
+                                model: [qsTr("Automatic"), qsTr("Always attached")]
+                                enabled: root.coreControlsEnabled && root.barAttachmentModeSupported
+                                Accessible.name: qsTr("Bar attachment")
+
+                                onActivated: index => root.barAttachmentModeRequested(
+                                    index === 1 ? "always-attached" : "automatic"
+                                )
+
+                                Binding on currentIndex {
+                                    value: root.barAttachmentMode === "always-attached" ? 1 : 0
+                                    when: !root.coreBusy
+                                    restoreMode: Binding.RestoreNone
+                                }
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            Button {
+                                objectName: "resetBarAttachmentMode"
+                                implicitHeight: Math.max(44, implicitContentHeight + topPadding + bottomPadding)
+                                text: qsTr("Reset")
+                                enabled: attachmentControl.enabled && root.barAttachmentMode !== "automatic"
+                                Accessible.name: qsTr("Reset bar placement")
+
+                                onClicked: root.resetBarAttachmentModeRequested()
+                            }
+                        }
                     }
                 }
 
@@ -878,7 +957,7 @@ Page {
 
                             Label {
                                 Layout.fillWidth: true
-                                text: qsTr("Use the maximized preview to see the bar attach with zero margins.")
+                                text: qsTr("These margins apply when the bar floats. An attached bar sits flush with the top edge.")
                                 color: root.palette.placeholderText
                                 font.pixelSize: 12
                                 wrapMode: Text.Wrap

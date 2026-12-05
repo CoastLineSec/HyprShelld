@@ -114,7 +114,7 @@ on the card you are editing:
 
 | Kind of change | What to expect |
 | --- | --- |
-| Bar height and workspace-switcher preferences | Saved automatically; releasing the height slider submits its value. |
+| Bar placement, height and workspace-switcher preferences | Placement saves when selected. Releasing the height slider saves its value. Workspace preferences save automatically. |
 | Time formatting and **Show seconds** | Saved automatically from the same Time page; each Reset affects only its named preferences. |
 | Preferences with a **Save** action | Remain a local draft until that action succeeds. A preview is not a save. |
 | Managed compositor **Save & apply** | Saves the draft, then attempts to activate reloadable changes and prepare other changes for next sign-in. |
