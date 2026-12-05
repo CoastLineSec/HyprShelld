@@ -9,6 +9,8 @@
 #include <QStringList>
 #include <QVariantMap>
 
+#include <optional>
+
 namespace HyprShelld {
 
 class SystemdUserManager;
@@ -37,11 +39,19 @@ public slots:
     void RestartComponent(const QString &unitName);
     void ControlComponent(const QString &unitName, const QString &action);
 
+private slots:
+    void dockConfigChanged(const QString &interfaceName, const QVariantMap &changed, const QStringList &invalidated);
+
 signals:
     void initialized();
     void fatalError(const QString &error);
 
 private:
+    void watchDockPreference();
+    void readDockPreference();
+    void applyDockPreference(bool enabled);
+    void submitDockPreference(quint64 generation, int retries);
+    [[nodiscard]] bool mayStart(const QString &unitName) const;
     void applySnapshot(const QHash<QString, QString> &activeStates);
     void requestUnitJob(const QString &unitName, const QString &method, const QString &errorName);
     void reportError(const QString &name, const QString &message) const;
@@ -52,6 +62,9 @@ private:
     QVariantMap componentStates_;
     QDBusConnection connection_;
     bool initialized_ = false;
+    std::optional<bool> dockEnabled_;
+    quint64 dockReadGeneration_ = 0;
+    quint64 dockJobGeneration_ = 0;
 };
 
 } // namespace HyprShelld

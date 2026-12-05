@@ -117,6 +117,8 @@ ConfigService::ConfigService(ConfigStore store, const ConfigLoadResult &loaded,
   reconcileRuntime();
 }
 
+bool ConfigService::dockEnabled() const { return state_.dockEnabled; }
+
 uint ConfigService::barHeight() const { return state_.barHeight; }
 QString ConfigService::barAttachmentMode() const { return state_.barAttachmentMode; }
 
@@ -418,6 +420,16 @@ void ConfigService::attachAppearanceRuntime(GeoClueClient *geoClue,
     connection_.send(signal);
   }
   reconcileRuntime();
+}
+
+qulonglong ConfigService::SetDockEnabled(bool enabled) {
+  auto next = state_;
+  next.dockEnabled = enabled;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::ResetDockEnabled() {
+  return SetDockEnabled(false);
 }
 
 qulonglong ConfigService::SetBarAttachmentMode(const QString &mode) {
@@ -1623,6 +1635,9 @@ void ConfigService::publishChange(const ConfigState &previous) const {
     changed.insert(QStringLiteral("RecentColorsJson"), recentColorsJson());
   if (state_.wallpaper != previous.wallpaper) {
     changed.insert(QStringLiteral("WallpaperJson"), wallpaperJson());
+  }
+  if (state_.dockEnabled != previous.dockEnabled) {
+    changed.insert(QStringLiteral("DockEnabled"), state_.dockEnabled);
   }
   if (state_.barAttachmentMode != previous.barAttachmentMode) {
     changed.insert(QStringLiteral("BarAttachmentMode"), state_.barAttachmentMode);

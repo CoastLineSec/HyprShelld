@@ -325,6 +325,10 @@ ApplicationWindow {
                 return false;
             root.currentPage = "time";
             return true;
+        case "dock":
+            if (anchor.length !== 0) return false;
+            root.currentPage = "dock";
+            return true;
         case "bar":
             if (anchor.length !== 0)
                 return false;
@@ -474,6 +478,8 @@ ApplicationWindow {
             return timeNavigationItem;
         if (page === "lock-login")
             return lockLoginNavigationItem;
+        if (page === "dock")
+            return dockNavigationItem;
         if (page === "bar")
             return barNavigationItem;
         if (page === "launcher")
@@ -985,6 +991,73 @@ ApplicationWindow {
                                     color: root.palette.text
                                     font.pixelSize: 14
                                     font.weight: barNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+
+                        ItemDelegate {
+                            id: dockNavigationItem
+                            objectName: "dockNavigationItem"
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 44
+                            Layout.minimumHeight: 44
+                            checkable: true
+                            checked: root.currentPage === "dock"
+                            autoExclusive: true
+                            focusPolicy: Qt.StrongFocus
+                            leftPadding: 18
+                            rightPadding: 12
+                            Accessible.role: Accessible.PageTab
+                            Accessible.name: qsTr("Dock settings")
+                            Accessible.checked: checked
+                            onClicked: root.currentPage = "dock"
+                            background: Rectangle {
+                                radius: 12
+                                color: dockNavigationItem.checked ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18) : dockNavigationItem.hovered ? Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.06) : "transparent"
+                                border.width: dockNavigationItem.activeFocus ? 2 : 0
+                                border.color: root.palette.highlight
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 5
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 3
+                                    height: 24
+                                    radius: 2
+                                    visible: dockNavigationItem.checked
+                                    color: root.palette.highlight
+                                }
+                            }
+                            contentItem: RowLayout {
+                                spacing: 11
+                                Item {
+                                    Layout.preferredWidth: 22
+                                    Layout.preferredHeight: 22
+                                    Rectangle {
+                                        anchors.centerIn: parent
+                                        width: 22
+                                        height: 16
+                                        radius: 3
+                                        color: "transparent"
+                                        border.color: root.palette.text
+                                        border.width: 1
+                                        Rectangle {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            anchors.bottom: parent.bottom
+                                            anchors.bottomMargin: 3
+                                            width: 10
+                                            height: 3
+                                            radius: 1
+                                            color: root.palette.text
+                                        }
+                                    }
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Dock")
+                                    color: root.palette.text
+                                    font.pixelSize: 14
+                                    font.weight: dockNavigationItem.checked ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
                                 }
                             }
@@ -2433,6 +2506,8 @@ ApplicationWindow {
                     searchState: shellRuntimeStatus.searchState
                     colorState: shellRuntimeStatus.colorState
                     barState: shellRuntimeStatus.barState
+                    dockState: shellRuntimeStatus.dockState
+                    dockEnabled: ConfigClient.dockSupported && ConfigClient.dockEnabled
                     launcherState: shellRuntimeStatus.launcherState
                     surfaceState: shellRuntimeStatus.surfaceState
 
@@ -2445,7 +2520,7 @@ ApplicationWindow {
             StackLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : root.currentPage === "online-accounts" ? 16 : 0
+                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : root.currentPage === "online-accounts" ? 16 : root.currentPage === "dock" ? 17 : 0
 
                 BarSettingsPage {
                     id: barPage
@@ -3470,6 +3545,21 @@ ApplicationWindow {
                     onRemoveRequested: accountId => AccountsClient.removeAccount(accountId)
                     onCancelRequested: AccountsClient.cancel()
                     onRefreshRequested: AccountsClient.refresh()
+                }
+
+                DockSettingsPage {
+                    dockEnabled: ConfigClient.dockEnabled
+                    serviceAvailable: ConfigClient.available
+                    dockSupported: ConfigClient.dockSupported
+                    busy: ConfigClient.busy
+                    barAttached: ConfigClient.barAttachmentMode === "always-attached"
+                    borderWidth: ConfigClient.shellBorderEnabled ? ConfigClient.shellBorderWidth : 0
+                    cornerRadius: ConfigClient.shellBorderRadius
+                    errorText: ConfigClient.lastErrorOperation === "dock-enabled"
+                        ? ConfigClient.lastErrorMessage : ""
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                    onDockEnabledRequested: enabled => ConfigClient.setDockEnabled(enabled)
+                    onResetRequested: ConfigClient.resetDockEnabled()
                 }
             }
         }

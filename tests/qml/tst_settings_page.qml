@@ -3847,6 +3847,74 @@ TestCase {
         compare(enabledControl.activeFocus, true);
     }
 
+    Component {
+        id: dockPageComponent
+        Window {
+            width: 520
+            height: 480
+            visible: true
+            property alias page: dockPage
+            Settings.DockSettingsPage {
+                id: dockPage
+                anchors.fill: parent
+                dockEnabled: false
+                serviceAvailable: true
+                dockSupported: true
+                barAttached: false
+                borderWidth: 2
+                cornerRadius: 16
+                busy: false
+            }
+        }
+    }
+
+    function test_dockControlReflectsTheSavedValueAndReset() {
+        const window = createTemporaryObject(dockPageComponent, this);
+        verify(window !== null);
+        const page = window.page;
+        const toggle = findChild(page, "showDockSwitch");
+        const reset = findChild(page, "resetDockEnabled");
+        const preview = findChild(page, "dockPreviewSurface");
+        let requests = [];
+        let saveAccepted = false;
+        page.dockEnabledRequested.connect(value => {
+            requests.push(value);
+            if (saveAccepted)
+                page.dockEnabled = value;
+        });
+        page.resetRequested.connect(() => { page.dockEnabled = false; });
+        compare(toggle.checked, false);
+        compare(reset.enabled, false);
+        compare(preview.visible, false);
+        toggle.click();
+        compare(requests, [true]);
+        compare(toggle.checked, false);
+        compare(preview.visible, false);
+        saveAccepted = true;
+        toggle.click();
+        compare(requests, [true, true]);
+        compare(preview.visible, true);
+        compare(preview.width, 29);
+        compare(preview.height, 29);
+        compare(preview.anchors.bottomMargin, 4);
+        compare(preview.radius, 8);
+        compare(reset.enabled, true);
+        reset.click();
+        compare(toggle.checked, false);
+        compare(preview.visible, false);
+        page.dockEnabled = true;
+        page.busy = true;
+        compare(toggle.enabled, false);
+        page.busy = false;
+        page.dockSupported = false;
+        compare(reset.enabled, false);
+        compare(toggle.enabled, false);
+        page.dockSupported = true;
+        page.serviceAvailable = false;
+        compare(toggle.enabled, false);
+        compare(requests, [true, true]);
+    }
+
     function test_barAttachmentChoiceAndPreviewWindowAreIndependent() {
         const page = createTemporaryObject(pageComponent, this);
         verify(page !== null);
@@ -5939,7 +6007,7 @@ TestCase {
         mouseClick(status);
         tryCompare(dialog, "opened", true);
         compare(dialog.controlsAvailable, false);
-        compare(dialog.services.length, 8);
+        compare(dialog.services.length, 9);
         for (const service of dialog.services) {
             const control = findChild(dialog.contentItem, "desktopServiceStartStop-" + service.unit);
             verify(control !== null);

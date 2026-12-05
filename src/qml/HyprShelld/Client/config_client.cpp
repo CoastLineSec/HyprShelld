@@ -174,6 +174,8 @@ bool ConfigClient::colorsSupported() const { return colorsSupported_; }
 QVariantList ConfigClient::recentColors() const { return recentColors_; }
 
 uint ConfigClient::barHeight() const { return barHeight_; }
+bool ConfigClient::dockEnabled() const { return dockEnabled_; }
+bool ConfigClient::dockSupported() const { return available_ && dockSupported_; }
 QString ConfigClient::barAttachmentMode() const { return barAttachmentMode_; }
 bool ConfigClient::barAttachmentModeSupported() const {
   return available_ && barAttachmentModeSupported_;
@@ -435,6 +437,24 @@ QString ConfigClient::lastErrorName() const { return lastErrorName_; }
 QString ConfigClient::lastErrorOperation() const { return lastErrorOperation_; }
 
 QString ConfigClient::lastErrorMessage() const { return lastErrorMessage_; }
+
+void ConfigClient::setDockEnabled(bool enabled) {
+  if (!dockSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Dock settings are unavailable"), QStringLiteral("dock-enabled"));
+    return;
+  }
+  beginMutation(interface_->SetDockEnabled(enabled), QStringLiteral("dock-enabled"));
+}
+
+void ConfigClient::resetDockEnabled() {
+  if (!dockSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Dock settings are unavailable"), QStringLiteral("dock-enabled"));
+    return;
+  }
+  beginMutation(interface_->ResetDockEnabled(), QStringLiteral("dock-enabled"));
+}
 
 void ConfigClient::setBarAttachmentMode(const QString &mode) {
   if (!barAttachmentModeSupported()) {
@@ -1325,6 +1345,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
     return false;
   }
   if ((properties.contains(QStringLiteral("BarHeight")) ||
+       properties.contains(QStringLiteral("DockEnabled")) ||
        properties.contains(QStringLiteral("BarAttachmentMode")) ||
        sharedBorderSupplied || sharedSpacingSupplied ||
        properties.contains(QStringLiteral("AppearanceMode")) ||
@@ -1343,6 +1364,17 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   }
 
   auto nextBarHeight = barHeight_;
+  bool nextDockEnabled = dockEnabled_;
+  bool nextDockSupported = dockSupported_;
+  const auto dock = properties.constFind(QStringLiteral("DockEnabled"));
+  if (dock != properties.cend()) {
+    if (dock->metaType().id() != QMetaType::Bool) return false;
+    nextDockEnabled = dock->toBool();
+    nextDockSupported = true;
+  } else if (requireComplete) {
+    nextDockEnabled = false;
+    nextDockSupported = false;
+  }
   auto nextBarAttachmentMode = barAttachmentMode_;
   auto nextBarAttachmentModeSupported = barAttachmentModeSupported_;
   const auto mode = properties.constFind(QStringLiteral("BarAttachmentMode"));
@@ -1960,6 +1992,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   }
 
   const auto barHeightChanged = nextBarHeight != barHeight_;
+  const bool dockChanged = nextDockEnabled != dockEnabled_;
+  const bool dockSupportDidChange = nextDockSupported != dockSupported_;
   const bool attachmentChanged = nextBarAttachmentMode != barAttachmentMode_;
   const bool attachmentSupportChanged = nextBarAttachmentModeSupported != barAttachmentModeSupported_;
   const auto typographyValueChanged = nextFontFamily != fontFamily_ || nextIconTheme != iconTheme_;
@@ -2071,6 +2105,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
       (nextRevision < revision_ ||
        (nextRevision == revision_ &&
         (barHeightChanged || sharedBorderChanged || sharedSpacingChanged ||
+         (dockSupported_ && nextDockSupported && dockChanged) ||
          (barAttachmentModeSupported_ && nextBarAttachmentModeSupported && attachmentChanged) ||
          appearanceModeChanged || appearanceAutomationChanged ||
          nightLightChanged || launcherFavoritesChanged ||
@@ -2086,6 +2121,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   }
 
   barHeight_ = nextBarHeight;
+  dockEnabled_ = nextDockEnabled;
+  dockSupported_ = nextDockSupported;
   barAttachmentMode_ = nextBarAttachmentMode;
   barAttachmentModeSupported_ = nextBarAttachmentModeSupported;
   fontFamily_ = nextFontFamily;
@@ -2184,6 +2221,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   recoveryState_ = nextRecoveryState;
   projectionEstablished_ = true;
 
+  if (dockChanged) emit dockEnabledChanged();
+  if (dockSupportDidChange && available_) emit dockSupportChanged();
   if (attachmentChanged) emit barAttachmentModeChanged();
   if (attachmentSupportChanged && available_) emit barAttachmentModeSupportChanged();
   if (barHeightChanged) {
@@ -2266,7 +2305,9 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
             const auto lockLoginMutation = operation == QStringLiteral("lock-login");
             const auto idleLockMutation = operation == QStringLiteral("idle-lock");
             const auto attachmentMutation = operation == QStringLiteral("bar-attachment-mode");
-            const auto ownerChanged = (attachmentMutation || wallpaperMutation || colorsMutation || recentMutation || timeMutation ||
+            const auto dockMutation = operation == QStringLiteral("dock-enabled");
+            const auto ownerChanged = (dockMutation || attachmentMutation || wallpaperMutation ||
+                                       colorsMutation || recentMutation || timeMutation ||
                                        typographyMutation || lockLoginMutation || idleLockMutation) &&
                                       ownerGeneration != ownerGeneration_;
             if (ownerChanged) {
@@ -2336,6 +2377,7 @@ void ConfigClient::setAvailable(bool available) {
   if (sharedTypographySupported_) emit sharedTypographyChanged();
   if (lockLoginSettingsSupported_) emit lockLoginSettingsChanged();
   if (idleLockSettingsSupported_) emit idleLockSettingsChanged();
+  if (dockSupported_) emit dockSupportChanged();
   if (barAttachmentModeSupported_) emit barAttachmentModeSupportChanged();
 
   if (available_) {

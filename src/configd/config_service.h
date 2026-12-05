@@ -19,6 +19,7 @@ class DesktopAppearanceObserver;
 class ConfigService final : public QObject, protected QDBusContext {
   Q_OBJECT
   Q_PROPERTY(uint BarHeight READ barHeight)
+  Q_PROPERTY(bool DockEnabled READ dockEnabled)
   Q_PROPERTY(QString BarAttachmentMode READ barAttachmentMode)
   Q_PROPERTY(bool ShellBorderEnabled READ shellBorderEnabled)
   Q_PROPERTY(uint ShellBorderWidth READ shellBorderWidth)
@@ -118,6 +119,7 @@ public:
                 QDBusConnection connection, QObject *parent = nullptr);
 
   [[nodiscard]] uint barHeight() const;
+  [[nodiscard]] bool dockEnabled() const;
   [[nodiscard]] QString barAttachmentMode() const;
   [[nodiscard]] bool shellBorderEnabled() const;
   [[nodiscard]] uint shellBorderWidth() const;
@@ -207,6 +209,8 @@ signals:
 public slots:
   qulonglong SetBarHeight(uint height);
   qulonglong ResetBarHeight();
+  qulonglong SetDockEnabled(bool enabled);
+  qulonglong ResetDockEnabled();
   qulonglong SetBarAttachmentMode(const QString &mode);
   qulonglong ResetBarAttachmentMode();
   qulonglong SetSharedBorder(bool enabled, uint width, uint radius,

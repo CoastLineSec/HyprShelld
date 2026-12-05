@@ -122,7 +122,8 @@ bool SystemdUserManager::start(QString &error)
 }
 
 void SystemdUserManager::controlUnit(
-    const QString &unitName, const QString &method, bool resetFailed, JobCallback callback
+    const QString &unitName, const QString &method, bool resetFailed, JobCallback callback,
+    std::function<bool()> stillRequested
 )
 {
     if (!resetFailed) {
@@ -135,7 +136,8 @@ void SystemdUserManager::controlUnit(
     reset << unitName;
     auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(reset, systemdCallTimeout), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
-        [this, unitName, method, callback = std::move(callback)](QDBusPendingCallWatcher *completed) mutable {
+        [this, unitName, method, callback = std::move(callback),
+         stillRequested = std::move(stillRequested)](QDBusPendingCallWatcher *completed) mutable {
             const auto reply = completed->reply();
             completed->deleteLater();
             if (reply.type() == QDBusMessage::ErrorMessage) {
@@ -143,6 +145,10 @@ void SystemdUserManager::controlUnit(
             } else if (reply.type() != QDBusMessage::ReplyMessage || !reply.arguments().isEmpty()) {
                 callback(false, QStringLiteral("ResetFailedUnit returned an invalid reply"));
             } else {
+                if (stillRequested && !stillRequested()) {
+                    callback(false, QStringLiteral("A newer component request superseded this job"));
+                    return;
+                }
                 queueUnitJob(unitName, method, std::move(callback));
             }
         });

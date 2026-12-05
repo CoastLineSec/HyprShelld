@@ -27,6 +27,8 @@ class ConfigClient final : public QObject {
   Q_PROPERTY(bool colorsSupported READ colorsSupported NOTIFY colorsSettingsChanged)
   Q_PROPERTY(QVariantList recentColors READ recentColors NOTIFY recentColorsChanged)
   Q_PROPERTY(uint barHeight READ barHeight NOTIFY barHeightChanged)
+  Q_PROPERTY(bool dockEnabled READ dockEnabled NOTIFY dockEnabledChanged)
+  Q_PROPERTY(bool dockSupported READ dockSupported NOTIFY dockSupportChanged)
   Q_PROPERTY(QString barAttachmentMode READ barAttachmentMode NOTIFY barAttachmentModeChanged)
   Q_PROPERTY(bool barAttachmentModeSupported READ barAttachmentModeSupported NOTIFY barAttachmentModeSupportChanged)
   Q_PROPERTY(bool shellBorderEnabled READ shellBorderEnabled NOTIFY
@@ -219,6 +221,8 @@ public:
   [[nodiscard]] bool available() const;
   [[nodiscard]] bool busy() const;
   [[nodiscard]] uint barHeight() const;
+  [[nodiscard]] bool dockEnabled() const;
+  [[nodiscard]] bool dockSupported() const;
   [[nodiscard]] QString barAttachmentMode() const;
   [[nodiscard]] bool barAttachmentModeSupported() const;
   [[nodiscard]] bool shellBorderEnabled() const;
@@ -331,6 +335,8 @@ public:
 
   Q_INVOKABLE void setBarHeight(uint height);
   Q_INVOKABLE void resetBarHeight();
+  Q_INVOKABLE void setDockEnabled(bool enabled);
+  Q_INVOKABLE void resetDockEnabled();
   Q_INVOKABLE void setBarAttachmentMode(const QString &mode);
   Q_INVOKABLE void resetBarAttachmentMode();
   Q_INVOKABLE void setSharedBorder(bool enabled, uint width, uint radius,
@@ -398,6 +404,8 @@ signals:
   void availableChanged();
   void busyChanged();
   void barHeightChanged();
+  void dockEnabledChanged();
+  void dockSupportChanged();
   void barAttachmentModeChanged();
   void barAttachmentModeSupportChanged();
   void sharedBorderChanged();
@@ -472,6 +480,8 @@ private:
   int recentConflictRetries_ = 0;
   bool recentRefreshPending_ = false;
   uint barHeight_ = 0;
+  bool dockEnabled_ = false;
+  bool dockSupported_ = false;
   QString barAttachmentMode_;
   bool barAttachmentModeSupported_ = false;
   bool shellBorderEnabled_ = true;

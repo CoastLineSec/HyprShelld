@@ -87,6 +87,46 @@ class ConfigStoreTest final : public QObject {
   Q_OBJECT
 
 private slots:
+  void version19UpgradesWithDockDisabledAndRecoversItsSavedChoice() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    const auto initial = store.load();
+    QVERIFY(initial.success);
+    auto preferences = initial.state;
+    preferences.barAttachmentMode = QStringLiteral("always-attached");
+    preferences.shellOuterSpacing = 19;
+    preferences.revision = 9007199254740993ULL;
+    QString error;
+    QVERIFY2(store.persist(initial.state, preferences, std::nullopt, error), qPrintable(error));
+    auto legacy = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    legacy.insert(QStringLiteral("formatVersion"), 19);
+    legacy.remove(QStringLiteral("dockEnabled"));
+    const auto bytes = QJsonDocument(legacy).toJson();
+    QVERIFY(writeFile(paths.activeFile, bytes));
+    QVERIFY(writeFile(paths.recoveryFile, bytes));
+    const auto migrated = store.load();
+    QVERIFY2(migrated.success, qPrintable(migrated.error));
+    QCOMPARE(migrated.state, preferences);
+    const auto canonical = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    QCOMPARE(canonical.value(QStringLiteral("dockEnabled")), QJsonValue(false));
+    QCOMPARE(canonical.value(QStringLiteral("formatVersion")).toInt(), 20);
+    QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+
+    auto enabled = migrated.state;
+    enabled.dockEnabled = true;
+    ++enabled.revision;
+    QVERIFY2(store.persist(migrated.state, enabled, std::nullopt, error), qPrintable(error));
+    QCOMPARE(store.load().state, enabled);
+    auto damaged = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    damaged.insert(QStringLiteral("dockEnabled"), QStringLiteral("false"));
+    QVERIFY(writeFile(paths.activeFile, QJsonDocument(damaged).toJson()));
+    const auto recovered = store.load();
+    QVERIFY(recovered.success);
+    QCOMPARE(recovered.recoveryState, ConfigRecoveryState::Recovered);
+    QCOMPARE(recovered.state, enabled);
+  }
+
   void barAttachmentUpgradePreservesRevisionAndSharedGeometry() {
     QTemporaryDir directory;
     const auto paths = pathsFor(directory.path());
@@ -104,6 +144,7 @@ private slots:
     auto legacy = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
     legacy.insert(QStringLiteral("formatVersion"), 18);
     legacy.remove(QStringLiteral("barAttachmentMode"));
+    legacy.remove(QStringLiteral("dockEnabled"));
     const auto legacyBytes = QJsonDocument(legacy).toJson();
     QVERIFY(writeFile(paths.activeFile, legacyBytes));
     QVERIFY(writeFile(paths.recoveryFile, legacyBytes));
@@ -113,7 +154,7 @@ private slots:
     QCOMPARE(upgraded.state, expected);
     const auto canonical = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
     QCOMPARE(canonical.value(QStringLiteral("barAttachmentMode")).toString(), QStringLiteral("automatic"));
-    QCOMPARE(canonical.value(QStringLiteral("formatVersion")).toInt(), 19);
+    QCOMPARE(canonical.value(QStringLiteral("formatVersion")).toInt(), 20);
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
 
     auto attached = expected;
@@ -211,7 +252,7 @@ private slots:
     QCOMPARE(loaded.state.idleLock, HyprShelld::IdleLockConfig());
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
     const auto upgraded = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
-    QCOMPARE(upgraded.value(QStringLiteral("formatVersion")), QJsonValue(19));
+    QCOMPARE(upgraded.value(QStringLiteral("formatVersion")), QJsonValue(20));
     QCOMPARE(upgraded.value(QStringLiteral("lockLogin")).toObject().value(QStringLiteral("version")), QJsonValue(2));
     const auto reloaded = store.load();
     QCOMPARE(reloaded.state, loaded.state);
@@ -380,7 +421,7 @@ private slots:
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
     const auto bytes = readFile(paths.activeFile);
     const auto object = QJsonDocument::fromJson(bytes).object();
-    QCOMPARE(object.value(QStringLiteral("formatVersion")).toInteger(), 19);
+    QCOMPARE(object.value(QStringLiteral("formatVersion")).toInteger(), 20);
     QCOMPARE(object.value(QStringLiteral("timeHourCycle")).toString(), QStringLiteral("24h"));
     QCOMPARE(object.value(QStringLiteral("timeLocale")).toString(), QStringLiteral("ar_EG"));
     QCOMPARE(object.value(QStringLiteral("timeLeadingZero")), QJsonValue(true));
@@ -635,7 +676,7 @@ private slots:
     QCOMPARE(loaded.recoveryState, recover ? ConfigRecoveryState::Recovered : ConfigRecoveryState::Normal);
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
     const auto migrated = readFile(paths.activeFile);
-    QCOMPARE(QJsonDocument::fromJson(migrated).object().value(QStringLiteral("formatVersion")).toInt(), 19);
+    QCOMPARE(QJsonDocument::fromJson(migrated).object().value(QStringLiteral("formatVersion")).toInt(), 20);
     QCOMPARE(store.load().state, previous);
     QCOMPARE(readFile(paths.activeFile), migrated);
   }
@@ -721,7 +762,7 @@ private slots:
     QCOMPARE(loaded.recoveryState, recover ? ConfigRecoveryState::Recovered : ConfigRecoveryState::Normal);
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
     const auto migrated = readFile(paths.activeFile);
-    QCOMPARE(QJsonDocument::fromJson(migrated).object().value(QStringLiteral("formatVersion")).toInt(), 19);
+    QCOMPARE(QJsonDocument::fromJson(migrated).object().value(QStringLiteral("formatVersion")).toInt(), 20);
     QCOMPARE(store.load().state, previous);
     QCOMPARE(readFile(paths.activeFile), migrated);
   }
@@ -862,7 +903,7 @@ private slots:
     QCOMPARE(migrated.recoveryState, recover ? ConfigRecoveryState::Recovered : ConfigRecoveryState::Normal);
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
     const auto migratedBytes = readFile(paths.activeFile);
-    QCOMPARE(QJsonDocument::fromJson(migratedBytes).object().value(QStringLiteral("formatVersion")).toInteger(), 19);
+    QCOMPARE(QJsonDocument::fromJson(migratedBytes).object().value(QStringLiteral("formatVersion")).toInteger(), 20);
     QCOMPARE(store.load().state, previous);
     QCOMPARE(readFile(paths.activeFile), migratedBytes);
     auto changed = previous;
@@ -1153,7 +1194,7 @@ private slots:
     QCOMPARE(migrated.recoveryState, recover ? ConfigRecoveryState::Recovered : ConfigRecoveryState::Normal);
     const auto stored = readFile(paths.activeFile);
     QCOMPARE(stored, readFile(paths.recoveryFile));
-    QCOMPARE(QJsonDocument::fromJson(stored).object().value(QStringLiteral("formatVersion")).toInteger(), 19);
+    QCOMPARE(QJsonDocument::fromJson(stored).object().value(QStringLiteral("formatVersion")).toInteger(), 20);
     QCOMPARE(QJsonDocument::fromJson(stored).object().value(QStringLiteral("wallpaper"))
                  .toObject().value(QStringLiteral("folders")), QJsonValue(QJsonArray{}));
     QCOMPARE(store.load().state, previous);
@@ -1379,7 +1420,7 @@ private slots:
     const auto stored = readFile(paths.activeFile);
     QCOMPARE(stored, readFile(paths.recoveryFile));
     const auto object = QJsonDocument::fromJson(stored).object();
-    QCOMPARE(object.value(QStringLiteral("formatVersion")).toInteger(), 19);
+    QCOMPARE(object.value(QStringLiteral("formatVersion")).toInteger(), 20);
     QCOMPARE(object.value(QStringLiteral("wallpaper")).toObject(),
              wallpaperConfigToObject(previous.wallpaper));
     QCOMPARE(store.load().state, previous);
@@ -1411,7 +1452,7 @@ private slots:
     QCOMPARE(migrated.state.wallpaper, HyprShelld::WallpaperConfig());
     QCOMPARE(migrated.recoveryState, ConfigRecoveryState::Normal);
     QCOMPARE(QJsonDocument::fromJson(readFile(paths.activeFile)).object()
-                 .value(QStringLiteral("formatVersion")).toInteger(), 19);
+                 .value(QStringLiteral("formatVersion")).toInteger(), 20);
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
   }
 
@@ -1447,8 +1488,9 @@ private slots:
 
     const auto object =
         QJsonDocument::fromJson(readFile(paths.activeFile)).object();
-    QCOMPARE(object.size(), 29);
-    QCOMPARE(object.value(QStringLiteral("formatVersion")).toInteger(), 19);
+    QCOMPARE(object.size(), 30);
+    QCOMPARE(object.value(QStringLiteral("dockEnabled")), QJsonValue(false));
+    QCOMPARE(object.value(QStringLiteral("formatVersion")).toInteger(), 20);
     QCOMPARE(object.value(QStringLiteral("wallpaper")).toObject(),
              HyprShelld::wallpaperConfigToObject(HyprShelld::WallpaperConfig()));
     QCOMPARE(object.value(QStringLiteral("revision")).toString(),
@@ -1950,7 +1992,7 @@ private slots:
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
     const auto migrated =
         QJsonDocument::fromJson(readFile(paths.activeFile)).object();
-    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 19);
+    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 20);
     QCOMPARE(migrated.value(QStringLiteral("revision")).toString(),
              QStringLiteral("7"));
     QCOMPARE(migrated.value(QStringLiteral("barHeight")).toInteger(), height);
@@ -2002,7 +2044,7 @@ private slots:
 
     const auto migratedBytes = readFile(paths.activeFile);
     const auto migrated = QJsonDocument::fromJson(migratedBytes).object();
-    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 19);
+    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 20);
     QCOMPARE(migrated.value(QStringLiteral("revision")).toString(),
              QStringLiteral("9"));
     QCOMPARE(migrated.value(QStringLiteral("shellInnerSpacing")).toInteger(),
@@ -2087,7 +2129,7 @@ private slots:
     QCOMPARE(readFile(paths.recoveryFile), activeBytes);
     for (const auto &path : {paths.activeFile, paths.recoveryFile}) {
       const auto migrated = QJsonDocument::fromJson(readFile(path)).object();
-      QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 19);
+      QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 20);
       QCOMPARE(migrated.value(QStringLiteral("revision")).toString(),
                QStringLiteral("23"));
       QCOMPARE(migrated.value(QStringLiteral("appearanceMode")).toString(),
@@ -2126,7 +2168,7 @@ private slots:
 
     const auto migratedBytes = readFile(paths.activeFile);
     const auto migrated = QJsonDocument::fromJson(migratedBytes).object();
-    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 19);
+    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 20);
     QCOMPARE(migrated.value(QStringLiteral("revision")).toString(),
              QStringLiteral("29"));
     QCOMPARE(
@@ -2197,7 +2239,7 @@ private slots:
     const auto migratedBytes = readFile(paths.activeFile);
     const auto migratedObject = QJsonDocument::fromJson(migratedBytes).object();
     QCOMPARE(migratedObject.value(QStringLiteral("formatVersion")).toInteger(),
-             19);
+             20);
     QCOMPARE(migratedObject.value(QStringLiteral("revision")).toString(),
              QStringLiteral("44"));
     QCOMPARE(migratedObject.value(QStringLiteral("launcherFavoriteDesktopIds"))
@@ -2280,7 +2322,7 @@ private slots:
                  .object()
         .value(QStringLiteral("formatVersion"))
                  .toInteger(),
-             19);
+             20);
   }
 
   void migratesFormatEightMediaSearchDefaultsWithoutAdvancingRevision() {
@@ -2333,7 +2375,7 @@ private slots:
                  .object()
         .value(QStringLiteral("formatVersion"))
                  .toInteger(),
-             19);
+             20);
   }
 
   void recoversAndMigratesFormatTwoSpacingWithoutAdvancingRevision() {
@@ -2360,7 +2402,7 @@ private slots:
                  .object()
         .value(QStringLiteral("formatVersion"))
                  .toInteger(),
-             19);
+             20);
   }
 
   void extractsExactLegacyWorkspaceSettingsAndIgnoresRetiredPadding() {
@@ -2392,7 +2434,7 @@ private slots:
                  .object()
         .value(QStringLiteral("formatVersion"))
                  .toInteger(),
-             19);
+             20);
 
     const auto repairedRecovery =
         QJsonDocument::fromJson(readFile(paths.recoveryFile)).object();
@@ -2911,7 +2953,7 @@ private slots:
     QVERIFY(ConfigStore(paths).load().success);
 
     const QByteArray future(
-        "{\"formatVersion\":20,\"revision\":\"9\",\"barHeight\":80}\n");
+        "{\"formatVersion\":21,\"revision\":\"9\",\"barHeight\":80}\n");
     QVERIFY(writeFile(paths.activeFile, future));
 
     const auto loaded = ConfigStore(paths).load();
@@ -2929,7 +2971,7 @@ private slots:
 
     const auto active = readFile(paths.activeFile);
     const QByteArray future(
-        "{\"formatVersion\":20,\"revision\":\"9\",\"barHeight\":80}\n");
+        "{\"formatVersion\":21,\"revision\":\"9\",\"barHeight\":80}\n");
     QVERIFY(writeFile(paths.recoveryFile, future));
 
     const auto loaded = ConfigStore(paths).load();
@@ -2965,7 +3007,7 @@ private slots:
                  .object()
         .value(QStringLiteral("formatVersion"))
                  .toInteger(),
-             19);
+             20);
   }
 
   void defaultsSemanticallyDamagedCoreState_data() {

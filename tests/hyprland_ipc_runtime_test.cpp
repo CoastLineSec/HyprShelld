@@ -1178,10 +1178,21 @@ private slots:
         QVERIFY(connected.runtimeIdentity.isEmpty());
     }
 
+    void managedReloadProvesOrderedNonceBoundary_data()
+    {
+        QTest::addColumn<QByteArray>("cleanErrors");
+        QTest::newRow("empty-array") << QByteArrayLiteral("[]");
+        QTest::newRow("hyprland-0.56.2-empty-diagnostic") << QByteArrayLiteral(R"([""])");
+    }
+
     void managedReloadProvesOrderedNonceBoundary()
     {
+        QFETCH(QByteArray, cleanErrors);
         FakePeer peer;
         FakeOptions options;
+        options.version = R"({"version":"0.56.2"})";
+        options.baselineErrors = cleanErrors;
+        options.finalErrors = cleanErrors;
         options.stale = true;
         QVERIFY2(peer.start(options), qPrintable(peer.error));
         auto runtime = peer.runtime();
@@ -1309,6 +1320,14 @@ private slots:
         QTest::newRow("nonempty-managed-baseline")
             << QByteArray(R"({"version":"0.56.1"})")
             << QByteArray(R"(["existing error"])") << QByteArray("lua")
+            << QStringLiteral("VerificationFailed");
+        QTest::newRow("error-alongside-empty-diagnostic")
+            << QByteArray(R"({"version":"0.56.2"})")
+            << QByteArray(R"(["", "existing error"])") << QByteArray("lua")
+            << QStringLiteral("VerificationFailed");
+        QTest::newRow("empty-diagnostic-and-invalid-type")
+            << QByteArray(R"({"version":"0.56.2"})")
+            << QByteArray(R"(["", null])") << QByteArray("lua")
             << QStringLiteral("VerificationFailed");
         QTest::newRow("duplicate-provider-key")
             << QByteArray(R"({"version":"0.56.1"})")

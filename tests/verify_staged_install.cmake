@@ -176,6 +176,7 @@ set(required_files
     "${systemd_root}/hyprshelld-emaild.service"
     "${systemd_root}/hyprshelld-bard.service"
     "${systemd_root}/hyprshelld-launcherd.service"
+    "${systemd_root}/hyprshelld-dockd.service"
     "${systemd_root}/hyprshelld-surfaced.service"
     "${systemd_root}/hyprshelld-hyprpaper.service"
     "${systemd_root}/hyprshelld-lock.service"
@@ -228,6 +229,8 @@ set(required_files
     "${data_root}/hyprshelld/bard/shell.qml"
     "${data_root}/hyprshelld/bard/LauncherRequest.qml"
     "${data_root}/hyprshelld/launcherd/shell.qml"
+    "${data_root}/hyprshelld/dockd/shell.qml"
+    "${data_root}/hyprshelld/dockd/DockSurface.qml"
     "${data_root}/hyprshelld/surfaced/shell.qml"
     "${data_root}/hyprshelld/surfaced/ColorPickerSurface.qml"
     "${data_root}/hyprshelld/surfaced/WallpaperTransitionRouter.qml"
@@ -269,7 +272,7 @@ foreach(path IN LISTS required_files)
     endif()
 endforeach()
 
-foreach(shell IN ITEMS bard launcherd surfaced)
+foreach(shell IN ITEMS bard dockd launcherd surfaced)
     file(STRINGS "${data_root}/hyprshelld/${shell}/shell.qml" shell_id REGEX "^//@ pragma ShellId ")
     if(NOT shell_id STREQUAL "//@ pragma ShellId hyprshelld-${shell}")
         message(FATAL_ERROR "Staged ${shell} must declare its own Quickshell runtime ID: ${shell_id}")

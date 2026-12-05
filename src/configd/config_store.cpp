@@ -21,7 +21,8 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 19;
+constexpr auto formatVersion = 20;
+constexpr auto barAttachmentFormatVersion = 19;
 constexpr auto idleLockFormatVersion = 18;
 constexpr auto lockLoginFormatVersion = 17;
 constexpr auto timePreferencesFormatVersion = 16;
@@ -153,6 +154,7 @@ QByteArray serialize(
   object.insert(QStringLiteral("barHeight"),
                 static_cast<qint64>(state.barHeight));
   object.insert(QStringLiteral("barAttachmentMode"), state.barAttachmentMode);
+  object.insert(QStringLiteral("dockEnabled"), state.dockEnabled);
   object.insert(QStringLiteral("shellBorderEnabled"), state.shellBorderEnabled);
   object.insert(QStringLiteral("shellBorderWidth"),
                 static_cast<qint64>(state.shellBorderWidth));
@@ -592,7 +594,7 @@ ReadResult readSnapshot(const QString &path) {
       version != colorsFormatVersion &&
       version != wallpaperRotationFormatVersion && version != timePreferencesFormatVersion &&
       version != lockLoginFormatVersion && version != idleLockFormatVersion &&
-      version != formatVersion) {
+      version != barAttachmentFormatVersion && version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -671,13 +673,21 @@ ReadResult readSnapshot(const QString &path) {
               .error = QStringLiteral("Invalid automatic locking preferences in %1").arg(path)};
     state.idleLock = *parsedIdle;
   }
-  if (version >= formatVersion) {
+  if (version >= barAttachmentFormatVersion) {
     const auto mode = object.value(QStringLiteral("barAttachmentMode")).toString();
     if (!ConfigValues::isValidBarAttachmentMode(mode)) {
       return {.status = FileStatus::Damaged,
               .error = QStringLiteral("Invalid bar attachment mode in %1").arg(path)};
     }
     state.barAttachmentMode = mode;
+  }
+  if (version >= formatVersion) {
+    const auto enabled = object.value(QStringLiteral("dockEnabled"));
+    if (!enabled.isBool()) {
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid dock preference in %1").arg(path)};
+    }
+    state.dockEnabled = enabled.toBool();
   }
   state.barHeight = static_cast<quint32>(height);
   if (version == legacyFormatVersion) {

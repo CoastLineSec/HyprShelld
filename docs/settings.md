@@ -45,6 +45,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | What you want to change | Where to go |
 | --- | --- |
 | Bar size, shared borders, spacing, workspace-switcher labels and icons | **Bar** |
+| Show the Settings launcher at the bottom of each display | **Dock** |
 | Shared 12/24-hour format, region, 12-hour leading zero and AM/PM, and seconds | **Time** |
 | Account sign-in, Calendar sharing, Email endpoint checks, WebDAV Files checks, secure retention and local removal | **[Online Accounts](online-accounts.md)** |
 | Shared lock/login layout, manual/automatic locking, login appearance sharing and next-boot login selection | **Lock & Login** |
@@ -64,6 +65,14 @@ Windows & Layout previews become compact so the controls remain reachable.
 
 The Bar's **Workspaces** card changes how the switcher looks and responds.
 The sidebar's **Workspaces** page changes compositor workspace behavior.
+
+## Show the bottom dock
+
+Open **Dock** and turn on **Show dock**. A centered dock appears at the bottom
+of each display. Click its Settings icon to open this application. The preview
+shows the saved placement. Turn the switch off or choose **Reset** to hide
+the dock and return its reserved space to windows. Fresh and upgraded
+profiles start with the dock off.
 
 ## Hyprland configuration
 

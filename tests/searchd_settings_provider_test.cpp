@@ -86,9 +86,8 @@ void SearchdSettingsProviderTest::
   const auto browse =
       fixture.service.QuerySettings(QStringLiteral("browse"), QString{}, 4);
   QCOMPARE(titles(browse),
-           QStringList({QStringLiteral("Bar"), QStringLiteral("Searchd"),
-                        QStringLiteral("Appearance"),
-                        QStringLiteral("Time")}));
+           QStringList({QStringLiteral("Bar"), QStringLiteral("Dock"),
+                        QStringLiteral("Searchd"), QStringLiteral("Appearance")}));
   for (const auto &row : browse) {
     QVERIFY(!QUuid::fromString(row.resultId).isNull());
     QCOMPARE(row.matchClass, QStringLiteral("browse"));

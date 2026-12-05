@@ -30,11 +30,14 @@ Frame {
     property string searchState: "unknown"
     property string colorState: "unknown"
     property string barState: "unknown"
+    property string dockState: "unknown"
+    property bool dockEnabled: false
     property string launcherState: "unknown"
     property string surfaceState: "unknown"
 
     readonly property var managedUnits: [
         "hyprshelld-bard.service",
+        "hyprshelld-dockd.service",
         "hyprshelld-launcherd.service",
         "hyprshelld-surfaced.service",
         "hyprshelld-configd.service",
@@ -51,11 +54,13 @@ Frame {
             "hyprshelld-searchd.service": searchState,
             "hyprshelld-colord.service": colorState,
             "hyprshelld-bard.service": barState,
+            "hyprshelld-dockd.service": dockState,
             "hyprshelld-launcherd.service": launcherState,
             "hyprshelld-surfaced.service": surfaceState
         };
         return managedUnits.map(unit => ({
             unit: unit,
+            startAllowed: unit !== "hyprshelld-dockd.service" || root.dockEnabled,
             name: root.friendlyName(unit),
             state: (coordinatorAvailable && !root.targetQuiescing ? coordinatorComponentStates[unit] : "")
                 || (fallbackAvailable ? fallbackStates[unit] : "unknown")
@@ -91,6 +96,8 @@ Frame {
             units.push("hyprshelld-searchd.service");
         if (colorState === "failed")
             units.push("hyprshelld-colord.service");
+        if (dockState === "failed")
+            units.push("hyprshelld-dockd.service");
         if (barState === "failed")
             units.push("hyprshelld-bard.service");
         if (launcherState === "failed")
@@ -148,6 +155,8 @@ Frame {
             return qsTr("Colors");
         if (unitName === "hyprshelld-bard.service")
             return qsTr("Bar");
+        if (unitName === "hyprshelld-dockd.service")
+            return qsTr("Dock");
         if (unitName === "hyprshelld-launcherd.service")
             return qsTr("Launcher");
         if (unitName === "hyprshelld-surfaced.service")
@@ -170,6 +179,8 @@ Frame {
             return qsTr("Generates shared palettes from colors and wallpaper images.");
         if (unitName === "hyprshelld-bard.service")
             return qsTr("Displays the bar and its widgets on each screen.");
+        if (unitName === "hyprshelld-dockd.service")
+            return qsTr("Displays the optional bottom dock on each screen.");
         if (unitName === "hyprshelld-launcherd.service")
             return qsTr("Displays the Full launcher and Search bar.");
         if (unitName === "hyprshelld-surfaced.service")

@@ -248,6 +248,7 @@ private slots:
         bard_ = std::make_unique<IniFile>(
             unitDirectory + QStringLiteral("/hyprshelld-bard.service")
         );
+        dockd_ = std::make_unique<IniFile>(unitDirectory + QStringLiteral("/hyprshelld-dockd.service"));
         launcherd_ = std::make_unique<IniFile>(
             unitDirectory + QStringLiteral("/hyprshelld-launcherd.service")
         );
@@ -267,6 +268,7 @@ private slots:
                  colord_.get(),
                  bard_.get(),
                  launcherd_.get(),
+                 dockd_.get(),
                  surfaced_.get(),
              }) {
             QVERIFY2(file->error().isEmpty(), qPrintable(file->error()));
@@ -386,10 +388,11 @@ private slots:
                  colord_.get(),
                  bard_.get(),
                  launcherd_.get(),
+                 dockd_.get(),
                  surfaced_.get(),
              }) {
             const bool quickshellService = service == bard_.get() || service == launcherd_.get()
-                || service == surfaced_.get();
+                || service == dockd_.get() || service == surfaced_.get();
             QCOMPARE(
                 sorted(service->words(QStringLiteral("Unit"), QStringLiteral("PartOf"))),
                 sorted({
@@ -594,12 +597,13 @@ private slots:
             QStringLiteral("QS_DISABLE_CRASH_HANDLER=1"),
         }));
 
-        for (const auto *service : {launcherd_.get(), surfaced_.get()}) {
+        for (const auto *service : {launcherd_.get(), dockd_.get(), surfaced_.get()}) {
             QCOMPARE(service->values("Service", "Type"), QStringList{"exec"});
             QVERIFY(service->values("Service", "BusName").isEmpty());
             const auto profile = service == launcherd_.get()
                 ? QStringLiteral(HYPRSHELLD_INSTALL_LAUNCHERD)
-                : QStringLiteral(HYPRSHELLD_INSTALL_SURFACED);
+                : service == dockd_.get() ? QStringLiteral(HYPRSHELLD_INSTALL_DOCKD)
+                                         : QStringLiteral(HYPRSHELLD_INSTALL_SURFACED);
             QCOMPARE(service->words("Service", "ExecStart"), (QStringList{
                 QStringLiteral(HYPRSHELLD_QUICKSHELL_EXECUTABLE),
                 QStringLiteral("--path"), profile,
@@ -629,6 +633,7 @@ private:
     std::unique_ptr<IniFile> searchd_;
     std::unique_ptr<IniFile> colord_;
     std::unique_ptr<IniFile> bard_;
+    std::unique_ptr<IniFile> dockd_;
     std::unique_ptr<IniFile> launcherd_;
     std::unique_ptr<IniFile> surfaced_;
 };

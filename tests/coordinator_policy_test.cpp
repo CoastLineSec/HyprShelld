@@ -13,6 +13,7 @@ const QString compositorUnit = QStringLiteral("hyprshelld-compositord.service");
 const QString searchUnit = QStringLiteral("hyprshelld-searchd.service");
 const QString colorUnit = QStringLiteral("hyprshelld-colord.service");
 const QString barUnit = QStringLiteral("hyprshelld-bard.service");
+const QString dockUnit = QStringLiteral("hyprshelld-dockd.service");
 const QString launcherUnit = QStringLiteral("hyprshelld-launcherd.service");
 const QString surfaceUnit = QStringLiteral("hyprshelld-surfaced.service");
 
@@ -35,6 +36,7 @@ private slots:
                 surfaceUnit,
                 barUnit,
                 launcherUnit,
+                dockUnit,
             })
         );
         QVERIFY(CoordinatorPolicy::isKnown(configUnit));
