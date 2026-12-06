@@ -18,10 +18,19 @@ ShellRoot {
     Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
     Binding { target: ShellTime; property: "preferenceProvider"; value: ConfigClient }
 
+    readonly property bool notificationPresentationAllowed: SessionLockState.desktopVisible
+    onNotificationPresentationAllowedChanged: {
+        if (!notificationPresentationAllowed) {
+            if (notificationsOpen)
+                clearPopout();
+            updateBanner();
+        }
+    }
+
     Binding {
         target: NotificationBannerClient
         property: "enabled"
-        value: ConfigClient.available && Quickshell.screens.length > 0 && (ConfigClient.connectedFrameEnabled
+        value: root.notificationPresentationAllowed && ConfigClient.available && Quickshell.screens.length > 0 && (ConfigClient.connectedFrameEnabled
             || bars.instances.some(surface => (surface as BarSurface)?.hasNotificationsWidget))
     }
 
@@ -49,7 +58,7 @@ ShellRoot {
 
     function updateBanner() {
         const id = NotificationBannerClient.notificationId;
-        if (!ConfigClient.connectedFrameEnabled || !id) {
+        if (!notificationPresentationAllowed || !ConfigClient.connectedFrameEnabled || !id) {
             bannerId = 0;
             bannerOutput = "";
             frameNotice = null;
@@ -81,7 +90,7 @@ ShellRoot {
     }
 
     function togglePopout(source: BarSurface, trigger: Item, placement: string, notifications: bool) {
-        if (!source.widgetsAvailable || !trigger || trigger.width <= 0)
+        if ((notifications && !notificationPresentationAllowed) || !source.widgetsAvailable || !trigger || trigger.width <= 0)
             return;
         const sameTrigger = popoutSource === source && popoutTrigger === trigger;
         popoutSource = source;
@@ -346,6 +355,7 @@ ShellRoot {
                 active: barSurface.connectedFrameEnabled && !!barSurface.screen
                 ConnectedFrame {
                     sourceBar: barSurface
+                    notificationPresentationAllowed: root.notificationPresentationAllowed
                     notice: root.frameNotice?.output === barSurface.outputName ? root.frameNotice : null
                     railThickness: ConfigClient.frameRailThickness
                     innerRadius: ConfigClient.frameInnerRadius

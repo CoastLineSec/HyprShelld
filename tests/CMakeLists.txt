@@ -60,6 +60,26 @@ target_compile_definitions(hyprshelld-mail-probe-test PRIVATE
     HYPRSHELLD_TEST_PYTHON="${Python3_EXECUTABLE}"
     HYPRSHELLD_TEST_OPENSSL="${HYPRSHELLD_TEST_OPENSSL}"
     HYPRSHELLD_MAIL_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/online-accounts/mail_server.py")
+pkg_check_modules(WaylandServer REQUIRED IMPORTED_TARGET wayland-server)
+set(lock_client_dir "${PROJECT_SOURCE_DIR}/src/qml/HyprShelld/Client")
+set(lock_protocol "${lock_client_dir}/protocols/hyprland-lock-notify-v1.xml")
+set(lock_server_header "${CMAKE_CURRENT_BINARY_DIR}/hyprland-lock-notify-v1-server.h")
+add_custom_command(
+    OUTPUT "${lock_server_header}"
+    COMMAND "${WAYLAND_SCANNER_EXECUTABLE}" server-header "${lock_protocol}" "${lock_server_header}"
+    DEPENDS "${lock_protocol}"
+    VERBATIM
+)
+qt_add_executable(hyprshelld-session-lock-state-test
+    session_lock_state_test.cpp "${lock_server_header}"
+    "${lock_client_dir}/session_lock_state.cpp" "${lock_client_dir}/session_lock_state.h")
+target_include_directories(hyprshelld-session-lock-state-test PRIVATE
+    "${lock_client_dir}" "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(hyprshelld-session-lock-state-test PRIVATE
+    hyprshelld-lock-notify-protocol Qt6::Gui Qt6::Qml Qt6::Test Qt6::WaylandClient PkgConfig::WaylandServer)
+add_test(NAME session-lock-state COMMAND hyprshelld-session-lock-state-test)
+set_tests_properties(session-lock-state PROPERTIES TIMEOUT 15)
+
 qt_add_executable(hyprshelld-lock-presentation-test lock_presentation_test.cpp)
 pkg_check_modules(Fontconfig REQUIRED IMPORTED_TARGET fontconfig)
 qt_add_executable(hyprshelld-appearance-identity-test

@@ -11,6 +11,7 @@ inline const QString changed = QStringLiteral("BannerChanged");
 
 inline const QString itemChanged = QStringLiteral("ActiveItemChanged");
 inline const QString itemRemoved = QStringLiteral("ActiveItemRemoved");
+inline const QString requestSnapshot = QStringLiteral("RequestSnapshot");
 inline const QString snapshotStarted = QStringLiteral("ActiveSnapshotStarted");
 inline const QString snapshotReady = QStringLiteral("ActiveSnapshotReady");
 inline const QString historyPolicy = QStringLiteral("HistoryEnabledChanged");

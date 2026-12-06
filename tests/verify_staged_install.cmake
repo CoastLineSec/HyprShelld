@@ -156,6 +156,7 @@ set(required_files
     "${data_root}/hyprshelld/wallpaper/backgrounds/quiet-peaks-dark.png"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Wallpaper1.xml"
     "${data_root}/licenses/hyprshelld/hyprpaper_core.xml"
+    "${data_root}/licenses/hyprshelld/hyprland-lock-notify-v1.xml"
     "${data_root}/licenses/hyprshelld/jwt-cpp/LICENSE"
     "${data_root}/licenses/hyprshelld/jwt-cpp/LICENSE.picojson"
     "${libexec_root}/hyprshelld/hyprshelld-component-inspector"

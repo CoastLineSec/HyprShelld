@@ -16,7 +16,8 @@ AbstractButton {
     hoverEnabled: true
     text: qsTr("Notifications")
     Accessible.name: text
-    Accessible.description: qsTr("%n active notification(s)", "", notificationCount)
+    Accessible.description: enabled ? qsTr("%n active notification(s)", "", notificationCount) : ""
+    Accessible.ignored: !enabled
     Accessible.checkable: true
     Accessible.checked: selected
     Keys.onReturnPressed: click()
@@ -58,7 +59,7 @@ AbstractButton {
             color: ShellTheme.primary
             border.width: 1
             border.color: ShellTheme.card
-            visible: root.notificationCount > 0
+            visible: root.enabled && root.notificationCount > 0
         }
     }
 }

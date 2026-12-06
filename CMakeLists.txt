@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.24)
 project(
     HyprShelld
     DESCRIPTION "A cohesive desktop environment for Hyprland"
-    LANGUAGES CXX
+    LANGUAGES C CXX
 )
 
 include(GNUInstallDirs)
@@ -28,6 +28,7 @@ find_package(
         Qml
         Quick
         QuickControls2
+        WaylandClient
         Test
 )
 

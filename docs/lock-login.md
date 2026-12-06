@@ -83,6 +83,20 @@ lock screen before leaving the computer. Manual locking does not enable the
 automatic-locking preferences below, and process status is not a guarantee of
 lock acquisition or suspend protection.
 
+## Notification privacy with Hyprlock
+
+The HyprShelld Hyprlock screen uses a prepared background or a solid fallback.
+It shows no notification text, sender names or counts. Locking closes an open
+notification center and withdraws desktop banners on every display. If Bard
+starts while locked or cannot confirm the desktop is unlocked, notification
+presentation stays hidden.
+
+Notifications can still arrive, be updated, and expire while locked. If you
+enabled **Session history**, the usual expiry and retention rules continue to
+apply. After unlocking, click the bell to read what is still active or open
+**History** to read eligible expired items. Unlocking does not reopen the
+center or replay an old banner. [Notification center and session history](bar.md#read-active-notifications)
+
 ## Choose automatic locking
 
 Automatic locking is **off by default**, including after an upgrade. Opening

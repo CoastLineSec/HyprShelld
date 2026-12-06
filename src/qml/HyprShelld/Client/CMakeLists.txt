@@ -34,6 +34,24 @@ qt_add_dbus_interface(
     search1_interface
 )
 
+pkg_check_modules(WaylandClient REQUIRED IMPORTED_TARGET wayland-client)
+find_program(WAYLAND_SCANNER_EXECUTABLE NAMES wayland-scanner REQUIRED)
+set(lock_protocol "${CMAKE_CURRENT_SOURCE_DIR}/protocols/hyprland-lock-notify-v1.xml")
+set(lock_client_header "${CMAKE_CURRENT_BINARY_DIR}/hyprland-lock-notify-v1-client.h")
+set(lock_protocol_code "${CMAKE_CURRENT_BINARY_DIR}/hyprland-lock-notify-v1.c")
+add_custom_command(
+    OUTPUT "${lock_client_header}" "${lock_protocol_code}"
+    COMMAND "${WAYLAND_SCANNER_EXECUTABLE}" client-header "${lock_protocol}" "${lock_client_header}"
+    COMMAND "${WAYLAND_SCANNER_EXECUTABLE}" private-code "${lock_protocol}" "${lock_protocol_code}"
+    DEPENDS "${lock_protocol}"
+    VERBATIM
+)
+add_library(hyprshelld-lock-notify-protocol STATIC "${lock_protocol_code}" "${lock_client_header}")
+set_target_properties(hyprshelld-lock-notify-protocol PROPERTIES POSITION_INDEPENDENT_CODE ON AUTOMOC OFF)
+target_include_directories(hyprshelld-lock-notify-protocol PUBLIC "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(hyprshelld-lock-notify-protocol PUBLIC PkgConfig::WaylandClient)
+install(FILES "${lock_protocol}" DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/hyprshelld")
+
 qt_add_qml_module(
     hyprshelld-client
     SHARED
@@ -65,6 +83,8 @@ qt_add_qml_module(
         launcher_models.cpp
         launcher_models.h
         lock_client.h
+        session_lock_state.cpp
+        session_lock_state.h
         idle_lock_client.cpp
         idle_lock_client.h
         login_client.cpp
@@ -139,6 +159,8 @@ target_link_libraries(
         hyprshelld-hyprland-core
         hyprshelld-wallpaper-media
     PRIVATE
+        hyprshelld-lock-notify-protocol
+        Qt6::WaylandClient
         ${CMAKE_DL_LIBS}
 )
 

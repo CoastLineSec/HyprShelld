@@ -82,8 +82,8 @@ private slots:
     void receiveItem(quint32 id, const QString &app, const QString &summary, const QString &body,
                      const QDBusMessage &message);
     void removeItem(quint32 id, const QDBusMessage &message);
-    void startSnapshot(const QDBusMessage &message);
-    void finishSnapshot(const QDBusMessage &message);
+    void startSnapshot(const QString &subscription, const QDBusMessage &message);
+    void finishSnapshot(const QString &subscription, const QDBusMessage &message);
     void receiveHistoryPolicy(bool enabled, const QDBusMessage &message);
     void receiveHistoryItem(quint32 id, const QString &app, const QString &summary, const QString &body,
                             const QDBusMessage &message);
@@ -93,12 +93,16 @@ private slots:
 
 private:
     void setHistoryEnabled(bool enabled);
+    void requestSnapshot();
+    bool fromServer(const QDBusMessage &message) const;
     bool accepts(const QDBusMessage &message) const;
     QString keyForId(quint32 id) const;
     void clearEntries();
     void update(quint32 id, const QString &app, const QString &summary, const QString &body);
     QDBusConnection bus_{QString()};
     QString owner_;
+    QString subscription_;
+    bool receivingSnapshot_ = false;
     NotificationItemModel history_;
     bool historyEnabled_ = false;
     bool available_ = false;

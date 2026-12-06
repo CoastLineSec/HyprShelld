@@ -3,8 +3,8 @@
 The source tree includes a local-snapshot Arch recipe. It declares the Hypr
 ecosystem dependencies (`hyprland`, `hyprsunset`, `hyprpaper`, `hyprwire`,
 `hyprpicker`, and Quickshell), native search
-libraries, Qt Wayland support, Qt ShaderTools for the build, and optional
-GeoClue location provider. The
+libraries, Qt Wayland support, the Wayland client library and scanner, Qt
+ShaderTools for the build, and the optional GeoClue location provider. The
 Hyprland, hyprsunset, and Quickshell versions are pinned to the current tested
 command contracts; do not remove the pins to bypass compatibility review.
 
@@ -73,9 +73,10 @@ the helper clears its in-memory list if it loses the preference service.
 Open the Notifications bell on either
 display to read active items. The center works with a bar or connected frame.
 Dismissing an item sends `NotificationClosed` with reason 2 to its sender.
-In connected-frame mode the frame also displays the most recently
-delivered notification. New text for the same ID stays on its original output,
-and expiry or closure retracts the banner. Bard receives plain text directly
+While the desktop is unlocked, a connected frame shows newly delivered
+notifications. After unlocking with Hyprlock, use the bell to read surviving
+items. Only a fresh delivery can show a banner. Replacement text for a visible
+banner stays on its original output. Expiry or closure retracts the banner. Bard receives plain text directly
 from the provider on the private broker.
 
 The package owns its binaries, private helpers, QML modules, systemd user units,

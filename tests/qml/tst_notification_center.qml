@@ -223,6 +223,14 @@ TestCase {
         compare(list.contentY, before);
     }
 
+    function test_disabledBellRedactsCount() {
+        const trigger = createTemporaryObject(fixtureButton, testCase, {notificationCount: 3});
+        verify(trigger.Accessible.description.includes("3"));
+        trigger.enabled = false;
+        verify(trigger.Accessible.ignored);
+        compare(trigger.Accessible.description, "");
+    }
+
     function test_buttonAndCenterPlacement_data() {
         return [{tag: "bar", connected: false}, {tag: "frame", connected: true}];
     }

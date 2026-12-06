@@ -41,6 +41,7 @@ class ArchPackageContract(unittest.TestCase):
                     "tests/notification_dbus_test.cpp",
                     "src/bard/LauncherRequest.qml",
                     "src/bard/ConnectedFrame.qml",
+                    "src/qml/HyprShelld/Client/protocols/hyprland-lock-notify-v1.xml",
                     "src/bard/BarPopoutSurface.qml",
                     "src/bard/FrameDockOutputs.qml",
                     "src/qml/HyprShelld/UI/BarSampleButton.qml",
@@ -84,7 +85,7 @@ class ArchPackageContract(unittest.TestCase):
         recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
         for dependency in ("hyprland=0.56.2", "hyprland-guiutils>=0.2.2", "hyprsunset=0.4.0", "quickshell=0.3.1",
                            "procps-ng", "hyprlock>=0.9.6", "hypridle>=0.1.8", "hyprpaper>=0.8.4", "hyprwire>=0.3.1", "hyprpicker>=0.4.7", "poppler>=26.08", "exiv2>=0.28", "taglib>=2.0",
-                           "attr>=2.5", "glib2>=2.80", "qt6-wayland", "qt6-shadertools>=6.8", "python-jsonschema"):
+                           "attr>=2.5", "glib2>=2.80", "qt6-wayland", "wayland", "qt6-shadertools>=6.8", "python-jsonschema"):
             self.assertIn(f"'{dependency}'", recipe)
         self.assertIn("optdepends=('geoclue:", recipe)
         # CMake converts an untyped relative -D value to a build-host absolute
@@ -97,9 +98,10 @@ class ArchPackageContract(unittest.TestCase):
         self.assertNotIn("hyprctl ", recipe)
         self.assertNotIn("install=", recipe)
 
-    def test_package_runs_launcher_ipc_regression(self):
+    def test_package_runs_shell_protocol_regressions(self):
         recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
         self.assertIn("|quickshell-launcher-ipc|", recipe)
+        self.assertIn("|session-lock-state|", recipe)
 
     def test_permission_prompt_dependency_is_required_without_running_it(self):
         configuration = (ROOT / "CMakeLists.txt").read_text()
