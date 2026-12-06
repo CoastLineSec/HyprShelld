@@ -28,7 +28,7 @@ using HyprShelld::SearchFilesystemRoots;
 
 namespace {
 
-constexpr int currentConfigFormatVersion = 26;
+constexpr int currentConfigFormatVersion = 27;
 
 ConfigPaths pathsFor(const QString &root) {
   return {
@@ -141,6 +141,56 @@ private slots:
     QCOMPARE(canonical.value(QStringLiteral("formatVersion")).toInt(), currentConfigFormatVersion);
     QCOMPARE(canonical.value(QStringLiteral("frameInnerRadius")), QJsonValue(23));
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+  }
+
+  void version26MigratesWithoutAddingADockPin() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    QVERIFY(store.load().success);
+    auto profile = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    const auto favorite = QStringLiteral("mail.desktop");
+    profile.insert(QStringLiteral("formatVersion"), 26);
+    profile.insert(QStringLiteral("revision"), QStringLiteral("9007199254740993"));
+    profile.insert(QStringLiteral("standaloneBarOutput"), QStringLiteral("DP-1"));
+    profile.insert(QStringLiteral("launcherFavoriteDesktopIds"), QJsonArray{favorite});
+    profile.insert(QStringLiteral("dockEnabled"), true);
+    profile.remove(QStringLiteral("dockPinnedDesktopId"));
+    QVERIFY(writeFile(paths.activeFile, QJsonDocument(profile).toJson()));
+    const auto loaded = store.load();
+    QVERIFY2(loaded.success, qPrintable(loaded.error));
+    QCOMPARE(loaded.state.revision, 9007199254740993ULL);
+    QVERIFY(loaded.state.dockPinnedDesktopId.isEmpty());
+    QCOMPARE(loaded.state.standaloneBarOutput, QStringLiteral("DP-1"));
+    QCOMPARE(loaded.state.launcherFavoriteDesktopIds, QStringList{favorite});
+    QVERIFY(loaded.state.dockEnabled);
+    const auto migrated = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    QCOMPARE(migrated.value(QStringLiteral("dockPinnedDesktopId")), QJsonValue(QStringLiteral("")));
+    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInt(), currentConfigFormatVersion);
+    QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+  }
+
+  void malformedDockPinRecoversPreviousApplication() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    const auto first = store.load();
+    QVERIFY(first.success);
+    auto pinned = first.state;
+    pinned.dockPinnedDesktopId = QStringLiteral("org.example.Notes.desktop");
+    ++pinned.revision;
+    QString error;
+    QVERIFY2(store.persist(first.state, pinned, std::nullopt, error), qPrintable(error));
+    const auto good = readFile(paths.activeFile);
+    for (const auto &invalid : {QJsonValue(true), QJsonValue(QStringLiteral("/tmp/Notes.desktop")),
+                                QJsonValue(QJsonValue::Undefined)}) {
+      auto broken = QJsonDocument::fromJson(good).object();
+      broken.insert(QStringLiteral("dockPinnedDesktopId"), invalid);
+      QVERIFY(writeFile(paths.activeFile, QJsonDocument(broken).toJson()));
+      const auto restored = store.load();
+      QCOMPARE(restored.recoveryState, ConfigRecoveryState::Recovered);
+      QCOMPARE(restored.state, pinned);
+    }
   }
 
   void version25MigratesToAllBarOutputsAndPreservesPrivacyAndRevision() {
@@ -1792,7 +1842,7 @@ private slots:
 
     const auto object =
         QJsonDocument::fromJson(readFile(paths.activeFile)).object();
-    QCOMPARE(object.size(), 36);
+    QCOMPARE(object.size(), 37);
     QCOMPARE(object.value(QStringLiteral("hideLockScreenNotifications")), QJsonValue(true));
     QCOMPARE(object.value(QStringLiteral("dockEnabled")), QJsonValue(false));
     QCOMPARE(object.value(QStringLiteral("connectedFrameEnabled")), QJsonValue(false));
@@ -3261,7 +3311,7 @@ private slots:
     QVERIFY(ConfigStore(paths).load().success);
 
     const QByteArray future(
-        "{\"formatVersion\":27,\"revision\":\"9\",\"barHeight\":80}\n");
+        "{\"formatVersion\":28,\"revision\":\"9\",\"barHeight\":80}\n");
     QVERIFY(writeFile(paths.activeFile, future));
 
     const auto loaded = ConfigStore(paths).load();
@@ -3279,7 +3329,7 @@ private slots:
 
     const auto active = readFile(paths.activeFile);
     const QByteArray future(
-        "{\"formatVersion\":27,\"revision\":\"9\",\"barHeight\":80}\n");
+        "{\"formatVersion\":28,\"revision\":\"9\",\"barHeight\":80}\n");
     QVERIFY(writeFile(paths.recoveryFile, future));
 
     const auto loaded = ConfigStore(paths).load();

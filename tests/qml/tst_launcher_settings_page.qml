@@ -2038,6 +2038,12 @@ TestCase {
         page.active = false;
         compare(endSpy.count, 1);
 
+        page.catalogSession = "dock";
+        compare(beginSpy.count, 2);
+        page.catalogSession = "launcher";
+        compare(beginSpy.count, 3);
+        page.catalogSession = "";
+        compare(endSpy.count, 2);
         window.destroy();
     }
 }

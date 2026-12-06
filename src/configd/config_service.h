@@ -25,6 +25,7 @@ class ConfigService final : public QObject, protected QDBusContext {
   Q_PROPERTY(bool ConnectedFrameEnabled READ connectedFrameEnabled)
   Q_PROPERTY(uint FrameRailThickness READ frameRailThickness)
   Q_PROPERTY(uint FrameInnerRadius READ frameInnerRadius)
+  Q_PROPERTY(QString DockPinnedDesktopId READ dockPinnedDesktopId)
   Q_PROPERTY(QString StandaloneBarOutput READ standaloneBarOutput)
   Q_PROPERTY(QString BarAttachmentMode READ barAttachmentMode)
   Q_PROPERTY(bool ShellBorderEnabled READ shellBorderEnabled)
@@ -131,6 +132,7 @@ public:
   [[nodiscard]] bool connectedFrameEnabled() const;
   [[nodiscard]] uint frameRailThickness() const;
   [[nodiscard]] uint frameInnerRadius() const;
+  [[nodiscard]] QString dockPinnedDesktopId() const;
   [[nodiscard]] QString standaloneBarOutput() const;
   [[nodiscard]] QString barAttachmentMode() const;
   [[nodiscard]] bool shellBorderEnabled() const;
@@ -233,6 +235,7 @@ public slots:
   qulonglong ResetFrameRailThickness();
   qulonglong SetFrameInnerRadius(uint radius);
   qulonglong ResetFrameInnerRadius();
+  qulonglong SetDockPinnedDesktopId(const QString &desktopId);
   qulonglong SetStandaloneBarOutput(const QString &output);
   qulonglong SetBarAttachmentMode(const QString &mode);
   qulonglong ResetBarAttachmentMode();

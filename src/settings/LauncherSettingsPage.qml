@@ -85,7 +85,8 @@ Page {
     property string localOperationError: ""
     property string pickerMode: "add"
     property int replacementIndex: -1
-    property bool sessionAnnounced: false
+    property string catalogSession: active ? "launcher" : ""
+    property string announcedSession: ""
 
     readonly property var webEngines: [
         {id: "duckduckgo", name: qsTr("DuckDuckGo")},
@@ -313,20 +314,20 @@ Page {
     }
 
     function buildFavoriteRows() {
-        applicationCache;
-        fullCatalogObserved;
+        const catalog = applicationCache;
+        const complete = fullCatalogObserved;
         const rows = [];
         for (let index = 0; index < draftFavoriteDesktopIds.length; ++index) {
             const desktopId = String(draftFavoriteDesktopIds[index]);
-            const application = applicationCache[desktopId];
+            const application = catalog[desktopId];
             rows.push({
                 desktopId: desktopId,
                 name: application ? application.name : desktopId,
                 genericName: application ? application.genericName : "",
                 comment: application ? application.comment : "",
                 iconSource: application ? application.iconSource : "",
-                missing: !application && fullCatalogObserved,
-                checking: !application && !fullCatalogObserved
+                missing: !application && complete,
+                checking: !application && !complete
             });
         }
         return rows;
@@ -485,13 +486,13 @@ Page {
     }
 
     function updateSessionAnnouncement() {
-        if (active && !sessionAnnounced) {
-            sessionAnnounced = true;
+        if (catalogSession === announcedSession)
+            return;
+        announcedSession = catalogSession;
+        if (announcedSession)
             sessionBeginRequested();
-        } else if (!active && sessionAnnounced) {
-            sessionAnnounced = false;
+        else
             sessionEndRequested();
-        }
     }
 
     onFavoriteDesktopIdsChanged: synchronizeAuthority()
@@ -526,7 +527,7 @@ Page {
             pendingOperationObservedBusy = false;
         }
     }
-    onActiveChanged: updateSessionAnnouncement()
+    onCatalogSessionChanged: updateSessionAnnouncement()
 
     Component.onCompleted: {
         synchronizeAuthority();
@@ -535,7 +536,7 @@ Page {
         updateSessionAnnouncement();
     }
     Component.onDestruction: {
-        if (sessionAnnounced)
+        if (announcedSession)
             sessionEndRequested();
     }
 

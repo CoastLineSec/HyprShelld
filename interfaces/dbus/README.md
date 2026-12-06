@@ -280,6 +280,13 @@ the configuration revision. Reset restores false. An unchanged choice keeps
 its revision and sends no change signal. The running coordinator observes
 this preference and owns service lifecycle.
 
+`DockPinnedDesktopId` stores the optional launcher alongside the fixed
+Settings item. `SetDockPinnedDesktopId(desktopId)` takes an installed app’s
+desktop entry ID or an empty string to unpin it, and returns the resulting
+revision. It preserves dock visibility and launcher favorites. Search1 checks
+the catalog at activation time, so uninstalling an app leaves its saved pin
+available for removal.
+
 `ConnectedFrameEnabled` selects the connected layout. `SetConnectedFrameEnabled`
 and `ResetConnectedFrameEnabled` persist the choice and return the resulting
 revision. The default and Reset value is false. Existing bar placement and
@@ -414,7 +421,7 @@ media metadata is enabled. Matched excerpts are valid only when at least one
 extracted source is enabled.
 `ResetSearchFilesystem` restores both baseline and advanced defaults.
 
-The current snapshot format is version 26. Valid version-1 through version-25
+The current snapshot format is version 27. Valid version-1 through version-26
 snapshots migrate during loading without incrementing their revision. Version 1
 receives the established border migration; later versions retain their complete
 border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing
@@ -466,6 +473,8 @@ Clients require an explicit false from the current Config1 owner before
 presenting notification information on Hyprlock.
 Version 26 adds `standaloneBarOutput`. New and migrated profiles select
 all displays by default.
+Version 27 adds `dockPinnedDesktopId`, an empty string on new and upgraded
+profiles until a user pins an application.
 
 The active snapshot follows the XDG base directories at
 `$XDG_CONFIG_HOME/hyprshelld/settings.json`, normally
@@ -485,6 +494,7 @@ warning.
 
 Configuration errors have these meanings:
 
+- `org.hyprshelld.Config1.Error.InvalidDockPinnedDesktopId` indicates an invalid desktop ID or the built-in Settings entry.
 - `org.hyprshelld.Config1.Error.InvalidStandaloneBarOutput` indicates an invalid connector name.
 - `org.hyprshelld.Config1.Error.InvalidBarAttachmentMode`: an unknown placement mode.
 - `org.hyprshelld.Config1.Error.InvalidBarHeight`: the requested height is

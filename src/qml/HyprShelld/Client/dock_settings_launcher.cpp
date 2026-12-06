@@ -1,5 +1,6 @@
 #include "dock_settings_launcher.h"
 #include "search1_interface.h"
+#include "config/dock_pin.h"
 
 #include <QDBusConnectionInterface>
 #include <QDBusPendingCallWatcher>
@@ -41,47 +42,62 @@ void DockSettingsLauncher::setOwner(const QString &owner) {
   finish();
 }
 
+QString DockSettingsLauncher::settingsDesktopId() const {
+  return QStringLiteral(HYPRSHELLD_SETTINGS_DESKTOP_ID ".desktop");
+}
+
 void DockSettingsLauncher::openSettings() {
+  openApplication(settingsDesktopId());
+}
+
+void DockSettingsLauncher::openPinnedApplication(const QString &desktopId) {
+  if (!desktopId.isEmpty() && DockPin::isValid(desktopId))
+    openApplication(desktopId);
+}
+
+void DockSettingsLauncher::openApplication(const QString &desktopId) {
   if (!available() || busy_)
     return;
   busy_ = true;
   errorText_.clear();
+  errorDesktopId_.clear();
   auto *call = new QDBusPendingCallWatcher(search_->GetApplicationCatalogState(), search_.get());
-  connect(call, &QDBusPendingCallWatcher::finished, this, [this, call] {
+  connect(call, &QDBusPendingCallWatcher::finished, this, [this, call, desktopId] {
     const QDBusPendingReply<QString, qulonglong, QString> reply = *call;
     call->deleteLater();
     if (reply.isError() || (reply.argumentAt<0>() != QStringLiteral("ready") &&
                             reply.argumentAt<0>() != QStringLiteral("degraded")) ||
         reply.argumentAt<1>() == 0) {
-      finish(tr("The application catalog is unavailable. Try again."));
+      finish(tr("The application catalog is unavailable. Try again."), desktopId);
       return;
     }
-    activate(reply.argumentAt<1>());
+    activate(reply.argumentAt<1>(), desktopId);
   });
   emit stateChanged();
 }
 
-void DockSettingsLauncher::activate(qulonglong generation) {
+void DockSettingsLauncher::activate(qulonglong generation, const QString &desktopId) {
   // Searchd resolves the installed Desktop Entry and performs the GIO launch.
   // Quickshell currently supplies no activation token for a panel click.
   auto *call = new QDBusPendingCallWatcher(search_->ActivateApplication(generation,
-      QStringLiteral(HYPRSHELLD_SETTINGS_DESKTOP_ID ".desktop"), {}, {}), search_.get());
-  connect(call, &QDBusPendingCallWatcher::finished, this, [this, call] {
+      desktopId, {}, {}), search_.get());
+  connect(call, &QDBusPendingCallWatcher::finished, this, [this, call, desktopId] {
     const QDBusPendingReply<QString> reply = *call;
     call->deleteLater();
     if (!reply.isError() && reply.value() == QStringLiteral("accepted")) {
       finish();
     } else if (!reply.isError() && reply.value() == QStringLiteral("entry-unavailable")) {
-      finish(tr("HyprShelld Settings is missing from the application catalog."));
+      finish(tr("The application is no longer in the catalog."), desktopId);
     } else {
-      finish(tr("Settings could not open. Try again."));
+      finish(tr("The application could not open. Try again."), desktopId);
     }
   });
 }
 
-void DockSettingsLauncher::finish(const QString &errorText) {
+void DockSettingsLauncher::finish(const QString &errorText, const QString &desktopId) {
   busy_ = false;
   errorText_ = errorText;
+  errorDesktopId_ = desktopId;
   emit stateChanged();
 }
 

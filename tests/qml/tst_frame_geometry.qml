@@ -340,6 +340,20 @@ TestCase {
         tryVerify(() => !shape.contains(Qt.point(101, 101)));
     }
 
+    function test_pinnedDockWidensItsFrameOpeningAtTheSameHeight() {
+        const shape = createTemporaryObject(sizedOutline, testCase, {width: 400, height: 300});
+        const dockTop = shape.height - shape.railThickness - FrameGeometry.dockBodySize;
+        const x = shape.width / 2 + 40;
+        verify(!shape.contains(Qt.point(x, dockTop + 2)));
+        shape.dockWidth = FrameGeometry.dockWidth(true);
+        tryVerify(() => shape.contains(Qt.point(x, dockTop + 2)));
+        verify(!shape.contains(Qt.point(x, dockTop - 2)));
+        verify(!shape.contains(Qt.point(x, dockTop + 20)));
+        verify(!shape.contains(Qt.point(shape.width / 2 - 40, dockTop + 20)));
+        shape.dockWidth = FrameGeometry.dockWidth(false);
+        tryVerify(() => !shape.contains(Qt.point(x, dockTop + 2)));
+    }
+
     function test_railExtents_data() {
         return [
             {tag: "minimum", rail: 2, width: 400, height: 360},

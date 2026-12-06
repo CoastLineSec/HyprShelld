@@ -19,6 +19,7 @@ Control {
     property bool barVisible: true
     property int railThickness: FrameGeometry.railThickness
     property int innerRadius: FrameGeometry.innerRadius
+    property var dockPin: null
     property bool dockVisible: false
     readonly property bool attachedToTopEdge:
         connectedFrameEnabled || attachmentMode === "always-attached" || maximizedWindow
@@ -553,6 +554,7 @@ Control {
                 railThickness: root.railThickness
                 innerRadius: root.innerRadius
                 dockVisible: root.dockVisible
+                dockPin: root.dockPin
                 desktopScale: barFrame.scale
                 renderedBarHeight: previewBar.implicitHeight
                 borderWidth: previewBar.renderedBorderWidth
@@ -573,6 +575,7 @@ Control {
                 railThickness: root.railThickness
                 innerRadius: root.innerRadius
                 hasDock: root.dockVisible
+                dockWidth: FrameGeometry.dockWidth(!!root.dockPin)
                 popout: samplePopout
                 appName: qsTr("Calendar")
                 summary: qsTr("Meeting reminder")
@@ -602,6 +605,7 @@ Control {
                 railThickness: root.railThickness
                 innerRadius: root.innerRadius
                 hasDock: root.dockVisible
+                dockWidth: FrameGeometry.dockWidth(!!root.dockPin)
                 barEdgeY: previewBar.height
                 requestedOpen: root.sampleOpen && root.sampleAvailable
                 reducedMotion: !root.animationsEnabled

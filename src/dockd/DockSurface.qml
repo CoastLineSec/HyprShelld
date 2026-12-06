@@ -14,6 +14,14 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property bool connectedFrameEnabled: ConfigClient.connectedFrameEnabled
     readonly property int edgeMargin: root.connectedFrameEnabled ? ConfigClient.frameRailThickness : 8
 
+    readonly property string pinId: ConfigClient.dockPinnedDesktopId
+    readonly property bool hasPin: pinId.length > 0
+    // Quickshell exposes desktop entry IDs without the .desktop suffix.
+    // Only presentation uses this lookup. Searchd resolves each launch.
+    readonly property DesktopEntry pinnedEntry: hasPin
+        ? DesktopEntries.applications.values.find(entry => entry.id + ".desktop" === root.pinId) ?? null
+        : null
+
     screen: modelData
     color: "transparent"
     aboveWindows: true
@@ -37,10 +45,10 @@ PanelWindow { // qmllint disable uncreatable-type
         id: dock
 
         anchors.horizontalCenter: parent.horizontalCenter
-        width: FrameGeometry.dockBodySize
-        height: width
+        width: FrameGeometry.dockWidth(root.hasPin)
+        height: FrameGeometry.dockBodySize
         radius: root.connectedFrameEnabled ? FrameGeometry.dockCrestRadius
-            : Math.min(width / 2, ConfigClient.shellBorderRadius)
+            : Math.min(height / 2, ConfigClient.shellBorderRadius)
         color: root.connectedFrameEnabled ? "transparent" : ShellTheme.floating
         border.width: !root.connectedFrameEnabled && ConfigClient.shellBorderEnabled
             ? ConfigClient.shellBorderWidth : 0
@@ -51,74 +59,103 @@ PanelWindow { // qmllint disable uncreatable-type
         Rectangle {
             visible: root.connectedFrameEnabled
             anchors.centerIn: parent
-            width: FrameGeometry.dockCutoutSize + 4
-            height: width
+            height: FrameGeometry.dockCutoutSize + 4
+            width: height + dock.width - dock.height
             radius: 2
             color: FrameGeometry.surfaceColor
         }
 
-        HoverHandler { id: dockHover }
-
-        AbstractButton {
-            id: button
-
+        Row {
             anchors.fill: parent
-            focusPolicy: Qt.NoFocus
-            hoverEnabled: true
-            readonly property bool canLaunch: DockSettingsLauncher.available && !DockSettingsLauncher.busy
-            readonly property string hint: !DockSettingsLauncher.available
-                ? qsTr("Settings launcher unavailable")
-                : DockSettingsLauncher.errorText || qsTr("HyprShelld Settings")
-            enabled: canLaunch
-            Accessible.name: qsTr("HyprShelld Settings")
-            Accessible.description: hint
-            Accessible.onPressAction: DockSettingsLauncher.openSettings()
-            onClicked: DockSettingsLauncher.openSettings()
+            Repeater {
+                model: root.hasPin ? 2 : 1
 
-            background: Rectangle {
-                anchors.fill: parent
-                anchors.margins: root.connectedFrameEnabled
-                    ? (FrameGeometry.dockBodySize - FrameGeometry.dockCutoutSize) / 2
-                    : Math.max(2, dock.border.width)
-                radius: Math.max(0, dock.radius - anchors.margins)
-                color: !button.canLaunch ? "transparent"
-                    : button.down ? ShellTheme.surfacePressed
-                    : button.hovered ? ShellTheme.surfaceHover : "transparent"
-            }
-            contentItem: Item {
-                Image {
-                    id: icon
+                Item {
+                    id: slot
+                    required property int index
+                    readonly property bool settings: index === 0
+                    readonly property string desktopId: settings ? DockSettingsLauncher.settingsDesktopId : root.pinId
+                    readonly property string label: settings ? qsTr("HyprShelld Settings") : root.pinnedEntry?.name || root.pinId
+                    readonly property string iconName: settings ? "preferences-system" : root.pinnedEntry?.icon || ""
+                    readonly property string hint: !DockSettingsLauncher.available ? qsTr("Application launcher unavailable")
+                        : DockSettingsLauncher.errorDesktopId === desktopId ? DockSettingsLauncher.errorText : label
+                    width: root.hasPin ? dock.width / 2 : dock.width
+                    height: dock.height
 
-                    anchors.centerIn: parent
-                    width: FrameGeometry.dockIconSize
-                    height: width
-                    sourceSize.width: width
-                    sourceSize.height: height
-                    source: Quickshell.iconPath("preferences-system", true)
-                    opacity: button.canLaunch ? 1 : 0.5
-                    fillMode: Image.PreserveAspectFit
-                }
-                Text {
-                    anchors.centerIn: parent
-                    visible: icon.status !== Image.Ready
-                    width: root.connectedFrameEnabled ? FrameGeometry.dockIconSize : implicitWidth
-                    height: root.connectedFrameEnabled ? FrameGeometry.dockIconSize : implicitHeight
-                    clip: root.connectedFrameEnabled
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    text: "⚙"
-                    font.pixelSize: FrameGeometry.dockIconSize
-                    color: button.canLaunch ? ShellTheme.onSurface : ShellTheme.onSurfaceDisabled
+                    HoverHandler { id: hover }
+
+                    AbstractButton {
+                        id: button
+                        anchors.fill: parent
+                        enabled: DockSettingsLauncher.available && !DockSettingsLauncher.busy
+                        focusPolicy: Qt.NoFocus
+                        hoverEnabled: true
+                        Accessible.name: slot.label
+                        Accessible.description: slot.hint
+                        Accessible.onPressAction: { if (enabled) clicked(); }
+                        onClicked: {
+                            if (slot.settings)
+                                DockSettingsLauncher.openSettings();
+                            else
+                                DockSettingsLauncher.openPinnedApplication(slot.desktopId);
+                        }
+                        background: Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: root.connectedFrameEnabled
+                                ? (FrameGeometry.dockBodySize - FrameGeometry.dockCutoutSize) / 2
+                                : Math.max(2, dock.border.width)
+                            radius: Math.max(0, dock.radius - anchors.margins)
+                            color: !button.enabled ? "transparent" : button.down ? ShellTheme.surfacePressed
+                                : button.hovered ? ShellTheme.surfaceHover : "transparent"
+                        }
+                        contentItem: Item {
+                            Item {
+                                anchors.centerIn: parent
+                                anchors.horizontalCenterOffset: !root.hasPin ? 0 : (slot.settings ? 1 : -1)
+                                    * (slot.width - FrameGeometry.dockItemStep) / 2
+                                width: FrameGeometry.dockIconSize
+                                height: width
+                                Image {
+                                    id: icon
+                                    anchors.fill: parent
+                                    sourceSize.width: width
+                                    sourceSize.height: height
+                                    source: slot.iconName && !/[/:\\]/.test(slot.iconName)
+                                        ? Quickshell.iconPath(slot.iconName, true) : ""
+                                    opacity: button.enabled ? 1 : 0.5
+                                    fillMode: Image.PreserveAspectFit
+                                }
+                                Text {
+                                    anchors.fill: parent
+                                    visible: icon.status !== Image.Ready
+                                    text: slot.settings ? "⚙" : slot.label.charAt(0).toUpperCase()
+                                    textFormat: Text.PlainText
+                                    clip: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                    font.pixelSize: FrameGeometry.dockIconSize
+                                    color: button.enabled ? ShellTheme.onSurface : ShellTheme.onSurfaceDisabled
+                                }
+                            }
+                        }
+                    }
+                    ToolTip {
+                        id: tip
+                        parent: slot
+                        popupType: Popup.Window
+                        visible: hover.hovered
+                        delay: 500
+                        text: slot.hint
+                        y: -implicitHeight - 4
+                        contentItem: Text {
+                            text: tip.text
+                            textFormat: Text.PlainText
+                            color: tip.palette.toolTipText
+                            font: tip.font
+                        }
+                    }
                 }
             }
-        }
-        ToolTip {
-            parent: dock
-            popupType: Popup.Window
-            visible: dockHover.hovered
-            delay: 500
-            text: button.hint
-            y: -implicitHeight - 4
         }
     }
 }
