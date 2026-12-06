@@ -6,6 +6,7 @@
 #include <QDBusMessage>
 #include <QDBusServiceWatcher>
 #include <QTimer>
+#include <QUuid>
 #include <algorithm>
 #include <utility>
 
@@ -22,26 +23,21 @@ void NotificationService::watchRenderer()
     auto *watcher = new QDBusServiceWatcher(BannerProtocol::renderer, bus_,
                                             QDBusServiceWatcher::WatchForOwnerChange, this);
     connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
-            [this](const QString &, const QString &, const QString &owner) { setRenderer(owner); });
-    setRenderer(bus_.interface()->serviceOwner(BannerProtocol::renderer).value());
+            [this](const QString &, const QString &, const QString &owner) { rendererOwner_ = owner; });
+    rendererOwner_ = bus_.interface()->serviceOwner(BannerProtocol::renderer).value();
 }
 
-void NotificationService::setRenderer(const QString &owner)
+void NotificationService::sendSnapshot(const QString &subscription, const QString &renderer)
 {
-    if (rendererOwner_ == owner)
-        return;
-    rendererOwner_ = owner;
-    if (owner.isEmpty())
-        return;
-    // Replay in creation order, one bounded record per message. Subsequent updates send only the changed row.
-    sendToRenderer(BannerProtocol::snapshotStarted, {});
+    rendererOwner_ = renderer;
+    // The ordered snapshot restores center entries. Only a subsequent Notify can present a banner.
+    sendToRenderer(BannerProtocol::snapshotStarted, {subscription});
     for (const auto id : std::as_const(creationOrder_))
         sendItem(BannerProtocol::itemChanged, id);
     sendToRenderer(BannerProtocol::historyPolicy, {historyEnabled_});
     for (const auto &item : std::as_const(history_))
         sendHistoryItem(item);
-    sendToRenderer(BannerProtocol::snapshotReady, {});
-    sendItem(BannerProtocol::changed, bannerId_);
+    sendToRenderer(BannerProtocol::snapshotReady, {subscription});
 }
 
 void NotificationService::sendToRenderer(const QString &member, const QVariantList &arguments) const
@@ -76,6 +72,17 @@ bool NotificationCenterControl::authorizedRenderer()
         return false;
     }
     return true;
+}
+
+void NotificationCenterControl::RequestSnapshot(const QString &subscription)
+{
+    if (!authorizedRenderer())
+        return;
+    if (subscription.size() != 36 || QUuid::fromString(subscription).isNull()) {
+        sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Expected a subscription UUID."));
+        return;
+    }
+    service_.sendSnapshot(subscription, message().service());
 }
 
 void NotificationCenterControl::ClearHistory()

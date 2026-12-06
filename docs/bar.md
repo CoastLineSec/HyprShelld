@@ -49,6 +49,10 @@ same address through `--bus-address`. The center shows **Notifications unavailab
 until the provider connects. A connected provider with an empty list shows
 **No active notifications**.
 
+When Hyprlock locks the session, the center closes and banners and the bell's
+activity indicator are hidden. Open the bell again after unlocking to read
+active notifications. [Hyprlock notification privacy](lock-login.md#notification-privacy-with-hyprlock)
+
 ## Keep expired notifications for this session
 
 Open **Settings → Notifications** and enable **Session history**. The preference

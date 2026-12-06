@@ -10,6 +10,7 @@ Scope {
     id: root
 
     required property BarSurface sourceBar
+    required property bool notificationPresentationAllowed
     required property var notice
     readonly property int barHeight: sourceBar.implicitHeight
     required property bool hasDock
@@ -116,17 +117,17 @@ Scope {
             innerRadius: root.innerRadius
             hasDock: root.hasDock
             popout: frame.popout
-            requestedOpen: root.notice !== null
-            reducedMotion: CompositorClient.appearanceValues["hyprland.animations.enabled"] === false
+            requestedOpen: root.notificationPresentationAllowed && root.notice !== null
+            reducedMotion: !root.notificationPresentationAllowed || CompositorClient.appearanceValues["hyprland.animations.enabled"] === false
 
             // Retain the accepted text and corner until the last closing frame.
             function rememberNotice() {
-                if (root.notice) {
+                if (root.notificationPresentationAllowed && root.notice) {
                     appName = root.notice.appName;
                     summary = root.notice.summary;
                     body = root.notice.body;
                     attachment = root.notice.side;
-                } else if (progress === 0) {
+                } else if (!root.notificationPresentationAllowed || progress === 0) {
                     appName = "";
                     summary = "";
                     body = "";
@@ -136,6 +137,7 @@ Scope {
             onProgressChanged: { if (progress === 0) rememberNotice(); }
             Connections {
                 target: root
+                function onNotificationPresentationAllowedChanged() { notificationBanner.rememberNotice(); }
                 function onNoticeChanged() { notificationBanner.rememberNotice(); }
             }
         }

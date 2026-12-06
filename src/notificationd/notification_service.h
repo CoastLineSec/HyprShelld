@@ -18,6 +18,7 @@ class NotificationService final : public QObject, protected QDBusContext {
 public:
     explicit NotificationService(const QDBusConnection &bus) : bus_(bus) {}
     void watchRenderer();
+    void sendSnapshot(const QString &subscription, const QString &renderer);
     bool dismiss(quint32 id);
     void setHistoryEnabled(bool enabled);
     void clearHistory();
@@ -56,7 +57,6 @@ private:
     bool close(quint32 id, CloseReason reason);
     void sendToRenderer(const QString &member, const QVariantList &arguments) const;
     void sendItem(const QString &member, quint32 id) const;
-    void setRenderer(const QString &owner);
     void retainExpired(quint32 id, const Text &text);
     void sendHistoryItem(const ExpiredNotification &item) const;
     QDBusConnection bus_;
@@ -79,6 +79,7 @@ public:
 public Q_SLOTS:
     Q_SCRIPTABLE void Dismiss(quint32 id);
     Q_SCRIPTABLE void ClearHistory();
+    Q_SCRIPTABLE void RequestSnapshot(const QString &subscription);
 
 private:
     bool authorizedRenderer();

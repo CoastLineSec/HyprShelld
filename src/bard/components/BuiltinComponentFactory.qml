@@ -144,10 +144,10 @@ Item {
         id: notificationsComponent
         NotificationButton {
             id: bell
-            enabled: root.interactive
+            enabled: root.interactive && SessionLockState.desktopVisible
             focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
             selected: root.selectedTrigger === bell
-            notificationCount: NotificationBannerClient.activeCount
+            notificationCount: enabled ? NotificationBannerClient.activeCount : 0
             onClicked: root.notificationsRequested(bell)
         }
     }

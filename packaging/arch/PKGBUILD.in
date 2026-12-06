@@ -9,7 +9,7 @@ pkgdesc='Hyprland desktop shell (development snapshot)'
 arch=('x86_64')
 url='https://github.com/CoastLineSec/HyprShelld'
 depends=(
-  'gcc-libs' 'glibc' 'qt6-base>=6.8' 'qt6-declarative>=6.8' 'qt6-wayland'
+  'gcc-libs' 'glibc' 'qt6-base>=6.8' 'qt6-declarative>=6.8' 'qt6-wayland' 'wayland'
   'quickshell=0.3.1' 'dbus' 'systemd' 'systemd-libs>=257'
   'double-conversion' 'libzip' 'sqlite' 'poppler>=26.08' 'exiv2>=0.28'
   'taglib>=2.0' 'attr>=2.5' 'libxkbcommon' 're2' 'glib2>=2.80'
@@ -81,7 +81,7 @@ check() {
   ctest --test-dir "$srcdir/native-login-build" --output-on-failure
   QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
     ctest --test-dir "$srcdir/build" --output-on-failure \
-    -R '^(account-store|accounts-provider|accounts-service|accounts-client|accounts-handoff|accounts-dbus|accounts-eds-module|credential-vault|google-crypto|google-callback|google-provider|microsoft-crypto|microsoft-provider|fastmail-provider|dropbox-provider|caldav-provider|mail-probe|webdav-provider|proton-bridge-companion|proton-drive-companion|icloud-drive-adapter|email-credential-lease|email-consumer-bridge-activation|email-consumer-bridge-activation-failure|emaild-component|emaild-storage|emaild-authorization|email-client|emaild-disable-lifecycle|qml-online-accounts-basic|qml-email-basic|calendar-event|config-store|lock-presentation|lock-controls|lock-process|lock-request|idle-lock|login-.*|color-core|color-config|color-picker|color-service|color-client|colord-dbus|notification-dbus|colord-wallpaper|colors-cli|searchd-core|searchd-extraction-process|dbus-contract|session-start|quickshell-hyprland-source|quickshell-launcher-ipc|systemd-unit-contract|systemd-unit-syntax|hyprland-contract-schema|hyprland-settings-coverage|online-accounts-coverage|arch-package-contract|manual-install|staged-install)$'
+    -R '^(account-store|accounts-provider|accounts-service|accounts-client|accounts-handoff|accounts-dbus|accounts-eds-module|credential-vault|google-crypto|google-callback|google-provider|microsoft-crypto|microsoft-provider|fastmail-provider|dropbox-provider|caldav-provider|mail-probe|webdav-provider|proton-bridge-companion|proton-drive-companion|icloud-drive-adapter|email-credential-lease|email-consumer-bridge-activation|email-consumer-bridge-activation-failure|emaild-component|emaild-storage|emaild-authorization|email-client|emaild-disable-lifecycle|qml-online-accounts-basic|qml-email-basic|calendar-event|config-store|session-lock-state|lock-presentation|lock-controls|lock-process|lock-request|idle-lock|login-.*|color-core|color-config|color-picker|color-service|color-client|colord-dbus|notification-dbus|colord-wallpaper|colors-cli|searchd-core|searchd-extraction-process|dbus-contract|session-start|quickshell-hyprland-source|quickshell-launcher-ipc|systemd-unit-contract|systemd-unit-syntax|hyprland-contract-schema|hyprland-settings-coverage|online-accounts-coverage|arch-package-contract|manual-install|staged-install)$'
 }
 
 package_hyprshelld() {

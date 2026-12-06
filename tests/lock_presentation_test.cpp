@@ -1,5 +1,6 @@
 #include "lock_login/presentation.h"
 #include <QFile>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <limits>
@@ -10,6 +11,17 @@ using namespace HyprShelld::LockLogin;
 class LockPresentationTest : public QObject {
     Q_OBJECT
 private slots:
+    void fallbackKeepsTheDesktopOutOfTheLockBackground() {
+        QFile file(QFINDTESTDATA("../data/lock-login/hyprlock-fallback.conf"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto config = QString::fromUtf8(file.readAll());
+        const auto background = QRegularExpression(QStringLiteral(R"(background\s*\{([^}]*)\})")).match(config);
+        QVERIFY(background.hasMatch());
+        const auto block = background.captured(1);
+        QVERIFY(block.contains(QRegularExpression(QStringLiteral(R"((?m)^[ \t]*path[ \t]*=[ \t]*$)"))));
+        QVERIFY(block.contains(QRegularExpression(QStringLiteral(R"(color\s*=\s*rgba\([0-9a-fA-F]{6}[fF]{2}\))"))));
+    }
+
     void defaultGeometry() {
         const LockLoginConfig config;
         QCOMPARE(layoutError(config), QString{});

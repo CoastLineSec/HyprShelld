@@ -8,6 +8,7 @@
 #include <QSet>
 #include <QStandardPaths>
 #include <QTest>
+#include <QUuid>
 
 namespace {
 const QString service = QStringLiteral("org.freedesktop.Notifications");
@@ -284,9 +285,10 @@ private slots:
             QVERIFY(!bus_.interface()->isServiceRegistered(BannerProtocol::renderer).value());
             QVERIFY(!QDBusReply<QStringList>(call("GetCapabilities")).value().contains("body"));
             renderer.setEnabled(true);
-            QTRY_COMPARE(renderer.notificationId(), first.value());
-            QCOMPARE(renderer.summary(), QStringLiteral("Before Bard"));
-            QCOMPARE(renderer.body(), QStringLiteral("Notification body"));
+            QTRY_VERIFY(renderer.available());
+            QCOMPARE(renderer.activeCount(), 1);
+            QCOMPARE(renderer.notificationId(), 0U);
+            QVERIFY(renderer.summary().isEmpty() && renderer.body().isEmpty());
             const QDBusReply<QStringList> capabilities = call("GetCapabilities");
             QVERIFY(capabilities.isValid());
             QVERIFY(capabilities.value().contains("body"));
@@ -319,7 +321,9 @@ private slots:
         }
         NotificationBannerClient restarted;
         restarted.setEnabled(true);
-        QTRY_COMPARE(restarted.summary(), QStringLiteral("Second"));
+        QTRY_VERIFY(restarted.available());
+        QCOMPARE(restarted.activeCount(), 1);
+        QCOMPARE(restarted.notificationId(), 0U);
         restarted.setEnabled(false);
         QCOMPARE(restarted.notificationId(), 0U);
         QVERIFY(restarted.summary().isEmpty());
@@ -329,14 +333,77 @@ private slots:
         QVERIFY(hidden.isValid());
         QCOMPARE(restarted.notificationId(), 0U);
         restarted.setEnabled(true);
-        QTRY_COMPARE(restarted.summary(), QStringLiteral("While disabled"));
-        QCOMPARE(restarted.notificationId(), hidden.value());
-        const auto expiring = notify(restarted.notificationId(), "Expires", 150);
+        QTRY_VERIFY(restarted.available());
+        QCOMPARE(restarted.activeCount(), 2);
+        QCOMPARE(restarted.notificationId(), 0U);
+        const auto expiring = notify(hidden.value(), "Expires", 150);
         QVERIFY(expiring.isValid());
         QTRY_COMPARE(restarted.summary(), QStringLiteral("Expires"));
         QTRY_COMPARE(restarted.notificationId(), 0U);
         QVERIFY(restarted.body().isEmpty());
         QCOMPARE(events_.presentationMessages, 0);
+    }
+
+    void rendererDiscardsPriorSubscriptionAtUnlock()
+    {
+        using namespace HyprShelld;
+        config_.enabled = true;
+        QVERIFY(config_.publish(bus_));
+        QVERIFY(startServer());
+        qputenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address_.toUtf8());
+        NotificationBannerClient renderer;
+        renderer.setEnabled(true);
+        QTRY_VERIFY(renderer.available() && renderer.historyEnabled());
+
+        // The blocking Notify returns before our event loop dispatches its row and banner.
+        const auto queued = notify(0, "Queued before lock", 0);
+        QVERIFY(queued.isValid());
+        QCOMPARE(renderer.activeCount(), 0);
+        renderer.setEnabled(false);
+        QVERIFY(!renderer.available() && !renderer.historyEnabled());
+        QCOMPARE(renderer.activeCount(), 0);
+        QCOMPARE(renderer.historyCount(), 0);
+        QCOMPARE(renderer.notificationId(), 0U);
+        QVERIFY(renderer.appName().isEmpty() && renderer.summary().isEmpty() && renderer.body().isEmpty());
+        const auto active = notify(0, "Locked active", 0);
+        const auto expired = notify(0, "Locked expiry", 45);
+        QVERIFY(active.isValid() && expired.isValid());
+
+        QTRY_VERIFY(events_.closed.contains(std::make_pair(expired.value(), 1U)));
+        QCOMPARE(renderer.activeCount(), 0);
+        QCOMPARE(renderer.historyCount(), 0);
+        QList<quint32> presentations;
+        connect(&renderer, &NotificationBannerClient::changed, this, [&] {
+            if (renderer.notificationId())
+                presentations.append(renderer.notificationId());
+        });
+        renderer.setEnabled(true);
+        QTRY_VERIFY(renderer.available());
+        QCOMPARE(renderer.activeCount(), 2);
+        QCOMPARE(field(&renderer, 0, "entryId").toUInt(), active.value());
+        QCOMPARE(renderer.historyCount(), 1);
+        QCOMPARE(field(renderer.historyEntries(), 0, "entryId").toUInt(), expired.value());
+        QCOMPARE(renderer.notificationId(), 0U);
+
+        // Do not pump the event loop between lock transitions. Old live updates and an
+        // entire abandoned snapshot may still be queued when the final subscription begins.
+        QVERIFY(notify(queued.value(), "Delayed live before relock", 0).isValid());
+        renderer.setEnabled(false);
+        renderer.setEnabled(true);
+        QVERIFY(notify(queued.value(), "Delayed live after abandoned snapshot", 0).isValid());
+        renderer.setEnabled(false);
+        renderer.setEnabled(true);
+        QTRY_VERIFY(renderer.available());
+        QCOMPARE(field(&renderer, 1, "entrySummary").toString(), QStringLiteral("Delayed live after abandoned snapshot"));
+        QCOMPARE(renderer.activeCount(), 2);
+        QCOMPARE(renderer.historyCount(), 1);
+        QCOMPARE(renderer.notificationId(), 0U);
+        QVERIFY(presentations.isEmpty());
+
+        const auto live = notify(0, "Fresh after unlock", 0);
+        QVERIFY(live.isValid());
+        QTRY_COMPARE(renderer.notificationId(), live.value());
+        QCOMPARE(presentations, QList<quint32>{live.value()});
     }
 
     void activeCenterTracksLifecycle()
@@ -384,6 +451,10 @@ private slots:
         unprivileged << first.value();
         const QDBusReply<void> refused = bus_.call(unprivileged);
         QCOMPARE(refused.error().type(), QDBusError::AccessDenied);
+        auto snapshot = QDBusMessage::createMethodCall(service, BannerProtocol::controlPath,
+                                                       BannerProtocol::control, BannerProtocol::requestSnapshot);
+        snapshot << QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QCOMPARE(QDBusReply<void>(bus_.call(snapshot)).error().type(), QDBusError::AccessDenied);
         auto forged = QDBusMessage::createTargetedSignal(BannerProtocol::renderer, BannerProtocol::path,
                                                          BannerProtocol::renderer, BannerProtocol::itemRemoved);
         forged << second.value();
@@ -625,6 +696,7 @@ private slots:
         NotificationBannerClient renderer;
         renderer.setEnabled(true);
         QVERIFY(startServer());
+        QTRY_VERIFY(renderer.available());
         const auto first = notify(0, "Old server", 0);
         QVERIFY(first.isValid());
         QTRY_COMPARE(renderer.notificationId(), first.value());
@@ -639,6 +711,7 @@ private slots:
         QCOMPARE(renderer.activeCount(), 0);
         QVERIFY(renderer.summary().isEmpty());
         QVERIFY(startServer());
+        QTRY_VERIFY(renderer.available());
         const auto next = notify(0, "Restarted server", 0);
         QVERIFY(next.isValid());
         QTRY_COMPARE(renderer.summary(), QStringLiteral("Restarted server"));

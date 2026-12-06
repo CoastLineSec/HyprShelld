@@ -30,6 +30,7 @@ NotificationBannerClient::NotificationBannerClient(QObject *parent) : Notificati
                 if (owner_ != owner) {
                     owner_ = owner;
                     clear();
+                    requestSnapshot();
                 }
             });
     owner_ = bus_.interface()->serviceOwner(BannerProtocol::server).value();
@@ -42,9 +43,9 @@ NotificationBannerClient::NotificationBannerClient(QObject *parent) : Notificati
         && bus_.connect(BannerProtocol::server, BannerProtocol::path, BannerProtocol::renderer,
                         BannerProtocol::itemRemoved, this, SLOT(removeItem(uint,QDBusMessage)))
         && bus_.connect(BannerProtocol::server, BannerProtocol::path, BannerProtocol::renderer,
-                        BannerProtocol::snapshotStarted, this, SLOT(startSnapshot(QDBusMessage)))
+                        BannerProtocol::snapshotStarted, this, SLOT(startSnapshot(QString,QDBusMessage)))
         && bus_.connect(BannerProtocol::server, BannerProtocol::path, BannerProtocol::renderer,
-                        BannerProtocol::snapshotReady, this, SLOT(finishSnapshot(QDBusMessage)))
+                        BannerProtocol::snapshotReady, this, SLOT(finishSnapshot(QString,QDBusMessage)))
         && bus_.connect(BannerProtocol::server, BannerProtocol::path, BannerProtocol::renderer,
                         BannerProtocol::historyPolicy, this, SLOT(receiveHistoryPolicy(bool,QDBusMessage)))
         && bus_.connect(BannerProtocol::server, BannerProtocol::path, BannerProtocol::renderer,
@@ -67,11 +68,13 @@ void NotificationBannerClient::setEnabled(bool enabled)
         const auto reply = bus_.interface()->registerService(BannerProtocol::renderer,
             QDBusConnectionInterface::DontQueueService, QDBusConnectionInterface::DontAllowReplacement);
         ownsRenderer_ = reply.isValid() && reply.value() == QDBusConnectionInterface::ServiceRegistered;
+        requestSnapshot();
     } else if (!enabled) {
-        if (ownsRenderer_ && bus_.isConnected())
-            bus_.unregisterService(BannerProtocol::renderer);
+        const bool release = ownsRenderer_;
         ownsRenderer_ = false;
         clear();
+        if (release && bus_.isConnected())
+            bus_.unregisterService(BannerProtocol::renderer);
     }
     emit enabledChanged();
 }
@@ -87,11 +90,30 @@ NotificationBannerClient::~NotificationBannerClient()
 void NotificationBannerClient::receive(quint32 id, const QString &app, const QString &summary,
                                        const QString &body, const QDBusMessage &message)
 {
-    if (accepts(message))
+    if (available_ && fromServer(message))
         update(id, app, summary, body);
 }
 
+void NotificationBannerClient::requestSnapshot()
+{
+    if (!ownsRenderer_ || owner_.isEmpty())
+        return;
+    // On the same bus connection, signals may still be queued from before lock.
+    // The daemon sends this subscription's snapshot before its subsequent live updates.
+    subscription_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    auto request = QDBusMessage::createMethodCall(owner_, BannerProtocol::controlPath,
+                                                  BannerProtocol::control, BannerProtocol::requestSnapshot);
+    request.setAutoStartService(false);
+    request << subscription_;
+    bus_.asyncCall(request);
+}
+
 bool NotificationBannerClient::accepts(const QDBusMessage &message) const
+{
+    return (receivingSnapshot_ || available_) && fromServer(message);
+}
+
+bool NotificationBannerClient::fromServer(const QDBusMessage &message) const
 {
     return ownsRenderer_ && !owner_.isEmpty() && message.service() == owner_;
 }
@@ -233,18 +255,21 @@ void NotificationBannerClient::receiveHistoryClear(const QDBusMessage &message)
         history_.resetEntries();
 }
 
-void NotificationBannerClient::startSnapshot(const QDBusMessage &message)
+void NotificationBannerClient::startSnapshot(const QString &subscription, const QDBusMessage &message)
 {
-    if (accepts(message))
-        clearEntries();
+    if (!fromServer(message) || subscription_.isEmpty() || subscription != subscription_ || available_)
+        return;
+    clearEntries();
+    receivingSnapshot_ = true;
 }
 
-void NotificationBannerClient::finishSnapshot(const QDBusMessage &message)
+void NotificationBannerClient::finishSnapshot(const QString &subscription, const QDBusMessage &message)
 {
-    if (accepts(message) && !available_) {
-        available_ = true;
-        emit availableChanged();
-    }
+    if (!receivingSnapshot_ || !fromServer(message) || subscription != subscription_)
+        return;
+    receivingSnapshot_ = false;
+    available_ = true;
+    emit availableChanged();
 }
 
 void NotificationBannerClient::clearEntries()
@@ -268,6 +293,8 @@ void NotificationItemModel::resetEntries()
 
 void NotificationBannerClient::clear()
 {
+    receivingSnapshot_ = false;
+    subscription_.clear();
     clearEntries();
     update(0, {}, {}, {});
 }
