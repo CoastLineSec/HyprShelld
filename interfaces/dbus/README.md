@@ -285,6 +285,12 @@ and `ResetConnectedFrameEnabled` persist the choice and return the resulting
 revision. The default and Reset value is false. Existing bar placement and
 dock enablement preferences survive layout changes.
 
+`FrameRailThickness` is an unsigned integer from 2 to 100 logical pixels.
+`SetFrameRailThickness` persists the width and `ResetFrameRailThickness`
+restores 16. Both return the resulting revision and preserve the saved layout
+and dock choices. An out-of-range write returns `InvalidFrameRailThickness`.
+A write of the current value keeps the revision and emits no change signal.
+
 `BarAttachmentMode` accepts `automatic` and `always-attached`.
 `SetBarAttachmentMode` persists a change and `ResetBarAttachmentMode` restores
 `automatic`. The bar applies the mode independently of managed Hyprland gaps.
@@ -395,7 +401,7 @@ media metadata is enabled. Matched excerpts are valid only when at least one
 extracted source is enabled.
 `ResetSearchFilesystem` restores both baseline and advanced defaults.
 
-The current snapshot format is version 21. Valid version-1 through version-20
+The current snapshot format is version 22. Valid version-1 through version-21
 snapshots migrate during loading without incrementing their revision. Version 1
 receives the established border migration; later versions retain their complete
 border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing
@@ -431,6 +437,8 @@ Version 20 adds the boolean `dockEnabled`. Earlier profiles start with the
 dock off and retain their other stored preferences.
 Version 21 adds the boolean `connectedFrameEnabled`. Earlier profiles start
 with the frame off and keep the saved dock and bar placement choices.
+Version 22 adds the integer `frameRailThickness`. Earlier profiles retain
+the original 16-pixel rails, their saved layout and their revision.
 
 The active snapshot follows the XDG base directories at
 `$XDG_CONFIG_HOME/hyprshelld/settings.json`, normally

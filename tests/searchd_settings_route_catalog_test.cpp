@@ -368,6 +368,10 @@ private slots:
                QStringLiteral("settings.wallpaper"));
     }
 
+    result = catalog.query(QStringLiteral("rail thickness"), 10);
+    QVERIFY(!result.matches.isEmpty());
+    QCOMPARE(result.matches.first().route.routeId, QStringLiteral("settings.frame"));
+
     result = catalog.query(QStringLiteral("hotkeys"), 10);
     QVERIFY(result.matches.size() >= 2);
     QCOMPARE(result.matches.first().route.routeId,

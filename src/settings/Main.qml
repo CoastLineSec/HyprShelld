@@ -2538,6 +2538,7 @@ ApplicationWindow {
                     id: barPage
 
                     connectedFrameEnabled: ConfigClient.connectedFrameEnabled
+                    railThickness: ConfigClient.frameRailThickness
                     dockVisible: root.previewDockVisible
                     barAttachmentMode: ConfigClient.barAttachmentMode
                     barAttachmentModeSupported: ConfigClient.barAttachmentModeSupported
@@ -3563,8 +3564,17 @@ ApplicationWindow {
 
                 DesktopLayoutSettingsPage {
                     framePage: root.currentPage === "frame"
+                    minimumRailThickness: ConfigClient.minimumFrameRailThickness
+                    maximumRailThickness: ConfigClient.maximumFrameRailThickness
+                    defaultRailThickness: ConfigClient.defaultFrameRailThickness
+                    railThicknessSupported: ConfigClient.frameRailThicknessSupported
+                    railThicknessError: ConfigClient.lastErrorOperation === "frame-rail-thickness"
+                        ? ConfigClient.lastErrorMessage : ""
+                    onRailThicknessRequested: thickness => ConfigClient.setFrameRailThickness(thickness)
+                    onRailThicknessResetRequested: ConfigClient.resetFrameRailThickness()
                     dockEnabled: ConfigClient.dockEnabled
                     connectedFrameEnabled: ConfigClient.connectedFrameEnabled
+                    railThickness: ConfigClient.frameRailThickness
                     dockVisible: root.previewDockVisible
                     serviceAvailable: ConfigClient.available
                     preferenceSupported: framePage ? ConfigClient.connectedFrameSupported : ConfigClient.dockSupported

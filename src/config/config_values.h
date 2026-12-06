@@ -8,6 +8,14 @@ inline constexpr unsigned int minimumBarHeight = 24U;
 inline constexpr unsigned int maximumBarHeight = 96U;
 inline constexpr unsigned int defaultBarHeight = 40U;
 
+inline constexpr unsigned int minimumFrameRailThickness = 2U;
+inline constexpr unsigned int maximumFrameRailThickness = 100U;
+inline constexpr unsigned int defaultFrameRailThickness = 16U;
+
+[[nodiscard]] inline constexpr bool isValidFrameRailThickness(qint64 thickness) {
+  return thickness >= minimumFrameRailThickness && thickness <= maximumFrameRailThickness;
+}
+
 inline const QString automaticBarAttachmentMode = QStringLiteral("automatic");
 inline const QString alwaysAttachedBarMode = QStringLiteral("always-attached");
 

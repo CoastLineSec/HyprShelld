@@ -3,28 +3,38 @@
 // Coordinates are in logical pixels. Both native control surfaces paint
 // slightly beyond their openings, so stacking order and fractional scaling
 // cannot reveal a seam or let this layer obscure the controls.
-function path(width, height, barHeight, rail, rounding, dockSize, crestRadius, cutoutSize) {
+function path(width, height, barHeight, rail, rounding, dock, crestRadius, cutoutSize) {
     if (width <= 0 || height <= 0)
         return "";
 
-    const top = Math.min(height, barHeight);
+    const barBottom = Math.min(height, barHeight);
+    const top = Math.min(height, Math.max(barHeight, rail));
     const bottom = height - rail;
     const left = rail;
     const right = width - rail;
-    const outer = ["M", 0, Math.max(0, top - 1), "H", width, "V", height, "H", 0, "Z"];
-    if (right <= left || bottom <= top)
-        return outer.join(" ");
-
-    const dock = Math.min(dockSize, right - left, bottom - top);
+    const outer = ["M", 0, Math.max(0, barBottom - 1), "H", width, "V", height, "H", 0, "Z"];
     const dockLeft = (width - dock) / 2;
     const dockRight = dockLeft + dock;
+    const dockTop = bottom - dock;
+
+    // A thick rail can leave less room than the dock on compact outputs.
+    // Preserve its actual button opening even where the rails meet.
+    if (right - left < dock || bottom - top < dock) {
+        addRoundedOpening(outer, left, top, right, dockTop, rounding);
+        if (dock > 0 && dockTop <= top) {
+            addRoundedOpening(outer, left, top, dockLeft, bottom, rounding);
+            addRoundedOpening(outer, dockRight, top, right, bottom, rounding);
+        }
+        addDockAperture(outer, width, height, barBottom, dockTop, dock, cutoutSize);
+        return outer.join(" ");
+    }
+
     // The screen corners and dock shoulders share the horizontal space on
     // very narrow outputs. Their curves must never cross.
     const radius = Math.max(0, Math.min(rounding, (bottom - top) / 2,
         dock > 0 ? (dockLeft - left) / 2 : (right - left) / 2));
     const sideRadius = Math.min(radius, dock / 2);
     const crest = Math.min(crestRadius, dock / 2);
-    const dockTop = bottom - dock;
     const opening = [
         "M", left + radius, top,
         "H", right - radius, "Q", right, top, right, top + radius,
@@ -44,10 +54,27 @@ function path(width, height, barHeight, rail, rounding, dockSize, crestRadius, c
     );
 
     const commands = outer.concat(opening);
-    if (dock === dockSize && dock >= cutoutSize && cutoutSize > 0) {
-        const x = (width - cutoutSize) / 2;
-        const y = dockTop + (dock - cutoutSize) / 2;
-        commands.push("M", x, y, "h", cutoutSize, "v", cutoutSize, "h", -cutoutSize, "Z");
-    }
+    addDockAperture(commands, width, height, barBottom, dockTop, dock, cutoutSize);
     return commands.join(" ");
+}
+
+function addRoundedOpening(commands, left, top, right, bottom, rounding) {
+    if (right <= left || bottom <= top)
+        return;
+    const r = Math.min(rounding, (right - left) / 2, (bottom - top) / 2);
+    commands.push("M", left + r, top, "H", right - r, "Q", right, top, right, top + r,
+        "V", bottom - r, "Q", right, bottom, right - r, bottom,
+        "H", left + r, "Q", left, bottom, left, bottom - r,
+        "V", top + r, "Q", left, top, left + r, top, "Z");
+}
+
+function addDockAperture(commands, width, height, barBottom, dockTop, dockSize, cutoutSize) {
+    if (dockSize < cutoutSize || cutoutSize <= 0)
+        return;
+    const left = Math.max(0, (width - cutoutSize) / 2);
+    const top = dockTop + (dockSize - cutoutSize) / 2;
+    const clippedTop = Math.max(barBottom - 1, 0, top);
+    const bottom = Math.min(height, top + cutoutSize);
+    if (bottom > clippedTop)
+        commands.push("M", left, clippedTop, "H", width - left, "V", bottom, "H", left, "Z");
 }

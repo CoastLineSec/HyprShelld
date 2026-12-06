@@ -150,6 +150,74 @@ private slots:
     QCOMPARE(changes.count(), 2);
   }
 
+  void railThicknessValidatesEndpointsPersistsAndResetsIndependently() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.frameRailThicknessSupported());
+    QCOMPARE(client.frameRailThickness(), 16U);
+    QCOMPARE(client.minimumFrameRailThickness(), 2U);
+    QCOMPARE(client.maximumFrameRailThickness(), 100U);
+    QCOMPARE(client.defaultFrameRailThickness(), 16U);
+    QSignalSpy changes(&client, &HyprShelld::ConfigClient::frameRailThicknessChanged);
+    client.setFrameRailThickness(2);
+    QTRY_VERIFY(!client.busy());
+    QTRY_COMPARE(client.frameRailThickness(), 2U);
+    client.setFrameRailThickness(100);
+    QTRY_VERIFY(!client.busy());
+    QTRY_COMPARE(client.frameRailThickness(), 100U);
+    for (const uint invalid : {1U, 101U}) {
+      client.setFrameRailThickness(invalid);
+      QTRY_VERIFY(!client.busy());
+      QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidFrameRailThickness"));
+      QCOMPARE(client.lastErrorOperation(), QStringLiteral("frame-rail-thickness"));
+      QCOMPARE(client.revision(), 2ULL);
+    }
+    client.setFrameRailThickness(100);
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(changes.count(), 2);
+    QCOMPARE(client.revision(), 2ULL);
+    stopService();
+    QTRY_VERIFY(!client.frameRailThicknessSupported());
+    QCOMPARE(client.frameRailThickness(), 100U);
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(client.frameRailThicknessSupported());
+    QCOMPARE(client.frameRailThickness(), 100U);
+    client.resetFrameRailThickness();
+    QTRY_VERIFY(!client.busy());
+    QTRY_COMPARE(client.frameRailThickness(), 16U);
+    client.resetFrameRailThickness();
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.revision(), 3ULL);
+    QCOMPARE(changes.count(), 3);
+    QVERIFY(!client.connectedFrameEnabled());
+    QVERIFY(!client.dockEnabled());
+  }
+
+  void olderFrameServiceKeepsFrameAvailableWithoutRailThickness() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QDBusInterface properties(busName, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"), bus_);
+    const QDBusReply<QVariantMap> snapshot = properties.call(QStringLiteral("GetAll"), interfaceName);
+    QVERIFY(snapshot.isValid());
+    auto previous = snapshot.value();
+    previous.remove(QStringLiteral("FrameRailThickness"));
+    previous.insert(QStringLiteral("ConnectedFrameEnabled"), true);
+    stopService();
+    LegacyTimePropertiesFixture fixture(bus_, previous);
+    QVERIFY(fixture.start());
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.connectedFrameSupported());
+    QVERIFY(client.connectedFrameEnabled());
+    QVERIFY(!client.frameRailThicknessSupported());
+    QCOMPARE(client.frameRailThickness(), 16U);
+    client.setFrameRailThickness(24);
+    client.resetFrameRailThickness();
+    QVERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"));
+    QCOMPARE(fixture.unexpectedCalls, 0);
+  }
+
   void barAttachmentModeSavesResetsAndRejectsInvalidValues() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -300,7 +368,8 @@ private slots:
     for (const auto &key : {QStringLiteral("FontFamily"), QStringLiteral("IconTheme"),
                            QStringLiteral("TimeShowSeconds"), QStringLiteral("LockLoginSettingsJson"),
                            QStringLiteral("IdleLockSettingsJson"), QStringLiteral("BarAttachmentMode"),
-                           QStringLiteral("DockEnabled"), QStringLiteral("ConnectedFrameEnabled")})
+                           QStringLiteral("DockEnabled"), QStringLiteral("ConnectedFrameEnabled"),
+                           QStringLiteral("FrameRailThickness")})
       oldProperties.remove(key);
     stopService();
     LegacyTimePropertiesFixture fixture(bus_, oldProperties);
@@ -349,6 +418,10 @@ private slots:
     QTest::newRow("dock-wrong-type") << QVariantMap{{"DockEnabled", "false"}, {"Revision", qulonglong(1)}};
     QTest::newRow("dock-no-revision") << QVariantMap{{"DockEnabled", true}};
     QTest::newRow("dock-reused-revision") << QVariantMap{{"DockEnabled", true}, {"Revision", qulonglong(0)}};
+    QTest::newRow("rail-wrong-type") << QVariantMap{{"FrameRailThickness", 20}, {"Revision", qulonglong(1)}};
+    QTest::newRow("rail-out-of-range") << QVariantMap{{"FrameRailThickness", 101U}, {"Revision", qulonglong(1)}};
+    QTest::newRow("rail-no-revision") << QVariantMap{{"FrameRailThickness", 40U}};
+    QTest::newRow("rail-reused-revision") << QVariantMap{{"FrameRailThickness", 40U}, {"Revision", qulonglong(0)}};
     QTest::newRow("frame-wrong-type") << QVariantMap{{"ConnectedFrameEnabled", "false"}, {"Revision", qulonglong(1)}};
     QTest::newRow("frame-no-revision") << QVariantMap{{"ConnectedFrameEnabled", true}};
     QTest::newRow("frame-reused-revision") << QVariantMap{{"ConnectedFrameEnabled", true}, {"Revision", qulonglong(0)}};
@@ -372,6 +445,7 @@ private slots:
     QVERIFY(client.fontFamily().isEmpty());
     QVERIFY(!client.timeShowSeconds());
     QCOMPARE(client.lockLoginSettings(), layout);
+    QCOMPARE(client.frameRailThickness(), 16U);
     QVERIFY(!client.connectedFrameEnabled());
     QCOMPARE(client.revision(), 0ULL);
     QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);

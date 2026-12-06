@@ -257,6 +257,7 @@ ShellRoot {
                 ConnectedFrame {
                     targetScreen: barSurface.screen
                     barHeight: barSurface.implicitHeight
+                    railThickness: ConfigClient.frameRailThickness
                     hasDock: !!root.frameDocks && root.frameDocks.outputs.includes(barSurface.outputName)
                 }
             }

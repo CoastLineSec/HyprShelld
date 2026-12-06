@@ -11,8 +11,8 @@ Scope {
     required property ShellScreen targetScreen
     required property int barHeight
     required property bool hasDock
-    readonly property int rail: FrameGeometry.railThickness
-    readonly property int bottomInset: root.rail + (root.hasDock ? FrameGeometry.dockBodySize : 0)
+    required property int railThickness
+    readonly property int bottomInset: root.railThickness + (root.hasDock ? FrameGeometry.dockBodySize : 0)
 
     PanelWindow { // qmllint disable uncreatable-type
         id: frame
@@ -31,6 +31,7 @@ Scope {
             anchors.fill: parent
             barHeight: root.barHeight
             hasDock: root.hasDock
+            railThickness: root.railThickness
         }
     }
 
@@ -54,8 +55,8 @@ Scope {
                 left: reserve.modelData !== "right"
                 right: reserve.modelData !== "left"
             }
-            exclusiveZone: reserve.modelData === "top" ? root.barHeight
-                : reserve.modelData === "bottom" ? root.bottomInset : root.rail
+            exclusiveZone: reserve.modelData === "top" ? Math.max(root.barHeight, root.railThickness)
+                : reserve.modelData === "bottom" ? root.bottomInset : root.railThickness
             WlrLayershell.namespace: "hyprshelld:frame-reserve-" + reserve.modelData
             WlrLayershell.layer: WlrLayer.Top
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.None

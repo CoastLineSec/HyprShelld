@@ -36,6 +36,45 @@ TestCase {
         verify(frame.contains(Qt.point(150, 195)));  // bottom rail survives
     }
 
+    Component {
+        id: sizedOutline
+        FrameOutline {
+            barHeight: 40
+            hasDock: true
+            containsMode: Shape.FillContains
+        }
+    }
+
+    function test_railExtents_data() {
+        return [
+            {tag: "minimum", rail: 2, width: 400, height: 360},
+            {tag: "above-bar-height", rail: 100, width: 400, height: 360},
+            {tag: "dock-wider-than-opening", rail: 100, width: 235, height: 360},
+            {tag: "rails-meet", rail: 100, width: 180, height: 360},
+            {tag: "dock-taller-than-opening", rail: 100, width: 500, height: 220}
+        ];
+    }
+
+    function test_railExtents(data) {
+        const shape = createTemporaryObject(sizedOutline, testCase, {
+            width: data.width, height: data.height, railThickness: data.rail
+        });
+        verify(shape !== null);
+        const center = data.width / 2;
+        const bottom = data.height - data.rail;
+        tryVerify(() => shape.contains(Qt.point(1, bottom + 1)));
+        verify(!shape.contains(Qt.point(center, 20))); // bar controls
+        verify(!shape.contains(Qt.point(center, bottom - FrameGeometry.dockBodySize / 2)));
+        verify(shape.contains(Qt.point(data.rail - 1, (Math.max(40, data.rail) + bottom) / 2)));
+        if (data.rail > 40)
+            verify(shape.contains(Qt.point(10, 65)));  // band below the bar
+        if (data.width === 500)
+            verify(!shape.contains(Qt.point(130, 110))); // beside the dock
+        shape.hasDock = false;
+        if (data.width > 2 * data.rail)
+            tryVerify(() => !shape.contains(Qt.point(center, (Math.max(40, data.rail) + bottom) / 2)));
+    }
+
     function test_dockLayersArePerOutput() {
         const dock = { namespace: "hyprshelld:dock" };
         const reserve = { namespace: "hyprshelld:frame-reserve-bottom" };

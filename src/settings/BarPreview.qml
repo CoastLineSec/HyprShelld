@@ -16,6 +16,7 @@ Control {
     required property string attachmentMode
     required property bool maximizedWindow
     property bool connectedFrameEnabled: false
+    property int railThickness: FrameGeometry.railThickness
     property bool dockVisible: false
     readonly property bool attachedToTopEdge:
         connectedFrameEnabled || attachmentMode === "always-attached" || maximizedWindow
@@ -298,9 +299,10 @@ Control {
 
             Rectangle {
                 id: reservedBoundary
+                objectName: "barPreviewReservedBoundary"
 
                 x: root.attachedToTopEdge ? edgePreview.sideInset : 18
-                y: barFrame.y + barFrame.height * barFrame.scale
+                y: barFrame.y + Math.max(barFrame.height * barFrame.scale, edgePreview.sideInset)
                     + (root.attachedToTopEdge
                         ? 0 : root.renderedInnerSpacing)
                 width: root.attachedToTopEdge
@@ -425,6 +427,7 @@ Control {
                 id: edgePreview
                 anchors.fill: parent
                 connectedFrame: root.connectedFrameEnabled
+                railThickness: root.railThickness
                 dockVisible: root.dockVisible
                 desktopScale: barFrame.scale
                 renderedBarHeight: previewBar.implicitHeight

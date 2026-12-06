@@ -347,7 +347,7 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
       "preferences-desktop", {"show dock", "bottom dock"}, D::Dock);
   add("settings.frame", "", "Frame",
       "Join the bar and dock around each display.",
-      "preferences-desktop", {"connected frame", "screen edges"}, D::Frame);
+      "preferences-desktop", {"connected frame", "screen edges", "rail thickness"}, D::Frame);
   add("settings.searchd", "", "Searchd",
       "Shape the Full launcher and Search bar providers and preferences.",
       "system-search", {"launcher", "search bar", "favorites", "web search"},

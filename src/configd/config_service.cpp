@@ -119,6 +119,7 @@ ConfigService::ConfigService(ConfigStore store, const ConfigLoadResult &loaded,
 
 bool ConfigService::dockEnabled() const { return state_.dockEnabled; }
 bool ConfigService::connectedFrameEnabled() const { return state_.connectedFrameEnabled; }
+uint ConfigService::frameRailThickness() const { return state_.frameRailThickness; }
 
 uint ConfigService::barHeight() const { return state_.barHeight; }
 QString ConfigService::barAttachmentMode() const { return state_.barAttachmentMode; }
@@ -441,6 +442,23 @@ qulonglong ConfigService::SetConnectedFrameEnabled(bool enabled) {
 
 qulonglong ConfigService::ResetConnectedFrameEnabled() {
   return SetConnectedFrameEnabled(false);
+}
+
+qulonglong ConfigService::SetFrameRailThickness(uint thickness) {
+  if (!ConfigValues::isValidFrameRailThickness(thickness)) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidFrameRailThickness"),
+                QStringLiteral("Frame rail thickness must be between %1 and %2 logical pixels")
+                    .arg(ConfigValues::minimumFrameRailThickness)
+                    .arg(ConfigValues::maximumFrameRailThickness));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.frameRailThickness = thickness;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::ResetFrameRailThickness() {
+  return SetFrameRailThickness(ConfigValues::defaultFrameRailThickness);
 }
 
 qulonglong ConfigService::SetBarAttachmentMode(const QString &mode) {
@@ -1652,6 +1670,9 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   }
   if (state_.connectedFrameEnabled != previous.connectedFrameEnabled) {
     changed.insert(QStringLiteral("ConnectedFrameEnabled"), state_.connectedFrameEnabled);
+  }
+  if (state_.frameRailThickness != previous.frameRailThickness) {
+    changed.insert(QStringLiteral("FrameRailThickness"), state_.frameRailThickness);
   }
   if (state_.barAttachmentMode != previous.barAttachmentMode) {
     changed.insert(QStringLiteral("BarAttachmentMode"), state_.barAttachmentMode);
