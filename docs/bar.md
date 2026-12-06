@@ -61,9 +61,10 @@ same address through `--bus-address`. The center shows **Notifications unavailab
 until the provider connects. A connected provider with an empty list shows
 **No active notifications**.
 
-When Hyprlock locks the session, the center closes and banners and the bell's
-activity indicator are hidden. Open the bell again after unlocking to read
-active notifications. [Hyprlock notification privacy](lock-login.md#notification-privacy-with-hyprlock)
+Locking closes the desktop center and withdraws the bar and frame notification
+indicators. The lock screen hides notification details by default. You can show
+a read-only preview in **Settings → Lock & Login**. Open the bell after
+unlocking to read active notifications. [Hyprlock notification privacy](lock-login.md#notification-privacy-with-hyprlock)
 
 ## Keep expired notifications for this session
 

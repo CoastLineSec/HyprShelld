@@ -372,6 +372,7 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
       "Arrange lock/login, choose automatic locking, and manage public login appearance and startup.",
       "system-lock-screen", {"lock screen", "login", "hyprlock", "hyprlogin", "password", "unlock", "greeter", "lock layout",
                              "hypridle", "automatic locking", "inactivity", "lock before sleep", "system controls",
+                             "lock screen notifications", "hide notifications",
                              "login appearance", "published login", "share automatically", "share manually",
                              "display manager", "restore login"},
       D::LockLogin);

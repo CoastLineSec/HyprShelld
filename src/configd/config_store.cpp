@@ -21,7 +21,8 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 24;
+constexpr auto formatVersion = 25;
+constexpr auto notificationHistoryFormatVersion = 24;
 constexpr auto frameRadiusFormatVersion = 23;
 constexpr auto frameRailFormatVersion = 22;
 constexpr auto connectedFrameFormatVersion = 21;
@@ -160,6 +161,7 @@ QByteArray serialize(
   object.insert(QStringLiteral("barAttachmentMode"), state.barAttachmentMode);
   object.insert(QStringLiteral("dockEnabled"), state.dockEnabled);
   object.insert(QStringLiteral("notificationHistoryEnabled"), state.notificationHistoryEnabled);
+  object.insert(QStringLiteral("hideLockScreenNotifications"), state.hideLockScreenNotifications);
   object.insert(QStringLiteral("connectedFrameEnabled"), state.connectedFrameEnabled);
   object.insert(QStringLiteral("frameRailThickness"), static_cast<int>(state.frameRailThickness));
   object.insert(QStringLiteral("frameInnerRadius"), static_cast<int>(state.frameInnerRadius));
@@ -604,7 +606,8 @@ ReadResult readSnapshot(const QString &path) {
       version != lockLoginFormatVersion && version != idleLockFormatVersion &&
       version != barAttachmentFormatVersion && version != dockFormatVersion &&
       version != connectedFrameFormatVersion && version != frameRailFormatVersion &&
-      version != frameRadiusFormatVersion && version != formatVersion) {
+      version != frameRadiusFormatVersion && version != notificationHistoryFormatVersion &&
+      version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -723,13 +726,21 @@ ReadResult readSnapshot(const QString &path) {
     }
     state.frameInnerRadius = static_cast<quint32>(radius);
   }
-  if (version >= formatVersion) {
+  if (version >= notificationHistoryFormatVersion) {
     const auto history = object.value(QStringLiteral("notificationHistoryEnabled"));
     if (!history.isBool()) {
       return {.status = FileStatus::Damaged,
               .error = QStringLiteral("Invalid notification history preference in %1").arg(path)};
     }
     state.notificationHistoryEnabled = history.toBool();
+  }
+  if (version >= formatVersion) {
+    const auto privacy = object.value(QStringLiteral("hideLockScreenNotifications"));
+    if (!privacy.isBool()) {
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid lock notification privacy preference in %1").arg(path)};
+    }
+    state.hideLockScreenNotifications = privacy.toBool();
   }
   state.barHeight = static_cast<quint32>(height);
   if (version == legacyFormatVersion) {

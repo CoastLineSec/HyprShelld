@@ -36,6 +36,13 @@ ApplicationWindow {
         property bool available: true
         property bool busy: false
         property bool lockLoginSettingsSupported: true
+        property bool lockNotificationPrivacySupported: true
+        property bool hideLockScreenNotifications: true
+        function setHideLockScreenNotifications(value) {
+            hideLockScreenNotifications = value;
+            revisionToken = String(Number(revisionToken) + 1);
+            revisionChanged();
+        }
         property bool idleLockSettingsSupported: true
         property var idleLockSettings: ({version: 1, enabled: false, timeoutMinutes: 5, lockBeforeSleep: true})
         property int idleSaveCount: 0

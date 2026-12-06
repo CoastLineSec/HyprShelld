@@ -31,6 +31,27 @@ TestCase {
         verify(control.mapToItem(flickable, 0, 0).y >= 0);
         verify(control.mapToItem(flickable, 0, control.height).y <= flickable.height + 1);
     }
+    function test_privateNotificationSwitchIsIndependentOfTheLayoutDraft() {
+        const window = fixture();
+        const toggle = findChild(window.page, "hideLockScreenNotificationsSwitch");
+        verify(toggle.checked);
+        window.page.move("clock", 20, 0);
+        verify(window.page.draftDirty);
+        reveal(window.page, toggle);
+        mouseClick(toggle);
+        compare(window.configuration.hideLockScreenNotifications, false);
+        verify(!toggle.checked);
+        compare(window.configuration.saveCount, 0);
+        verify(window.page.draftDirty);
+        verify(!window.page.externalChangeWhileEditing);
+        toggle.forceActiveFocus();
+        keyClick(Qt.Key_Space);
+        verify(toggle.checked);
+        window.configuration.hideLockScreenNotifications = false;
+        window.configuration.lockNotificationPrivacySupported = false;
+        verify(!toggle.enabled);
+        verify(toggle.checked);
+    }
     function test_openIsReadOnlyAndDefaultGeometryValid() {
         const window = fixture();
         compare(window.configuration.saveCount, 0);

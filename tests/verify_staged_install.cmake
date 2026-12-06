@@ -143,6 +143,7 @@ set(required_files
     "${bin_root}/hyprshelld-lock"
     "${libexec_root}/hyprshelld/hyprshelld-lock-prepare"
     "${libexec_root}/hyprshelld/hyprshelld-lock-clock"
+    "${libexec_root}/hyprshelld/hyprshelld-lock-notification"
     "${libexec_root}/hyprshelld/hyprshelld-lock-control"
     "${libexec_root}/hyprshelld/hyprshelld-idle"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.IdleLock1.xml"

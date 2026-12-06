@@ -180,6 +180,8 @@ bool ConfigClient::dockEnabled() const { return dockEnabled_; }
 bool ConfigClient::dockSupported() const { return available_ && dockSupported_; }
 bool ConfigClient::notificationHistoryEnabled() const { return notificationHistoryEnabled_; }
 bool ConfigClient::notificationHistorySupported() const { return available_ && notificationHistorySupported_; }
+bool ConfigClient::hideLockScreenNotifications() const { return !lockNotificationPrivacySupported() || hideLockScreenNotifications_; }
+bool ConfigClient::lockNotificationPrivacySupported() const { return available_ && lockNotificationPrivacySupported_; }
 bool ConfigClient::connectedFrameEnabled() const { return connectedFrameEnabled_; }
 bool ConfigClient::connectedFrameSupported() const { return available_ && connectedFrameSupported_; }
 uint ConfigClient::frameRailThickness() const { return frameRailThickness_; }
@@ -488,6 +490,24 @@ void ConfigClient::resetNotificationHistoryEnabled() {
     return;
   }
   beginMutation(interface_->ResetNotificationHistoryEnabled(), QStringLiteral("notification-history-enabled"));
+}
+
+void ConfigClient::setHideLockScreenNotifications(bool enabled) {
+  if (!lockNotificationPrivacySupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Lock notification privacy settings are unavailable"), QStringLiteral("lock-notification-privacy"));
+    return;
+  }
+  beginMutation(interface_->SetHideLockScreenNotifications(enabled), QStringLiteral("lock-notification-privacy"));
+}
+
+void ConfigClient::resetHideLockScreenNotifications() {
+  if (!lockNotificationPrivacySupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Lock notification privacy settings are unavailable"), QStringLiteral("lock-notification-privacy"));
+    return;
+  }
+  beginMutation(interface_->ResetHideLockScreenNotifications(), QStringLiteral("lock-notification-privacy"));
 }
 
 void ConfigClient::setConnectedFrameEnabled(bool enabled) {
@@ -1435,6 +1455,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if ((properties.contains(QStringLiteral("BarHeight")) ||
        properties.contains(QStringLiteral("DockEnabled")) ||
        properties.contains(QStringLiteral("NotificationHistoryEnabled")) ||
+       properties.contains(QStringLiteral("HideLockScreenNotifications")) ||
        properties.contains(QStringLiteral("ConnectedFrameEnabled")) ||
        properties.contains(QStringLiteral("FrameRailThickness")) ||
        properties.contains(QStringLiteral("FrameInnerRadius")) ||
@@ -1477,6 +1498,17 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   } else if (requireComplete) {
     nextNotificationHistoryEnabled = false;
     nextNotificationHistorySupported = false;
+  }
+  bool nextHideLockScreenNotifications = hideLockScreenNotifications_;
+  bool nextLockNotificationPrivacySupported = lockNotificationPrivacySupported_;
+  const auto privacy = properties.constFind(QStringLiteral("HideLockScreenNotifications"));
+  if (privacy != properties.cend()) {
+    if (privacy->metaType().id() != QMetaType::Bool) return false;
+    nextHideLockScreenNotifications = privacy->toBool();
+    nextLockNotificationPrivacySupported = true;
+  } else if (requireComplete) {
+    nextHideLockScreenNotifications = true;
+    nextLockNotificationPrivacySupported = false;
   }
   bool nextConnectedFrameEnabled = connectedFrameEnabled_;
   bool nextConnectedFrameSupported = connectedFrameSupported_;
@@ -2138,6 +2170,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   const bool dockSupportDidChange = nextDockSupported != dockSupported_;
   const bool notificationHistoryChanged = nextNotificationHistoryEnabled != notificationHistoryEnabled_;
   const bool notificationHistorySupportDidChange = nextNotificationHistorySupported != notificationHistorySupported_;
+  const bool lockPrivacyChanged = nextHideLockScreenNotifications != hideLockScreenNotifications_;
+  const bool lockPrivacySupportChanged = nextLockNotificationPrivacySupported != lockNotificationPrivacySupported_;
   const bool connectedFrameChanged = nextConnectedFrameEnabled != connectedFrameEnabled_;
   const bool connectedFrameSupportDidChange = nextConnectedFrameSupported != connectedFrameSupported_;
   const bool thicknessChanged = nextFrameRailThickness != frameRailThickness_;
@@ -2257,6 +2291,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
         (barHeightChanged || sharedBorderChanged || sharedSpacingChanged ||
          (dockSupported_ && nextDockSupported && dockChanged) ||
          (notificationHistorySupported_ && nextNotificationHistorySupported && notificationHistoryChanged) ||
+         (lockNotificationPrivacySupported_ && nextLockNotificationPrivacySupported && lockPrivacyChanged) ||
          (connectedFrameSupported_ && nextConnectedFrameSupported && connectedFrameChanged) ||
          (frameRailThicknessSupported_ && nextFrameRailThicknessSupported && thicknessChanged) ||
          (frameInnerRadiusSupported_ && nextFrameInnerRadiusSupported && radiusChanged) ||
@@ -2279,6 +2314,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   dockSupported_ = nextDockSupported;
   notificationHistoryEnabled_ = nextNotificationHistoryEnabled;
   notificationHistorySupported_ = nextNotificationHistorySupported;
+  hideLockScreenNotifications_ = nextHideLockScreenNotifications;
+  lockNotificationPrivacySupported_ = nextLockNotificationPrivacySupported;
   connectedFrameEnabled_ = nextConnectedFrameEnabled;
   connectedFrameSupported_ = nextConnectedFrameSupported;
   frameRailThickness_ = nextFrameRailThickness;
@@ -2387,6 +2424,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if (dockSupportDidChange && available_) emit dockSupportChanged();
   if (notificationHistoryChanged) emit notificationHistoryEnabledChanged();
   if (notificationHistorySupportDidChange && available_) emit notificationHistorySupportChanged();
+  if ((lockPrivacyChanged || lockPrivacySupportChanged) && available_) emit lockNotificationPrivacyChanged();
   if (connectedFrameChanged) emit connectedFrameEnabledChanged();
   if (connectedFrameSupportDidChange && available_) emit connectedFrameSupportChanged();
   if (thicknessChanged) emit frameRailThicknessChanged();
@@ -2554,6 +2592,7 @@ void ConfigClient::setAvailable(bool available) {
   if (idleLockSettingsSupported_) emit idleLockSettingsChanged();
   if (dockSupported_) emit dockSupportChanged();
   if (notificationHistorySupported_) emit notificationHistorySupportChanged();
+  if (lockNotificationPrivacySupported_) emit lockNotificationPrivacyChanged();
   if (connectedFrameSupported_) emit connectedFrameSupportChanged();
   if (frameRailThicknessSupported_) emit frameRailThicknessSupportChanged();
   if (frameInnerRadiusSupported_) emit frameInnerRadiusSupportChanged();

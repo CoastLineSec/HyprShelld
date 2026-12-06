@@ -15,6 +15,8 @@ Page {
     readonly property var publicProfile: loginRuntime !== null && loginRuntime.available
         && loginRuntime.published && loginRuntime.publishedAppearance.layout ? loginRuntime.publishedAppearance : null
     readonly property bool publicAvailable: publicProfile !== null
+    readonly property bool lockNotificationsHidden: !configuration.available || configuration.lockNotificationPrivacySupported !== true
+        || configuration.hideLockScreenNotifications
     readonly property bool idleDirty: idleCard.dirty
     readonly property bool idleConflict: idleCard.conflict
     property var wallpaperRuntime: null
@@ -260,6 +262,39 @@ Page {
                     text: root.runtime.errorText || root.runtime.statusText
                     color: root.runtime.errorText ? ShellTheme.error : ShellTheme.onSurfaceMuted
                     textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                }
+                SwitchDelegate {
+                    id: privacySwitch
+                    objectName: "hideLockScreenNotificationsSwitch"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.minimumHeight: 44
+                    text: qsTr("Hide notifications on the lock screen")
+                    checked: root.lockNotificationsHidden
+                    enabled: root.configuration.available && root.configuration.lockNotificationPrivacySupported === true
+                        && !root.configuration.busy
+                    Accessible.description: privacyHelp.text
+                    onClicked: {
+                        root.configuration.setHideLockScreenNotifications(checked);
+                        checked = Qt.binding(() => root.lockNotificationsHidden);
+                    }
+                }
+                Label {
+                    id: privacyHelp
+                    Layout.fillWidth: true
+                    text: !root.configuration.available ? qsTr("Reconnect the configuration service to change lock screen notifications.")
+                        : root.configuration.lockNotificationPrivacySupported !== true ? qsTr("Update the configuration service to change lock screen notifications.")
+                        : qsTr("Turn this off to let anyone looking at your Hyprlock screen read the latest active notification.")
+                    color: ShellTheme.onSurfaceMuted
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: root.configuration.lastErrorOperation === "lock-notification-privacy"
+                    text: visible ? root.configuration.lastErrorMessage : ""
+                    textFormat: Text.PlainText
+                    color: ShellTheme.error
                     wrapMode: Text.Wrap
                 }
                 IdleLockingCard {

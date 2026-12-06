@@ -8,6 +8,12 @@ qt_add_executable(hyprshelld-lock-clock clock_main.cpp
 target_link_libraries(hyprshelld-lock-clock PRIVATE Qt6::Qml hyprshelld-lock-presentation)
 install(TARGETS hyprshelld-lock-clock RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/hyprshelld")
 
+pkg_check_modules(LockPango REQUIRED IMPORTED_TARGET pangocairo)
+qt_add_executable(hyprshelld-lock-notification notification_main.cpp)
+target_include_directories(hyprshelld-lock-notification PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-lock-notification PRIVATE Qt6::DBus PkgConfig::LockPango)
+install(TARGETS hyprshelld-lock-notification RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/hyprshelld")
+
 pkg_check_modules(LockFontconfig REQUIRED IMPORTED_TARGET fontconfig)
 qt_add_executable(hyprshelld-lock-prepare prepare_main.cpp)
 target_link_libraries(hyprshelld-lock-prepare PRIVATE Qt6::DBus Qt6::Gui PkgConfig::LockFontconfig hyprshelld-lock-presentation hyprshelld-hyprland-core)
@@ -15,6 +21,7 @@ target_compile_definitions(hyprshelld-lock-prepare PRIVATE
     HYPRCTL_EXECUTABLE="${HYPRCTL_EXECUTABLE}"
     HYPRSHELLD_WALLPAPER_IMAGE_EXECUTABLE="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-wallpaper-image"
     HYPRSHELLD_LOCK_CLOCK_EXECUTABLE="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-lock-clock"
+    HYPRSHELLD_LOCK_NOTIFICATION_EXECUTABLE="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-lock-notification"
     HYPRSHELLD_SYSTEM_ICON_DIRECTORY="${CMAKE_INSTALL_FULL_DATADIR}/icons")
 install(TARGETS hyprshelld-lock-prepare RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/hyprshelld")
 
@@ -81,8 +88,9 @@ if(BUILD_TESTING)
         HYPRCTL_EXECUTABLE="$<TARGET_FILE:hyprshelld-lock-monitor-fixture>"
         HYPRSHELLD_WALLPAPER_IMAGE_EXECUTABLE="$<TARGET_FILE:hyprshelld-wallpaper-image>"
         HYPRSHELLD_LOCK_CLOCK_EXECUTABLE="$<TARGET_FILE:hyprshelld-lock-clock>"
+        HYPRSHELLD_LOCK_NOTIFICATION_EXECUTABLE="$<TARGET_FILE:hyprshelld-lock-notification>"
         HYPRSHELLD_SYSTEM_ICON_DIRECTORY="${CMAKE_INSTALL_FULL_DATADIR}/icons")
-    add_dependencies(hyprshelld-lock-prepare-fixture hyprshelld-lock-monitor-fixture hyprshelld-wallpaper-image hyprshelld-lock-clock)
+    add_dependencies(hyprshelld-lock-prepare-fixture hyprshelld-lock-monitor-fixture hyprshelld-wallpaper-image hyprshelld-lock-clock hyprshelld-lock-notification)
     qt_add_executable(hyprshelld-lock-prepare-test ../../tests/lock_prepare_test.cpp)
     target_link_libraries(hyprshelld-lock-prepare-test PRIVATE Qt6::DBus Qt6::Gui Qt6::Test hyprshelld-lock-presentation)
     target_compile_definitions(hyprshelld-lock-prepare-test PRIVATE

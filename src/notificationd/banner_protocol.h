@@ -21,6 +21,7 @@ inline const QString historyCleared = QStringLiteral("HistoryCleared");
 inline const QString clearHistory = QStringLiteral("ClearHistory");
 inline const QString control = QStringLiteral("org.hyprshelld.NotificationCenter1");
 inline const QString controlPath = QStringLiteral("/org/hyprshelld/NotificationCenter1");
+inline const QString lockPreview = QStringLiteral("GetLockPreview");
 inline const QString dismiss = QStringLiteral("Dismiss");
 
 } // namespace HyprShelld::BannerProtocol

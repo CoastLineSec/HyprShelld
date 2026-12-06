@@ -130,6 +130,24 @@ private slots:
             QVERIFY(block("input-field", "DP-2").contains("outline_thickness = 5\n"));
         }
     }
+    void optInAppliesToTheManagedLockOnly() {
+        Presentation p;
+        p.outputs = {{QStringLiteral("DP-1"), {1280, 960}, {}, {}, 1.25}};
+        p.notificationHelper = QStringLiteral("/usr/bin/hyprshelld-lock-notification");
+        QString error;
+        const auto lock = renderNative(p, Target::Lock, QStringLiteral("/usr/bin/clock"), error);
+        QVERIFY(lock);
+        QVERIFY(lock->contains("text = cmd[update:1000] '/usr/bin/hyprshelld-lock-notification'"));
+        const auto login = renderNative(p, Target::Login, QStringLiteral("/usr/bin/clock"), error);
+        QVERIFY(login);
+        QVERIFY(!login->contains("hyprshelld-lock-notification"));
+        p.nativeControls = true;
+        p.outputs.front().logicalSize = {240, 360};
+        const auto compact = renderNative(p, Target::Lock, QStringLiteral("/usr/bin/clock"), error);
+        QVERIFY(compact);
+        QVERIFY(compact->contains("placeholder_text = $PAMPROMPT"));
+        QVERIFY(!compact->contains("hyprshelld-lock-notification"));
+    }
     void rejectsInvalidNativeScale() {
         for (const double scale : {0.0, -1.0, std::numeric_limits<double>::infinity(),
                 std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::max(), 100.0}) {

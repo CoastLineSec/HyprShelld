@@ -21,6 +21,7 @@ class ConfigService final : public QObject, protected QDBusContext {
   Q_PROPERTY(uint BarHeight READ barHeight)
   Q_PROPERTY(bool DockEnabled READ dockEnabled)
   Q_PROPERTY(bool NotificationHistoryEnabled READ notificationHistoryEnabled)
+  Q_PROPERTY(bool HideLockScreenNotifications READ hideLockScreenNotifications)
   Q_PROPERTY(bool ConnectedFrameEnabled READ connectedFrameEnabled)
   Q_PROPERTY(uint FrameRailThickness READ frameRailThickness)
   Q_PROPERTY(uint FrameInnerRadius READ frameInnerRadius)
@@ -125,6 +126,7 @@ public:
   [[nodiscard]] uint barHeight() const;
   [[nodiscard]] bool dockEnabled() const;
   [[nodiscard]] bool notificationHistoryEnabled() const;
+  [[nodiscard]] bool hideLockScreenNotifications() const;
   [[nodiscard]] bool connectedFrameEnabled() const;
   [[nodiscard]] uint frameRailThickness() const;
   [[nodiscard]] uint frameInnerRadius() const;
@@ -221,6 +223,8 @@ public slots:
   qulonglong ResetDockEnabled();
   qulonglong SetNotificationHistoryEnabled(bool enabled);
   qulonglong ResetNotificationHistoryEnabled();
+  qulonglong SetHideLockScreenNotifications(bool enabled);
+  qulonglong ResetHideLockScreenNotifications();
   qulonglong SetConnectedFrameEnabled(bool enabled);
   qulonglong ResetConnectedFrameEnabled();
   qulonglong SetFrameRailThickness(uint thickness);

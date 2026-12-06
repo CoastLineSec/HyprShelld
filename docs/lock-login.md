@@ -85,11 +85,21 @@ lock acquisition or suspend protection.
 
 ## Notification privacy with Hyprlock
 
-The HyprShelld Hyprlock screen uses a prepared background or a solid fallback.
-It shows no notification text, sender names or counts. Locking closes an open
-notification center and withdraws desktop banners on every display. If Bard
-starts while locked or cannot confirm the desktop is unlocked, notification
-presentation stays hidden.
+**Settings → Lock & Login → Hide notifications on the lock screen** starts
+on for new and existing profiles. Leave it on to hide sender names, message
+text and the active count on every locked display.
+
+Turn it off before locking to show a read-only preview on the managed Hyprlock
+screen. Anyone looking at the display can read the sending app, title and body
+of the latest active notification and see how many notifications are active.
+Closing or expiring a notification updates the preview. Turning hiding back
+on clears an open lock-screen preview at its next refresh. The packaged fallback
+screen stays private. A prepared output needs enough space clear of the clock,
+authentication field and controls to show a preview.
+
+Locking closes the desktop notification center and withdraws its banners in
+either mode. The lock-screen preview requires the HyprShelld notification
+provider and confirmation of your preference from the configuration service.
 
 Notifications can still arrive, be updated, and expire while locked. If you
 enabled **Session history**, the usual expiry and retention rules continue to

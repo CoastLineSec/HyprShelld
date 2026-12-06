@@ -53,6 +53,8 @@ struct Presentation {
     int borderWidth = 1;
     int cornerRadius = 15;
     bool nativeControls = false;
+    // Set by managed lock preparation only after an explicit Config1 opt-in.
+    QString notificationHelper;
     QVector<OutputPresentation> outputs;
 };
 
