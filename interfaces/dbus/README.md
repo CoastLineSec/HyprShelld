@@ -408,7 +408,7 @@ media metadata is enabled. Matched excerpts are valid only when at least one
 extracted source is enabled.
 `ResetSearchFilesystem` restores both baseline and advanced defaults.
 
-The current snapshot format is version 23. Valid version-1 through version-22
+The current snapshot format is version 24. Valid version-1 through version-23
 snapshots migrate during loading without incrementing their revision. Version 1
 receives the established border migration; later versions retain their complete
 border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing
@@ -448,6 +448,11 @@ Version 22 adds the integer `frameRailThickness`. Earlier profiles retain
 the original 16-pixel rails, their saved layout and their revision.
 Version 23 adds the integer `frameInnerRadius`. Earlier profiles load with
 a 23-pixel radius and retain their rail thickness and exact revision.
+Version 24 adds `notificationHistoryEnabled`, defaulting to false on upgrades
+and first run. `SetNotificationHistoryEnabled(bool)` changes this preference.
+`ResetNotificationHistoryEnabled()` restores false. Config1 publishes the
+boolean and revision together through `PropertiesChanged`. The preference
+stores no notification content.
 
 The active snapshot follows the XDG base directories at
 `$XDG_CONFIG_HOME/hyprshelld/settings.json`, normally

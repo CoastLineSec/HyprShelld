@@ -12,6 +12,14 @@
 namespace {
 const QString service = QStringLiteral("org.freedesktop.Notifications");
 const QString path = QStringLiteral("/org/freedesktop/Notifications");
+const QString configName = QStringLiteral("org.hyprshelld.Config1");
+const QString configPath = QStringLiteral("/org/hyprshelld/Config1");
+const QString historyProperty = QStringLiteral("NotificationHistoryEnabled");
+
+QVariant field(QAbstractItemModel *model, int row, const QByteArray &role)
+{
+    return model->data(model->index(row, 0), model->roleNames().key(role));
+}
 
 void stop(QProcess &process)
 {
@@ -24,6 +32,29 @@ void stop(QProcess &process)
     }
 }
 }
+
+class HistoryConfig final : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.Config1")
+    Q_PROPERTY(bool NotificationHistoryEnabled MEMBER enabled)
+public:
+    bool enabled = false;
+
+    bool publish(QDBusConnection &bus)
+    {
+        return bus.registerObject(configPath, this, QDBusConnection::ExportAllProperties)
+            && bus.registerService(configName);
+    }
+
+    bool setEnabled(const QDBusConnection &bus, bool value)
+    {
+        enabled = value;
+        auto signal = QDBusMessage::createSignal(configPath, QStringLiteral("org.freedesktop.DBus.Properties"),
+                                                 QStringLiteral("PropertiesChanged"));
+        signal << configName << QVariantMap{{historyProperty, value}} << QStringList();
+        return bus.send(signal);
+    }
+};
 
 class CloseEvents : public QObject {
     Q_OBJECT
@@ -47,6 +78,7 @@ class NotificationDbusTest : public QObject {
     QString program_;
     QProcessEnvironment environment_;
     CloseEvents events_;
+    HistoryConfig config_;
 
     QDBusMessage call(const QString &method, const QVariantList &args = {})
     {
@@ -55,16 +87,19 @@ class NotificationDbusTest : public QObject {
         return bus_.call(request, QDBus::Block, 2000);
     }
 
-    QDBusReply<uint> notify(uint replaces, const QString &summary, int timeout)
+    QDBusReply<uint> notify(uint replaces, const QString &summary, int timeout, const QVariantMap &hints = {})
     {
         return call("Notify", {QStringLiteral("Test App"), replaces, QString(), summary,
                                QStringLiteral("Notification body"), QStringList(),
-                               QVariantMap{{"urgency", QVariant::fromValue(uchar(1))}}, timeout});
+                               hints, timeout});
     }
 
-    bool startServer()
+    bool startServer(const QString &configAddress = {})
     {
-        daemon_.start(program_, {"--bus-address", address_});
+        QStringList arguments{QStringLiteral("--bus-address"), address_};
+        if (!configAddress.isEmpty())
+            arguments << QStringLiteral("--config-bus-address") << configAddress;
+        daemon_.start(program_, arguments);
         return daemon_.waitForStarted(3000) && QTest::qWaitFor([this] {
             return bus_.interface()->isServiceRegistered(service).value();
         }, 3000);
@@ -99,6 +134,10 @@ private slots:
     void cleanup()
     {
         stop(daemon_);
+        if (bus_.interface()->serviceOwner(configName).value() == bus_.baseService())
+            bus_.unregisterService(configName);
+        bus_.unregisterObject(configPath);
+        config_.enabled = false;
         events_.closed.clear();
         qunsetenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS");
     }
@@ -372,6 +411,211 @@ private slots:
         renderer.setEnabled(false);
         QVERIFY(!renderer.available());
         QCOMPARE(events_.presentationMessages, 0);
+    }
+
+    void historyRetainsOnlyEligibleExpiries()
+    {
+        using namespace HyprShelld;
+        QVERIFY(startServer());
+        qputenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address_.toUtf8());
+        NotificationBannerClient renderer;
+        renderer.setEnabled(true);
+        QTRY_VERIFY(renderer.available());
+        QVERIFY(!renderer.historyEnabled());
+        const auto preConsent = notify(0, "Already active", 3000);
+        QVERIFY(preConsent.isValid());
+        const auto hidden = notify(0, "Before consent", 50);
+        QVERIFY(hidden.isValid());
+        QTRY_COMPARE(events_.closed.size(), 1);
+        QVERIFY(config_.publish(bus_));
+        QVERIFY(config_.setEnabled(bus_, true));
+        QTRY_VERIFY(renderer.historyEnabled());
+        QCOMPARE(renderer.historyCount(), 0);
+        QVERIFY(bus_.connect(service, BannerProtocol::path, BannerProtocol::renderer, BannerProtocol::historyAdded,
+                             &events_, SLOT(observeBanner(uint,QString,QString,QString))));
+
+        const auto replaced = notify(0, "Original", 0, {{"transient", true}});
+        QVERIFY(replaced.isValid());
+        QVERIFY(notify(replaced.value(), "Final body revision", 60, {{"transient", false}}).isValid());
+        QTRY_COMPARE(renderer.historyCount(), 1);
+        auto *history = renderer.historyEntries();
+        QCOMPARE(field(history, 0, "entryId").toUInt(), replaced.value());
+        QCOMPARE(field(history, 0, "entrySummary").toString(), QStringLiteral("Final body revision"));
+        QCOMPARE(field(history, 0, "entryBody").toString(), QStringLiteral("Notification body"));
+
+        const auto nowTransient = notify(0, "Becomes transient", 0);
+        QVERIFY(nowTransient.isValid());
+        QVERIFY(notify(nowTransient.value(), "Transient replacement", 60, {{"transient", true}}).isValid());
+        QVERIFY(notify(0, "Malformed hint", 60, {{"transient", QStringLiteral("invalid")}}).isValid());
+        const auto senderClosed = notify(0, "Sender closed", 0);
+        QVERIFY(senderClosed.isValid());
+        QCOMPARE(call("CloseNotification", {senderClosed.value()}).type(), QDBusMessage::ReplyMessage);
+        const auto dismissed = notify(0, "Dismiss me", 0);
+        QVERIFY(dismissed.isValid());
+        QTRY_COMPARE(field(&renderer, 0, "entryId").toUInt(), dismissed.value());
+        renderer.dismissNotification(field(&renderer, 0, "entryKey").toString());
+        QTRY_VERIFY(events_.closed.contains(std::make_pair(dismissed.value(), 2U)));
+        QTRY_VERIFY(events_.closed.contains(std::make_pair(nowTransient.value(), 1U)));
+        QTRY_VERIFY(events_.closed.contains(std::make_pair(preConsent.value(), 1U)));
+        QCOMPARE(renderer.historyCount(), 1);
+
+        auto unprivileged = QDBusMessage::createMethodCall(service, BannerProtocol::controlPath,
+                                                            BannerProtocol::control, BannerProtocol::clearHistory);
+        const QDBusReply<void> denied = bus_.call(unprivileged);
+        QCOMPARE(denied.error().type(), QDBusError::AccessDenied);
+        auto forged = QDBusMessage::createTargetedSignal(BannerProtocol::renderer, BannerProtocol::path,
+                                                         BannerProtocol::renderer, BannerProtocol::historyAdded);
+        forged << 9999U << QStringLiteral("Fake") << QStringLiteral("Fake") << QStringLiteral("Fake");
+        QVERIFY(bus_.send(forged));
+        const auto surviving = notify(0, "Clear preserves active", 0);
+        QVERIFY(surviving.isValid());
+        QTRY_COMPARE(renderer.activeCount(), 1);
+        QCOMPARE(renderer.historyCount(), 1);
+        renderer.clearHistory();
+        QTRY_COMPARE(renderer.historyCount(), 0);
+        QCOMPARE(renderer.activeCount(), 1);
+        QVERIFY(renderer.historyEnabled());
+        QCOMPARE(events_.presentationMessages, 0);
+    }
+
+    void historyBoundAndRendererAbsence()
+    {
+        using namespace HyprShelld;
+        config_.enabled = true;
+        QVERIFY(config_.publish(bus_));
+        QVERIFY(startServer());
+        qputenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address_.toUtf8());
+        NotificationBannerClient renderer;
+        renderer.setEnabled(true);
+        QTRY_VERIFY(renderer.available() && renderer.historyEnabled());
+        renderer.setEnabled(false);
+        const auto first = notify(0, "Evict first", 35);
+        const auto second = notify(0, "Evict second", 35);
+        QVERIFY(first.isValid() && second.isValid());
+        QTRY_COMPARE(events_.closed.size(), 2);
+        QSet<uint> expected;
+        for (int i = 0; i < 49; ++i) {
+            const auto next = notify(0, QString::number(i), 40);
+            QVERIFY(next.isValid());
+            expected.insert(next.value());
+        }
+        QTRY_COMPARE(events_.closed.size(), 51);
+        const auto newest = notify(0, "Most recently expired", 30);
+        QVERIFY(newest.isValid());
+        expected.insert(newest.value());
+        QTRY_COMPARE(events_.closed.size(), 52);
+        renderer.setEnabled(true);
+        QTRY_VERIFY(renderer.available());
+        QCOMPARE(renderer.activeCount(), 0);
+        QCOMPARE(renderer.historyCount(), 50);
+        auto *history = renderer.historyEntries();
+        QCOMPARE(field(history, 0, "entryId").toUInt(), newest.value());
+        QSet<uint> actual;
+        for (int row = 0; row < history->rowCount(); ++row)
+            actual.insert(field(history, row, "entryId").toUInt());
+        QCOMPARE(actual, expected);
+        const auto oldest = field(history, 49, "entryId").toUInt();
+        const auto liveExpiry = notify(0, "Added while visible", 30);
+        QVERIFY(liveExpiry.isValid());
+        QTRY_COMPARE(field(history, 0, "entryId").toUInt(), liveExpiry.value());
+        QCOMPARE(renderer.historyCount(), 50);
+        for (int row = 0; row < history->rowCount(); ++row)
+            QVERIFY(field(history, row, "entryId").toUInt() != oldest);
+
+        const auto live = notify(0, "Active across off and on", 800);
+        QVERIFY(live.isValid());
+        renderer.setEnabled(false);
+        QVERIFY(config_.setEnabled(bus_, false));
+        renderer.setEnabled(true);
+        QTRY_VERIFY(renderer.available());
+        QTRY_VERIFY(!renderer.historyEnabled());
+        QCOMPARE(renderer.historyCount(), 0);
+        QCOMPARE(renderer.activeCount(), 1);
+        QVERIFY(config_.setEnabled(bus_, true));
+        QTRY_VERIFY(renderer.historyEnabled());
+        QTRY_VERIFY(events_.closed.contains(std::make_pair(live.value(), 1U)));
+        QCOMPARE(renderer.historyCount(), 0);
+    }
+
+    void historyFollowsOnlyTheSelectedConfigBroker()
+    {
+        using namespace HyprShelld;
+        QProcess preferencesBroker;
+        preferencesBroker.start("dbus-daemon", {"--nofork", "--print-address=1",
+            "--config-file=" + qEnvironmentVariable("HYPRSHELLD_TEST_BUS_CONFIG")});
+        QVERIFY(preferencesBroker.waitForStarted(3000));
+        QVERIFY(preferencesBroker.canReadLine() || preferencesBroker.waitForReadyRead(3000));
+        const QString configAddress = QString::fromUtf8(preferencesBroker.readLine()).trimmed();
+        auto preferencesBus = QDBusConnection::connectToBus(configAddress, "notification-test-config");
+        QVERIFY(preferencesBus.isConnected());
+
+        config_.enabled = true;
+        QVERIFY(config_.publish(bus_)); // Not the selected policy authority.
+        QVERIFY(startServer(configAddress));
+        qputenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address_.toUtf8());
+        NotificationBannerClient renderer;
+        renderer.setEnabled(true);
+        QTRY_VERIFY(renderer.available());
+        const auto early = notify(0, "No selected policy owner", 40);
+        QVERIFY(early.isValid());
+        QTRY_VERIFY(events_.closed.contains(std::make_pair(early.value(), 1U)));
+        QVERIFY(!renderer.historyEnabled());
+        QCOMPARE(renderer.historyCount(), 0);
+
+        HistoryConfig selected;
+        selected.enabled = true;
+        QVERIFY(selected.publish(preferencesBus));
+        QTRY_VERIFY(renderer.historyEnabled());
+        QVERIFY(config_.setEnabled(bus_, false));
+        QVERIFY(notify(0, "Separate policy broker", 40).isValid());
+        QTRY_COMPARE(renderer.historyCount(), 1);
+        stop(preferencesBroker);
+        QTRY_VERIFY(!renderer.historyEnabled());
+        QCOMPARE(renderer.historyCount(), 0);
+        QVERIFY(renderer.available());
+        const auto live = notify(0, "Active delivery still works", 0);
+        QVERIFY(live.isValid());
+        QTRY_COMPARE(renderer.notificationId(), live.value());
+        QDBusConnection::disconnectFromBus("notification-test-config");
+    }
+
+    void historyRevocationAndServiceRestart()
+    {
+        using namespace HyprShelld;
+        config_.enabled = true;
+        QVERIFY(config_.publish(bus_));
+        QVERIFY(startServer());
+        qputenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address_.toUtf8());
+        NotificationBannerClient renderer;
+        renderer.setEnabled(true);
+        QTRY_VERIFY(renderer.available() && renderer.historyEnabled());
+        QVERIFY(notify(0, "Invalidate", 35).isValid());
+        QTRY_COMPARE(renderer.historyCount(), 1);
+        config_.enabled = false;
+        auto invalid = QDBusMessage::createSignal(configPath, QStringLiteral("org.freedesktop.DBus.Properties"),
+                                                  QStringLiteral("PropertiesChanged"));
+        invalid << configName << QVariantMap() << QStringList{historyProperty};
+        QVERIFY(bus_.send(invalid));
+        QTRY_VERIFY(!renderer.historyEnabled());
+        QCOMPARE(renderer.historyCount(), 0);
+        QVERIFY(config_.setEnabled(bus_, true));
+        QTRY_VERIFY(renderer.historyEnabled());
+        QVERIFY(notify(0, "Config owner lost", 35).isValid());
+        QTRY_COMPARE(renderer.historyCount(), 1);
+        QVERIFY(bus_.unregisterService(configName));
+        QTRY_VERIFY(!renderer.historyEnabled());
+        QCOMPARE(renderer.historyCount(), 0);
+        QVERIFY(bus_.registerService(configName));
+        QTRY_VERIFY(renderer.historyEnabled());
+        QVERIFY(notify(0, "Service restart", 35).isValid());
+        QTRY_COMPARE(renderer.historyCount(), 1);
+        stop(daemon_);
+        QTRY_VERIFY(!renderer.available());
+        QCOMPARE(renderer.historyCount(), 0);
+        QVERIFY(!renderer.historyEnabled());
+        QVERIFY(startServer());
+        QTRY_VERIFY(renderer.available() && renderer.historyEnabled());
+        QCOMPARE(renderer.historyCount(), 0);
     }
 
     void rendererClearsOnServiceLoss()

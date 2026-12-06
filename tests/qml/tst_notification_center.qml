@@ -112,6 +112,94 @@ TestCase {
         compare(closed, 2);
     }
 
+    function test_historyIsOptInAndClearsOnlyExpiredRows() {
+        const entries = createTemporaryObject(fixtureModel, testCase);
+        const history = createTemporaryObject(fixtureModel, testCase);
+        entries.append(record("still-active"));
+        const center = createTemporaryObject(fixtureCenter, testCase, {entries, available: true,
+            historyEntries: history});
+        const switchPage = findChild(center, "notificationHistoryButton");
+        const clear = findChild(center, "clearNotificationHistory");
+        const state = findChild(center, "notificationCenterState");
+        verify(!switchPage.visible && !clear.visible);
+
+        center.historyEnabled = true;
+        verify(switchPage.visible && !clear.visible);
+        const close = findChild(center, "closeNotificationCenter");
+        close.forceActiveFocus();
+        keyClick(Qt.Key_Tab);
+        tryVerify(() => switchPage.activeFocus);
+        keyClick(Qt.Key_Return);
+        compare(switchPage.text, "Active");
+        verify(clear.visible && !clear.enabled);
+        compare(state.text, "No notification history");
+
+        const expired = record("expired");
+        expired.entryBody = "<b>expired</b>";
+        history.append(expired);
+        const list = findChild(center, "notificationHistoryList");
+        tryVerify(() => clear.enabled && list.currentItem !== null && list.visible);
+        compare(findChild(list.currentItem, "entryBody").text, expired.entryBody);
+        compare(findChild(list.currentItem, "entryBody").textFormat, Text.PlainText);
+        verify(!findChild(list.currentItem, "dismissNotification-expired").visible);
+
+        let clears = 0;
+        let dismissals = 0;
+        center.dismissRequested.connect(() => ++dismissals);
+        center.clearHistoryRequested.connect(() => { ++clears; history.clear(); });
+        keyClick(Qt.Key_Tab);
+        tryVerify(() => clear.activeFocus);
+        keyClick(Qt.Key_Tab);
+        tryVerify(() => list.activeFocus);
+        keyClick(Qt.Key_Delete);
+        compare(dismissals, 0);
+        compare(history.count, 1);
+        keyClick(Qt.Key_Backtab);
+        tryVerify(() => clear.activeFocus);
+        keyClick(Qt.Key_Space);
+        tryVerify(() => state.visible && !clear.enabled && switchPage.activeFocus);
+        compare(state.text, "No notification history");
+        compare(clears, 1);
+        compare(entries.count, 1);
+
+        mouseClick(switchPage);
+        compare(switchPage.text, "History");
+        verify(!clear.visible);
+        const active = findChild(center, "activeNotificationList");
+        tryVerify(() => active.currentItem?.entryKey === "still-active");
+        verify(findChild(active.currentItem, "dismissNotification-still-active").visible);
+    }
+
+    function test_historyViewWithdrawsWithPolicyOrProvider_data() {
+        return [{tag: "setting disabled", disable: true}, {tag: "provider lost", disable: false}];
+    }
+
+    function test_historyViewWithdrawsWithPolicyOrProvider(data) {
+        const entries = createTemporaryObject(fixtureModel, testCase);
+        const history = createTemporaryObject(fixtureModel, testCase);
+        entries.append(record("current"));
+        history.append(record("old"));
+        const center = createTemporaryObject(fixtureCenter, testCase, {entries, available: true,
+            historyEnabled: true, historyEntries: history});
+        const switchPage = findChild(center, "notificationHistoryButton");
+        const close = findChild(center, "closeNotificationCenter");
+        mouseClick(switchPage);
+        const list = findChild(center, "notificationHistoryList");
+        tryVerify(() => list.currentItem?.entryKey === "old");
+        list.forceActiveFocus();
+        if (data.disable)
+            center.historyEnabled = false;
+        else
+            center.available = false;
+        tryVerify(() => !switchPage.visible && !center.showingHistory && close.activeFocus);
+        verify(!findChild(center, "clearNotificationHistory").visible);
+        compare(list.visible, data.disable);
+        center.available = true;
+        center.historyEnabled = true;
+        tryVerify(() => list.currentItem?.entryKey === "current" && list.visible && switchPage.visible);
+        verify(!center.showingHistory);
+    }
+
     function test_keyboardCanReachAndReadOverflow() {
         const entries = createTemporaryObject(fixtureModel, testCase);
         for (let i = 0; i < 24; i++)

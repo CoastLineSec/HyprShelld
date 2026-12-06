@@ -1,0 +1,98 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import HyprShelld.UI
+
+Page {
+    id: root
+
+    required property bool historyEnabled
+    required property bool historySupported
+    required property bool serviceAvailable
+    required property bool busy
+    property string errorText: ""
+    property real contentTopMargin: 28
+    signal historyRequested(bool enabled)
+
+    objectName: "notificationsPage"
+    background: Rectangle { color: ShellTheme.canvas }
+    ScrollView {
+        id: scroll
+        anchors.fill: parent
+        clip: true
+        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        contentWidth: availableWidth
+        ColumnLayout {
+            width: Math.min(scroll.availableWidth, 1028)
+            x: (scroll.availableWidth - width) / 2
+            spacing: 18
+            Label {
+                Layout.topMargin: root.contentTopMargin
+                Layout.leftMargin: 24
+                text: qsTr("Notifications")
+                color: ShellTheme.onSurface
+                font.pixelSize: 28
+                font.weight: Font.DemiBold
+                Accessible.role: Accessible.Heading
+            }
+            Pane {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.leftMargin: 24
+                Layout.rightMargin: 24
+                padding: 18
+                background: Rectangle {
+                    color: ShellTheme.card
+                    border.color: ShellTheme.outline
+                    radius: 16
+                }
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 10
+                    SwitchDelegate {
+                        id: historySwitch
+                        objectName: "notificationHistorySwitch"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        implicitHeight: 44
+                        leftPadding: 0
+                        rightPadding: 0
+                        text: qsTr("Session history")
+                        font.pixelSize: 16
+                        font.weight: Font.DemiBold
+                        checked: root.historyEnabled
+                        enabled: root.serviceAvailable && root.historySupported && !root.busy
+                        onClicked: {
+                            root.historyRequested(checked);
+                            checked = Qt.binding(() => root.historyEnabled);
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Keep the last 50 expired notifications in memory. Temporary and dismissed notifications are skipped. Turning history off clears it.")
+                        color: ShellTheme.onSurfaceMuted
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: !root.historySupported || !root.serviceAvailable
+                        text: root.serviceAvailable ? qsTr("Update the configuration service to change session history.")
+                            : qsTr("Reconnect the configuration service to change session history.")
+                        color: ShellTheme.warning
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: root.errorText.length > 0
+                        text: root.errorText
+                        textFormat: Text.PlainText
+                        color: ShellTheme.warning
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
+        }
+    }
+}

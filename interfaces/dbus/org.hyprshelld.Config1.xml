@@ -110,6 +110,9 @@
     <property name="DockEnabled" type="b" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
+    <property name="NotificationHistoryEnabled" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
     <property name="ConnectedFrameEnabled" type="b" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
@@ -415,6 +418,14 @@
       <arg name="revision" type="t" direction="out"/>
     </method>
     <method name="ResetDockEnabled">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+
+    <method name="SetNotificationHistoryEnabled">
+      <arg name="enabled" type="b" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ResetNotificationHistoryEnabled">
       <arg name="revision" type="t" direction="out"/>
     </method>
 

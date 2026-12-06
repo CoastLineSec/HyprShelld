@@ -44,6 +44,7 @@ qt_add_qml_module(
         BarPreview.qml
         BarSettingsPage.qml
         DesktopLayoutSettingsPage.qml
+        NotificationsPage.qml
         FrameDimensionEditor.qml
         DesktopEdgesPreview.qml
         BindingEditor.qml

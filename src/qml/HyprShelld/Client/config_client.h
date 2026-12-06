@@ -29,6 +29,8 @@ class ConfigClient final : public QObject {
   Q_PROPERTY(uint barHeight READ barHeight NOTIFY barHeightChanged)
   Q_PROPERTY(bool dockEnabled READ dockEnabled NOTIFY dockEnabledChanged)
   Q_PROPERTY(bool dockSupported READ dockSupported NOTIFY dockSupportChanged)
+  Q_PROPERTY(bool notificationHistoryEnabled READ notificationHistoryEnabled NOTIFY notificationHistoryEnabledChanged)
+  Q_PROPERTY(bool notificationHistorySupported READ notificationHistorySupported NOTIFY notificationHistorySupportChanged)
   Q_PROPERTY(bool connectedFrameEnabled READ connectedFrameEnabled NOTIFY connectedFrameEnabledChanged)
   Q_PROPERTY(bool connectedFrameSupported READ connectedFrameSupported NOTIFY connectedFrameSupportChanged)
   Q_PROPERTY(uint frameRailThickness READ frameRailThickness NOTIFY frameRailThicknessChanged)
@@ -235,6 +237,8 @@ public:
   [[nodiscard]] uint barHeight() const;
   [[nodiscard]] bool dockEnabled() const;
   [[nodiscard]] bool dockSupported() const;
+  [[nodiscard]] bool notificationHistoryEnabled() const;
+  [[nodiscard]] bool notificationHistorySupported() const;
   [[nodiscard]] bool connectedFrameEnabled() const;
   [[nodiscard]] bool connectedFrameSupported() const;
   [[nodiscard]] uint frameRailThickness() const;
@@ -361,6 +365,8 @@ public:
   Q_INVOKABLE void resetBarHeight();
   Q_INVOKABLE void setDockEnabled(bool enabled);
   Q_INVOKABLE void resetDockEnabled();
+  Q_INVOKABLE void setNotificationHistoryEnabled(bool enabled);
+  Q_INVOKABLE void resetNotificationHistoryEnabled();
   Q_INVOKABLE void setConnectedFrameEnabled(bool enabled);
   Q_INVOKABLE void resetConnectedFrameEnabled();
   Q_INVOKABLE void setFrameRailThickness(uint thickness);
@@ -436,6 +442,8 @@ signals:
   void barHeightChanged();
   void dockEnabledChanged();
   void dockSupportChanged();
+  void notificationHistoryEnabledChanged();
+  void notificationHistorySupportChanged();
   void connectedFrameEnabledChanged();
   void connectedFrameSupportChanged();
   void frameRailThicknessChanged();
@@ -518,6 +526,8 @@ private:
   uint barHeight_ = 0;
   bool dockEnabled_ = false;
   bool dockSupported_ = false;
+  bool notificationHistoryEnabled_ = false;
+  bool notificationHistorySupported_ = false;
   bool connectedFrameEnabled_ = false;
   bool connectedFrameSupported_ = false;
   uint frameRailThickness_;

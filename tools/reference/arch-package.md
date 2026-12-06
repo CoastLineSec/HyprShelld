@@ -55,7 +55,22 @@ leaves the desktop’s current provider responsible for visible notifications.
 In an isolated HyprShelld session, start the
 helper with the private broker’s address and pass that same address to Bard in
 `HYPRSHELLD_NOTIFICATION_BUS_ADDRESS`. Point the test application at that
-broker with `DBUS_SESSION_BUS_ADDRESS`. Open the Notifications bell on either
+broker with `DBUS_SESSION_BUS_ADDRESS`. When the shell runs Config1 on a
+separate broker, give the helper both addresses:
+
+```sh
+hyprshelld_notificationd=/usr/lib/hyprshelld/hyprshelld-notificationd
+"$hyprshelld_notificationd" --bus-address "$notification_bus_address" \
+    --config-bus-address "$DBUS_SESSION_BUS_ADDRESS"
+```
+
+Here `notification_bus_address` is the private notification broker, and the
+launching shell's `DBUS_SESSION_BUS_ADDRESS` is the broker that hosts Config1.
+With one broker, `--bus-address` alone serves both purposes. Only the history
+preference travels over the Config1 connection. History defaults off and
+the helper clears its in-memory list if it loses the preference service.
+
+Open the Notifications bell on either
 display to read active items. The center works with a bar or connected frame.
 Dismissing an item sends `NotificationClosed` with reason 2 to its sender.
 In connected-frame mode the frame also displays the most recently

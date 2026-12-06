@@ -8,8 +8,14 @@
 
 namespace HyprShelld {
 
-NotificationBannerClient::NotificationBannerClient(QObject *parent) : QAbstractListModel(parent)
+NotificationBannerClient::NotificationBannerClient(QObject *parent) : NotificationItemModel(parent), history_(this)
 {
+    connect(this, &QAbstractItemModel::rowsInserted, this, &NotificationBannerClient::activeCountChanged);
+    connect(this, &QAbstractItemModel::rowsRemoved, this, &NotificationBannerClient::activeCountChanged);
+    connect(this, &QAbstractItemModel::modelReset, this, &NotificationBannerClient::activeCountChanged);
+    connect(&history_, &QAbstractItemModel::rowsInserted, this, &NotificationBannerClient::historyCountChanged);
+    connect(&history_, &QAbstractItemModel::rowsRemoved, this, &NotificationBannerClient::historyCountChanged);
+    connect(&history_, &QAbstractItemModel::modelReset, this, &NotificationBannerClient::historyCountChanged);
     const auto address = qEnvironmentVariable("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS");
     if (address.isEmpty())
         return;
@@ -39,6 +45,14 @@ NotificationBannerClient::NotificationBannerClient(QObject *parent) : QAbstractL
                         BannerProtocol::snapshotStarted, this, SLOT(startSnapshot(QDBusMessage)))
         && bus_.connect(BannerProtocol::server, BannerProtocol::path, BannerProtocol::renderer,
                         BannerProtocol::snapshotReady, this, SLOT(finishSnapshot(QDBusMessage)))
+        && bus_.connect(BannerProtocol::server, BannerProtocol::path, BannerProtocol::renderer,
+                        BannerProtocol::historyPolicy, this, SLOT(receiveHistoryPolicy(bool,QDBusMessage)))
+        && bus_.connect(BannerProtocol::server, BannerProtocol::path, BannerProtocol::renderer,
+                        BannerProtocol::historyAdded, this, SLOT(receiveHistoryItem(uint,QString,QString,QString,QDBusMessage)))
+        && bus_.connect(BannerProtocol::server, BannerProtocol::path, BannerProtocol::renderer,
+                        BannerProtocol::historyRemoved, this, SLOT(removeHistoryItem(uint,QDBusMessage)))
+        && bus_.connect(BannerProtocol::server, BannerProtocol::path, BannerProtocol::renderer,
+                        BannerProtocol::historyCleared, this, SLOT(receiveHistoryClear(QDBusMessage)))
         && bus_.connect({}, QStringLiteral("/org/freedesktop/DBus/Local"),
                          QStringLiteral("org.freedesktop.DBus.Local"), QStringLiteral("Disconnected"),
                          this, SLOT(clear()));
@@ -82,19 +96,19 @@ bool NotificationBannerClient::accepts(const QDBusMessage &message) const
     return ownsRenderer_ && !owner_.isEmpty() && message.service() == owner_;
 }
 
-int NotificationBannerClient::rowCount(const QModelIndex &parent) const
+int NotificationItemModel::rowCount(const QModelIndex &parent) const
 {
-    return parent.isValid() ? 0 : activeCount();
+    return parent.isValid() ? 0 : static_cast<int>(entries_.size());
 }
 
-QVariant NotificationBannerClient::data(const QModelIndex &index, int role) const
+QVariant NotificationItemModel::data(const QModelIndex &index, int role) const
 {
     if (!index.isValid() || index.column() != 0 || index.row() < 0 || index.row() >= entries_.size())
         return {};
     const auto &entry = entries_.at(index.row());
     switch (role) {
     case EntryId: return entry.id;
-    case EntryKey: return keyForId(entry.id);
+    case EntryKey: return entry.key;
     case EntryAppName: return entry.app;
     case EntrySummary: return entry.summary;
     case EntryBody: return entry.body;
@@ -102,13 +116,13 @@ QVariant NotificationBannerClient::data(const QModelIndex &index, int role) cons
     }
 }
 
-QHash<int, QByteArray> NotificationBannerClient::roleNames() const
+QHash<int, QByteArray> NotificationItemModel::roleNames() const
 {
     return {{EntryId, "entryId"}, {EntryKey, "entryKey"}, {EntryAppName, "entryAppName"},
             {EntrySummary, "entrySummary"}, {EntryBody, "entryBody"}};
 }
 
-int NotificationBannerClient::rowForId(quint32 id) const
+int NotificationItemModel::rowForId(quint32 id) const
 {
     for (int row = 0; row < entries_.size(); ++row) {
         if (entries_.at(row).id == id)
@@ -140,31 +154,83 @@ void NotificationBannerClient::dismissNotification(const QString &entryKey)
 void NotificationBannerClient::receiveItem(quint32 id, const QString &app, const QString &summary,
                                           const QString &body, const QDBusMessage &message)
 {
-    if (!accepts(message) || !id)
-        return;
+    if (accepts(message) && id)
+        upsert(id, keyForId(id), app, summary, body);
+}
+
+void NotificationItemModel::upsert(quint32 id, const QString &key, const QString &app,
+                                   const QString &summary, const QString &body)
+{
     const int row = rowForId(id);
     if (row >= 0) {
-        entries_[row] = {id, app, summary, body};
+        entries_[row] = {id, key, app, summary, body};
         emit dataChanged(index(row), index(row), {EntryAppName, EntrySummary, EntryBody});
         return;
     }
     beginInsertRows({}, 0, 0);
-    entries_.prepend({id, app, summary, body});
+    entries_.prepend({id, key, app, summary, body});
     endInsertRows();
-    emit activeCountChanged();
 }
 
 void NotificationBannerClient::removeItem(quint32 id, const QDBusMessage &message)
 {
-    if (!accepts(message))
-        return;
+    if (accepts(message))
+        remove(id);
+}
+
+void NotificationItemModel::remove(quint32 id)
+{
     const int row = rowForId(id);
     if (row < 0)
         return;
     beginRemoveRows({}, row, row);
     entries_.removeAt(row);
     endRemoveRows();
-    emit activeCountChanged();
+}
+
+void NotificationBannerClient::clearHistory()
+{
+    if (!available_ || !historyEnabled_ || !ownsRenderer_)
+        return;
+    auto request = QDBusMessage::createMethodCall(owner_, BannerProtocol::controlPath,
+                                                  BannerProtocol::control, BannerProtocol::clearHistory);
+    request.setAutoStartService(false);
+    bus_.asyncCall(request);
+}
+
+void NotificationBannerClient::setHistoryEnabled(bool enabled)
+{
+    if (historyEnabled_ == enabled)
+        return;
+    historyEnabled_ = enabled;
+    if (!enabled)
+        history_.resetEntries();
+    emit historyEnabledChanged();
+}
+
+void NotificationBannerClient::receiveHistoryPolicy(bool enabled, const QDBusMessage &message)
+{
+    if (accepts(message))
+        setHistoryEnabled(enabled);
+}
+
+void NotificationBannerClient::receiveHistoryItem(quint32 id, const QString &app, const QString &summary,
+                                                 const QString &body, const QDBusMessage &message)
+{
+    if (accepts(message) && historyEnabled_ && id)
+        history_.upsert(id, keyForId(id), app, summary, body);
+}
+
+void NotificationBannerClient::removeHistoryItem(quint32 id, const QDBusMessage &message)
+{
+    if (accepts(message))
+        history_.remove(id);
+}
+
+void NotificationBannerClient::receiveHistoryClear(const QDBusMessage &message)
+{
+    if (accepts(message))
+        history_.resetEntries();
 }
 
 void NotificationBannerClient::startSnapshot(const QDBusMessage &message)
@@ -187,12 +253,17 @@ void NotificationBannerClient::clearEntries()
         available_ = false;
         emit availableChanged();
     }
+    setHistoryEnabled(false);
+    resetEntries();
+}
+
+void NotificationItemModel::resetEntries()
+{
     if (entries_.isEmpty())
         return;
     beginResetModel();
     entries_.clear();
     endResetModel();
-    emit activeCountChanged();
 }
 
 void NotificationBannerClient::clear()

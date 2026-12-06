@@ -358,6 +358,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/BarPreview.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarSettingsPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/DesktopLayoutSettingsPage.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/NotificationsPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/FrameDimensionEditor.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/DesktopEdgesPreview.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BindingEditor.qml"

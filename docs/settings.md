@@ -28,6 +28,7 @@ hyprshelld-settings --route settings.searchd
 hyprshelld-settings --route settings.appearance.colors --anchor colors
 hyprshelld-settings --route settings.wallpaper
 hyprshelld-settings --route settings.frame
+hyprshelld-settings --route settings.notifications
 hyprshelld-settings --route settings.time
 hyprshelld-settings --route settings.online-accounts
 hyprshelld-settings --route settings.lock-login
@@ -48,6 +49,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | Bar size, shared borders, spacing, workspace-switcher labels and icons | **Bar** |
 | Show the Settings launcher at the bottom of each display | **Dock** |
 | Join the bar and optional dock around each display | **Frame** |
+| Keep expired notifications in memory for this session | **Notifications → Session history** |
 | Shared 12/24-hour format, region, 12-hour leading zero and AM/PM, and seconds | **Time** |
 | Account sign-in, Calendar sharing, Email endpoint checks, WebDAV Files checks, secure retention and local removal | **[Online Accounts](online-accounts.md)** |
 | Shared lock/login layout, manual/automatic locking, login appearance sharing and next-boot login selection | **Lock & Login** |

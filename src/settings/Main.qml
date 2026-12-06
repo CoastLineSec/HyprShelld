@@ -330,6 +330,7 @@ ApplicationWindow {
                 return false;
             root.currentPage = "time";
             return true;
+        case "notifications":
         case "dock":
         case "frame":
             if (anchor.length !== 0) return false;
@@ -484,8 +485,9 @@ ApplicationWindow {
             return timeNavigationItem;
         if (page === "lock-login")
             return lockLoginNavigationItem;
-        if (page === "dock" || page === "frame")
-            return layoutNavigation.itemAt(page === "dock" ? 0 : 1);
+        const layoutIndex = layoutNavigation.model.indexOf(page);
+        if (layoutIndex >= 0)
+            return layoutNavigation.itemAt(layoutIndex);
         if (page === "bar")
             return barNavigationItem;
         if (page === "launcher")
@@ -1004,7 +1006,7 @@ ApplicationWindow {
 
                         Repeater {
                             id: layoutNavigation
-                            model: ["dock", "frame"]
+                            model: ["dock", "frame", "notifications"]
                             delegate: ItemDelegate {
                                 id: layoutItem
                                 required property string modelData
@@ -1019,7 +1021,9 @@ ApplicationWindow {
                                 leftPadding: 18
                                 rightPadding: 12
                                 Accessible.role: Accessible.PageTab
-                                Accessible.name: modelData === "frame" ? qsTr("Frame settings") : qsTr("Dock settings")
+                                readonly property string pageTitle: modelData === "notifications" ? qsTr("Notifications")
+                                    : modelData === "frame" ? qsTr("Frame") : qsTr("Dock")
+                                Accessible.name: qsTr("%1 settings").arg(pageTitle)
                                 Accessible.checked: checked
                                 onClicked: root.currentPage = modelData
                                 background: Rectangle {
@@ -1052,6 +1056,16 @@ ApplicationWindow {
                                             border.color: root.palette.text
                                             border.width: layoutItem.modelData === "frame" ? 2 : 1
                                             Rectangle {
+                                                visible: layoutItem.modelData === "notifications"
+                                                anchors.top: parent.top
+                                                anchors.right: parent.right
+                                                anchors.margins: -2
+                                                width: 7
+                                                height: 7
+                                                radius: 4
+                                                color: root.palette.highlight
+                                            }
+                                            Rectangle {
                                                 anchors.horizontalCenter: parent.horizontalCenter
                                                 anchors.bottom: parent.bottom
                                                 anchors.bottomMargin: 3
@@ -1065,7 +1079,7 @@ ApplicationWindow {
                                     }
                                     Label {
                                         Layout.fillWidth: true
-                                        text: layoutItem.modelData === "frame" ? qsTr("Frame") : qsTr("Dock")
+                                        text: layoutItem.pageTitle
                                         color: root.palette.text
                                         font.pixelSize: 14
                                         font.weight: layoutItem.checked ? Font.DemiBold : Font.Normal
@@ -2481,6 +2495,7 @@ ApplicationWindow {
 
         ColumnLayout {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             Layout.fillHeight: true
             spacing: 0
 
@@ -2531,8 +2546,9 @@ ApplicationWindow {
 
             StackLayout {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 Layout.fillHeight: true
-                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : root.currentPage === "online-accounts" ? 16 : (root.currentPage === "dock" || root.currentPage === "frame") ? 17 : 0
+                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : root.currentPage === "online-accounts" ? 16 : (root.currentPage === "dock" || root.currentPage === "frame") ? 17 : root.currentPage === "notifications" ? 18 : 0
 
                 BarSettingsPage {
                     id: barPage
@@ -3611,6 +3627,17 @@ ApplicationWindow {
                         else
                             ConfigClient.resetDockEnabled();
                     }
+                }
+
+                NotificationsPage {
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                    historyEnabled: ConfigClient.notificationHistoryEnabled
+                    serviceAvailable: ConfigClient.available
+                    historySupported: ConfigClient.notificationHistorySupported
+                    busy: ConfigClient.busy
+                    errorText: ConfigClient.lastErrorOperation === "notification-history-enabled"
+                        ? ConfigClient.lastErrorMessage : ""
+                    onHistoryRequested: enabled => ConfigClient.setNotificationHistoryEnabled(enabled)
                 }
             }
         }

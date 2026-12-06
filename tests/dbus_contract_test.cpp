@@ -231,6 +231,9 @@ private slots:
             QStringLiteral("property=DockEnabled:b:read"),
             QStringLiteral("annotation=property:DockEnabled:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=NotificationHistoryEnabled:b:read"),
+            QStringLiteral("annotation=property:NotificationHistoryEnabled:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
             QStringLiteral("property=ConnectedFrameEnabled:b:read"),
             QStringLiteral("annotation=property:ConnectedFrameEnabled:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
@@ -488,6 +491,11 @@ private slots:
             QStringLiteral("arg=method:SetDockEnabled:revision:t:out"),
             QStringLiteral("method=ResetDockEnabled"),
             QStringLiteral("arg=method:ResetDockEnabled:revision:t:out"),
+            QStringLiteral("method=SetNotificationHistoryEnabled"),
+            QStringLiteral("arg=method:SetNotificationHistoryEnabled:enabled:b:in"),
+            QStringLiteral("arg=method:SetNotificationHistoryEnabled:revision:t:out"),
+            QStringLiteral("method=ResetNotificationHistoryEnabled"),
+            QStringLiteral("arg=method:ResetNotificationHistoryEnabled:revision:t:out"),
             QStringLiteral("method=SetConnectedFrameEnabled"),
             QStringLiteral("arg=method:SetConnectedFrameEnabled:enabled:b:in"),
             QStringLiteral("arg=method:SetConnectedFrameEnabled:revision:t:out"),

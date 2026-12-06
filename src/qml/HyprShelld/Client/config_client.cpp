@@ -178,6 +178,8 @@ QVariantList ConfigClient::recentColors() const { return recentColors_; }
 uint ConfigClient::barHeight() const { return barHeight_; }
 bool ConfigClient::dockEnabled() const { return dockEnabled_; }
 bool ConfigClient::dockSupported() const { return available_ && dockSupported_; }
+bool ConfigClient::notificationHistoryEnabled() const { return notificationHistoryEnabled_; }
+bool ConfigClient::notificationHistorySupported() const { return available_ && notificationHistorySupported_; }
 bool ConfigClient::connectedFrameEnabled() const { return connectedFrameEnabled_; }
 bool ConfigClient::connectedFrameSupported() const { return available_ && connectedFrameSupported_; }
 uint ConfigClient::frameRailThickness() const { return frameRailThickness_; }
@@ -468,6 +470,24 @@ void ConfigClient::resetDockEnabled() {
     return;
   }
   beginMutation(interface_->ResetDockEnabled(), QStringLiteral("dock-enabled"));
+}
+
+void ConfigClient::setNotificationHistoryEnabled(bool enabled) {
+  if (!notificationHistorySupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Notification history settings are unavailable"), QStringLiteral("notification-history-enabled"));
+    return;
+  }
+  beginMutation(interface_->SetNotificationHistoryEnabled(enabled), QStringLiteral("notification-history-enabled"));
+}
+
+void ConfigClient::resetNotificationHistoryEnabled() {
+  if (!notificationHistorySupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Notification history settings are unavailable"), QStringLiteral("notification-history-enabled"));
+    return;
+  }
+  beginMutation(interface_->ResetNotificationHistoryEnabled(), QStringLiteral("notification-history-enabled"));
 }
 
 void ConfigClient::setConnectedFrameEnabled(bool enabled) {
@@ -1414,6 +1434,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   }
   if ((properties.contains(QStringLiteral("BarHeight")) ||
        properties.contains(QStringLiteral("DockEnabled")) ||
+       properties.contains(QStringLiteral("NotificationHistoryEnabled")) ||
        properties.contains(QStringLiteral("ConnectedFrameEnabled")) ||
        properties.contains(QStringLiteral("FrameRailThickness")) ||
        properties.contains(QStringLiteral("FrameInnerRadius")) ||
@@ -1445,6 +1466,17 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   } else if (requireComplete) {
     nextDockEnabled = false;
     nextDockSupported = false;
+  }
+  bool nextNotificationHistoryEnabled = notificationHistoryEnabled_;
+  bool nextNotificationHistorySupported = notificationHistorySupported_;
+  const auto notificationHistory = properties.constFind(QStringLiteral("NotificationHistoryEnabled"));
+  if (notificationHistory != properties.cend()) {
+    if (notificationHistory->metaType().id() != QMetaType::Bool) return false;
+    nextNotificationHistoryEnabled = notificationHistory->toBool();
+    nextNotificationHistorySupported = true;
+  } else if (requireComplete) {
+    nextNotificationHistoryEnabled = false;
+    nextNotificationHistorySupported = false;
   }
   bool nextConnectedFrameEnabled = connectedFrameEnabled_;
   bool nextConnectedFrameSupported = connectedFrameSupported_;
@@ -2104,6 +2136,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   const auto barHeightChanged = nextBarHeight != barHeight_;
   const bool dockChanged = nextDockEnabled != dockEnabled_;
   const bool dockSupportDidChange = nextDockSupported != dockSupported_;
+  const bool notificationHistoryChanged = nextNotificationHistoryEnabled != notificationHistoryEnabled_;
+  const bool notificationHistorySupportDidChange = nextNotificationHistorySupported != notificationHistorySupported_;
   const bool connectedFrameChanged = nextConnectedFrameEnabled != connectedFrameEnabled_;
   const bool connectedFrameSupportDidChange = nextConnectedFrameSupported != connectedFrameSupported_;
   const bool thicknessChanged = nextFrameRailThickness != frameRailThickness_;
@@ -2222,6 +2256,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
        (nextRevision == revision_ &&
         (barHeightChanged || sharedBorderChanged || sharedSpacingChanged ||
          (dockSupported_ && nextDockSupported && dockChanged) ||
+         (notificationHistorySupported_ && nextNotificationHistorySupported && notificationHistoryChanged) ||
          (connectedFrameSupported_ && nextConnectedFrameSupported && connectedFrameChanged) ||
          (frameRailThicknessSupported_ && nextFrameRailThicknessSupported && thicknessChanged) ||
          (frameInnerRadiusSupported_ && nextFrameInnerRadiusSupported && radiusChanged) ||
@@ -2242,6 +2277,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   barHeight_ = nextBarHeight;
   dockEnabled_ = nextDockEnabled;
   dockSupported_ = nextDockSupported;
+  notificationHistoryEnabled_ = nextNotificationHistoryEnabled;
+  notificationHistorySupported_ = nextNotificationHistorySupported;
   connectedFrameEnabled_ = nextConnectedFrameEnabled;
   connectedFrameSupported_ = nextConnectedFrameSupported;
   frameRailThickness_ = nextFrameRailThickness;
@@ -2348,6 +2385,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
 
   if (dockChanged) emit dockEnabledChanged();
   if (dockSupportDidChange && available_) emit dockSupportChanged();
+  if (notificationHistoryChanged) emit notificationHistoryEnabledChanged();
+  if (notificationHistorySupportDidChange && available_) emit notificationHistorySupportChanged();
   if (connectedFrameChanged) emit connectedFrameEnabledChanged();
   if (connectedFrameSupportDidChange && available_) emit connectedFrameSupportChanged();
   if (thicknessChanged) emit frameRailThicknessChanged();
@@ -2514,6 +2553,7 @@ void ConfigClient::setAvailable(bool available) {
   if (lockLoginSettingsSupported_) emit lockLoginSettingsChanged();
   if (idleLockSettingsSupported_) emit idleLockSettingsChanged();
   if (dockSupported_) emit dockSupportChanged();
+  if (notificationHistorySupported_) emit notificationHistorySupportChanged();
   if (connectedFrameSupported_) emit connectedFrameSupportChanged();
   if (frameRailThicknessSupported_) emit frameRailThicknessSupportChanged();
   if (frameInnerRadiusSupported_) emit frameInnerRadiusSupportChanged();

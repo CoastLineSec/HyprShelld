@@ -8,7 +8,20 @@ FocusScope {
 
     required property var entries
     required property bool available
+    property var historyEntries: null
+    property bool historyEnabled: false
+    readonly property bool canShowHistory: available && historyEnabled
+    property bool showingHistory: false
 
+    onCanShowHistoryChanged: {
+        if (!canShowHistory && showingHistory) {
+            showingHistory = false;
+            if (activeFocus)
+                closeButton.forceActiveFocus();
+        }
+    }
+
+    signal clearHistoryRequested()
     signal dismissRequested(string key)
     signal closeRequested()
 
@@ -18,11 +31,12 @@ FocusScope {
     clip: true
     Keys.onEscapePressed: closeRequested()
 
-    component CloseButton: AbstractButton {
+    component ActionButton: AbstractButton {
         id: button
 
-        required property string actionName
-        width: 30
+        property string actionName: text
+        text: "×"
+        width: Math.max(30, label.implicitWidth + 12)
         height: 30
         padding: 0
         hoverEnabled: true
@@ -30,12 +44,15 @@ FocusScope {
         Keys.onReturnPressed: click()
         Keys.onEnterPressed: click()
         contentItem: Text {
-            text: "×"
+            id: label
+            text: button.text
+            textFormat: Text.PlainText
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
             font.family: ShellTheme.fontFamily
-            font.pixelSize: 21
-            color: ShellTheme.onSurface
+            font.pixelSize: button.text === "×" ? 21 : 13
+            color: !button.enabled ? ShellTheme.onSurfaceDisabled
+                : button.text === "×" ? ShellTheme.onSurface : ShellTheme.primary
         }
         background: Rectangle {
             radius: 7
@@ -51,8 +68,9 @@ FocusScope {
         anchors { top: parent.top; left: parent.left; right: parent.right; margins: 12 }
         height: Math.min(30, Math.max(0, root.height - 24))
         Text {
-            anchors { left: parent.left; right: closeButton.left; rightMargin: 6; verticalCenter: parent.verticalCenter }
-            text: qsTr("Notifications")
+            anchors { left: parent.left; verticalCenter: parent.verticalCenter }
+            width: Math.max(0, actions.x - 6)
+            text: root.showingHistory ? qsTr("Session history") : qsTr("Notifications")
             font.family: ShellTheme.fontFamily
             font.weight: Font.DemiBold
             font.pixelSize: 17
@@ -60,26 +78,60 @@ FocusScope {
             elide: Text.ElideRight
             Accessible.role: Accessible.Heading
         }
-        CloseButton {
-            id: closeButton
+        Row {
+            id: actions
 
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-            objectName: "closeNotificationCenter"
-            actionName: qsTr("Close notification center")
-            focus: true
-            KeyNavigation.tab: list.visible ? list : closeButton
-            KeyNavigation.backtab: list.visible ? list : closeButton
-            onClicked: root.closeRequested()
+            spacing: 2
+            ActionButton {
+                id: historyButton
+
+                objectName: "notificationHistoryButton"
+                visible: root.canShowHistory
+                text: root.showingHistory ? qsTr("Active") : qsTr("History")
+                actionName: root.showingHistory ? qsTr("Show active notifications") : qsTr("Show session history")
+                KeyNavigation.tab: clearButton.enabled && clearButton.visible ? clearButton : list.visible ? list : closeButton
+                KeyNavigation.backtab: closeButton
+                onClicked: {
+                    root.showingHistory = !root.showingHistory;
+                    forceActiveFocus();
+                }
+            }
+            ActionButton {
+                id: clearButton
+
+                objectName: "clearNotificationHistory"
+                text: qsTr("Clear")
+                actionName: qsTr("Clear notification history")
+                visible: root.showingHistory
+                enabled: visible && list.count > 0
+                KeyNavigation.tab: list.visible ? list : closeButton
+                KeyNavigation.backtab: historyButton
+                onClicked: {
+                    historyButton.forceActiveFocus();
+                    root.clearHistoryRequested();
+                }
+            }
+            ActionButton {
+                id: closeButton
+
+                objectName: "closeNotificationCenter"
+                actionName: qsTr("Close notification center")
+                focus: true
+                KeyNavigation.tab: historyButton.visible ? historyButton : list.visible ? list : closeButton
+                KeyNavigation.backtab: list.visible ? list : historyButton.visible ? historyButton : closeButton
+                onClicked: root.closeRequested()
+            }
         }
     }
 
     ListView {
         id: list
 
-        objectName: "activeNotificationList"
+        objectName: root.showingHistory ? "notificationHistoryList" : "activeNotificationList"
         anchors { top: centerHeading.bottom; topMargin: 6; left: parent.left; leftMargin: 12
             right: parent.right; rightMargin: 12; bottom: parent.bottom; bottomMargin: 12 }
-        model: root.entries
+        model: root.showingHistory ? root.historyEntries : root.entries
         visible: root.available && count > 0
         clip: true
         spacing: 2
@@ -88,13 +140,21 @@ FocusScope {
         keyNavigationWraps: false
         activeFocusOnTab: visible
         Accessible.role: Accessible.List
-        Accessible.name: qsTr("Active notifications")
-        Accessible.description: qsTr("Use the arrow keys to select a notification and Delete to dismiss it.")
+        Accessible.name: root.showingHistory ? qsTr("Notification history") : qsTr("Active notifications")
+        Accessible.description: root.showingHistory ? qsTr("Use the arrow keys to read notification history.")
+            : qsTr("Use the arrow keys to select a notification and Delete to dismiss it.")
         KeyNavigation.tab: closeButton
-        KeyNavigation.backtab: closeButton
+        KeyNavigation.backtab: clearButton.enabled && clearButton.visible ? clearButton
+            : historyButton.visible ? historyButton : closeButton
+
+        // Swapping to an empty model leaves the current index unset when its first row arrives.
+        onCountChanged: {
+            if (count > 0 && currentIndex < 0)
+                currentIndex = 0;
+        }
 
         function requestDismiss(row: NoticeRow) {
-            if (!root.available || !row || !row.entryKey.length)
+            if (!root.available || root.showingHistory || !row || !row.entryKey.length)
                 return;
             // Keep keyboard focus on a surviving object even if this request
             // synchronously removes the delegate or lands on the final row.
@@ -112,10 +172,14 @@ FocusScope {
                 event.accepted = true;
             }
         }
-        Keys.onDeletePressed: requestDismiss(currentItem as NoticeRow)
+        Keys.onDeletePressed: event => {
+            event.accepted = !root.showingHistory;
+            if (event.accepted)
+                requestDismiss(currentItem as NoticeRow);
+        }
         onVisibleChanged: {
             if (!visible && root.activeFocus)
-                closeButton.forceActiveFocus();
+                (root.showingHistory ? historyButton : closeButton).forceActiveFocus();
         }
 
         ScrollBar.vertical: ScrollBar {
@@ -135,8 +199,8 @@ FocusScope {
         required property string entryAppName
         required property string entrySummary
         required property string entryBody
-        objectName: "notificationRow-" + entryKey
-        height: Math.max(details.implicitHeight, dismiss.height) + 12
+        objectName: (root.showingHistory ? "notificationHistoryRow-" : "notificationRow-") + entryKey
+        height: Math.max(details.implicitHeight, dismiss.visible ? dismiss.height : 0) + 12
         Accessible.role: Accessible.ListItem
         Accessible.name: [entryAppName, entrySummary, entryBody].filter(part => part.length).join(". ")
 
@@ -149,7 +213,7 @@ FocusScope {
         }
         Column {
             id: details
-            anchors { left: parent.left; leftMargin: 10; right: dismiss.left; rightMargin: 4; top: parent.top; topMargin: 6 }
+            anchors { left: parent.left; leftMargin: 10; right: dismiss.visible ? dismiss.left : parent.right; rightMargin: dismiss.visible ? 4 : 10; top: parent.top; topMargin: 6 }
             spacing: 2
 
             Text {
@@ -187,8 +251,9 @@ FocusScope {
                 visible: text.length > 0
             }
         }
-        CloseButton {
+        ActionButton {
             id: dismiss
+            visible: !root.showingHistory
 
             anchors { top: parent.top; right: parent.right; margins: 6 }
             objectName: "dismissNotification-" + row.entryKey
@@ -202,7 +267,8 @@ FocusScope {
         objectName: "notificationCenterState"
         anchors { top: centerHeading.bottom; left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12 }
         visible: !list.visible
-        text: root.available ? qsTr("No active notifications") : qsTr("Notifications unavailable")
+        text: !root.available ? qsTr("Notifications unavailable")
+            : root.showingHistory ? qsTr("No notification history") : qsTr("No active notifications")
         textFormat: Text.PlainText
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter

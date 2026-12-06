@@ -3883,6 +3883,76 @@ TestCase {
         }
     }
 
+    Component {
+        id: notificationPreferences
+        Window {
+            width: 520
+            height: 390
+            visible: true
+            property alias page: preferencesPage
+            Settings.NotificationsPage {
+                id: preferencesPage
+                anchors.fill: parent
+                historyEnabled: false
+                historySupported: true
+                serviceAvailable: true
+                busy: false
+            }
+        }
+    }
+
+    function test_notificationHistoryControl() {
+        const main = createTemporaryObject(mainComponent, this);
+        verify(main !== null);
+        verify(!main.openSettingsRoute("notifications", "invalid"));
+        verify(main.openSettingsRoute("notifications", ""));
+        compare(main.currentPage, "notifications");
+        verify(findChild(main, "notificationsPage") !== null);
+        compare(main.navigationItem("notifications").objectName, "notificationsNavigationItem");
+        const fixture = createTemporaryObject(notificationPreferences, this);
+        verify(fixture !== null);
+        const page = fixture.page;
+        const toggle = findChild(page, "notificationHistorySwitch");
+        verify(toggle !== null);
+        for (const windowWidth of [1534, 620, 825]) {
+            main.width = windowWidth;
+            const actual = findChild(main, "notificationHistorySwitch");
+            tryVerify(() => {
+                const bounds = actual.indicator.mapToItem(main.contentItem, 0, 0,
+                    actual.indicator.width, actual.indicator.height);
+                return bounds.x >= main.sidebarWidth && bounds.x + bounds.width <= main.width - 24;
+            });
+        }
+        verify(!toggle.checked && toggle.enabled);
+        let requests = [];
+        page.historyRequested.connect(enabled => requests.push(enabled));
+        waitForRendering(toggle);
+        const title = toggle.contentItem;
+        const titlePoint = title.mapToItem(toggle, 10, title.height / 2);
+        mouseClick(toggle, titlePoint.x, titlePoint.y);
+        compare(requests, [true]);
+        compare(toggle.checked, false);
+        page.historyEnabled = true;
+        compare(toggle.checked, true);
+        const indicator = toggle.indicator;
+        const knob = indicator.mapToItem(toggle, indicator.width / 2, indicator.height / 2);
+        mouseClick(toggle, knob.x, knob.y);
+        compare(requests, [true, false]);
+        toggle.forceActiveFocus();
+        keyClick(Qt.Key_Space);
+        compare(requests, [true, false, false]);
+        page.busy = true;
+        verify(!toggle.enabled);
+        mouseClick(toggle, titlePoint.x, titlePoint.y);
+        compare(requests.length, 3);
+        page.busy = false;
+        page.historySupported = false;
+        verify(!toggle.enabled);
+        page.historySupported = true;
+        page.serviceAvailable = false;
+        verify(!toggle.enabled);
+    }
+
     function test_dockControlReflectsTheSavedValueAndReset() {
         const window = createTemporaryObject(dockPageComponent, this);
         verify(window !== null);
