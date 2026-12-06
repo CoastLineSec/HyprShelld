@@ -101,6 +101,7 @@ ConfigClient::ConfigClient(QObject *parent)
 ConfigClient::ConfigClient(QDBusConnection connection, QObject *parent)
     : QObject(parent), connection_(std::move(connection)),
       barHeight_(ConfigValues::defaultBarHeight),
+      frameRailThickness_(ConfigValues::defaultFrameRailThickness),
       barAttachmentMode_(ConfigValues::automaticBarAttachmentMode),
       shellBorderEnabled_(ConfigValues::defaultShellBorderEnabled),
       shellBorderWidth_(ConfigValues::defaultShellBorderWidth),
@@ -178,6 +179,11 @@ bool ConfigClient::dockEnabled() const { return dockEnabled_; }
 bool ConfigClient::dockSupported() const { return available_ && dockSupported_; }
 bool ConfigClient::connectedFrameEnabled() const { return connectedFrameEnabled_; }
 bool ConfigClient::connectedFrameSupported() const { return available_ && connectedFrameSupported_; }
+uint ConfigClient::frameRailThickness() const { return frameRailThickness_; }
+bool ConfigClient::frameRailThicknessSupported() const { return available_ && frameRailThicknessSupported_; }
+uint ConfigClient::minimumFrameRailThickness() const { return ConfigValues::minimumFrameRailThickness; }
+uint ConfigClient::maximumFrameRailThickness() const { return ConfigValues::maximumFrameRailThickness; }
+uint ConfigClient::defaultFrameRailThickness() const { return ConfigValues::defaultFrameRailThickness; }
 QString ConfigClient::barAttachmentMode() const { return barAttachmentMode_; }
 bool ConfigClient::barAttachmentModeSupported() const {
   return available_ && barAttachmentModeSupported_;
@@ -474,6 +480,24 @@ void ConfigClient::resetConnectedFrameEnabled() {
     return;
   }
   beginMutation(interface_->ResetConnectedFrameEnabled(), QStringLiteral("connected-frame-enabled"));
+}
+
+void ConfigClient::setFrameRailThickness(uint thickness) {
+  if (!frameRailThicknessSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Frame rail thickness is unavailable"), QStringLiteral("frame-rail-thickness"));
+    return;
+  }
+  beginMutation(interface_->SetFrameRailThickness(thickness), QStringLiteral("frame-rail-thickness"));
+}
+
+void ConfigClient::resetFrameRailThickness() {
+  if (!frameRailThicknessSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Frame rail thickness is unavailable"), QStringLiteral("frame-rail-thickness"));
+    return;
+  }
+  beginMutation(interface_->ResetFrameRailThickness(), QStringLiteral("frame-rail-thickness"));
 }
 
 void ConfigClient::setBarAttachmentMode(const QString &mode) {
@@ -1367,6 +1391,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if ((properties.contains(QStringLiteral("BarHeight")) ||
        properties.contains(QStringLiteral("DockEnabled")) ||
        properties.contains(QStringLiteral("ConnectedFrameEnabled")) ||
+       properties.contains(QStringLiteral("FrameRailThickness")) ||
        properties.contains(QStringLiteral("BarAttachmentMode")) ||
        sharedBorderSupplied || sharedSpacingSupplied ||
        properties.contains(QStringLiteral("AppearanceMode")) ||
@@ -1406,6 +1431,20 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   } else if (requireComplete) {
     nextConnectedFrameEnabled = false;
     nextConnectedFrameSupported = false;
+  }
+  auto nextFrameRailThickness = frameRailThickness_;
+  bool nextFrameRailThicknessSupported = frameRailThicknessSupported_;
+  const auto thickness = properties.constFind(QStringLiteral("FrameRailThickness"));
+  if (thickness != properties.cend()) {
+    if (thickness->metaType().id() != QMetaType::UInt ||
+        !ConfigValues::isValidFrameRailThickness(thickness->toUInt())) {
+      return false;
+    }
+    nextFrameRailThickness = thickness->toUInt();
+    nextFrameRailThicknessSupported = true;
+  } else if (requireComplete) {
+    nextFrameRailThickness = ConfigValues::defaultFrameRailThickness;
+    nextFrameRailThicknessSupported = false;
   }
   auto nextBarAttachmentMode = barAttachmentMode_;
   auto nextBarAttachmentModeSupported = barAttachmentModeSupported_;
@@ -2028,6 +2067,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   const bool dockSupportDidChange = nextDockSupported != dockSupported_;
   const bool connectedFrameChanged = nextConnectedFrameEnabled != connectedFrameEnabled_;
   const bool connectedFrameSupportDidChange = nextConnectedFrameSupported != connectedFrameSupported_;
+  const bool thicknessChanged = nextFrameRailThickness != frameRailThickness_;
+  const bool thicknessSupportChanged = nextFrameRailThicknessSupported != frameRailThicknessSupported_;
   const bool attachmentChanged = nextBarAttachmentMode != barAttachmentMode_;
   const bool attachmentSupportChanged = nextBarAttachmentModeSupported != barAttachmentModeSupported_;
   const auto typographyValueChanged = nextFontFamily != fontFamily_ || nextIconTheme != iconTheme_;
@@ -2141,6 +2182,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
         (barHeightChanged || sharedBorderChanged || sharedSpacingChanged ||
          (dockSupported_ && nextDockSupported && dockChanged) ||
          (connectedFrameSupported_ && nextConnectedFrameSupported && connectedFrameChanged) ||
+         (frameRailThicknessSupported_ && nextFrameRailThicknessSupported && thicknessChanged) ||
          (barAttachmentModeSupported_ && nextBarAttachmentModeSupported && attachmentChanged) ||
          appearanceModeChanged || appearanceAutomationChanged ||
          nightLightChanged || launcherFavoritesChanged ||
@@ -2160,6 +2202,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   dockSupported_ = nextDockSupported;
   connectedFrameEnabled_ = nextConnectedFrameEnabled;
   connectedFrameSupported_ = nextConnectedFrameSupported;
+  frameRailThickness_ = nextFrameRailThickness;
+  frameRailThicknessSupported_ = nextFrameRailThicknessSupported;
   barAttachmentMode_ = nextBarAttachmentMode;
   barAttachmentModeSupported_ = nextBarAttachmentModeSupported;
   fontFamily_ = nextFontFamily;
@@ -2262,6 +2306,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if (dockSupportDidChange && available_) emit dockSupportChanged();
   if (connectedFrameChanged) emit connectedFrameEnabledChanged();
   if (connectedFrameSupportDidChange && available_) emit connectedFrameSupportChanged();
+  if (thicknessChanged) emit frameRailThicknessChanged();
+  if (thicknessSupportChanged && available_) emit frameRailThicknessSupportChanged();
   if (attachmentChanged) emit barAttachmentModeChanged();
   if (attachmentSupportChanged && available_) emit barAttachmentModeSupportChanged();
   if (barHeightChanged) {
@@ -2346,7 +2392,8 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
             const auto attachmentMutation = operation == QStringLiteral("bar-attachment-mode");
             const auto dockMutation = operation == QStringLiteral("dock-enabled");
             const auto connectedFrameMutation = operation == QStringLiteral("connected-frame-enabled");
-            const auto ownerChanged = (connectedFrameMutation || dockMutation || attachmentMutation ||
+            const auto thicknessMutation = operation == QStringLiteral("frame-rail-thickness");
+            const auto ownerChanged = (thicknessMutation || connectedFrameMutation || dockMutation || attachmentMutation ||
                                        wallpaperMutation ||
                                        colorsMutation || recentMutation || timeMutation ||
                                        typographyMutation || lockLoginMutation || idleLockMutation) &&
@@ -2420,6 +2467,7 @@ void ConfigClient::setAvailable(bool available) {
   if (idleLockSettingsSupported_) emit idleLockSettingsChanged();
   if (dockSupported_) emit dockSupportChanged();
   if (connectedFrameSupported_) emit connectedFrameSupportChanged();
+  if (frameRailThicknessSupported_) emit frameRailThicknessSupportChanged();
   if (barAttachmentModeSupported_) emit barAttachmentModeSupportChanged();
 
   if (available_) {

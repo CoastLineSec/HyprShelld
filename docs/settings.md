@@ -83,8 +83,15 @@ as soon as the choice is saved. The bar joins the top edge of every display.
 If **Dock → Show dock** is on, the Settings launcher joins the bottom rail.
 With the dock off, a slim rail leaves more room for windows.
 
-The choice carries over to the next session. Switch it off or choose
-**Reset** to return to the bar placement and dock visibility you already set.
+Use **Rail thickness** to set the width from 2 to 100 logical pixels. The
+preview follows the slider. Release it to apply the new width on every
+display, or use the arrow keys to adjust one pixel at a time. If the rail
+is thicker than the bar, it extends below the bar. The dock stays joined
+to the bottom rail as it moves.
+
+Reset beside **Rail thickness** restores 16 pixels. Reset beside **Connected
+frame** switches the frame off and restores your bar placement and dock
+visibility. Turning the frame back on uses your saved thickness.
 
 ## Hyprland configuration
 

@@ -113,6 +113,9 @@
     <property name="ConnectedFrameEnabled" type="b" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
+    <property name="FrameRailThickness" type="u" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
     <property name="BarAttachmentMode" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
@@ -417,6 +420,14 @@
       <arg name="revision" type="t" direction="out"/>
     </method>
     <method name="ResetConnectedFrameEnabled">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+
+    <method name="SetFrameRailThickness">
+      <arg name="thickness" type="u" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ResetFrameRailThickness">
       <arg name="revision" type="t" direction="out"/>
     </method>
 

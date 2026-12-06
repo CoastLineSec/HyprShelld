@@ -12,7 +12,7 @@ PanelWindow { // qmllint disable uncreatable-type
 
     property var modelData
     readonly property bool connectedFrameEnabled: ConfigClient.connectedFrameEnabled
-    readonly property int edgeMargin: root.connectedFrameEnabled ? FrameGeometry.railThickness : 8
+    readonly property int edgeMargin: root.connectedFrameEnabled ? ConfigClient.frameRailThickness : 8
 
     screen: modelData
     color: "transparent"

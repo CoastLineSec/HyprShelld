@@ -11,6 +11,12 @@ Page {
     required property bool framePage
     required property bool dockEnabled
     required property bool connectedFrameEnabled
+    required property int railThickness
+    required property int minimumRailThickness
+    required property int maximumRailThickness
+    required property int defaultRailThickness
+    required property bool railThicknessSupported
+    property string railThicknessError: ""
     required property bool dockVisible
     required property bool serviceAvailable
     required property bool preferenceSupported
@@ -26,6 +32,8 @@ Page {
     readonly property bool savedValue: framePage ? connectedFrameEnabled : dockEnabled
     signal preferenceRequested(bool enabled)
     signal resetRequested()
+    signal railThicknessRequested(int thickness)
+    signal railThicknessResetRequested()
 
     objectName: framePage ? "frameSettingsPage" : "dockSettingsPage"
     background: Rectangle { color: ShellTheme.canvas }
@@ -95,6 +103,8 @@ Page {
                 DesktopEdgesPreview {
                     anchors.fill: parent
                     connectedFrame: root.connectedFrameEnabled
+                    railThickness: thicknessSlider.pressed && thicknessSlider.enabled
+                        ? Math.round(thicknessSlider.value) : root.railThickness
                     dockVisible: root.dockVisible
                     desktopScale: preview.desktopScale
                     renderedBarHeight: previewBar.implicitHeight
@@ -160,6 +170,96 @@ Page {
                         Layout.fillWidth: true
                         visible: root.errorText.length > 0
                         text: root.errorText
+                        textFormat: Text.PlainText
+                        color: ShellTheme.error
+                        wrapMode: Text.Wrap
+                        Accessible.role: Accessible.AlertMessage
+                    }
+                }
+            }
+
+            Frame {
+                visible: root.framePage && root.connectedFrameEnabled
+                Layout.fillWidth: true
+                Layout.leftMargin: 24
+                Layout.rightMargin: 24
+                padding: 18
+                background: Rectangle {
+                    color: ShellTheme.card
+                    border.color: ShellTheme.outline
+                    radius: 16
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 4
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label {
+                            id: thicknessLabel
+                            Layout.fillWidth: true
+                            text: qsTr("Rail thickness")
+                            color: ShellTheme.onSurface
+                        }
+                        Label {
+                            objectName: "frameRailThicknessValue"
+                            text: qsTr("%1 px").arg(Math.round(thicknessSlider.value))
+                            color: ShellTheme.onSurfaceMuted
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Slider {
+                            id: thicknessSlider
+                            objectName: "frameRailThicknessSlider"
+                            Layout.fillWidth: true
+                            implicitHeight: 44
+                            from: root.minimumRailThickness
+                            to: root.maximumRailThickness
+                            value: root.railThickness
+                            stepSize: 1
+                            snapMode: Slider.SnapAlways
+                            enabled: root.framePage && root.connectedFrameEnabled && root.serviceAvailable
+                                && root.railThicknessSupported && !root.busy
+                            Accessible.name: thicknessLabel.text
+
+                            function commit(thickness: int) {
+                                if (enabled && thickness !== root.railThickness)
+                                    root.railThicknessRequested(thickness);
+                                value = Qt.binding(() => root.railThickness);
+                            }
+                            onMoved: { if (!pressed) commit(Math.round(value)); }
+                            onPressedChanged: { if (!pressed) commit(Math.round(value)); }
+                            Keys.onPressed: event => {
+                                if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
+                                    commit(event.key === Qt.Key_Home ? from : to);
+                                    event.accepted = true;
+                                }
+                            }
+                        }
+                        Button {
+                            objectName: "resetFrameRailThickness"
+                            text: qsTr("Reset")
+                            implicitHeight: 44
+                            enabled: thicknessSlider.enabled && root.railThickness !== root.defaultRailThickness
+                            Accessible.name: qsTr("Reset rail thickness")
+                            onClicked: root.railThicknessResetRequested()
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        visible: root.serviceAvailable && !root.railThicknessSupported
+                        wrapMode: Text.Wrap
+                        text: qsTr("Update the configuration service to adjust rail thickness.")
+                        color: ShellTheme.warning
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: root.railThicknessError.length > 0
+                        text: root.railThicknessError
                         textFormat: Text.PlainText
                         color: ShellTheme.error
                         wrapMode: Text.Wrap

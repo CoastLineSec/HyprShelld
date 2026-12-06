@@ -21,7 +21,8 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 21;
+constexpr auto formatVersion = 22;
+constexpr auto connectedFrameFormatVersion = 21;
 constexpr auto dockFormatVersion = 20;
 constexpr auto barAttachmentFormatVersion = 19;
 constexpr auto idleLockFormatVersion = 18;
@@ -157,6 +158,7 @@ QByteArray serialize(
   object.insert(QStringLiteral("barAttachmentMode"), state.barAttachmentMode);
   object.insert(QStringLiteral("dockEnabled"), state.dockEnabled);
   object.insert(QStringLiteral("connectedFrameEnabled"), state.connectedFrameEnabled);
+  object.insert(QStringLiteral("frameRailThickness"), static_cast<int>(state.frameRailThickness));
   object.insert(QStringLiteral("shellBorderEnabled"), state.shellBorderEnabled);
   object.insert(QStringLiteral("shellBorderWidth"),
                 static_cast<qint64>(state.shellBorderWidth));
@@ -597,7 +599,7 @@ ReadResult readSnapshot(const QString &path) {
       version != wallpaperRotationFormatVersion && version != timePreferencesFormatVersion &&
       version != lockLoginFormatVersion && version != idleLockFormatVersion &&
       version != barAttachmentFormatVersion && version != dockFormatVersion &&
-      version != formatVersion) {
+      version != connectedFrameFormatVersion && version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -692,13 +694,21 @@ ReadResult readSnapshot(const QString &path) {
     }
     state.dockEnabled = enabled.toBool();
   }
-  if (version >= formatVersion) {
+  if (version >= connectedFrameFormatVersion) {
     const auto enabled = object.value(QStringLiteral("connectedFrameEnabled"));
     if (!enabled.isBool()) {
       return {.status = FileStatus::Damaged,
               .error = QStringLiteral("Invalid connected frame preference in %1").arg(path)};
     }
     state.connectedFrameEnabled = enabled.toBool();
+  }
+  if (version >= formatVersion) {
+    const auto thickness = object.value(QStringLiteral("frameRailThickness")).toInteger(-1);
+    if (!ConfigValues::isValidFrameRailThickness(thickness)) {
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid frame rail thickness in %1").arg(path)};
+    }
+    state.frameRailThickness = static_cast<quint32>(thickness);
   }
   state.barHeight = static_cast<quint32>(height);
   if (version == legacyFormatVersion) {
@@ -1099,6 +1109,11 @@ bool ConfigStore::persist(
     const ConfigState &current, const ConfigState &next,
     const std::optional<LegacyWorkspaceSettings> &legacyWorkspaceSettings,
     QString &error) const {
+  if (!ConfigValues::isValidFrameRailThickness(current.frameRailThickness) ||
+      !ConfigValues::isValidFrameRailThickness(next.frameRailThickness)) {
+    error = QStringLiteral("Invalid frame rail thickness");
+    return false;
+  }
   if (!ConfigValues::isValidBarAttachmentMode(current.barAttachmentMode) ||
       !ConfigValues::isValidBarAttachmentMode(next.barAttachmentMode)) {
     error = QStringLiteral("Invalid bar attachment mode");

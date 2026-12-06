@@ -691,10 +691,11 @@ private slots:
     QVERIFY(!bytesSeenAtSignal_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.size(), 31);
+    QCOMPARE(persisted.size(), 32);
     QCOMPARE(persisted.value(QStringLiteral("dockEnabled")), QJsonValue(false));
     QCOMPARE(persisted.value(QStringLiteral("connectedFrameEnabled")), QJsonValue(false));
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 21);
+    QCOMPARE(persisted.value(QStringLiteral("frameRailThickness")), QJsonValue(16));
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 22);
     QCOMPARE(persisted.value(QStringLiteral("barHeight")).toInteger(), 60);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderEnabled")).toBool(),
              true);
@@ -824,7 +825,7 @@ private slots:
     QVERIFY(lastInvalidated_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 21);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 22);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderEnabled")).toBool(),
              false);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderWidth")).toInteger(),
@@ -936,7 +937,7 @@ private slots:
     QVERIFY(lastInvalidated_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 21);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 22);
     QCOMPARE(persisted.value(QStringLiteral("shellInnerSpacing")).toInteger(),
              0);
     QCOMPARE(persisted.value(QStringLiteral("shellOuterSpacing")).toInteger(),
@@ -1284,7 +1285,7 @@ private slots:
     QCOMPARE(proxy.searchFilesystemShowMatchedExcerpts(), false);
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 21);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 22);
     QCOMPARE(persisted.value(QStringLiteral("revision")).toString(),
              QStringLiteral("2"));
     QCOMPARE(persisted.value(QStringLiteral("searchExperience"))
@@ -1906,7 +1907,7 @@ private slots:
       OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
       QVERIFY(proxy.timeShowSeconds());
       QCOMPARE(proxy.revision(), 0ULL);
-      QCOMPARE(QJsonDocument::fromJson(readFile(activeFile_)).object().value(QStringLiteral("formatVersion")).toInt(), 21);
+      QCOMPARE(QJsonDocument::fromJson(readFile(activeFile_)).object().value(QStringLiteral("formatVersion")).toInt(), 22);
     }
     stopService();
     QCOMPARE(readFile(componentPath), component);
@@ -2001,7 +2002,7 @@ private slots:
     QCOMPARE(proxy.revision(), 1ULL);
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 21);
+    QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), 22);
     QCOMPARE(persisted.value(QStringLiteral("appearanceMode")).toString(),
              QStringLiteral("light"));
     QCOMPARE(persisted.value(QStringLiteral("revision")).toString(), QStringLiteral("1"));
@@ -2381,7 +2382,7 @@ private slots:
     QCOMPARE(readFile(activeFile_), readFile(recoveryFile_));
     const auto migrated =
         QJsonDocument::fromJson(readFile(activeFile_)).object();
-    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 21);
+    QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInteger(), 22);
     QCOMPARE(proxy.launcherFavoriteDesktopIds(), QStringList());
     QCOMPARE(migrated.value(QStringLiteral("revision")).toString(),
              QStringLiteral("9"));

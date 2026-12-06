@@ -3858,6 +3858,11 @@ TestCase {
                 id: dockPage
                 anchors.fill: parent
                 framePage: false
+                railThickness: 16
+                minimumRailThickness: 2
+                maximumRailThickness: 100
+                defaultRailThickness: 16
+                railThicknessSupported: true
                 dockEnabled: false
                 connectedFrameEnabled: false
                 dockVisible: dockEnabled
@@ -3987,6 +3992,81 @@ TestCase {
         compare(requests, [true]);
     }
 
+    function test_frameThicknessPreviewsDragAndCommitsOnRelease() {
+        const window = createTemporaryObject(dockPageComponent, this);
+        window.height = 640;
+        const page = window.page;
+        page.framePage = true;
+        const slider = findChild(page, "frameRailThicknessSlider");
+        const outline = findChild(page, "layoutPreviewFrame");
+        const dock = findChild(page, "dockPreviewSurface");
+        const readout = findChild(page, "frameRailThicknessValue");
+        const reset = findChild(page, "resetFrameRailThickness");
+        compare(slider.visible, false);
+        page.connectedFrameEnabled = true;
+        page.dockEnabled = true;
+        waitForRendering(page);
+        compare(slider.visible, true);
+        compare(slider.from, 2);
+        compare(slider.to, 100);
+        compare(slider.stepSize, 1);
+        compare(reset.enabled, false);
+        const requests = [];
+        let accept = true;
+        page.railThicknessRequested.connect(thickness => {
+            requests.push(thickness);
+            if (accept)
+                page.railThickness = thickness;
+        });
+        page.railThicknessResetRequested.connect(() => { page.railThickness = 16; });
+
+        const y = slider.height / 2;
+        mousePress(slider, slider.width * 0.16, y);
+        mouseMove(slider, slider.width * 0.7, y, 15, Qt.LeftButton);
+        verify(slider.pressed);
+        verify(slider.value > 60);
+        const draft = Math.round(slider.value);
+        compare(requests.length, 0);
+        compare(page.railThickness, 16);
+        compare(readout.text, draft + " px");
+        compare(outline.railThickness, draft);
+        compare(dock.anchors.bottomMargin, draft * 0.5);
+        mouseRelease(slider, slider.width * 0.7, y);
+        compare(requests, [draft]);
+        compare(slider.value, draft);
+        compare(reset.enabled, true);
+
+        slider.forceActiveFocus();
+        keyClick(Qt.Key_End);
+        compare(requests, [draft, 100]);
+        keyClick(Qt.Key_Home);
+        keyClick(Qt.Key_Right);
+        compare(requests, [draft, 100, 2, 3]);
+        accept = false;
+        keyClick(Qt.Key_Right);
+        compare(slider.value, 3);
+        compare(outline.railThickness, 3);
+        reset.click();
+        compare(page.connectedFrameEnabled, true);
+        compare(page.dockEnabled, true);
+        compare(slider.value, 16);
+        compare(reset.enabled, false);
+        page.railThicknessSupported = false;
+        compare(slider.enabled, false);
+        compare(findChild(page, "connectedFrameSwitch").enabled, true);
+        page.railThicknessSupported = true;
+        page.serviceAvailable = false;
+        compare(slider.enabled, false);
+        page.serviceAvailable = true;
+        page.busy = true;
+        compare(slider.enabled, false);
+        page.framePage = false;
+        compare(slider.visible, false);
+        page.railThickness = 38;
+        compare(outline.railThickness, 38);
+        compare(dock.anchors.bottomMargin, 19);
+    }
+
     function test_barPreviewHonorsFrameWithoutChangingPlacement() {
         const page = createTemporaryObject(pageComponent, this.Window.window.contentItem);
         verify(page !== null);
@@ -4001,6 +4081,12 @@ TestCase {
         compare(bar.connectedFrameEnabled, true);
         compare(outline.visible, true);
         compare(dock.visible, false);
+        page.railThickness = 100;
+        compare(outline.railThickness, 100);
+        verify(bar.implicitHeight < page.railThickness);
+        const boundary = findChild(page, "barPreviewReservedBoundary");
+        compare(boundary.y, 100 * barFrame.scale);
+        compare(boundary.x, 100 * barFrame.scale);
         page.dockVisible = true;
         compare(outline.hasDock, true);
         compare(dock.visible, true);

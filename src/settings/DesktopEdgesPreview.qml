@@ -9,11 +9,12 @@ Item {
     required property bool connectedFrame
     required property bool dockVisible
     required property real desktopScale
+    required property int railThickness
     required property int renderedBarHeight
     required property int borderWidth
     required property int cornerRadius
 
-    readonly property real sideInset: connectedFrame ? FrameGeometry.railThickness * desktopScale : 0
+    readonly property real sideInset: connectedFrame ? root.railThickness * desktopScale : 0
     readonly property real bottomInset: sideInset + (dockVisible
         ? (FrameGeometry.dockBodySize + (connectedFrame ? 0 : 8)) * desktopScale : 0)
 
@@ -24,6 +25,7 @@ Item {
         visible: root.connectedFrame
         width: root.desktopScale > 0 ? root.width / root.desktopScale : 0
         height: root.desktopScale > 0 ? root.height / root.desktopScale : 0
+        railThickness: root.railThickness
         barHeight: root.renderedBarHeight
         hasDock: root.dockVisible
         scale: root.desktopScale
@@ -34,7 +36,7 @@ Item {
         objectName: "dockPreviewSurface"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: (root.connectedFrame ? FrameGeometry.railThickness : 8) * root.desktopScale
+        anchors.bottomMargin: (root.connectedFrame ? root.railThickness : 8) * root.desktopScale
         visible: root.dockVisible
         width: FrameGeometry.dockBodySize * root.desktopScale
         height: width
