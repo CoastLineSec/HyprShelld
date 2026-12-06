@@ -4182,6 +4182,53 @@ TestCase {
         tryCompare(rail, "activeFocus", true);
     }
 
+    function test_widgetPreviewInteractionAndLayoutChanges() {
+        const page = createTemporaryObject(pageComponent, this.Window.window.contentItem, {
+            width: 620, previewAnimationsEnabled: false
+        });
+        verify(page !== null);
+        const preview = findChild(page, "barPreview");
+        const popout = findChild(page, "previewWidgetPopout");
+        const trigger = findChild(page, "previewWidgetButton");
+        const frame = findChild(page, "previewBarFrame");
+        verify(trigger && trigger.visible);
+        mouseClick(trigger);
+        tryCompare(popout, "progress", 1);
+        const center = trigger.mapToItem(popout, trigger.width / 2, trigger.height / 2);
+        verify(Math.abs(center.x - popout.anchorX) <= 1);
+        compare(popout.barEdgeY, frame.height);
+        verify(popout.panelItem.y > popout.barEdgeY);
+        trigger.forceActiveFocus();
+        keyClick(Qt.Key_Escape);
+        tryCompare(popout, "progress", 0);
+        compare(trigger.activeFocus, true);
+
+        keyClick(Qt.Key_Space);
+        tryCompare(popout, "progress", 1);
+        page.width = 420;
+        tryVerify(() => frame.scale < 1);
+        const compactCenter = trigger.mapToItem(popout, trigger.width / 2, 0);
+        verify(Math.abs(compactCenter.x - popout.anchorX) <= 1);
+        verify(popout.panelItem.x >= 0);
+        verify(popout.panelItem.x + popout.panelItem.width <= popout.width);
+
+        page.connectedFrameEnabled = true;
+        tryCompare(popout, "progress", 0);
+        compare(preview.sampleOpen, false);
+        page.connectedFrameEnabled = false;
+        page.dockEnabled = true;
+        compare(preview.sampleAvailable, false);
+        page.dockEnabled = false;
+        const restored = findChild(page, "previewWidgetButton");
+        verify(restored && restored.visible);
+        mouseClick(restored);
+        tryCompare(popout, "progress", 1);
+        page.visible = false;
+        tryCompare(popout, "progress", 0);
+        page.visible = true;
+        compare(preview.sampleOpen, false);
+    }
+
     function test_barPreviewHonorsFrameWithoutChangingPlacement() {
         const page = createTemporaryObject(pageComponent, this.Window.window.contentItem);
         verify(page !== null);

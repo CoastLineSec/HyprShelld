@@ -68,6 +68,14 @@ Windows & Layout previews become compact so the controls remain reachable.
 The Bar's **Workspaces** card changes how the switcher looks and responds.
 The sidebar's **Workspaces** page changes compositor workspace behavior.
 
+## Try a bar widget popout
+
+In **Bar → Desktop preview**, click **Sample widget** to open its panel. It grows
+from the button, then separates from the bar. Click the button again while it
+is moving to reverse it, or press Escape to watch it rejoin and collapse.
+The sample appears in the bar-only layout, with Dock and Connected frame off.
+Trying it in Settings only affects the preview.
+
 ## Show the bottom dock
 
 Open **Dock** and turn on **Show dock**. A centered dock appears at the bottom

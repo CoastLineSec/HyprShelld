@@ -56,6 +56,7 @@ Page {
     property int railThickness: FrameGeometry.railThickness
     property int innerRadius: FrameGeometry.innerRadius
     property bool dockVisible: false
+    property bool dockEnabled: dockVisible
     property bool previewMaximized: false
     readonly property bool compactPreview:
         root.width < 560 || root.height < 640
@@ -358,6 +359,7 @@ Page {
                     railThickness: root.railThickness
                     innerRadius: root.innerRadius
                     dockVisible: root.dockVisible
+                    sampleAvailable: !root.connectedFrameEnabled && !root.dockEnabled
                     attachmentMode: root.barAttachmentMode
                     maximizedWindow: root.previewMaximized
                     adjusting: heightControl.adjusting

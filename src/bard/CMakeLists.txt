@@ -2,6 +2,7 @@ install(
     FILES
         shell.qml
         BarSurface.qml
+        BarPopoutSurface.qml
         ConnectedFrame.qml
         FrameDockOutputs.qml
         LauncherRequest.qml

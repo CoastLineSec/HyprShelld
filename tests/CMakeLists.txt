@@ -329,6 +329,9 @@ add_test(
         -I
         "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/Bar.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarWidgetPopout.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarSampleButton.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/WidgetPopoutSample.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameGeometry.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameOutline.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameOutlinePath.js"
@@ -470,6 +473,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/surfaced/WallpaperTransitionRouting.js"
         "${PROJECT_SOURCE_DIR}/src/surfaced/WallpaperTransitionSurface.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/BarSurface.qml"
+        "${PROJECT_SOURCE_DIR}/src/bard/BarPopoutSurface.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/ConnectedFrame.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/FrameDockOutputs.qml"
         "${PROJECT_SOURCE_DIR}/src/dockd/shell.qml"

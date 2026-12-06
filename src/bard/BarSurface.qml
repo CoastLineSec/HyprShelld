@@ -13,6 +13,16 @@ PanelWindow { // qmllint disable uncreatable-type
 
     signal launcherRequested(string outputName)
     signal timeSettingsRequested()
+    signal sampleRequested()
+    signal sampleDismissRequested()
+    property bool sampleActive: false
+    property bool sampleTookFocus: false
+    property bool sampleEnabled: false
+    property bool sampleOpen: false
+    readonly property rect sampleAnchor: Qt.rect(
+        sideMargin + bar.auxiliaryEndRect.x, outerMargin + bar.auxiliaryEndRect.y,
+        bar.auxiliaryEndRect.width, bar.auxiliaryEndRect.height)
+    readonly property real sampleBarEdge: outerMargin + bar.implicitHeight
 
     property var modelData
     property bool connectedFrameEnabled: false
@@ -93,7 +103,16 @@ PanelWindow { // qmllint disable uncreatable-type
 
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.namespace: "hyprshelld:bar"
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+    // Acquire the keyboard on the already-mapped window where the user clicked.
+    // Once focused, on-demand mode lets the panel or application take focus.
+    WlrLayershell.keyboardFocus: !root.sampleActive ? WlrKeyboardFocus.None
+        : root.sampleTookFocus ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive
+    readonly property bool barWindowActive: bar.Window.active
+    onBarWindowActiveChanged: {
+        if (sampleActive && barWindowActive)
+            sampleTookFocus = true;
+    }
+    onSampleActiveChanged: { sampleTookFocus = sampleActive && barWindowActive; }
 
     mask: Region {
         item: bar
@@ -106,6 +125,13 @@ PanelWindow { // qmllint disable uncreatable-type
     Bar {
         id: bar
 
+        focus: root.sampleActive
+        Keys.onEscapePressed: event => {
+            event.accepted = root.sampleOpen;
+            if (event.accepted)
+                root.sampleDismissRequested();
+        }
+
         anchors.fill: parent
         connectedFrameEnabled: root.connectedFrameEnabled
         barHeight: ConfigClient.barHeight
@@ -114,6 +140,7 @@ PanelWindow { // qmllint disable uncreatable-type
         shellBorderRadius: ConfigClient.shellBorderRadius
         screenName: root.modelData ? root.modelData.name : ""
         configurationAvailable: ConfigClient.available
+        auxiliaryEndComponent: root.sampleEnabled ? sampleButton : null
         startComponent: Component {
             Components.BarComponentHost {
                 instances: root.componentRegions.start
@@ -165,6 +192,16 @@ PanelWindow { // qmllint disable uncreatable-type
             && root.modelData
             && root.modelData.name === root.failureNoticeScreenName
         failureNoticeText: root.failureNoticeText
+    }
+
+    Component {
+        id: sampleButton
+
+        BarSampleButton {
+            selected: root.sampleOpen
+            focusPolicy: Qt.NoFocus
+            onClicked: root.sampleRequested()
+        }
     }
 
     Connections {
