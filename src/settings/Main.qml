@@ -604,9 +604,9 @@ ApplicationWindow {
     }
 
     function catalogComponent(components, componentId) {
-        if (!Array.isArray(components))
+        if (!components || typeof components !== "object" || !Number.isInteger(components.length))
             return null;
-        for (const component of components) {
+        for (const component of Array.from(components)) {
             if (component && typeof component === "object" && component.id === componentId) {
                 return component;
             }
@@ -2552,6 +2552,10 @@ ApplicationWindow {
 
                 BarSettingsPage {
                     id: barPage
+
+                    widgetSnapshot: ComponentConfigClient.snapshot
+                    widgetCatalog: ComponentManagerClient.components
+                    onWidgetOrderSaveRequested: snapshot => ComponentConfigClient.replaceSnapshot(snapshot)
 
                     connectedFrameEnabled: ConfigClient.connectedFrameEnabled
                     railThickness: ConfigClient.frameRailThickness

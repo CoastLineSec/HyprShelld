@@ -27,6 +27,7 @@ Control {
     required property int workspaceMaximumApplications
     required property bool workspaceOccupiedOnly
     required property string workspaceScrollMode
+    property var widgetOrder: null
     property bool configurationAvailable: true
     property bool workspaceComponentEnabled: true
     property bool timeComponentEnabled: true
@@ -118,6 +119,58 @@ Control {
             animationsEnabled: root.animationsEnabled
         }
     }
+
+    Component {
+        id: previewLauncher
+        LauncherButton { interactive: false }
+    }
+    Component {
+        id: previewNotifications
+        NotificationButton { enabled: false }
+    }
+    readonly property var previewFactories: ({
+        "launcher": previewLauncher, "workspace-switcher": previewWorkspaceComponent,
+        "time": previewTimeComponent, "notifications": previewNotifications
+    })
+
+    component WidgetRegion: Item {
+        id: region
+        required property var entries
+        required property var factories
+        implicitWidth: widgets.implicitWidth
+        clip: true
+
+        Row {
+            id: widgets
+            height: parent.height
+            spacing: 8
+            Repeater {
+                model: region.entries.filter(entry => entry.enabled)
+                delegate: Loader {
+                    id: widget
+                    required property var modelData
+                    objectName: "barPreviewWidget-" + modelData.id
+                    height: widgets.height
+                    sourceComponent: region.factories[modelData.factory] || namedWidget
+
+                    Component {
+                        id: namedWidget
+                        Label {
+                            verticalAlignment: Text.AlignVCenter
+                            textFormat: Text.PlainText
+                            text: widget.modelData.name
+                            color: ShellTheme.onSurface
+                            elide: Text.ElideRight
+                            width: Math.min(128, implicitWidth)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Component { id: previewStart; WidgetRegion { entries: root.widgetOrder?.start || []; factories: root.previewFactories } }
+    Component { id: previewCenter; WidgetRegion { entries: root.widgetOrder?.center || []; factories: root.previewFactories } }
+    Component { id: previewEnd; WidgetRegion { entries: root.widgetOrder?.end || []; factories: root.previewFactories } }
 
     readonly property var basePreviewWorkspaces: [
         {
@@ -334,10 +387,11 @@ Control {
                     shellBorderRadius: root.shellBorderRadius
                     auxiliaryPlacement: root.connectedFrameEnabled ? root.samplePlacement : "right"
                     auxiliaryEndComponent: root.sampleAvailable ? sampleButtonComponent : null
-                    centerComponent: root.timeComponentEnabled ? previewTimeComponent : null
+                    centerComponent: root.widgetOrder ? previewCenter : root.timeComponentEnabled ? previewTimeComponent : null
+                    endComponent: root.widgetOrder ? previewEnd : null
                     screenName: qsTr("Preview")
                     configurationAvailable: root.configurationAvailable
-                    startComponent: root.workspaceComponentEnabled
+                    startComponent: root.widgetOrder ? previewStart : root.workspaceComponentEnabled
                         ? previewWorkspaceComponent : null
                     animationsEnabled: root.animationsEnabled
 
@@ -460,6 +514,7 @@ Control {
                 border.color: root.palette.mid
 
                 Column {
+                    id: previewTextLines
                     anchors {
                         left: parent.left
                         right: parent.right
@@ -475,7 +530,7 @@ Control {
                         Rectangle {
                             required property int index
 
-                            width: parent.width * (0.9 - index * 0.12)
+                            width: previewTextLines.width * (0.9 - index * 0.12)
                             height: 5
                             radius: 3
                             color: root.palette.placeholderText

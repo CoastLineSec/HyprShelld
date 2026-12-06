@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
+import "BarWidgetOrder.js" as WidgetOrder
 
 Page {
     id: root
@@ -32,6 +33,11 @@ Page {
     property bool componentServiceAvailable: false
     property bool componentCatalogAvailable: false
     property bool componentWritable: false
+    property var widgetSnapshot: null
+    property var widgetCatalog: []
+    readonly property var widgetOrder: componentServiceAvailable && componentCatalogAvailable
+        ? WidgetOrder.describe(widgetSnapshot, widgetCatalog) : null
+    signal widgetOrderSaveRequested(var snapshot)
     property bool workspaceInstanceAvailable: false
     property bool workspaceFeatureAvailable: workspaceInstanceAvailable
     property bool workspaceFeatureEnabled: true
@@ -365,6 +371,7 @@ Page {
                     id: barPreview
 
                     objectName: "barPreview"
+                    widgetOrder: root.widgetOrder
                     Layout.fillWidth: true
                     Layout.preferredHeight: 286
                     Layout.minimumHeight: 286
@@ -678,6 +685,17 @@ Page {
                         wrapMode: Text.Wrap
                         Accessible.role: Accessible.AlertMessage
                         Accessible.name: text
+                    }
+                }
+
+                BarWidgetOrderCard {
+                    Layout.fillWidth: true
+                    order: root.widgetOrder
+                    writable: root.componentWritable && !root.componentBusy
+                    onMoveRequested: (region, instanceId, step) => {
+                        const next = WidgetOrder.moved(root.widgetSnapshot, root.widgetOrder, region, instanceId, step);
+                        if (next)
+                            root.widgetOrderSaveRequested(next);
                     }
                 }
 

@@ -4862,10 +4862,12 @@ TestCase {
         const snapshot = configureSnapshotForComponent(definition, true);
         snapshot.instances = instances;
 
+        const catalog = createTemporaryObject(widgetOrderWindow, this);
+        catalog.catalogEntries = [definition];
         let state = application.workspaceComponentStateFromServices(
             true,
             digest,
-            [definition],
+            catalog.catalogEntries,
             true,
             true,
             digest,
@@ -5088,6 +5090,84 @@ TestCase {
         wait(0);
         compare(scrollMode.currentIndex, 0);
         compare(scrollMode.currentText, "Off");
+    }
+
+    function test_widgetOrderMovesWithinRegionAndPreservesDisabledSlot_data() {
+        return ["start", "center", "end"].map(region => ({tag: region, region: region}));
+    }
+
+    Component {
+        id: widgetOrderWindow
+        Window {
+            visible: true
+            width: 720
+            height: 600
+            property list<string> savedIds: ["first", "off", "last"]
+            property list<var> catalogEntries
+        }
+    }
+
+    function test_widgetOrderMovesWithinRegionAndPreservesDisabledSlot(data) {
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem);
+        enableWorkspaceSettings(page);
+        const regions = {start: [], center: [], end: []};
+        regions[data.region] = window.savedIds;
+        const snapshot = {
+            revision: "9007199254740993",
+            instances: {
+                first: {componentId: "a", enabled: true, settings: {}},
+                off: {componentId: "a", enabled: false, settings: {keep: "exact"}},
+                last: {componentId: "b", enabled: true, settings: {}}
+            },
+            components: {
+                a: {packageDigest: "aa", enabled: true},
+                b: {packageDigest: "bb", enabled: true}
+            },
+            layouts: {bars: {main: {regions: regions, outputs: {mode: "all"}}}, desktops: {}}
+        };
+        const catalog = [
+            {id: "a", name: "Launcher", origin: "system", packageDigest: "aa", runtime: {factory: "launcher"}},
+            {id: "b", name: "Example", origin: "user", packageDigest: "bb", runtime: {kind: "declarative-v1"}}
+        ];
+        window.catalogEntries = catalog;
+        page.widgetCatalog = window.catalogEntries;
+        page.widgetSnapshot = snapshot;
+        let saves = 0;
+        page.widgetOrderSaveRequested.connect(replacement => {
+            ++saves;
+            page.widgetSnapshot = replacement;
+        });
+        tryVerify(() => !!findChild(page, "barWidgetLater-first"));
+        compare(findChild(page, "barWidgetEarlier-first").enabled, false);
+        compare(findChild(page, "barWidgetLater-off").enabled, false);
+        compare(findChild(page, "barWidgetEarlier-off").enabled, false);
+        compare(findChild(page, "barWidgetLater-last").enabled, false);
+        compare(findChild(page, "barPreviewWidget-off"), null);
+        tryVerify(() => findChild(page, "barPreviewWidget-first").x < findChild(page, "barPreviewWidget-last").x);
+        const later = findChild(page, "barWidgetLater-first");
+        waitForRendering(page);
+        later.forceActiveFocus(Qt.TabFocusReason);
+        compare(later.activeFocus, true);
+        compare(later.visualFocus, true);
+        keyClick(Qt.Key_Space);
+        compare(saves, 1);
+        compare(page.widgetSnapshot.layouts.bars.main.regions[data.region], ["last", "off", "first"]);
+        compare(Array.from(snapshot.layouts.bars.main.regions[data.region]), ["first", "off", "last"]);
+        compare(page.widgetSnapshot.instances, snapshot.instances);
+        compare(page.widgetSnapshot.revision, snapshot.revision);
+        tryVerify(() => findChild(page, "barPreviewWidget-last").x < findChild(page, "barPreviewWidget-first").x);
+        tryVerify(() => findChild(page, "barWidgetEarlier-first").activeFocus);
+        findChild(page, "barWidgetEarlier-first").click();
+        compare(saves, 2);
+        compare(page.widgetSnapshot, JSON.parse(JSON.stringify(snapshot)));
+
+        page.componentBusy = true;
+        compare(findChild(page, "barWidgetLater-first").enabled, false);
+        page.componentBusy = false;
+        page.widgetCatalog = [catalog[0]];
+        compare(page.widgetOrder.protectedLayout, true);
+        compare(findChild(page, "barWidgetLater-first").enabled, false);
     }
 
     function test_workspaceSnapshotReplacementIsWholeAndAtomic() {

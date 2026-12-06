@@ -41,6 +41,8 @@ qt_add_qml_module(
         AnimationRuleEditor.qml
         AppearancePage.qml
         AppearancePreview.qml
+        BarWidgetOrder.js
+        BarWidgetOrderCard.qml
         BarPreview.qml
         BarSettingsPage.qml
         DesktopLayoutSettingsPage.qml
