@@ -20,6 +20,7 @@ class ConfigService final : public QObject, protected QDBusContext {
   Q_OBJECT
   Q_PROPERTY(uint BarHeight READ barHeight)
   Q_PROPERTY(bool DockEnabled READ dockEnabled)
+  Q_PROPERTY(bool ConnectedFrameEnabled READ connectedFrameEnabled)
   Q_PROPERTY(QString BarAttachmentMode READ barAttachmentMode)
   Q_PROPERTY(bool ShellBorderEnabled READ shellBorderEnabled)
   Q_PROPERTY(uint ShellBorderWidth READ shellBorderWidth)
@@ -120,6 +121,7 @@ public:
 
   [[nodiscard]] uint barHeight() const;
   [[nodiscard]] bool dockEnabled() const;
+  [[nodiscard]] bool connectedFrameEnabled() const;
   [[nodiscard]] QString barAttachmentMode() const;
   [[nodiscard]] bool shellBorderEnabled() const;
   [[nodiscard]] uint shellBorderWidth() const;
@@ -211,6 +213,8 @@ public slots:
   qulonglong ResetBarHeight();
   qulonglong SetDockEnabled(bool enabled);
   qulonglong ResetDockEnabled();
+  qulonglong SetConnectedFrameEnabled(bool enabled);
+  qulonglong ResetConnectedFrameEnabled();
   qulonglong SetBarAttachmentMode(const QString &mode);
   qulonglong ResetBarAttachmentMode();
   qulonglong SetSharedBorder(bool enabled, uint width, uint radius,

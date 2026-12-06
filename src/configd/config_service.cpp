@@ -118,6 +118,7 @@ ConfigService::ConfigService(ConfigStore store, const ConfigLoadResult &loaded,
 }
 
 bool ConfigService::dockEnabled() const { return state_.dockEnabled; }
+bool ConfigService::connectedFrameEnabled() const { return state_.connectedFrameEnabled; }
 
 uint ConfigService::barHeight() const { return state_.barHeight; }
 QString ConfigService::barAttachmentMode() const { return state_.barAttachmentMode; }
@@ -430,6 +431,16 @@ qulonglong ConfigService::SetDockEnabled(bool enabled) {
 
 qulonglong ConfigService::ResetDockEnabled() {
   return SetDockEnabled(false);
+}
+
+qulonglong ConfigService::SetConnectedFrameEnabled(bool enabled) {
+  auto next = state_;
+  next.connectedFrameEnabled = enabled;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::ResetConnectedFrameEnabled() {
+  return SetConnectedFrameEnabled(false);
 }
 
 qulonglong ConfigService::SetBarAttachmentMode(const QString &mode) {
@@ -1638,6 +1649,9 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   }
   if (state_.dockEnabled != previous.dockEnabled) {
     changed.insert(QStringLiteral("DockEnabled"), state_.dockEnabled);
+  }
+  if (state_.connectedFrameEnabled != previous.connectedFrameEnabled) {
+    changed.insert(QStringLiteral("ConnectedFrameEnabled"), state_.connectedFrameEnabled);
   }
   if (state_.barAttachmentMode != previous.barAttachmentMode) {
     changed.insert(QStringLiteral("BarAttachmentMode"), state_.barAttachmentMode);

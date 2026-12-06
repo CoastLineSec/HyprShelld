@@ -1,11 +1,9 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Shapes
 import Quickshell
 import Quickshell.Wayland
 import HyprShelld.UI
-import "FrameOutline.js" as FrameOutline
 
 Scope {
     id: root
@@ -29,20 +27,10 @@ Scope {
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
         mask: Region {}
 
-        Shape {
-            id: outline
+        FrameOutline {
             anchors.fill: parent
-
-            ShapePath {
-                fillColor: FrameGeometry.surfaceColor
-                fillRule: ShapePath.OddEvenFill
-                strokeWidth: -1
-                PathSvg {
-                    path: FrameOutline.path(outline.width, outline.height, root.barHeight,
-                        root.rail, FrameGeometry.innerRadius, root.hasDock ? FrameGeometry.dockBodySize : 0,
-                        FrameGeometry.dockCrestRadius, FrameGeometry.dockCutoutSize)
-                }
-            }
+            barHeight: root.barHeight
+            hasDock: root.hasDock
         }
     }
 

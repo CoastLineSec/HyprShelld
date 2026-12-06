@@ -12,6 +12,8 @@ namespace {
 destinationToken(const Searchd::SettingsRouteDestination destination) {
   using Destination = Searchd::SettingsRouteDestination;
   switch (destination) {
+  case Destination::Frame:
+    return QStringLiteral("frame");
   case Destination::Dock:
     return QStringLiteral("dock");
   case Destination::Bar:

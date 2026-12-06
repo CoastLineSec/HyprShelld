@@ -72,6 +72,7 @@ private slots:
     const QStringList expected{
         QStringLiteral("settings.bar|"),
         QStringLiteral("settings.dock|"),
+        QStringLiteral("settings.frame|"),
         QStringLiteral("settings.searchd|"),
         QStringLiteral("settings.appearance|"),
         QStringLiteral("settings.time|"),
@@ -161,7 +162,7 @@ private slots:
                        "catalog-session-ecosystem"),
     };
     QCOMPARE(routeManifest(catalog), expected);
-    QCOMPARE(catalog.entries().size(), 67);
+    QCOMPARE(catalog.entries().size(), 68);
 
     QSet<QString> ids;
     for (const auto &entry : catalog.entries()) {

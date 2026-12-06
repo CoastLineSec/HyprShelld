@@ -52,6 +52,8 @@ Page {
     property int spacingDraftInner: shellInnerSpacing
     property int spacingDraftOuter: shellOuterSpacing
     property bool spacingDraftSync: syncHyprlandWindowSpacing
+    property bool connectedFrameEnabled: false
+    property bool dockVisible: false
     property bool previewMaximized: false
     readonly property bool compactPreview:
         root.width < 560 || root.height < 640
@@ -191,7 +193,7 @@ Page {
     }
 
     function revealSharedBorderSettings() {
-        const flickable = barOptionsScrollView.contentItem;
+        const flickable = barOptionsScrollView.contentItem as Flickable;
         if (!flickable)
             return;
         const maximumContentY = Math.max(
@@ -350,6 +352,8 @@ Page {
                     shellBorderRadius: root.borderDraftRadius
                     shellInnerSpacing: root.spacingDraftInner
                     shellOuterSpacing: root.spacingDraftOuter
+                    connectedFrameEnabled: root.connectedFrameEnabled
+                    dockVisible: root.dockVisible
                     attachmentMode: root.barAttachmentMode
                     maximizedWindow: root.previewMaximized
                     adjusting: heightControl.adjusting

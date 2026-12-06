@@ -27,6 +27,7 @@ You can open a known destination directly:
 hyprshelld-settings --route settings.searchd
 hyprshelld-settings --route settings.appearance.colors --anchor colors
 hyprshelld-settings --route settings.wallpaper
+hyprshelld-settings --route settings.frame
 hyprshelld-settings --route settings.time
 hyprshelld-settings --route settings.online-accounts
 hyprshelld-settings --route settings.lock-login
@@ -46,6 +47,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | --- | --- |
 | Bar size, shared borders, spacing, workspace-switcher labels and icons | **Bar** |
 | Show the Settings launcher at the bottom of each display | **Dock** |
+| Join the bar and optional dock around each display | **Frame** |
 | Shared 12/24-hour format, region, 12-hour leading zero and AM/PM, and seconds | **Time** |
 | Account sign-in, Calendar sharing, Email endpoint checks, WebDAV Files checks, secure retention and local removal | **[Online Accounts](online-accounts.md)** |
 | Shared lock/login layout, manual/automatic locking, login appearance sharing and next-boot login selection | **Lock & Login** |
@@ -70,9 +72,19 @@ The sidebar's **Workspaces** page changes compositor workspace behavior.
 
 Open **Dock** and turn on **Show dock**. A centered dock appears at the bottom
 of each display. Click its Settings icon to open this application. The preview
-shows the saved placement. Turn the switch off or choose **Reset** to hide
-the dock and return its reserved space to windows. Fresh and upgraded
-profiles start with the dock off.
+shows how the dock fits the current layout. Turn the switch off or choose
+**Reset** to hide the dock and return its reserved space to windows. The dock
+starts off in new profiles. Upgrades preserve a saved dock choice.
+
+## Connect the frame
+
+Open **Frame** and turn on **Connected frame**. The preview and desktop update
+as soon as the choice is saved. The bar joins the top edge of every display.
+If **Dock → Show dock** is on, the Settings launcher joins the bottom rail.
+With the dock off, a slim rail leaves more room for windows.
+
+The choice carries over to the next session. Switch it off or choose
+**Reset** to return to the bar placement and dock visibility you already set.
 
 ## Hyprland configuration
 

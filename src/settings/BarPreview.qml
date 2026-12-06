@@ -15,8 +15,10 @@ Control {
     property int shellOuterSpacing: 12
     required property string attachmentMode
     required property bool maximizedWindow
+    property bool connectedFrameEnabled: false
+    property bool dockVisible: false
     readonly property bool attachedToTopEdge:
-        attachmentMode === "always-attached" || maximizedWindow
+        connectedFrameEnabled || attachmentMode === "always-attached" || maximizedWindow
     required property bool workspaceShowIdentifiers
     required property bool workspaceShowNames
     required property bool workspaceShowApplications
@@ -265,6 +267,7 @@ Control {
 
                     objectName: "previewBarVisual"
                     width: parent.width
+                    connectedFrameEnabled: root.connectedFrameEnabled
                     barHeight: root.barHeight
                     shellBorderEnabled: root.shellBorderEnabled
                     shellBorderWidth: root.shellBorderWidth
@@ -296,12 +299,12 @@ Control {
             Rectangle {
                 id: reservedBoundary
 
-                x: root.attachedToTopEdge ? 0 : 18
+                x: root.attachedToTopEdge ? edgePreview.sideInset : 18
                 y: barFrame.y + barFrame.height * barFrame.scale
                     + (root.attachedToTopEdge
                         ? 0 : root.renderedInnerSpacing)
                 width: root.attachedToTopEdge
-                    ? parent.width
+                    ? Math.max(0, parent.width - 2 * edgePreview.sideInset)
                     : Math.max(0, parent.width - 36)
                 height: 1
                 color: root.palette.highlight
@@ -327,15 +330,15 @@ Control {
             Rectangle {
                 id: primaryWindow
 
-                x: root.maximizedWindow ? 0 : 34
+                x: root.maximizedWindow ? edgePreview.sideInset : 34
                 y: reservedBoundary.y
                     + (root.maximizedWindow ? 1 : 26)
                 width: root.maximizedWindow
-                    ? parent.width
+                    ? Math.max(0, parent.width - 2 * edgePreview.sideInset)
                     : Math.max(120, parent.width * 0.55)
                 height: root.maximizedWindow
-                    ? Math.max(0, parent.height - y)
-                    : Math.max(54, parent.height - y - 22)
+                    ? Math.max(0, parent.height - y - edgePreview.bottomInset)
+                    : Math.max(54, parent.height - y - 22 - edgePreview.bottomInset)
                 radius: root.maximizedWindow ? 0 : 10
                 color: Qt.rgba(
                     root.palette.base.r,
@@ -416,6 +419,17 @@ Control {
                         }
                     }
                 }
+            }
+
+            DesktopEdgesPreview {
+                id: edgePreview
+                anchors.fill: parent
+                connectedFrame: root.connectedFrameEnabled
+                dockVisible: root.dockVisible
+                desktopScale: barFrame.scale
+                renderedBarHeight: previewBar.implicitHeight
+                borderWidth: previewBar.renderedBorderWidth
+                cornerRadius: root.shellBorderRadius
             }
         }
     }

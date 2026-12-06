@@ -117,6 +117,39 @@ private slots:
     QCOMPARE(client.revision(), 2ULL);
   }
 
+  void connectedFramePreferenceDefaultsOffAndSurvivesServiceRestart() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.connectedFrameSupported());
+    QVERIFY(!client.connectedFrameEnabled());
+    QSignalSpy changes(&client, &HyprShelld::ConfigClient::connectedFrameEnabledChanged);
+    client.setConnectedFrameEnabled(true);
+    QTRY_VERIFY(!client.busy());
+    QTRY_VERIFY(client.connectedFrameEnabled());
+    QCOMPARE(changes.count(), 1);
+    QCOMPARE(client.revision(), 1ULL);
+    client.setConnectedFrameEnabled(true);
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(changes.count(), 1);
+    QCOMPARE(client.revision(), 1ULL);
+    stopService();
+    QTRY_VERIFY(!client.connectedFrameSupported());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(client.connectedFrameSupported());
+    QVERIFY(client.connectedFrameEnabled());
+    client.resetConnectedFrameEnabled();
+    QTRY_VERIFY(!client.busy());
+    QTRY_VERIFY(!client.connectedFrameEnabled());
+    QCOMPARE(client.revision(), 2ULL);
+    QCOMPARE(changes.count(), 2);
+    QVERIFY(!client.dockEnabled());
+    client.resetConnectedFrameEnabled();
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.revision(), 2ULL);
+    QCOMPARE(changes.count(), 2);
+  }
+
   void barAttachmentModeSavesResetsAndRejectsInvalidValues() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -267,7 +300,7 @@ private slots:
     for (const auto &key : {QStringLiteral("FontFamily"), QStringLiteral("IconTheme"),
                            QStringLiteral("TimeShowSeconds"), QStringLiteral("LockLoginSettingsJson"),
                            QStringLiteral("IdleLockSettingsJson"), QStringLiteral("BarAttachmentMode"),
-                           QStringLiteral("DockEnabled")})
+                           QStringLiteral("DockEnabled"), QStringLiteral("ConnectedFrameEnabled")})
       oldProperties.remove(key);
     stopService();
     LegacyTimePropertiesFixture fixture(bus_, oldProperties);
@@ -275,6 +308,10 @@ private slots:
     HyprShelld::ConfigClient client(bus_, nullptr);
     QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
     QVERIFY(client.timePreferencesSupported());
+    QVERIFY(!client.connectedFrameSupported());
+    QVERIFY(!client.connectedFrameEnabled());
+    client.setConnectedFrameEnabled(true);
+    client.resetConnectedFrameEnabled();
     QVERIFY(!client.dockSupported());
     QVERIFY(!client.dockEnabled());
     client.setDockEnabled(true);
@@ -312,6 +349,9 @@ private slots:
     QTest::newRow("dock-wrong-type") << QVariantMap{{"DockEnabled", "false"}, {"Revision", qulonglong(1)}};
     QTest::newRow("dock-no-revision") << QVariantMap{{"DockEnabled", true}};
     QTest::newRow("dock-reused-revision") << QVariantMap{{"DockEnabled", true}, {"Revision", qulonglong(0)}};
+    QTest::newRow("frame-wrong-type") << QVariantMap{{"ConnectedFrameEnabled", "false"}, {"Revision", qulonglong(1)}};
+    QTest::newRow("frame-no-revision") << QVariantMap{{"ConnectedFrameEnabled", true}};
+    QTest::newRow("frame-reused-revision") << QVariantMap{{"ConnectedFrameEnabled", true}, {"Revision", qulonglong(0)}};
     QTest::newRow("attachment-mode-unknown") << QVariantMap{{"BarAttachmentMode", "floating"}, {"Revision", qulonglong(1)}};
     QTest::newRow("attachment-mode-no-revision") << QVariantMap{{"BarAttachmentMode", "always-attached"}};
     QTest::newRow("attachment-mode-reused-revision") << QVariantMap{{"BarAttachmentMode", "always-attached"}, {"Revision", qulonglong(0)}};
@@ -332,6 +372,7 @@ private slots:
     QVERIFY(client.fontFamily().isEmpty());
     QVERIFY(!client.timeShowSeconds());
     QCOMPARE(client.lockLoginSettings(), layout);
+    QVERIFY(!client.connectedFrameEnabled());
     QCOMPARE(client.revision(), 0ULL);
     QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
   }

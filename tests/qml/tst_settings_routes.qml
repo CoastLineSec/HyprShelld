@@ -77,6 +77,7 @@ TestCase {
         return [
             {tag: "bar", destination: "bar", page: "bar"},
             {tag: "dock", destination: "dock", page: "dock"},
+            {tag: "frame", destination: "frame", page: "frame"},
             {tag: "time", destination: "time", page: "time"},
             {tag: "lock-login", destination: "lock-login", page: "lock-login"},
             {tag: "online-accounts", destination: "online-accounts", page: "online-accounts"},
@@ -101,6 +102,12 @@ TestCase {
     function test_topLevelDestinations(data) {
         const application = createRoute(data.destination, "");
         verifyRoute(application, data);
+        if (data.destination === "frame" || data.destination === "dock") {
+            const page = findChild(application, data.page + "SettingsPage");
+            verify(page !== null);
+            compare(page.framePage, data.destination === "frame");
+            compare(application.navigationItem(data.page).checked, true);
+        }
         if (data.destination === "time") {
             const page = findChild(application, "timePage");
             verify(page !== null);

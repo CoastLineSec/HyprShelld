@@ -15,6 +15,7 @@ class SettingsRouteIntentTest final : public QObject {
 private slots:
   void acceptsNormalStartup();
   void resolvesEveryAuthoredCatalogPair();
+  void opensFrameSettings();
   void rejectsUntrustedOrAmbiguousArguments_data();
   void rejectsUntrustedOrAmbiguousArguments();
   void providesHelpWithoutLaunching();
@@ -31,7 +32,7 @@ void SettingsRouteIntentTest::acceptsNormalStartup() {
 void SettingsRouteIntentTest::resolvesEveryAuthoredCatalogPair() {
   const auto &catalog = SettingsRouteCatalog::builtIn();
   QCOMPARE(catalog.status(), SettingsRouteCatalogStatus::Ready);
-  QCOMPARE(catalog.entries().size(), 67);
+  QCOMPARE(catalog.entries().size(), 68);
 
   QSet<int> destinations;
   QSet<int> anchors;
@@ -62,8 +63,20 @@ void SettingsRouteIntentTest::resolvesEveryAuthoredCatalogPair() {
     anchors.insert(static_cast<int>(entry.anchor));
   }
 
-  QCOMPARE(destinations.size(), 21);
-    QCOMPARE(anchors.size(), 48);
+  QCOMPARE(destinations.size(), 22);
+  QCOMPARE(anchors.size(), 48);
+}
+
+void SettingsRouteIntentTest::opensFrameSettings() {
+  const auto result = parseSettingsCommandLine(
+      {QStringLiteral("hyprshelld-settings"), QStringLiteral("--route"),
+       QStringLiteral("settings.frame")});
+  QCOMPARE(result.action, SettingsCommandLineAction::Launch);
+  QVERIFY(result.route.has_value());
+  QCOMPARE(result.route->destination, SettingsRouteDestination::Frame);
+  QCOMPARE(result.route->destinationToken, QStringLiteral("frame"));
+  QCOMPARE(result.route->anchor, SettingsRouteAnchor::None);
+  QVERIFY(result.route->anchorToken.isEmpty());
 }
 
 void SettingsRouteIntentTest::rejectsUntrustedOrAmbiguousArguments_data() {

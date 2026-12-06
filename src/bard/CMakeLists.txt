@@ -4,7 +4,6 @@ install(
         BarSurface.qml
         ConnectedFrame.qml
         FrameDockOutputs.qml
-        FrameOutline.js
         LauncherRequest.qml
         HyprlandWorkspaceSource.qml
         HyprlandSocketRequest.qml

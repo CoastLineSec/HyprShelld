@@ -280,6 +280,11 @@ the configuration revision. Reset restores false. An unchanged choice keeps
 its revision and sends no change signal. The running coordinator observes
 this preference and owns service lifecycle.
 
+`ConnectedFrameEnabled` selects the connected layout. `SetConnectedFrameEnabled`
+and `ResetConnectedFrameEnabled` persist the choice and return the resulting
+revision. The default and Reset value is false. Existing bar placement and
+dock enablement preferences survive layout changes.
+
 `BarAttachmentMode` accepts `automatic` and `always-attached`.
 `SetBarAttachmentMode` persists a change and `ResetBarAttachmentMode` restores
 `automatic`. The bar applies the mode independently of managed Hyprland gaps.
@@ -390,7 +395,7 @@ media metadata is enabled. Matched excerpts are valid only when at least one
 extracted source is enabled.
 `ResetSearchFilesystem` restores both baseline and advanced defaults.
 
-The current snapshot format is version 20. Valid version-1 through version-19
+The current snapshot format is version 21. Valid version-1 through version-20
 snapshots migrate during loading without incrementing their revision. Version 1
 receives the established border migration; later versions retain their complete
 border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing
@@ -424,6 +429,8 @@ Version 19 adds `barAttachmentMode`. Earlier profiles migrate to `automatic`
 with their existing revision, shared spacing and compositor synchronization choices.
 Version 20 adds the boolean `dockEnabled`. Earlier profiles start with the
 dock off and retain their other stored preferences.
+Version 21 adds the boolean `connectedFrameEnabled`. Earlier profiles start
+with the frame off and keep the saved dock and bar placement choices.
 
 The active snapshot follows the XDG base directories at
 `$XDG_CONFIG_HOME/hyprshelld/settings.json`, normally

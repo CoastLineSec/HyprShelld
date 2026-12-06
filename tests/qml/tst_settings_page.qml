@@ -3854,12 +3854,17 @@ TestCase {
             height: 480
             visible: true
             property alias page: dockPage
-            Settings.DockSettingsPage {
+            Settings.DesktopLayoutSettingsPage {
                 id: dockPage
                 anchors.fill: parent
+                framePage: false
                 dockEnabled: false
+                connectedFrameEnabled: false
+                dockVisible: dockEnabled
                 serviceAvailable: true
-                dockSupported: true
+                preferenceSupported: true
+                barHeight: 44
+                outerSpacing: 12
                 barAttached: false
                 borderWidth: 2
                 cornerRadius: 16
@@ -3877,7 +3882,7 @@ TestCase {
         const preview = findChild(page, "dockPreviewSurface");
         let requests = [];
         let saveAccepted = false;
-        page.dockEnabledRequested.connect(value => {
+        page.preferenceRequested.connect(value => {
             requests.push(value);
             if (saveAccepted)
                 page.dockEnabled = value;
@@ -3906,13 +3911,103 @@ TestCase {
         page.busy = true;
         compare(toggle.enabled, false);
         page.busy = false;
-        page.dockSupported = false;
+        page.preferenceSupported = false;
         compare(reset.enabled, false);
         compare(toggle.enabled, false);
-        page.dockSupported = true;
+        page.preferenceSupported = true;
         page.serviceAvailable = false;
         compare(toggle.enabled, false);
         compare(requests, [true, true]);
+    }
+
+    function test_framePreviewFollowsSavedLayoutAndReset() {
+        const window = createTemporaryObject(dockPageComponent, this);
+        verify(window !== null);
+        const page = window.page;
+        page.framePage = true;
+        const toggle = findChild(page, "connectedFrameSwitch");
+        const reset = findChild(page, "resetConnectedFrame");
+        const frame = findChild(page, "layoutPreviewFrame");
+        const bar = findChild(page, "layoutPreviewBar");
+        const dock = findChild(page, "dockPreviewSurface");
+        let requests = [];
+        page.preferenceRequested.connect(value => requests.push(value));
+        let resets = 0;
+        page.resetRequested.connect(() => { ++resets; });
+
+        compare(toggle.checked, false);
+        compare(reset.enabled, false);
+        compare(frame.visible, false);
+        compare(bar.x, 6);
+        compare(dock.visible, false);
+        toggle.click();
+        compare(requests, [true]);
+        compare(toggle.checked, false); // Until Configd accepts the write.
+        compare(frame.visible, false);
+        page.connectedFrameEnabled = true;
+        compare(toggle.checked, true);
+        compare(reset.enabled, true);
+        compare(frame.visible, true);
+        compare(frame.barHeight, 48);
+        compare(frame.hasDock, false);
+        compare(bar.x, 0);
+        compare(bar.connectedFrameEnabled, true);
+        page.dockEnabled = true;
+        compare(frame.hasDock, true);
+        compare(dock.visible, true);
+        compare(dock.anchors.bottomMargin, 8);
+        page.dockVisible = false; // An enabled dock stopped in Services.
+        compare(frame.hasDock, false);
+        compare(dock.visible, false);
+
+        page.barAttached = true;
+        page.dockVisible = true;
+        reset.click();
+        compare(resets, 1);
+        compare(toggle.checked, true);
+        page.connectedFrameEnabled = false;
+        compare(frame.visible, false);
+        compare(bar.x, 0);
+        compare(bar.connectedFrameEnabled, false);
+        compare(page.dockEnabled, true);
+        compare(dock.anchors.bottomMargin, 4);
+        page.barAttached = false;
+        compare(bar.x, 6);
+
+        page.connectedFrameEnabled = true;
+        page.busy = true;
+        compare(toggle.enabled, false);
+        page.busy = false;
+        page.preferenceSupported = false;
+        compare(reset.enabled, false);
+        compare(toggle.enabled, false);
+        page.preferenceSupported = true;
+        page.serviceAvailable = false;
+        compare(toggle.enabled, false);
+        compare(requests, [true]);
+    }
+
+    function test_barPreviewHonorsFrameWithoutChangingPlacement() {
+        const page = createTemporaryObject(pageComponent, this.Window.window.contentItem);
+        verify(page !== null);
+        const bar = findChild(page, "previewBarVisual");
+        const barFrame = findChild(page, "previewBarFrame");
+        const outline = findChild(page, "layoutPreviewFrame");
+        const dock = findChild(page, "dockPreviewSurface");
+        compare(barFrame.x, 12);
+        page.connectedFrameEnabled = true;
+        compare(barFrame.x, 0);
+        compare(bar.attachedToTopEdge, true);
+        compare(bar.connectedFrameEnabled, true);
+        compare(outline.visible, true);
+        compare(dock.visible, false);
+        page.dockVisible = true;
+        compare(outline.hasDock, true);
+        compare(dock.visible, true);
+        page.connectedFrameEnabled = false;
+        compare(barFrame.x, 12);
+        compare(outline.visible, false);
+        compare(page.barAttachmentMode, "automatic");
     }
 
     function test_barAttachmentChoiceAndPreviewWindowAreIndependent() {
