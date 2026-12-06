@@ -194,6 +194,10 @@ bool ConfigClient::frameInnerRadiusSupported() const { return available_ && fram
 uint ConfigClient::minimumFrameInnerRadius() const { return ConfigValues::minimumFrameInnerRadius; }
 uint ConfigClient::maximumFrameInnerRadius() const { return ConfigValues::maximumFrameInnerRadius; }
 uint ConfigClient::defaultFrameInnerRadius() const { return ConfigValues::defaultFrameInnerRadius; }
+QString ConfigClient::standaloneBarOutput() const { return standaloneBarOutput_; }
+bool ConfigClient::standaloneBarOutputSupported() const {
+  return available_ && standaloneBarOutputSupported_;
+}
 QString ConfigClient::barAttachmentMode() const { return barAttachmentMode_; }
 bool ConfigClient::barAttachmentModeSupported() const {
   return available_ && barAttachmentModeSupported_;
@@ -562,6 +566,15 @@ void ConfigClient::resetFrameInnerRadius() {
     return;
   }
   beginMutation(interface_->ResetFrameInnerRadius(), QStringLiteral("frame-inner-radius"));
+}
+
+void ConfigClient::setStandaloneBarOutput(const QString &output) {
+  if (!standaloneBarOutputSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Bar display selection is unavailable"), QStringLiteral("standalone-bar-output"));
+    return;
+  }
+  beginMutation(interface_->SetStandaloneBarOutput(output), QStringLiteral("standalone-bar-output"));
 }
 
 void ConfigClient::setBarAttachmentMode(const QString &mode) {
@@ -1211,7 +1224,7 @@ void ConfigClient::serviceOwnerChanged(const QString &name,
     emit recentColorMutationFinished(false, revisionToken());
   }
 
-  if (!newOwner.isEmpty()) {
+  if (!newOwner.isEmpty() || initialSnapshotPending_) {
     refresh();
   }
 }
@@ -1234,6 +1247,11 @@ void ConfigClient::refresh() {
               return;
             }
 
+            const bool valid = !reply.isError() && applyProperties(reply.value(), true);
+            if (initialSnapshotPending_) {
+              initialSnapshotPending_ = false;
+              emit initialSnapshotPendingChanged();
+            }
             if (reply.isError()) {
               setAvailable(false);
               if (recentRefreshPending_) {
@@ -1245,7 +1263,7 @@ void ConfigClient::refresh() {
               return;
             }
 
-            if (!applyProperties(reply.value(), true)) {
+            if (!valid) {
               setAvailable(false);
               if (recentRefreshPending_) {
                 recentRefreshPending_ = false;
@@ -1459,6 +1477,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
        properties.contains(QStringLiteral("ConnectedFrameEnabled")) ||
        properties.contains(QStringLiteral("FrameRailThickness")) ||
        properties.contains(QStringLiteral("FrameInnerRadius")) ||
+       properties.contains(QStringLiteral("StandaloneBarOutput")) ||
        properties.contains(QStringLiteral("BarAttachmentMode")) ||
        sharedBorderSupplied || sharedSpacingSupplied ||
        properties.contains(QStringLiteral("AppearanceMode")) ||
@@ -1548,6 +1567,18 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   } else if (requireComplete) {
     nextFrameInnerRadius = ConfigValues::defaultFrameInnerRadius;
     nextFrameInnerRadiusSupported = false;
+  }
+  auto nextStandaloneBarOutput = standaloneBarOutput_;
+  auto nextStandaloneBarOutputSupported = standaloneBarOutputSupported_;
+  const auto output = properties.constFind(QStringLiteral("StandaloneBarOutput"));
+  if (output != properties.cend()) {
+    if (output->metaType().id() != QMetaType::QString ||
+        (!output->toString().isEmpty() && !WallpaperSettings::isValidConnector(output->toString()))) return false;
+    nextStandaloneBarOutput = output->toString();
+    nextStandaloneBarOutputSupported = true;
+  } else if (requireComplete) {
+    nextStandaloneBarOutput.clear();
+    nextStandaloneBarOutputSupported = false;
   }
   auto nextBarAttachmentMode = barAttachmentMode_;
   auto nextBarAttachmentModeSupported = barAttachmentModeSupported_;
@@ -2178,6 +2209,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   const bool thicknessSupportChanged = nextFrameRailThicknessSupported != frameRailThicknessSupported_;
   const bool radiusChanged = nextFrameInnerRadius != frameInnerRadius_;
   const bool radiusSupportChanged = nextFrameInnerRadiusSupported != frameInnerRadiusSupported_;
+  const bool barOutputChanged = nextStandaloneBarOutput != standaloneBarOutput_;
+  const bool barOutputSupportChanged = nextStandaloneBarOutputSupported != standaloneBarOutputSupported_;
   const bool attachmentChanged = nextBarAttachmentMode != barAttachmentMode_;
   const bool attachmentSupportChanged = nextBarAttachmentModeSupported != barAttachmentModeSupported_;
   const auto typographyValueChanged = nextFontFamily != fontFamily_ || nextIconTheme != iconTheme_;
@@ -2295,6 +2328,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
          (connectedFrameSupported_ && nextConnectedFrameSupported && connectedFrameChanged) ||
          (frameRailThicknessSupported_ && nextFrameRailThicknessSupported && thicknessChanged) ||
          (frameInnerRadiusSupported_ && nextFrameInnerRadiusSupported && radiusChanged) ||
+         (standaloneBarOutputSupported_ && nextStandaloneBarOutputSupported && barOutputChanged) ||
          (barAttachmentModeSupported_ && nextBarAttachmentModeSupported && attachmentChanged) ||
          appearanceModeChanged || appearanceAutomationChanged ||
          nightLightChanged || launcherFavoritesChanged ||
@@ -2322,6 +2356,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   frameRailThicknessSupported_ = nextFrameRailThicknessSupported;
   frameInnerRadius_ = nextFrameInnerRadius;
   frameInnerRadiusSupported_ = nextFrameInnerRadiusSupported;
+  standaloneBarOutput_ = nextStandaloneBarOutput;
+  standaloneBarOutputSupported_ = nextStandaloneBarOutputSupported;
   barAttachmentMode_ = nextBarAttachmentMode;
   barAttachmentModeSupported_ = nextBarAttachmentModeSupported;
   fontFamily_ = nextFontFamily;
@@ -2431,6 +2467,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if (thicknessSupportChanged && available_) emit frameRailThicknessSupportChanged();
   if (radiusChanged) emit frameInnerRadiusChanged();
   if (radiusSupportChanged && available_) emit frameInnerRadiusSupportChanged();
+  if (barOutputChanged) emit standaloneBarOutputChanged();
+  if (barOutputSupportChanged && available_) emit standaloneBarOutputSupportChanged();
   if (attachmentChanged) emit barAttachmentModeChanged();
   if (attachmentSupportChanged && available_) emit barAttachmentModeSupportChanged();
   if (barHeightChanged) {
@@ -2512,13 +2550,14 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
             const auto typographyMutation = operation == QStringLiteral("shared-typography");
             const auto lockLoginMutation = operation == QStringLiteral("lock-login");
             const auto idleLockMutation = operation == QStringLiteral("idle-lock");
+            const auto outputMutation = operation == QStringLiteral("standalone-bar-output");
             const auto attachmentMutation = operation == QStringLiteral("bar-attachment-mode");
             const auto dockMutation = operation == QStringLiteral("dock-enabled");
             const auto connectedFrameMutation = operation == QStringLiteral("connected-frame-enabled");
             const auto thicknessMutation = operation == QStringLiteral("frame-rail-thickness");
             const auto radiusMutation = operation == QStringLiteral("frame-inner-radius");
             const auto ownerChanged = (radiusMutation || thicknessMutation || connectedFrameMutation ||
-                                       dockMutation || attachmentMutation ||
+                                       dockMutation || attachmentMutation || outputMutation ||
                                        wallpaperMutation ||
                                        colorsMutation || recentMutation || timeMutation ||
                                        typographyMutation || lockLoginMutation || idleLockMutation) &&
@@ -2596,6 +2635,7 @@ void ConfigClient::setAvailable(bool available) {
   if (connectedFrameSupported_) emit connectedFrameSupportChanged();
   if (frameRailThicknessSupported_) emit frameRailThicknessSupportChanged();
   if (frameInnerRadiusSupported_) emit frameInnerRadiusSupportChanged();
+  if (standaloneBarOutputSupported_) emit standaloneBarOutputSupportChanged();
   if (barAttachmentModeSupported_) emit barAttachmentModeSupportChanged();
 
   if (available_) {

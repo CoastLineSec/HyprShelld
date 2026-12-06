@@ -18,6 +18,15 @@ ShellRoot {
     Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
     Binding { target: ShellTime; property: "preferenceProvider"; value: ConfigClient }
 
+    // Defer the first layer reservation until Configd has answered the initial read.
+    readonly property var barScreens: {
+        if (ConfigClient.initialSnapshotPending)
+            return [];
+        if (ConfigClient.connectedFrameEnabled || !ConfigClient.standaloneBarOutput)
+            return Quickshell.screens;
+        return Quickshell.screens.filter(screen => screen.name === ConfigClient.standaloneBarOutput);
+    }
+
     readonly property bool notificationPresentationAllowed: SessionLockState.desktopVisible
     onNotificationPresentationAllowedChanged: {
         if (!notificationPresentationAllowed) {
@@ -168,8 +177,8 @@ ShellRoot {
     }
 
     function firstScreenName() {
-        return Quickshell.screens.length > 0
-            ? Quickshell.screens[0].name
+        return barScreens.length > 0
+            ? barScreens[0].name
             : "";
     }
 
@@ -247,8 +256,8 @@ ShellRoot {
         if (!root.failureNoticeVisible)
             return;
 
-        for (let index = 0; index < Quickshell.screens.length; ++index) {
-            if (Quickshell.screens[index].name
+        for (let index = 0; index < barScreens.length; ++index) {
+            if (barScreens[index].name
                     === root.failureNoticeScreenName) {
                 return;
             }
@@ -263,7 +272,7 @@ ShellRoot {
     }
 
     function authorizeRuntimePlan() {
-        if (Quickshell.screens.length === 0) {
+        if (barScreens.length === 0) {
             ComponentRuntimeClient.cancelCurrentPlanAuthorization();
             return;
         }
@@ -323,16 +332,18 @@ ShellRoot {
         }
     }
 
+    onBarScreensChanged: {
+        if (popoutSource && !barScreens.includes(popoutSource.modelData))
+            clearPopout();
+        reconcileFailureNoticeScreen();
+        Qt.callLater(root.authorizeRuntimePlan);
+    }
+
     Connections {
         target: Quickshell
-
         function onScreensChanged() {
-            if (root.popoutSource && !Quickshell.screens.includes(root.popoutSource.modelData))
-                root.clearPopout();
             root.frameDocks?.refresh();
-            root.reconcileFailureNoticeScreen();
             root.updateBanner();
-            root.authorizeRuntimePlan();
         }
     }
 
@@ -346,7 +357,7 @@ ShellRoot {
 
     Variants {
         id: bars
-        model: Quickshell.screens
+        model: root.barScreens
 
         BarSurface {
             id: barSurface

@@ -125,6 +125,7 @@ uint ConfigService::frameRailThickness() const { return state_.frameRailThicknes
 uint ConfigService::frameInnerRadius() const { return state_.frameInnerRadius; }
 
 uint ConfigService::barHeight() const { return state_.barHeight; }
+QString ConfigService::standaloneBarOutput() const { return state_.standaloneBarOutput; }
 QString ConfigService::barAttachmentMode() const { return state_.barAttachmentMode; }
 
 bool ConfigService::shellBorderEnabled() const {
@@ -499,6 +500,17 @@ qulonglong ConfigService::SetFrameInnerRadius(uint radius) {
 
 qulonglong ConfigService::ResetFrameInnerRadius() {
   return SetFrameInnerRadius(ConfigValues::defaultFrameInnerRadius);
+}
+
+qulonglong ConfigService::SetStandaloneBarOutput(const QString &output) {
+  if (!output.isEmpty() && !WallpaperSettings::isValidConnector(output)) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidStandaloneBarOutput"),
+                QStringLiteral("Standalone bar output must be empty or a display connector name"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.standaloneBarOutput = output;
+  return persistSharedPreferences(std::move(next));
 }
 
 qulonglong ConfigService::SetBarAttachmentMode(const QString &mode) {
@@ -1722,6 +1734,9 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   }
   if (state_.frameInnerRadius != previous.frameInnerRadius) {
     changed.insert(QStringLiteral("FrameInnerRadius"), state_.frameInnerRadius);
+  }
+  if (state_.standaloneBarOutput != previous.standaloneBarOutput) {
+    changed.insert(QStringLiteral("StandaloneBarOutput"), state_.standaloneBarOutput);
   }
   if (state_.barAttachmentMode != previous.barAttachmentMode) {
     changed.insert(QStringLiteral("BarAttachmentMode"), state_.barAttachmentMode);

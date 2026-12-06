@@ -302,6 +302,12 @@ only the frame contour and preserves the rail thickness and window work area.
 `SetBarAttachmentMode` persists a change and `ResetBarAttachmentMode` restores
 `automatic`. The bar applies the mode independently of managed Hyprland gaps.
 
+`StandaloneBarOutput` selects the outputs receiving a standalone bar. An empty
+string selects all displays. Otherwise the value is an exact connector name,
+which can be saved while the monitor is disconnected.
+`SetStandaloneBarOutput(output)` returns the resulting revision. Connected
+frames and the independent dock retain their own placement rules.
+
 `BarHeight` is measured in logical pixels, defaults to 40, and accepts values
 from 24 through 96. `SetBarHeight` and `ResetBarHeight` persist a real change
 atomically before publishing it and return the resulting revision. An
@@ -408,7 +414,7 @@ media metadata is enabled. Matched excerpts are valid only when at least one
 extracted source is enabled.
 `ResetSearchFilesystem` restores both baseline and advanced defaults.
 
-The current snapshot format is version 25. Valid version-1 through version-24
+The current snapshot format is version 26. Valid version-1 through version-25
 snapshots migrate during loading without incrementing their revision. Version 1
 receives the established border migration; later versions retain their complete
 border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing
@@ -458,6 +464,8 @@ default to true. `SetHideLockScreenNotifications(bool)` changes the preference
 independently of the lock layout and session history. Its reset restores true.
 Clients require an explicit false from the current Config1 owner before
 presenting notification information on Hyprlock.
+Version 26 adds `standaloneBarOutput`. New and migrated profiles select
+all displays by default.
 
 The active snapshot follows the XDG base directories at
 `$XDG_CONFIG_HOME/hyprshelld/settings.json`, normally
@@ -477,6 +485,7 @@ warning.
 
 Configuration errors have these meanings:
 
+- `org.hyprshelld.Config1.Error.InvalidStandaloneBarOutput` indicates an invalid connector name.
 - `org.hyprshelld.Config1.Error.InvalidBarAttachmentMode`: an unknown placement mode.
 - `org.hyprshelld.Config1.Error.InvalidBarHeight`: the requested height is
   outside the accepted range;

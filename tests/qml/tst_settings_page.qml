@@ -4427,6 +4427,78 @@ TestCase {
         compare(page.barAttachmentMode, "automatic");
     }
 
+    function test_standaloneBarOutputSelection() {
+        const page = createTemporaryObject(pageComponent, this.Window.window.contentItem, {
+            standaloneBarOutputSupported: true, connectedOutputNames: ["DP-1", "HDMI-A-1"],
+            previewOutputName: "DP-1", dockVisible: true, dockEnabled: true
+        });
+        const choice = findChild(page, "standaloneBarOutput");
+        const reset = findChild(page, "resetStandaloneBarOutput");
+        const bar = findChild(page, "previewBarFrame");
+        const boundary = findChild(page, "barPreviewReservedBoundary");
+        const dock = findChild(page, "dockPreviewSurface");
+        const preview = findChild(page, "barPreview");
+        const layouts = findChild(page, "barPreviewLayout");
+        let saves = [];
+        page.standaloneBarOutputRequested.connect(output => saves.push(output));
+
+        compare(choice.currentText, "All displays");
+        compare(choice.enabled, false);
+        compare(reset.enabled, false);
+        enableCoreSettings(page);
+        compare(choice.enabled, true);
+        compare(choice.Accessible.name, "Standalone bar display");
+        const target = choice.indexOfValue("HDMI-A-1");
+        verify(target > 0);
+        choice.currentIndex = target;
+        choice.activated(target);
+        compare(saves, ["HDMI-A-1"]);
+        // The saved configuration drives the selector and preview through a rejected write.
+        compare(choice.currentText, "All displays");
+        compare(bar.visible, true);
+        page.standaloneBarOutput = "HDMI-A-1";
+        compare(choice.currentText, "HDMI-A-1");
+        compare(reset.enabled, true);
+        compare(bar.visible, false);
+        compare(boundary.visible, false);
+        compare(boundary.y, 0);
+        compare(preview.sampleAvailable, false);
+        compare(dock.visible, true);
+
+        page.previewOutputName = "HDMI-A-1";
+        compare(bar.visible, true);
+        verify(boundary.y > 0);
+        page.connectedOutputNames = ["DP-1"];
+        page.previewOutputName = "DP-1";
+        compare(choice.currentText, "HDMI-A-1 (disconnected)");
+        compare(bar.visible, false);
+        page.connectedFrameEnabled = true;
+        compare(bar.visible, true);
+        verify(boundary.y > 0);
+        layouts.currentIndex = layouts.indexOfValue("bar");
+        compare(bar.visible, false);
+        layouts.currentIndex = layouts.indexOfValue("current");
+        page.connectedOutputNames = ["HDMI-A-1", "DP-1"];
+        compare(choice.currentText, "HDMI-A-1");
+        compare(saves, ["HDMI-A-1"]);
+
+        page.coreBusy = true;
+        compare(choice.enabled, false);
+        compare(reset.enabled, false);
+        page.coreBusy = false;
+        page.standaloneBarOutputSupported = false;
+        compare(choice.enabled, false);
+        compare(findChild(page, "barHeightControl").enabled, true);
+        page.standaloneBarOutputSupported = true;
+        reset.clicked();
+        compare(saves, ["HDMI-A-1", ""]);
+        page.standaloneBarOutput = "";
+        page.connectedFrameEnabled = false;
+        compare(reset.enabled, false);
+        compare(choice.currentText, "All displays");
+        compare(bar.visible, true);
+    }
+
     function test_barAttachmentChoiceAndPreviewWindowAreIndependent() {
         const page = createTemporaryObject(pageComponent, this);
         verify(page !== null);
@@ -5650,6 +5722,8 @@ TestCase {
             maximizePreview,
             findChild(page, "barAttachmentMode"),
             findChild(page, "resetBarAttachmentMode"),
+            findChild(page, "standaloneBarOutput"),
+            findChild(page, "resetStandaloneBarOutput"),
             innerSpacing,
             outerSpacing,
             spacingSync,

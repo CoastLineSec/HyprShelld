@@ -46,7 +46,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 
 | What you want to change | Where to go |
 | --- | --- |
-| Bar widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
+| Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
 | Show the Settings launcher at the bottom of each display | **Dock** |
 | Join the bar and optional dock around each display | **Frame** |
 | Hide or show the latest active notification on the managed lock screen | **Lock & Login → Hide notifications on the lock screen** |

@@ -377,6 +377,53 @@ private slots:
     QCOMPARE(fixture.unexpectedCalls, 0);
   }
 
+  void initialSnapshotCompletesWhenConfigdIsMissing() {
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QVERIFY(client.initialSnapshotPending());
+    QTRY_VERIFY(!client.initialSnapshotPending());
+    QVERIFY(!client.available());
+    QVERIFY(client.standaloneBarOutput().isEmpty());
+
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(client.standaloneBarOutputSupported());
+    QVERIFY(!client.initialSnapshotPending());
+  }
+
+  void standaloneBarOutputPersistsAcrossConfigdRestart() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QVERIFY(client.initialSnapshotPending());
+    QTRY_VERIFY(client.standaloneBarOutputSupported());
+    QVERIFY(!client.initialSnapshotPending());
+    QVERIFY(client.standaloneBarOutput().isEmpty());
+    const auto output = QStringLiteral("DP-2");
+    QSignalSpy changes(&client, &HyprShelld::ConfigClient::standaloneBarOutputChanged);
+    client.setStandaloneBarOutput(output);
+    QTRY_COMPARE(client.standaloneBarOutput(), output);
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.revision(), 1ULL);
+    client.setStandaloneBarOutput(output);
+    QTRY_VERIFY(!client.busy());
+    client.setStandaloneBarOutput(QStringLiteral("DP/2"));
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidStandaloneBarOutput"));
+    QCOMPARE(client.revision(), 1ULL);
+    QCOMPARE(changes.count(), 1);
+    stopService();
+    QTRY_VERIFY(!client.standaloneBarOutputSupported());
+    QVERIFY(!client.initialSnapshotPending());
+    QCOMPARE(client.standaloneBarOutput(), output);
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(client.standaloneBarOutputSupported());
+    QCOMPARE(client.standaloneBarOutput(), output);
+    client.setStandaloneBarOutput(QString());
+    QTRY_VERIFY(!client.busy());
+    QTRY_VERIFY(client.standaloneBarOutput().isEmpty());
+    QCOMPARE(client.revision(), 2ULL);
+  }
+
   void barAttachmentModeSavesResetsAndRejectsInvalidValues() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -527,6 +574,7 @@ private slots:
     for (const auto &key : {QStringLiteral("FontFamily"), QStringLiteral("IconTheme"),
                            QStringLiteral("TimeShowSeconds"), QStringLiteral("LockLoginSettingsJson"),
                            QStringLiteral("IdleLockSettingsJson"), QStringLiteral("BarAttachmentMode"),
+                           QStringLiteral("StandaloneBarOutput"),
                            QStringLiteral("DockEnabled"), QStringLiteral("ConnectedFrameEnabled"),
                            QStringLiteral("FrameRailThickness"), QStringLiteral("FrameInnerRadius")})
       oldProperties.remove(key);
@@ -544,6 +592,9 @@ private slots:
     QVERIFY(!client.dockEnabled());
     client.setDockEnabled(true);
     client.resetDockEnabled();
+    QVERIFY(!client.standaloneBarOutputSupported());
+    QVERIFY(client.standaloneBarOutput().isEmpty());
+    client.setStandaloneBarOutput(QStringLiteral("DP-2"));
     QVERIFY(!client.barAttachmentModeSupported());
     QCOMPARE(client.barAttachmentMode(), QStringLiteral("automatic"));
     client.setBarAttachmentMode(QStringLiteral("always-attached"));
@@ -594,6 +645,10 @@ private slots:
     QTest::newRow("frame-wrong-type") << QVariantMap{{"ConnectedFrameEnabled", "false"}, {"Revision", qulonglong(1)}};
     QTest::newRow("frame-no-revision") << QVariantMap{{"ConnectedFrameEnabled", true}};
     QTest::newRow("frame-reused-revision") << QVariantMap{{"ConnectedFrameEnabled", true}, {"Revision", qulonglong(0)}};
+    QTest::newRow("standalone-output-wrong-type") << QVariantMap{{"StandaloneBarOutput", true}, {"Revision", qulonglong(1)}};
+    QTest::newRow("standalone-output-invalid") << QVariantMap{{"StandaloneBarOutput", "DP/2"}, {"Revision", qulonglong(1)}};
+    QTest::newRow("standalone-output-no-revision") << QVariantMap{{"StandaloneBarOutput", "DP-2"}};
+    QTest::newRow("standalone-output-reused-revision") << QVariantMap{{"StandaloneBarOutput", "DP-2"}, {"Revision", qulonglong(0)}};
     QTest::newRow("attachment-mode-unknown") << QVariantMap{{"BarAttachmentMode", "floating"}, {"Revision", qulonglong(1)}};
     QTest::newRow("attachment-mode-no-revision") << QVariantMap{{"BarAttachmentMode", "always-attached"}};
     QTest::newRow("attachment-mode-reused-revision") << QVariantMap{{"BarAttachmentMode", "always-attached"}, {"Revision", qulonglong(0)}};
@@ -614,6 +669,7 @@ private slots:
     QVERIFY(client.fontFamily().isEmpty());
     QVERIFY(!client.timeShowSeconds());
     QCOMPARE(client.lockLoginSettings(), layout);
+    QVERIFY(client.standaloneBarOutput().isEmpty());
     QCOMPARE(client.frameRailThickness(), 16U);
     QCOMPARE(client.frameInnerRadius(), 23U);
     QVERIFY(!client.connectedFrameEnabled());
