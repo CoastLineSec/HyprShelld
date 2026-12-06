@@ -237,6 +237,9 @@ private slots:
             QStringLiteral("property=FrameRailThickness:u:read"),
             QStringLiteral("annotation=property:FrameRailThickness:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=FrameInnerRadius:u:read"),
+            QStringLiteral("annotation=property:FrameInnerRadius:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
             QStringLiteral("property=BarAttachmentMode:s:read"),
             QStringLiteral("annotation=property:BarAttachmentMode:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
@@ -495,6 +498,11 @@ private slots:
             QStringLiteral("arg=method:SetFrameRailThickness:revision:t:out"),
             QStringLiteral("method=ResetFrameRailThickness"),
             QStringLiteral("arg=method:ResetFrameRailThickness:revision:t:out"),
+            QStringLiteral("method=SetFrameInnerRadius"),
+            QStringLiteral("arg=method:SetFrameInnerRadius:radius:u:in"),
+            QStringLiteral("arg=method:SetFrameInnerRadius:revision:t:out"),
+            QStringLiteral("method=ResetFrameInnerRadius"),
+            QStringLiteral("arg=method:ResetFrameInnerRadius:revision:t:out"),
             QStringLiteral("method=SetBarAttachmentMode"),
             QStringLiteral("arg=method:SetBarAttachmentMode:mode:s:in"),
             QStringLiteral("arg=method:SetBarAttachmentMode:revision:t:out"),

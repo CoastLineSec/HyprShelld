@@ -102,6 +102,7 @@ ConfigClient::ConfigClient(QDBusConnection connection, QObject *parent)
     : QObject(parent), connection_(std::move(connection)),
       barHeight_(ConfigValues::defaultBarHeight),
       frameRailThickness_(ConfigValues::defaultFrameRailThickness),
+      frameInnerRadius_(ConfigValues::defaultFrameInnerRadius),
       barAttachmentMode_(ConfigValues::automaticBarAttachmentMode),
       shellBorderEnabled_(ConfigValues::defaultShellBorderEnabled),
       shellBorderWidth_(ConfigValues::defaultShellBorderWidth),
@@ -184,6 +185,11 @@ bool ConfigClient::frameRailThicknessSupported() const { return available_ && fr
 uint ConfigClient::minimumFrameRailThickness() const { return ConfigValues::minimumFrameRailThickness; }
 uint ConfigClient::maximumFrameRailThickness() const { return ConfigValues::maximumFrameRailThickness; }
 uint ConfigClient::defaultFrameRailThickness() const { return ConfigValues::defaultFrameRailThickness; }
+uint ConfigClient::frameInnerRadius() const { return frameInnerRadius_; }
+bool ConfigClient::frameInnerRadiusSupported() const { return available_ && frameInnerRadiusSupported_; }
+uint ConfigClient::minimumFrameInnerRadius() const { return ConfigValues::minimumFrameInnerRadius; }
+uint ConfigClient::maximumFrameInnerRadius() const { return ConfigValues::maximumFrameInnerRadius; }
+uint ConfigClient::defaultFrameInnerRadius() const { return ConfigValues::defaultFrameInnerRadius; }
 QString ConfigClient::barAttachmentMode() const { return barAttachmentMode_; }
 bool ConfigClient::barAttachmentModeSupported() const {
   return available_ && barAttachmentModeSupported_;
@@ -498,6 +504,24 @@ void ConfigClient::resetFrameRailThickness() {
     return;
   }
   beginMutation(interface_->ResetFrameRailThickness(), QStringLiteral("frame-rail-thickness"));
+}
+
+void ConfigClient::setFrameInnerRadius(uint radius) {
+  if (!frameInnerRadiusSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Frame inner corner radius is unavailable"), QStringLiteral("frame-inner-radius"));
+    return;
+  }
+  beginMutation(interface_->SetFrameInnerRadius(radius), QStringLiteral("frame-inner-radius"));
+}
+
+void ConfigClient::resetFrameInnerRadius() {
+  if (!frameInnerRadiusSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Frame inner corner radius is unavailable"), QStringLiteral("frame-inner-radius"));
+    return;
+  }
+  beginMutation(interface_->ResetFrameInnerRadius(), QStringLiteral("frame-inner-radius"));
 }
 
 void ConfigClient::setBarAttachmentMode(const QString &mode) {
@@ -1392,6 +1416,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
        properties.contains(QStringLiteral("DockEnabled")) ||
        properties.contains(QStringLiteral("ConnectedFrameEnabled")) ||
        properties.contains(QStringLiteral("FrameRailThickness")) ||
+       properties.contains(QStringLiteral("FrameInnerRadius")) ||
        properties.contains(QStringLiteral("BarAttachmentMode")) ||
        sharedBorderSupplied || sharedSpacingSupplied ||
        properties.contains(QStringLiteral("AppearanceMode")) ||
@@ -1445,6 +1470,20 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   } else if (requireComplete) {
     nextFrameRailThickness = ConfigValues::defaultFrameRailThickness;
     nextFrameRailThicknessSupported = false;
+  }
+  auto nextFrameInnerRadius = frameInnerRadius_;
+  bool nextFrameInnerRadiusSupported = frameInnerRadiusSupported_;
+  const auto radius = properties.constFind(QStringLiteral("FrameInnerRadius"));
+  if (radius != properties.cend()) {
+    if (radius->metaType().id() != QMetaType::UInt ||
+        !ConfigValues::isValidFrameInnerRadius(radius->toUInt())) {
+      return false;
+    }
+    nextFrameInnerRadius = radius->toUInt();
+    nextFrameInnerRadiusSupported = true;
+  } else if (requireComplete) {
+    nextFrameInnerRadius = ConfigValues::defaultFrameInnerRadius;
+    nextFrameInnerRadiusSupported = false;
   }
   auto nextBarAttachmentMode = barAttachmentMode_;
   auto nextBarAttachmentModeSupported = barAttachmentModeSupported_;
@@ -2069,6 +2108,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   const bool connectedFrameSupportDidChange = nextConnectedFrameSupported != connectedFrameSupported_;
   const bool thicknessChanged = nextFrameRailThickness != frameRailThickness_;
   const bool thicknessSupportChanged = nextFrameRailThicknessSupported != frameRailThicknessSupported_;
+  const bool radiusChanged = nextFrameInnerRadius != frameInnerRadius_;
+  const bool radiusSupportChanged = nextFrameInnerRadiusSupported != frameInnerRadiusSupported_;
   const bool attachmentChanged = nextBarAttachmentMode != barAttachmentMode_;
   const bool attachmentSupportChanged = nextBarAttachmentModeSupported != barAttachmentModeSupported_;
   const auto typographyValueChanged = nextFontFamily != fontFamily_ || nextIconTheme != iconTheme_;
@@ -2183,6 +2224,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
          (dockSupported_ && nextDockSupported && dockChanged) ||
          (connectedFrameSupported_ && nextConnectedFrameSupported && connectedFrameChanged) ||
          (frameRailThicknessSupported_ && nextFrameRailThicknessSupported && thicknessChanged) ||
+         (frameInnerRadiusSupported_ && nextFrameInnerRadiusSupported && radiusChanged) ||
          (barAttachmentModeSupported_ && nextBarAttachmentModeSupported && attachmentChanged) ||
          appearanceModeChanged || appearanceAutomationChanged ||
          nightLightChanged || launcherFavoritesChanged ||
@@ -2204,6 +2246,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   connectedFrameSupported_ = nextConnectedFrameSupported;
   frameRailThickness_ = nextFrameRailThickness;
   frameRailThicknessSupported_ = nextFrameRailThicknessSupported;
+  frameInnerRadius_ = nextFrameInnerRadius;
+  frameInnerRadiusSupported_ = nextFrameInnerRadiusSupported;
   barAttachmentMode_ = nextBarAttachmentMode;
   barAttachmentModeSupported_ = nextBarAttachmentModeSupported;
   fontFamily_ = nextFontFamily;
@@ -2308,6 +2352,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if (connectedFrameSupportDidChange && available_) emit connectedFrameSupportChanged();
   if (thicknessChanged) emit frameRailThicknessChanged();
   if (thicknessSupportChanged && available_) emit frameRailThicknessSupportChanged();
+  if (radiusChanged) emit frameInnerRadiusChanged();
+  if (radiusSupportChanged && available_) emit frameInnerRadiusSupportChanged();
   if (attachmentChanged) emit barAttachmentModeChanged();
   if (attachmentSupportChanged && available_) emit barAttachmentModeSupportChanged();
   if (barHeightChanged) {
@@ -2393,7 +2439,9 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
             const auto dockMutation = operation == QStringLiteral("dock-enabled");
             const auto connectedFrameMutation = operation == QStringLiteral("connected-frame-enabled");
             const auto thicknessMutation = operation == QStringLiteral("frame-rail-thickness");
-            const auto ownerChanged = (thicknessMutation || connectedFrameMutation || dockMutation || attachmentMutation ||
+            const auto radiusMutation = operation == QStringLiteral("frame-inner-radius");
+            const auto ownerChanged = (radiusMutation || thicknessMutation || connectedFrameMutation ||
+                                       dockMutation || attachmentMutation ||
                                        wallpaperMutation ||
                                        colorsMutation || recentMutation || timeMutation ||
                                        typographyMutation || lockLoginMutation || idleLockMutation) &&
@@ -2468,6 +2516,7 @@ void ConfigClient::setAvailable(bool available) {
   if (dockSupported_) emit dockSupportChanged();
   if (connectedFrameSupported_) emit connectedFrameSupportChanged();
   if (frameRailThicknessSupported_) emit frameRailThicknessSupportChanged();
+  if (frameInnerRadiusSupported_) emit frameInnerRadiusSupportChanged();
   if (barAttachmentModeSupported_) emit barAttachmentModeSupportChanged();
 
   if (available_) {

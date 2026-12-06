@@ -64,6 +64,7 @@ struct ConfigState final {
   bool dockEnabled = false;
   bool connectedFrameEnabled = false;
   quint32 frameRailThickness = ConfigValues::defaultFrameRailThickness;
+  quint32 frameInnerRadius = ConfigValues::defaultFrameInnerRadius;
   bool shellBorderEnabled = ConfigValues::defaultShellBorderEnabled;
   quint32 shellBorderWidth = ConfigValues::defaultShellBorderWidth;
   quint32 shellBorderRadius = ConfigValues::defaultShellBorderRadius;

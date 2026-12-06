@@ -54,6 +54,7 @@ Page {
     property bool spacingDraftSync: syncHyprlandWindowSpacing
     property bool connectedFrameEnabled: false
     property int railThickness: FrameGeometry.railThickness
+    property int innerRadius: FrameGeometry.innerRadius
     property bool dockVisible: false
     property bool previewMaximized: false
     readonly property bool compactPreview:
@@ -355,6 +356,7 @@ Page {
                     shellOuterSpacing: root.spacingDraftOuter
                     connectedFrameEnabled: root.connectedFrameEnabled
                     railThickness: root.railThickness
+                    innerRadius: root.innerRadius
                     dockVisible: root.dockVisible
                     attachmentMode: root.barAttachmentMode
                     maximizedWindow: root.previewMaximized

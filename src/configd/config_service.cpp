@@ -120,6 +120,7 @@ ConfigService::ConfigService(ConfigStore store, const ConfigLoadResult &loaded,
 bool ConfigService::dockEnabled() const { return state_.dockEnabled; }
 bool ConfigService::connectedFrameEnabled() const { return state_.connectedFrameEnabled; }
 uint ConfigService::frameRailThickness() const { return state_.frameRailThickness; }
+uint ConfigService::frameInnerRadius() const { return state_.frameInnerRadius; }
 
 uint ConfigService::barHeight() const { return state_.barHeight; }
 QString ConfigService::barAttachmentMode() const { return state_.barAttachmentMode; }
@@ -459,6 +460,23 @@ qulonglong ConfigService::SetFrameRailThickness(uint thickness) {
 
 qulonglong ConfigService::ResetFrameRailThickness() {
   return SetFrameRailThickness(ConfigValues::defaultFrameRailThickness);
+}
+
+qulonglong ConfigService::SetFrameInnerRadius(uint radius) {
+  if (!ConfigValues::isValidFrameInnerRadius(radius)) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidFrameInnerRadius"),
+                QStringLiteral("Frame inner corner radius must be between %1 and %2 logical pixels")
+                    .arg(ConfigValues::minimumFrameInnerRadius)
+                    .arg(ConfigValues::maximumFrameInnerRadius));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.frameInnerRadius = radius;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::ResetFrameInnerRadius() {
+  return SetFrameInnerRadius(ConfigValues::defaultFrameInnerRadius);
 }
 
 qulonglong ConfigService::SetBarAttachmentMode(const QString &mode) {
@@ -1673,6 +1691,9 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   }
   if (state_.frameRailThickness != previous.frameRailThickness) {
     changed.insert(QStringLiteral("FrameRailThickness"), state_.frameRailThickness);
+  }
+  if (state_.frameInnerRadius != previous.frameInnerRadius) {
+    changed.insert(QStringLiteral("FrameInnerRadius"), state_.frameInnerRadius);
   }
   if (state_.barAttachmentMode != previous.barAttachmentMode) {
     changed.insert(QStringLiteral("BarAttachmentMode"), state_.barAttachmentMode);

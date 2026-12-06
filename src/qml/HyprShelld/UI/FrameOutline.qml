@@ -10,6 +10,7 @@ Shape {
     required property int barHeight
     required property bool hasDock
     property int railThickness: FrameGeometry.railThickness
+    property int innerRadius: FrameGeometry.innerRadius
 
     ShapePath {
         fillColor: FrameGeometry.surfaceColor
@@ -17,9 +18,9 @@ Shape {
         strokeWidth: -1
         PathSvg {
             path: Outline.path(root.width, root.height, root.barHeight,
-                root.railThickness, FrameGeometry.innerRadius,
+                root.railThickness, root.innerRadius,
                 root.hasDock ? FrameGeometry.dockBodySize : 0,
-                FrameGeometry.dockCrestRadius, FrameGeometry.dockCutoutSize)
+                FrameGeometry.dockShoulderRadius, FrameGeometry.dockCrestRadius, FrameGeometry.dockCutoutSize)
         }
     }
 }

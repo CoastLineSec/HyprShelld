@@ -45,6 +45,45 @@ TestCase {
         }
     }
 
+    function test_innerCornerRadius_data() {
+        return [
+            {tag: "square", radius: 0, outside: 0, inside: 1},
+            {tag: "default", radius: 23, outside: 5, inside: 9},
+            {tag: "maximum", radius: 100, outside: 27, inside: 32}
+        ];
+    }
+
+    function test_innerCornerRadius(data) {
+        const shape = createTemporaryObject(sizedOutline, testCase, {
+            width: 640, height: 450, railThickness: 32, innerRadius: data.radius
+        });
+        verify(shape !== null);
+        tryVerify(() => shape.contains(Qt.point(8, 200)));
+        for (const x of [32, 608]) {
+            for (const y of [40, 418]) {
+                const dx = x === 32 ? 1 : -1;
+                const dy = y === 40 ? 1 : -1;
+                if (data.outside > 0)
+                    verify(shape.contains(Qt.point(x + dx * data.outside, y + dy * data.outside)));
+                verify(!shape.contains(Qt.point(x + dx * data.inside, y + dy * data.inside)));
+            }
+        }
+        verify(shape.contains(Qt.point(351, 415)));   // dock shoulder
+        verify(!shape.contains(Qt.point(320, 389))); // dock button
+    }
+
+    function test_largeRadiusFitsNarrowOpening() {
+        const shape = createTemporaryObject(sizedOutline, testCase, {
+            width: 235, height: 400, railThickness: 100, innerRadius: 100
+        });
+        verify(shape !== null);
+        tryVerify(() => shape.contains(Qt.point(101, 101)));
+        verify(!shape.contains(Qt.point(117, 121)));
+        verify(!shape.contains(Qt.point(117, 271)));
+        shape.innerRadius = 0;
+        tryVerify(() => !shape.contains(Qt.point(101, 101)));
+    }
+
     function test_railExtents_data() {
         return [
             {tag: "minimum", rail: 2, width: 400, height: 360},

@@ -12,6 +12,7 @@ Scope {
     required property int barHeight
     required property bool hasDock
     required property int railThickness
+    required property int innerRadius
     readonly property int bottomInset: root.railThickness + (root.hasDock ? FrameGeometry.dockBodySize : 0)
 
     PanelWindow { // qmllint disable uncreatable-type
@@ -32,6 +33,7 @@ Scope {
             barHeight: root.barHeight
             hasDock: root.hasDock
             railThickness: root.railThickness
+            innerRadius: root.innerRadius
         }
     }
 

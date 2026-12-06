@@ -3,7 +3,7 @@
 // Coordinates are in logical pixels. Both native control surfaces paint
 // slightly beyond their openings, so stacking order and fractional scaling
 // cannot reveal a seam or let this layer obscure the controls.
-function path(width, height, barHeight, rail, rounding, dock, crestRadius, cutoutSize) {
+function path(width, height, barHeight, rail, rounding, dock, shoulderRadius, crestRadius, cutoutSize) {
     if (width <= 0 || height <= 0)
         return "";
 
@@ -31,14 +31,15 @@ function path(width, height, barHeight, rail, rounding, dock, crestRadius, cutou
 
     // The screen corners and dock shoulders share the horizontal space on
     // very narrow outputs. Their curves must never cross.
-    const radius = Math.max(0, Math.min(rounding, (bottom - top) / 2,
-        dock > 0 ? (dockLeft - left) / 2 : (right - left) / 2));
-    const sideRadius = Math.min(radius, dock / 2);
+    const halfHeight = (bottom - top) / 2;
+    const sideRoom = dockLeft - left;
+    const sideRadius = Math.min(shoulderRadius, dock / 2, sideRoom / 2, halfHeight);
+    const radius = Math.min(rounding, halfHeight, sideRoom - sideRadius);
     const crest = Math.min(crestRadius, dock / 2);
     const opening = [
         "M", left + radius, top,
-        "H", right - radius, "Q", right, top, right, top + radius,
-        "V", bottom - radius, "Q", right, bottom, right - radius, bottom
+        "H", right - radius, "A", radius, radius, 0, 0, 1, right, top + radius,
+        "V", bottom - radius, "A", radius, radius, 0, 0, 1, right - radius, bottom
     ];
     if (dock > 0) {
         opening.push(
@@ -49,8 +50,8 @@ function path(width, height, barHeight, rail, rounding, dock, crestRadius, cutou
         );
     }
     opening.push(
-        "H", left + radius, "Q", left, bottom, left, bottom - radius,
-        "V", top + radius, "Q", left, top, left + radius, top, "Z"
+        "H", left + radius, "A", radius, radius, 0, 0, 1, left, bottom - radius,
+        "V", top + radius, "A", radius, radius, 0, 0, 1, left + radius, top, "Z"
     );
 
     const commands = outer.concat(opening);
@@ -62,10 +63,10 @@ function addRoundedOpening(commands, left, top, right, bottom, rounding) {
     if (right <= left || bottom <= top)
         return;
     const r = Math.min(rounding, (right - left) / 2, (bottom - top) / 2);
-    commands.push("M", left + r, top, "H", right - r, "Q", right, top, right, top + r,
-        "V", bottom - r, "Q", right, bottom, right - r, bottom,
-        "H", left + r, "Q", left, bottom, left, bottom - r,
-        "V", top + r, "Q", left, top, left + r, top, "Z");
+    commands.push("M", left + r, top, "H", right - r, "A", r, r, 0, 0, 1, right, top + r,
+        "V", bottom - r, "A", r, r, 0, 0, 1, right - r, bottom,
+        "H", left + r, "A", r, r, 0, 0, 1, left, bottom - r,
+        "V", top + r, "A", r, r, 0, 0, 1, left + r, top, "Z");
 }
 
 function addDockAperture(commands, width, height, barBottom, dockTop, dockSize, cutoutSize) {

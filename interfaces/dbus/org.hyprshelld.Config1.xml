@@ -116,6 +116,9 @@
     <property name="FrameRailThickness" type="u" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
+    <property name="FrameInnerRadius" type="u" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
     <property name="BarAttachmentMode" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
@@ -428,6 +431,14 @@
       <arg name="revision" type="t" direction="out"/>
     </method>
     <method name="ResetFrameRailThickness">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+
+    <method name="SetFrameInnerRadius">
+      <arg name="radius" type="u" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ResetFrameInnerRadius">
       <arg name="revision" type="t" direction="out"/>
     </method>
 

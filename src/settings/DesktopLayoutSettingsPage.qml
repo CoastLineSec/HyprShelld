@@ -17,6 +17,12 @@ Page {
     required property int defaultRailThickness
     required property bool railThicknessSupported
     property string railThicknessError: ""
+    required property int innerRadius
+    required property int minimumInnerRadius
+    required property int maximumInnerRadius
+    required property int defaultInnerRadius
+    required property bool innerRadiusSupported
+    property string innerRadiusError: ""
     required property bool dockVisible
     required property bool serviceAvailable
     required property bool preferenceSupported
@@ -34,25 +40,24 @@ Page {
     signal resetRequested()
     signal railThicknessRequested(int thickness)
     signal railThicknessResetRequested()
+    signal innerRadiusRequested(int radius)
+    signal innerRadiusResetRequested()
 
     objectName: framePage ? "frameSettingsPage" : "dockSettingsPage"
     background: Rectangle { color: ShellTheme.canvas }
 
-    ScrollView {
-        id: scroll
-
-        anchors.fill: parent
-        clip: true
-        contentWidth: availableWidth
-        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+    header: Item {
+        implicitHeight: headerContents.implicitHeight + headerContents.spacing
 
         ColumnLayout {
-            width: Math.min(scroll.availableWidth, 1028)
-            x: (scroll.availableWidth - width) / 2
-            spacing: 14
+            id: headerContents
+
+            width: Math.min(parent.width, 1028)
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: root.height < 540 ? 8 : 14
 
             Label {
-                Layout.topMargin: root.contentTopMargin
+                Layout.topMargin: root.height < 540 ? Math.min(12, root.contentTopMargin) : root.contentTopMargin
                 Layout.leftMargin: 24
                 text: root.framePage ? qsTr("Frame") : qsTr("Dock")
                 color: ShellTheme.onSurface
@@ -63,11 +68,12 @@ Page {
 
             Rectangle {
                 id: preview
+                objectName: "frameLayoutDesktopPreview"
 
                 Layout.fillWidth: true
                 Layout.leftMargin: 24
                 Layout.rightMargin: 24
-                implicitHeight: 160
+                implicitHeight: root.height < 540 ? Math.max(64, Math.round(root.height * 0.22)) : 160
                 readonly property real desktopScale: 0.5
                 color: Qt.tint(ShellTheme.well, Qt.rgba(ShellTheme.primary.r,
                     ShellTheme.primary.g, ShellTheme.primary.b, 0.18))
@@ -103,8 +109,8 @@ Page {
                 DesktopEdgesPreview {
                     anchors.fill: parent
                     connectedFrame: root.connectedFrameEnabled
-                    railThickness: thicknessSlider.pressed && thicknessSlider.enabled
-                        ? Math.round(thicknessSlider.value) : root.railThickness
+                    railThickness: root.framePage ? railEditor.previewValue : root.railThickness
+                    innerRadius: root.framePage ? radiusEditor.previewValue : root.innerRadius
                     dockVisible: root.dockVisible
                     desktopScale: preview.desktopScale
                     renderedBarHeight: previewBar.implicitHeight
@@ -112,6 +118,33 @@ Page {
                     cornerRadius: root.cornerRadius
                 }
             }
+        }
+    }
+
+    ScrollView {
+        id: scroll
+        objectName: "frameLayoutOptionsScroll"
+
+        anchors.fill: parent
+        clip: true
+        contentWidth: availableWidth
+        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+        function revealControl(control: Item) {
+            const viewport = contentItem as Flickable;
+            if (!viewport)
+                return;
+            const top = control.mapToItem(viewport.contentItem, 0, 0).y;
+            if (top < viewport.contentY)
+                viewport.contentY = top;
+            else if (top + control.height > viewport.contentY + viewport.height)
+                viewport.contentY = top + control.height - viewport.height;
+        }
+
+        ColumnLayout {
+            width: Math.min(scroll.availableWidth, 1028)
+            x: (scroll.availableWidth - width) / 2
+            spacing: 14
 
             Frame {
                 Layout.fillWidth: true
@@ -131,7 +164,9 @@ Page {
                     RowLayout {
                         Layout.fillWidth: true
                         Switch {
+                            id: toggle
                             objectName: root.framePage ? "connectedFrameSwitch" : "showDockSwitch"
+                            onVisualFocusChanged: { if (visualFocus) scroll.revealControl(toggle); }
                             Layout.fillWidth: true
                             implicitHeight: 44
                             text: root.framePage ? qsTr("Connected frame") : qsTr("Show dock")
@@ -144,7 +179,9 @@ Page {
                         }
 
                         Button {
+                            id: resetToggle
                             objectName: root.framePage ? "resetConnectedFrame" : "resetDockEnabled"
+                            onVisualFocusChanged: { if (visualFocus) scroll.revealControl(resetToggle); }
                             implicitHeight: 44
                             text: qsTr("Reset")
                             enabled: root.controlsEnabled && root.savedValue
@@ -194,76 +231,49 @@ Page {
                     anchors.fill: parent
                     spacing: 4
 
-                    RowLayout {
+                    FrameDimensionEditor {
+                        id: railEditor
                         Layout.fillWidth: true
-                        Label {
-                            id: thicknessLabel
-                            Layout.fillWidth: true
-                            text: qsTr("Rail thickness")
-                            color: ShellTheme.onSurface
-                        }
-                        Label {
-                            objectName: "frameRailThicknessValue"
-                            text: qsTr("%1 px").arg(Math.round(thicknessSlider.value))
-                            color: ShellTheme.onSurfaceMuted
-                        }
+                        title: qsTr("Rail thickness")
+                        resetLabel: qsTr("Reset rail thickness")
+                        sliderName: "frameRailThicknessSlider"
+                        readoutName: "frameRailThicknessValue"
+                        resetName: "resetFrameRailThickness"
+                        editable: root.framePage && root.connectedFrameEnabled && root.serviceAvailable
+                            && root.railThicknessSupported && !root.busy
+                        minimumValue: root.minimumRailThickness
+                        maximumValue: root.maximumRailThickness
+                        defaultValue: root.defaultRailThickness
+                        savedValue: root.railThickness
+                        unavailableText: root.serviceAvailable && !root.railThicknessSupported
+                            ? qsTr("Update the configuration service to adjust rail thickness.") : ""
+                        errorText: root.railThicknessError
+                        onValueRequested: value => root.railThicknessRequested(value)
+                        onKeyboardFocusRequested: control => scroll.revealControl(control)
+                        onResetRequested: root.railThicknessResetRequested()
                     }
 
-                    RowLayout {
+                    FrameDimensionEditor {
+                        id: radiusEditor
                         Layout.fillWidth: true
-                        Slider {
-                            id: thicknessSlider
-                            objectName: "frameRailThicknessSlider"
-                            Layout.fillWidth: true
-                            implicitHeight: 44
-                            from: root.minimumRailThickness
-                            to: root.maximumRailThickness
-                            value: root.railThickness
-                            stepSize: 1
-                            snapMode: Slider.SnapAlways
-                            enabled: root.framePage && root.connectedFrameEnabled && root.serviceAvailable
-                                && root.railThicknessSupported && !root.busy
-                            Accessible.name: thicknessLabel.text
-
-                            function commit(thickness: int) {
-                                if (enabled && thickness !== root.railThickness)
-                                    root.railThicknessRequested(thickness);
-                                value = Qt.binding(() => root.railThickness);
-                            }
-                            onMoved: { if (!pressed) commit(Math.round(value)); }
-                            onPressedChanged: { if (!pressed) commit(Math.round(value)); }
-                            Keys.onPressed: event => {
-                                if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
-                                    commit(event.key === Qt.Key_Home ? from : to);
-                                    event.accepted = true;
-                                }
-                            }
-                        }
-                        Button {
-                            objectName: "resetFrameRailThickness"
-                            text: qsTr("Reset")
-                            implicitHeight: 44
-                            enabled: thicknessSlider.enabled && root.railThickness !== root.defaultRailThickness
-                            Accessible.name: qsTr("Reset rail thickness")
-                            onClicked: root.railThicknessResetRequested()
-                        }
-                    }
-
-                    Label {
-                        Layout.fillWidth: true
-                        visible: root.serviceAvailable && !root.railThicknessSupported
-                        wrapMode: Text.Wrap
-                        text: qsTr("Update the configuration service to adjust rail thickness.")
-                        color: ShellTheme.warning
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        visible: root.railThicknessError.length > 0
-                        text: root.railThicknessError
-                        textFormat: Text.PlainText
-                        color: ShellTheme.error
-                        wrapMode: Text.Wrap
-                        Accessible.role: Accessible.AlertMessage
+                        Layout.topMargin: 10
+                        title: qsTr("Inner corner radius")
+                        resetLabel: qsTr("Reset inner corner radius")
+                        sliderName: "frameInnerRadiusSlider"
+                        readoutName: "frameInnerRadiusValue"
+                        resetName: "resetFrameInnerRadius"
+                        editable: root.framePage && root.connectedFrameEnabled && root.serviceAvailable
+                            && root.innerRadiusSupported && !root.busy
+                        minimumValue: root.minimumInnerRadius
+                        maximumValue: root.maximumInnerRadius
+                        defaultValue: root.defaultInnerRadius
+                        savedValue: root.innerRadius
+                        unavailableText: root.serviceAvailable && !root.innerRadiusSupported
+                            ? qsTr("Update the configuration service to adjust the inner corner radius.") : ""
+                        errorText: root.innerRadiusError
+                        onValueRequested: value => root.innerRadiusRequested(value)
+                        onKeyboardFocusRequested: control => scroll.revealControl(control)
+                        onResetRequested: root.innerRadiusResetRequested()
                     }
                 }
             }

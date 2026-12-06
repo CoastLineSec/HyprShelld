@@ -17,6 +17,7 @@ Control {
     required property bool maximizedWindow
     property bool connectedFrameEnabled: false
     property int railThickness: FrameGeometry.railThickness
+    property int innerRadius: FrameGeometry.innerRadius
     property bool dockVisible: false
     readonly property bool attachedToTopEdge:
         connectedFrameEnabled || attachmentMode === "always-attached" || maximizedWindow
@@ -428,6 +429,7 @@ Control {
                 anchors.fill: parent
                 connectedFrame: root.connectedFrameEnabled
                 railThickness: root.railThickness
+                innerRadius: root.innerRadius
                 dockVisible: root.dockVisible
                 desktopScale: barFrame.scale
                 renderedBarHeight: previewBar.implicitHeight

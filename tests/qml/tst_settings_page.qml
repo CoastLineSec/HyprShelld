@@ -3858,6 +3858,11 @@ TestCase {
                 id: dockPage
                 anchors.fill: parent
                 framePage: false
+                innerRadius: 23
+                minimumInnerRadius: 0
+                maximumInnerRadius: 100
+                defaultInnerRadius: 23
+                innerRadiusSupported: true
                 railThickness: 16
                 minimumRailThickness: 2
                 maximumRailThickness: 100
@@ -4067,6 +4072,116 @@ TestCase {
         compare(dock.anchors.bottomMargin, 19);
     }
 
+    function test_frameInnerRadiusPreviewsAndResetsIndependently() {
+        const window = createTemporaryObject(dockPageComponent, this);
+        window.height = 640;
+        const page = window.page;
+        page.framePage = true;
+        page.connectedFrameEnabled = true;
+        page.dockEnabled = true;
+        page.railThickness = 38;
+        const slider = findChild(page, "frameInnerRadiusSlider");
+        const radiusReset = findChild(page, "resetFrameInnerRadius");
+        const railReset = findChild(page, "resetFrameRailThickness");
+        const outline = findChild(page, "layoutPreviewFrame");
+        const dock = findChild(page, "dockPreviewSurface");
+        const readout = findChild(page, "frameInnerRadiusValue");
+        let accept = true;
+        const requests = [];
+        page.innerRadiusRequested.connect(radius => {
+            requests.push(radius);
+            if (accept)
+                page.innerRadius = radius;
+        });
+        page.innerRadiusResetRequested.connect(() => { page.innerRadius = 23; });
+        page.railThicknessResetRequested.connect(() => { page.railThickness = 16; });
+
+        waitForRendering(page);
+        compare(slider.from, 0);
+        compare(slider.to, 100);
+        compare(slider.stepSize, 1);
+        compare(radiusReset.enabled, false);
+        const y = slider.height / 2;
+        mousePress(slider, slider.width * 0.23, y);
+        mouseMove(slider, slider.width * 0.66, y, 15, Qt.LeftButton);
+        verify(slider.pressed);
+        const draft = Math.round(slider.value);
+        verify(draft > 50);
+        compare(outline.innerRadius, draft);
+        compare(readout.text, draft + " px");
+        compare(outline.railThickness, 38);
+        compare(dock.anchors.bottomMargin, 19);
+        compare(page.innerRadius, 23);
+        compare(requests, []);
+        mouseRelease(slider, slider.width * 0.66, y);
+        compare(requests, [draft]);
+        compare(page.innerRadius, draft);
+        slider.forceActiveFocus();
+        keyClick(Qt.Key_End);
+        keyClick(Qt.Key_Home);
+        keyClick(Qt.Key_Right);
+        compare(requests, [draft, 100, 0, 1]);
+        accept = false;
+        keyClick(Qt.Key_Right);
+        compare(readout.text, "1 px");
+        compare(outline.innerRadius, 1);
+        railReset.click();
+        compare(page.innerRadius, 1);
+        page.railThickness = 38;
+        radiusReset.click();
+        compare(outline.innerRadius, 23);
+        compare(page.railThickness, 38);
+        compare(page.connectedFrameEnabled, true);
+        compare(page.dockEnabled, true);
+        compare(radiusReset.enabled, false);
+
+        page.innerRadiusSupported = false;
+        compare(slider.enabled, false);
+        compare(railReset.enabled, true);
+        compare(findChild(page, "connectedFrameSwitch").enabled, true);
+        page.innerRadiusSupported = true;
+        page.serviceAvailable = false;
+        compare(slider.enabled, false);
+        page.serviceAvailable = true;
+        page.busy = true;
+        compare(slider.enabled, false);
+        page.busy = false;
+        page.framePage = false;
+        page.innerRadius = 67;
+        compare(slider.visible, false);
+        compare(outline.innerRadius, 67);  // Dock preview follows the published radius.
+        page.framePage = true;
+        page.connectedFrameEnabled = false;
+        compare(slider.visible, false);
+        compare(page.innerRadius, 67);
+    }
+
+    function test_frameRadiusReachableWithCompactPinnedPreview() {
+        const window = createTemporaryObject(dockPageComponent, this);
+        window.height = 340;
+        const page = window.page;
+        page.framePage = true;
+        page.connectedFrameEnabled = true;
+        waitForRendering(page);
+        const preview = findChild(page, "frameLayoutDesktopPreview");
+        const slider = findChild(page, "frameInnerRadiusSlider");
+        const options = findChild(page, "frameLayoutOptionsScroll");
+        const previewY = preview.mapToItem(page, 0, 0).y;
+        verify(previewY >= 0);
+        const flickable = options.contentItem;
+        tryVerify(() => flickable.contentHeight > flickable.height);
+        const rail = findChild(page, "frameRailThicknessSlider");
+        rail.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Tab);
+        tryCompare(findChild(page, "frameInnerRadiusSlider"), "activeFocus", true);
+        verify(flickable.contentY > 0);
+        compare(preview.mapToItem(page, 0, 0).y, previewY);
+        const target = slider.mapToItem(page, slider.width / 2, slider.height / 2);
+        verify(target.y > previewY + preview.height && target.y < page.height);
+        keyClick(Qt.Key_Backtab);
+        tryCompare(rail, "activeFocus", true);
+    }
+
     function test_barPreviewHonorsFrameWithoutChangingPlacement() {
         const page = createTemporaryObject(pageComponent, this.Window.window.contentItem);
         verify(page !== null);
@@ -4087,6 +4202,11 @@ TestCase {
         const boundary = findChild(page, "barPreviewReservedBoundary");
         compare(boundary.y, 100 * barFrame.scale);
         compare(boundary.x, 100 * barFrame.scale);
+        page.innerRadius = 0;
+        compare(outline.innerRadius, 0);
+        page.innerRadius = 100;
+        compare(outline.innerRadius, 100);
+        compare(boundary.y, 100 * barFrame.scale);
         page.dockVisible = true;
         compare(outline.hasDock, true);
         compare(dock.visible, true);
