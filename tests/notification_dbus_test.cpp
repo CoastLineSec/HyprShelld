@@ -300,6 +300,80 @@ private slots:
         QCOMPARE(events_.presentationMessages, 0);
     }
 
+    void activeCenterTracksLifecycle()
+    {
+        using namespace HyprShelld;
+        QVERIFY(startServer());
+        // Even late-joining renderers see only records that are still active.
+        const auto retired = notify(0, "Retired", 0);
+        QVERIFY(retired.isValid());
+        QCOMPARE(call("CloseNotification", {retired.value()}).type(), QDBusMessage::ReplyMessage);
+        const auto first = notify(0, "Older item", 0);
+        const auto second = notify(0, "Latest arrival", 0);
+        QVERIFY(first.isValid() && second.isValid());
+        QVERIFY(notify(first.value(), "Updated older item", 0).isValid());
+
+        QVERIFY(bus_.connect(service, BannerProtocol::path, BannerProtocol::renderer, BannerProtocol::itemChanged,
+                             &events_, SLOT(observeBanner(uint,QString,QString,QString))));
+        qputenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address_.toUtf8());
+        NotificationBannerClient renderer;
+        renderer.setEnabled(true);
+        QTRY_VERIFY(renderer.available());
+        QCOMPARE(renderer.activeCount(), 2);
+        const auto roles = renderer.roleNames();
+        const auto field = [&](int row, const char *name) {
+            return renderer.data(renderer.index(row), roles.key(name));
+        };
+        QCOMPARE(field(0, "entryId").toUInt(), second.value());
+        QCOMPARE(field(1, "entryId").toUInt(), first.value());
+        QCOMPARE(field(1, "entrySummary").toString(), QStringLiteral("Updated older item"));
+        const auto key = field(1, "entryKey").toString();
+        QVERIFY(!key.isEmpty());
+        const QPersistentModelIndex originalRow(renderer.index(1));
+        const QDBusReply<uint> replaced = call("Notify", {QStringLiteral("Updated app"), first.value(), QString(),
+            QStringLiteral("New title"), QStringLiteral("<b>literal body</b>"), QStringList(), QVariantMap(), 0});
+        QVERIFY(replaced.isValid());
+        QTRY_COMPARE(field(1, "entrySummary").toString(), QStringLiteral("New title"));
+        QCOMPARE(field(1, "entryBody").toString(), QStringLiteral("<b>literal body</b>"));
+        QCOMPARE(field(1, "entryAppName").toString(), QStringLiteral("Updated app"));
+        QCOMPARE(field(1, "entryKey").toString(), key);
+        QCOMPARE(originalRow.row(), 1);
+        QCOMPARE(renderer.activeCount(), 2);
+
+        auto unprivileged = QDBusMessage::createMethodCall(service, BannerProtocol::controlPath,
+                                                           BannerProtocol::control, BannerProtocol::dismiss);
+        unprivileged << first.value();
+        const QDBusReply<void> refused = bus_.call(unprivileged);
+        QCOMPARE(refused.error().type(), QDBusError::AccessDenied);
+        auto forged = QDBusMessage::createTargetedSignal(BannerProtocol::renderer, BannerProtocol::path,
+                                                         BannerProtocol::renderer, BannerProtocol::itemRemoved);
+        forged << second.value();
+        QVERIFY(bus_.send(forged));
+
+        renderer.dismissNotification(key);
+        renderer.dismissNotification(key);
+        QTRY_COMPARE(renderer.activeCount(), 1);
+        QTRY_COMPARE(events_.closed.size(), 2);
+        QCOMPARE(events_.closed.back(), std::make_pair(first.value(), 2U));
+        QCOMPARE(field(0, "entryId").toUInt(), second.value());
+        QVERIFY(!originalRow.isValid());
+        const auto third = notify(0, "Expires", 250);
+        QVERIFY(third.isValid());
+        QTRY_COMPARE(renderer.activeCount(), 2);
+        QCOMPARE(field(0, "entryId").toUInt(), third.value());
+        QTRY_COMPARE(renderer.activeCount(), 1);
+        QTRY_COMPARE(events_.closed.size(), 3);
+        QCOMPARE(events_.closed.back(), std::make_pair(third.value(), 1U));
+        QCOMPARE(call("CloseNotification", {second.value()}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(renderer.activeCount(), 0);
+        QTRY_COMPARE(events_.closed.size(), 4);
+        QCOMPARE(events_.closed.back(), std::make_pair(second.value(), 3U));
+        QVERIFY(renderer.available());
+        renderer.setEnabled(false);
+        QVERIFY(!renderer.available());
+        QCOMPARE(events_.presentationMessages, 0);
+    }
+
     void rendererClearsOnServiceLoss()
     {
         using namespace HyprShelld;
@@ -310,21 +384,48 @@ private slots:
         const auto first = notify(0, "Old server", 0);
         QVERIFY(first.isValid());
         QTRY_COMPARE(renderer.notificationId(), first.value());
+        QTRY_VERIFY(renderer.available());
+        QTRY_COMPARE(renderer.activeCount(), 1);
+        const int keyRole = renderer.roleNames().key("entryKey");
+        const auto staleKey = renderer.data(renderer.index(0), keyRole).toString();
+        QVERIFY(!staleKey.isEmpty());
         stop(daemon_);
         QTRY_COMPARE(renderer.notificationId(), 0U);
+        QVERIFY(!renderer.available());
+        QCOMPARE(renderer.activeCount(), 0);
         QVERIFY(renderer.summary().isEmpty());
         QVERIFY(startServer());
         const auto next = notify(0, "Restarted server", 0);
         QVERIFY(next.isValid());
         QTRY_COMPARE(renderer.summary(), QStringLiteral("Restarted server"));
+        QTRY_VERIFY(renderer.available());
+        QCOMPARE(renderer.activeCount(), 1);
+        QCOMPARE(next.value(), first.value());
+        QVERIFY(renderer.data(renderer.index(0), keyRole).toString() != staleKey);
+        renderer.dismissNotification(staleKey);
         QCOMPARE(renderer.notificationId(), next.value());
         QCOMPARE(call("CloseNotification", {next.value()}).type(), QDBusMessage::ReplyMessage);
         QTRY_COMPARE(renderer.notificationId(), 0U);
     }
 
+    void libnotifyClient_data()
+    {
+        QTest::addColumn<bool>("dismissInCenter");
+        QTest::newRow("application-close") << false;
+        QTest::newRow("user-dismiss") << true;
+    }
+
     void libnotifyClient()
     {
+        QFETCH(bool, dismissInCenter);
         QVERIFY2(startServer(), daemon_.readAllStandardError().constData());
+        qputenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address_.toUtf8());
+        HyprShelld::NotificationBannerClient renderer;
+        renderer.setEnabled(dismissInCenter);
+        if (dismissInCenter) {
+            QTRY_VERIFY(renderer.available());
+            QCOMPARE(renderer.activeCount(), 0);
+        }
         const auto sender = QStandardPaths::findExecutable("notify-send");
         QVERIFY2(!sender.isEmpty(), "This integration test requires libnotify's notify-send");
         QProcess client;
@@ -341,12 +442,19 @@ private slots:
         QVERIFY2(client.waitForReadyRead(4000), client.readAllStandardError().constData());
         QCOMPARE(client.readLine().trimmed(), QByteArray::number(id));
         QCOMPARE(client.state(), QProcess::Running);
-        QCOMPARE(call("CloseNotification", {id}).type(), QDBusMessage::ReplyMessage);
+        if (dismissInCenter) {
+            QTRY_COMPARE(renderer.summary(), QStringLiteral("Updated"));
+            QCOMPARE(renderer.activeCount(), 1);
+            const int keyRole = renderer.roleNames().key("entryKey");
+            renderer.dismissNotification(renderer.data(renderer.index(0), keyRole).toString());
+        } else {
+            QCOMPARE(call("CloseNotification", {id}).type(), QDBusMessage::ReplyMessage);
+        }
         QVERIFY(client.waitForFinished(4000));
         QCOMPARE(client.exitStatus(), QProcess::NormalExit);
         QCOMPARE(client.exitCode(), 0);
         QTRY_COMPARE(events_.closed.size(), 1);
-        QCOMPARE(events_.closed.front(), std::make_pair(id, 3U));
+        QCOMPARE(events_.closed.front(), std::make_pair(id, dismissInCenter ? 2U : 3U));
     }
 
     void cleanupTestCase()

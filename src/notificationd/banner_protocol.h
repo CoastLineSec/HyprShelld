@@ -9,4 +9,12 @@ inline const QString renderer = QStringLiteral("org.hyprshelld.NotificationRende
 inline const QString path = QStringLiteral("/org/hyprshelld/NotificationRenderer1");
 inline const QString changed = QStringLiteral("BannerChanged");
 
+inline const QString itemChanged = QStringLiteral("ActiveItemChanged");
+inline const QString itemRemoved = QStringLiteral("ActiveItemRemoved");
+inline const QString snapshotStarted = QStringLiteral("ActiveSnapshotStarted");
+inline const QString snapshotReady = QStringLiteral("ActiveSnapshotReady");
+inline const QString control = QStringLiteral("org.hyprshelld.NotificationCenter1");
+inline const QString controlPath = QStringLiteral("/org/hyprshelld/NotificationCenter1");
+inline const QString dismiss = QStringLiteral("Dismiss");
+
 } // namespace HyprShelld::BannerProtocol

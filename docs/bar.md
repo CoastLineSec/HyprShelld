@@ -16,12 +16,12 @@ Its **Maximized** switch shows how the selected placement looks with a maximized
 
 The bar appears at the top of every active display. It shows configuration
 availability, the enabled **Launcher** button and **Workspace Switcher**,
-the independent **Time** widget in the center, and the display name on the right. The
+the independent **Time** widget in the center, and the **Notifications** bell and display name on the right. The
 Launcher button opens your preferred [Searchd mode](launcher.md) on that display.
 A **!** badge means a shell component needs attention.
 
 Use **Settings → Components → Bar Widgets** to enable or disable the Launcher
-button, Workspace Switcher, or Time. Disabling one keeps its saved preferences and
+button, Workspace Switcher, Time, or Notifications. Disabling one keeps its saved preferences and
 placement. The bar itself does not take keyboard focus: use the pointer or
 your configured [Hyprland shortcuts](keyboard-shortcuts.md) for desktop actions.
 
@@ -29,6 +29,25 @@ Click the Time widget or open **Settings → Time** for every clock display
 control: 12/24-hour format, region, 12-hour leading zero and AM/PM, and
 **Show seconds**. These controls stay together on the Time page; the Bar preview
 reflects the saved choices. See the [Time guide](time.md).
+
+## Read active notifications
+
+Click the bell on any display to open the center there. A dot on the bell
+means at least one notification is active. New arrivals appear first. When an
+application updates a notification, its text changes in place. Use the × on
+an item to dismiss it, or press Escape to close the center and keep the item.
+Expired notifications and notifications closed by the sending application leave
+the list automatically.
+
+On a bar, the center opens from the bell and detaches. In a connected frame,
+its position follows the bell's region. A bell on the right opens a center
+attached to the top and right rails. A new banner on that side sits beneath it.
+
+Delivery currently uses a private D-Bus broker. Bard reads the address from
+`HYPRSHELLD_NOTIFICATION_BUS_ADDRESS`, and the notification service takes the
+same address through `--bus-address`. The center shows **Notifications unavailable**
+until the provider connects. A connected provider with an empty list shows
+**No active notifications**.
 
 ## Choose when the bar attaches
 

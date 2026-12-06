@@ -1,4 +1,5 @@
 #include "notification_service.h"
+#include "banner_protocol.h"
 
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -25,7 +26,12 @@ int main(int argc, char **argv)
         QTextStream(stderr) << "Cannot observe the supplied bus.\n";
         return 1;
     }
-    HyprShelld::NotificationService service;
+    HyprShelld::NotificationService service(bus);
+    HyprShelld::NotificationCenterControl controls(service);
+    if (!bus.registerObject(HyprShelld::BannerProtocol::controlPath, &controls, QDBusConnection::ExportScriptableSlots)) {
+        QTextStream(stderr) << "Cannot publish the notification renderer controls.\n";
+        return 1;
+    }
     if (!bus.registerObject(QStringLiteral("/org/freedesktop/Notifications"), &service,
                             QDBusConnection::ExportScriptableSlots | QDBusConnection::ExportScriptableSignals)) {
         QTextStream(stderr) << "Cannot publish the notifications interface.\n";
@@ -37,6 +43,6 @@ int main(int argc, char **argv)
         QTextStream(stderr) << "Cannot own the notification service on the supplied bus.\n";
         return 2;
     }
-    service.watchRenderer(bus);
+    service.watchRenderer();
     return app.exec();
 }

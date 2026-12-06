@@ -23,7 +23,8 @@ FocusScope {
         WidgetPopoutSample { onDismissRequested: root.dismissRequested() }
     }
 
-    readonly property int preferredPanelHeight: FrameGeometry.widgetPanelHeight
+    property int preferredPanelWidth: FrameGeometry.widgetPanelWidth
+    property int preferredPanelHeight: FrameGeometry.widgetPanelHeight
     readonly property bool hasPanelSpace: motion.fullWidth > 0 && motion.fullHeight > 0
     readonly property real progress: motion.progress
     readonly property alias panelItem: panel
@@ -45,7 +46,7 @@ FocusScope {
         readonly property rect area: {
             if (root.cornerAttached)
                 return Outline.cornerArea(root.width, root.height, root.barEdgeY, root.railThickness,
-                    root.innerRadius, root.hasDock ? FrameGeometry.dockBodySize : 0, FrameGeometry.dockShoulderRadius, FrameGeometry.widgetPanelWidth);
+                    root.innerRadius, root.hasDock ? FrameGeometry.dockBodySize : 0, FrameGeometry.dockShoulderRadius, root.preferredPanelWidth);
             if (root.connectedFrame)
                 return Outline.popoutArea(root.width, root.height, root.barEdgeY, root.railThickness,
                     root.innerRadius, root.hasDock ? FrameGeometry.dockBodySize : 0, FrameGeometry.dockShoulderRadius);
@@ -58,11 +59,13 @@ FocusScope {
         // When a second row is needed, share limited height as the banner opens.
         readonly property real bannerRoom: root.connectedFrame && (root.attachment === root.bannerSide
             || Outline.needsSecondRow(root.width, root.railThickness, root.innerRadius, root.anchorX,
-                root.attachment, root.bannerSide, FrameGeometry.widgetPanelWidth))
+                root.attachment, root.bannerSide, root.preferredPanelWidth))
             ? root.bannerProgress : 0
-        readonly property real fullHeight: Math.min(root.preferredPanelHeight, (area.height - gap) / (1 + bannerRoom))
-        readonly property real fullWidth: root.cornerAttached ? Outline.cornerWidth(area.width, FrameGeometry.widgetPanelWidth, root.innerRadius)
-            : Math.min(FrameGeometry.widgetPanelWidth, area.width - 2 * maxShoulder)
+        readonly property real usableHeight: Math.max(0, area.height - gap)
+        readonly property real fullHeight: Math.min(root.preferredPanelHeight, usableHeight
+            - bannerRoom * Math.min(FrameGeometry.widgetPanelHeight, usableHeight / 2))
+        readonly property real fullWidth: root.cornerAttached ? Outline.cornerWidth(area.width, root.preferredPanelWidth, root.innerRadius)
+            : Math.min(root.preferredPanelWidth, area.width - 2 * maxShoulder)
         readonly property real startWidth: Math.max(0, Math.min(fullWidth, root.anchorWidth))
         readonly property real growth: root.connectedFrame ? ease(progress) : ease(progress / 0.68)
         readonly property real separation: root.connectedFrame ? 0 : ease((progress - 0.68) / 0.32)
@@ -136,6 +139,7 @@ FocusScope {
             anchors.fill: parent
             opacity: motion.ease((motion.growth - 0.65) / 0.35)
             enabled: root.requestedOpen && opacity === 1
+            focus: true
             sourceComponent: root.contentComponent
         }
     }

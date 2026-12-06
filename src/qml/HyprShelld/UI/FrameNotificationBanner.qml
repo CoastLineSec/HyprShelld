@@ -17,12 +17,12 @@ Item {
     property string appName: ""
     property string summary: ""
     property string body: ""
-    readonly property int preferredPanelWidth: FrameGeometry.widgetPanelWidth
+    readonly property int preferredPanelWidth: motion.stacked ? popout.preferredPanelWidth : FrameGeometry.widgetPanelWidth
     readonly property int preferredPanelHeight: FrameGeometry.widgetPanelHeight
     readonly property real progress: motion.progress
     readonly property bool belowOtherSlot: motion.widgetVisible && root.popout.attachment !== attachment
         && Outline.needsSecondRow(width, railThickness, innerRadius, root.popout.anchorX,
-            root.popout.attachment, attachment, preferredPanelWidth)
+            root.popout.attachment, attachment, root.popout.preferredPanelWidth)
     readonly property rect panelRect: Qt.rect(panel.x, panel.y, panel.width, panel.height)
 
     QtObject {

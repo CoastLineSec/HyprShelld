@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDBusConnection>
 #include <QDBusContext>
 #include <QHash>
 #include <QObject>
@@ -15,7 +16,9 @@ class NotificationService final : public QObject, protected QDBusContext {
     Q_CLASSINFO("D-Bus Interface", "org.freedesktop.Notifications")
 
 public:
-    void watchRenderer(const QDBusConnection &bus);
+    explicit NotificationService(const QDBusConnection &bus) : bus_(bus) {}
+    void watchRenderer();
+    bool dismiss(quint32 id);
 
 public Q_SLOTS:
     Q_SCRIPTABLE QStringList GetCapabilities() const;
@@ -27,7 +30,6 @@ public Q_SLOTS:
     Q_SCRIPTABLE void CloseNotification(quint32 id);
 
 Q_SIGNALS:
-    void bannerChanged();
     Q_SCRIPTABLE void NotificationClosed(quint32 id, quint32 reason);
     Q_SCRIPTABLE void ActionInvoked(quint32 id, const QString &action_key);
     Q_SCRIPTABLE void ActivationToken(quint32 id, const QString &activation_token);
@@ -39,13 +41,32 @@ private:
         QString body;
         QTimer *timer;
     };
-    enum class CloseReason : quint32 { Expired = 1, ClosedByRequest = 3 };
+    enum class CloseReason : quint32 { Expired = 1, Dismissed = 2, ClosedByRequest = 3 };
 
     bool close(quint32 id, CloseReason reason);
+    void sendToRenderer(const QString &member, const QVariantList &arguments) const;
+    void sendItem(const QString &member, quint32 id) const;
+    void setRenderer(const QString &owner);
+    QDBusConnection bus_;
     QHash<quint32, Notification> active_;
+    QList<quint32> creationOrder_;
     quint32 lastId_ = 0;
     quint32 bannerId_ = 0;
     QString rendererOwner_;
+};
+
+// A separate object keeps renderer controls off the freedesktop interface.
+class NotificationCenterControl final : public QObject, protected QDBusContext {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.NotificationCenter1")
+public:
+    explicit NotificationCenterControl(NotificationService &service) : service_(service) {}
+
+public Q_SLOTS:
+    Q_SCRIPTABLE void Dismiss(quint32 id);
+
+private:
+    NotificationService &service_;
 };
 
 } // namespace HyprShelld

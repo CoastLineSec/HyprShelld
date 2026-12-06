@@ -9,6 +9,9 @@ QtObject {
     readonly property int widgetPanelWidth: 224
     readonly property int widgetPanelHeight: 88
 
+    readonly property int notificationCenterWidth: 352
+    readonly property int notificationCenterHeight: 360
+
     readonly property int dockIconSize: 42
     readonly property int dockPadding: 8
     readonly property int dockShoulderRadius: 23

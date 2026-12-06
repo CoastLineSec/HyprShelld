@@ -1,0 +1,175 @@
+import QtQuick
+import QtTest
+import HyprShelld.UI
+
+TestCase {
+    id: testCase
+
+    name: "NotificationCenter"
+    when: windowShown
+    visible: true
+    width: 720
+    height: 520
+
+    Component { id: fixtureModel; ListModel {} }
+    Component { id: fixtureCenter; NotificationCenter { width: 352; height: 220 } }
+    Component { id: fixtureButton; NotificationButton {} }
+    Component {
+        id: fixturePopout
+        BarWidgetPopout {
+            width: 720
+            height: 520
+            preferredPanelWidth: FrameGeometry.notificationCenterWidth
+            preferredPanelHeight: FrameGeometry.notificationCenterHeight
+            reducedMotion: true
+            requestedOpen: true
+            attachment: "right"
+            barEdgeY: 44
+            anchorX: 680
+            contentComponent: NotificationCenter { entries: null; available: true }
+        }
+    }
+    Component {
+        id: fixtureBanner
+        FrameNotificationBanner {
+            width: 720
+            height: 520
+            barHeight: 44
+            reducedMotion: true
+            requestedOpen: true
+        }
+    }
+
+    function record(key) {
+        return {entryKey: key, entryAppName: "Test app", entrySummary: "Notice " + key,
+            entryBody: "Text belonging to " + key};
+    }
+
+    function test_unavailableEmptyAndPlainText() {
+        const entries = createTemporaryObject(fixtureModel, testCase);
+        const center = createTemporaryObject(fixtureCenter, testCase, {entries, available: false});
+        verify(center !== null);
+        const list = findChild(center, "activeNotificationList");
+        const state = findChild(center, "notificationCenterState");
+        compare(state.text, "Notifications unavailable");
+        verify(state.visible && !list.visible);
+        center.available = true;
+        compare(state.text, "No active notifications");
+        const entry = record("plain");
+        entry.entryBody = "<b>literal</b> <img src='test.png'>";
+        entries.append(entry);
+        tryVerify(() => list.visible && list.currentItem !== null);
+        compare(list.currentItem.Accessible.name, "Test app. Notice plain. " + entry.entryBody);
+        for (const field of ["entryAppName", "entrySummary", "entryBody"])
+            compare(findChild(list.currentItem, field).textFormat, Text.PlainText);
+        compare(findChild(list.currentItem, "entryBody").text, entry.entryBody);
+        entries.setProperty(0, "entrySummary", "Edited title");
+        tryVerify(() => list.currentItem.Accessible.name.includes("Edited title"));
+        center.available = false;
+        verify(!list.visible && state.visible);
+    }
+
+    function test_keyboardAndMouseDismissPreserveFocus() {
+        const entries = createTemporaryObject(fixtureModel, testCase);
+        for (const key of ["first", "next", "last"])
+            entries.append(record(key));
+        const center = createTemporaryObject(fixtureCenter, testCase, {entries, available: true});
+        verify(center !== null);
+        const list = findChild(center, "activeNotificationList");
+        const close = findChild(center, "closeNotificationCenter");
+        const dismissed = [];
+        let closed = 0;
+        center.dismissRequested.connect(key => {
+            dismissed.push(key);
+            for (let i = 0; i < entries.count; i++) {
+                if (entries.get(i).entryKey === key) {
+                    entries.remove(i);
+                    break;
+                }
+            }
+        });
+        center.closeRequested.connect(() => ++closed);
+        close.forceActiveFocus();
+        keyClick(Qt.Key_Tab);
+        tryVerify(() => list.activeFocus);
+        keyClick(Qt.Key_Down);
+        compare(list.currentIndex, 1);
+        keyClick(Qt.Key_Delete);
+        compare(dismissed.join(), "next");
+        tryVerify(() => list.activeFocus && list.currentItem?.entryKey === "last");
+
+        const button = findChild(list.contentItem, "dismissNotification-first");
+        verify(button !== null);
+        mouseClick(button);
+        compare(dismissed.join(), "next,first");
+        tryVerify(() => list.activeFocus && list.currentItem.entryKey === "last");
+        keyClick(Qt.Key_Delete);
+        compare(dismissed.join(), "next,first,last");
+        tryVerify(() => close.activeFocus);
+        keyClick(Qt.Key_Escape);
+        compare(closed, 1);
+        keyClick(Qt.Key_Space);
+        compare(closed, 2);
+    }
+
+    function test_keyboardCanReachAndReadOverflow() {
+        const entries = createTemporaryObject(fixtureModel, testCase);
+        for (let i = 0; i < 24; i++)
+            entries.append(record("item-" + i));
+        const center = createTemporaryObject(fixtureCenter, testCase, {entries, available: true});
+        const list = findChild(center, "activeNotificationList");
+        list.forceActiveFocus();
+        for (let i = 1; i < 24; i++)
+            keyClick(Qt.Key_Down);
+        tryCompare(list, "currentIndex", 23);
+        tryVerify(() => list.contentY > 0 && list.currentItem.entryKey === "item-23");
+        const note = record("long");
+        note.entryBody = "A readable long message. ".repeat(128);
+        entries.set(23, note);
+        tryVerify(() => list.currentItem.height > list.height);
+        list.positionViewAtIndex(23, ListView.Beginning);
+        const before = list.contentY;
+        keyClick(Qt.Key_PageDown);
+        verify(list.contentY > before);
+        keyClick(Qt.Key_PageUp);
+        compare(list.contentY, before);
+    }
+
+    function test_buttonAndCenterPlacement_data() {
+        return [{tag: "bar", connected: false}, {tag: "frame", connected: true}];
+    }
+
+    function test_buttonAndCenterPlacement(data) {
+        const trigger = createTemporaryObject(fixtureButton, testCase);
+        let triggered = 0;
+        trigger.clicked.connect(() => ++triggered);
+        mouseClick(trigger);
+        trigger.forceActiveFocus();
+        keyClick(Qt.Key_Space);
+        keyClick(Qt.Key_Return);
+        compare(triggered, 3);
+        trigger.selected = true;
+        verify(trigger.Accessible.checked);
+
+        const popout = createTemporaryObject(fixturePopout, testCase, {connectedFrame: data.connected});
+        verify(popout !== null);
+        compare(popout.panelRect.width, FrameGeometry.notificationCenterWidth);
+        compare(popout.panelRect.height, FrameGeometry.notificationCenterHeight);
+        if (data.connected) {
+            const banner = createTemporaryObject(fixtureBanner, testCase, {popout: popout});
+            popout.bannerProgress = Qt.binding(() => banner.progress);
+            compare(banner.panelRect.top, popout.panelRect.bottom);
+            compare(banner.panelRect.width, popout.panelRect.width);
+            compare(banner.panelRect.right, popout.width - popout.railThickness);
+            popout.height = 290;
+            banner.height = 290;
+            verify(popout.panelRect.height < FrameGeometry.notificationCenterHeight);
+            compare(banner.panelRect.top, popout.panelRect.bottom);
+            verify(banner.panelRect.height > 0);
+            verify(banner.panelRect.bottom <= popout.height - popout.railThickness);
+        } else {
+            verify(popout.panelRect.top > popout.barEdgeY);
+            verify(popout.panelRect.right <= popout.width);
+        }
+    }
+}

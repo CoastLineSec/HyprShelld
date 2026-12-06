@@ -244,6 +244,9 @@ install(
         "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.time"
 )
 
+install(FILES "components/io.github.coastlinesec.hyprshelld.notifications/manifest.json"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.notifications")
+
 set(hyprshelld_applications_binary_dir "${CMAKE_CURRENT_BINARY_DIR}/applications")
 file(MAKE_DIRECTORY "${hyprshelld_applications_binary_dir}")
 

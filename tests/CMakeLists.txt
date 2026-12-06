@@ -335,6 +335,8 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameGeometry.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameOutline.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameNotificationBanner.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NotificationButton.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NotificationCenter.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameOutlinePath.js"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarHeightControl.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherActionDrawer.qml"

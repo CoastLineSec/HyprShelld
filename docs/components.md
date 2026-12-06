@@ -22,6 +22,10 @@ controls are together in **Settings → Time**, including **Show seconds** and
 the shared format. Disabling the widget does not disable these shared controls;
 the same choices are used by lock/login appearance. See [Time](time.md).
 
+Enable **Notifications** in **Bar Widgets** to show the bell in its saved
+position. Click the bell to read and dismiss active items from the configured
+notification provider. See the [bar guide](bar.md#read-active-notifications).
+
 **Calendard** appears under **Shell Applications**. Enabled means available to
 launch, not started automatically. Its preferences live inside the
 [Calendard application](calendard.md). Save or discard an open draft before

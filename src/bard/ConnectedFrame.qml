@@ -46,7 +46,13 @@ Scope {
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.layer: WlrLayer.Top
         WlrLayershell.namespace: "hyprshelld:frame"
-        WlrLayershell.keyboardFocus: root.sourceBar.sampleActive ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+        property bool acquiredCenterFocus: false
+        readonly property bool needsCenterFocus: root.sourceBar.notificationsOpen && root.sourceBar.popoutOpen
+        readonly property bool windowActive: outline.Window.active
+        onNeedsCenterFocusChanged: acquiredCenterFocus = needsCenterFocus && windowActive
+        onWindowActiveChanged: { if (needsCenterFocus && windowActive) acquiredCenterFocus = true; }
+        WlrLayershell.keyboardFocus: !root.sourceBar.popoutActive ? WlrKeyboardFocus.None
+            : needsCenterFocus && !acquiredCenterFocus ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
         readonly property BarWidgetPopout popout: popoutLoader.item as BarWidgetPopout
         // The lower banner stays pointer-transparent even while the two bodies are joined.
         mask: Region {
@@ -137,30 +143,33 @@ Scope {
         Loader {
             id: popoutLoader
             anchors.fill: parent
-            active: root.sourceBar.sampleActive
+            active: root.sourceBar.popoutActive
             focus: active
 
             sourceComponent: BarWidgetPopout {
                 connectedFrame: true
-                attachment: root.sourceBar.samplePlacement
+                attachment: root.sourceBar.popoutPlacement
                 bannerProgress: notificationBanner.progress
                 bannerSide: notificationBanner.attachment
                 railThickness: root.railThickness
                 innerRadius: root.innerRadius
                 hasDock: root.hasDock
-                anchorX: root.sourceBar.sampleAnchor.x + root.sourceBar.sampleAnchor.width / 2
-                anchorWidth: root.sourceBar.sampleAnchor.width
+                anchorX: root.sourceBar.popoutAnchor.x + root.sourceBar.popoutAnchor.width / 2
+                anchorWidth: root.sourceBar.popoutAnchor.width
+                preferredPanelWidth: root.sourceBar.panelWidth
+                preferredPanelHeight: root.sourceBar.panelHeight
+                contentComponent: root.sourceBar.panelContent
                 barEdgeY: root.barHeight
-                requestedOpen: root.sourceBar.sampleOpen
+                requestedOpen: root.sourceBar.popoutOpen
                 reducedMotion: CompositorClient.appearanceValues["hyprland.animations.enabled"] === false
                 focus: true
-                onDismissRequested: root.sourceBar.sampleDismissRequested()
+                onDismissRequested: root.sourceBar.popoutDismissRequested()
                 function reconcilePresentation() {
                     if (requestedOpen && !hasPanelSpace && width > 0 && height > 0) {
-                        root.sourceBar.sampleDismissRequested();
-                        root.sourceBar.sampleClosedCompletely();
+                        root.sourceBar.popoutDismissRequested();
+                        root.sourceBar.popoutClosedCompletely();
                     } else if (!requestedOpen && progress === 0) {
-                        root.sourceBar.sampleClosedCompletely();
+                        root.sourceBar.popoutClosedCompletely();
                     }
                 }
                 Component.onCompleted: Qt.callLater(reconcilePresentation)
