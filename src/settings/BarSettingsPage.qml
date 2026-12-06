@@ -305,40 +305,59 @@ Page {
                 objectName: "barStickyPreview"
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Math.max(0, Math.min(parent.width - 48, 980))
-                spacing: 10
+                spacing: root.compactPreview ? 2 : 10
 
-                RowLayout {
+                GridLayout {
                     Layout.fillWidth: true
+                    columns: width < 450 ? 1 : 2
+                    rowSpacing: 0
+                    columnSpacing: 12
 
-                    Label {
+                    RowLayout {
                         Layout.fillWidth: true
-                        text: qsTr("Desktop preview")
-                        color: root.palette.text
-                        font.pixelSize: 17
-                        font.weight: Font.DemiBold
-                        Accessible.role: Accessible.Heading
-                        Accessible.name: text
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Desktop preview")
+                            color: root.palette.text
+                            font.pixelSize: 17
+                            font.weight: Font.DemiBold
+                            Accessible.role: Accessible.Heading
+                        }
+
+                        Label {
+                            text: qsTr("%1 px").arg(heightControl.previewValue)
+                            color: root.palette.placeholderText
+                            font.pixelSize: 12
+                        }
                     }
 
-                    Label {
-                        text: qsTr("%1 px").arg(heightControl.previewValue)
-                        color: root.palette.placeholderText
-                        font.pixelSize: 12
-                    }
+                    RowLayout {
+                        ComboBox {
+                            id: previewLayout
+                            objectName: "barPreviewLayout"
+                            implicitContentWidthPolicy: ComboBox.WidestText
+                            implicitHeight: Math.max(44, implicitBackgroundHeight,
+                                implicitContentHeight + topPadding + bottomPadding)
+                            Accessible.name: qsTr("Desktop preview layout")
+                            textRole: "label"
+                            valueRole: "layout"
+                            model: [
+                                { label: qsTr("Current layout"), layout: "current" },
+                                { label: qsTr("Bar only"), layout: "bar" },
+                                { label: qsTr("Connected frame"), layout: "frame" }
+                            ]
+                        }
 
-                    CheckBox {
-                        objectName: "previewMaximizedWindow"
-                        implicitHeight: Math.max(
-                            44,
-                            implicitBackgroundHeight,
-                            implicitContentHeight + topPadding + bottomPadding
-                        )
-                        checked: root.previewMaximized
-                        text: qsTr("Maximized")
-                        Accessible.name: qsTr("Preview a maximized window")
-
-                        onClicked:
-                            root.previewMaximized = checked
+                        CheckBox {
+                            objectName: "previewMaximizedWindow"
+                            implicitHeight: Math.max(44, implicitBackgroundHeight,
+                                implicitContentHeight + topPadding + bottomPadding)
+                            checked: root.previewMaximized
+                            text: qsTr("Maximized")
+                            Accessible.name: qsTr("Preview a maximized window")
+                            onClicked: root.previewMaximized = checked
+                        }
                     }
                 }
 
@@ -355,11 +374,12 @@ Page {
                     shellBorderRadius: root.borderDraftRadius
                     shellInnerSpacing: root.spacingDraftInner
                     shellOuterSpacing: root.spacingDraftOuter
-                    connectedFrameEnabled: root.connectedFrameEnabled
+                    connectedFrameEnabled: previewLayout.currentValue === "frame"
+                        || (previewLayout.currentValue !== "bar" && root.connectedFrameEnabled)
                     railThickness: root.railThickness
                     innerRadius: root.innerRadius
-                    dockVisible: root.dockVisible
-                    sampleAvailable: !root.connectedFrameEnabled && !root.dockEnabled
+                    dockVisible: previewLayout.currentValue !== "bar" && root.dockVisible
+                    sampleAvailable: connectedFrameEnabled || previewLayout.currentValue === "bar" || !root.dockEnabled
                     attachmentMode: root.barAttachmentMode
                     maximizedWindow: root.previewMaximized
                     adjusting: heightControl.adjusting

@@ -70,11 +70,15 @@ The sidebar's **Workspaces** page changes compositor workspace behavior.
 
 ## Try a bar widget popout
 
-In **Bar → Desktop preview**, click **Sample widget** to open its panel. It grows
-from the button, then separates from the bar. Click the button again while it
-is moving to reverse it, or press Escape to watch it rejoin and collapse.
-The sample appears in the bar-only layout, with Dock and Connected frame off.
-Trying it in Settings only affects the preview.
+In **Bar → Desktop preview**, choose **Bar only** or **Connected frame** from
+the layout menu, then click **Sample widget**. In the bar-only preview, the
+panel grows from the button and opens a gap. In the connected frame, the
+upper edge curves into the panel and stays joined as it opens and retracts.
+Click the button again to reverse the motion, or press Escape to close it.
+
+Choose **Current layout** to follow the desktop configuration again. The menu
+only changes the preview. In the current layout, the sample is available with
+the frame enabled or with the bar alone.
 
 ## Show the bottom dock
 

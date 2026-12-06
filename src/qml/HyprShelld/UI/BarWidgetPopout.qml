@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import "FrameOutlinePath.js" as Outline
 
 FocusScope {
     id: root
@@ -10,12 +11,21 @@ FocusScope {
     property real anchorWidth: 40
     property bool requestedOpen: false
     property bool reducedMotion: false
+    property bool connectedFrame: false
+    property int railThickness: FrameGeometry.railThickness
+    property int innerRadius: FrameGeometry.innerRadius
+    property bool hasDock: false
     property Component contentComponent: Component {
         WidgetPopoutSample { onDismissRequested: root.dismissRequested() }
     }
 
+    readonly property int preferredPanelHeight: 88
+    readonly property bool hasPanelSpace: motion.fullWidth > 0 && motion.fullHeight > 0
     readonly property real progress: motion.progress
     readonly property alias panelItem: panel
+    readonly property rect panelRect: Qt.rect(panel.x, panel.y, panel.width, panel.height)
+    readonly property int shoulderRadius: connectedFrame
+        ? Math.min(motion.maxShoulder, Math.floor(panel.height / 2)) : 0
     readonly property real bottomRadius: Math.min(14, Math.floor(panel.width / 2), Math.floor(panel.height / 2))
     readonly property real topRadius: Math.round(bottomRadius * motion.separation)
 
@@ -28,14 +38,21 @@ FocusScope {
 
         property bool ready: false
         property real progress: 0
-        readonly property real edgeY: Math.max(0, Math.min(Math.floor(root.height), Math.round(root.barEdgeY)))
-        readonly property real availableHeight: Math.max(0, Math.floor(root.height) - edgeY)
-        readonly property real gap: Math.min(8, Math.floor(availableHeight / 4))
-        readonly property real fullHeight: Math.min(88, availableHeight - gap)
-        readonly property real fullWidth: Math.max(0, Math.min(224, Math.floor(root.width)))
+        readonly property rect area: {
+            if (root.connectedFrame)
+                return Outline.popoutArea(root.width, root.height, root.barEdgeY, root.railThickness,
+                    root.innerRadius, root.hasDock ? FrameGeometry.dockBodySize : 0, FrameGeometry.dockShoulderRadius);
+            const top = Math.max(0, Math.min(Math.floor(root.height), Math.round(root.barEdgeY)));
+            return Qt.rect(0, top, Math.max(0, Math.floor(root.width)), Math.max(0, Math.floor(root.height) - top));
+        }
+        readonly property int maxShoulder: root.connectedFrame
+            ? Math.min(16, Math.floor(area.width / 4), Math.floor(area.height / 2)) : 0
+        readonly property real gap: root.connectedFrame ? 0 : Math.min(8, Math.floor(area.height / 4))
+        readonly property real fullHeight: Math.min(root.preferredPanelHeight, area.height - gap)
+        readonly property real fullWidth: Math.min(224, area.width - 2 * maxShoulder)
         readonly property real startWidth: Math.max(0, Math.min(fullWidth, root.anchorWidth))
-        readonly property real growth: ease(progress / 0.68)
-        readonly property real separation: ease((progress - 0.68) / 0.32)
+        readonly property real growth: root.connectedFrame ? ease(progress) : ease(progress / 0.68)
+        readonly property real separation: root.connectedFrame ? 0 : ease((progress - 0.68) / 0.32)
 
         function ease(value: real): real {
             const t = Math.max(0, Math.min(1, value));
@@ -86,14 +103,15 @@ FocusScope {
     Rectangle {
         id: panel
 
-        x: Math.max(0, Math.min(Math.floor(root.width) - width, Math.round(root.anchorX - width / 2)))
-        y: motion.edgeY + Math.round(motion.gap * motion.separation)
+        x: Math.max(motion.area.x + root.shoulderRadius,
+            Math.min(motion.area.x + motion.area.width - root.shoulderRadius - width, Math.round(root.anchorX - width / 2)))
+        y: motion.area.y + Math.round(motion.gap * motion.separation)
         width: Math.round(motion.startWidth + (motion.fullWidth - motion.startWidth) * motion.growth)
         height: Math.round(motion.fullHeight * motion.growth)
         visible: root.progress > 0 && width > 0 && height > 0
-        color: ShellTheme.card
+        color: root.connectedFrame ? "transparent" : ShellTheme.card
         border.color: ShellTheme.outline
-        border.width: 1
+        border.width: root.connectedFrame ? 0 : 1
         topLeftRadius: root.topRadius
         topRightRadius: root.topRadius
         bottomLeftRadius: root.bottomRadius

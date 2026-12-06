@@ -25,16 +25,13 @@ ShellRoot {
         FrameDockOutputs { socketPath: Hyprland.requestSocketPath }
     }
 
-    // Opt in only for the bar-only motion sample. The sample owns no saved
-    // component identity and never replaces a configured widget action.
-    readonly property bool barSampleEnabled:
-        Quickshell.env("HYPRSHELLD_BAR_POPOUT_SAMPLE") === "1"
-            && ConfigClient.available && !ConfigClient.connectedFrameEnabled && !ConfigClient.dockEnabled
+    readonly property bool sampleEnabled: Quickshell.env("HYPRSHELLD_BAR_POPOUT_SAMPLE") === "1"
+        && ConfigClient.available && (ConfigClient.connectedFrameEnabled || !ConfigClient.dockEnabled)
     property BarSurface sampleSource: null
     property bool sampleOpen: false
 
     function toggleSample(source: BarSurface) {
-        if (!barSampleEnabled || source.sampleAnchor.width <= 0)
+        if (!source.sampleEnabled || source.sampleAnchor.width <= 0)
             return;
         const sameSource = sampleSource === source;
         sampleSource = source;
@@ -46,7 +43,11 @@ ShellRoot {
         sampleSource = null;
     }
 
-    onBarSampleEnabledChanged: { if (!barSampleEnabled) clearSample(); }
+    Connections {
+        target: ConfigClient
+        function onConnectedFrameEnabledChanged() { root.clearSample(); }
+    }
+
     onSampleSourceChanged: { if (!sampleSource) sampleOpen = false; }
 
     property bool failureNoticeVisible: false
@@ -256,6 +257,8 @@ ShellRoot {
         target: Quickshell
 
         function onScreensChanged() {
+            if (root.sampleSource && !Quickshell.screens.includes(root.sampleSource.modelData))
+                root.clearSample();
             root.frameDocks?.refresh();
             root.reconcileFailureNoticeScreen();
             root.authorizeRuntimePlan();
@@ -279,14 +282,13 @@ ShellRoot {
             LazyLoader {
                 active: barSurface.connectedFrameEnabled && !!barSurface.screen
                 ConnectedFrame {
-                    targetScreen: barSurface.screen
-                    barHeight: barSurface.implicitHeight
+                    sourceBar: barSurface
                     railThickness: ConfigClient.frameRailThickness
                     innerRadius: ConfigClient.frameInnerRadius
                     hasDock: !!root.frameDocks && root.frameDocks.outputs.includes(barSurface.outputName)
                 }
             }
-            sampleEnabled: root.barSampleEnabled && barSurface.visibleWorkspaceCoveringMode !== 2
+            sampleEnabled: root.sampleEnabled && barSurface.visibleWorkspaceCoveringMode !== 2
                 && !(failureNoticeActive && outputName === failureNoticeScreenName)
             onSampleEnabledChanged: {
                 if (!sampleEnabled && root.sampleSource === barSurface)
@@ -298,25 +300,23 @@ ShellRoot {
             }
             sampleActive: root.sampleSource === barSurface
             sampleOpen: root.sampleOpen && sampleActive
-            onSampleDismissRequested: root.sampleOpen = false
+            onSampleDismissRequested: { if (sampleActive) root.sampleOpen = false; }
+            onSampleClosedCompletely: {
+                if (sampleActive && !root.sampleOpen)
+                    root.clearSample();
+            }
             onSampleRequested: root.toggleSample(barSurface)
             onVisibleChanged: {
                 if (!visible && root.sampleSource === barSurface)
                     root.clearSample();
             }
             LazyLoader {
-                active: root.sampleSource === barSurface && barSurface.sampleEnabled
+                active: barSurface.sampleActive && barSurface.sampleEnabled && !barSurface.connectedFrameEnabled
                 BarPopoutSurface {
                     sourceBar: barSurface
                     requestedOpen: barSurface.sampleOpen
-                    onDismissRequested: {
-                        if (root.sampleSource === barSurface)
-                            root.sampleOpen = false;
-                    }
-                    onClosedCompletely: {
-                        if (root.sampleSource === barSurface && !root.sampleOpen)
-                            root.clearSample();
-                    }
+                    onDismissRequested: barSurface.sampleDismissRequested()
+                    onClosedCompletely: barSurface.sampleClosedCompletely()
                 }
             }
             workspaceSource: hyprlandWorkspaceSource

@@ -4229,6 +4229,63 @@ TestCase {
         compare(preview.sampleOpen, false);
     }
 
+    function test_widgetPreviewComparesBothLayoutsLocally() {
+        const page = createTemporaryObject(pageComponent, this.Window.window.contentItem, {
+            width: 700, height: 620, previewAnimationsEnabled: false,
+            connectedFrameEnabled: true, dockEnabled: true, dockVisible: true, railThickness: 64
+        });
+        verify(page !== null);
+        const layout = findChild(page, "barPreviewLayout");
+        const preview = findChild(page, "barPreview");
+        const popout = findChild(page, "previewWidgetPopout");
+        const frame = findChild(page, "layoutPreviewFrame");
+        const dock = findChild(page, "dockPreviewSurface");
+        compare(layout.currentValue, "current");
+        compare(frame.visible, true);
+        compare(dock.visible, true);
+        mouseClick(findChild(page, "previewWidgetButton"));
+        tryCompare(popout, "progress", 1);
+        compare(frame.popout, popout);
+        compare(popout.panelItem.y, 64);
+        verify(popout.shoulderRadius > 0);
+        page.railThickness = 100;
+        page.innerRadius = 100;
+        compare(popout.panelItem.y, 100);
+        compare(popout.panelItem.height, popout.preferredPanelHeight);
+        verify(popout.scale < 1);
+        page.railThickness = 64;
+
+        layout.currentIndex = layout.indexOfValue("bar");
+        tryCompare(popout, "progress", 0);
+        compare(frame.visible, false);
+        compare(dock.visible, false);
+        mouseClick(findChild(page, "previewWidgetButton"));
+        tryCompare(popout, "progress", 1);
+        verify(popout.panelItem.y > popout.barEdgeY);
+        compare(page.connectedFrameEnabled, true);
+        compare(page.dockEnabled, true);
+
+        layout.currentIndex = layout.indexOfValue("frame");
+        tryCompare(popout, "progress", 0);
+        page.connectedFrameEnabled = false;
+        page.width = 420;
+        compare(frame.visible, true);
+        const trigger = findChild(page, "previewWidgetButton");
+        trigger.forceActiveFocus();
+        keyClick(Qt.Key_Space);
+        tryCompare(popout, "progress", 1);
+        compare(popout.panelItem.y, 64);
+        keyClick(Qt.Key_Escape);
+        tryCompare(popout, "progress", 0);
+        compare(trigger.activeFocus, true);
+
+        layout.currentIndex = layout.indexOfValue("current");
+        compare(preview.sampleAvailable, false);
+        compare(frame.visible, false);
+        compare(dock.visible, true);
+        compare(page.connectedFrameEnabled, false);
+    }
+
     function test_barPreviewHonorsFrameWithoutChangingPlacement() {
         const page = createTemporaryObject(pageComponent, this.Window.window.contentItem);
         verify(page !== null);
