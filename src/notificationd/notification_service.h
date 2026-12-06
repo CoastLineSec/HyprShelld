@@ -19,6 +19,8 @@ public:
     explicit NotificationService(const QDBusConnection &bus) : bus_(bus) {}
     void watchRenderer();
     bool dismiss(quint32 id);
+    void setHistoryEnabled(bool enabled);
+    void clearHistory();
 
 public Q_SLOTS:
     Q_SCRIPTABLE QStringList GetCapabilities() const;
@@ -35,11 +37,19 @@ Q_SIGNALS:
     Q_SCRIPTABLE void ActivationToken(quint32 id, const QString &activation_token);
 
 private:
-    struct Notification {
+    struct Text {
         QString appName;
         QString summary;
         QString body;
+    };
+    struct Notification {
+        Text text;
         QTimer *timer;
+        bool eligibleForHistory = false;
+    };
+    struct ExpiredNotification {
+        quint32 id;
+        Text text;
     };
     enum class CloseReason : quint32 { Expired = 1, Dismissed = 2, ClosedByRequest = 3 };
 
@@ -47,9 +57,13 @@ private:
     void sendToRenderer(const QString &member, const QVariantList &arguments) const;
     void sendItem(const QString &member, quint32 id) const;
     void setRenderer(const QString &owner);
+    void retainExpired(quint32 id, const Text &text);
+    void sendHistoryItem(const ExpiredNotification &item) const;
     QDBusConnection bus_;
     QHash<quint32, Notification> active_;
     QList<quint32> creationOrder_;
+    QList<ExpiredNotification> history_;
+    bool historyEnabled_ = false;
     quint32 lastId_ = 0;
     quint32 bannerId_ = 0;
     QString rendererOwner_;
@@ -64,8 +78,10 @@ public:
 
 public Q_SLOTS:
     Q_SCRIPTABLE void Dismiss(quint32 id);
+    Q_SCRIPTABLE void ClearHistory();
 
 private:
+    bool authorizedRenderer();
     NotificationService &service_;
 };
 

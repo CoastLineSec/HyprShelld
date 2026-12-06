@@ -7,13 +7,43 @@
 
 namespace HyprShelld {
 
-class NotificationBannerClient final : public QAbstractListModel {
+// Both lists expose the same plain-text roles. Only active items support dismissal.
+class NotificationItemModel : public QAbstractListModel {
+    Q_OBJECT
+    QML_ANONYMOUS
+
+public:
+    using QAbstractListModel::QAbstractListModel;
+    int rowCount(const QModelIndex &parent = {}) const override;
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+    void upsert(quint32 id, const QString &key, const QString &app, const QString &summary, const QString &body);
+    void remove(quint32 id);
+    void resetEntries();
+    int rowForId(quint32 id) const;
+
+private:
+    struct Entry {
+        quint32 id;
+        QString key;
+        QString app;
+        QString summary;
+        QString body;
+    };
+    enum Role { EntryId = Qt::UserRole + 1, EntryKey, EntryAppName, EntrySummary, EntryBody };
+    QList<Entry> entries_;
+};
+
+class NotificationBannerClient final : public NotificationItemModel {
     Q_OBJECT
     QML_ELEMENT
     QML_SINGLETON
     Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY enabledChanged)
     Q_PROPERTY(int activeCount READ activeCount NOTIFY activeCountChanged)
     Q_PROPERTY(bool available READ available NOTIFY availableChanged)
+    Q_PROPERTY(QAbstractItemModel* historyEntries READ historyEntries CONSTANT)
+    Q_PROPERTY(int historyCount READ historyCount NOTIFY historyCountChanged)
+    Q_PROPERTY(bool historyEnabled READ historyEnabled NOTIFY historyEnabledChanged)
     Q_PROPERTY(quint32 notificationId READ notificationId NOTIFY changed)
     Q_PROPERTY(QString appName READ appName NOTIFY changed)
     Q_PROPERTY(QString summary READ summary NOTIFY changed)
@@ -23,10 +53,11 @@ public:
     explicit NotificationBannerClient(QObject *parent = nullptr);
     ~NotificationBannerClient() override;
 
-    int rowCount(const QModelIndex &parent = {}) const override;
-    QVariant data(const QModelIndex &index, int role) const override;
-    QHash<int, QByteArray> roleNames() const override;
-    int activeCount() const { return static_cast<int>(entries_.size()); }
+    int activeCount() const { return rowCount(); }
+    QAbstractItemModel *historyEntries() { return &history_; }
+    int historyCount() const { return history_.rowCount(); }
+    bool historyEnabled() const { return historyEnabled_; }
+    Q_INVOKABLE void clearHistory();
     bool available() const { return available_; }
     Q_INVOKABLE void dismissNotification(const QString &entryKey);
 
@@ -41,6 +72,8 @@ signals:
     void enabledChanged();
     void changed();
     void activeCountChanged();
+    void historyCountChanged();
+    void historyEnabledChanged();
     void availableChanged();
 
 private slots:
@@ -51,25 +84,23 @@ private slots:
     void removeItem(quint32 id, const QDBusMessage &message);
     void startSnapshot(const QDBusMessage &message);
     void finishSnapshot(const QDBusMessage &message);
+    void receiveHistoryPolicy(bool enabled, const QDBusMessage &message);
+    void receiveHistoryItem(quint32 id, const QString &app, const QString &summary, const QString &body,
+                            const QDBusMessage &message);
+    void removeHistoryItem(quint32 id, const QDBusMessage &message);
+    void receiveHistoryClear(const QDBusMessage &message);
     void clear();
 
 private:
-    struct Entry {
-        quint32 id;
-        QString app;
-        QString summary;
-        QString body;
-    };
-    enum Role { EntryId = Qt::UserRole + 1, EntryKey, EntryAppName, EntrySummary, EntryBody };
-
+    void setHistoryEnabled(bool enabled);
     bool accepts(const QDBusMessage &message) const;
-    int rowForId(quint32 id) const;
     QString keyForId(quint32 id) const;
     void clearEntries();
     void update(quint32 id, const QString &app, const QString &summary, const QString &body);
     QDBusConnection bus_{QString()};
     QString owner_;
-    QList<Entry> entries_;
+    NotificationItemModel history_;
+    bool historyEnabled_ = false;
     bool available_ = false;
     bool enabled_ = false;
     bool subscribed_ = false;

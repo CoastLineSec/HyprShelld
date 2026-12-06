@@ -118,6 +118,7 @@ ConfigService::ConfigService(ConfigStore store, const ConfigLoadResult &loaded,
 }
 
 bool ConfigService::dockEnabled() const { return state_.dockEnabled; }
+bool ConfigService::notificationHistoryEnabled() const { return state_.notificationHistoryEnabled; }
 bool ConfigService::connectedFrameEnabled() const { return state_.connectedFrameEnabled; }
 uint ConfigService::frameRailThickness() const { return state_.frameRailThickness; }
 uint ConfigService::frameInnerRadius() const { return state_.frameInnerRadius; }
@@ -433,6 +434,16 @@ qulonglong ConfigService::SetDockEnabled(bool enabled) {
 
 qulonglong ConfigService::ResetDockEnabled() {
   return SetDockEnabled(false);
+}
+
+qulonglong ConfigService::SetNotificationHistoryEnabled(bool enabled) {
+  auto next = state_;
+  next.notificationHistoryEnabled = enabled;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::ResetNotificationHistoryEnabled() {
+  return SetNotificationHistoryEnabled(false);
 }
 
 qulonglong ConfigService::SetConnectedFrameEnabled(bool enabled) {
@@ -1685,6 +1696,9 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   }
   if (state_.dockEnabled != previous.dockEnabled) {
     changed.insert(QStringLiteral("DockEnabled"), state_.dockEnabled);
+  }
+  if (state_.notificationHistoryEnabled != previous.notificationHistoryEnabled) {
+    changed.insert(QStringLiteral("NotificationHistoryEnabled"), state_.notificationHistoryEnabled);
   }
   if (state_.connectedFrameEnabled != previous.connectedFrameEnabled) {
     changed.insert(QStringLiteral("ConnectedFrameEnabled"), state_.connectedFrameEnabled);

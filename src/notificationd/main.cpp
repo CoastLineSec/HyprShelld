@@ -1,5 +1,6 @@
 #include "notification_service.h"
 #include "banner_protocol.h"
+#include "history_preference.h"
 
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -11,8 +12,10 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("hyprshelld-notificationd"));
     const auto args = app.arguments();
-    if (args.size() != 3 || args.at(1) != QStringLiteral("--bus-address") || args.at(2).isEmpty()) {
-        QTextStream(stderr) << "Usage: hyprshelld-notificationd --bus-address ADDRESS\n";
+    if ((args.size() != 3 && args.size() != 5)
+        || args.at(1) != QStringLiteral("--bus-address") || args.at(2).isEmpty()
+        || (args.size() == 5 && (args.at(3) != QStringLiteral("--config-bus-address") || args.at(4).isEmpty()))) {
+        QTextStream(stderr) << "Usage: hyprshelld-notificationd --bus-address ADDRESS [--config-bus-address ADDRESS]\n";
         return 2;
     }
 
@@ -43,6 +46,12 @@ int main(int argc, char **argv)
         QTextStream(stderr) << "Cannot own the notification service on the supplied bus.\n";
         return 2;
     }
+    const auto configBus = args.size() == 3 || args.at(4) == args.at(2)
+        ? bus : QDBusConnection::connectToBus(args.at(4), QStringLiteral("notification-config"));
+    HyprShelld::HistoryPreference preference(configBus);
+    QObject::connect(&preference, &HyprShelld::HistoryPreference::enabledChanged,
+                     &service, &HyprShelld::NotificationService::setHistoryEnabled);
+    preference.watch();
     service.watchRenderer();
     return app.exec();
 }

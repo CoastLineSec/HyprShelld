@@ -49,6 +49,22 @@ same address through `--bus-address`. The center shows **Notifications unavailab
 until the provider connects. A connected provider with an empty list shows
 **No active notifications**.
 
+## Keep expired notifications for this session
+
+Open **Settings → Notifications** and enable **Session history**. The preference
+starts off. Click the bell, then **History**, to read the latest 50 eligible
+notifications in order of expiry, newest first. Choose **Active** to return to
+items that are still open.
+
+A notification must arrive or be updated while history is enabled, then
+expire naturally. The service skips items marked transient by their sender
+and items dismissed by you or closed by their application. A replacement
+uses the latest text and transient flag.
+
+**Clear** empties history and preserves active notifications. Turning off
+**Session history** also empties it. The preference is saved. Notification
+text is held in memory and disappears when the notification service stops.
+
 ## Choose when the bar attaches
 
 Under **Settings → Bar → Placement**, select how the bar sits along the top

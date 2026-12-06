@@ -6,11 +6,13 @@
 #include <QDBusMessage>
 #include <QDBusServiceWatcher>
 #include <QTimer>
+#include <algorithm>
 #include <utility>
 
 namespace HyprShelld {
 namespace {
 constexpr qsizetype maxActive = 256;
+constexpr qsizetype maxHistory = 50;
 constexpr qsizetype maxTextUnits = 32 * 1024;
 constexpr int defaultTimeoutMs = 5000;
 }
@@ -35,6 +37,9 @@ void NotificationService::setRenderer(const QString &owner)
     sendToRenderer(BannerProtocol::snapshotStarted, {});
     for (const auto id : std::as_const(creationOrder_))
         sendItem(BannerProtocol::itemChanged, id);
+    sendToRenderer(BannerProtocol::historyPolicy, {historyEnabled_});
+    for (const auto &item : std::as_const(history_))
+        sendHistoryItem(item);
     sendToRenderer(BannerProtocol::snapshotReady, {});
     sendItem(BannerProtocol::changed, bannerId_);
 }
@@ -59,17 +64,30 @@ void NotificationService::sendItem(const QString &member, quint32 id) const
     if (item == active_.cend())
         sendToRenderer(member, {0U, QString(), QString(), QString()});
     else
-        sendToRenderer(member, {id, item->appName, item->summary, item->body});
+        sendToRenderer(member, {id, item->text.appName, item->text.summary, item->text.body});
 }
 
-void NotificationCenterControl::Dismiss(quint32 id)
+bool NotificationCenterControl::authorizedRenderer()
 {
     // Check the sender against the broker at call time, including a renderer handoff still in our event queue.
     const auto renderer = connection().interface()->serviceOwner(BannerProtocol::renderer);
     if (!renderer.isValid() || renderer.value() != message().service()) {
-        sendErrorReply(QDBusError::AccessDenied, QStringLiteral("Only the active renderer can dismiss a notification."));
-        return;
+        sendErrorReply(QDBusError::AccessDenied, QStringLiteral("Only the active renderer can manage notifications."));
+        return false;
     }
+    return true;
+}
+
+void NotificationCenterControl::ClearHistory()
+{
+    if (authorizedRenderer())
+        service_.clearHistory();
+}
+
+void NotificationCenterControl::Dismiss(quint32 id)
+{
+    if (!authorizedRenderer())
+        return;
     if (!service_.dismiss(id))
         sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Unknown notification ID."));
 }
@@ -77,6 +95,41 @@ void NotificationCenterControl::Dismiss(quint32 id)
 bool NotificationService::dismiss(quint32 id)
 {
     return close(id, CloseReason::Dismissed);
+}
+
+void NotificationService::setHistoryEnabled(bool enabled)
+{
+    if (historyEnabled_ == enabled)
+        return;
+    historyEnabled_ = enabled;
+    if (!enabled) {
+        history_.clear();
+        // Active notifications stay visible, but an old opt-in cannot authorize future retention.
+        for (auto &record : active_)
+            record.eligibleForHistory = false;
+    }
+    sendToRenderer(BannerProtocol::historyPolicy, {enabled});
+}
+
+void NotificationService::clearHistory()
+{
+    history_.clear();
+    sendToRenderer(BannerProtocol::historyCleared, {});
+}
+
+void NotificationService::sendHistoryItem(const ExpiredNotification &item) const
+{
+    sendToRenderer(BannerProtocol::historyAdded, {item.id, item.text.appName, item.text.summary, item.text.body});
+}
+
+void NotificationService::retainExpired(quint32 id, const Text &text)
+{
+    if (history_.size() == maxHistory) {
+        const auto oldest = history_.takeFirst();
+        sendToRenderer(BannerProtocol::historyRemoved, {oldest.id});
+    }
+    history_.append({id, text});
+    sendHistoryItem(history_.last());
 }
 
 QStringList NotificationService::GetCapabilities() const
@@ -95,7 +148,7 @@ void NotificationService::GetServerInformation(QString &name, QString &vendor, Q
 
 quint32 NotificationService::Notify(const QString &app_name, quint32 replaces_id, const QString &,
                                     const QString &summary, const QString &body, const QStringList &,
-                                    const QVariantMap &, int expire_timeout)
+                                    const QVariantMap &hints, int expire_timeout)
 {
     if (expire_timeout < -1) {
         sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Invalid notification timeout."));
@@ -115,21 +168,24 @@ quint32 NotificationService::Notify(const QString &app_name, quint32 replaces_id
         }
         do {
             id = ++lastId_;
-        } while (id == 0 || active_.contains(id));
+        } while (id == 0 || active_.contains(id) || std::ranges::any_of(history_,
+                 [id](const auto &item) { return item.id == id; }));
         auto *timer = new QTimer(this);
         timer->setSingleShot(true);
         timer->setTimerType(Qt::PreciseTimer);
         connect(timer, &QTimer::timeout, this, [this, id] { close(id, CloseReason::Expired); });
         creationOrder_.append(id);
-        record = active_.insert(id, Notification{{}, {}, {}, timer});
+        record = active_.insert(id, Notification{{}, timer});
     } else if (record == active_.end()) {
         sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Unknown notification ID."));
         return 0;
     }
 
-    record->appName = app_name;
-    record->summary = summary;
-    record->body = body;
+    record->text = {app_name, summary, body};
+    const auto transient = hints.constFind(QStringLiteral("transient"));
+    // A malformed transient hint cannot opt a notification into retention.
+    record->eligibleForHistory = historyEnabled_ && (transient == hints.cend()
+        || (transient->metaType().id() == QMetaType::Bool && !transient->toBool()));
     if (expire_timeout == 0)
         record->timer->stop();
     else
@@ -153,6 +209,8 @@ bool NotificationService::close(quint32 id, CloseReason reason)
         return false;
     record->timer->stop();
     record->timer->deleteLater();
+    if (reason == CloseReason::Expired && record->eligibleForHistory)
+        retainExpired(id, record->text);
     active_.erase(record);
     creationOrder_.removeOne(id);
     sendToRenderer(BannerProtocol::itemRemoved, {id});

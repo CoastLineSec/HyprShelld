@@ -117,6 +117,60 @@ private slots:
     QCOMPARE(client.revision(), 2ULL);
   }
 
+  void notificationHistoryPreferenceDefaultsOffAndSurvivesServiceRestart() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.notificationHistorySupported());
+    QVERIFY(!client.notificationHistoryEnabled());
+    QSignalSpy changes(&client, &HyprShelld::ConfigClient::notificationHistoryEnabledChanged);
+    client.setNotificationHistoryEnabled(true);
+    QTRY_VERIFY(!client.busy());
+    QTRY_VERIFY(client.notificationHistoryEnabled());
+    QCOMPARE(changes.count(), 1);
+    QCOMPARE(client.revision(), 1ULL);
+    client.setNotificationHistoryEnabled(true);
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(changes.count(), 1);
+    QCOMPARE(client.revision(), 1ULL);
+    stopService();
+    QTRY_VERIFY(!client.notificationHistorySupported());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(client.notificationHistorySupported());
+    QVERIFY(client.notificationHistoryEnabled());
+    client.resetNotificationHistoryEnabled();
+    QTRY_VERIFY(!client.busy());
+    QTRY_VERIFY(!client.notificationHistoryEnabled());
+    QCOMPARE(client.revision(), 2ULL);
+    QCOMPARE(changes.count(), 2);
+    QVERIFY(!client.dockEnabled());
+    client.resetNotificationHistoryEnabled();
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.revision(), 2ULL);
+    QCOMPARE(changes.count(), 2);
+  }
+
+  void missingNotificationHistoryPropertyKeepsHistoryUnsupported() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QDBusInterface properties(busName, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"), bus_);
+    const QDBusReply<QVariantMap> snapshot = properties.call(QStringLiteral("GetAll"), interfaceName);
+    QVERIFY(snapshot.isValid());
+    auto previous = snapshot.value();
+    previous.remove(QStringLiteral("NotificationHistoryEnabled"));
+    stopService();
+    LegacyTimePropertiesFixture fixture(bus_, previous);
+    QVERIFY(fixture.start());
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.available());
+    QVERIFY(!client.notificationHistorySupported());
+    QVERIFY(!client.notificationHistoryEnabled());
+    client.setNotificationHistoryEnabled(true);
+    QVERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"));
+    QCOMPARE(fixture.unexpectedCalls, 0);
+  }
+
   void connectedFramePreferenceDefaultsOffAndSurvivesServiceRestart() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -499,6 +553,9 @@ private slots:
     QTest::newRow("radius-out-of-range") << QVariantMap{{"FrameInnerRadius", 101U}, {"Revision", qulonglong(1)}};
     QTest::newRow("radius-no-revision") << QVariantMap{{"FrameInnerRadius", 0U}};
     QTest::newRow("radius-reused-revision") << QVariantMap{{"FrameInnerRadius", 0U}, {"Revision", qulonglong(0)}};
+    QTest::newRow("notification-history-wrong-type") << QVariantMap{{"NotificationHistoryEnabled", "false"}, {"Revision", qulonglong(1)}};
+    QTest::newRow("notification-history-no-revision") << QVariantMap{{"NotificationHistoryEnabled", true}};
+    QTest::newRow("notification-history-reused-revision") << QVariantMap{{"NotificationHistoryEnabled", true}, {"Revision", qulonglong(0)}};
     QTest::newRow("frame-wrong-type") << QVariantMap{{"ConnectedFrameEnabled", "false"}, {"Revision", qulonglong(1)}};
     QTest::newRow("frame-no-revision") << QVariantMap{{"ConnectedFrameEnabled", true}};
     QTest::newRow("frame-reused-revision") << QVariantMap{{"ConnectedFrameEnabled", true}, {"Revision", qulonglong(0)}};

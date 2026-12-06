@@ -73,6 +73,7 @@ private slots:
         QStringLiteral("settings.bar|"),
         QStringLiteral("settings.dock|"),
         QStringLiteral("settings.frame|"),
+        QStringLiteral("settings.notifications|"),
         QStringLiteral("settings.searchd|"),
         QStringLiteral("settings.appearance|"),
         QStringLiteral("settings.time|"),
@@ -162,7 +163,7 @@ private slots:
                        "catalog-session-ecosystem"),
     };
     QCOMPARE(routeManifest(catalog), expected);
-    QCOMPARE(catalog.entries().size(), 68);
+    QCOMPARE(catalog.entries().size(), 69);
 
     QSet<QString> ids;
     for (const auto &entry : catalog.entries()) {
@@ -373,6 +374,10 @@ private slots:
       QVERIFY(!result.matches.isEmpty());
       QCOMPARE(result.matches.first().route.routeId, QStringLiteral("settings.frame"));
     }
+
+    result = catalog.query(QStringLiteral("session history"), 10);
+    QVERIFY(!result.matches.isEmpty());
+    QCOMPARE(result.matches.first().route.routeId, QStringLiteral("settings.notifications"));
 
     result = catalog.query(QStringLiteral("hotkeys"), 10);
     QVERIFY(result.matches.size() >= 2);

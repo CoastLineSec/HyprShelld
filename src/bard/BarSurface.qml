@@ -51,6 +51,9 @@ PanelWindow { // qmllint disable uncreatable-type
         NotificationCenter {
             entries: NotificationBannerClient
             available: NotificationBannerClient.available
+            historyEnabled: NotificationBannerClient.historyEnabled
+            historyEntries: NotificationBannerClient.historyEntries
+            onClearHistoryRequested: NotificationBannerClient.clearHistory()
             onDismissRequested: key => NotificationBannerClient.dismissNotification(key)
             onCloseRequested: root.popoutDismissRequested()
         }

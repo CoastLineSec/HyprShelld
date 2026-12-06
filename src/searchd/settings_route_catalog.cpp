@@ -117,6 +117,7 @@ struct Candidate final {
 
 [[nodiscard]] bool isKnownDestination(const SettingsRouteDestination value) {
   switch (value) {
+  case SettingsRouteDestination::Notifications:
   case SettingsRouteDestination::Frame:
   case SettingsRouteDestination::Dock:
   case SettingsRouteDestination::Bar:
@@ -275,6 +276,7 @@ struct Candidate final {
   case SettingsRouteDestination::HyprlandCatalog:
     return anchor >= SettingsRouteAnchor::CatalogAppearance &&
            anchor <= SettingsRouteAnchor::CatalogSessionEcosystem;
+  case SettingsRouteDestination::Notifications:
   case SettingsRouteDestination::Frame:
   case SettingsRouteDestination::Dock:
   case SettingsRouteDestination::Bar:
@@ -348,6 +350,9 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
   add("settings.frame", "", "Frame",
       "Join the bar and dock around each display.",
       "preferences-desktop", {"connected frame", "screen edges", "rail thickness", "inner corner radius"}, D::Frame);
+  add("settings.notifications", "", "Notifications",
+      "Choose whether to keep expired notifications for this session.",
+      "preferences-desktop-notification", {"session history", "notification history", "expired notifications"}, D::Notifications);
   add("settings.searchd", "", "Searchd",
       "Shape the Full launcher and Search bar providers and preferences.",
       "system-search", {"launcher", "search bar", "favorites", "web search"},
