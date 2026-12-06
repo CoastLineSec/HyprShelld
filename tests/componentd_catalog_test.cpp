@@ -83,6 +83,7 @@ private slots:
         const auto launcherId = QString::fromLatin1(
             HyprShelld::Components::launcherComponentId
         );
+        const auto notificationsId = QString::fromLatin1(HyprShelld::Components::notificationsComponentId);
         const auto timeId = QString::fromLatin1(
             HyprShelld::Components::timeComponentId
         );
@@ -90,7 +91,7 @@ private slots:
             first.catalog->componentIds(),
             QStringList({QString::fromLatin1(HyprShelld::Components::calendardComponentId),
                          QString::fromLatin1(HyprShelld::Components::emaildComponentId),
-                         launcherId, timeId, workspaceId})
+                         launcherId, notificationsId, timeId, workspaceId})
         );
         QCOMPARE(
             first.catalog->catalogDigest(),
@@ -130,6 +131,13 @@ private slots:
             )
         );
         QVERIFY(launcher->settingsSchema.isEmpty());
+        const auto *notifications = first.catalog->find(notificationsId);
+        QVERIFY(notifications);
+        QVERIFY(notifications->manifest.origin == HyprShelld::Components::ComponentOrigin::System);
+        QCOMPARE(notifications->manifest.runtime.factory,
+            QLatin1StringView(HyprShelld::Components::notificationsComponentFactory));
+        QVERIFY(notifications->settingsSchema.isEmpty());
+        QVERIFY(notifications->manifest.requestedCapabilities.isEmpty());
         const auto *time = first.catalog->find(timeId);
         QVERIFY(time != nullptr);
         QCOMPARE(time->manifest.id, timeId);
@@ -140,6 +148,23 @@ private slots:
             first.catalog->catalogDigest(),
             expectedCatalogDigest(*first.catalog)
         );
+    }
+
+    void missingProtectedNotificationsIsRejected()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QString error;
+        QVERIFY2(HyprShelld::Tests::createValidCatalog(
+            root.path(), sourceComponentDirectory, error
+        ), qPrintable(error));
+        const auto id = QString::fromLatin1(HyprShelld::Components::notificationsComponentId);
+        QDir directory(QDir(root.path()).filePath(id));
+        QVERIFY(directory.removeRecursively());
+
+        const auto loaded = HyprShelld::Components::SystemCatalog::load(root.path());
+        QVERIFY(!loaded.ok());
+        QVERIFY(loaded.error.contains(QStringLiteral("missing Notifications")));
     }
 
     void missingProtectedLauncherIsRejected()

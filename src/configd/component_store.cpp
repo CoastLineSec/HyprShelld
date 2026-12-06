@@ -419,6 +419,29 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
         main->center.append(instanceId);
         next.revision = current.revision + 1;
     }
+    // Introduce the bell once on the stock bar. A retained component record
+    // also preserves the user's decision to remove or disable its instance.
+    const auto notificationsId = QString::fromLatin1(Components::notificationsComponentId);
+    const auto bellId = QString::fromLatin1(Components::notificationsDefaultInstanceId);
+    const auto notificationsCatalog = catalog.entries.constFind(notificationsId);
+    if (main != next.bars.end() && next.bars.size() == 1
+        && main->outputs.mode == QStringLiteral("all") && main->outputs.names.isEmpty()
+        && main->start == QStringList{QString::fromLatin1(Components::launcherDefaultInstanceId),
+                                      QString::fromLatin1(Components::workspaceSwitcherDefaultInstanceId)}
+        && main->center == QStringList{instanceId} && main->end.isEmpty()
+        && !next.components.contains(notificationsId) && !next.instances.contains(bellId)
+        && notificationsCatalog != catalog.entries.cend()
+        && notificationsCatalog->origin == Components::ComponentOrigin::System
+        && notificationsCatalog->type == Components::ComponentType::BarWidget
+        && notificationsCatalog->packageDigest == QLatin1StringView("2633df176c8f5f4dc32dde6b9d03cead9f5ddc9c81c3897b803a7557e83d3b04")
+        && current.revision < std::numeric_limits<quint64>::max()) {
+        next.components.insert(notificationsId, {
+            .packageDigest = notificationsCatalog->packageDigest, .enabled = true,
+        });
+        next.instances.insert(bellId, {.componentId = notificationsId, .enabled = true});
+        main->end.append(bellId);
+        next.revision = current.revision + 1;
+    }
     const auto calendardId = QString::fromLatin1(Components::calendardComponentId);
     const auto calendardCatalog = catalog.entries.constFind(calendardId);
     const bool currentCalendard = calendardCatalog != catalog.entries.cend()
@@ -656,7 +679,14 @@ bool protectedDefaultMatchesCatalog(
     const auto launcherCatalog = catalog.entries.constFind(
         launcherComponentId
     );
-    if (calendardDesired == state.components.cend()
+    const auto notificationsId = QString::fromLatin1(Components::notificationsComponentId);
+    const auto bellId = QString::fromLatin1(Components::notificationsDefaultInstanceId);
+    const auto notifications = state.components.constFind(notificationsId);
+    const auto notificationsCatalog = catalog.entries.constFind(notificationsId);
+    const auto bell = state.instances.constFind(bellId);
+    if (notifications == state.components.cend() || notificationsCatalog == catalog.entries.cend()
+        || notifications->packageDigest != notificationsCatalog->packageDigest
+        || calendardDesired == state.components.cend()
         || calendardCatalog == catalog.entries.cend()
         || calendardDesired->packageDigest != calendardCatalog->packageDigest
         || emaildDesired == state.components.cend()
@@ -691,7 +721,7 @@ bool protectedDefaultMatchesCatalog(
     const auto layout = state.bars.constFind(QString::fromLatin1(
         Components::defaultBarLayoutId
     ));
-    if (state.revision != 0 || state.components.size() != 5
+    if (state.revision != 0 || state.components.size() != 6
         || !calendardDesired->enabled
         || !calendardDesired->grantedCapabilities.isEmpty()
         || calendardDesired->settings != Components::calendardDefaultSettings()
@@ -711,7 +741,11 @@ bool protectedDefaultMatchesCatalog(
         || !launcherDesired->enabled
         || !launcherDesired->grantedCapabilities.isEmpty()
         || !launcherDesired->settings.isEmpty()
-        || state.instances.size() != 3
+        || !notifications->enabled || !notifications->settings.isEmpty()
+        || !notifications->grantedCapabilities.isEmpty()
+        || bell == state.instances.cend() || bell->componentId != notificationsId
+        || !bell->enabled || !bell->settings.isEmpty()
+        || state.instances.size() != 4
         || workspaceInstance == state.instances.cend()
         || workspaceInstance->componentId != workspaceComponentId
         || !workspaceInstance->enabled
@@ -726,7 +760,7 @@ bool protectedDefaultMatchesCatalog(
         || layout->start
             != QStringList{launcherInstanceId, workspaceInstanceId}
         || layout->center != QStringList{timeInstanceId}
-        || !layout->end.isEmpty()) {
+        || layout->end != QStringList{bellId}) {
         error = QStringLiteral(
             "Protected component defaults do not match the compiled first-run composition"
         );

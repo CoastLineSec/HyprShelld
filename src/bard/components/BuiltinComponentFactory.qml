@@ -1,6 +1,8 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import HyprShelld.Client
+import HyprShelld.UI
 
 Item {
     id: root
@@ -14,6 +16,8 @@ Item {
 
     signal launcherRequested(string outputName)
     signal timeSettingsRequested()
+    signal notificationsRequested(Item trigger)
+    property Item selectedTrigger
 
     readonly property var settings: root.activation
         ? (root.activation.settings || ({}))
@@ -51,6 +55,13 @@ Item {
         && String(root.activation.factory || "") === "launcher"
         && root.authorityValid
         && root.launcherSettingsValid
+    readonly property bool notificationsFactorySupported: root.activation
+        && root.activation.componentId === "io.github.coastlinesec.hyprshelld.notifications"
+        && root.activation.componentType === "bar-widget"
+        && root.activation.runtimeKind === "builtin-v1"
+        && root.activation.factory === "notifications"
+        && root.activation.compiledFallback === false
+        && root.authorityValid && root.hasExactKeys(root.settings, [])
     readonly property bool timeFactorySupported:
         root.activation
         && String(root.activation.componentId || "")
@@ -121,12 +132,24 @@ Item {
         anchors.fill: parent
         active: root.workspaceFactorySupported
             || root.launcherFactorySupported
-            || root.timeFactorySupported
+            || root.timeFactorySupported || root.notificationsFactorySupported
         sourceComponent: root.workspaceFactorySupported
             ? workspaceSwitcherComponent
             : root.launcherFactorySupported
                 ? launcherButtonComponent
-                : root.timeFactorySupported ? timeComponent : null
+                : root.timeFactorySupported ? timeComponent : notificationsComponent
+    }
+
+    Component {
+        id: notificationsComponent
+        NotificationButton {
+            id: bell
+            enabled: root.interactive
+            focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
+            selected: root.selectedTrigger === bell
+            notificationCount: NotificationBannerClient.activeCount
+            onClicked: root.notificationsRequested(bell)
+        }
     }
 
     Component {

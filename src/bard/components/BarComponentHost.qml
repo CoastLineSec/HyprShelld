@@ -15,6 +15,8 @@ Item {
 
     signal launcherRequested(string outputName)
     signal timeSettingsRequested()
+    signal notificationsRequested(Item trigger)
+    property Item selectedTrigger
 
     objectName: "barComponentHost"
     implicitWidth: componentLayout.implicitWidth
@@ -84,6 +86,8 @@ Item {
                     root.launcherRequested(outputName);
                 }
                 onTimeSettingsRequested: root.timeSettingsRequested()
+                selectedTrigger: root.selectedTrigger
+                onNotificationsRequested: trigger => root.notificationsRequested(trigger)
             }
         }
     }

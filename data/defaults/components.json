@@ -18,6 +18,12 @@
       "grantedCapabilities": [],
       "settings": {}
     },
+    "io.github.coastlinesec.hyprshelld.notifications": {
+      "packageDigest": "2633df176c8f5f4dc32dde6b9d03cead9f5ddc9c81c3897b803a7557e83d3b04",
+      "enabled": true,
+      "grantedCapabilities": [],
+      "settings": {}
+    },
     "io.github.coastlinesec.hyprshelld.time": {
       "packageDigest": "b65ea18ba90e590f632c1592e3a6d0666c63cd5eba6d1db5c61fe102e69fb2ad",
       "enabled": true,
@@ -38,6 +44,11 @@
     }
   },
   "instances": {
+    "a4f2826e-57e5-46da-b5f8-76f91a88e7fa": {
+      "componentId": "io.github.coastlinesec.hyprshelld.notifications",
+      "enabled": true,
+      "settings": {}
+    },
     "f7a734d1-310f-414f-9d6b-dc316f607534": {
       "componentId": "io.github.coastlinesec.hyprshelld.time",
       "enabled": true,
@@ -71,7 +82,7 @@
             "7b4e2329-4320-4e15-894d-218fa690d782"
           ],
           "center": ["f7a734d1-310f-414f-9d6b-dc316f607534"],
-          "end": []
+          "end": ["a4f2826e-57e5-46da-b5f8-76f91a88e7fa"]
         }
       }
     },

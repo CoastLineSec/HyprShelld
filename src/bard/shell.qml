@@ -21,7 +21,8 @@ ShellRoot {
     Binding {
         target: NotificationBannerClient
         property: "enabled"
-        value: ConfigClient.available && ConfigClient.connectedFrameEnabled && Quickshell.screens.length > 0
+        value: ConfigClient.available && Quickshell.screens.length > 0 && (ConfigClient.connectedFrameEnabled
+            || bars.instances.some(surface => (surface as BarSurface)?.hasNotificationsWidget))
     }
 
     readonly property FrameDockOutputs frameDocks: frameDockLoader.item as FrameDockOutputs
@@ -34,8 +35,12 @@ ShellRoot {
     readonly property string sampleMode: Quickshell.env("HYPRSHELLD_BAR_POPOUT_SAMPLE") ?? ""
     readonly property bool sampleEnabled: ["1", "left", "center", "right"].includes(sampleMode)
         && ConfigClient.available && (ConfigClient.connectedFrameEnabled || !ConfigClient.dockEnabled)
-    property BarSurface sampleSource: null
-    property bool sampleOpen: false
+    property BarSurface popoutSource: null
+    property Item popoutTrigger: null
+    property string popoutPlacement: "right"
+    property bool notificationsOpen: false
+    onPopoutTriggerChanged: { if (!popoutTrigger && popoutSource) clearPopout(); }
+    property bool popoutOpen: false
 
     property double bannerId: 0
     property string bannerOutput: ""
@@ -57,8 +62,8 @@ ShellRoot {
             if (!bannerOutput)
                 return;
             bannerId = id;
-            bannerSide = sampleSource?.outputName === bannerOutput
-                && sampleSource.samplePlacement === "left" ? "left" : "right";
+            bannerSide = popoutSource?.outputName === bannerOutput
+                && popoutPlacement === "left" ? "left" : "right";
         }
         if (!bannerOutput || !Quickshell.screens.some(screen => screen.name === bannerOutput)) {
             // A replacement belongs to its original output, even after unplug.
@@ -75,28 +80,33 @@ ShellRoot {
         function onChanged() { root.updateBanner(); }
     }
 
-    function toggleSample(source: BarSurface) {
-        if (!source.sampleEnabled || source.sampleAnchor.width <= 0)
+    function togglePopout(source: BarSurface, trigger: Item, placement: string, notifications: bool) {
+        if (!source.widgetsAvailable || !trigger || trigger.width <= 0)
             return;
-        const sameSource = sampleSource === source;
-        sampleSource = source;
-        sampleOpen = !sameSource || !sampleOpen;
+        const sameTrigger = popoutSource === source && popoutTrigger === trigger;
+        popoutSource = source;
+        popoutTrigger = trigger;
+        popoutPlacement = placement;
+        notificationsOpen = notifications;
+        popoutOpen = !sameTrigger || !popoutOpen;
     }
 
-    function clearSample() {
-        sampleOpen = false;
-        sampleSource = null;
+    function clearPopout() {
+        popoutOpen = false;
+        popoutSource = null;
+        popoutTrigger = null;
+        notificationsOpen = false;
     }
 
     Connections {
         target: ConfigClient
         function onConnectedFrameEnabledChanged() {
-            root.clearSample();
+            root.clearPopout();
             root.updateBanner();
         }
     }
 
-    onSampleSourceChanged: { if (!sampleSource) sampleOpen = false; }
+    onPopoutSourceChanged: { if (!popoutSource) popoutOpen = false; }
 
     property bool failureNoticeVisible: false
     property string failureNoticeScreenName: ""
@@ -308,8 +318,8 @@ ShellRoot {
         target: Quickshell
 
         function onScreensChanged() {
-            if (root.sampleSource && !Quickshell.screens.includes(root.sampleSource.modelData))
-                root.clearSample();
+            if (root.popoutSource && !Quickshell.screens.includes(root.popoutSource.modelData))
+                root.clearPopout();
             root.frameDocks?.refresh();
             root.reconcileFailureNoticeScreen();
             root.updateBanner();
@@ -326,6 +336,7 @@ ShellRoot {
     }
 
     Variants {
+        id: bars
         model: Quickshell.screens
 
         BarSurface {
@@ -342,35 +353,41 @@ ShellRoot {
                 }
             }
             samplePlacement: root.sampleMode === "left" || root.sampleMode === "center" ? root.sampleMode : "right"
-            sampleEnabled: root.sampleEnabled && barSurface.visibleWorkspaceCoveringMode !== 2
-                && !(failureNoticeActive && outputName === failureNoticeScreenName)
+            sampleEnabled: root.sampleEnabled && widgetsAvailable
+            onWidgetsAvailableChanged: {
+                if (!widgetsAvailable && root.popoutSource === barSurface)
+                    root.clearPopout();
+            }
             onSampleEnabledChanged: {
-                if (!sampleEnabled && root.sampleSource === barSurface)
-                    root.clearSample();
+                if (!sampleEnabled && root.popoutSource === barSurface && !root.notificationsOpen)
+                    root.clearPopout();
             }
             Component.onDestruction: {
-                if (root.sampleSource === barSurface)
-                    root.clearSample();
+                if (root.popoutSource === barSurface)
+                    root.clearPopout();
             }
-            sampleActive: root.sampleSource === barSurface
-            sampleOpen: root.sampleOpen && sampleActive
-            onSampleDismissRequested: { if (sampleActive) root.sampleOpen = false; }
-            onSampleClosedCompletely: {
-                if (sampleActive && !root.sampleOpen)
-                    root.clearSample();
+            popoutActive: root.popoutSource === barSurface
+            popoutOpen: root.popoutOpen && popoutActive
+            popoutTrigger: popoutActive ? root.popoutTrigger : null
+            popoutPlacement: root.popoutPlacement
+            notificationsOpen: popoutActive && root.notificationsOpen
+            onPopoutDismissRequested: { if (popoutActive) root.popoutOpen = false; }
+            onPopoutClosedCompletely: {
+                if (popoutActive && !root.popoutOpen)
+                    root.clearPopout();
             }
-            onSampleRequested: root.toggleSample(barSurface)
+            onPopoutRequested: (trigger, placement, notifications) => root.togglePopout(barSurface, trigger, placement, notifications)
             onVisibleChanged: {
-                if (!visible && root.sampleSource === barSurface)
-                    root.clearSample();
+                if (!visible && root.popoutSource === barSurface)
+                    root.clearPopout();
             }
             LazyLoader {
-                active: barSurface.sampleActive && barSurface.sampleEnabled && !barSurface.connectedFrameEnabled
+                active: barSurface.popoutActive && !barSurface.connectedFrameEnabled
                 BarPopoutSurface {
                     sourceBar: barSurface
-                    requestedOpen: barSurface.sampleOpen
-                    onDismissRequested: barSurface.sampleDismissRequested()
-                    onClosedCompletely: barSurface.sampleClosedCompletely()
+                    requestedOpen: barSurface.popoutOpen
+                    onDismissRequested: barSurface.popoutDismissRequested()
+                    onClosedCompletely: barSurface.popoutClosedCompletely()
                 }
             }
             workspaceSource: hyprlandWorkspaceSource

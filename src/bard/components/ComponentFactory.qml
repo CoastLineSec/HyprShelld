@@ -16,6 +16,8 @@ Item {
 
     signal launcherRequested(string outputName)
     signal timeSettingsRequested()
+    signal notificationsRequested(Item trigger)
+    property Item selectedTrigger
 
     readonly property bool digestValid: root.activation
         && /^[0-9a-f]{64}$/.test(
@@ -142,6 +144,8 @@ Item {
                 root.launcherRequested(outputName);
             }
             onTimeSettingsRequested: root.timeSettingsRequested()
+            selectedTrigger: root.selectedTrigger
+            onNotificationsRequested: trigger => root.notificationsRequested(trigger)
         }
     }
 

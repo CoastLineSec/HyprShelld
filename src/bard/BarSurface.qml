@@ -13,18 +13,52 @@ PanelWindow { // qmllint disable uncreatable-type
 
     signal launcherRequested(string outputName)
     signal timeSettingsRequested()
-    signal sampleRequested()
-    signal sampleDismissRequested()
-    signal sampleClosedCompletely()
-    property bool sampleActive: false
-    property bool sampleTookFocus: false
+    signal popoutRequested(Item trigger, string placement, bool notifications)
+    signal popoutDismissRequested()
+    signal popoutClosedCompletely()
+    property bool popoutActive: false
+    property bool popoutTookFocus: false
+    property bool popoutOpen: false
+    property bool notificationsOpen: false
+    property Item popoutTrigger
+    property string popoutPlacement: "right"
     property string samplePlacement: "right"
     property bool sampleEnabled: false
-    property bool sampleOpen: false
-    readonly property rect sampleAnchor: Qt.rect(
-        sideMargin + bar.auxiliaryEndRect.x, outerMargin + bar.auxiliaryEndRect.y,
-        bar.auxiliaryEndRect.width, bar.auxiliaryEndRect.height)
-    readonly property real sampleBarEdge: outerMargin + bar.implicitHeight
+    readonly property bool widgetsAvailable: ConfigClient.available && visibleWorkspaceCoveringMode !== 2
+        && !(failureNoticeActive && outputName === failureNoticeScreenName)
+    // Follow the actual invoking button as the output or its bar region resizes.
+    readonly property rect popoutAnchor: {
+        const trigger = popoutTrigger;
+        if (!trigger || !trigger.visible)
+            return Qt.rect(0, 0, 0, 0);
+        let x = sideMargin;
+        let y = outerMargin;
+        let item = trigger;
+        while (item && item !== bar) {
+            x += item.x;
+            y += item.y;
+            item = item.parent;
+        }
+        return item === bar ? Qt.rect(x, y, trigger.width, trigger.height) : Qt.rect(0, 0, 0, 0);
+    }
+    readonly property real popoutBarEdge: outerMargin + bar.implicitHeight
+    readonly property Component panelContent: notificationsOpen ? notificationsCenter : sampleContent
+    readonly property int panelWidth: notificationsOpen ? FrameGeometry.notificationCenterWidth : FrameGeometry.widgetPanelWidth
+    readonly property int panelHeight: notificationsOpen ? FrameGeometry.notificationCenterHeight : FrameGeometry.widgetPanelHeight
+
+    Component {
+        id: notificationsCenter
+        NotificationCenter {
+            entries: NotificationBannerClient
+            available: NotificationBannerClient.available
+            onDismissRequested: key => NotificationBannerClient.dismissNotification(key)
+            onCloseRequested: root.popoutDismissRequested()
+        }
+    }
+    Component {
+        id: sampleContent
+        WidgetPopoutSample { onDismissRequested: root.popoutDismissRequested() }
+    }
 
     property var modelData
     property bool connectedFrameEnabled: false
@@ -61,6 +95,9 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property int inwardSpacing: !root.firstFramePresented || root.attachedToTopEdge
         ? 0 : root.configuredInnerSpacing
     property var componentRegions: ({ start: [], center: [], end: [] })
+
+    readonly property bool hasNotificationsWidget: [componentRegions.start, componentRegions.center, componentRegions.end]
+        .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.notifications"))
 
     function refreshComponentRegions() {
         root.componentRegions = {
@@ -107,14 +144,14 @@ PanelWindow { // qmllint disable uncreatable-type
     WlrLayershell.namespace: "hyprshelld:bar"
     // Acquire the keyboard on the already-mapped window where the user clicked.
     // Once focused, on-demand mode lets the panel or application take focus.
-    WlrLayershell.keyboardFocus: !root.sampleActive ? WlrKeyboardFocus.None
-        : root.sampleTookFocus ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive
+    WlrLayershell.keyboardFocus: !root.popoutActive || root.notificationsOpen ? WlrKeyboardFocus.None
+        : root.popoutTookFocus ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive
     readonly property bool barWindowActive: bar.Window.active
     onBarWindowActiveChanged: {
-        if (sampleActive && barWindowActive)
-            sampleTookFocus = true;
+        if (popoutActive && barWindowActive)
+            popoutTookFocus = true;
     }
-    onSampleActiveChanged: { sampleTookFocus = sampleActive && barWindowActive; }
+    onPopoutActiveChanged: { popoutTookFocus = popoutActive && barWindowActive; }
 
     mask: Region {
         item: bar
@@ -127,11 +164,11 @@ PanelWindow { // qmllint disable uncreatable-type
     Bar {
         id: bar
 
-        focus: root.sampleActive
+        focus: root.popoutActive
         Keys.onEscapePressed: event => {
-            event.accepted = root.sampleOpen;
+            event.accepted = root.popoutOpen;
             if (event.accepted)
-                root.sampleDismissRequested();
+                root.popoutDismissRequested();
         }
 
         anchors.fill: parent
@@ -147,6 +184,8 @@ PanelWindow { // qmllint disable uncreatable-type
         startComponent: Component {
             Components.BarComponentHost {
                 instances: root.componentRegions.start
+                selectedTrigger: root.popoutOpen ? root.popoutTrigger : null
+                onNotificationsRequested: trigger => root.popoutRequested(trigger, "left", true)
                 outputName: root.outputName
                 workspaceSource: root.workspaceSource
                 interactive: true
@@ -162,6 +201,8 @@ PanelWindow { // qmllint disable uncreatable-type
         centerComponent: Component {
             Components.BarComponentHost {
                 instances: root.componentRegions.center
+                selectedTrigger: root.popoutOpen ? root.popoutTrigger : null
+                onNotificationsRequested: trigger => root.popoutRequested(trigger, "center", true)
                 outputName: root.outputName
                 workspaceSource: root.workspaceSource
                 interactive: true
@@ -177,6 +218,8 @@ PanelWindow { // qmllint disable uncreatable-type
         endComponent: Component {
             Components.BarComponentHost {
                 instances: root.componentRegions.end
+                selectedTrigger: root.popoutOpen ? root.popoutTrigger : null
+                onNotificationsRequested: trigger => root.popoutRequested(trigger, "right", true)
                 outputName: root.outputName
                 workspaceSource: root.workspaceSource
                 interactive: true
@@ -201,9 +244,10 @@ PanelWindow { // qmllint disable uncreatable-type
         id: sampleButton
 
         BarSampleButton {
-            selected: root.sampleOpen
+            id: sampleTrigger
+            selected: root.popoutOpen && !root.notificationsOpen
             focusPolicy: Qt.NoFocus
-            onClicked: root.sampleRequested()
+            onClicked: root.popoutRequested(sampleTrigger, root.samplePlacement, false)
         }
     }
 

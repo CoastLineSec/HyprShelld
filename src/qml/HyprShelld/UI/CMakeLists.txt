@@ -33,6 +33,8 @@ qt_add_qml_module(
         TimeWidget.qml
         ColorPicker.qml
         Bar.qml
+        NotificationButton.qml
+        NotificationCenter.qml
         BarSampleButton.qml
         BarWidgetPopout.qml
         WidgetPopoutSample.qml

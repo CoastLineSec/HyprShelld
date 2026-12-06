@@ -6,6 +6,7 @@
 #include <QDBusMessage>
 #include <QDBusServiceWatcher>
 #include <QTimer>
+#include <utility>
 
 namespace HyprShelld {
 namespace {
@@ -14,31 +15,68 @@ constexpr qsizetype maxTextUnits = 32 * 1024;
 constexpr int defaultTimeoutMs = 5000;
 }
 
-void NotificationService::watchRenderer(const QDBusConnection &bus)
+void NotificationService::watchRenderer()
 {
-    auto *watcher = new QDBusServiceWatcher(BannerProtocol::renderer, bus,
+    auto *watcher = new QDBusServiceWatcher(BannerProtocol::renderer, bus_,
                                             QDBusServiceWatcher::WatchForOwnerChange, this);
     connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
-            [this](const QString &, const QString &, const QString &owner) {
-                rendererOwner_ = owner;
-                if (!owner.isEmpty())
-                    Q_EMIT bannerChanged();
-            });
-    connect(this, &NotificationService::bannerChanged, this, [this, bus] {
-        if (rendererOwner_.isEmpty())
-            return;
-        // Address the bus name so a renderer that has given it up cannot receive updates.
-        auto update = QDBusMessage::createTargetedSignal(BannerProtocol::renderer, BannerProtocol::path,
-                                                         BannerProtocol::renderer, BannerProtocol::changed);
-        update.setAutoStartService(false);
-        const auto item = active_.constFind(bannerId_);
-        if (item == active_.cend())
-            update << quint32(0) << QString() << QString() << QString();
-        else
-            update << bannerId_ << item->appName << item->summary << item->body;
-        bus.send(update);
-    });
-    rendererOwner_ = bus.interface()->serviceOwner(BannerProtocol::renderer).value();
+            [this](const QString &, const QString &, const QString &owner) { setRenderer(owner); });
+    setRenderer(bus_.interface()->serviceOwner(BannerProtocol::renderer).value());
+}
+
+void NotificationService::setRenderer(const QString &owner)
+{
+    if (rendererOwner_ == owner)
+        return;
+    rendererOwner_ = owner;
+    if (owner.isEmpty())
+        return;
+    // Replay in creation order, one bounded record per message. Subsequent updates send only the changed row.
+    sendToRenderer(BannerProtocol::snapshotStarted, {});
+    for (const auto id : std::as_const(creationOrder_))
+        sendItem(BannerProtocol::itemChanged, id);
+    sendToRenderer(BannerProtocol::snapshotReady, {});
+    sendItem(BannerProtocol::changed, bannerId_);
+}
+
+void NotificationService::sendToRenderer(const QString &member, const QVariantList &arguments) const
+{
+    if (rendererOwner_.isEmpty())
+        return;
+    // Address the role so a renderer that has released it cannot receive notification text.
+    auto update = QDBusMessage::createTargetedSignal(BannerProtocol::renderer, BannerProtocol::path,
+                                                     BannerProtocol::renderer, member);
+    update.setAutoStartService(false);
+    update.setArguments(arguments);
+    bus_.send(update);
+}
+
+void NotificationService::sendItem(const QString &member, quint32 id) const
+{
+    if (rendererOwner_.isEmpty())
+        return;
+    const auto item = active_.constFind(id);
+    if (item == active_.cend())
+        sendToRenderer(member, {0U, QString(), QString(), QString()});
+    else
+        sendToRenderer(member, {id, item->appName, item->summary, item->body});
+}
+
+void NotificationCenterControl::Dismiss(quint32 id)
+{
+    // Check the sender against the broker at call time, including a renderer handoff still in our event queue.
+    const auto renderer = connection().interface()->serviceOwner(BannerProtocol::renderer);
+    if (!renderer.isValid() || renderer.value() != message().service()) {
+        sendErrorReply(QDBusError::AccessDenied, QStringLiteral("Only the active renderer can dismiss a notification."));
+        return;
+    }
+    if (!service_.dismiss(id))
+        sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Unknown notification ID."));
+}
+
+bool NotificationService::dismiss(quint32 id)
+{
+    return close(id, CloseReason::Dismissed);
 }
 
 QStringList NotificationService::GetCapabilities() const
@@ -82,6 +120,7 @@ quint32 NotificationService::Notify(const QString &app_name, quint32 replaces_id
         timer->setSingleShot(true);
         timer->setTimerType(Qt::PreciseTimer);
         connect(timer, &QTimer::timeout, this, [this, id] { close(id, CloseReason::Expired); });
+        creationOrder_.append(id);
         record = active_.insert(id, Notification{{}, {}, {}, timer});
     } else if (record == active_.end()) {
         sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Unknown notification ID."));
@@ -96,7 +135,8 @@ quint32 NotificationService::Notify(const QString &app_name, quint32 replaces_id
     else
         record->timer->start(expire_timeout == -1 ? defaultTimeoutMs : expire_timeout);
     bannerId_ = id;
-    Q_EMIT bannerChanged();
+    sendItem(BannerProtocol::itemChanged, id);
+    sendItem(BannerProtocol::changed, id);
     return id;
 }
 
@@ -114,9 +154,11 @@ bool NotificationService::close(quint32 id, CloseReason reason)
     record->timer->stop();
     record->timer->deleteLater();
     active_.erase(record);
+    creationOrder_.removeOne(id);
+    sendToRenderer(BannerProtocol::itemRemoved, {id});
     if (bannerId_ == id) {
         bannerId_ = 0;
-        Q_EMIT bannerChanged();
+        sendItem(BannerProtocol::changed, 0);
     }
     Q_EMIT NotificationClosed(id, static_cast<quint32>(reason));
     return true;

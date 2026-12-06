@@ -8,6 +8,7 @@
 #include <QSet>
 
 #include <array>
+#include <utility>
 
 namespace HyprShelld::Components {
 namespace {
@@ -95,9 +96,10 @@ bool isExactDeclarativeCatalogEntry(const RuntimeCatalogEntry &entry)
             == entry.declarativeRuntime;
 }
 
-bool isExactTimeCatalogEntry(const RuntimeCatalogEntry &entry)
+bool isStatelessBuiltinEntry(const RuntimeCatalogEntry &entry,
+                             QLatin1StringView componentId, QLatin1StringView factory)
 {
-    return entry.componentId == QLatin1StringView(timeComponentId)
+    return entry.componentId == componentId
         && entry.componentType == QStringLiteral("bar-widget")
         && digestPattern().match(entry.packageDigest).hasMatch()
         && entry.origin == QStringLiteral("system")
@@ -105,7 +107,7 @@ bool isExactTimeCatalogEntry(const RuntimeCatalogEntry &entry)
         && entry.componentApiVersion
             == QLatin1StringView(currentComponentApiVersion)
         && entry.runtimeKind == QStringLiteral("builtin-v1")
-        && entry.factory == QLatin1StringView(timeComponentFactory)
+        && entry.factory == factory
         && entry.runtimeEntryPoint.isEmpty()
         && entry.runtimeArguments.isEmpty()
         && entry.dependencyIds.isEmpty()
@@ -253,16 +255,18 @@ ValidationResult<SurfacePlan> buildSurfacePlan(
     }
 
     const auto timeId = QString::fromLatin1(timeComponentId);
-    const auto timeCatalog = catalog.entries.constFind(timeId);
-    if (timeCatalog != catalog.entries.cend()
-        && !isExactTimeCatalogEntry(*timeCatalog)) {
-        appendError(
-            result.errors,
-            QStringLiteral("$.catalog.%1").arg(timeId),
-            QStringLiteral("component-runtime.invalid-builtin-factory"),
-            QStringLiteral("The protected Time factory declaration is invalid.")
-        );
-        return result;
+    const auto notificationsId = QString::fromLatin1(notificationsComponentId);
+    for (const auto &[id, factory] : {std::pair{QLatin1StringView(timeComponentId),
+                                               QLatin1StringView(timeComponentFactory)},
+                                     std::pair{QLatin1StringView(notificationsComponentId),
+                                               QLatin1StringView(notificationsComponentFactory)}}) {
+        const auto entry = catalog.entries.constFind(id.toString());
+        if (entry != catalog.entries.cend() && !isStatelessBuiltinEntry(*entry, id, factory)) {
+            appendError(result.errors, QStringLiteral("$.catalog.%1").arg(id),
+                QStringLiteral("component-runtime.invalid-builtin-factory"),
+                QStringLiteral("The protected %1 factory declaration is invalid.").arg(factory));
+            return result;
+        }
     }
 
     if (configuration.instances.size() > maximumSurfacePlanInstances
@@ -372,11 +376,14 @@ ValidationResult<SurfacePlan> buildSurfacePlan(
                     && desiredInstance->settings.isEmpty();
                 const auto timeBuiltinValid =
                     desiredInstance->componentId == timeId
-                    && isExactTimeCatalogEntry(*catalogEntry)
                     && desiredComponent->grantedCapabilities.isEmpty()
                     && desiredComponent->settings.isEmpty()
                     && isValidTimeSettings(desiredInstance->settings);
-                const auto builtinValid = workspaceBuiltinValid
+                const auto notificationsBuiltinValid = desiredInstance->componentId == notificationsId
+                    && desiredComponent->grantedCapabilities.isEmpty()
+                    && desiredComponent->settings.isEmpty()
+                    && desiredInstance->settings.isEmpty();
+                const auto builtinValid = notificationsBuiltinValid || workspaceBuiltinValid
                     || launcherBuiltinValid || timeBuiltinValid;
                 const auto declarativeText = resolveDeclarativeText(
                     *catalogEntry,

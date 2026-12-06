@@ -360,7 +360,7 @@ private slots:
             listReply.arguments().at(0).toStringList(),
             QStringList({QString::fromLatin1(HyprShelld::Components::calendardComponentId),
                          QString::fromLatin1(HyprShelld::Components::emaildComponentId),
-                         launcherId, timeId, id})
+                         launcherId, QString::fromLatin1(HyprShelld::Components::notificationsComponentId), timeId, id})
         );
         const auto catalogDigest = listReply.arguments().at(1).toString();
         QVERIFY(

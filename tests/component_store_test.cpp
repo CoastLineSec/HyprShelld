@@ -23,6 +23,8 @@ const QString workspaceId = QString::fromLatin1(
 const QString launcherId = QString::fromLatin1(
     Components::launcherComponentId
 );
+const QString notificationsId = QString::fromLatin1(Components::notificationsComponentId);
+const QString bellInstanceId = QString::fromLatin1(Components::notificationsDefaultInstanceId);
 const QString timeId = QString::fromLatin1(Components::timeComponentId);
 const QString timeInstanceId = QString::fromLatin1(Components::timeDefaultInstanceId);
 const QString workspaceInstanceId = QString::fromLatin1(
@@ -65,6 +67,9 @@ Components::ComponentConfiguration preLauncherProtectedDefaultConfiguration()
     auto state = protectedDefaultConfiguration();
     state.components.remove(QString::fromLatin1(Components::calendardComponentId));
     state.components.remove(QString::fromLatin1(Components::emaildComponentId));
+    state.components.remove(notificationsId);
+    state.instances.remove(bellInstanceId);
+    state.bars[mainLayoutId].end.clear();
     state.components.remove(launcherId);
     state.instances.remove(launcherInstanceId);
     state.bars[mainLayoutId].start.removeAll(launcherInstanceId);
@@ -103,6 +108,9 @@ Components::ComponentConfiguration previousWorkspaceConfiguration(
 )
 {
     auto state = protectedDefaultConfiguration();
+    state.components.remove(notificationsId);
+    state.instances.remove(bellInstanceId);
+    state.bars[mainLayoutId].end.removeAll(bellInstanceId);
     state.components.remove(launcherId);
     state.instances.remove(launcherInstanceId);
     state.bars[mainLayoutId].start.removeAll(launcherInstanceId);
@@ -209,9 +217,10 @@ private slots:
         verifyPrivate(paths.activeFile);
         verifyPrivate(paths.recoveryFile);
         QCOMPARE(loaded.state.revision, quint64(0));
-        QCOMPARE(loaded.state.components.size(), 5);
-        QCOMPARE(loaded.state.instances.size(), 3);
+        QCOMPARE(loaded.state.components.size(), 6);
+        QCOMPARE(loaded.state.instances.size(), 4);
         QCOMPARE(loaded.state.bars.first().center, QStringList{timeInstanceId});
+        QCOMPARE(loaded.state.bars.first().end, QStringList{bellInstanceId});
         QCOMPARE(loaded.state.bars.first().outputs.mode, QStringLiteral("all"));
         QCOMPARE(
             loaded.state.bars.first().start,
@@ -345,6 +354,52 @@ private slots:
             reloaded.state.bars.value(mainLayoutId).center,
             QStringList({workspaceInstanceId, timeInstanceId})
         );
+    }
+
+    void introducesBellOnlyOnPreviousStockLayout_data()
+    {
+        QTest::addColumn<QString>("layout");
+        for (const auto *name : {"previous-stock", "reordered", "different-bar", "removed", "disabled"})
+            QTest::newRow(name) << QString::fromLatin1(name);
+    }
+
+    void introducesBellOnlyOnPreviousStockLayout()
+    {
+        QFETCH(QString, layout);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
+        auto previous = protectedDefaultConfiguration();
+        previous.revision = 12;
+        if (layout == QStringLiteral("disabled")) {
+            previous.instances[bellInstanceId].enabled = false;
+        } else {
+            previous.bars[mainLayoutId].end.clear();
+            previous.instances.remove(bellInstanceId);
+            if (layout != QStringLiteral("removed"))
+                previous.components.remove(notificationsId);
+        }
+        if (layout == QStringLiteral("reordered"))
+            previous.bars[mainLayoutId].start.swapItemsAt(0, 1);
+        if (layout == QStringLiteral("different-bar"))
+            previous.bars.insert(QStringLiteral("custom"), previous.bars.take(mainLayoutId));
+
+        const auto bytes = Components::serializeComponentConfiguration(previous);
+        QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
+        QVERIFY(Tests::writeBytes(paths.recoveryFile, bytes));
+        const auto loaded = ComponentStore(paths).load(catalog());
+        QVERIFY2(loaded.available && loaded.writable, qPrintable(loaded.error));
+        QCOMPARE(loaded.loadState, ComponentLoadState::Normal);
+        auto expected = previous;
+        if (layout == QStringLiteral("previous-stock")) {
+            expected = protectedDefaultConfiguration();
+            expected.revision = previous.revision + 1;
+        }
+        QCOMPARE(loaded.state, expected);
+        QCOMPARE(ComponentStore(paths).load(catalog()).state, expected);
+        const auto expectedBytes = Components::serializeComponentConfiguration(expected);
+        QCOMPARE(Tests::readBytes(paths.activeFile), expectedBytes);
+        QCOMPARE(Tests::readBytes(paths.recoveryFile), expectedBytes);
     }
 
     void timeIntroductionPreservesCustomStateAndDisabledTime()

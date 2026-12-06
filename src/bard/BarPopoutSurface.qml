@@ -26,7 +26,13 @@ PanelWindow { // qmllint disable uncreatable-type
     WlrLayershell.namespace: "hyprshelld:bar-popout"
     // Map without taking the pointer from the invoking bar. Once presented,
     // the user can focus this panel on demand for its entire visible lifetime.
-    WlrLayershell.keyboardFocus: firstFramePresented ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+    property bool acquiredCenterFocus: false
+    readonly property bool needsCenterFocus: sourceBar.notificationsOpen && requestedOpen
+    readonly property bool windowActive: popout.Window.active
+    onNeedsCenterFocusChanged: acquiredCenterFocus = needsCenterFocus && windowActive
+    onWindowActiveChanged: { if (needsCenterFocus && windowActive) acquiredCenterFocus = true; }
+    WlrLayershell.keyboardFocus: !firstFramePresented ? WlrKeyboardFocus.None
+        : needsCenterFocus && !acquiredCenterFocus ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
 
     mask: Region {
         item: popout.panelItem
@@ -36,12 +42,17 @@ PanelWindow { // qmllint disable uncreatable-type
         bottomRightRadius: Math.round(popout.bottomRadius)
     }
 
-    function retireIfClosed() {
-        if (!requestedOpen && popout.progress === 0)
+    function reconcilePresentation() {
+        if (requestedOpen && firstFramePresented && !popout.hasPanelSpace && width > 0 && height > 0) {
+            dismissRequested();
             closedCompletely();
+        } else if (!requestedOpen && popout.progress === 0) {
+            closedCompletely();
+        }
     }
 
-    onRequestedOpenChanged: Qt.callLater(retireIfClosed)
+    onRequestedOpenChanged: Qt.callLater(reconcilePresentation)
+    onFirstFramePresentedChanged: Qt.callLater(reconcilePresentation)
     onClosed: dismissRequested()
 
     BarWidgetPopout {
@@ -50,11 +61,15 @@ PanelWindow { // qmllint disable uncreatable-type
         anchors.fill: parent
         requestedOpen: root.firstFramePresented && root.requestedOpen
         reducedMotion: CompositorClient.appearanceValues["hyprland.animations.enabled"] === false
-        anchorX: root.sourceBar.sampleAnchor.x + root.sourceBar.sampleAnchor.width / 2
-        anchorWidth: root.sourceBar.sampleAnchor.width
-        barEdgeY: root.sourceBar.sampleBarEdge
+        anchorX: root.sourceBar.popoutAnchor.x + root.sourceBar.popoutAnchor.width / 2
+        anchorWidth: root.sourceBar.popoutAnchor.width
+        preferredPanelWidth: root.sourceBar.panelWidth
+        preferredPanelHeight: root.sourceBar.panelHeight
+        contentComponent: root.sourceBar.panelContent
+        barEdgeY: root.sourceBar.popoutBarEdge
         focus: true
-        onProgressChanged: { if (progress === 0) Qt.callLater(root.retireIfClosed); }
+        onProgressChanged: { if (progress === 0) Qt.callLater(root.reconcilePresentation); }
+        onHasPanelSpaceChanged: { if (!hasPanelSpace) Qt.callLater(root.reconcilePresentation); }
         onDismissRequested: root.dismissRequested()
     }
 
