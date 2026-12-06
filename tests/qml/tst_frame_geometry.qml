@@ -45,6 +45,109 @@ TestCase {
         }
     }
 
+    Component {
+        id: joinedFixture
+        Item {
+            id: scene
+
+            width: 640
+            height: 340
+            property alias panel: popout
+            property alias outline: outline
+            FrameOutline {
+                id: outline
+                anchors.fill: parent
+                hasDock: popout.hasDock
+                barHeight: popout.barEdgeY
+                railThickness: popout.railThickness
+                innerRadius: popout.innerRadius
+                popout: scene.panel
+                containsMode: Shape.FillContains
+            }
+            BarWidgetPopout {
+                id: popout
+                anchors.fill: parent
+                anchorX: 390
+                anchorWidth: 70
+                barEdgeY: 48
+                connectedFrame: true
+                reducedMotion: true
+            }
+        }
+    }
+
+    function test_joinedShouldersAndTipFollowOneOutline() {
+        const fixture = createTemporaryObject(joinedFixture, testCase);
+        const p = fixture.panel;
+        const shape = fixture.outline;
+        verify(!shape.contains(Qt.point(p.anchorX, 50)));
+        p.requestedOpen = true;
+        compare(p.progress, 1);
+        compare(p.panelRect, Qt.rect(278, 48, 224, 88));
+        compare(p.shoulderRadius, 16);
+        compare(p.bottomRadius, 14);
+        // Test both sides of each concave arc at the same height. The clear
+        // point would be painted (and consume input) with a square shoulder.
+        for (const dx of [-1, 1]) {
+            const side = dx < 0 ? p.panelRect.left : p.panelRect.right;
+            tryVerify(() => shape.contains(Qt.point(side + 2 * dx, 52)));
+            verify(!shape.contains(Qt.point(side + 10 * dx, 52)));
+            verify(shape.contains(Qt.point(side - 8 * dx, 133)));
+            verify(!shape.contains(Qt.point(side - dx, 135)));
+        }
+        verify(shape.contains(Qt.point(p.anchorX, 48)));
+        verify(shape.contains(Qt.point(p.anchorX, 135)));
+        verify(!shape.contains(Qt.point(p.anchorX, 137)));
+        p.requestedOpen = false;
+        compare(p.progress, 0);
+        tryVerify(() => !shape.contains(Qt.point(p.anchorX, 52)));
+    }
+
+    function test_joinedAnimationStaysAtRailDuringReversal() {
+        const fixture = createTemporaryObject(joinedFixture, testCase);
+        const p = fixture.panel;
+        p.railThickness = 64;
+        p.reducedMotion = false;
+        p.requestedOpen = true;
+        tryVerify(() => p.progress > 0.3 && p.progress < 0.9);
+        const opening = p.progress;
+        compare(p.panelRect.top, 64);
+        verify(fixture.outline.contains(Qt.point(p.anchorX, 65)));
+        p.requestedOpen = false;
+        compare(p.progress, opening);
+        tryVerify(() => p.progress > 0 && p.progress < opening);
+        compare(p.panelRect.top, 64);
+        verify(fixture.outline.contains(Qt.point(p.anchorX, 64)));
+        p.requestedOpen = true;
+        p.reducedMotion = true;
+        compare(p.progress, 1);
+        compare(p.panelRect.top, 64);
+        p.requestedOpen = false;
+        tryVerify(() => !fixture.outline.contains(Qt.point(p.anchorX, 66)));
+    }
+
+    function test_joinedPanelFitsPerimeterAndDock() {
+        const fixture = createTemporaryObject(joinedFixture, testCase, {width: 360, height: 270});
+        const p = fixture.panel;
+        p.hasDock = true;
+        p.railThickness = 68;
+        p.innerRadius = 80;
+        p.anchorX = 310;
+        p.requestedOpen = true;
+        verify(p.hasPanelSpace);
+        compare(p.panelRect.top, 68);
+        verify(p.panelRect.width > 0);
+        verify(p.panelRect.height > 0);
+        verify(p.panelRect.right + p.shoulderRadius < fixture.width - p.railThickness);
+        verify(p.panelRect.bottom < fixture.height - p.railThickness - FrameGeometry.dockBodySize);
+        verify(!fixture.outline.contains(Qt.point(fixture.width / 2,
+            fixture.height - p.railThickness - FrameGeometry.dockBodySize / 2)));
+        fixture.height = 142;
+        compare(p.panelRect.height, 0);
+        verify(!p.hasPanelSpace);
+        verify(!p.panelItem.visible);
+    }
+
     function test_innerCornerRadius_data() {
         return [
             {tag: "square", radius: 0, outside: 0, inside: 1},

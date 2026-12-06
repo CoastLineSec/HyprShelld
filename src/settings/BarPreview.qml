@@ -50,6 +50,7 @@ Control {
             samplePopout.resetMotion();
     }
 
+    onConnectedFrameEnabledChanged: clearSample()
     onSampleAvailableChanged: { if (!sampleAvailable) clearSample(); }
     onVisibleChanged: { if (!visible) clearSample(); }
     Keys.onEscapePressed: event => {
@@ -65,6 +66,7 @@ Control {
             id: sampleButton
 
             objectName: "previewWidgetButton"
+            enabled: samplePopout.hasPanelSpace
             selected: root.sampleOpen
             onClicked: {
                 root.sampleTrigger = sampleButton;
@@ -296,12 +298,15 @@ Control {
                 objectName: "previewBarFrame"
                 x: root.attachedToTopEdge ? 0 : root.renderedOuterSpacing
                 y: root.attachedToTopEdge ? 0 : root.renderedOuterSpacing
-                width: Math.max(560, parent.width - x * 2)
+                readonly property real availableWidth: Math.max(0, parent.width - 2 * x)
+                // Keep the full sample visible beside thick rails and a dock.
+                readonly property real minimumFrameHeight: Math.max(root.railThickness, previewBar.implicitHeight)
+                    + root.railThickness + (root.dockVisible ? FrameGeometry.dockBodySize : 0)
+                    + samplePopout.preferredPanelHeight + 2
+                width: Math.max(560, availableWidth, root.connectedFrameEnabled && parent.height > 0
+                    ? availableWidth * minimumFrameHeight / parent.height : 0)
                 height: previewBar.height
-                scale: Math.min(
-                    1,
-                    Math.max(0, parent.width - x * 2) / width
-                )
+                scale: Math.min(1, availableWidth / width)
                 transformOrigin: Item.TopLeft
 
                 Bar {
@@ -468,6 +473,7 @@ Control {
 
             DesktopEdgesPreview {
                 id: edgePreview
+                popout: root.connectedFrameEnabled ? samplePopout : null
                 anchors.fill: parent
                 connectedFrame: root.connectedFrameEnabled
                 railThickness: root.railThickness
@@ -492,10 +498,15 @@ Control {
                 transformOrigin: Item.TopLeft
                 anchorX: previewBar.auxiliaryEndRect.x + previewBar.auxiliaryEndRect.width / 2
                 anchorWidth: previewBar.auxiliaryEndRect.width
+                connectedFrame: root.connectedFrameEnabled
+                railThickness: root.railThickness
+                innerRadius: root.innerRadius
+                hasDock: root.dockVisible
                 barEdgeY: previewBar.height
                 requestedOpen: root.sampleOpen && root.sampleAvailable
                 reducedMotion: !root.animationsEnabled
                 onDismissRequested: root.closeSample()
+                onHasPanelSpaceChanged: { if (!hasPanelSpace && root.sampleOpen) root.clearSample(); }
             }
         }
     }

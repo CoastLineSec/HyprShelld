@@ -11,6 +11,7 @@ Item {
     required property real desktopScale
     required property int railThickness
     required property int innerRadius
+    property BarWidgetPopout popout: null
     required property int renderedBarHeight
     required property int borderWidth
     required property int cornerRadius
@@ -28,6 +29,7 @@ Item {
         height: root.desktopScale > 0 ? root.height / root.desktopScale : 0
         railThickness: root.railThickness
         innerRadius: root.innerRadius
+        popout: root.popout
         barHeight: root.renderedBarHeight
         hasDock: root.dockVisible
         scale: root.desktopScale

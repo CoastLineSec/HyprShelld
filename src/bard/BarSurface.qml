@@ -15,6 +15,7 @@ PanelWindow { // qmllint disable uncreatable-type
     signal timeSettingsRequested()
     signal sampleRequested()
     signal sampleDismissRequested()
+    signal sampleClosedCompletely()
     property bool sampleActive: false
     property bool sampleTookFocus: false
     property bool sampleEnabled: false
