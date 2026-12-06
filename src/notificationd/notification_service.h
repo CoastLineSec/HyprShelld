@@ -16,7 +16,9 @@ class NotificationService final : public QObject, protected QDBusContext {
     Q_CLASSINFO("D-Bus Interface", "org.freedesktop.Notifications")
 
 public:
-    explicit NotificationService(const QDBusConnection &bus) : bus_(bus) {}
+    NotificationService(const QDBusConnection &bus, const QDBusConnection &configBus) : bus_(bus), configBus_(configBus) {}
+    enum class LockQuery { Capabilities, Preview };
+    void answerLockQuery(const QDBusMessage &call, LockQuery query);
     void watchRenderer();
     void sendSnapshot(const QString &subscription, const QString &renderer);
     bool dismiss(quint32 id);
@@ -24,7 +26,7 @@ public:
     void clearHistory();
 
 public Q_SLOTS:
-    Q_SCRIPTABLE QStringList GetCapabilities() const;
+    Q_SCRIPTABLE QStringList GetCapabilities();
     Q_SCRIPTABLE void GetServerInformation(QString &name, QString &vendor, QString &version,
                                            QString &spec_version) const;
     Q_SCRIPTABLE quint32 Notify(const QString &app_name, quint32 replaces_id, const QString &app_icon,
@@ -47,6 +49,7 @@ private:
         Text text;
         QTimer *timer;
         bool eligibleForHistory = false;
+        quint64 delivery = 0;
     };
     struct ExpiredNotification {
         quint32 id;
@@ -54,17 +57,20 @@ private:
     };
     enum class CloseReason : quint32 { Expired = 1, Dismissed = 2, ClosedByRequest = 3 };
 
+    QStringList lockPreview() const;
     bool close(quint32 id, CloseReason reason);
     void sendToRenderer(const QString &member, const QVariantList &arguments) const;
     void sendItem(const QString &member, quint32 id) const;
     void retainExpired(quint32 id, const Text &text);
     void sendHistoryItem(const ExpiredNotification &item) const;
     QDBusConnection bus_;
+    QDBusConnection configBus_;
     QHash<quint32, Notification> active_;
     QList<quint32> creationOrder_;
     QList<ExpiredNotification> history_;
     bool historyEnabled_ = false;
     quint32 lastId_ = 0;
+    quint64 delivery_ = 0;
     quint32 bannerId_ = 0;
     QString rendererOwner_;
 };
@@ -79,6 +85,7 @@ public:
 public Q_SLOTS:
     Q_SCRIPTABLE void Dismiss(quint32 id);
     Q_SCRIPTABLE void ClearHistory();
+    Q_SCRIPTABLE QStringList GetLockPreview();
     Q_SCRIPTABLE void RequestSnapshot(const QString &subscription);
 
 private:

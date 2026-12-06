@@ -3,6 +3,7 @@
 
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
+#include <QDBusPendingReply>
 #include <QDBusReply>
 #include <QProcess>
 #include <QSet>
@@ -38,8 +39,10 @@ class HistoryConfig final : public QObject {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.Config1")
     Q_PROPERTY(bool NotificationHistoryEnabled MEMBER enabled)
+    Q_PROPERTY(bool HideLockScreenNotifications MEMBER hidden)
 public:
     bool enabled = false;
+    bool hidden = true;
 
     bool publish(QDBusConnection &bus)
     {
@@ -55,6 +58,15 @@ public:
         signal << configName << QVariantMap{{historyProperty, value}} << QStringList();
         return bus.send(signal);
     }
+};
+
+class PreviewFixture final : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.NotificationCenter1")
+public:
+    QStringList fields;
+public slots:
+    QStringList GetLockPreview() const { return fields; }
 };
 
 class CloseEvents : public QObject {
@@ -139,8 +151,85 @@ private slots:
             bus_.unregisterService(configName);
         bus_.unregisterObject(configPath);
         config_.enabled = false;
+        config_.hidden = true;
         events_.closed.clear();
         qunsetenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS");
+    }
+
+    void lockPreviewRejectsOrdinaryClients()
+    {
+        QVERIFY(startServer());
+        QVERIFY(notify(0, "Visible only to the allowed renderer", 0).isValid());
+        using namespace HyprShelld::BannerProtocol;
+        auto request = QDBusMessage::createMethodCall(service, controlPath, control, lockPreview);
+        const auto reply = bus_.call(request, QDBus::Block, 1000);
+        QCOMPARE(reply.type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(reply.errorName(), QStringLiteral("org.freedesktop.DBus.Error.AccessDenied"));
+    }
+
+    void lockBodyCapabilityRequiresCurrentConsent()
+    {
+        QVERIFY(config_.publish(bus_));
+        QVERIFY(startServer());
+        const auto capabilities = [&]() -> QStringList {
+            const auto request = QDBusMessage::createMethodCall(service, path, service, "GetCapabilities");
+            const QDBusPendingReply<QStringList> reply = bus_.asyncCall(request, 1000);
+            if (!QTest::qWaitFor([&] { return reply.isFinished(); }, 1500) || reply.isError())
+                return {QStringLiteral("ERROR")};
+            return reply.value();
+        };
+        QVERIFY(capabilities().isEmpty());
+        config_.hidden = false;
+        QCOMPARE(capabilities(), QStringList{"body"});
+        config_.hidden = true;
+        QVERIFY(capabilities().isEmpty());
+        config_.hidden = false;
+        QVERIFY(bus_.unregisterService(configName));
+        QVERIFY(capabilities().isEmpty());
+    }
+
+    void lockLabelValidatesConsentAndEscapesText()
+    {
+        using namespace HyprShelld::BannerProtocol;
+        PreviewFixture provider;
+        provider.fields = {QStringLiteral("2"), QStringLiteral("Calendar"), QStringLiteral("At <noon> & $TIME"),
+                           QStringLiteral("First\nsecond\t") + QString(512, u'X')};
+        QVERIFY(config_.publish(bus_));
+        QVERIFY(bus_.registerObject(controlPath, &provider, QDBusConnection::ExportAllSlots));
+        QVERIFY(bus_.registerService(service));
+        const auto render = [&]() -> QByteArray {
+            QProcess helper;
+            auto env = environment_;
+            env.insert("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address_);
+            env.insert("DBUS_SESSION_BUS_ADDRESS", address_);
+            helper.setProcessEnvironment(env);
+            helper.start(qEnvironmentVariable("HYPRSHELLD_TEST_LOCK_PREVIEW"),
+                         {"350", "12", "Sans", "123456"});
+            if (!helper.waitForStarted(2000) || !QTest::qWaitFor([&] { return helper.state() == QProcess::NotRunning; }, 2000))
+                return "HELPER_FAILED";
+            return helper.readAllStandardOutput();
+        };
+        QCOMPARE(render(), "&#160;\n");
+        config_.hidden = false;
+        const auto visible = render();
+        QVERIFY2(visible.contains("2 notifications") && visible.contains("Calendar"), visible.constData());
+        QVERIFY(visible.contains("At &lt;noon&gt; &amp; &#36;TIME"));
+        QVERIFY(visible.contains("First second") && visible.contains(QStringLiteral("…").toUtf8()));
+        QCOMPARE(visible.count('\n'), 3);
+        provider.fields = QStringList{"1", "Notes", "Updated", "Short replacement"};
+        QVERIFY(render().contains("Short replacement"));
+        provider.fields.clear();
+        QCOMPARE(render(), "&#160;\n");
+        provider.fields = QStringList{"1", "Notes", "Pending", "Private"};
+        config_.hidden = true;
+        QCOMPARE(render(), "&#160;\n");
+        QVERIFY(bus_.unregisterService(configName));
+        QCOMPARE(render(), "&#160;\n");
+        QVERIFY(bus_.unregisterService(service));
+        config_.hidden = false;
+        QVERIFY(bus_.registerService(configName));
+        QCOMPARE(render(), "&#160;\n");
+        bus_.unregisterObject(controlPath);
     }
 
     void requiresExplicitBus()

@@ -4,11 +4,16 @@
 #include <QDBusConnectionInterface>
 #include <QDBusError>
 #include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#include <QDBusReply>
 #include <QDBusServiceWatcher>
 #include <QTimer>
 #include <QUuid>
 #include <algorithm>
 #include <utility>
+#include <cstdlib>
+#include <systemd/sd-login.h>
 
 namespace HyprShelld {
 namespace {
@@ -85,6 +90,63 @@ void NotificationCenterControl::RequestSnapshot(const QString &subscription)
     service_.sendSnapshot(subscription, message().service());
 }
 
+QStringList NotificationService::lockPreview() const
+{
+    const auto record = std::max_element(active_.cbegin(), active_.cend(), [](const Notification &a, const Notification &b) {
+        return a.delivery < b.delivery;
+    });
+    if (record == active_.cend())
+        return {};
+    return {QString::number(active_.size()), record->text.appName, record->text.summary, record->text.body};
+}
+
+QStringList NotificationCenterControl::GetLockPreview()
+{
+    const auto sender = connection().interface()->servicePid(message().service());
+    char *unit = nullptr;
+    const bool locker = sender.isValid() && sender.value() > 0
+        && sd_pid_get_user_unit(sender.value(), &unit) >= 0 && qstrcmp(unit, "hyprshelld-lock.service") == 0;
+    std::free(unit);
+    if (!locker) {
+        sendErrorReply(QDBusError::AccessDenied, QStringLiteral("Only the managed lock screen may read a preview."));
+        return {};
+    }
+    setDelayedReply(true);
+    service_.answerLockQuery(message(), NotificationService::LockQuery::Preview);
+    return {};
+}
+
+void NotificationService::answerLockQuery(const QDBusMessage &call, LockQuery query)
+{
+    if (!configBus_.isConnected()) {
+        bus_.send(call.createReply(QVariant::fromValue(QStringList{})));
+        return;
+    }
+    // Read current consent for each refresh, including when the locker uses a cached layout.
+    const auto config = QStringLiteral("org.hyprshelld.Config1");
+    const auto owner = configBus_.interface()->serviceOwner(config).value();
+    if (owner.isEmpty()) {
+        bus_.send(call.createReply(QVariant::fromValue(QStringList{})));
+        return;
+    }
+    auto request = QDBusMessage::createMethodCall(owner, QStringLiteral("/org/hyprshelld/Config1"),
+        QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
+    request.setAutoStartService(false);
+    request << config << QStringLiteral("HideLockScreenNotifications");
+    auto *watcher = new QDBusPendingCallWatcher(configBus_.asyncCall(request, 200), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this,
+            [this, watcher, call, config, owner, query] {
+        const QDBusPendingReply<QDBusVariant> reply = *watcher;
+        watcher->deleteLater();
+        const QVariant preference = reply.isValid() ? reply.value().variant() : QVariant{};
+        QStringList result;
+        if (preference.metaType().id() == QMetaType::Bool && !preference.toBool()
+            && configBus_.interface()->serviceOwner(config).value() == owner)
+            result = query == LockQuery::Capabilities ? QStringList{QStringLiteral("body")} : lockPreview();
+        bus_.send(call.createReply(QVariant::fromValue(result)));
+    });
+}
+
 void NotificationCenterControl::ClearHistory()
 {
     if (authorizedRenderer())
@@ -139,9 +201,13 @@ void NotificationService::retainExpired(quint32 id, const Text &text)
     sendHistoryItem(history_.last());
 }
 
-QStringList NotificationService::GetCapabilities() const
+QStringList NotificationService::GetCapabilities()
 {
-    return rendererOwner_.isEmpty() ? QStringList{} : QStringList{QStringLiteral("body")};
+    if (!rendererOwner_.isEmpty())
+        return {QStringLiteral("body")};
+    setDelayedReply(true);
+    answerLockQuery(message(), LockQuery::Capabilities);
+    return {};
 }
 
 void NotificationService::GetServerInformation(QString &name, QString &vendor, QString &version,
@@ -189,6 +255,7 @@ quint32 NotificationService::Notify(const QString &app_name, quint32 replaces_id
     }
 
     record->text = {app_name, summary, body};
+    record->delivery = ++delivery_;
     const auto transient = hints.constFind(QStringLiteral("transient"));
     // A malformed transient hint cannot opt a notification into retention.
     record->eligibleForHistory = historyEnabled_ && (transient == hints.cend()

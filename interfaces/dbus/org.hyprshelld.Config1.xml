@@ -113,6 +113,9 @@
     <property name="NotificationHistoryEnabled" type="b" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
+    <property name="HideLockScreenNotifications" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
     <property name="ConnectedFrameEnabled" type="b" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
@@ -426,6 +429,14 @@
       <arg name="revision" type="t" direction="out"/>
     </method>
     <method name="ResetNotificationHistoryEnabled">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+
+    <method name="SetHideLockScreenNotifications">
+      <arg name="enabled" type="b" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ResetHideLockScreenNotifications">
       <arg name="revision" type="t" direction="out"/>
     </method>
 

@@ -246,6 +246,9 @@ int main(int argc, char **argv)
         || props.value("Revision").metaType().id() != QMetaType::ULongLong) return 1;
     LockLogin::Presentation presentation;
     presentation.nativeControls = nativeControls;
+    const auto hideNotifications = props.value(QStringLiteral("HideLockScreenNotifications"));
+    if (hideNotifications.metaType().id() == QMetaType::Bool && !hideNotifications.toBool())
+        presentation.notificationHelper = QStringLiteral(HYPRSHELLD_LOCK_NOTIFICATION_EXECUTABLE);
     presentation.layout = *layout;
     presentation.time = {props.value("TimeHourCycle").toString(), props.value("TimeLocale").toString(),
         props.value("TimeLeadingZero").toBool(), props.value("TimeShowPeriod").toBool(), props.value("TimeShowSeconds").toBool()};

@@ -1670,11 +1670,11 @@ qt_add_executable(hyprshelld-notification-dbus-test notification_dbus_test.cpp
     ../src/qml/HyprShelld/Client/notification_banner_client.h)
 target_include_directories(hyprshelld-notification-dbus-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-notification-dbus-test PRIVATE Qt6::DBus Qt6::Qml Qt6::Test)
-add_dependencies(hyprshelld-notification-dbus-test hyprshelld-notificationd)
+add_dependencies(hyprshelld-notification-dbus-test hyprshelld-notificationd hyprshelld-lock-notification)
 add_test(NAME notification-dbus COMMAND hyprshelld-notification-dbus-test)
 set_tests_properties(notification-dbus PROPERTIES
     TIMEOUT 30
-    ENVIRONMENT "HYPRSHELLD_TEST_NOTIFICATIOND=$<TARGET_FILE:hyprshelld-notificationd>;HYPRSHELLD_TEST_BUS_CONFIG=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    ENVIRONMENT "HYPRSHELLD_TEST_NOTIFICATIOND=$<TARGET_FILE:hyprshelld-notificationd>;HYPRSHELLD_TEST_LOCK_PREVIEW=$<TARGET_FILE:hyprshelld-lock-notification>;HYPRSHELLD_TEST_BUS_CONFIG=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
 )
 
 qt_add_executable(hyprshelld-lock-request-test lock_request_test.cpp)

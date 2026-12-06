@@ -56,6 +56,33 @@ LayoutGeometry rawLayout(const LockLoginConfig &layout, QSizeF screen, qreal bor
     return g;
 }
 
+QRectF notificationArea(const LayoutGeometry &geometry, const QSizeF &screen, bool nativeControls)
+{
+    const QList<QRectF> occupied{geometry.clock, geometry.avatar, geometry.authenticationReserved,
+                                 nativeControls ? geometry.controls : QRectF{}};
+    const QRectF bounds = QRectF(QPointF{}, screen).adjusted(12, 12, -12, -12);
+    QList<qreal> rows{bounds.top()};
+    for (const auto &widget : occupied) {
+        if (!widget.isEmpty())
+            rows.append(widget.bottom() + 12);
+    }
+    std::sort(rows.begin(), rows.end());
+    // Prefer a full preview below the clock. Narrow outputs may have room along a side.
+    for (const int width : {480, 320, 220}) {
+        const QSizeF size{std::min<qreal>(width, bounds.width()), 84};
+        for (const auto x : {bounds.center().x() - size.width() / 2, bounds.right() - size.width(), bounds.left()}) {
+            for (const auto y : rows) {
+                const QRectF area(QPointF{x, y}, size);
+                if (bounds.contains(area) && std::ranges::none_of(occupied, [&](const QRectF &widget) {
+                        return !widget.isEmpty() && area.adjusted(-8, -8, 8, 8).intersects(widget);
+                    }))
+                    return area;
+            }
+        }
+    }
+    return {};
+}
+
 QString decimal(qreal value) { return QString::number(value, 'f', 2); }
 QString nativeColor(const Colors::Rgba &value) { return Colors::hyprlandRgba(value); }
 QString shellQuote(QString value) { return u'\'' + value.replace(u'\'', QStringLiteral("'\\''")) + u'\''; }
@@ -183,6 +210,7 @@ std::optional<QByteArray> renderNative(const Presentation &p, Target target,
     const auto clockData = encodeTimeDisplay(p.time);
     if (!isValidLockLoginConfig(p.layout) || clockData.isEmpty() || p.borderWidth < 0 || p.borderWidth > 20
         || p.cornerRadius < 0 || p.cornerRadius > 100 || !safeNativeValue(p.fontFamily, 256)
+        || (!p.notificationHelper.isEmpty() && (!safeNativeValue(p.notificationHelper) || !QDir::isAbsolutePath(p.notificationHelper)))
         || p.fontFamily.isEmpty() || !safeNativeValue(clockHelper) || !QDir::isAbsolutePath(clockHelper)
         || p.outputs.size() > 32) return std::nullopt;
     for (auto it = p.palette.cbegin(); it != p.palette.cend(); ++it)
@@ -275,6 +303,18 @@ std::optional<QByteArray> renderNative(const Presentation &p, Target target,
             + QStringLiteral(" --data ") + QString::fromLatin1(clockData) + QStringLiteral("\n    color = ") + nativeColor(foreground)
             + QStringLiteral("\n    font_family = ") + p.fontFamily + QStringLiteral("\n    font_size = ")
             + integerPixels(geometry.clock.height() < 80 ? 28 : 40) + QStringLiteral("\n    zindex = 2\n") + place(geometry.clock) + QStringLiteral("}\n");
+        }
+        if (target == Target::Lock && !p.notificationHelper.isEmpty()) {
+            const auto area = notificationArea(geometry, output.logicalSize, p.nativeControls);
+            if (!area.isEmpty()) {
+                const auto fontSize = QString::number(std::max(1, qRound(12 * output.scale)));
+                text += start(QStringLiteral("label")) + QStringLiteral("    text = cmd[update:1000] ")
+                    + shellQuote(p.notificationHelper) + u' ' + QString::number(std::max(1, qFloor((area.width() - 12) * output.scale)))
+                    + u' ' + fontSize + u' ' + shellQuote(p.fontFamily) + u' ' + Colors::hex(card).sliced(1)
+                    + QStringLiteral("\n    font_family = ") + p.fontFamily + QStringLiteral("\n    font_size = ") + fontSize
+                    + QStringLiteral("\n    color = ") + nativeColor(foreground)
+                    + QStringLiteral("\n    text_align = center\n    zindex = 2\n") + place(area) + QStringLiteral("}\n");
+            }
         }
         if (!geometry.avatar.isEmpty() && !output.avatarPath.isEmpty()) {
             text += start(QStringLiteral("image")) + QStringLiteral("    path = ") + output.avatarPath

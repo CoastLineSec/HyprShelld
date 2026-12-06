@@ -119,6 +119,7 @@ ConfigService::ConfigService(ConfigStore store, const ConfigLoadResult &loaded,
 
 bool ConfigService::dockEnabled() const { return state_.dockEnabled; }
 bool ConfigService::notificationHistoryEnabled() const { return state_.notificationHistoryEnabled; }
+bool ConfigService::hideLockScreenNotifications() const { return state_.hideLockScreenNotifications; }
 bool ConfigService::connectedFrameEnabled() const { return state_.connectedFrameEnabled; }
 uint ConfigService::frameRailThickness() const { return state_.frameRailThickness; }
 uint ConfigService::frameInnerRadius() const { return state_.frameInnerRadius; }
@@ -444,6 +445,16 @@ qulonglong ConfigService::SetNotificationHistoryEnabled(bool enabled) {
 
 qulonglong ConfigService::ResetNotificationHistoryEnabled() {
   return SetNotificationHistoryEnabled(false);
+}
+
+qulonglong ConfigService::SetHideLockScreenNotifications(bool enabled) {
+  auto next = state_;
+  next.hideLockScreenNotifications = enabled;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::ResetHideLockScreenNotifications() {
+  return SetHideLockScreenNotifications(true);
 }
 
 qulonglong ConfigService::SetConnectedFrameEnabled(bool enabled) {
@@ -1699,6 +1710,9 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   }
   if (state_.notificationHistoryEnabled != previous.notificationHistoryEnabled) {
     changed.insert(QStringLiteral("NotificationHistoryEnabled"), state_.notificationHistoryEnabled);
+  }
+  if (state_.hideLockScreenNotifications != previous.hideLockScreenNotifications) {
+    changed.insert(QStringLiteral("HideLockScreenNotifications"), state_.hideLockScreenNotifications);
   }
   if (state_.connectedFrameEnabled != previous.connectedFrameEnabled) {
     changed.insert(QStringLiteral("ConnectedFrameEnabled"), state_.connectedFrameEnabled);

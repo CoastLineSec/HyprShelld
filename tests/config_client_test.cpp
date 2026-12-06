@@ -117,6 +117,32 @@ private slots:
     QCOMPARE(client.revision(), 2ULL);
   }
 
+  void lockDisclosureRequiresAnAvailableProviderAndExplicitOptIn() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.lockNotificationPrivacySupported());
+    QVERIFY(client.hideLockScreenNotifications());
+    client.setHideLockScreenNotifications(false);
+    QTRY_VERIFY(!client.busy());
+    QTRY_VERIFY(!client.hideLockScreenNotifications());
+    QCOMPARE(client.revision(), 1ULL);
+    client.setHideLockScreenNotifications(false);
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.revision(), 1ULL);
+    stopService();
+    QTRY_VERIFY(!client.lockNotificationPrivacySupported());
+    QVERIFY(client.hideLockScreenNotifications());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(client.lockNotificationPrivacySupported());
+    QVERIFY(!client.hideLockScreenNotifications());
+    client.resetHideLockScreenNotifications();
+    QTRY_VERIFY(!client.busy());
+    QTRY_VERIFY(client.hideLockScreenNotifications());
+    QCOMPARE(client.revision(), 2ULL);
+    QVERIFY(!client.notificationHistoryEnabled());
+  }
+
   void notificationHistoryPreferenceDefaultsOffAndSurvivesServiceRestart() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -158,11 +184,17 @@ private slots:
     QVERIFY(snapshot.isValid());
     auto previous = snapshot.value();
     previous.remove(QStringLiteral("NotificationHistoryEnabled"));
+    previous.remove(QStringLiteral("HideLockScreenNotifications"));
     stopService();
     LegacyTimePropertiesFixture fixture(bus_, previous);
     QVERIFY(fixture.start());
     HyprShelld::ConfigClient client(bus_, nullptr);
     QTRY_VERIFY(client.available());
+    QVERIFY(!client.lockNotificationPrivacySupported());
+    QVERIFY(client.hideLockScreenNotifications());
+    client.setHideLockScreenNotifications(false);
+    QVERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"));
     QVERIFY(!client.notificationHistorySupported());
     QVERIFY(!client.notificationHistoryEnabled());
     client.setNotificationHistoryEnabled(true);
@@ -553,6 +585,9 @@ private slots:
     QTest::newRow("radius-out-of-range") << QVariantMap{{"FrameInnerRadius", 101U}, {"Revision", qulonglong(1)}};
     QTest::newRow("radius-no-revision") << QVariantMap{{"FrameInnerRadius", 0U}};
     QTest::newRow("radius-reused-revision") << QVariantMap{{"FrameInnerRadius", 0U}, {"Revision", qulonglong(0)}};
+    QTest::newRow("lock-notification-privacy-wrong-type") << QVariantMap{{"HideLockScreenNotifications", "false"}, {"Revision", qulonglong(1)}};
+    QTest::newRow("lock-notification-privacy-no-revision") << QVariantMap{{"HideLockScreenNotifications", false}};
+    QTest::newRow("lock-notification-privacy-reused-revision") << QVariantMap{{"HideLockScreenNotifications", false}, {"Revision", qulonglong(0)}};
     QTest::newRow("notification-history-wrong-type") << QVariantMap{{"NotificationHistoryEnabled", "false"}, {"Revision", qulonglong(1)}};
     QTest::newRow("notification-history-no-revision") << QVariantMap{{"NotificationHistoryEnabled", true}};
     QTest::newRow("notification-history-reused-revision") << QVariantMap{{"NotificationHistoryEnabled", true}, {"Revision", qulonglong(0)}};

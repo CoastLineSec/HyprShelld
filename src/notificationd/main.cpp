@@ -29,7 +29,9 @@ int main(int argc, char **argv)
         QTextStream(stderr) << "Cannot observe the supplied bus.\n";
         return 1;
     }
-    HyprShelld::NotificationService service(bus);
+    const auto configBus = args.size() == 3 || args.at(4) == args.at(2)
+        ? bus : QDBusConnection::connectToBus(args.at(4), QStringLiteral("notification-config"));
+    HyprShelld::NotificationService service(bus, configBus);
     HyprShelld::NotificationCenterControl controls(service);
     if (!bus.registerObject(HyprShelld::BannerProtocol::controlPath, &controls, QDBusConnection::ExportScriptableSlots)) {
         QTextStream(stderr) << "Cannot publish the notification renderer controls.\n";
@@ -46,8 +48,6 @@ int main(int argc, char **argv)
         QTextStream(stderr) << "Cannot own the notification service on the supplied bus.\n";
         return 2;
     }
-    const auto configBus = args.size() == 3 || args.at(4) == args.at(2)
-        ? bus : QDBusConnection::connectToBus(args.at(4), QStringLiteral("notification-config"));
     HyprShelld::HistoryPreference preference(configBus);
     QObject::connect(&preference, &HyprShelld::HistoryPreference::enabledChanged,
                      &service, &HyprShelld::NotificationService::setHistoryEnabled);

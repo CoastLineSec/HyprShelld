@@ -42,6 +42,7 @@ class ArchPackageContract(unittest.TestCase):
                     "src/bard/LauncherRequest.qml",
                     "src/bard/ConnectedFrame.qml",
                     "src/qml/HyprShelld/Client/protocols/hyprland-lock-notify-v1.xml",
+                    "src/lock_login/notification_main.cpp",
                     "src/bard/BarPopoutSurface.qml",
                     "src/bard/FrameDockOutputs.qml",
                     "src/qml/HyprShelld/UI/BarSampleButton.qml",
@@ -87,6 +88,7 @@ class ArchPackageContract(unittest.TestCase):
                            "procps-ng", "hyprlock>=0.9.6", "hypridle>=0.1.8", "hyprpaper>=0.8.4", "hyprwire>=0.3.1", "hyprpicker>=0.4.7", "poppler>=26.08", "exiv2>=0.28", "taglib>=2.0",
                            "attr>=2.5", "glib2>=2.80", "qt6-wayland", "wayland", "qt6-shadertools>=6.8", "python-jsonschema"):
             self.assertIn(f"'{dependency}'", recipe)
+        self.assertIn("'pango'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
         self.assertIn("optdepends=('geoclue:", recipe)
         # CMake converts an untyped relative -D value to a build-host absolute
         # path when it first encounters this CACHE PATH option.

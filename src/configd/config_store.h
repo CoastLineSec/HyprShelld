@@ -63,6 +63,7 @@ struct ConfigState final {
   QString barAttachmentMode = ConfigValues::automaticBarAttachmentMode;
   bool dockEnabled = false;
   bool notificationHistoryEnabled = false;
+  bool hideLockScreenNotifications = true;
   bool connectedFrameEnabled = false;
   quint32 frameRailThickness = ConfigValues::defaultFrameRailThickness;
   quint32 frameInnerRadius = ConfigValues::defaultFrameInnerRadius;

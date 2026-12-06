@@ -234,6 +234,9 @@ private slots:
             QStringLiteral("property=NotificationHistoryEnabled:b:read"),
             QStringLiteral("annotation=property:NotificationHistoryEnabled:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=HideLockScreenNotifications:b:read"),
+            QStringLiteral("annotation=property:HideLockScreenNotifications:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
             QStringLiteral("property=ConnectedFrameEnabled:b:read"),
             QStringLiteral("annotation=property:ConnectedFrameEnabled:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
@@ -496,6 +499,11 @@ private slots:
             QStringLiteral("arg=method:SetNotificationHistoryEnabled:revision:t:out"),
             QStringLiteral("method=ResetNotificationHistoryEnabled"),
             QStringLiteral("arg=method:ResetNotificationHistoryEnabled:revision:t:out"),
+            QStringLiteral("method=SetHideLockScreenNotifications"),
+            QStringLiteral("arg=method:SetHideLockScreenNotifications:enabled:b:in"),
+            QStringLiteral("arg=method:SetHideLockScreenNotifications:revision:t:out"),
+            QStringLiteral("method=ResetHideLockScreenNotifications"),
+            QStringLiteral("arg=method:ResetHideLockScreenNotifications:revision:t:out"),
             QStringLiteral("method=SetConnectedFrameEnabled"),
             QStringLiteral("arg=method:SetConnectedFrameEnabled:enabled:b:in"),
             QStringLiteral("arg=method:SetConnectedFrameEnabled:revision:t:out"),

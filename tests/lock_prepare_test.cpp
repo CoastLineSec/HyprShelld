@@ -110,6 +110,25 @@ private slots:
         QFile pointer(runtime.filePath(QStringLiteral("hyprshelld-lock/last-good"))); QVERIFY(pointer.open(QIODevice::ReadOnly));
         QCOMPARE(pointer.readAll().trimmed(), result);
     }
+    void notificationPreviewRequiresExplicitConsent_data() {
+        QTest::addColumn<QVariant>("setting");
+        QTest::addColumn<bool>("visible");
+        QTest::newRow("missing") << QVariant{} << false;
+        QTest::newRow("hidden") << QVariant(true) << false;
+        QTest::newRow("malformed") << QVariant(QStringLiteral("false")) << false;
+        QTest::newRow("enabled") << QVariant(false) << true;
+    }
+    void notificationPreviewRequiresExplicitConsent() {
+        QFETCH(QVariant, setting);
+        QFETCH(bool, visible);
+        if (setting.isValid())
+            config_.values.insert(QStringLiteral("HideLockScreenNotifications"), setting);
+        QTemporaryDir runtime(temporary_.filePath(QStringLiteral("runtime-XXXXXX")));
+        const auto result = run(environment(runtime.path()), 0).trimmed();
+        QFile file(QString::fromUtf8(result));
+        QVERIFY2(file.open(QIODevice::ReadOnly), result.constData());
+        QCOMPARE(file.readAll().contains("hyprshelld-lock-notification"), visible);
+    }
     void preparedWallpaperHasNoSourceMetadata() {
         QTemporaryDir runtime(temporary_.filePath(QStringLiteral("runtime-XXXXXX")));
         const auto path = temporary_.filePath(QStringLiteral("personal-source.png"));

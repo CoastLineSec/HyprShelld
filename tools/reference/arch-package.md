@@ -3,7 +3,7 @@
 The source tree includes a local-snapshot Arch recipe. It declares the Hypr
 ecosystem dependencies (`hyprland`, `hyprsunset`, `hyprpaper`, `hyprwire`,
 `hyprpicker`, and Quickshell), native search
-libraries, Qt Wayland support, the Wayland client library and scanner, Qt
+libraries, Qt Wayland support, the Wayland client library and scanner, Pango for lock-screen preview text, Qt
 ShaderTools for the build, and the optional GeoClue location provider. The
 Hyprland, hyprsunset, and Quickshell versions are pinned to the current tested
 command contracts; do not remove the pins to bypass compatibility review.

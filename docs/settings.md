@@ -49,6 +49,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | Bar size, shared borders, spacing, workspace-switcher labels and icons | **Bar** |
 | Show the Settings launcher at the bottom of each display | **Dock** |
 | Join the bar and optional dock around each display | **Frame** |
+| Hide or show the latest active notification on the managed lock screen | **Lock & Login → Hide notifications on the lock screen** |
 | Keep expired notifications in memory for this session | **Notifications → Session history** |
 | Shared 12/24-hour format, region, 12-hour leading zero and AM/PM, and seconds | **Time** |
 | Account sign-in, Calendar sharing, Email endpoint checks, WebDAV Files checks, secure retention and local removal | **[Online Accounts](online-accounts.md)** |

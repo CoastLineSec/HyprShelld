@@ -14,14 +14,14 @@ depends=(
   'double-conversion' 'libzip' 'sqlite' 'poppler>=26.08' 'exiv2>=0.28'
   'taglib>=2.0' 'attr>=2.5' 'libxkbcommon' 're2' 'glib2>=2.80'
   'hyprland=0.56.2' 'hyprland-guiutils>=0.2.2' 'hyprsunset=0.4.0' 'procps-ng'
-  'hyprpaper>=0.8.4' 'hyprwire>=0.3.1' 'hyprpicker>=0.4.7' 'hyprlock>=0.9.6' 'fontconfig'
+  'hyprpaper>=0.8.4' 'hyprwire>=0.3.1' 'hyprpicker>=0.4.7' 'hyprlock>=0.9.6' 'fontconfig' 'pango'
   'hypridle>=0.1.8'
   'libsecret>=0.21' 'openssl>=3.0'
   'evolution-data-server>=3.50' 'libical>=4.0'
 )
 makedepends=('cmake>=3.27' 'ninja' 'gcc' 'pkgconf' 'qt6-shadertools>=6.8'
   'patch' 'wayland-protocols>=1.35' 'hyprwayland-scanner' 'hyprlang>=0.6.0'
-  'cairo' 'pango' 'libdrm' 'mesa' 'hyprutils>=0.11.0' 'sdbus-c++>=2.0.0'
+  'cairo' 'libdrm' 'mesa' 'hyprutils>=0.11.0' 'sdbus-c++>=2.0.0'
   'hyprgraphics>=0.1.6' 'pam')
 checkdepends=('python-jsonschema' 'nodejs' 'lua' 'desktop-file-utils' 'libnotify')
 optdepends=('geoclue: permission-aware automatic location for solar schedules'
