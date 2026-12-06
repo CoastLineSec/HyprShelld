@@ -26,6 +26,8 @@ qt_add_qml_module(
         ShellTheme.qml
         ShellTime.qml
         FrameGeometry.qml
+        FrameOutline.qml
+        FrameOutlinePath.js
         TimeInput.qml
         TimeWidget.qml
         ColorPicker.qml

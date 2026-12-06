@@ -43,7 +43,8 @@ qt_add_qml_module(
         AppearancePreview.qml
         BarPreview.qml
         BarSettingsPage.qml
-        DockSettingsPage.qml
+        DesktopLayoutSettingsPage.qml
+        DesktopEdgesPreview.qml
         BindingEditor.qml
         BindingsPage.qml
         CompositorRecoveryDialog.qml

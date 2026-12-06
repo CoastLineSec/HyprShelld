@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Shapes
 import QtTest
-import "../../src/bard/FrameOutline.js" as Outline
 import "../../src/bard/HyprlandWorkspaceProtocol.js" as Protocol
 import HyprShelld.UI
 
@@ -12,25 +11,16 @@ TestCase {
     width: 300
     height: 200
 
-    Shape {
+    FrameOutline {
         id: frame
         anchors.fill: parent
-        property bool dockPresent: true
+        hasDock: true
+        barHeight: 40
         containsMode: Shape.FillContains
-        ShapePath {
-            id: contour
-            fillRule: ShapePath.OddEvenFill
-            strokeWidth: -1
-            PathSvg {
-                path: Outline.path(frame.width, frame.height, 40, FrameGeometry.railThickness,
-                    FrameGeometry.innerRadius, frame.dockPresent ? FrameGeometry.dockBodySize : 0,
-                    FrameGeometry.dockCrestRadius, FrameGeometry.dockCutoutSize)
-            }
-        }
     }
 
     function test_contourJoinsAndDockRemoval() {
-        frame.dockPresent = true;
+        frame.hasDock = true;
         tryVerify(() => frame.contains(Qt.point(150, 128)));
         verify(!frame.contains(Qt.point(150, 20)));  // visible bar controls
         verify(!frame.contains(Qt.point(150, 80)));  // app opening
@@ -40,7 +30,7 @@ TestCase {
         verify(frame.contains(Qt.point(182, 180)));  // curved dock shoulder
         verify(frame.contains(Qt.point(150, 195)));
 
-        frame.dockPresent = false;
+        frame.hasDock = false;
         tryVerify(() => !frame.contains(Qt.point(150, 128)));
         verify(!frame.contains(Qt.point(182, 180)));
         verify(frame.contains(Qt.point(150, 195)));  // bottom rail survives

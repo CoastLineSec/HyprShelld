@@ -62,6 +62,7 @@ struct ConfigState final {
   quint32 barHeight = ConfigValues::defaultBarHeight;
   QString barAttachmentMode = ConfigValues::automaticBarAttachmentMode;
   bool dockEnabled = false;
+  bool connectedFrameEnabled = false;
   bool shellBorderEnabled = ConfigValues::defaultShellBorderEnabled;
   quint32 shellBorderWidth = ConfigValues::defaultShellBorderWidth;
   quint32 shellBorderRadius = ConfigValues::defaultShellBorderRadius;

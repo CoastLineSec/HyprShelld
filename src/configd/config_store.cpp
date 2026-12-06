@@ -21,7 +21,8 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 20;
+constexpr auto formatVersion = 21;
+constexpr auto dockFormatVersion = 20;
 constexpr auto barAttachmentFormatVersion = 19;
 constexpr auto idleLockFormatVersion = 18;
 constexpr auto lockLoginFormatVersion = 17;
@@ -155,6 +156,7 @@ QByteArray serialize(
                 static_cast<qint64>(state.barHeight));
   object.insert(QStringLiteral("barAttachmentMode"), state.barAttachmentMode);
   object.insert(QStringLiteral("dockEnabled"), state.dockEnabled);
+  object.insert(QStringLiteral("connectedFrameEnabled"), state.connectedFrameEnabled);
   object.insert(QStringLiteral("shellBorderEnabled"), state.shellBorderEnabled);
   object.insert(QStringLiteral("shellBorderWidth"),
                 static_cast<qint64>(state.shellBorderWidth));
@@ -594,7 +596,8 @@ ReadResult readSnapshot(const QString &path) {
       version != colorsFormatVersion &&
       version != wallpaperRotationFormatVersion && version != timePreferencesFormatVersion &&
       version != lockLoginFormatVersion && version != idleLockFormatVersion &&
-      version != barAttachmentFormatVersion && version != formatVersion) {
+      version != barAttachmentFormatVersion && version != dockFormatVersion &&
+      version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -681,13 +684,21 @@ ReadResult readSnapshot(const QString &path) {
     }
     state.barAttachmentMode = mode;
   }
-  if (version >= formatVersion) {
+  if (version >= dockFormatVersion) {
     const auto enabled = object.value(QStringLiteral("dockEnabled"));
     if (!enabled.isBool()) {
       return {.status = FileStatus::Damaged,
               .error = QStringLiteral("Invalid dock preference in %1").arg(path)};
     }
     state.dockEnabled = enabled.toBool();
+  }
+  if (version >= formatVersion) {
+    const auto enabled = object.value(QStringLiteral("connectedFrameEnabled"));
+    if (!enabled.isBool()) {
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid connected frame preference in %1").arg(path)};
+    }
+    state.connectedFrameEnabled = enabled.toBool();
   }
   state.barHeight = static_cast<quint32>(height);
   if (version == legacyFormatVersion) {

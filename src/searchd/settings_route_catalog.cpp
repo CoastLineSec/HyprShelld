@@ -117,6 +117,7 @@ struct Candidate final {
 
 [[nodiscard]] bool isKnownDestination(const SettingsRouteDestination value) {
   switch (value) {
+  case SettingsRouteDestination::Frame:
   case SettingsRouteDestination::Dock:
   case SettingsRouteDestination::Bar:
   case SettingsRouteDestination::Wallpaper:
@@ -274,6 +275,7 @@ struct Candidate final {
   case SettingsRouteDestination::HyprlandCatalog:
     return anchor >= SettingsRouteAnchor::CatalogAppearance &&
            anchor <= SettingsRouteAnchor::CatalogSessionEcosystem;
+  case SettingsRouteDestination::Frame:
   case SettingsRouteDestination::Dock:
   case SettingsRouteDestination::Bar:
   case SettingsRouteDestination::Wallpaper:
@@ -343,6 +345,9 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
   add("settings.dock", "", "Dock",
       "Show the Settings launcher at the bottom of each display.",
       "preferences-desktop", {"show dock", "bottom dock"}, D::Dock);
+  add("settings.frame", "", "Frame",
+      "Join the bar and dock around each display.",
+      "preferences-desktop", {"connected frame", "screen edges"}, D::Frame);
   add("settings.searchd", "", "Searchd",
       "Shape the Full launcher and Search bar providers and preferences.",
       "system-search", {"launcher", "search bar", "favorites", "web search"},

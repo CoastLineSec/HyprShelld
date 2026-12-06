@@ -11,7 +11,7 @@ PanelWindow { // qmllint disable uncreatable-type
     id: root
 
     property var modelData
-    readonly property bool connectedFrameEnabled: Quickshell.env("HYPRSHELLD_CONNECTED_FRAME") === "1"
+    readonly property bool connectedFrameEnabled: ConfigClient.connectedFrameEnabled
     readonly property int edgeMargin: root.connectedFrameEnabled ? FrameGeometry.railThickness : 8
 
     screen: modelData

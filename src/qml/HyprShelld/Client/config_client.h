@@ -29,6 +29,8 @@ class ConfigClient final : public QObject {
   Q_PROPERTY(uint barHeight READ barHeight NOTIFY barHeightChanged)
   Q_PROPERTY(bool dockEnabled READ dockEnabled NOTIFY dockEnabledChanged)
   Q_PROPERTY(bool dockSupported READ dockSupported NOTIFY dockSupportChanged)
+  Q_PROPERTY(bool connectedFrameEnabled READ connectedFrameEnabled NOTIFY connectedFrameEnabledChanged)
+  Q_PROPERTY(bool connectedFrameSupported READ connectedFrameSupported NOTIFY connectedFrameSupportChanged)
   Q_PROPERTY(QString barAttachmentMode READ barAttachmentMode NOTIFY barAttachmentModeChanged)
   Q_PROPERTY(bool barAttachmentModeSupported READ barAttachmentModeSupported NOTIFY barAttachmentModeSupportChanged)
   Q_PROPERTY(bool shellBorderEnabled READ shellBorderEnabled NOTIFY
@@ -223,6 +225,8 @@ public:
   [[nodiscard]] uint barHeight() const;
   [[nodiscard]] bool dockEnabled() const;
   [[nodiscard]] bool dockSupported() const;
+  [[nodiscard]] bool connectedFrameEnabled() const;
+  [[nodiscard]] bool connectedFrameSupported() const;
   [[nodiscard]] QString barAttachmentMode() const;
   [[nodiscard]] bool barAttachmentModeSupported() const;
   [[nodiscard]] bool shellBorderEnabled() const;
@@ -337,6 +341,8 @@ public:
   Q_INVOKABLE void resetBarHeight();
   Q_INVOKABLE void setDockEnabled(bool enabled);
   Q_INVOKABLE void resetDockEnabled();
+  Q_INVOKABLE void setConnectedFrameEnabled(bool enabled);
+  Q_INVOKABLE void resetConnectedFrameEnabled();
   Q_INVOKABLE void setBarAttachmentMode(const QString &mode);
   Q_INVOKABLE void resetBarAttachmentMode();
   Q_INVOKABLE void setSharedBorder(bool enabled, uint width, uint radius,
@@ -406,6 +412,8 @@ signals:
   void barHeightChanged();
   void dockEnabledChanged();
   void dockSupportChanged();
+  void connectedFrameEnabledChanged();
+  void connectedFrameSupportChanged();
   void barAttachmentModeChanged();
   void barAttachmentModeSupportChanged();
   void sharedBorderChanged();
@@ -482,6 +490,8 @@ private:
   uint barHeight_ = 0;
   bool dockEnabled_ = false;
   bool dockSupported_ = false;
+  bool connectedFrameEnabled_ = false;
+  bool connectedFrameSupported_ = false;
   QString barAttachmentMode_;
   bool barAttachmentModeSupported_ = false;
   bool shellBorderEnabled_ = true;

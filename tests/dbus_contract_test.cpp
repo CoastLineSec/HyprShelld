@@ -231,6 +231,9 @@ private slots:
             QStringLiteral("property=DockEnabled:b:read"),
             QStringLiteral("annotation=property:DockEnabled:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=ConnectedFrameEnabled:b:read"),
+            QStringLiteral("annotation=property:ConnectedFrameEnabled:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
             QStringLiteral("property=BarAttachmentMode:s:read"),
             QStringLiteral("annotation=property:BarAttachmentMode:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
@@ -479,6 +482,11 @@ private slots:
             QStringLiteral("arg=method:SetDockEnabled:revision:t:out"),
             QStringLiteral("method=ResetDockEnabled"),
             QStringLiteral("arg=method:ResetDockEnabled:revision:t:out"),
+            QStringLiteral("method=SetConnectedFrameEnabled"),
+            QStringLiteral("arg=method:SetConnectedFrameEnabled:enabled:b:in"),
+            QStringLiteral("arg=method:SetConnectedFrameEnabled:revision:t:out"),
+            QStringLiteral("method=ResetConnectedFrameEnabled"),
+            QStringLiteral("arg=method:ResetConnectedFrameEnabled:revision:t:out"),
             QStringLiteral("method=SetBarAttachmentMode"),
             QStringLiteral("arg=method:SetBarAttachmentMode:mode:s:in"),
             QStringLiteral("arg=method:SetBarAttachmentMode:revision:t:out"),

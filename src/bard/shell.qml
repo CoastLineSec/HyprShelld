@@ -18,11 +18,11 @@ ShellRoot {
     Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
     Binding { target: ShellTime; property: "preferenceProvider"; value: ConfigClient }
 
-    readonly property bool connectedFrame: Quickshell.env("HYPRSHELLD_CONNECTED_FRAME") === "1"
-    FrameDockOutputs {
-        id: frameDocks
-        enabled: root.connectedFrame
-        socketPath: Hyprland.requestSocketPath
+    readonly property FrameDockOutputs frameDocks: frameDockLoader.item as FrameDockOutputs
+    LazyLoader {
+        id: frameDockLoader
+        active: ConfigClient.connectedFrameEnabled
+        FrameDockOutputs { socketPath: Hyprland.requestSocketPath }
     }
 
     property bool failureNoticeVisible: false
@@ -63,7 +63,7 @@ ShellRoot {
         requestSocketPath: Hyprland.requestSocketPath
         eventSocketPath: Hyprland.eventSocketPath
         onDispatchRequested: command => Hyprland.dispatch(command)
-        onDockLayersChanged: frameDocks.refresh()
+        onDockLayersChanged: root.frameDocks?.refresh()
     }
 
     function containsDisplayableFailure(unitNames) {
@@ -232,7 +232,7 @@ ShellRoot {
         target: Quickshell
 
         function onScreensChanged() {
-            frameDocks.refresh();
+            root.frameDocks?.refresh();
             root.reconcileFailureNoticeScreen();
             root.authorizeRuntimePlan();
         }
@@ -251,13 +251,13 @@ ShellRoot {
 
         BarSurface {
             id: barSurface
-            connectedFrameEnabled: root.connectedFrame
+            connectedFrameEnabled: ConfigClient.connectedFrameEnabled
             LazyLoader {
                 active: barSurface.connectedFrameEnabled && !!barSurface.screen
                 ConnectedFrame {
                     targetScreen: barSurface.screen
                     barHeight: barSurface.implicitHeight
-                    hasDock: frameDocks.outputs.includes(barSurface.outputName)
+                    hasDock: !!root.frameDocks && root.frameDocks.outputs.includes(barSurface.outputName)
                 }
             }
             workspaceSource: hyprlandWorkspaceSource

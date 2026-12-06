@@ -7,14 +7,13 @@ import "HyprlandWorkspaceProtocol.js" as Protocol
 Scope {
     id: root
 
-    required property bool enabled
     required property string socketPath
     property list<string> outputs: []
     property HyprlandSocketRequest activeRequest: null
     property bool refreshPending: false
 
     function refresh() {
-        if (!root.enabled || !root.socketPath)
+        if (!root.socketPath)
             return;
         root.refreshPending = true;
         if (!root.activeRequest) {
@@ -24,7 +23,7 @@ Scope {
     }
 
     function readLayers() {
-        if (!root.enabled || !root.refreshPending || root.activeRequest)
+        if (!root.socketPath || !root.refreshPending || root.activeRequest)
             return;
         root.refreshPending = false;
         root.activeRequest = request.createObject(root) as HyprlandSocketRequest;
