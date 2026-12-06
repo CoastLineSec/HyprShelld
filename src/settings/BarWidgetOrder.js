@@ -58,3 +58,20 @@ function moved(snapshot, order, region, id, step) {
     entries[to] = id;
     return result;
 }
+
+function transferred(snapshot, order, source, id, destination) {
+    const regions = ["start", "center", "end"];
+    if (!order || order.protectedLayout || source === destination
+            || !regions.includes(source) || !regions.includes(destination))
+        return null;
+    const from = order[source].findIndex(row => row.id === id && row.enabled);
+    if (from < 0)
+        return null;
+    const result = JSON.parse(JSON.stringify(snapshot));
+    const placements = result.layouts.bars.main.regions;
+    if (placements[source][from] !== id || placements[destination].includes(id))
+        return null;
+    placements[source].splice(from, 1);
+    placements[destination].push(id);
+    return result;
+}

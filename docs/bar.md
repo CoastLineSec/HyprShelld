@@ -16,7 +16,8 @@ Its **Maximized** switch shows how the selected placement looks with a maximized
 
 The bar appears at the top of every active display. It shows configuration
 availability, the enabled **Launcher** button and **Workspace Switcher**,
-the independent **Time** widget in the center, and the **Notifications** bell and display name on the right. The
+the independent **Time** widget, the **Notifications** bell and the display name.
+By default, Time sits in the center and the bell sits on the right. The
 Launcher button opens your preferred [Searchd mode](launcher.md) on that display.
 A **!** badge means a shell component needs attention.
 
@@ -32,13 +33,14 @@ reflects the saved choices. See the [Time guide](time.md).
 
 ## Reorder bar widgets
 
-Open **Settings → Bar → Widget order**. Under **Start**, **Center** or
-**End**, choose **Earlier** or **Later** beside a widget. The preview and the
-bar on each selected display update when the change saves. The order returns
-when Bard restarts.
+Open **Settings → Bar → Widget order**. Beside a widget, choose **Start**,
+**Center** or **End** to move it to the end of that region. Use **Earlier**
+or **Later** to adjust its position within the region. The preview and the
+bar on each selected display update when the change saves. Bard restores
+the placement after a restart.
 
-Disabled widgets keep their saved positions. Moving an enabled widget skips
-those slots. To enable a widget again, open **Settings → Components → Bar Widgets**.
+Each widget keeps its settings when moved. **Earlier** and **Later** skip
+disabled widgets. To enable one again, open **Settings → Components → Bar Widgets**.
 A missing or changed package makes its saved bar layout read-only until the
 component is restored or reviewed.
 
@@ -52,8 +54,10 @@ Expired notifications and notifications closed by the sending application leave
 the list automatically.
 
 On a bar, the center opens from the bell and detaches. In a connected frame,
-its position follows the bell's region. A bell on the right opens a center
-attached to the top and right rails. A new banner on that side sits beneath it.
+the bell’s region determines where the panel joins the frame. In **Center**,
+it joins the top rail only. In **Start** or **End**, it joins the top rail
+and the left or right rail respectively. A new banner on the same side sits
+beneath the open panel.
 
 Delivery currently uses a private D-Bus broker. Bard reads the address from
 `HYPRSHELLD_NOTIFICATION_BUS_ADDRESS`, and the notification service takes the
