@@ -8,6 +8,7 @@ TestCase {
     id: testCase
     name: "ConnectedFrameGeometry"
     when: windowShown
+    visible: true
     width: 300
     height: 200
 
@@ -53,6 +54,7 @@ TestCase {
             width: 640
             height: 340
             property alias panel: popout
+            property alias notification: banner
             property alias outline: outline
             FrameOutline {
                 id: outline
@@ -62,11 +64,26 @@ TestCase {
                 railThickness: popout.railThickness
                 innerRadius: popout.innerRadius
                 popout: scene.panel
+                banner: scene.notification
                 containsMode: Shape.FillContains
+            }
+            FrameNotificationBanner {
+                id: banner
+                anchors.fill: parent
+                barHeight: popout.barEdgeY
+                railThickness: popout.railThickness
+                innerRadius: popout.innerRadius
+                hasDock: popout.hasDock
+                reducedMotion: true
+                summary: "Delivery"
+                body: "First body"
+                popout: scene.panel
             }
             BarWidgetPopout {
                 id: popout
                 anchors.fill: parent
+                bannerProgress: banner.progress
+                bannerSide: banner.attachment
                 anchorX: 390
                 anchorWidth: 70
                 barEdgeY: 48
@@ -146,6 +163,142 @@ TestCase {
         compare(p.panelRect.height, 0);
         verify(!p.hasPanelSpace);
         verify(!p.panelItem.visible);
+    }
+
+    function test_sideStack_data() {
+        return [{tag: "left", edge: "left"}, {tag: "right", edge: "right"}];
+    }
+
+    function test_sideStack(data) {
+        const f = createTemporaryObject(joinedFixture, testCase);
+        const p = f.panel, banner = f.notification, shape = f.outline;
+        const left = data.edge === "left";
+        p.attachment = banner.attachment = data.edge;
+        p.requestedOpen = true;
+        const r = Qt.rect(p.panelRect.x, p.panelRect.y, p.panelRect.width, p.panelRect.height);
+        compare(left ? r.left : r.right, left ? p.railThickness : f.width - p.railThickness);
+        const inside = left ? r.right : r.left;
+        const rail = left ? r.left : r.right;
+        const direction = left ? 1 : -1;
+        // The near shoulder attaches to the top and the foot curves into the side.
+        tryVerify(() => shape.contains(Qt.point(inside + 2 * direction, r.top + 4)));
+        verify(!shape.contains(Qt.point(inside + 10 * direction, r.top + 4)));
+        verify(shape.contains(Qt.point(rail + 2 * direction, r.bottom + 4)));
+        verify(!shape.contains(Qt.point(rail + 17 * direction, r.bottom + 12)));
+        verify(!shape.contains(Qt.point(inside - direction, r.bottom - 1)));
+        verify(shape.widgetContour.clipHeight > r.height);
+
+        banner.requestedOpen = true;
+        compare(banner.panelRect.top, r.bottom);
+        compare(banner.panelRect.width, r.width);
+        compare(banner.panelRect.x, r.x);
+        compare(shape.widgetContour.clipHeight, r.height);
+        // The old exposed corner is filled across the common edge.
+        tryVerify(() => shape.contains(Qt.point(inside - direction, r.bottom)));
+        verify(shape.contains(Qt.point(rail + 2 * direction, banner.panelRect.bottom + 4)));
+        banner.body = "Replacement";
+        compare(banner.progress, 1);
+        compare(banner.panelRect.top, r.bottom);
+
+        p.requestedOpen = false;
+        compare(banner.panelRect.top, r.top);
+        compare(banner.panelRect.height, r.height);
+        compare(shape.widgetContour.clipHeight, 0);
+        tryVerify(() => !shape.contains(Qt.point(inside - 24 * direction, r.bottom + 8)));
+        banner.requestedOpen = false;
+        tryVerify(() => !shape.contains(Qt.point(inside, r.top + 8)));
+    }
+
+    function test_collapsingStackFollowsWidgetOnEveryFrame() {
+        const f = createTemporaryObject(joinedFixture, testCase);
+        const p = f.panel, banner = f.notification;
+        p.attachment = banner.attachment = "right";
+        p.requestedOpen = banner.requestedOpen = true;
+        p.reducedMotion = false;
+        p.requestedOpen = false;
+        tryVerify(() => p.progress > 0.15 && p.progress < 0.75);
+        compare(banner.panelRect.top, p.panelRect.bottom);
+        verify(f.outline.contains(Qt.point(banner.panelRect.left + 3, banner.panelRect.top)));
+        p.requestedOpen = true;
+        tryCompare(p, "progress", 1);
+        compare(banner.panelRect.top, p.panelRect.bottom);
+        banner.reducedMotion = false;
+        banner.requestedOpen = false;
+        tryVerify(() => banner.progress > 0.15 && banner.progress < 0.75);
+        compare(banner.panelRect.top, p.panelRect.bottom);
+        banner.reducedMotion = true;
+        compare(banner.progress, 0);
+        verify(p.requestedOpen);
+        verify(f.outline.contains(Qt.point(p.panelRect.left + 24, p.panelRect.bottom - 4)));
+    }
+
+    function test_separateGroups_data() {
+        return [{tag: "opposite corners", edge: "left", width: 650},
+                {tag: "center and corner", edge: "center", width: 1000}];
+    }
+
+    function test_separateGroups(data) {
+        const f = createTemporaryObject(joinedFixture, testCase, {width: data.width});
+        const p = f.panel, banner = f.notification;
+        p.anchorX = f.width / 2;
+        p.attachment = data.edge;
+        p.requestedOpen = banner.requestedOpen = true;
+        compare(banner.panelRect.top, p.panelRect.top);
+        verify(banner.panelRect.width > 0);
+        verify(banner.panelRect.left > p.panelRect.right);
+        verify(f.outline.contains(Qt.point(banner.panelRect.right - 5, banner.panelRect.top + 20)));
+        verify(!f.outline.contains(Qt.point((p.panelRect.right + banner.panelRect.left) / 2, p.panelRect.top + 40)));
+    }
+
+    function test_narrowCenterStacksReadableBanner_data() {
+        return [{tag: "320 right", width: 320, side: "right"}, {tag: "360 left", width: 360, side: "left"},
+                {tag: "wide threshold", width: 570, side: "right"}];
+    }
+
+    function test_narrowCenterStacksReadableBanner(data) {
+        const f = createTemporaryObject(joinedFixture, testCase, {width: data.width});
+        const p = f.panel, banner = f.notification;
+        p.anchorX = f.width / 2;
+        banner.attachment = data.side;
+        p.requestedOpen = banner.requestedOpen = true;
+        compare(p.panelRect.top, 48);
+        compare(banner.panelRect.top, p.panelRect.bottom);
+        verify(banner.panelRect.width >= 144);
+        verify(banner.panelRect.height >= 45);
+        const right = data.side === "right";
+        const rail = right ? f.width - p.railThickness : p.railThickness;
+        const edge = right ? p.panelRect.right : p.panelRect.left;
+        const pocket = (rail + edge) / 2;
+        const join = (Math.min(p.panelRect.right, banner.panelRect.right)
+            + Math.max(p.panelRect.left, banner.panelRect.left)) / 2;
+        tryVerify(() => f.outline.contains(Qt.point(join, p.panelRect.bottom)));
+        verify(!f.outline.contains(Qt.point(pocket, (p.panelRect.top+p.panelRect.bottom)/2)));
+        verify(f.outline.contains(Qt.point(pocket, banner.panelRect.top+30)));
+        verify(f.outline.contains(Qt.point(f.width/2, p.panelRect.top+4)));
+        verify(!f.outline.contains(Qt.point(pocket, banner.panelRect.bottom+24)));
+        p.requestedOpen = false;
+        compare(banner.panelRect.top, 48);
+        tryVerify(() => f.outline.contains(Qt.point(pocket, 70)));
+    }
+
+    function test_shortCornerStackBesideDock() {
+        const f = createTemporaryObject(joinedFixture, testCase, {width: 720, height: 320});
+        const p = f.panel, banner = f.notification;
+        p.railThickness = 100;
+        p.hasDock = true;
+        p.attachment = "right";
+        p.requestedOpen = banner.requestedOpen = true;
+        compare(p.panelRect.height, banner.panelRect.height);
+        verify(banner.panelRect.height >= 46);
+        compare(banner.panelRect.top, p.panelRect.bottom);
+        verify(banner.panelRect.bottom > f.height - p.railThickness - FrameGeometry.dockBodySize);
+        const close = findChild(p, "closeWidgetPreview");
+        verify(close !== null);
+        tryVerify(() => {
+            const top = close.mapToItem(p.panelItem, 0, 0).y;
+            return close.visible && top >= 0 && top + close.height <= p.panelRect.height;
+        });
+        verify(!f.outline.contains(Qt.point(f.width/2, f.height - p.railThickness - FrameGeometry.dockBodySize/2)));
     }
 
     function test_innerCornerRadius_data() {

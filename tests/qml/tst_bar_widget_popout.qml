@@ -107,6 +107,7 @@ TestCase {
         popout.dismissRequested.connect(() => ++dismissals);
         const close = findChild(popout, "closeWidgetPreview");
         verify(close !== null);
+        verify(waitForRendering(close));
         close.forceActiveFocus();
         keyClick(Qt.Key_Escape);
         compare(dismissals, 1);

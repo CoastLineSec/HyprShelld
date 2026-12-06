@@ -47,6 +47,8 @@ class ArchPackageContract(unittest.TestCase):
                     "src/qml/HyprShelld/UI/BarWidgetPopout.qml",
                     "src/qml/HyprShelld/UI/WidgetPopoutSample.qml",
                     "src/qml/HyprShelld/UI/FrameOutline.qml",
+                    "src/qml/HyprShelld/UI/FrameNotificationBanner.qml",
+                    "src/qml/HyprShelld/Client/notification_banner_client.cpp",
                     "src/qml/HyprShelld/UI/FrameOutlinePath.js",
                     "src/settings/DesktopLayoutSettingsPage.qml",
                     "src/settings/FrameDimensionEditor.qml",

@@ -11,6 +11,10 @@ FocusScope {
     property real anchorWidth: 40
     property bool requestedOpen: false
     property bool reducedMotion: false
+    property real bannerProgress: 0
+    property string bannerSide: "right"
+    property string attachment: "center"
+    readonly property bool cornerAttached: connectedFrame && (attachment === "left" || attachment === "right")
     property bool connectedFrame: false
     property int railThickness: FrameGeometry.railThickness
     property int innerRadius: FrameGeometry.innerRadius
@@ -19,7 +23,7 @@ FocusScope {
         WidgetPopoutSample { onDismissRequested: root.dismissRequested() }
     }
 
-    readonly property int preferredPanelHeight: 88
+    readonly property int preferredPanelHeight: FrameGeometry.widgetPanelHeight
     readonly property bool hasPanelSpace: motion.fullWidth > 0 && motion.fullHeight > 0
     readonly property real progress: motion.progress
     readonly property alias panelItem: panel
@@ -39,6 +43,9 @@ FocusScope {
         property bool ready: false
         property real progress: 0
         readonly property rect area: {
+            if (root.cornerAttached)
+                return Outline.cornerArea(root.width, root.height, root.barEdgeY, root.railThickness,
+                    root.innerRadius, root.hasDock ? FrameGeometry.dockBodySize : 0, FrameGeometry.dockShoulderRadius, FrameGeometry.widgetPanelWidth);
             if (root.connectedFrame)
                 return Outline.popoutArea(root.width, root.height, root.barEdgeY, root.railThickness,
                     root.innerRadius, root.hasDock ? FrameGeometry.dockBodySize : 0, FrameGeometry.dockShoulderRadius);
@@ -48,8 +55,14 @@ FocusScope {
         readonly property int maxShoulder: root.connectedFrame
             ? Math.min(16, Math.floor(area.width / 4), Math.floor(area.height / 2)) : 0
         readonly property real gap: root.connectedFrame ? 0 : Math.min(8, Math.floor(area.height / 4))
-        readonly property real fullHeight: Math.min(root.preferredPanelHeight, area.height - gap)
-        readonly property real fullWidth: Math.min(224, area.width - 2 * maxShoulder)
+        // When a second row is needed, share limited height as the banner opens.
+        readonly property real bannerRoom: root.connectedFrame && (root.attachment === root.bannerSide
+            || Outline.needsSecondRow(root.width, root.railThickness, root.innerRadius, root.anchorX,
+                root.attachment, root.bannerSide, FrameGeometry.widgetPanelWidth))
+            ? root.bannerProgress : 0
+        readonly property real fullHeight: Math.min(root.preferredPanelHeight, (area.height - gap) / (1 + bannerRoom))
+        readonly property real fullWidth: root.cornerAttached ? Outline.cornerWidth(area.width, FrameGeometry.widgetPanelWidth, root.innerRadius)
+            : Math.min(FrameGeometry.widgetPanelWidth, area.width - 2 * maxShoulder)
         readonly property real startWidth: Math.max(0, Math.min(fullWidth, root.anchorWidth))
         readonly property real growth: root.connectedFrame ? ease(progress) : ease(progress / 0.68)
         readonly property real separation: root.connectedFrame ? 0 : ease((progress - 0.68) / 0.32)
@@ -103,10 +116,11 @@ FocusScope {
     Rectangle {
         id: panel
 
-        x: Math.max(motion.area.x + root.shoulderRadius,
+        x: root.cornerAttached ? (root.attachment === "left" ? motion.area.x : motion.area.right - width)
+            : Math.max(motion.area.x + root.shoulderRadius,
             Math.min(motion.area.x + motion.area.width - root.shoulderRadius - width, Math.round(root.anchorX - width / 2)))
         y: motion.area.y + Math.round(motion.gap * motion.separation)
-        width: Math.round(motion.startWidth + (motion.fullWidth - motion.startWidth) * motion.growth)
+        width: root.cornerAttached ? motion.fullWidth : Math.round(motion.startWidth + (motion.fullWidth - motion.startWidth) * motion.growth)
         height: Math.round(motion.fullHeight * motion.growth)
         visible: root.progress > 0 && width > 0 && height > 0
         color: root.connectedFrame ? "transparent" : ShellTheme.card

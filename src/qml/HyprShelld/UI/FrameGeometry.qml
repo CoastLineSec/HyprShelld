@@ -6,6 +6,9 @@ QtObject {
     readonly property int railThickness: 16
     readonly property int innerRadius: 23
 
+    readonly property int widgetPanelWidth: 224
+    readonly property int widgetPanelHeight: 88
+
     readonly property int dockIconSize: 42
     readonly property int dockPadding: 8
     readonly property int dockShoulderRadius: 23

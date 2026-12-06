@@ -73,8 +73,16 @@ The sidebar's **Workspaces** page changes compositor workspace behavior.
 In **Bar → Desktop preview**, choose **Bar only** or **Connected frame** from
 the layout menu, then click **Sample widget**. In the bar-only preview, the
 panel grows from the button and opens a gap. In the connected frame, the
-upper edge curves into the panel and stays joined as it opens and retracts.
+center widget stays joined to the top rail. A left or right widget also
+joins its side rail, wrapping the panel into the corner.
 Click the button again to reverse the motion, or press Escape to close it.
+
+In the connected-frame preview, choose **Preview widget position** and open
+**Sample widget**. Select **Preview notification** below the preview. A banner
+arriving at an open side widget grows directly underneath it along the same
+rail. Close the widget first to see the banner move up into its corner, or
+select **Hide notification** to leave the widget open. With a center widget
+or an empty frame, the banner uses the top-right corner.
 
 Choose **Current layout** to follow the desktop configuration again. The menu
 only changes the preview. In the current layout, the sample is available with

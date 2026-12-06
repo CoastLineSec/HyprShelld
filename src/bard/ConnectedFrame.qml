@@ -10,6 +10,7 @@ Scope {
     id: root
 
     required property BarSurface sourceBar
+    required property var notice
     readonly property int barHeight: sourceBar.implicitHeight
     required property bool hasDock
     required property int railThickness
@@ -18,22 +19,20 @@ Scope {
 
     // Each inner shoulder fills the part of a square outside a quarter circle.
     // Quickshell child regions use the same surface coordinates as their parent.
-    component Shoulder: Region {
-        id: shoulder
+    component Fillet: Region {
+        id: fillet
 
-        required property bool leftSide
-        required property int bodyEdge
         required property int reach
-        x: leftSide ? bodyEdge - reach : bodyEdge
+        required property bool cutLeft
         width: reach
         height: reach
         Region {
             intersection: Intersection.Subtract
             shape: RegionShape.Ellipse
-            x: shoulder.leftSide ? shoulder.x - shoulder.reach : shoulder.x
-            y: shoulder.y
-            width: 2 * shoulder.reach
-            height: 2 * shoulder.reach
+            x: fillet.cutLeft ? fillet.x - fillet.reach : fillet.x
+            y: fillet.y
+            width: 2 * fillet.reach
+            height: 2 * fillet.reach
         }
     }
 
@@ -49,34 +48,90 @@ Scope {
         WlrLayershell.namespace: "hyprshelld:frame"
         WlrLayershell.keyboardFocus: root.sourceBar.sampleActive ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
         readonly property BarWidgetPopout popout: popoutLoader.item as BarWidgetPopout
-        readonly property Item body: popout?.panelItem ?? null
-        readonly property int shoulderRadius: body?.visible ? popout.shoulderRadius : 0
-
+        // The lower banner stays pointer-transparent even while the two bodies are joined.
         mask: Region {
-            item: frame.body
-            bottomLeftRadius: frame.popout?.bottomRadius ?? 0
-            bottomRightRadius: bottomLeftRadius
-            Shoulder {
-                leftSide: true
-                bodyEdge: frame.body?.x ?? 0
-                y: frame.body?.y ?? 0
-                reach: frame.shoulderRadius
+            id: hit
+            readonly property var contour: outline.widgetContour
+            x: contour.x
+            y: contour.y
+            width: contour.width
+            height: contour.height
+            bottomLeftRadius: contour.bottomLeftRadius
+            bottomRightRadius: contour.bottomRightRadius
+            Fillet {
+                x: hit.x - reach
+                y: hit.y
+                reach: hit.contour.leftShoulder
+                cutLeft: true
             }
-            Shoulder {
-                leftSide: false
-                bodyEdge: frame.body ? frame.body.x + frame.body.width : 0
-                y: frame.body?.y ?? 0
-                reach: frame.shoulderRadius
+            Fillet {
+                x: hit.x + hit.width
+                y: hit.y
+                reach: hit.contour.rightShoulder
+                cutLeft: false
+            }
+            Fillet {
+                x: hit.x
+                y: hit.y + hit.height
+                reach: hit.contour.leftFoot
+                cutLeft: false
+            }
+            Fillet {
+                x: hit.x + hit.width - reach
+                y: hit.y + hit.height
+                reach: hit.contour.rightFoot
+                cutLeft: true
+            }
+            Region {
+                intersection: Intersection.Intersect
+                x: 0
+                y: hit.y
+                width: frame.width
+                height: hit.contour.clipHeight
             }
         }
 
         FrameOutline {
+            id: outline
             anchors.fill: parent
             barHeight: root.barHeight
             hasDock: root.hasDock
             railThickness: root.railThickness
             innerRadius: root.innerRadius
             popout: frame.popout
+            banner: notificationBanner
+        }
+
+        FrameNotificationBanner {
+            id: notificationBanner
+            anchors.fill: parent
+            barHeight: root.barHeight
+            railThickness: root.railThickness
+            innerRadius: root.innerRadius
+            hasDock: root.hasDock
+            popout: frame.popout
+            requestedOpen: root.notice !== null
+            reducedMotion: CompositorClient.appearanceValues["hyprland.animations.enabled"] === false
+
+            // Retain the accepted text and corner until the last closing frame.
+            function rememberNotice() {
+                if (root.notice) {
+                    appName = root.notice.appName;
+                    summary = root.notice.summary;
+                    body = root.notice.body;
+                    attachment = root.notice.side;
+                } else if (progress === 0) {
+                    appName = "";
+                    summary = "";
+                    body = "";
+                }
+            }
+            Component.onCompleted: rememberNotice()
+            onProgressChanged: { if (progress === 0) rememberNotice(); }
+            Connections {
+                target: root
+                function onNoticeChanged() { notificationBanner.rememberNotice(); }
+            }
         }
 
         Loader {
@@ -87,6 +142,9 @@ Scope {
 
             sourceComponent: BarWidgetPopout {
                 connectedFrame: true
+                attachment: root.sourceBar.samplePlacement
+                bannerProgress: notificationBanner.progress
+                bannerSide: notificationBanner.attachment
                 railThickness: root.railThickness
                 innerRadius: root.innerRadius
                 hasDock: root.hasDock

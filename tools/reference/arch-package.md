@@ -52,6 +52,14 @@ keeps the notification active until closed, and the server default is five
 seconds. The helper exits if another provider owns the name. Its installation
 leaves the desktop’s current provider responsible for visible notifications.
 
+In an isolated HyprShelld session with the connected frame enabled, start the
+helper with the private broker’s address and pass that same address to Bard in
+`HYPRSHELLD_NOTIFICATION_BUS_ADDRESS`. Point the test application at that
+broker with `DBUS_SESSION_BUS_ADDRESS`. The frame displays the most recently
+delivered notification. New text for the same ID stays on its original output,
+and expiry or closure retracts the banner. Bard receives plain text directly
+from the provider while its frame renderer is active.
+
 The package owns its binaries, private helpers, QML modules, systemd user units,
 D-Bus activation files, desktop entry, schemas, defaults, and guides beneath
 `/usr`. It has no install-time service-start or compositor-reload hook. User

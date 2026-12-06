@@ -12,6 +12,22 @@ Shape {
     property int railThickness: FrameGeometry.railThickness
     property int innerRadius: FrameGeometry.innerRadius
     property BarWidgetPopout popout: null
+    property FrameNotificationBanner banner: null
+
+    readonly property string widgetSide: popout?.cornerAttached ? popout.attachment : "center"
+    readonly property rect widgetRect: popout?.connectedFrame ? popout.panelRect : Qt.rect(0, 0, 0, 0)
+    readonly property rect bannerRect: banner?.panelRect ?? Qt.rect(0, 0, 0, 0)
+    readonly property var opening: Outline.openingMetrics(width, height, barHeight, railThickness, innerRadius,
+        hasDock ? FrameGeometry.dockBodySize : 0, FrameGeometry.dockShoulderRadius)
+    readonly property var leftPanel: Outline.cornerPanel(widgetRect, widgetSide, bannerRect,
+        banner?.attachment, "left", opening)
+    readonly property var rightPanel: Outline.cornerPanel(widgetRect, widgetSide, bannerRect,
+        banner?.attachment, "right", opening)
+    readonly property var widgetContour: Outline.widgetContour(widgetRect, widgetSide,
+        popout?.shoulderRadius ?? 0, popout?.bottomRadius ?? 0,
+        widgetSide === "left" ? leftPanel : widgetSide === "right" ? rightPanel : null,
+        bannerRect.height > 0 && banner?.attachment === widgetSide,
+        banner?.belowOtherSlot && bannerRect.height > 0 ? bannerRect : null)
 
     ShapePath {
         fillColor: FrameGeometry.surfaceColor
@@ -22,8 +38,9 @@ Shape {
                 root.railThickness, root.innerRadius,
                 root.hasDock ? FrameGeometry.dockBodySize : 0,
                 FrameGeometry.dockShoulderRadius, FrameGeometry.dockCrestRadius, FrameGeometry.dockCutoutSize,
-                root.popout?.connectedFrame ? root.popout.panelRect : null,
-                root.popout?.shoulderRadius ?? 0, root.popout?.bottomRadius ?? 0)
+                root.widgetSide === "center" ? root.widgetRect : null,
+                root.popout?.shoulderRadius ?? 0, root.popout?.bottomRadius ?? 0, root.leftPanel, root.rightPanel,
+                root.widgetRect, root.banner?.belowOtherSlot ? root.bannerRect : null)
         }
     }
 }

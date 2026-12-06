@@ -12,6 +12,7 @@ Item {
     required property int railThickness
     required property int innerRadius
     property BarWidgetPopout popout: null
+    property FrameNotificationBanner banner: null
     required property int renderedBarHeight
     required property int borderWidth
     required property int cornerRadius
@@ -30,6 +31,7 @@ Item {
         railThickness: root.railThickness
         innerRadius: root.innerRadius
         popout: root.popout
+        banner: root.banner
         barHeight: root.renderedBarHeight
         hasDock: root.dockVisible
         scale: root.desktopScale

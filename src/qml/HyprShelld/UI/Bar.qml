@@ -12,11 +12,12 @@ Item {
     property Component startComponent
     property Component centerComponent
     property Component endComponent
+    property string auxiliaryPlacement: "right"
     property Component auxiliaryEndComponent
     readonly property rect auxiliaryEndRect: Qt.rect(
-        renderedBorderWidth + auxiliaryEndLoader.x,
-        renderedBorderWidth + auxiliaryEndLoader.y,
-        auxiliaryEndLoader.width, auxiliaryEndLoader.height)
+        renderedBorderWidth + auxiliaryLoader.x,
+        renderedBorderWidth + auxiliaryLoader.y,
+        auxiliaryLoader.width, auxiliaryLoader.height)
     property bool animationsEnabled: true
     property bool attachedToTopEdge: false
     property bool connectedFrameEnabled: false
@@ -85,7 +86,13 @@ Item {
     }
 
     Rectangle {
+        id: background
         objectName: "barBackground"
+        readonly property real leadingEdge: root.shellDegraded
+            ? healthIndicator.x + healthIndicator.width : brandLabel.x + brandLabel.width
+        readonly property bool sampleLeft: auxiliaryLoader.active && root.auxiliaryPlacement === "left"
+        readonly property bool sampleCenter: auxiliaryLoader.active && root.auxiliaryPlacement === "center"
+        readonly property real trailingEdge: sampleLeft || sampleCenter ? screenLabel.x : auxiliaryLoader.x
         anchors {
             fill: parent
             margins: root.renderedBorderWidth
@@ -142,18 +149,13 @@ Item {
             active: root.startComponent !== null
             visible: active && !root.failureNoticeVisible
             sourceComponent: root.startComponent
-            anchors {
-                left: root.shellDegraded
-                    ? healthIndicator.right
-                    : brandLabel.right
-                leftMargin: 10
-                verticalCenter: parent.verticalCenter
-            }
+            x: background.sampleLeft ? auxiliaryLoader.x + auxiliaryLoader.width + 10 : background.leadingEdge + 10
+            anchors.verticalCenter: parent.verticalCenter
             width: Math.min(
                 implicitWidth,
                 Math.max(
                     0,
-                    centerComponentLoader.x - 10 - x
+                    (background.sampleCenter ? auxiliaryLoader.x : centerComponentLoader.x) - 10 - x
                 )
             )
             height: parent.height
@@ -168,20 +170,13 @@ Item {
                 && implicitWidth > 0
                 && !root.failureNoticeVisible
             sourceComponent: root.centerComponent
-            anchors {
-                horizontalCenter: parent.horizontalCenter
-                verticalCenter: parent.verticalCenter
-            }
-            width: Math.min(
-                implicitWidth,
-                Math.max(
-                    0,
-                    2 * Math.min(
-                        parent.width / 2 - startComponentLoader.x - 10,
-                        auxiliaryEndLoader.x - 10 - parent.width / 2
-                    )
-                )
-            )
+            x: background.sampleCenter ? auxiliaryLoader.x + auxiliaryLoader.width + 10 : (parent.width - width) / 2
+            anchors.verticalCenter: parent.verticalCenter
+            readonly property real spaceAroundCenter: 2 * Math.min(
+                parent.width / 2 - startComponentLoader.x - 10,
+                background.trailingEdge - 10 - parent.width / 2)
+            width: Math.min(implicitWidth, Math.max(0, background.sampleCenter
+                ? background.trailingEdge - 10 - x : spaceAroundCenter))
             height: parent.height
         }
 
@@ -192,16 +187,13 @@ Item {
             active: root.endComponent !== null
             visible: active && !root.failureNoticeVisible
             sourceComponent: root.endComponent
-            anchors {
-                right: auxiliaryEndLoader.left
-                rightMargin: 10
-                verticalCenter: parent.verticalCenter
-            }
+            x: background.trailingEdge - 10 - width
+            anchors.verticalCenter: parent.verticalCenter
             width: Math.min(
                 implicitWidth,
                 Math.max(
                     0,
-                    auxiliaryEndLoader.x - 10
+                    background.trailingEdge - 10
                         - (centerComponentLoader.x
                             + centerComponentLoader.width + 10)
                 )
@@ -210,17 +202,18 @@ Item {
         }
 
         Loader {
-            id: auxiliaryEndLoader
+            id: auxiliaryLoader
 
             active: root.auxiliaryEndComponent !== null
             visible: active && !root.failureNoticeVisible
             sourceComponent: root.auxiliaryEndComponent
-            anchors {
-                right: screenLabel.left
-                rightMargin: active ? 10 : 0
-                verticalCenter: parent.verticalCenter
-            }
-            width: active ? Math.min(implicitWidth, Math.max(0, screenLabel.x - parent.width / 2 - 20)) : 0
+            x: background.sampleLeft ? background.leadingEdge + 10
+                : background.sampleCenter ? (parent.width - width) / 2 : screenLabel.x - width - (active ? 10 : 0)
+            anchors.verticalCenter: parent.verticalCenter
+            readonly property real leftRoom: parent.width / 2 - background.leadingEdge - 20
+            readonly property real rightRoom: screenLabel.x - parent.width / 2 - 20
+            width: active ? Math.min(implicitWidth, Math.max(0, background.sampleLeft ? leftRoom
+                : background.sampleCenter ? 2 * Math.min(leftRoom, rightRoom) : rightRoom)) : 0
             height: parent.height
         }
 

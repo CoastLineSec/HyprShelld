@@ -379,6 +379,7 @@ Page {
                     railThickness: root.railThickness
                     innerRadius: root.innerRadius
                     dockVisible: previewLayout.currentValue !== "bar" && root.dockVisible
+                    samplePlacement: previewPosition.currentValue ?? "right"
                     sampleAvailable: connectedFrameEnabled || previewLayout.currentValue === "bar" || !root.dockEnabled
                     attachmentMode: root.barAttachmentMode
                     maximizedWindow: root.previewMaximized
@@ -481,6 +482,38 @@ Page {
                                 font.pixelSize: 12
                             }
                         }
+                    }
+                }
+
+                GridLayout {
+                    id: previewOptions
+                    visible: barPreview.connectedFrameEnabled
+                    Layout.fillWidth: true
+                    columns: width < 400 ? 2 : 3
+                    columnSpacing: 10
+
+                    Label {
+                        text: qsTr("Preview widget position")
+                        color: root.palette.text
+                    }
+                    ComboBox {
+                        id: previewPosition
+                        objectName: "previewWidgetPosition"
+                        Accessible.name: qsTr("Preview widget position")
+                        textRole: "label"
+                        valueRole: "side"
+                        currentIndex: 2
+                        model: [
+                            { label: qsTr("Left"), side: "left" },
+                            { label: qsTr("Center"), side: "center" },
+                            { label: qsTr("Right"), side: "right" }
+                        ]
+                    }
+                    Button {
+                        objectName: "previewFrameNotification"
+                        Layout.columnSpan: previewOptions.columns === 2 ? 2 : 1
+                        text: barPreview.notificationOpen ? qsTr("Hide notification") : qsTr("Preview notification")
+                        onClicked: barPreview.toggleNotification()
                     }
                 }
 
