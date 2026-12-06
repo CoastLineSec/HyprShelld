@@ -30,6 +30,18 @@ control: 12/24-hour format, region, 12-hour leading zero and AM/PM, and
 **Show seconds**. These controls stay together on the Time page; the Bar preview
 reflects the saved choices. See the [Time guide](time.md).
 
+## Reorder bar widgets
+
+Open **Settings → Bar → Widget order**. Under **Start**, **Center** or
+**End**, choose **Earlier** or **Later** beside a widget. The preview and the
+bar on each selected display update when the change saves. The order returns
+when Bard restarts.
+
+Disabled widgets keep their saved positions. Moving an enabled widget skips
+those slots. To enable a widget again, open **Settings → Components → Bar Widgets**.
+A missing or changed package makes its saved bar layout read-only until the
+component is restored or reviewed.
+
 ## Read active notifications
 
 Click the bell on any display to open the center there. A dot on the bell
