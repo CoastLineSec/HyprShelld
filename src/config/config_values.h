@@ -16,6 +16,14 @@ inline constexpr unsigned int defaultFrameRailThickness = 16U;
   return thickness >= minimumFrameRailThickness && thickness <= maximumFrameRailThickness;
 }
 
+inline constexpr unsigned int minimumFrameInnerRadius = 0U;
+inline constexpr unsigned int maximumFrameInnerRadius = 100U;
+inline constexpr unsigned int defaultFrameInnerRadius = 23U;
+
+[[nodiscard]] inline constexpr bool isValidFrameInnerRadius(qint64 radius) {
+  return radius >= minimumFrameInnerRadius && radius <= maximumFrameInnerRadius;
+}
+
 inline const QString automaticBarAttachmentMode = QStringLiteral("automatic");
 inline const QString alwaysAttachedBarMode = QStringLiteral("always-attached");
 

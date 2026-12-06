@@ -36,6 +36,11 @@ class ConfigClient final : public QObject {
   Q_PROPERTY(uint minimumFrameRailThickness READ minimumFrameRailThickness CONSTANT)
   Q_PROPERTY(uint maximumFrameRailThickness READ maximumFrameRailThickness CONSTANT)
   Q_PROPERTY(uint defaultFrameRailThickness READ defaultFrameRailThickness CONSTANT)
+  Q_PROPERTY(uint frameInnerRadius READ frameInnerRadius NOTIFY frameInnerRadiusChanged)
+  Q_PROPERTY(bool frameInnerRadiusSupported READ frameInnerRadiusSupported NOTIFY frameInnerRadiusSupportChanged)
+  Q_PROPERTY(uint minimumFrameInnerRadius READ minimumFrameInnerRadius CONSTANT)
+  Q_PROPERTY(uint maximumFrameInnerRadius READ maximumFrameInnerRadius CONSTANT)
+  Q_PROPERTY(uint defaultFrameInnerRadius READ defaultFrameInnerRadius CONSTANT)
   Q_PROPERTY(QString barAttachmentMode READ barAttachmentMode NOTIFY barAttachmentModeChanged)
   Q_PROPERTY(bool barAttachmentModeSupported READ barAttachmentModeSupported NOTIFY barAttachmentModeSupportChanged)
   Q_PROPERTY(bool shellBorderEnabled READ shellBorderEnabled NOTIFY
@@ -237,6 +242,11 @@ public:
   [[nodiscard]] uint minimumFrameRailThickness() const;
   [[nodiscard]] uint maximumFrameRailThickness() const;
   [[nodiscard]] uint defaultFrameRailThickness() const;
+  [[nodiscard]] uint frameInnerRadius() const;
+  [[nodiscard]] bool frameInnerRadiusSupported() const;
+  [[nodiscard]] uint minimumFrameInnerRadius() const;
+  [[nodiscard]] uint maximumFrameInnerRadius() const;
+  [[nodiscard]] uint defaultFrameInnerRadius() const;
   [[nodiscard]] QString barAttachmentMode() const;
   [[nodiscard]] bool barAttachmentModeSupported() const;
   [[nodiscard]] bool shellBorderEnabled() const;
@@ -355,6 +365,8 @@ public:
   Q_INVOKABLE void resetConnectedFrameEnabled();
   Q_INVOKABLE void setFrameRailThickness(uint thickness);
   Q_INVOKABLE void resetFrameRailThickness();
+  Q_INVOKABLE void setFrameInnerRadius(uint radius);
+  Q_INVOKABLE void resetFrameInnerRadius();
   Q_INVOKABLE void setBarAttachmentMode(const QString &mode);
   Q_INVOKABLE void resetBarAttachmentMode();
   Q_INVOKABLE void setSharedBorder(bool enabled, uint width, uint radius,
@@ -428,6 +440,8 @@ signals:
   void connectedFrameSupportChanged();
   void frameRailThicknessChanged();
   void frameRailThicknessSupportChanged();
+  void frameInnerRadiusChanged();
+  void frameInnerRadiusSupportChanged();
   void barAttachmentModeChanged();
   void barAttachmentModeSupportChanged();
   void sharedBorderChanged();
@@ -508,6 +522,8 @@ private:
   bool connectedFrameSupported_ = false;
   uint frameRailThickness_;
   bool frameRailThicknessSupported_ = false;
+  uint frameInnerRadius_;
+  bool frameInnerRadiusSupported_ = false;
   QString barAttachmentMode_;
   bool barAttachmentModeSupported_ = false;
   bool shellBorderEnabled_ = true;

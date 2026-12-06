@@ -10,6 +10,7 @@ Item {
     required property bool dockVisible
     required property real desktopScale
     required property int railThickness
+    required property int innerRadius
     required property int renderedBarHeight
     required property int borderWidth
     required property int cornerRadius
@@ -26,6 +27,7 @@ Item {
         width: root.desktopScale > 0 ? root.width / root.desktopScale : 0
         height: root.desktopScale > 0 ? root.height / root.desktopScale : 0
         railThickness: root.railThickness
+        innerRadius: root.innerRadius
         barHeight: root.renderedBarHeight
         hasDock: root.dockVisible
         scale: root.desktopScale

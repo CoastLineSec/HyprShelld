@@ -291,6 +291,13 @@ restores 16. Both return the resulting revision and preserve the saved layout
 and dock choices. An out-of-range write returns `InvalidFrameRailThickness`.
 A write of the current value keeps the revision and emits no change signal.
 
+`FrameInnerRadius` sets the inner corner radius in logical pixels from 0
+(square corners) through 100. `SetFrameInnerRadius` persists the preference.
+`ResetFrameInnerRadius` restores 23. Both return the resulting revision.
+Writing the current radius preserves the revision and emits no change signal.
+Out-of-range writes return `InvalidFrameInnerRadius`. This preference changes
+only the frame contour and preserves the rail thickness and window work area.
+
 `BarAttachmentMode` accepts `automatic` and `always-attached`.
 `SetBarAttachmentMode` persists a change and `ResetBarAttachmentMode` restores
 `automatic`. The bar applies the mode independently of managed Hyprland gaps.
@@ -401,7 +408,7 @@ media metadata is enabled. Matched excerpts are valid only when at least one
 extracted source is enabled.
 `ResetSearchFilesystem` restores both baseline and advanced defaults.
 
-The current snapshot format is version 22. Valid version-1 through version-21
+The current snapshot format is version 23. Valid version-1 through version-22
 snapshots migrate during loading without incrementing their revision. Version 1
 receives the established border migration; later versions retain their complete
 border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing
@@ -439,6 +446,8 @@ Version 21 adds the boolean `connectedFrameEnabled`. Earlier profiles start
 with the frame off and keep the saved dock and bar placement choices.
 Version 22 adds the integer `frameRailThickness`. Earlier profiles retain
 the original 16-pixel rails, their saved layout and their revision.
+Version 23 adds the integer `frameInnerRadius`. Earlier profiles load with
+a 23-pixel radius and retain their rail thickness and exact revision.
 
 The active snapshot follows the XDG base directories at
 `$XDG_CONFIG_HOME/hyprshelld/settings.json`, normally

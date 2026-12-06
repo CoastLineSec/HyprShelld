@@ -89,9 +89,15 @@ display, or use the arrow keys to adjust one pixel at a time. If the rail
 is thicker than the bar, it extends below the bar. The dock stays joined
 to the bottom rail as it moves.
 
-Reset beside **Rail thickness** restores 16 pixels. Reset beside **Connected
-frame** switches the frame off and restores your bar placement and dock
-visibility. Turning the frame back on uses your saved thickness.
+Use **Inner corner radius** to shape the four corners of the desktop opening.
+Choose 0 for square corners or increase it up to 100 logical pixels. The
+curve fits the space available on each display. Tiled windows keep their
+position and size while you adjust it.
+
+Each dimension has its own **Reset**. Rail thickness returns to 16 pixels
+and inner corner radius to 23. Reset beside **Connected frame** switches
+the frame off and restores your bar placement and dock visibility. Turning
+the frame back on uses both saved dimensions.
 
 ## Hyprland configuration
 

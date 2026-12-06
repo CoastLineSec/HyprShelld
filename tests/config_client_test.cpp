@@ -150,6 +150,78 @@ private slots:
     QCOMPARE(changes.count(), 2);
   }
 
+  void frameInnerRadiusValidatesPersistsZeroAndResetsIndependently() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.frameInnerRadiusSupported());
+    QCOMPARE(client.frameInnerRadius(), 23U);
+    QCOMPARE(client.minimumFrameInnerRadius(), 0U);
+    QCOMPARE(client.maximumFrameInnerRadius(), 100U);
+    QCOMPARE(client.defaultFrameInnerRadius(), 23U);
+    client.setFrameRailThickness(66);
+    QTRY_VERIFY(!client.busy());
+    QTRY_COMPARE(client.frameRailThickness(), 66U);
+    QSignalSpy changes(&client, &HyprShelld::ConfigClient::frameInnerRadiusChanged);
+    client.setFrameInnerRadius(100);
+    QTRY_VERIFY(!client.busy());
+    QTRY_COMPARE(client.frameInnerRadius(), 100U);
+    client.setFrameInnerRadius(0);
+    QTRY_VERIFY(!client.busy());
+    QTRY_COMPARE(client.frameInnerRadius(), 0U);
+    client.setFrameInnerRadius(101);
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidFrameInnerRadius"));
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("frame-inner-radius"));
+    client.setFrameInnerRadius(0);
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(changes.count(), 2);
+    QCOMPARE(client.revision(), 3ULL);
+    stopService();
+    QTRY_VERIFY(!client.frameInnerRadiusSupported());
+    QCOMPARE(client.frameInnerRadius(), 0U);
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(client.frameInnerRadiusSupported());
+    QCOMPARE(client.frameInnerRadius(), 0U);
+    client.resetFrameInnerRadius();
+    QTRY_VERIFY(!client.busy());
+    QTRY_COMPARE(client.frameInnerRadius(), 23U);
+    client.resetFrameInnerRadius();
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.revision(), 4ULL);
+    QCOMPARE(changes.count(), 3);
+    QCOMPARE(client.frameRailThickness(), 66U);
+    QVERIFY(!client.connectedFrameEnabled());
+    QVERIFY(!client.dockEnabled());
+  }
+
+  void olderServiceKeepsFrameAndRailAvailableWithoutRadius() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QDBusInterface properties(busName, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"), bus_);
+    const QDBusReply<QVariantMap> snapshot = properties.call(QStringLiteral("GetAll"), interfaceName);
+    QVERIFY(snapshot.isValid());
+    auto previous = snapshot.value();
+    previous.insert(QStringLiteral("FrameRailThickness"), 66U);
+    previous.remove(QStringLiteral("FrameInnerRadius"));
+    previous.insert(QStringLiteral("ConnectedFrameEnabled"), true);
+    stopService();
+    LegacyTimePropertiesFixture fixture(bus_, previous);
+    QVERIFY(fixture.start());
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.connectedFrameSupported());
+    QVERIFY(client.connectedFrameEnabled());
+    QVERIFY(client.frameRailThicknessSupported());
+    QCOMPARE(client.frameRailThickness(), 66U);
+    QVERIFY(!client.frameInnerRadiusSupported());
+    QCOMPARE(client.frameInnerRadius(), 23U);
+    client.setFrameInnerRadius(0);
+    client.resetFrameInnerRadius();
+    QVERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"));
+    QCOMPARE(fixture.unexpectedCalls, 0);
+  }
+
   void railThicknessValidatesEndpointsPersistsAndResetsIndependently() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -202,6 +274,7 @@ private slots:
     QVERIFY(snapshot.isValid());
     auto previous = snapshot.value();
     previous.remove(QStringLiteral("FrameRailThickness"));
+    previous.remove(QStringLiteral("FrameInnerRadius"));
     previous.insert(QStringLiteral("ConnectedFrameEnabled"), true);
     stopService();
     LegacyTimePropertiesFixture fixture(bus_, previous);
@@ -369,7 +442,7 @@ private slots:
                            QStringLiteral("TimeShowSeconds"), QStringLiteral("LockLoginSettingsJson"),
                            QStringLiteral("IdleLockSettingsJson"), QStringLiteral("BarAttachmentMode"),
                            QStringLiteral("DockEnabled"), QStringLiteral("ConnectedFrameEnabled"),
-                           QStringLiteral("FrameRailThickness")})
+                           QStringLiteral("FrameRailThickness"), QStringLiteral("FrameInnerRadius")})
       oldProperties.remove(key);
     stopService();
     LegacyTimePropertiesFixture fixture(bus_, oldProperties);
@@ -422,6 +495,10 @@ private slots:
     QTest::newRow("rail-out-of-range") << QVariantMap{{"FrameRailThickness", 101U}, {"Revision", qulonglong(1)}};
     QTest::newRow("rail-no-revision") << QVariantMap{{"FrameRailThickness", 40U}};
     QTest::newRow("rail-reused-revision") << QVariantMap{{"FrameRailThickness", 40U}, {"Revision", qulonglong(0)}};
+    QTest::newRow("radius-wrong-type") << QVariantMap{{"FrameInnerRadius", 20}, {"Revision", qulonglong(1)}};
+    QTest::newRow("radius-out-of-range") << QVariantMap{{"FrameInnerRadius", 101U}, {"Revision", qulonglong(1)}};
+    QTest::newRow("radius-no-revision") << QVariantMap{{"FrameInnerRadius", 0U}};
+    QTest::newRow("radius-reused-revision") << QVariantMap{{"FrameInnerRadius", 0U}, {"Revision", qulonglong(0)}};
     QTest::newRow("frame-wrong-type") << QVariantMap{{"ConnectedFrameEnabled", "false"}, {"Revision", qulonglong(1)}};
     QTest::newRow("frame-no-revision") << QVariantMap{{"ConnectedFrameEnabled", true}};
     QTest::newRow("frame-reused-revision") << QVariantMap{{"ConnectedFrameEnabled", true}, {"Revision", qulonglong(0)}};
@@ -446,6 +523,7 @@ private slots:
     QVERIFY(!client.timeShowSeconds());
     QCOMPARE(client.lockLoginSettings(), layout);
     QCOMPARE(client.frameRailThickness(), 16U);
+    QCOMPARE(client.frameInnerRadius(), 23U);
     QVERIFY(!client.connectedFrameEnabled());
     QCOMPARE(client.revision(), 0ULL);
     QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);

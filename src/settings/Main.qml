@@ -2539,6 +2539,7 @@ ApplicationWindow {
 
                     connectedFrameEnabled: ConfigClient.connectedFrameEnabled
                     railThickness: ConfigClient.frameRailThickness
+                    innerRadius: ConfigClient.frameInnerRadius
                     dockVisible: root.previewDockVisible
                     barAttachmentMode: ConfigClient.barAttachmentMode
                     barAttachmentModeSupported: ConfigClient.barAttachmentModeSupported
@@ -3564,6 +3565,14 @@ ApplicationWindow {
 
                 DesktopLayoutSettingsPage {
                     framePage: root.currentPage === "frame"
+                    minimumInnerRadius: ConfigClient.minimumFrameInnerRadius
+                    maximumInnerRadius: ConfigClient.maximumFrameInnerRadius
+                    defaultInnerRadius: ConfigClient.defaultFrameInnerRadius
+                    innerRadiusSupported: ConfigClient.frameInnerRadiusSupported
+                    innerRadiusError: ConfigClient.lastErrorOperation === "frame-inner-radius"
+                        ? ConfigClient.lastErrorMessage : ""
+                    onInnerRadiusRequested: radius => ConfigClient.setFrameInnerRadius(radius)
+                    onInnerRadiusResetRequested: ConfigClient.resetFrameInnerRadius()
                     minimumRailThickness: ConfigClient.minimumFrameRailThickness
                     maximumRailThickness: ConfigClient.maximumFrameRailThickness
                     defaultRailThickness: ConfigClient.defaultFrameRailThickness
@@ -3575,6 +3584,7 @@ ApplicationWindow {
                     dockEnabled: ConfigClient.dockEnabled
                     connectedFrameEnabled: ConfigClient.connectedFrameEnabled
                     railThickness: ConfigClient.frameRailThickness
+                    innerRadius: ConfigClient.frameInnerRadius
                     dockVisible: root.previewDockVisible
                     serviceAvailable: ConfigClient.available
                     preferenceSupported: framePage ? ConfigClient.connectedFrameSupported : ConfigClient.dockSupported

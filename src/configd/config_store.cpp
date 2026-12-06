@@ -21,7 +21,8 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 22;
+constexpr auto formatVersion = 23;
+constexpr auto frameRailFormatVersion = 22;
 constexpr auto connectedFrameFormatVersion = 21;
 constexpr auto dockFormatVersion = 20;
 constexpr auto barAttachmentFormatVersion = 19;
@@ -159,6 +160,7 @@ QByteArray serialize(
   object.insert(QStringLiteral("dockEnabled"), state.dockEnabled);
   object.insert(QStringLiteral("connectedFrameEnabled"), state.connectedFrameEnabled);
   object.insert(QStringLiteral("frameRailThickness"), static_cast<int>(state.frameRailThickness));
+  object.insert(QStringLiteral("frameInnerRadius"), static_cast<int>(state.frameInnerRadius));
   object.insert(QStringLiteral("shellBorderEnabled"), state.shellBorderEnabled);
   object.insert(QStringLiteral("shellBorderWidth"),
                 static_cast<qint64>(state.shellBorderWidth));
@@ -599,7 +601,7 @@ ReadResult readSnapshot(const QString &path) {
       version != wallpaperRotationFormatVersion && version != timePreferencesFormatVersion &&
       version != lockLoginFormatVersion && version != idleLockFormatVersion &&
       version != barAttachmentFormatVersion && version != dockFormatVersion &&
-      version != connectedFrameFormatVersion && version != formatVersion) {
+      version != connectedFrameFormatVersion && version != frameRailFormatVersion && version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -702,13 +704,21 @@ ReadResult readSnapshot(const QString &path) {
     }
     state.connectedFrameEnabled = enabled.toBool();
   }
-  if (version >= formatVersion) {
+  if (version >= frameRailFormatVersion) {
     const auto thickness = object.value(QStringLiteral("frameRailThickness")).toInteger(-1);
     if (!ConfigValues::isValidFrameRailThickness(thickness)) {
       return {.status = FileStatus::Damaged,
               .error = QStringLiteral("Invalid frame rail thickness in %1").arg(path)};
     }
     state.frameRailThickness = static_cast<quint32>(thickness);
+  }
+  if (version >= formatVersion) {
+    const auto radius = object.value(QStringLiteral("frameInnerRadius")).toInteger(-1);
+    if (!ConfigValues::isValidFrameInnerRadius(radius)) {
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid frame inner corner radius in %1").arg(path)};
+    }
+    state.frameInnerRadius = static_cast<quint32>(radius);
   }
   state.barHeight = static_cast<quint32>(height);
   if (version == legacyFormatVersion) {
@@ -1112,6 +1122,11 @@ bool ConfigStore::persist(
   if (!ConfigValues::isValidFrameRailThickness(current.frameRailThickness) ||
       !ConfigValues::isValidFrameRailThickness(next.frameRailThickness)) {
     error = QStringLiteral("Invalid frame rail thickness");
+    return false;
+  }
+  if (!ConfigValues::isValidFrameInnerRadius(current.frameInnerRadius) ||
+      !ConfigValues::isValidFrameInnerRadius(next.frameInnerRadius)) {
+    error = QStringLiteral("Invalid frame inner corner radius");
     return false;
   }
   if (!ConfigValues::isValidBarAttachmentMode(current.barAttachmentMode) ||

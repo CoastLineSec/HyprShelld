@@ -258,6 +258,7 @@ ShellRoot {
                     targetScreen: barSurface.screen
                     barHeight: barSurface.implicitHeight
                     railThickness: ConfigClient.frameRailThickness
+                    innerRadius: ConfigClient.frameInnerRadius
                     hasDock: !!root.frameDocks && root.frameDocks.outputs.includes(barSurface.outputName)
                 }
             }
