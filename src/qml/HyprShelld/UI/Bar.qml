@@ -12,6 +12,11 @@ Item {
     property Component startComponent
     property Component centerComponent
     property Component endComponent
+    property Component auxiliaryEndComponent
+    readonly property rect auxiliaryEndRect: Qt.rect(
+        renderedBorderWidth + auxiliaryEndLoader.x,
+        renderedBorderWidth + auxiliaryEndLoader.y,
+        auxiliaryEndLoader.width, auxiliaryEndLoader.height)
     property bool animationsEnabled: true
     property bool attachedToTopEdge: false
     property bool connectedFrameEnabled: false
@@ -173,7 +178,7 @@ Item {
                     0,
                     2 * Math.min(
                         parent.width / 2 - startComponentLoader.x - 10,
-                        screenLabel.x - 10 - parent.width / 2
+                        auxiliaryEndLoader.x - 10 - parent.width / 2
                     )
                 )
             )
@@ -188,7 +193,7 @@ Item {
             visible: active && !root.failureNoticeVisible
             sourceComponent: root.endComponent
             anchors {
-                right: screenLabel.left
+                right: auxiliaryEndLoader.left
                 rightMargin: 10
                 verticalCenter: parent.verticalCenter
             }
@@ -196,11 +201,26 @@ Item {
                 implicitWidth,
                 Math.max(
                     0,
-                    screenLabel.x - 10
+                    auxiliaryEndLoader.x - 10
                         - (centerComponentLoader.x
                             + centerComponentLoader.width + 10)
                 )
             )
+            height: parent.height
+        }
+
+        Loader {
+            id: auxiliaryEndLoader
+
+            active: root.auxiliaryEndComponent !== null
+            visible: active && !root.failureNoticeVisible
+            sourceComponent: root.auxiliaryEndComponent
+            anchors {
+                right: screenLabel.left
+                rightMargin: active ? 10 : 0
+                verticalCenter: parent.verticalCenter
+            }
+            width: active ? Math.min(implicitWidth, Math.max(0, screenLabel.x - parent.width / 2 - 20)) : 0
             height: parent.height
         }
 

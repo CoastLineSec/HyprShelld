@@ -2541,6 +2541,8 @@ ApplicationWindow {
                     railThickness: ConfigClient.frameRailThickness
                     innerRadius: ConfigClient.frameInnerRadius
                     dockVisible: root.previewDockVisible
+                    dockEnabled: ConfigClient.dockEnabled
+                    previewAnimationsEnabled: CompositorClient.appearanceValues["hyprland.animations.enabled"] !== false
                     barAttachmentMode: ConfigClient.barAttachmentMode
                     barAttachmentModeSupported: ConfigClient.barAttachmentModeSupported
                     barHeight: ConfigClient.barHeight

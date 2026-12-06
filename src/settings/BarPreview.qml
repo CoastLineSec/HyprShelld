@@ -34,6 +34,45 @@ Control {
     property bool adjusting: false
     property bool animationsEnabled: true
 
+    required property bool sampleAvailable
+    property bool sampleOpen: false
+    property Item sampleTrigger: null
+
+    function closeSample() {
+        sampleOpen = false;
+        if (sampleTrigger && sampleTrigger.visible)
+            sampleTrigger.forceActiveFocus(Qt.OtherFocusReason);
+    }
+
+    function clearSample() {
+        sampleOpen = false;
+        if (samplePopout)
+            samplePopout.resetMotion();
+    }
+
+    onSampleAvailableChanged: { if (!sampleAvailable) clearSample(); }
+    onVisibleChanged: { if (!visible) clearSample(); }
+    Keys.onEscapePressed: event => {
+        event.accepted = root.sampleOpen;
+        if (event.accepted)
+            root.closeSample();
+    }
+
+    Component {
+        id: sampleButtonComponent
+
+        BarSampleButton {
+            id: sampleButton
+
+            objectName: "previewWidgetButton"
+            selected: root.sampleOpen
+            onClicked: {
+                root.sampleTrigger = sampleButton;
+                root.sampleOpen = !root.sampleOpen;
+            }
+        }
+    }
+
     Component {
         id: previewWorkspaceComponent
 
@@ -180,7 +219,8 @@ Control {
 
     implicitHeight: 286
     padding: 14
-    Accessible.ignored: true
+    Accessible.role: Accessible.Grouping
+    Accessible.name: qsTr("Desktop preview")
 
     background: Rectangle {
         color: root.palette.base
@@ -274,6 +314,7 @@ Control {
                     shellBorderEnabled: root.shellBorderEnabled
                     shellBorderWidth: root.shellBorderWidth
                     shellBorderRadius: root.shellBorderRadius
+                    auxiliaryEndComponent: root.sampleAvailable ? sampleButtonComponent : null
                     centerComponent: root.timeComponentEnabled ? previewTimeComponent : null
                     screenName: qsTr("Preview")
                     configurationAvailable: root.configurationAvailable
@@ -317,7 +358,8 @@ Control {
             Text {
                 font.family: ShellTheme.fontFamily
                 anchors {
-                    right: reservedBoundary.right
+                    left: samplePopout.progress > 0 ? reservedBoundary.left : undefined
+                    right: samplePopout.progress > 0 ? undefined : reservedBoundary.right
                     top: reservedBoundary.bottom
                     topMargin: 5
                 }
@@ -435,6 +477,25 @@ Control {
                 renderedBarHeight: previewBar.implicitHeight
                 borderWidth: previewBar.renderedBorderWidth
                 cornerRadius: root.shellBorderRadius
+            }
+
+            BarWidgetPopout {
+                id: samplePopout
+                objectName: "previewWidgetPopout"
+
+                // Work in the same logical coordinates as the miniature bar.
+                x: barFrame.x
+                y: barFrame.y
+                width: barFrame.width
+                height: barFrame.scale > 0 ? (parent.height - y) / barFrame.scale : 0
+                scale: barFrame.scale
+                transformOrigin: Item.TopLeft
+                anchorX: previewBar.auxiliaryEndRect.x + previewBar.auxiliaryEndRect.width / 2
+                anchorWidth: previewBar.auxiliaryEndRect.width
+                barEdgeY: previewBar.height
+                requestedOpen: root.sampleOpen && root.sampleAvailable
+                reducedMotion: !root.animationsEnabled
+                onDismissRequested: root.closeSample()
             }
         }
     }

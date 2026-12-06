@@ -32,6 +32,9 @@ qt_add_qml_module(
         TimeWidget.qml
         ColorPicker.qml
         Bar.qml
+        BarSampleButton.qml
+        BarWidgetPopout.qml
+        WidgetPopoutSample.qml
         BarHeightControl.qml
         LauncherButton.qml
         LauncherActionDrawer.qml
