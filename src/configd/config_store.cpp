@@ -21,7 +21,8 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 25;
+constexpr auto formatVersion = 26;
+constexpr auto lockPrivacyFormatVersion = 25;
 constexpr auto notificationHistoryFormatVersion = 24;
 constexpr auto frameRadiusFormatVersion = 23;
 constexpr auto frameRailFormatVersion = 22;
@@ -158,6 +159,7 @@ QByteArray serialize(
   object.insert(QStringLiteral("revision"), QString::number(state.revision));
   object.insert(QStringLiteral("barHeight"),
                 static_cast<qint64>(state.barHeight));
+  object.insert(QStringLiteral("standaloneBarOutput"), state.standaloneBarOutput);
   object.insert(QStringLiteral("barAttachmentMode"), state.barAttachmentMode);
   object.insert(QStringLiteral("dockEnabled"), state.dockEnabled);
   object.insert(QStringLiteral("notificationHistoryEnabled"), state.notificationHistoryEnabled);
@@ -607,7 +609,7 @@ ReadResult readSnapshot(const QString &path) {
       version != barAttachmentFormatVersion && version != dockFormatVersion &&
       version != connectedFrameFormatVersion && version != frameRailFormatVersion &&
       version != frameRadiusFormatVersion && version != notificationHistoryFormatVersion &&
-      version != formatVersion) {
+      version != lockPrivacyFormatVersion && version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -735,6 +737,14 @@ ReadResult readSnapshot(const QString &path) {
     state.notificationHistoryEnabled = history.toBool();
   }
   if (version >= formatVersion) {
+    const auto output = object.value(QStringLiteral("standaloneBarOutput"));
+    if (!output.isString() || (!output.toString().isEmpty() && !WallpaperSettings::isValidConnector(output.toString()))) {
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid standalone bar output in %1").arg(path)};
+    }
+    state.standaloneBarOutput = output.toString();
+  }
+  if (version >= lockPrivacyFormatVersion) {
     const auto privacy = object.value(QStringLiteral("hideLockScreenNotifications"));
     if (!privacy.isBool()) {
       return {.status = FileStatus::Damaged,
@@ -1151,6 +1161,11 @@ bool ConfigStore::persist(
     error = QStringLiteral("Invalid frame inner corner radius");
     return false;
   }
+  if ((!current.standaloneBarOutput.isEmpty() && !WallpaperSettings::isValidConnector(current.standaloneBarOutput)) ||
+      (!next.standaloneBarOutput.isEmpty() && !WallpaperSettings::isValidConnector(next.standaloneBarOutput))) {
+    error = QStringLiteral("Invalid standalone bar output");
+    return false;
+  }
   if (!ConfigValues::isValidBarAttachmentMode(current.barAttachmentMode) ||
       !ConfigValues::isValidBarAttachmentMode(next.barAttachmentMode)) {
     error = QStringLiteral("Invalid bar attachment mode");
@@ -1223,6 +1238,10 @@ bool ConfigStore::persist(
 
 bool ConfigStore::retireLegacyWorkspaceSettings(const ConfigState &state,
                                                 QString &error) const {
+  if (!state.standaloneBarOutput.isEmpty() && !WallpaperSettings::isValidConnector(state.standaloneBarOutput)) {
+    error = QStringLiteral("Invalid standalone bar output");
+    return false;
+  }
   if (!ConfigValues::isValidBarAttachmentMode(state.barAttachmentMode)) {
     error = QStringLiteral("Invalid bar attachment mode");
     return false;

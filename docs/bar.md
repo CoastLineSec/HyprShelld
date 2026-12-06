@@ -2,8 +2,7 @@
 
 [User guide](index.md) · [Settings basics](settings.md)
 
-The bar gives each active display its own workspace switcher and a quick way
-to open Searchd. Use **Settings → Bar** to adjust its placement, size, spacing, border,
+The bar shows the workspaces on its display and provides a quick way to open Searchd. Use **Settings → Bar** to adjust its placement, size, spacing, border,
 and workspace indicators. You can save these shell preferences without letting
 HyprShelld manage your Hyprland configuration.
 
@@ -14,7 +13,7 @@ Its **Maximized** switch shows how the selected placement looks with a maximized
 
 ## What the bar shows
 
-The bar appears at the top of every active display. It shows configuration
+By default, the bar appears at the top of every active display. It shows configuration
 availability, the enabled **Launcher** button and **Workspace Switcher**,
 the independent **Time** widget, the **Notifications** bell and the display name.
 By default, Time sits in the center and the bell sits on the right. The
@@ -31,6 +30,21 @@ control: 12/24-hour format, region, 12-hour leading zero and AM/PM, and
 **Show seconds**. These controls stay together on the Time page; the Bar preview
 reflects the saved choices. See the [Time guide](time.md).
 
+## Choose which display shows the standalone bar
+
+Open **Settings → Bar → Standalone bar display**. Leave **All displays**
+selected to show the bar everywhere, or choose a connector such as **DP-2**.
+Windows on the other displays regain the space the bar reserved. The Desktop
+preview shows how the choice affects the display containing Settings.
+
+When the selected display disconnects, Settings marks it **disconnected**.
+Bard keeps the choice and restores the bar when that connector returns.
+Choose **All displays** or **Reset** to show the bar everywhere again.
+
+This setting also applies when the standalone dock is visible. The dock keeps
+its own placement. Turning on **Connected frame** gives every display its
+frame and top bar. Turning it off restores the standalone bar selection.
+
 ## Reorder bar widgets
 
 Open **Settings → Bar → Widget order**. Beside a widget, choose **Start**,
@@ -46,7 +60,7 @@ component is restored or reviewed.
 
 ## Read active notifications
 
-Click the bell on any display to open the center there. A dot on the bell
+Click the bell on a display with a bar to open the center there. A dot on the bell
 means at least one notification is active. New arrivals appear first. When an
 application updates a notification, its text changes in place. Use the × on
 an item to dismiss it, or press Escape to close the center and keep the item.
@@ -93,7 +107,7 @@ of your displays. The choice saves automatically and applies to every bar.
 
 - **Automatic** uses the saved floating spacing. When a maximized window
   covers the current workspace, the bar on that display attaches to the edge.
-- **Always attached** keeps the bar flush with the top and sides on every
+- **Always attached** keeps the bar flush with the top and sides on each selected
   display, including empty workspaces. Its top corners are square and its
   bottom corners follow the shared radius.
 

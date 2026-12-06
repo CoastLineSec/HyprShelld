@@ -60,6 +60,7 @@ struct NightLightConfig final {
 
 struct ConfigState final {
   quint32 barHeight = ConfigValues::defaultBarHeight;
+  QString standaloneBarOutput;
   QString barAttachmentMode = ConfigValues::automaticBarAttachmentMode;
   bool dockEnabled = false;
   bool notificationHistoryEnabled = false;

@@ -49,7 +49,7 @@ The coordinator owns the shell session. Settings shows the systemd state of
 each of its eight core services. Select the status at the bottom of the Settings
 sidebar to open **Desktop services**. While the coordinator is running, you can
 start, stop, or restart an individual service there. The **Bar** service
-(`hyprshelld-bard.service`) owns the bars and workspace widgets on every display.
+(`hyprshelld-bard.service`) owns the bars and workspace widgets on the selected displays.
 **Dock** (`hyprshelld-dockd.service`) starts when **Dock → Show dock** is
 enabled. You can stop it for the current session from Desktop services.
 **Launcher** (`hyprshelld-launcherd.service`) owns the Full launcher, Search bar

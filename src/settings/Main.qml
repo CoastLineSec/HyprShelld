@@ -2565,6 +2565,9 @@ ApplicationWindow {
                     previewAnimationsEnabled: CompositorClient.appearanceValues["hyprland.animations.enabled"] !== false
                     barAttachmentMode: ConfigClient.barAttachmentMode
                     barAttachmentModeSupported: ConfigClient.barAttachmentModeSupported
+                    standaloneBarOutput: ConfigClient.standaloneBarOutput
+                    standaloneBarOutputSupported: ConfigClient.standaloneBarOutputSupported
+                    onStandaloneBarOutputRequested: output => ConfigClient.setStandaloneBarOutput(output)
                     barHeight: ConfigClient.barHeight
                     minimumBarHeight: ConfigClient.minimumBarHeight
                     maximumBarHeight: ConfigClient.maximumBarHeight
