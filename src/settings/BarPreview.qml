@@ -36,6 +36,17 @@ Control {
 
     required property bool sampleAvailable
     property bool sampleOpen: false
+    property string samplePlacement: "right"
+    property bool notificationOpen: false
+    property string notificationSide: "right"
+
+    function toggleNotification() {
+        if (!connectedFrameEnabled)
+            return;
+        if (!notificationOpen)
+            notificationSide = (sampleOpen || samplePopout.progress > 0) && samplePlacement === "left" ? "left" : "right";
+        notificationOpen = !notificationOpen;
+    }
     property Item sampleTrigger: null
 
     function closeSample() {
@@ -46,11 +57,13 @@ Control {
 
     function clearSample() {
         sampleOpen = false;
+        notificationOpen = false;
         if (samplePopout)
             samplePopout.resetMotion();
     }
 
     onConnectedFrameEnabledChanged: clearSample()
+    onSamplePlacementChanged: clearSample()
     onSampleAvailableChanged: { if (!sampleAvailable) clearSample(); }
     onVisibleChanged: { if (!visible) clearSample(); }
     Keys.onEscapePressed: event => {
@@ -302,7 +315,7 @@ Control {
                 // Keep the full sample visible beside thick rails and a dock.
                 readonly property real minimumFrameHeight: Math.max(root.railThickness, previewBar.implicitHeight)
                     + root.railThickness + (root.dockVisible ? FrameGeometry.dockBodySize : 0)
-                    + samplePopout.preferredPanelHeight + 2
+                    + samplePopout.preferredPanelHeight + previewBanner.preferredPanelHeight + 2
                 width: Math.max(560, availableWidth, root.connectedFrameEnabled && parent.height > 0
                     ? availableWidth * minimumFrameHeight / parent.height : 0)
                 height: previewBar.height
@@ -319,6 +332,7 @@ Control {
                     shellBorderEnabled: root.shellBorderEnabled
                     shellBorderWidth: root.shellBorderWidth
                     shellBorderRadius: root.shellBorderRadius
+                    auxiliaryPlacement: root.connectedFrameEnabled ? root.samplePlacement : "right"
                     auxiliaryEndComponent: root.sampleAvailable ? sampleButtonComponent : null
                     centerComponent: root.timeComponentEnabled ? previewTimeComponent : null
                     screenName: qsTr("Preview")
@@ -474,6 +488,7 @@ Control {
             DesktopEdgesPreview {
                 id: edgePreview
                 popout: root.connectedFrameEnabled ? samplePopout : null
+                banner: root.connectedFrameEnabled ? previewBanner : null
                 anchors.fill: parent
                 connectedFrame: root.connectedFrameEnabled
                 railThickness: root.railThickness
@@ -483,6 +498,29 @@ Control {
                 renderedBarHeight: previewBar.implicitHeight
                 borderWidth: previewBar.renderedBorderWidth
                 cornerRadius: root.shellBorderRadius
+            }
+
+            FrameNotificationBanner {
+                id: previewBanner
+                objectName: "previewNotificationBanner"
+                x: samplePopout.x
+                y: samplePopout.y
+                width: samplePopout.width
+                height: samplePopout.height
+                scale: samplePopout.scale
+                transformOrigin: Item.TopLeft
+                attachment: root.notificationSide
+                barHeight: previewBar.height
+                railThickness: root.railThickness
+                innerRadius: root.innerRadius
+                hasDock: root.dockVisible
+                popout: samplePopout
+                appName: qsTr("Calendar")
+                summary: qsTr("Meeting reminder")
+                body: qsTr("Your meeting starts in 10 minutes.")
+                requestedOpen: root.connectedFrameEnabled && root.notificationOpen
+                visible: root.connectedFrameEnabled
+                reducedMotion: !root.animationsEnabled
             }
 
             BarWidgetPopout {
@@ -499,6 +537,9 @@ Control {
                 anchorX: previewBar.auxiliaryEndRect.x + previewBar.auxiliaryEndRect.width / 2
                 anchorWidth: previewBar.auxiliaryEndRect.width
                 connectedFrame: root.connectedFrameEnabled
+                attachment: root.samplePlacement
+                bannerProgress: previewBanner.progress
+                bannerSide: previewBanner.attachment
                 railThickness: root.railThickness
                 innerRadius: root.innerRadius
                 hasDock: root.dockVisible

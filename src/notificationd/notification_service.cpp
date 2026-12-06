@@ -1,6 +1,10 @@
 #include "notification_service.h"
+#include "banner_protocol.h"
 
+#include <QDBusConnectionInterface>
 #include <QDBusError>
+#include <QDBusMessage>
+#include <QDBusServiceWatcher>
 #include <QTimer>
 
 namespace HyprShelld {
@@ -10,9 +14,36 @@ constexpr qsizetype maxTextUnits = 32 * 1024;
 constexpr int defaultTimeoutMs = 5000;
 }
 
+void NotificationService::watchRenderer(const QDBusConnection &bus)
+{
+    auto *watcher = new QDBusServiceWatcher(BannerProtocol::renderer, bus,
+                                            QDBusServiceWatcher::WatchForOwnerChange, this);
+    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
+            [this](const QString &, const QString &, const QString &owner) {
+                rendererOwner_ = owner;
+                if (!owner.isEmpty())
+                    Q_EMIT bannerChanged();
+            });
+    connect(this, &NotificationService::bannerChanged, this, [this, bus] {
+        if (rendererOwner_.isEmpty())
+            return;
+        // Address the bus name so a renderer that has given it up cannot receive updates.
+        auto update = QDBusMessage::createTargetedSignal(BannerProtocol::renderer, BannerProtocol::path,
+                                                         BannerProtocol::renderer, BannerProtocol::changed);
+        update.setAutoStartService(false);
+        const auto item = active_.constFind(bannerId_);
+        if (item == active_.cend())
+            update << quint32(0) << QString() << QString() << QString();
+        else
+            update << bannerId_ << item->appName << item->summary << item->body;
+        bus.send(update);
+    });
+    rendererOwner_ = bus.interface()->serviceOwner(BannerProtocol::renderer).value();
+}
+
 QStringList NotificationService::GetCapabilities() const
 {
-    return {};
+    return rendererOwner_.isEmpty() ? QStringList{} : QStringList{QStringLiteral("body")};
 }
 
 void NotificationService::GetServerInformation(QString &name, QString &vendor, QString &version,
@@ -64,6 +95,8 @@ quint32 NotificationService::Notify(const QString &app_name, quint32 replaces_id
         record->timer->stop();
     else
         record->timer->start(expire_timeout == -1 ? defaultTimeoutMs : expire_timeout);
+    bannerId_ = id;
+    Q_EMIT bannerChanged();
     return id;
 }
 
@@ -81,6 +114,10 @@ bool NotificationService::close(quint32 id, CloseReason reason)
     record->timer->stop();
     record->timer->deleteLater();
     active_.erase(record);
+    if (bannerId_ == id) {
+        bannerId_ = 0;
+        Q_EMIT bannerChanged();
+    }
     Q_EMIT NotificationClosed(id, static_cast<quint32>(reason));
     return true;
 }

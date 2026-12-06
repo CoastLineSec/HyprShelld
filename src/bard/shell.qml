@@ -18,6 +18,12 @@ ShellRoot {
     Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
     Binding { target: ShellTime; property: "preferenceProvider"; value: ConfigClient }
 
+    Binding {
+        target: NotificationBannerClient
+        property: "enabled"
+        value: ConfigClient.available && ConfigClient.connectedFrameEnabled && Quickshell.screens.length > 0
+    }
+
     readonly property FrameDockOutputs frameDocks: frameDockLoader.item as FrameDockOutputs
     LazyLoader {
         id: frameDockLoader
@@ -25,10 +31,49 @@ ShellRoot {
         FrameDockOutputs { socketPath: Hyprland.requestSocketPath }
     }
 
-    readonly property bool sampleEnabled: Quickshell.env("HYPRSHELLD_BAR_POPOUT_SAMPLE") === "1"
+    readonly property string sampleMode: Quickshell.env("HYPRSHELLD_BAR_POPOUT_SAMPLE") ?? ""
+    readonly property bool sampleEnabled: ["1", "left", "center", "right"].includes(sampleMode)
         && ConfigClient.available && (ConfigClient.connectedFrameEnabled || !ConfigClient.dockEnabled)
     property BarSurface sampleSource: null
     property bool sampleOpen: false
+
+    property double bannerId: 0
+    property string bannerOutput: ""
+    property string bannerSide: "right"
+    property var frameNotice: null
+
+    function updateBanner() {
+        const id = NotificationBannerClient.notificationId;
+        if (!ConfigClient.connectedFrameEnabled || !id) {
+            bannerId = 0;
+            bannerOutput = "";
+            frameNotice = null;
+            return;
+        }
+        if (id !== bannerId) {
+            const focused = Hyprland.focusedMonitor?.name ?? "";
+            bannerOutput = Quickshell.screens.some(screen => screen.name === focused)
+                ? focused : firstScreenName();
+            if (!bannerOutput)
+                return;
+            bannerId = id;
+            bannerSide = sampleSource?.outputName === bannerOutput
+                && sampleSource.samplePlacement === "left" ? "left" : "right";
+        }
+        if (!bannerOutput || !Quickshell.screens.some(screen => screen.name === bannerOutput)) {
+            // A replacement belongs to its original output, even after unplug.
+            bannerOutput = "";
+            frameNotice = null;
+            return;
+        }
+        frameNotice = { output: bannerOutput, side: bannerSide,
+            appName: NotificationBannerClient.appName, summary: NotificationBannerClient.summary, body: NotificationBannerClient.body };
+    }
+
+    Connections {
+        target: NotificationBannerClient
+        function onChanged() { root.updateBanner(); }
+    }
 
     function toggleSample(source: BarSurface) {
         if (!source.sampleEnabled || source.sampleAnchor.width <= 0)
@@ -45,7 +90,10 @@ ShellRoot {
 
     Connections {
         target: ConfigClient
-        function onConnectedFrameEnabledChanged() { root.clearSample(); }
+        function onConnectedFrameEnabledChanged() {
+            root.clearSample();
+            root.updateBanner();
+        }
     }
 
     onSampleSourceChanged: { if (!sampleSource) sampleOpen = false; }
@@ -206,7 +254,10 @@ ShellRoot {
         ComponentRuntimeClient.authorizeCurrentPlan();
     }
 
-    Component.onCompleted: root.authorizeRuntimePlan()
+    Component.onCompleted: {
+        root.authorizeRuntimePlan();
+        root.updateBanner();
+    }
     Component.onDestruction: ComponentRuntimeClient.cancelCurrentPlanAuthorization()
 
     LauncherRequest { id: launcherRequest }
@@ -261,6 +312,7 @@ ShellRoot {
                 root.clearSample();
             root.frameDocks?.refresh();
             root.reconcileFailureNoticeScreen();
+            root.updateBanner();
             root.authorizeRuntimePlan();
         }
     }
@@ -283,11 +335,13 @@ ShellRoot {
                 active: barSurface.connectedFrameEnabled && !!barSurface.screen
                 ConnectedFrame {
                     sourceBar: barSurface
+                    notice: root.frameNotice?.output === barSurface.outputName ? root.frameNotice : null
                     railThickness: ConfigClient.frameRailThickness
                     innerRadius: ConfigClient.frameInnerRadius
                     hasDock: !!root.frameDocks && root.frameDocks.outputs.includes(barSurface.outputName)
                 }
             }
+            samplePlacement: root.sampleMode === "left" || root.sampleMode === "center" ? root.sampleMode : "right"
             sampleEnabled: root.sampleEnabled && barSurface.visibleWorkspaceCoveringMode !== 2
                 && !(failureNoticeActive && outputName === failureNoticeScreenName)
             onSampleEnabledChanged: {

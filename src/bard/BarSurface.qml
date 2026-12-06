@@ -18,6 +18,7 @@ PanelWindow { // qmllint disable uncreatable-type
     signal sampleClosedCompletely()
     property bool sampleActive: false
     property bool sampleTookFocus: false
+    property string samplePlacement: "right"
     property bool sampleEnabled: false
     property bool sampleOpen: false
     readonly property rect sampleAnchor: Qt.rect(
@@ -141,6 +142,7 @@ PanelWindow { // qmllint disable uncreatable-type
         shellBorderRadius: ConfigClient.shellBorderRadius
         screenName: root.modelData ? root.modelData.name : ""
         configurationAvailable: ConfigClient.available
+        auxiliaryPlacement: root.samplePlacement
         auxiliaryEndComponent: root.sampleEnabled ? sampleButton : null
         startComponent: Component {
             Components.BarComponentHost {

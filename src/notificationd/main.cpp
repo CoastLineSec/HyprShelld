@@ -37,5 +37,6 @@ int main(int argc, char **argv)
         QTextStream(stderr) << "Cannot own the notification service on the supplied bus.\n";
         return 2;
     }
+    service.watchRenderer(bus);
     return app.exec();
 }

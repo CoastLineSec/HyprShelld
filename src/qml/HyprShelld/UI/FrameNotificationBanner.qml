@@ -1,0 +1,132 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import "FrameOutlinePath.js" as Outline
+
+Item {
+    id: root
+
+    required property int barHeight
+    property int railThickness: FrameGeometry.railThickness
+    property int innerRadius: FrameGeometry.innerRadius
+    property bool hasDock: false
+    property BarWidgetPopout popout: null
+    property string attachment: "right"
+    property bool requestedOpen: false
+    property bool reducedMotion: false
+    property string appName: ""
+    property string summary: ""
+    property string body: ""
+    readonly property int preferredPanelWidth: FrameGeometry.widgetPanelWidth
+    readonly property int preferredPanelHeight: FrameGeometry.widgetPanelHeight
+    readonly property real progress: motion.progress
+    readonly property bool belowOtherSlot: motion.widgetVisible && root.popout.attachment !== attachment
+        && Outline.needsSecondRow(width, railThickness, innerRadius, root.popout.anchorX,
+            root.popout.attachment, attachment, preferredPanelWidth)
+    readonly property rect panelRect: Qt.rect(panel.x, panel.y, panel.width, panel.height)
+
+    QtObject {
+        id: motion
+        property real progress: 0
+        property bool ready: false
+        readonly property rect area: Outline.cornerArea(root.width, root.height, root.barHeight, root.railThickness,
+            root.innerRadius, root.hasDock ? FrameGeometry.dockBodySize : 0, FrameGeometry.dockShoulderRadius, root.preferredPanelWidth)
+        readonly property bool widgetVisible: !!root.popout?.connectedFrame && root.popout.panelRect.height > 0
+        readonly property bool stacked: widgetVisible && root.popout.attachment === root.attachment
+        readonly property int panelWidth: {
+            const available = Outline.cornerWidth(area.width, root.preferredPanelWidth, root.innerRadius);
+            if (!widgetVisible || stacked || root.belowOtherSlot)
+                return available;
+            // Preserve both shoulders and the centered widget's hit area.
+            const widget = root.popout.panelRect;
+            const gap = root.attachment === "left" ? widget.left - area.left : area.right - widget.right;
+            return Math.max(0, Math.min(available, Math.floor(gap - root.popout.shoulderRadius - 16)));
+        }
+        readonly property int offset: stacked || root.belowOtherSlot ? root.popout.panelRect.height : 0
+    }
+
+    NumberAnimation {
+        id: travel
+        target: motion
+        property: "progress"
+        easing.type: Easing.InOutCubic
+    }
+
+    function updateMotion() {
+        if (!motion.ready)
+            return;
+        travel.stop();
+        const goal = requestedOpen ? 1 : 0;
+        if (reducedMotion || progress === goal) {
+            motion.progress = goal;
+            return;
+        }
+        travel.from = progress;
+        travel.to = goal;
+        travel.duration = Math.max(1, Math.round(240 * Math.abs(goal - progress)));
+        travel.start();
+    }
+
+    Component.onCompleted: {
+        motion.ready = true;
+        updateMotion();
+    }
+    onRequestedOpenChanged: updateMotion()
+    onReducedMotionChanged: updateMotion()
+
+    Item {
+        id: panel
+        objectName: "frameNotificationBody"
+        x: root.attachment === "left" ? motion.area.left : motion.area.right - width
+        y: motion.area.top + motion.offset
+        width: motion.panelWidth
+        height: width > 0 ? Math.round(Math.min(root.preferredPanelHeight,
+            Math.max(0, motion.area.height - motion.offset)) * motion.progress) : 0
+        visible: height > 0
+        clip: true
+
+        Column {
+            anchors.verticalCenter: parent.verticalCenter
+            x: 12
+            width: Math.max(0, parent.width - 24)
+            spacing: 2
+            opacity: Math.max(0, (motion.progress - 0.45) / 0.55)
+
+            Text {
+                width: parent.width
+                text: root.appName
+                visible: text.length > 0 && panel.height >= 64
+                color: ShellTheme.onSurfaceMuted
+                font.family: ShellTheme.fontFamily
+                font.pixelSize: 11
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                maximumLineCount: 1
+            }
+            Text {
+                width: parent.width
+                text: root.summary
+                visible: text.length > 0
+                color: ShellTheme.onSurface
+                font.family: ShellTheme.fontFamily
+                font.weight: Font.DemiBold
+                font.pixelSize: 14
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                maximumLineCount: 1
+            }
+            Text {
+                width: parent.width
+                text: root.body
+                visible: text.length > 0 && panel.height >= 35
+                color: ShellTheme.onSurface
+                font.family: ShellTheme.fontFamily
+                font.pixelSize: 13
+                wrapMode: Text.Wrap
+                maximumLineCount: panel.height >= 58 ? 2 : 1
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+            }
+        }
+    }
+}

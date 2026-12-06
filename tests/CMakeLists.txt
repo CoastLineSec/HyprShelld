@@ -334,6 +334,7 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/WidgetPopoutSample.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameGeometry.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameOutline.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameNotificationBanner.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameOutlinePath.js"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarHeightControl.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherActionDrawer.qml"
@@ -1639,8 +1640,11 @@ find_program(
     REQUIRED
 )
 
-qt_add_executable(hyprshelld-notification-dbus-test notification_dbus_test.cpp)
-target_link_libraries(hyprshelld-notification-dbus-test PRIVATE Qt6::DBus Qt6::Test)
+qt_add_executable(hyprshelld-notification-dbus-test notification_dbus_test.cpp
+    ../src/qml/HyprShelld/Client/notification_banner_client.cpp
+    ../src/qml/HyprShelld/Client/notification_banner_client.h)
+target_include_directories(hyprshelld-notification-dbus-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-notification-dbus-test PRIVATE Qt6::DBus Qt6::Qml Qt6::Test)
 add_dependencies(hyprshelld-notification-dbus-test hyprshelld-notificationd)
 add_test(NAME notification-dbus COMMAND hyprshelld-notification-dbus-test)
 set_tests_properties(notification-dbus PROPERTIES

@@ -1,3 +1,6 @@
+#include "notificationd/banner_protocol.h"
+#include "qml/HyprShelld/Client/notification_banner_client.h"
+
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
 #include <QDBusReply>
@@ -27,9 +30,11 @@ class CloseEvents : public QObject {
 
 public:
     QList<std::pair<uint, uint>> closed;
+    int presentationMessages = 0;
 
 public slots:
     void receive(uint id, uint reason) { closed.append({id, reason}); }
+    void observeBanner(uint, const QString &, const QString &, const QString &) { ++presentationMessages; }
 };
 
 class NotificationDbusTest : public QObject {
@@ -81,6 +86,8 @@ private slots:
         QVERIFY(address_.startsWith("unix:"));
         bus_ = QDBusConnection::connectToBus(address_, "notification-test");
         QVERIFY2(bus_.isConnected(), qPrintable(bus_.lastError().message()));
+        qputenv("DBUS_SESSION_BUS_ADDRESS", address_.toUtf8());
+        qunsetenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS");
         environment_ = QProcessEnvironment::systemEnvironment();
         environment_.insert("DBUS_SESSION_BUS_ADDRESS", address_);
         environment_.insert("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent-notification-test");
@@ -93,6 +100,7 @@ private slots:
     {
         stop(daemon_);
         events_.closed.clear();
+        qunsetenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS");
     }
 
     void requiresExplicitBus()
@@ -213,6 +221,105 @@ private slots:
         QCOMPARE(notify(0, "Full again", 0).error().type(), QDBusError::LimitsExceeded);
         QTRY_COMPARE(events_.closed.size(), 1);
         QCOMPARE(events_.closed.front(), std::make_pair(existing, 3U));
+    }
+
+    void rendererTracksCurrentBanner()
+    {
+        using namespace HyprShelld;
+        QVERIFY(startServer());
+        const auto first = notify(0, "Before Bard", 0);
+        QVERIFY(first.isValid());
+        {
+            NotificationBannerClient disabled;
+            disabled.setEnabled(true);
+            QVERIFY(!bus_.interface()->isServiceRegistered(BannerProtocol::renderer).value());
+        }
+
+        // An ordinary subscribed bus peer must not receive banner content.
+        QVERIFY(bus_.connect(service, BannerProtocol::path, BannerProtocol::renderer,
+                             BannerProtocol::changed, &events_, SLOT(observeBanner(uint,QString,QString,QString))));
+        qputenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address_.toUtf8());
+        {
+            NotificationBannerClient renderer;
+            QVERIFY(!renderer.enabled());
+            QVERIFY(!bus_.interface()->isServiceRegistered(BannerProtocol::renderer).value());
+            QVERIFY(!QDBusReply<QStringList>(call("GetCapabilities")).value().contains("body"));
+            renderer.setEnabled(true);
+            QTRY_COMPARE(renderer.notificationId(), first.value());
+            QCOMPARE(renderer.summary(), QStringLiteral("Before Bard"));
+            QCOMPARE(renderer.body(), QStringLiteral("Notification body"));
+            const QDBusReply<QStringList> capabilities = call("GetCapabilities");
+            QVERIFY(capabilities.isValid());
+            QVERIFY(capabilities.value().contains("body"));
+            const QDBusReply<uint> replacement = call("Notify", {
+                QStringLiteral("Changed app"), first.value(), QString(), QStringLiteral("<b>Plain text</b>"),
+                QStringLiteral("Replacement body"), QStringList(), QVariantMap(), 0});
+            QVERIFY(replacement.isValid());
+            QTRY_COMPARE(renderer.summary(), QStringLiteral("<b>Plain text</b>"));
+            QCOMPARE(renderer.appName(), QStringLiteral("Changed app"));
+            QCOMPARE(renderer.body(), QStringLiteral("Replacement body"));
+            QCOMPARE(renderer.notificationId(), first.value());
+
+            bool acceptedForgedBanner = false;
+            connect(&renderer, &NotificationBannerClient::changed, this, [&] {
+                if (renderer.notificationId() == 999U)
+                    acceptedForgedBanner = true;
+            });
+            auto forged = QDBusMessage::createTargetedSignal(BannerProtocol::renderer, BannerProtocol::path,
+                                                             BannerProtocol::renderer, BannerProtocol::changed);
+            forged << 999U << QString() << QStringLiteral("Forged") << QString();
+            QVERIFY(bus_.send(forged));
+            const auto second = notify(0, "Second", 0);
+            QVERIFY(second.isValid());
+            QTRY_COMPARE(renderer.notificationId(), second.value());
+            QCOMPARE(call("CloseNotification", {first.value()}).type(), QDBusMessage::ReplyMessage);
+            QTRY_COMPARE(events_.closed.size(), 1);
+            QCOMPARE(renderer.notificationId(), second.value());
+            QCOMPARE(renderer.summary(), QStringLiteral("Second"));
+            QVERIFY(!acceptedForgedBanner);
+        }
+        NotificationBannerClient restarted;
+        restarted.setEnabled(true);
+        QTRY_COMPARE(restarted.summary(), QStringLiteral("Second"));
+        restarted.setEnabled(false);
+        QCOMPARE(restarted.notificationId(), 0U);
+        QVERIFY(restarted.summary().isEmpty());
+        QVERIFY(!bus_.interface()->isServiceRegistered(BannerProtocol::renderer).value());
+        QTRY_VERIFY(!QDBusReply<QStringList>(call("GetCapabilities")).value().contains("body"));
+        const auto hidden = notify(0, "While disabled", 0);
+        QVERIFY(hidden.isValid());
+        QCOMPARE(restarted.notificationId(), 0U);
+        restarted.setEnabled(true);
+        QTRY_COMPARE(restarted.summary(), QStringLiteral("While disabled"));
+        QCOMPARE(restarted.notificationId(), hidden.value());
+        const auto expiring = notify(restarted.notificationId(), "Expires", 150);
+        QVERIFY(expiring.isValid());
+        QTRY_COMPARE(restarted.summary(), QStringLiteral("Expires"));
+        QTRY_COMPARE(restarted.notificationId(), 0U);
+        QVERIFY(restarted.body().isEmpty());
+        QCOMPARE(events_.presentationMessages, 0);
+    }
+
+    void rendererClearsOnServiceLoss()
+    {
+        using namespace HyprShelld;
+        qputenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address_.toUtf8());
+        NotificationBannerClient renderer;
+        renderer.setEnabled(true);
+        QVERIFY(startServer());
+        const auto first = notify(0, "Old server", 0);
+        QVERIFY(first.isValid());
+        QTRY_COMPARE(renderer.notificationId(), first.value());
+        stop(daemon_);
+        QTRY_COMPARE(renderer.notificationId(), 0U);
+        QVERIFY(renderer.summary().isEmpty());
+        QVERIFY(startServer());
+        const auto next = notify(0, "Restarted server", 0);
+        QVERIFY(next.isValid());
+        QTRY_COMPARE(renderer.summary(), QStringLiteral("Restarted server"));
+        QCOMPARE(renderer.notificationId(), next.value());
+        QCOMPARE(call("CloseNotification", {next.value()}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(renderer.notificationId(), 0U);
     }
 
     void libnotifyClient()

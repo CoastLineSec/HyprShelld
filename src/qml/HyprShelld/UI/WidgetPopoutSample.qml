@@ -9,11 +9,14 @@ Item {
     signal dismissRequested()
 
     Column {
+        id: contentColumn
         anchors.centerIn: parent
         width: Math.max(0, root.width - 24)
-        spacing: 4
+        spacing: root.height < 64 ? 2 : 4
 
         Label {
+            id: heading
+            visible: root.height >= 44
             width: parent.width
             text: qsTr("Widget preview")
             elide: Text.ElideRight
@@ -30,7 +33,8 @@ Item {
             objectName: "closeWidgetPreview"
             anchors.horizontalCenter: parent.horizontalCenter
             width: Math.min(Math.max(88, closeLabel.implicitWidth + 24), parent.width)
-            implicitHeight: 40
+            implicitHeight: Math.min(40, Math.max(0, root.height - 4
+                - (heading.visible ? heading.implicitHeight + contentColumn.spacing : 0)))
             text: qsTr("Close")
             hoverEnabled: true
             Accessible.name: qsTr("Close widget preview")

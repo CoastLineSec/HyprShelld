@@ -4286,6 +4286,43 @@ TestCase {
         compare(page.connectedFrameEnabled, false);
     }
 
+    function test_cornerWidgetAndNotificationPreview() {
+        const page = createTemporaryObject(pageComponent, this.Window.window.contentItem, {
+            width: 840, height: 820, previewAnimationsEnabled: false, connectedFrameEnabled: true
+        });
+        const preview = findChild(page, "barPreview");
+        const position = findChild(page, "previewWidgetPosition");
+        const notify = findChild(page, "previewFrameNotification");
+        const widget = findChild(page, "previewWidgetPopout");
+        const banner = findChild(page, "previewNotificationBanner");
+        const button = findChild(page, "previewWidgetButton");
+        for (const side of ["left", "center", "right"]) {
+            position.currentIndex = position.indexOfValue(side);
+            mouseClick(button);
+            tryCompare(widget, "progress", 1);
+            const center = button.mapToItem(widget, button.width / 2, 0).x;
+            verify(Math.abs(center - widget.anchorX) <= 1);
+            if (side === "center")
+                verify(Math.abs(center - widget.width / 2) <= 1);
+            else if (side === "left")
+                compare(widget.panelRect.left, preview.railThickness);
+            else
+                compare(widget.panelRect.right, widget.width - preview.railThickness);
+            notify.clicked();
+            tryCompare(banner, "progress", 1);
+            compare(banner.attachment, side === "left" ? "left" : "right");
+            if (side !== "center")
+                compare(banner.panelRect.top, widget.panelRect.bottom);
+            mouseClick(button);
+            tryCompare(widget, "progress", 0);
+            compare(banner.panelRect.top, widget.barEdgeY);
+            compare(banner.progress, 1);
+            notify.clicked();
+            tryCompare(banner, "progress", 0);
+        }
+        verify(page.connectedFrameEnabled);
+    }
+
     function test_barPreviewHonorsFrameWithoutChangingPlacement() {
         const page = createTemporaryObject(pageComponent, this.Window.window.contentItem);
         verify(page !== null);

@@ -27,22 +27,90 @@ function popoutArea(width, height, barHeight, rail, rounding, dock, shoulderRadi
         Math.max(0, Math.floor(m.dockTop - m.top) - 1));
 }
 
+// A corner spans both rails. Its lower limit follows the actual dock
+// footprint and the bottom inner corner of this output.
+function cornerArea(width, height, barHeight, rail, rounding, dock, shoulderRadius, preferredWidth) {
+    const m = openingMetrics(width, height, barHeight, rail, rounding, dock, shoulderRadius);
+    const span = Math.max(0, m.right - m.left);
+    const covered = cornerWidth(span, preferredWidth, rounding);
+    const besideDock = covered <= (span - dock) / 2;
+    const limit = m.compact ? m.dockTop - m.radius : besideDock
+        ? m.bottom - Math.max(m.radius, m.sideRadius) : Math.min(m.dockTop, m.bottom - m.radius);
+    return Qt.rect(m.left, m.top, span, Math.max(0, Math.floor(limit - m.top) - 1));
+}
+
+function cornerWidth(span, preferredWidth, radius) {
+    return Math.max(0, Math.min(preferredWidth, Math.floor(span - Math.min(radius, span / 2) - 16)));
+}
+
+// Use the final widget width to choose a row. The choice stays stable as
+// both objects animate. A narrow adjacent strip cannot fit a readable title.
+function needsSecondRow(width, rail, radius, anchor, widgetSide, bannerSide, preferredWidth) {
+    const span = Math.max(0, width - 2 * rail);
+    if (widgetSide === bannerSide)
+        return true;
+    const room = widgetSide === "center"
+        ? (bannerSide === "left" ? anchor - rail : width - rail - anchor) - preferredWidth / 2
+        : span - cornerWidth(span, preferredWidth, radius);
+    return room < 144 + 32;
+}
+
+function cornerPanel(widgetRect, widgetSide, bannerRect, bannerSide, side, metrics) {
+    const widget = widgetSide === side && widgetRect && widgetRect.height > 0 ? widgetRect : null;
+    const banner = bannerSide === side && bannerRect && bannerRect.height > 0 ? bannerRect : null;
+    const rect = widget || banner;
+    if (!rect || rect.width <= 0)
+        return null;
+    const height = (widget ? widget.height : 0) + (banner ? banner.height : 0);
+    const bottom = metrics.top + height;
+    const lowerEdge = metrics.compact ? metrics.dockTop : metrics.bottom;
+    return {x: rect.x, width: rect.width, height, bottom,
+        shoulder: Math.min(16, Math.floor(height / 2), Math.floor(rect.width / 2)),
+        tip: Math.min(14, Math.floor(height / 2), Math.floor(rect.width / 2)),
+        foot: Math.max(0, Math.min(metrics.radius, Math.floor(rect.width / 2),
+            lowerEdge - metrics.radius - bottom))};
+}
+
+function widgetContour(rect, side, shoulder, tip, corner, bannerBelow, lowerBanner) {
+    if (!rect || rect.width <= 0 || rect.height <= 0)
+        return {x: 0, y: 0, width: 0, height: 0, leftShoulder: 0, rightShoulder: 0,
+            bottomLeftRadius: 0, bottomRightRadius: 0, leftFoot: 0, rightFoot: 0, clipHeight: 0};
+    const left = side === "left", right = side === "right";
+    const s = corner ? corner.shoulder : shoulder;
+    const t = corner ? corner.tip : tip;
+    const foot = corner ? corner.foot : 0;
+    // A step that continues below a widget fills its former rounded tip.
+    const coversLeft = lowerBanner && lowerBanner.left <= rect.left && lowerBanner.right > rect.left;
+    const coversRight = lowerBanner && lowerBanner.right >= rect.right && lowerBanner.left < rect.right;
+    return {x: rect.x, y: rect.y, width: rect.width, height: corner ? corner.height : rect.height,
+        leftShoulder: left ? 0 : s, rightShoulder: right ? 0 : s,
+        bottomLeftRadius: left || coversLeft ? 0 : t, bottomRightRadius: right || coversRight ? 0 : t,
+        leftFoot: left ? foot : 0, rightFoot: right ? foot : 0,
+        clipHeight: rect.height + (bannerBelow ? 0 : foot)};
+}
+
 // Coordinates are in logical pixels. Both native control surfaces paint
 // slightly beyond their openings, so stacking order and fractional scaling
 // cannot reveal a seam or let this layer obscure the controls.
 function path(width, height, barHeight, rail, rounding, dock, shoulderRadius, crestRadius, cutoutSize,
-              panel, shoulder, tip) {
+              panel, shoulder, tip, leftPanel, rightPanel, upperWidget, lowerBanner) {
     if (width <= 0 || height <= 0)
         return "";
 
     const barBottom = Math.min(height, barHeight);
     const m = openingMetrics(width, height, barHeight, rail, rounding, dock, shoulderRadius);
-    const {top, bottom, left, right, dockTop, dockLeft, radius, sideRadius} = m;
+    const {top, bottom, left, right, dockTop, dockLeft, radius} = m;
     const dockRight = dockLeft + dock;
     const outer = ["M", 0, Math.max(0, barBottom - 1), "H", width, "V", height, "H", 0, "Z"];
 
+    if (lowerBanner && lowerBanner.height > 0 && upperWidget && upperWidget.height > 0) {
+        addOffsetOpening(outer, m, upperWidget, lowerBanner, dock, crestRadius);
+        addDockAperture(outer, width, height, barBottom, dockTop, dock, cutoutSize);
+        return outer.join(" ");
+    }
+
     if (m.compact) {
-        addRoundedOpening(outer, left, top, right, dockTop, rounding, panel, shoulder, tip);
+        addRoundedOpening(outer, left, top, right, dockTop, rounding, panel, shoulder, tip, leftPanel, rightPanel);
         if (dock > 0 && dockTop <= top) {
             addRoundedOpening(outer, left, top, dockLeft, bottom, rounding);
             addRoundedOpening(outer, dockRight, top, right, bottom, rounding);
@@ -51,23 +119,15 @@ function path(width, height, barHeight, rail, rounding, dock, shoulderRadius, cr
         return outer.join(" ");
     }
 
-    const crest = Math.min(crestRadius, dock / 2);
-    const opening = ["M", left + radius, top];
+    const opening = ["M", leftPanel ? leftPanel.x + leftPanel.width + leftPanel.shoulder : left + radius, top];
     addTopPanel(opening, panel, shoulder, tip);
-    opening.push("H", right - radius, "A", radius, radius, 0, 0, 1, right, top + radius,
-        "V", bottom - radius, "A", radius, radius, 0, 0, 1, right - radius, bottom);
-    if (dock > 0) {
-        opening.push(
-            "H", dockRight + sideRadius, "Q", dockRight, bottom, dockRight, bottom - sideRadius,
-            "V", dockTop + crest, "Q", dockRight, dockTop, dockRight - crest, dockTop,
-            "H", dockLeft + crest, "Q", dockLeft, dockTop, dockLeft, dockTop + crest,
-            "V", bottom - sideRadius, "Q", dockLeft, bottom, dockLeft - sideRadius, bottom
-        );
-    }
-    opening.push(
-        "H", left + radius, "A", radius, radius, 0, 0, 1, left, bottom - radius,
-        "V", top + radius, "A", radius, radius, 0, 0, 1, left + radius, top, "Z"
-    );
+    addRightCorner(opening, right, top, radius, rightPanel);
+    opening.push("V", bottom - radius, "A", radius, radius, 0, 0, 1, right - radius, bottom);
+    if (dock > 0)
+        addDockContour(opening, m, dock, crestRadius);
+    opening.push("H", left + radius, "A", radius, radius, 0, 0, 1, left, bottom - radius);
+    addLeftCorner(opening, left, top, radius, leftPanel);
+    opening.push("Z");
 
     const commands = outer.concat(opening);
     addDockAperture(commands, width, height, barBottom, dockTop, dock, cutoutSize);
@@ -88,16 +148,109 @@ function addTopPanel(commands, panel, shoulder, tip) {
         "V", t + shoulder, "A", shoulder, shoulder, 0, 0, 1, r + shoulder, t);
 }
 
-function addRoundedOpening(commands, left, top, right, bottom, rounding, panel, shoulder, tip) {
+// The whole side stack is one contour. Its outer corners meet the side
+// rail, and the top shoulder meets the bar throughout either animation.
+function addRightCorner(commands, right, top, radius, panel) {
+    if (!panel) {
+        commands.push("H", right - radius, "A", radius, radius, 0, 0, 1, right, top + radius);
+        return;
+    }
+    const {x, shoulder, tip, foot, bottom} = panel;
+    commands.push("H", x - shoulder, "A", shoulder, shoulder, 0, 0, 1, x, top + shoulder,
+        "V", bottom - tip, "A", tip, tip, 0, 0, 0, x + tip, bottom,
+        "H", right - foot, "A", foot, foot, 0, 0, 1, right, bottom + foot);
+}
+
+function addLeftCorner(commands, left, top, radius, panel) {
+    if (!panel) {
+        commands.push("V", top + radius, "A", radius, radius, 0, 0, 1, left + radius, top);
+        return;
+    }
+    const {width, shoulder, tip, foot, bottom} = panel;
+    const x = left + width;
+    commands.push("V", bottom + foot, "A", foot, foot, 0, 0, 1, left + foot, bottom,
+        "H", x - tip, "A", tip, tip, 0, 0, 0, x, bottom - tip,
+        "V", top + shoulder, "A", shoulder, shoulder, 0, 0, 1, x + shoulder, top);
+}
+
+function addRoundedOpening(commands, left, top, right, bottom, rounding, panel, shoulder, tip, leftPanel, rightPanel) {
     if (right <= left || bottom <= top)
         return;
     const r = Math.min(rounding, (right - left) / 2, (bottom - top) / 2);
-    commands.push("M", left + r, top);
+    commands.push("M", leftPanel ? left + leftPanel.width + leftPanel.shoulder : left + r, top);
     addTopPanel(commands, panel, shoulder, tip);
-    commands.push("H", right - r, "A", r, r, 0, 0, 1, right, top + r,
-        "V", bottom - r, "A", r, r, 0, 0, 1, right - r, bottom,
-        "H", left + r, "A", r, r, 0, 0, 1, left, bottom - r,
-        "V", top + r, "A", r, r, 0, 0, 1, left + r, top, "Z");
+    addRightCorner(commands, right, top, r, rightPanel);
+    commands.push("V", bottom - r, "A", r, r, 0, 0, 1, right - r, bottom,
+        "H", left + r, "A", r, r, 0, 0, 1, left, bottom - r);
+    addLeftCorner(commands, left, top, r, leftPanel);
+    commands.push("Z");
+}
+
+// Above a second-row banner, the widget leaves two openings. Walk from
+// left to right across them; an opening cut off by the banner becomes its
+// own rounded pocket. Mirroring places the same step on the other side.
+function addOffsetOpening(path, m, widget, banner, dock, crestRadius) {
+    const bottom = m.compact ? m.dockTop : m.bottom;
+    const mirrored = banner.left === m.left;
+    const reflect = x => m.left + m.right - x;
+    const widgetLeft = mirrored ? reflect(widget.right) : widget.left;
+    const widgetRight = mirrored ? reflect(widget.left) : widget.right;
+    const bannerLeft = mirrored ? reflect(banner.right) : banner.left;
+    const seam = widget.bottom;
+    const lowerOpening = [[m.left, seam]];
+    function draw(points, hasDock) {
+        if (mirrored)
+            points = points.reverse().map(([x, y]) => [reflect(x), y]);
+        addRoundedLoop(path, points, m, bottom, hasDock ? dock : 0, crestRadius);
+    }
+    for (const [left, right] of [[m.left, widgetLeft], [widgetRight, m.right]]) {
+        if (right <= left)
+            continue;
+        const pocket = [[left, seam], [left, m.top], [right, m.top], [right, seam]];
+        if (left < bannerLeft)
+            lowerOpening.push(...pocket);
+        else
+            draw(pocket, false);
+    }
+    lowerOpening.push([bannerLeft, seam], [bannerLeft, banner.bottom],
+        [m.right, banner.bottom], [m.right, bottom], [m.left, bottom]);
+    draw(lowerOpening, !m.compact);
+}
+
+function addRoundedLoop(path, points, m, bottom, dock, crestRadius) {
+    const distinct = points.filter(([x, y], index) =>
+        index === 0 || x !== points[index - 1][0] || y !== points[index - 1][1]);
+    const corners = distinct.filter((point, index) => {
+        const before = distinct[(index + distinct.length - 1) % distinct.length];
+        const after = distinct[(index + 1) % distinct.length];
+        return before[0] !== after[0] && before[1] !== after[1];
+    });
+    for (let index = 0; index < corners.length; ++index) {
+        const [x, y] = corners[index];
+        const [beforeX, beforeY] = corners[(index + corners.length - 1) % corners.length];
+        const [afterX, afterY] = corners[(index + 1) % corners.length];
+        const inX = Math.sign(x - beforeX), inY = Math.sign(y - beforeY);
+        const outX = Math.sign(afterX - x), outY = Math.sign(afterY - y);
+        const clockwise = inX * outY - inY * outX > 0;
+        const desired = x === m.left || x === m.right ? m.radius : clockwise ? 16 : 14;
+        const radius = Math.min(desired, (Math.abs(x - beforeX) + Math.abs(y - beforeY)) / 2,
+            (Math.abs(afterX - x) + Math.abs(afterY - y)) / 2);
+        path.push(index ? "L" : "M", x - inX * radius, y - inY * radius,
+            "A", radius, radius, 0, 0, clockwise ? 1 : 0, x + outX * radius, y + outY * radius);
+        if (dock > 0 && y === bottom && afterY === bottom && afterX < x)
+            addDockContour(path, m, dock, crestRadius);
+    }
+    path.push("Z");
+}
+
+function addDockContour(path, m, dock, crestRadius) {
+    const crest = Math.min(crestRadius, dock / 2);
+    const dockRight = m.dockLeft + dock;
+    const {dockLeft, dockTop, bottom, sideRadius} = m;
+    path.push("H", dockRight + sideRadius, "Q", dockRight, bottom, dockRight, bottom - sideRadius,
+        "V", dockTop + crest, "Q", dockRight, dockTop, dockRight - crest, dockTop,
+        "H", dockLeft + crest, "Q", dockLeft, dockTop, dockLeft, dockTop + crest,
+        "V", bottom - sideRadius, "Q", dockLeft, bottom, dockLeft - sideRadius, bottom);
 }
 
 function addDockAperture(commands, width, height, barBottom, dockTop, dockSize, cutoutSize) {
