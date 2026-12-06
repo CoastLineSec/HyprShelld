@@ -5170,6 +5170,131 @@ TestCase {
         compare(findChild(page, "barWidgetLater-first").enabled, false);
     }
 
+    function test_moveWidgetToRegion_data() {
+        const regions = ["start", "center", "end"];
+        const cases = [];
+        for (const source of regions) {
+            for (const target of regions) {
+                if (source !== target)
+                    cases.push({tag: source + "-to-" + target, source, target,
+                                from: regions.indexOf(source), to: regions.indexOf(target)});
+            }
+        }
+        return cases;
+    }
+
+    function test_moveWidgetToRegion(data) {
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem, {width: 380});
+        enableWorkspaceSettings(page);
+        const regions = {start: [], center: [], end: []};
+        window.savedIds = data.source === "end" ? ["bell"] : ["disabled", "bell", "following"];
+        regions[data.source] = window.savedIds;
+        regions[data.target] = data.target === "start" ? [] : ["resident"];
+        const untouched = Object.keys(regions).find(r => r !== data.source && r !== data.target);
+        regions[untouched] = ["other"];
+        if (data.source === "end")
+            regions[untouched].push("disabled", "following");
+        if (data.target === "start")
+            regions[untouched].push("resident");
+        const slot = {componentId: "extra", enabled: true, settings: {}};
+        const snapshot = {
+            formatVersion: 1, revision: "9007199254740995",
+            instances: {bell: {componentId: "notifications", enabled: true, settings: {preserve: 7}},
+                        disabled: {componentId: "extra", enabled: false, settings: {preserve: 9}},
+                        following: slot, resident: slot, other: slot},
+            components: {notifications: {packageDigest: "aa", enabled: true},
+                         extra: {packageDigest: "bb", enabled: true}},
+            layouts: {bars: {main: {outputs: {mode: "all"}, regions}}, desktops: {}}
+        };
+        const catalog = [
+            {id: "notifications", name: "Notifications", origin: "system", packageDigest: "aa",
+             runtime: {factory: "notifications"}},
+            {id: "extra", name: "Extra", origin: "user", packageDigest: "bb", runtime: {kind: "declarative-v1"}}
+        ];
+        const original = JSON.parse(JSON.stringify(snapshot));
+        const expected = JSON.parse(JSON.stringify(snapshot));
+        const movedRegions = expected.layouts.bars.main.regions;
+        movedRegions[data.source] = movedRegions[data.source].filter(id => id !== "bell");
+        movedRegions[data.target].push("bell");
+
+        window.catalogEntries = catalog;
+        page.widgetCatalog = window.catalogEntries;
+        page.widgetSnapshot = snapshot;
+        let submitted = null;
+        let saves = 0;
+        page.widgetOrderSaveRequested.connect(replacement => {
+            ++saves;
+            submitted = replacement;
+            page.componentBusy = true;
+        });
+        const selector = () => findChild(page, "barWidgetRegion-bell");
+        const previewSlot = region => findChild(page, "bar" + region.charAt(0).toUpperCase()
+                                                + region.slice(1) + "ComponentSlot");
+        const card = findChild(page, "barWidgetOrderCard");
+        tryVerify(() => !!selector() && selector().enabled);
+        compare(selector().currentIndex, data.from);
+        compare(selector().Accessible.name, "Region for Notifications");
+        verify(!!findChild(previewSlot(data.source), "barPreviewWidget-bell"));
+        const disabled = findChild(page, "barWidgetRegion-disabled");
+        compare(disabled.enabled, false);
+        disabled.activated(data.to);
+        compare(saves, 0);
+        const cardX = card.mapToItem(page, 0, 0).x;
+        verify(cardX >= 0 && cardX + card.width <= page.width + 1);
+        for (const control of [selector(), findChild(page, "barWidgetEarlier-bell"),
+                               findChild(page, "barWidgetLater-bell")]) {
+            verify(control.visible && control.width >= control.implicitWidth);
+            const x = control.mapToItem(card, 0, 0).x;
+            verify(x >= 0 && x + control.width <= card.width + 1,
+                   "Control extends beyond compact card: " + control.objectName);
+        }
+        selector().activated(data.from);
+        compare(saves, 0);
+        waitForRendering(page);
+        function chooseDestination() {
+            selector().forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Space);
+            tryCompare(selector().popup, "opened", true);
+            for (let index = 0; index < Math.abs(data.to - data.from); ++index)
+                keyClick(data.to > data.from ? Qt.Key_Down : Qt.Key_Up);
+            keyClick(Qt.Key_Return);
+        }
+        chooseDestination();
+        compare(saves, 1);
+        compare(submitted, expected);
+        compare(JSON.parse(JSON.stringify(snapshot)), original);
+        compare(selector().enabled, false);
+        // Configd can reject this write after another client changes the revision.
+        page.componentBusy = false;
+        tryCompare(selector().popup, "visible", false);
+        tryVerify(() => !!selector() && selector().activeFocus);
+        compare(selector().currentIndex, data.from);
+        verify(!!findChild(previewSlot(data.source), "barPreviewWidget-bell"));
+        chooseDestination();
+        compare(saves, 2);
+        compare(submitted, expected);
+        page.widgetSnapshot = submitted;
+        page.componentBusy = false;
+        tryVerify(() => !!selector() && selector().activeFocus);
+        compare(selector().currentIndex, data.to);
+
+        const preview = findChild(previewSlot(data.target), "barPreviewWidget-bell");
+        verify(preview !== null);
+        compare(findChild(previewSlot(data.source), "barPreviewWidget-bell"), null);
+        if (movedRegions[data.target].includes("resident")) {
+            const resident = findChild(page, "barPreviewWidget-resident");
+            compare(preview.parent, resident.parent);
+            tryVerify(() => resident.x < preview.x);
+        }
+        page.widgetCatalog = [catalog[0]];
+        compare(page.widgetOrder.protectedLayout, true);
+        compare(selector().enabled, false);
+        selector().activated(data.from);
+        compare(saves, 2);
+        compare(page.widgetSnapshot, expected);
+    }
+
     function test_workspaceSnapshotReplacementIsWholeAndAtomic() {
         const application = createTemporaryObject(mainComponent, this);
         verify(application !== null);

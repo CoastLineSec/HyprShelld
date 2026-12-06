@@ -697,6 +697,11 @@ Page {
                         if (next)
                             root.widgetOrderSaveRequested(next);
                     }
+                    onTransferRequested: (source, instanceId, destination) => {
+                        const next = WidgetOrder.transferred(root.widgetSnapshot, root.widgetOrder, source, instanceId, destination);
+                        if (next)
+                            root.widgetOrderSaveRequested(next);
+                    }
                 }
 
                 Frame {

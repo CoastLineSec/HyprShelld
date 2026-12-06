@@ -11,6 +11,9 @@ Frame {
     required property var order
     required property bool writable
     signal moveRequested(string region, string instanceId, int step)
+    signal transferRequested(string source, string instanceId, string destination)
+    readonly property var regions: ["start", "center", "end"]
+    readonly property var regionLabels: [qsTr("Start"), qsTr("Center"), qsTr("End")]
     property string focusAfterMove: ""
     property int focusDirection: 0
 
@@ -50,7 +53,7 @@ Frame {
             wrapMode: Text.Wrap
         }
         Repeater {
-            model: root.order ? ["start", "center", "end"] : []
+            model: root.order ? root.regions : []
             delegate: ColumnLayout {
                 id: group
                 required property string modelData
@@ -60,8 +63,7 @@ Frame {
 
                 Label {
                     Layout.topMargin: 6
-                    text: group.modelData === "start" ? qsTr("Start")
-                        : group.modelData === "center" ? qsTr("Center") : qsTr("End")
+                    text: root.regionLabels[root.regions.indexOf(group.modelData)]
                     font.weight: Font.DemiBold
                     Accessible.role: Accessible.Heading
                 }
@@ -72,13 +74,18 @@ Frame {
                 }
                 Repeater {
                     model: group.rows
-                    delegate: RowLayout {
+                    delegate: GridLayout {
                         id: row
                         required property var modelData
                         required property int index
                         Layout.fillWidth: true
+                        readonly property bool compact: width < 360
+                        columns: compact ? 2 : 4
+                        rowSpacing: 2
 
                         Label {
+                            Layout.row: 0
+                            Layout.column: 0
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             textFormat: Text.PlainText
@@ -92,6 +99,9 @@ Frame {
                             delegate: Button {
                                 id: moveButton
                                 required property int modelData
+                                required property int index
+                                Layout.row: row.compact ? 1 : 0
+                                Layout.column: row.compact ? index : index + 1
                                 objectName: (modelData < 0 ? "barWidgetEarlier-" : "barWidgetLater-") + row.modelData.id
                                 text: modelData < 0 ? qsTr("Earlier") : qsTr("Later")
                                 Accessible.name: modelData < 0 ? qsTr("Move %1 earlier").arg(row.modelData.name)
@@ -101,7 +111,7 @@ Frame {
                                 Connections {
                                     target: root
                                     function onRestoreRequested(instanceId, step) {
-                                        if (!moveButton.enabled || row.modelData.id !== instanceId)
+                                        if (step === 0 || !moveButton.enabled || row.modelData.id !== instanceId)
                                             return;
                                         if (moveButton.modelData === step || WidgetOrder.neighbor(group.rows, row.index, step) < 0)
                                             moveButton.forceActiveFocus(Qt.TabFocusReason);
@@ -113,6 +123,35 @@ Frame {
                                         root.focusDirection = modelData;
                                     }
                                     root.moveRequested(group.modelData, row.modelData.id, modelData);
+                                }
+                            }
+                        }
+                        ComboBox {
+                            id: regionSelector
+                            Layout.row: 0
+                            Layout.column: row.compact ? 1 : 3
+                            objectName: "barWidgetRegion-" + row.modelData.id
+                            Accessible.name: qsTr("Region for %1").arg(row.modelData.name)
+                            model: root.regionLabels
+                            implicitContentWidthPolicy: ComboBox.WidestText
+                            currentIndex: root.regions.indexOf(group.modelData)
+                            enabled: !!row && row.modelData.enabled && root.writable
+                                && !!root.order && !root.order.protectedLayout
+                            onActivated: index => {
+                                const destination = root.regions[index];
+                                currentIndex = Qt.binding(() => root.regions.indexOf(group.modelData));
+                                if (!enabled || !destination || group.modelData === destination)
+                                    return;
+                                // The popup can own focus when it activates a destination.
+                                root.focusAfterMove = row.modelData.id;
+                                root.focusDirection = 0;
+                                root.transferRequested(group.modelData, row.modelData.id, destination);
+                            }
+                            Connections {
+                                target: root
+                                function onRestoreRequested(instanceId, step) {
+                                    if (step === 0 && regionSelector.enabled && row.modelData.id === instanceId)
+                                        regionSelector.forceActiveFocus(Qt.TabFocusReason);
                                 }
                             }
                         }
