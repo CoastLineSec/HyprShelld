@@ -1639,6 +1639,15 @@ find_program(
     REQUIRED
 )
 
+qt_add_executable(hyprshelld-notification-dbus-test notification_dbus_test.cpp)
+target_link_libraries(hyprshelld-notification-dbus-test PRIVATE Qt6::DBus Qt6::Test)
+add_dependencies(hyprshelld-notification-dbus-test hyprshelld-notificationd)
+add_test(NAME notification-dbus COMMAND hyprshelld-notification-dbus-test)
+set_tests_properties(notification-dbus PROPERTIES
+    TIMEOUT 30
+    ENVIRONMENT "HYPRSHELLD_TEST_NOTIFICATIOND=$<TARGET_FILE:hyprshelld-notificationd>;HYPRSHELLD_TEST_BUS_CONFIG=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+)
+
 qt_add_executable(hyprshelld-lock-request-test lock_request_test.cpp)
 target_link_libraries(hyprshelld-lock-request-test PRIVATE hyprshelld-lock-runtime Qt6::Test)
 add_test(NAME lock-request COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
