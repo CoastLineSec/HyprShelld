@@ -23,6 +23,25 @@ Page {
     required property int defaultInnerRadius
     required property bool innerRadiusSupported
     property string innerRadiusError: ""
+    property var dockPin: null
+    property bool dockPinSupported: false
+    property var installedApps: ({})
+    property string catalogStatus: "unavailable"
+    property string pinError: ""
+    readonly property bool catalogUsable: catalogStatus === "ready" || catalogStatus === "degraded"
+    readonly property var pinChoices: {
+        if (framePage || !visible)
+            return [];
+        const options = Object.values(installedApps)
+            .filter(app => app.desktopId !== Application.name + ".desktop")
+            .sort((a, b) => a.name.localeCompare(b.name) || a.desktopId.localeCompare(b.desktopId));
+        return options.map((app, index) => ({
+            id: app.desktopId,
+            label: app.name === options[index - 1]?.name || app.name === options[index + 1]?.name
+                ? qsTr("%1 (%2)").arg(app.name).arg(app.desktopId) : app.name
+        }));
+    }
+    signal dockPinRequested(string desktopId)
     required property bool dockVisible
     required property bool serviceAvailable
     required property bool preferenceSupported
@@ -112,6 +131,7 @@ Page {
                     railThickness: root.framePage ? railEditor.previewValue : root.railThickness
                     innerRadius: root.framePage ? radiusEditor.previewValue : root.innerRadius
                     dockVisible: root.dockVisible
+                    dockPin: root.dockPin
                     desktopScale: preview.desktopScale
                     renderedBarHeight: previewBar.implicitHeight
                     borderWidth: root.borderWidth
@@ -200,13 +220,101 @@ Page {
                             : !root.preferenceSupported
                                 ? qsTr("Update the configuration service to change this preference.")
                                 : root.framePage ? qsTr("Join the bar and any visible dock around each display.")
-                                                 : qsTr("Place the Settings launcher at the bottom of each display.")
+                                                 : qsTr("Place the dock at the bottom of each display.")
                     }
 
                     Label {
                         Layout.fillWidth: true
                         visible: root.errorText.length > 0
                         text: root.errorText
+                        textFormat: Text.PlainText
+                        color: ShellTheme.error
+                        wrapMode: Text.Wrap
+                        Accessible.role: Accessible.AlertMessage
+                    }
+                }
+            }
+
+            Frame {
+                visible: !root.framePage
+                Layout.fillWidth: true
+                Layout.leftMargin: 24
+                Layout.rightMargin: 24
+                Layout.bottomMargin: 14
+                padding: 18
+                background: Rectangle {
+                    color: ShellTheme.card
+                    border.color: ShellTheme.outline
+                    radius: 16
+                }
+
+                contentItem: ColumnLayout {
+                    spacing: 8
+
+                    Label {
+                        id: pinHeading
+                        text: qsTr("Pinned application")
+                        color: ShellTheme.onSurface
+                        font.weight: Font.DemiBold
+                        Accessible.role: Accessible.Heading
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        ComboBox {
+                            id: pinPicker
+                            objectName: "dockPinPicker"
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            implicitHeight: 44
+                            textRole: "label"
+                            valueRole: "id"
+                            model: root.pinChoices
+                            currentValue: root.dockPin?.desktopId ?? ""
+                            displayText: root.dockPin?.name || qsTr("Choose an application")
+                            Accessible.name: pinHeading.text
+                            enabled: root.serviceAvailable && root.dockPinSupported && !root.busy
+                                && root.catalogUsable && count > 0
+                            onVisualFocusChanged: { if (visualFocus) scroll.revealControl(pinPicker); }
+                            onActivated: index => {
+                                const id = valueAt(index);
+                                currentValue = Qt.binding(() => root.dockPin?.desktopId ?? "");
+                                if (enabled && id && id !== root.dockPin?.desktopId)
+                                    root.dockPinRequested(id);
+                            }
+                        }
+
+                        Button {
+                            id: unpin
+                            objectName: "unpinDockApp"
+                            text: qsTr("Unpin")
+                            implicitHeight: 44
+                            enabled: root.serviceAvailable && root.dockPinSupported && !root.busy && !!root.dockPin
+                            Accessible.name: root.dockPin ? qsTr("Unpin %1").arg(root.dockPin.name) : text
+                            onVisualFocusChanged: { if (visualFocus) scroll.revealControl(unpin); }
+                            onClicked: root.dockPinRequested("")
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: !root.serviceAvailable ? ""
+                            : !root.dockPinSupported ? qsTr("Update the configuration service to pin an application.")
+                            : root.catalogStatus === "initializing" ? qsTr("Loading installed applications…")
+                            : !root.catalogUsable ? qsTr("The application catalog is unavailable.")
+                            : root.dockPin && !root.installedApps[root.dockPin.desktopId]
+                                ? qsTr("The pinned application is missing from the catalog.")
+                            : root.pinChoices.length === 0 ? qsTr("No other installed applications are available.") : ""
+                        visible: text.length > 0
+                        wrapMode: Text.Wrap
+                        color: ShellTheme.onSurfaceMuted
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        visible: root.pinError.length > 0
+                        text: root.pinError
                         textFormat: Text.PlainText
                         color: ShellTheme.error
                         wrapMode: Text.Wrap

@@ -390,6 +390,48 @@ private slots:
     QVERIFY(!client.initialSnapshotPending());
   }
 
+  void dockPinPersistsIndependentlyOfLauncherFavorites() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.dockPinSupported());
+    QVERIFY(client.dockPinnedDesktopId().isEmpty());
+    const QStringList favorites{QStringLiteral("mail.desktop")};
+    client.setLauncherFavoriteDesktopIds(favorites);
+    QTRY_VERIFY(!client.busy());
+    QTRY_COMPARE(client.launcherFavoriteDesktopIds(), favorites);
+    QSignalSpy pins(&client, &HyprShelld::ConfigClient::dockPinnedDesktopIdChanged);
+    const QString app = QStringLiteral("org.example.Notes.desktop");
+    client.setDockPinnedDesktopId(app);
+    QTRY_VERIFY(!client.busy());
+    QTRY_COMPARE(client.dockPinnedDesktopId(), app);
+    QCOMPARE(client.revision(), 2ULL);
+    client.setDockPinnedDesktopId(app);
+    QTRY_VERIFY(!client.busy());
+    for (const auto &invalid : {QStringLiteral("io.github.CoastLineSec.HyprShelld.Settings.desktop"),
+                                QStringLiteral("/tmp/app.desktop"), QStringLiteral("app"),
+                                QString(530, u'x') + QStringLiteral(".desktop"),
+                                QStringLiteral("bad\napp.desktop")}) {
+      client.setDockPinnedDesktopId(invalid);
+      QTRY_VERIFY(!client.busy());
+      QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidDockPinnedDesktopId"));
+      QCOMPARE(client.lastErrorOperation(), QStringLiteral("dock-pin"));
+    }
+    QCOMPARE(pins.count(), 1);
+    QCOMPARE(client.revision(), 2ULL);
+    stopService();
+    QTRY_VERIFY(!client.dockPinSupported());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(client.dockPinSupported());
+    QCOMPARE(client.dockPinnedDesktopId(), app);
+    client.setDockPinnedDesktopId(QString());
+    QTRY_VERIFY(!client.busy());
+    QTRY_VERIFY(client.dockPinnedDesktopId().isEmpty());
+    QCOMPARE(client.launcherFavoriteDesktopIds(), favorites);
+    QCOMPARE(client.revision(), 3ULL);
+    QVERIFY(!client.dockEnabled());
+  }
+
   void standaloneBarOutputPersistsAcrossConfigdRestart() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -574,7 +616,7 @@ private slots:
     for (const auto &key : {QStringLiteral("FontFamily"), QStringLiteral("IconTheme"),
                            QStringLiteral("TimeShowSeconds"), QStringLiteral("LockLoginSettingsJson"),
                            QStringLiteral("IdleLockSettingsJson"), QStringLiteral("BarAttachmentMode"),
-                           QStringLiteral("StandaloneBarOutput"),
+                           QStringLiteral("DockPinnedDesktopId"), QStringLiteral("StandaloneBarOutput"),
                            QStringLiteral("DockEnabled"), QStringLiteral("ConnectedFrameEnabled"),
                            QStringLiteral("FrameRailThickness"), QStringLiteral("FrameInnerRadius")})
       oldProperties.remove(key);
@@ -588,6 +630,10 @@ private slots:
     QVERIFY(!client.connectedFrameEnabled());
     client.setConnectedFrameEnabled(true);
     client.resetConnectedFrameEnabled();
+    QVERIFY(!client.dockPinSupported());
+    QVERIFY(client.dockPinnedDesktopId().isEmpty());
+    client.setDockPinnedDesktopId(QStringLiteral("mail.desktop"));
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("dock-pin"));
     QVERIFY(!client.dockSupported());
     QVERIFY(!client.dockEnabled());
     client.setDockEnabled(true);
@@ -645,6 +691,10 @@ private slots:
     QTest::newRow("frame-wrong-type") << QVariantMap{{"ConnectedFrameEnabled", "false"}, {"Revision", qulonglong(1)}};
     QTest::newRow("frame-no-revision") << QVariantMap{{"ConnectedFrameEnabled", true}};
     QTest::newRow("frame-reused-revision") << QVariantMap{{"ConnectedFrameEnabled", true}, {"Revision", qulonglong(0)}};
+    QTest::newRow("dock-pin-wrong-type") << QVariantMap{{"DockPinnedDesktopId", true}, {"Revision", qulonglong(1)}};
+    QTest::newRow("dock-pin-path") << QVariantMap{{"DockPinnedDesktopId", "/tmp/mail.desktop"}, {"Revision", qulonglong(1)}};
+    QTest::newRow("dock-pin-no-revision") << QVariantMap{{"DockPinnedDesktopId", "mail.desktop"}};
+    QTest::newRow("dock-pin-reused-revision") << QVariantMap{{"DockPinnedDesktopId", "mail.desktop"}, {"Revision", qulonglong(0)}};
     QTest::newRow("standalone-output-wrong-type") << QVariantMap{{"StandaloneBarOutput", true}, {"Revision", qulonglong(1)}};
     QTest::newRow("standalone-output-invalid") << QVariantMap{{"StandaloneBarOutput", "DP/2"}, {"Revision", qulonglong(1)}};
     QTest::newRow("standalone-output-no-revision") << QVariantMap{{"StandaloneBarOutput", "DP-2"}};

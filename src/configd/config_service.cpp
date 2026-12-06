@@ -5,6 +5,7 @@
 #include "appearance_schedule.h"
 #include "config/appearance_mode.h"
 #include "config/config_values.h"
+#include "config/dock_pin.h"
 #include "config/launcher_favorites.h"
 #include "config/search_settings.h"
 #include "geoclue_client.h"
@@ -125,6 +126,7 @@ uint ConfigService::frameRailThickness() const { return state_.frameRailThicknes
 uint ConfigService::frameInnerRadius() const { return state_.frameInnerRadius; }
 
 uint ConfigService::barHeight() const { return state_.barHeight; }
+QString ConfigService::dockPinnedDesktopId() const { return state_.dockPinnedDesktopId; }
 QString ConfigService::standaloneBarOutput() const { return state_.standaloneBarOutput; }
 QString ConfigService::barAttachmentMode() const { return state_.barAttachmentMode; }
 
@@ -500,6 +502,17 @@ qulonglong ConfigService::SetFrameInnerRadius(uint radius) {
 
 qulonglong ConfigService::ResetFrameInnerRadius() {
   return SetFrameInnerRadius(ConfigValues::defaultFrameInnerRadius);
+}
+
+qulonglong ConfigService::SetDockPinnedDesktopId(const QString &desktopId) {
+  if (!DockPin::isValid(desktopId)) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidDockPinnedDesktopId"),
+                QStringLiteral("Choose a desktop application other than the built-in Settings launcher"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.dockPinnedDesktopId = desktopId;
+  return persistSharedPreferences(std::move(next));
 }
 
 qulonglong ConfigService::SetStandaloneBarOutput(const QString &output) {
@@ -1734,6 +1747,9 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   }
   if (state_.frameInnerRadius != previous.frameInnerRadius) {
     changed.insert(QStringLiteral("FrameInnerRadius"), state_.frameInnerRadius);
+  }
+  if (state_.dockPinnedDesktopId != previous.dockPinnedDesktopId) {
+    changed.insert(QStringLiteral("DockPinnedDesktopId"), state_.dockPinnedDesktopId);
   }
   if (state_.standaloneBarOutput != previous.standaloneBarOutput) {
     changed.insert(QStringLiteral("StandaloneBarOutput"), state_.standaloneBarOutput);

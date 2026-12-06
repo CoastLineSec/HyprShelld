@@ -17,6 +17,11 @@ QtObject {
     readonly property int dockShoulderRadius: 23
     readonly property int dockCrestRadius: 2 * dockPadding
     readonly property int dockBodySize: dockIconSize + 2 * dockPadding
+    readonly property int dockItemStep: dockIconSize + dockPadding
+    function dockWidth(hasPin: bool): int {
+        return dockBodySize + (hasPin ? dockItemStep : 0);
+    }
+
     // Dockd paints the icon and its pressed/hover state through this opening.
     readonly property int dockCutoutSize: dockIconSize + 4
 

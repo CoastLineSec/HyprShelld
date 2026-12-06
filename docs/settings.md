@@ -47,7 +47,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | What you want to change | Where to go |
 | --- | --- |
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
-| Show the Settings launcher at the bottom of each display | **Dock** |
+| Show the dock and pin an installed application | **Dock** |
 | Join the bar and optional dock around each display | **Frame** |
 | Hide or show the latest active notification on the managed lock screen | **Lock & Login → Hide notifications on the lock screen** |
 | Keep expired notifications in memory for this session | **Notifications → Session history** |
@@ -99,11 +99,23 @@ shows how the dock fits the current layout. Turn the switch off or choose
 **Reset** to hide the dock and return its reserved space to windows. The dock
 starts off in new profiles. Upgrades preserve a saved dock choice.
 
+### Pin an application
+
+In **Settings → Dock → Pinned application**, choose an installed app. Its icon
+appears beside Settings on each dock. Click it to launch the app. Choosing a
+different app replaces the pin. **Unpin** removes it and leaves Settings
+available. If you uninstall the app, you can still unpin it by its saved name
+or desktop ID.
+
+The pin survives restarting Dockd, turning the dock off, and switching between
+the standalone dock and the connected frame. Both layouts keep the same bottom
+work area when the dock widens. Launcher favorites are managed separately.
+
 ## Connect the frame
 
 Open **Frame** and turn on **Connected frame**. The preview and desktop update
 as soon as the choice is saved. The bar joins the top edge of every display.
-If **Dock → Show dock** is on, the Settings launcher joins the bottom rail.
+If **Dock → Show dock** is on, the dock joins the bottom rail.
 With the dock off, a slim rail leaves more room for windows.
 
 Use **Rail thickness** to set the width from 2 to 100 logical pixels. The

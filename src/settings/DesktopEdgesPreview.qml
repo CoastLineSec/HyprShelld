@@ -7,6 +7,7 @@ Item {
     id: root
 
     required property bool connectedFrame
+    property var dockPin: null
     required property bool dockVisible
     required property real desktopScale
     required property int railThickness
@@ -34,6 +35,7 @@ Item {
         banner: root.banner
         barHeight: root.renderedBarHeight
         hasDock: root.dockVisible
+        dockWidth: FrameGeometry.dockWidth(!!root.dockPin)
         scale: root.desktopScale
         transformOrigin: Item.TopLeft
     }
@@ -44,26 +46,59 @@ Item {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: (root.connectedFrame ? root.railThickness : 8) * root.desktopScale
         visible: root.dockVisible
-        width: FrameGeometry.dockBodySize * root.desktopScale
-        height: width
-        radius: root.connectedFrame ? 0 : Math.min(width / 2, root.cornerRadius * root.desktopScale)
+        width: FrameGeometry.dockWidth(!!root.dockPin) * root.desktopScale
+        height: FrameGeometry.dockBodySize * root.desktopScale
+        radius: root.connectedFrame ? 0 : Math.min(height / 2, root.cornerRadius * root.desktopScale)
         color: root.connectedFrame ? "transparent" : ShellTheme.floating
         border.width: root.connectedFrame ? 0 : root.borderWidth * root.desktopScale
         border.color: ShellTheme.shellBorder
         Rectangle {
             visible: root.connectedFrame
             anchors.centerIn: parent
-            width: (FrameGeometry.dockCutoutSize + 4) * root.desktopScale
-            height: width
+            width: parent.width - (FrameGeometry.dockBodySize - FrameGeometry.dockCutoutSize - 4) * root.desktopScale
+            height: (FrameGeometry.dockCutoutSize + 4) * root.desktopScale
             color: FrameGeometry.surfaceColor
             radius: 2 * root.desktopScale
         }
-        Text {
+        Row {
             anchors.centerIn: parent
-            text: "⚙"
-            color: ShellTheme.onSurface
-            font.pixelSize: Math.max(1, FrameGeometry.dockIconSize * root.desktopScale)
-            Accessible.ignored: true
+            spacing: FrameGeometry.dockPadding * root.desktopScale
+
+            Text {
+                width: FrameGeometry.dockIconSize * root.desktopScale
+                height: width
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                text: "⚙"
+                color: ShellTheme.onSurface
+                font.pixelSize: Math.max(1, height)
+                Accessible.ignored: true
+            }
+
+            Item {
+                objectName: "dockPreviewPinnedApp"
+                visible: !!root.dockPin
+                width: FrameGeometry.dockIconSize * root.desktopScale
+                height: width
+
+                Image {
+                    id: pinIcon
+                    anchors.fill: parent
+                    sourceSize.width: width
+                    sourceSize.height: height
+                    source: root.dockPin?.iconSource || ""
+                    fillMode: Image.PreserveAspectFit
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    visible: pinIcon.status !== Image.Ready
+                    text: (root.dockPin?.name || "").charAt(0).toUpperCase()
+                    textFormat: Text.PlainText
+                    color: ShellTheme.onSurface
+                    font.pixelSize: Math.max(1, parent.height * 0.75)
+                }
+            }
         }
     }
 }

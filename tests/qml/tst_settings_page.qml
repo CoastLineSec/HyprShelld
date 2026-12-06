@@ -4000,6 +4000,65 @@ TestCase {
         compare(requests, [true, true]);
     }
 
+    function test_dockPinSelectionTracksSavedIdentityAndCatalog() {
+        const window = createTemporaryObject(dockPageComponent, this);
+        const page = window.page;
+        const choice = findChild(page, "dockPinPicker");
+        const unpin = findChild(page, "unpinDockApp");
+        const preview = findChild(page, "dockPreviewSurface");
+        const previewPin = findChild(page, "dockPreviewPinnedApp");
+        const frame = findChild(page, "layoutPreviewFrame");
+        const editor = {desktopId: "editor.desktop", name: "Editor", iconSource: ""};
+        const settings = {desktopId: Application.name + ".desktop", name: "Settings"};
+        let requests = [];
+        page.dockPinRequested.connect(id => requests.push(id));
+        page.catalogStatus = "ready";
+        page.installedApps = ({[settings.desktopId]: settings, [editor.desktopId]: editor});
+        compare(choice.enabled, false);
+        page.dockPinSupported = true;
+        compare(choice.enabled, true);
+        compare(choice.count, 1);
+        compare(choice.indexOfValue(settings.desktopId), -1);
+        compare(choice.displayText, "Choose an application");
+        compare(unpin.enabled, false);
+        choice.currentIndex = 0;
+        choice.activated(0);
+        compare(requests, [editor.desktopId]);
+        compare(choice.currentIndex, -1);
+        compare(previewPin.visible, false);
+
+        page.dockPin = editor;
+        compare(choice.displayText, "Editor");
+        compare(unpin.enabled, true);
+        page.dockEnabled = true;
+        compare(previewPin.visible, true);
+        compare(preview.width, 54);
+        compare(preview.height, 29);
+        page.connectedFrameEnabled = true;
+        compare(frame.dockWidth, 108);
+        page.installedApps = ({});
+        page.dockPin = {desktopId: editor.desktopId, name: editor.desktopId, iconSource: ""};
+        compare(choice.enabled, false);
+        compare(choice.displayText, "editor.desktop");
+        compare(unpin.enabled, true);
+        page.catalogStatus = "unavailable";
+        compare(unpin.enabled, true);
+        page.busy = true;
+        compare(unpin.enabled, false);
+        page.busy = false;
+        page.serviceAvailable = false;
+        compare(unpin.enabled, false);
+        page.serviceAvailable = true;
+        unpin.click();
+        compare(requests, [editor.desktopId, ""]);
+        compare(previewPin.visible, true);
+        page.dockPin = null;
+        compare(previewPin.visible, false);
+        compare(preview.width, 29);
+        compare(choice.displayText, "Choose an application");
+        compare(unpin.enabled, false);
+    }
+
     function test_framePreviewFollowsSavedLayoutAndReset() {
         const window = createTemporaryObject(dockPageComponent, this);
         verify(window !== null);

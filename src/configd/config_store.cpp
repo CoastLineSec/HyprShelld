@@ -1,5 +1,6 @@
 #include "config_store.h"
 
+#include "config/dock_pin.h"
 #include "config/launcher_favorites.h"
 #include "config/search_settings.h"
 #include "config/time_preferences.h"
@@ -21,7 +22,8 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 26;
+constexpr auto formatVersion = 27;
+constexpr auto standaloneBarFormatVersion = 26;
 constexpr auto lockPrivacyFormatVersion = 25;
 constexpr auto notificationHistoryFormatVersion = 24;
 constexpr auto frameRadiusFormatVersion = 23;
@@ -162,6 +164,7 @@ QByteArray serialize(
   object.insert(QStringLiteral("standaloneBarOutput"), state.standaloneBarOutput);
   object.insert(QStringLiteral("barAttachmentMode"), state.barAttachmentMode);
   object.insert(QStringLiteral("dockEnabled"), state.dockEnabled);
+  object.insert(QStringLiteral("dockPinnedDesktopId"), state.dockPinnedDesktopId);
   object.insert(QStringLiteral("notificationHistoryEnabled"), state.notificationHistoryEnabled);
   object.insert(QStringLiteral("hideLockScreenNotifications"), state.hideLockScreenNotifications);
   object.insert(QStringLiteral("connectedFrameEnabled"), state.connectedFrameEnabled);
@@ -609,7 +612,8 @@ ReadResult readSnapshot(const QString &path) {
       version != barAttachmentFormatVersion && version != dockFormatVersion &&
       version != connectedFrameFormatVersion && version != frameRailFormatVersion &&
       version != frameRadiusFormatVersion && version != notificationHistoryFormatVersion &&
-      version != lockPrivacyFormatVersion && version != formatVersion) {
+      version != lockPrivacyFormatVersion && version != standaloneBarFormatVersion &&
+      version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -737,6 +741,14 @@ ReadResult readSnapshot(const QString &path) {
     state.notificationHistoryEnabled = history.toBool();
   }
   if (version >= formatVersion) {
+    const auto pin = object.value(QStringLiteral("dockPinnedDesktopId"));
+    if (!pin.isString() || !DockPin::isValid(pin.toString())) {
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid pinned dock application in %1").arg(path)};
+    }
+    state.dockPinnedDesktopId = pin.toString();
+  }
+  if (version >= standaloneBarFormatVersion) {
     const auto output = object.value(QStringLiteral("standaloneBarOutput"));
     if (!output.isString() || (!output.toString().isEmpty() && !WallpaperSettings::isValidConnector(output.toString()))) {
       return {.status = FileStatus::Damaged,
@@ -1161,6 +1173,10 @@ bool ConfigStore::persist(
     error = QStringLiteral("Invalid frame inner corner radius");
     return false;
   }
+  if (!DockPin::isValid(current.dockPinnedDesktopId) || !DockPin::isValid(next.dockPinnedDesktopId)) {
+    error = QStringLiteral("Invalid pinned dock application");
+    return false;
+  }
   if ((!current.standaloneBarOutput.isEmpty() && !WallpaperSettings::isValidConnector(current.standaloneBarOutput)) ||
       (!next.standaloneBarOutput.isEmpty() && !WallpaperSettings::isValidConnector(next.standaloneBarOutput))) {
     error = QStringLiteral("Invalid standalone bar output");
@@ -1238,6 +1254,10 @@ bool ConfigStore::persist(
 
 bool ConfigStore::retireLegacyWorkspaceSettings(const ConfigState &state,
                                                 QString &error) const {
+  if (!DockPin::isValid(state.dockPinnedDesktopId)) {
+    error = QStringLiteral("Invalid pinned dock application");
+    return false;
+  }
   if (!state.standaloneBarOutput.isEmpty() && !WallpaperSettings::isValidConnector(state.standaloneBarOutput)) {
     error = QStringLiteral("Invalid standalone bar output");
     return false;

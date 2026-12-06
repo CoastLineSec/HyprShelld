@@ -3,6 +3,7 @@
 #include "config/config_values.h"
 #include "config/color_config.h"
 #include "config/idle_lock_config.h"
+#include "config/dock_pin.h"
 #include "config/launcher_favorites.h"
 #include "config/search_settings.h"
 #include "config/time_preferences.h"
@@ -194,6 +195,8 @@ bool ConfigClient::frameInnerRadiusSupported() const { return available_ && fram
 uint ConfigClient::minimumFrameInnerRadius() const { return ConfigValues::minimumFrameInnerRadius; }
 uint ConfigClient::maximumFrameInnerRadius() const { return ConfigValues::maximumFrameInnerRadius; }
 uint ConfigClient::defaultFrameInnerRadius() const { return ConfigValues::defaultFrameInnerRadius; }
+QString ConfigClient::dockPinnedDesktopId() const { return dockPinnedDesktopId_; }
+bool ConfigClient::dockPinSupported() const { return available_ && dockPinSupported_; }
 QString ConfigClient::standaloneBarOutput() const { return standaloneBarOutput_; }
 bool ConfigClient::standaloneBarOutputSupported() const {
   return available_ && standaloneBarOutputSupported_;
@@ -566,6 +569,15 @@ void ConfigClient::resetFrameInnerRadius() {
     return;
   }
   beginMutation(interface_->ResetFrameInnerRadius(), QStringLiteral("frame-inner-radius"));
+}
+
+void ConfigClient::setDockPinnedDesktopId(const QString &desktopId) {
+  if (!dockPinSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Dock pinning is unavailable"), QStringLiteral("dock-pin"));
+    return;
+  }
+  beginMutation(interface_->SetDockPinnedDesktopId(desktopId), QStringLiteral("dock-pin"));
 }
 
 void ConfigClient::setStandaloneBarOutput(const QString &output) {
@@ -1477,6 +1489,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
        properties.contains(QStringLiteral("ConnectedFrameEnabled")) ||
        properties.contains(QStringLiteral("FrameRailThickness")) ||
        properties.contains(QStringLiteral("FrameInnerRadius")) ||
+       properties.contains(QStringLiteral("DockPinnedDesktopId")) ||
        properties.contains(QStringLiteral("StandaloneBarOutput")) ||
        properties.contains(QStringLiteral("BarAttachmentMode")) ||
        sharedBorderSupplied || sharedSpacingSupplied ||
@@ -1567,6 +1580,17 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   } else if (requireComplete) {
     nextFrameInnerRadius = ConfigValues::defaultFrameInnerRadius;
     nextFrameInnerRadiusSupported = false;
+  }
+  auto nextDockPin = dockPinnedDesktopId_;
+  auto nextDockPinSupported = dockPinSupported_;
+  const auto pin = properties.constFind(QStringLiteral("DockPinnedDesktopId"));
+  if (pin != properties.cend()) {
+    if (pin->metaType().id() != QMetaType::QString || !DockPin::isValid(pin->toString())) return false;
+    nextDockPin = pin->toString();
+    nextDockPinSupported = true;
+  } else if (requireComplete) {
+    nextDockPin.clear();
+    nextDockPinSupported = false;
   }
   auto nextStandaloneBarOutput = standaloneBarOutput_;
   auto nextStandaloneBarOutputSupported = standaloneBarOutputSupported_;
@@ -2209,6 +2233,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   const bool thicknessSupportChanged = nextFrameRailThicknessSupported != frameRailThicknessSupported_;
   const bool radiusChanged = nextFrameInnerRadius != frameInnerRadius_;
   const bool radiusSupportChanged = nextFrameInnerRadiusSupported != frameInnerRadiusSupported_;
+  const bool dockPinChanged = nextDockPin != dockPinnedDesktopId_;
+  const bool dockPinSupportUpdated = nextDockPinSupported != dockPinSupported_;
   const bool barOutputChanged = nextStandaloneBarOutput != standaloneBarOutput_;
   const bool barOutputSupportChanged = nextStandaloneBarOutputSupported != standaloneBarOutputSupported_;
   const bool attachmentChanged = nextBarAttachmentMode != barAttachmentMode_;
@@ -2328,6 +2354,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
          (connectedFrameSupported_ && nextConnectedFrameSupported && connectedFrameChanged) ||
          (frameRailThicknessSupported_ && nextFrameRailThicknessSupported && thicknessChanged) ||
          (frameInnerRadiusSupported_ && nextFrameInnerRadiusSupported && radiusChanged) ||
+         (dockPinSupported_ && nextDockPinSupported && dockPinChanged) ||
          (standaloneBarOutputSupported_ && nextStandaloneBarOutputSupported && barOutputChanged) ||
          (barAttachmentModeSupported_ && nextBarAttachmentModeSupported && attachmentChanged) ||
          appearanceModeChanged || appearanceAutomationChanged ||
@@ -2356,6 +2383,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   frameRailThicknessSupported_ = nextFrameRailThicknessSupported;
   frameInnerRadius_ = nextFrameInnerRadius;
   frameInnerRadiusSupported_ = nextFrameInnerRadiusSupported;
+  dockPinnedDesktopId_ = nextDockPin;
+  dockPinSupported_ = nextDockPinSupported;
   standaloneBarOutput_ = nextStandaloneBarOutput;
   standaloneBarOutputSupported_ = nextStandaloneBarOutputSupported;
   barAttachmentMode_ = nextBarAttachmentMode;
@@ -2467,6 +2496,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if (thicknessSupportChanged && available_) emit frameRailThicknessSupportChanged();
   if (radiusChanged) emit frameInnerRadiusChanged();
   if (radiusSupportChanged && available_) emit frameInnerRadiusSupportChanged();
+  if (dockPinChanged) emit dockPinnedDesktopIdChanged();
+  if (dockPinSupportUpdated && available_) emit dockPinSupportChanged();
   if (barOutputChanged) emit standaloneBarOutputChanged();
   if (barOutputSupportChanged && available_) emit standaloneBarOutputSupportChanged();
   if (attachmentChanged) emit barAttachmentModeChanged();
@@ -2550,6 +2581,7 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
             const auto typographyMutation = operation == QStringLiteral("shared-typography");
             const auto lockLoginMutation = operation == QStringLiteral("lock-login");
             const auto idleLockMutation = operation == QStringLiteral("idle-lock");
+            const auto dockPinMutation = operation == QStringLiteral("dock-pin");
             const auto outputMutation = operation == QStringLiteral("standalone-bar-output");
             const auto attachmentMutation = operation == QStringLiteral("bar-attachment-mode");
             const auto dockMutation = operation == QStringLiteral("dock-enabled");
@@ -2557,7 +2589,7 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
             const auto thicknessMutation = operation == QStringLiteral("frame-rail-thickness");
             const auto radiusMutation = operation == QStringLiteral("frame-inner-radius");
             const auto ownerChanged = (radiusMutation || thicknessMutation || connectedFrameMutation ||
-                                       dockMutation || attachmentMutation || outputMutation ||
+                                       dockMutation || dockPinMutation || attachmentMutation || outputMutation ||
                                        wallpaperMutation ||
                                        colorsMutation || recentMutation || timeMutation ||
                                        typographyMutation || lockLoginMutation || idleLockMutation) &&
@@ -2635,6 +2667,7 @@ void ConfigClient::setAvailable(bool available) {
   if (connectedFrameSupported_) emit connectedFrameSupportChanged();
   if (frameRailThicknessSupported_) emit frameRailThicknessSupportChanged();
   if (frameInnerRadiusSupported_) emit frameInnerRadiusSupportChanged();
+  if (dockPinSupported_) emit dockPinSupportChanged();
   if (standaloneBarOutputSupported_) emit standaloneBarOutputSupportChanged();
   if (barAttachmentModeSupported_) emit barAttachmentModeSupportChanged();
 

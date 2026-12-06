@@ -246,6 +246,9 @@ private slots:
             QStringLiteral("property=FrameInnerRadius:u:read"),
             QStringLiteral("annotation=property:FrameInnerRadius:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=DockPinnedDesktopId:s:read"),
+            QStringLiteral("annotation=property:DockPinnedDesktopId:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
             QStringLiteral("property=StandaloneBarOutput:s:read"),
             QStringLiteral("annotation=property:StandaloneBarOutput:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
@@ -522,6 +525,9 @@ private slots:
             QStringLiteral("arg=method:SetFrameInnerRadius:revision:t:out"),
             QStringLiteral("method=ResetFrameInnerRadius"),
             QStringLiteral("arg=method:ResetFrameInnerRadius:revision:t:out"),
+            QStringLiteral("method=SetDockPinnedDesktopId"),
+            QStringLiteral("arg=method:SetDockPinnedDesktopId:desktopId:s:in"),
+            QStringLiteral("arg=method:SetDockPinnedDesktopId:revision:t:out"),
             QStringLiteral("method=SetStandaloneBarOutput"),
             QStringLiteral("arg=method:SetStandaloneBarOutput:output:s:in"),
             QStringLiteral("arg=method:SetStandaloneBarOutput:revision:t:out"),

@@ -13,6 +13,7 @@ Scope {
     required property bool notificationPresentationAllowed
     required property var notice
     readonly property int barHeight: sourceBar.implicitHeight
+    readonly property int dockWidth: FrameGeometry.dockWidth(ConfigClient.dockPinnedDesktopId.length > 0)
     required property bool hasDock
     required property int railThickness
     required property int innerRadius
@@ -103,6 +104,7 @@ Scope {
             anchors.fill: parent
             barHeight: root.barHeight
             hasDock: root.hasDock
+            dockWidth: root.dockWidth
             railThickness: root.railThickness
             innerRadius: root.innerRadius
             popout: frame.popout
@@ -116,6 +118,7 @@ Scope {
             railThickness: root.railThickness
             innerRadius: root.innerRadius
             hasDock: root.hasDock
+            dockWidth: root.dockWidth
             popout: frame.popout
             requestedOpen: root.notificationPresentationAllowed && root.notice !== null
             reducedMotion: !root.notificationPresentationAllowed || CompositorClient.appearanceValues["hyprland.animations.enabled"] === false
@@ -156,6 +159,7 @@ Scope {
                 railThickness: root.railThickness
                 innerRadius: root.innerRadius
                 hasDock: root.hasDock
+                dockWidth: root.dockWidth
                 anchorX: root.sourceBar.popoutAnchor.x + root.sourceBar.popoutAnchor.width / 2
                 anchorWidth: root.sourceBar.popoutAnchor.width
                 preferredPanelWidth: root.sourceBar.panelWidth

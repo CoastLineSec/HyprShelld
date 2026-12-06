@@ -46,6 +46,8 @@ class ConfigClient final : public QObject {
   Q_PROPERTY(uint minimumFrameInnerRadius READ minimumFrameInnerRadius CONSTANT)
   Q_PROPERTY(uint maximumFrameInnerRadius READ maximumFrameInnerRadius CONSTANT)
   Q_PROPERTY(uint defaultFrameInnerRadius READ defaultFrameInnerRadius CONSTANT)
+  Q_PROPERTY(QString dockPinnedDesktopId READ dockPinnedDesktopId NOTIFY dockPinnedDesktopIdChanged)
+  Q_PROPERTY(bool dockPinSupported READ dockPinSupported NOTIFY dockPinSupportChanged)
   Q_PROPERTY(QString standaloneBarOutput READ standaloneBarOutput NOTIFY standaloneBarOutputChanged)
   Q_PROPERTY(bool standaloneBarOutputSupported READ standaloneBarOutputSupported NOTIFY standaloneBarOutputSupportChanged)
   Q_PROPERTY(QString barAttachmentMode READ barAttachmentMode NOTIFY barAttachmentModeChanged)
@@ -259,6 +261,8 @@ public:
   [[nodiscard]] uint minimumFrameInnerRadius() const;
   [[nodiscard]] uint maximumFrameInnerRadius() const;
   [[nodiscard]] uint defaultFrameInnerRadius() const;
+  [[nodiscard]] QString dockPinnedDesktopId() const;
+  [[nodiscard]] bool dockPinSupported() const;
   [[nodiscard]] QString standaloneBarOutput() const;
   [[nodiscard]] bool standaloneBarOutputSupported() const;
   [[nodiscard]] QString barAttachmentMode() const;
@@ -385,6 +389,7 @@ public:
   Q_INVOKABLE void resetFrameRailThickness();
   Q_INVOKABLE void setFrameInnerRadius(uint radius);
   Q_INVOKABLE void resetFrameInnerRadius();
+  Q_INVOKABLE void setDockPinnedDesktopId(const QString &desktopId);
   Q_INVOKABLE void setStandaloneBarOutput(const QString &output);
   Q_INVOKABLE void setBarAttachmentMode(const QString &mode);
   Q_INVOKABLE void resetBarAttachmentMode();
@@ -465,6 +470,8 @@ signals:
   void frameRailThicknessSupportChanged();
   void frameInnerRadiusChanged();
   void frameInnerRadiusSupportChanged();
+  void dockPinnedDesktopIdChanged();
+  void dockPinSupportChanged();
   void standaloneBarOutputChanged();
   void standaloneBarOutputSupportChanged();
   void barAttachmentModeChanged();
@@ -554,6 +561,8 @@ private:
   bool frameRailThicknessSupported_ = false;
   uint frameInnerRadius_;
   bool frameInnerRadiusSupported_ = false;
+  QString dockPinnedDesktopId_;
+  bool dockPinSupported_ = false;
   QString standaloneBarOutput_;
   bool standaloneBarOutputSupported_ = false;
   QString barAttachmentMode_;

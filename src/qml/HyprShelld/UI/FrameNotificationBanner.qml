@@ -10,6 +10,7 @@ Item {
     property int railThickness: FrameGeometry.railThickness
     property int innerRadius: FrameGeometry.innerRadius
     property bool hasDock: false
+    property int dockWidth: FrameGeometry.dockBodySize
     property BarWidgetPopout popout: null
     property string attachment: "right"
     property bool requestedOpen: false
@@ -30,7 +31,7 @@ Item {
         property real progress: 0
         property bool ready: false
         readonly property rect area: Outline.cornerArea(root.width, root.height, root.barHeight, root.railThickness,
-            root.innerRadius, root.hasDock ? FrameGeometry.dockBodySize : 0, FrameGeometry.dockShoulderRadius, root.preferredPanelWidth)
+            root.innerRadius, root.hasDock ? root.dockWidth : 0, root.hasDock ? FrameGeometry.dockBodySize : 0, FrameGeometry.dockShoulderRadius, root.preferredPanelWidth)
         readonly property bool widgetVisible: !!root.popout?.connectedFrame && root.popout.panelRect.height > 0
         readonly property bool stacked: widgetVisible && root.popout.attachment === root.attachment
         readonly property int panelWidth: {

@@ -22,6 +22,11 @@ qt_add_library(
         legacy_workspace_settings.h
 )
 
+target_compile_definitions(
+    hyprshelld-configd-core
+    PRIVATE HYPRSHELLD_SETTINGS_DESKTOP_ID="${HYPRSHELLD_SETTINGS_DESKTOP_ID}"
+)
+
 target_include_directories(
     hyprshelld-configd-core
     PUBLIC

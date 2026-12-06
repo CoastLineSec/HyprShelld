@@ -125,6 +125,9 @@
     <property name="FrameInnerRadius" type="u" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
+    <property name="DockPinnedDesktopId" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
     <property name="StandaloneBarOutput" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
@@ -464,6 +467,12 @@
       <arg name="revision" type="t" direction="out"/>
     </method>
     <method name="ResetFrameInnerRadius">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+
+    <!-- Empty clears the optional application pin. Settings has a permanent launcher. -->
+    <method name="SetDockPinnedDesktopId">
+      <arg name="desktopId" type="s" direction="in"/>
       <arg name="revision" type="t" direction="out"/>
     </method>
 

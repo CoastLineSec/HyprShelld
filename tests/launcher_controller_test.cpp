@@ -419,6 +419,15 @@ private slots:
     QVERIFY(service_.activationActionId().isEmpty());
     QVERIFY(service_.browseOffsets().isEmpty());
 
+    const auto pin = QStringLiteral("example-editor.desktop");
+    dock.openPinnedApplication(QStringLiteral("/not-a-desktop-entry"));
+    QVERIFY(!dock.busy());
+    dock.openPinnedApplication(pin);
+    QTRY_VERIFY(!dock.busy());
+    QCOMPARE(service_.activationDesktopId(), pin);
+    QCOMPARE(service_.activationActionId(), QString());
+    QVERIFY(dock.errorDesktopId().isEmpty());
+
     service_.stop();
     QTRY_VERIFY(!dock.available());
     replacement_.setState(QStringLiteral("degraded"), 42, QStringLiteral("monitor-unavailable"));
@@ -428,7 +437,12 @@ private slots:
     dock.openSettings();
     QTRY_VERIFY(!dock.busy());
     QVERIFY(!dock.errorText().isEmpty());
-    QCOMPARE(replacement_.activationDesktopId(), service_.activationDesktopId());
+    QCOMPARE(replacement_.activationDesktopId(), QStringLiteral("io.github.CoastLineSec.HyprShelld.Settings.desktop"));
+    QCOMPARE(dock.errorDesktopId(), replacement_.activationDesktopId());
+    dock.openPinnedApplication(pin);
+    QTRY_VERIFY(!dock.busy());
+    QCOMPARE(dock.errorDesktopId(), pin);
+    QCOMPARE(replacement_.activationDesktopId(), pin);
   }
 
   void fixedCategoriesAndUnavailableStartup() {
