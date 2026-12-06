@@ -18,7 +18,7 @@ foreach(name IN ITEMS org.hyprshelld.Accounts1 org.hyprshelld.Email1)
     endif()
 endforeach()
 
-list(APPEND SHELL_BUS_NAMES org.hyprshelld.Coordinator1)
+list(APPEND SHELL_BUS_NAMES org.hyprshelld.Coordinator1 org.freedesktop.Notifications)
 foreach(name IN LISTS SHELL_BUS_NAMES)
     string(FIND "${activatable}" "\"${name}\"" name_position)
     if(NOT name_position EQUAL -1)

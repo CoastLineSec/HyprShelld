@@ -133,6 +133,7 @@ set(required_files
     "${bin_root}/hyprshelld-compositord"
     "${bin_root}/hyprshelld-searchd"
     "${bin_root}/hyprshelld-colord"
+    "${libexec_root}/hyprshelld/hyprshelld-notificationd"
     "${bin_root}/hyprshelld-accountsd"
     "${bin_root}/hyprshelld-calendard"
     "${bin_root}/hyprshelld-email"

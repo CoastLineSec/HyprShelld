@@ -38,6 +38,20 @@ replace the full regression suite, clean-chroot build, or live-session QA.
 `--nocheck` is not a supported qualification shortcut: this recipe intentionally
 configures the regression targets and requires their check dependencies.
 
+To check notification delivery from a built source tree, run the following command.
+
+```sh
+ctest --test-dir build -V -R '^notification-dbus$'
+```
+
+The check starts a private D-Bus daemon and sends a notification with libnotify’s
+`notify-send`. The packaged helper, `/usr/lib/hyprshelld/hyprshelld-notificationd`,
+requires `--bus-address ADDRESS`. It keeps up to 256 active notifications in
+memory. Replacement keeps the ID and uses the new timeout. A timeout of zero
+keeps the notification active until closed, and the server default is five
+seconds. The helper exits if another provider owns the name. Its installation
+leaves the desktop’s current provider responsible for visible notifications.
+
 The package owns its binaries, private helpers, QML modules, systemd user units,
 D-Bus activation files, desktop entry, schemas, defaults, and guides beneath
 `/usr`. It has no install-time service-start or compositor-reload hook. User

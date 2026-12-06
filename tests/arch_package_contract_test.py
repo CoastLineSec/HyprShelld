@@ -37,6 +37,8 @@ class ArchPackageContract(unittest.TestCase):
                 for name in (
                     "src/settings/Main.qml",
                     "src/searchd/main.cpp",
+                    "src/notificationd/main.cpp",
+                    "tests/notification_dbus_test.cpp",
                     "src/bard/LauncherRequest.qml",
                     "src/bard/ConnectedFrame.qml",
                     "src/bard/BarPopoutSurface.qml",
