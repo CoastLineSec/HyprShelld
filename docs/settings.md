@@ -76,8 +76,8 @@ The sidebar's **Workspaces** page changes compositor workspace behavior.
 In **Bar → Desktop preview**, choose **Bar only** or **Connected frame** from
 the layout menu, then click **Sample widget**. In the bar-only preview, the
 panel grows from the button and opens a gap. In the connected frame, the
-center widget stays joined to the top rail. A left or right widget also
-joins its side rail, wrapping the panel into the corner.
+center widget stays joined to the bar’s rail. A widget at either end also
+joins the adjacent rail.
 Click the button again to reverse the motion, or press Escape to close it.
 
 In the connected-frame preview, choose **Preview widget position** and open
@@ -85,7 +85,7 @@ In the connected-frame preview, choose **Preview widget position** and open
 arriving at an open side widget grows directly underneath it along the same
 rail. Close the widget first to see the banner move up into its corner, or
 select **Hide notification** to leave the widget open. With a center widget
-or an empty frame, the banner uses the top-right corner.
+or an empty frame, the banner uses the end of the bar (top-right for a top bar).
 
 Choose **Current layout** to follow the desktop configuration again. The menu
 only changes the preview. In the current layout, the sample is available with
@@ -112,13 +112,37 @@ each framed display includes the dock when **Show dock** is on. Other displays
 follow the standalone assignments. Turning the frame off restores those
 assignments everywhere.
 
-### Choose the standalone dock edge
+### Place the dock and bar
 
-In **Dock → Standalone dock edge**, choose **Bottom** or **Left**. A left dock
-places Settings at the top, then your pins and running apps. Tiled windows
-gain space at the bottom and leave room for the dock on the left. The preview
-follows the display containing Settings. Each connected frame keeps its dock
-on the bottom rail. **Reset** beside the edge selector returns to Bottom.
+Choose **Top**, **Bottom**, **Left** or **Right** in **Dock → Standalone dock edge**.
+Use **Bar → Standalone bar edge** for the bar. On framed displays, use
+**Frame → Bar edge in frame** and **Dock edge in frame**. Both layouts start
+with the bar at the top and the dock at the bottom. Each selector has its own Reset.
+
+Each edge can host one component per monitor. If the bar already uses an edge,
+the dock selector shows the occupied edge and the reason it is unavailable.
+With **All displays**, the choice must work on every affected display.
+Moving a bar, enabling a dock or changing a display assignment can also cause
+a conflict. Settings keeps the saved layout and explains which choice to change.
+
+Hyprland’s optional shared window-gap setting uses one top gap of zero across monitors. Bar and dock reservations follow their selected edges on each monitor.
+
+A horizontal dock shows Settings, then pins and running apps from left to right.
+A vertical dock uses the same order from top to bottom. Right-click a running
+app to pin it. Its menu opens toward the desktop. The preview follows the
+display containing Settings.
+
+### Dock visibility
+
+**Dock → Dock visibility** applies to standalone and framed docks.
+
+- **Always visible** reserves space at the chosen edge. This is the default.
+- **Auto-hide** reveals the dock when the pointer reaches its edge.
+- **Hide on overlap** keeps the dock visible until a window on that monitor
+  overlaps its edge. Move the pointer there to reveal the dock over the window.
+
+The two hiding modes let windows use the dock's space. An open app menu keeps
+the dock reachable until you dismiss it.
 
 ### Change dock icon size
 
@@ -173,8 +197,7 @@ frame. Launcher favorites are managed separately.
 ## Connect the frame
 
 Open **Frame** and turn on **Connected frame**. The preview and desktop update
-as soon as the choice is saved. On each framed display, the bar joins the
-top edge. If **Dock → Show dock** is on, the dock joins the bottom rail.
+as soon as the choice is saved. On each framed display, the bar joins its selected edge. If **Dock → Show dock** is on, the dock joins its own selected rail.
 With the dock off, a slim rail leaves more room for windows.
 
 In **Connected frame display**, keep **All displays** or choose one named
@@ -187,8 +210,7 @@ turning the frame on.
 Use **Rail thickness** to set the width from 2 to 100 logical pixels. The
 preview on a framed display follows the slider. Release it to apply the new width
 to all visible frames, or use the arrow keys to adjust one pixel at a time. If the rail
-is thicker than the bar, it extends below the bar. The dock stays joined
-to the bottom rail as it moves.
+is thicker than the bar, it extends inward beyond the bar. A visible dock follows its selected rail.
 
 Use **Inner corner radius** to shape the four corners of the desktop opening.
 Choose 0 for square corners or increase it up to 100 logical pixels. The
