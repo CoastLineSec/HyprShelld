@@ -40,6 +40,7 @@ RowLayout {
         valueRole: "output"
         currentValue: root.savedOutput
         onModelChanged: { if (popup?.visible) popup.close(); }
+        onVisibleChanged: { if (!visible && popup?.visible) popup.close(); }
         onVisualFocusChanged: { if (visualFocus) root.keyboardFocusRequested(picker); }
         onActivated: index => {
             const output = valueAt(index);

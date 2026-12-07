@@ -21,9 +21,9 @@ ShellRoot {
     readonly property var dockScreens: {
         if (ConfigClient.initialSnapshotPending)
             return [];
-        if (ConfigClient.connectedFrameEnabled || !ConfigClient.standaloneDockOutput)
-            return Quickshell.screens;
-        return Quickshell.screens.filter(screen => screen.name === ConfigClient.standaloneDockOutput);
+        const selected = ConfigClient.standaloneDockOutput;
+        return Quickshell.screens.filter(screen => !selected || screen.name === selected
+            || FrameGeometry.appliesToOutput(ConfigClient.connectedFrameEnabled, ConfigClient.connectedFrameOutput, screen.name));
     }
 
     DockApplications { id: dockApps }

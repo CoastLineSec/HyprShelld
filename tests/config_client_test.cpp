@@ -803,6 +803,49 @@ private slots:
     QVERIFY(!client.dockEnabled());
   }
 
+  void connectedFrameOutputPersistsAndResetsIndependentlyFromStandaloneOutputs() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    HyprShelld::ConfigClient peer(bus_, nullptr);
+    QTRY_VERIFY(client.connectedFrameOutputSupported() && peer.connectedFrameOutputSupported());
+    QVERIFY(client.connectedFrameOutput().isEmpty());
+    const auto bar = QStringLiteral("eDP-1");
+    const auto dock = QStringLiteral("HDMI-A-1");
+    const auto frame = QStringLiteral("DP-4");
+    client.setStandaloneBarOutput(bar);
+    QTRY_VERIFY(!client.busy());
+    client.setStandaloneDockOutput(dock);
+    QTRY_VERIFY(!client.busy());
+    QSignalSpy changed(&peer, &HyprShelld::ConfigClient::connectedFrameOutputChanged);
+    client.setConnectedFrameOutput(frame);
+    QTRY_VERIFY(!client.busy());
+    QTRY_COMPARE(peer.connectedFrameOutput(), frame);
+    QCOMPARE(peer.standaloneBarOutput(), bar);
+    QCOMPARE(peer.standaloneDockOutput(), dock);
+    client.setConnectedFrameOutput(QStringLiteral("HDMI/A"));
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidConnectedFrameOutput"));
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("connected-frame-output"));
+    client.setConnectedFrameOutput(frame);
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.revision(), 3ULL);
+    QCOMPARE(changed.count(), 1);
+    stopService();
+    QTRY_VERIFY(!client.connectedFrameOutputSupported() && !peer.connectedFrameOutputSupported());
+    QCOMPARE(client.connectedFrameOutput(), frame);
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(client.connectedFrameOutputSupported() && peer.connectedFrameOutputSupported());
+    QCOMPARE(client.connectedFrameOutput(), frame);
+    client.setConnectedFrameOutput(QString());
+    QTRY_VERIFY(!client.busy());
+    QTRY_VERIFY(peer.connectedFrameOutput().isEmpty());
+    QCOMPARE(peer.standaloneBarOutput(), bar);
+    QCOMPARE(peer.standaloneDockOutput(), dock);
+    QCOMPARE(client.revision(), 4ULL);
+    QCOMPARE(changed.count(), 2);
+  }
+
   void standaloneDockOutputPersistsAndResetsIndependentlyFromBar() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -839,6 +882,41 @@ private slots:
     QCOMPARE(peer.standaloneBarOutput(), bar);
     QCOMPARE(client.revision(), 3ULL);
     QCOMPARE(changed.count(), 2);
+  }
+
+  void olderAuthorityClearsTheFrameFilterAndKeepsStandaloneAssignments() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.connectedFrameOutputSupported());
+    client.setStandaloneBarOutput(QStringLiteral("eDP-1"));
+    QTRY_VERIFY(!client.busy());
+    client.setStandaloneDockOutput(QStringLiteral("HDMI-A-1"));
+    QTRY_VERIFY(!client.busy());
+    client.setConnectedFrameOutput(QStringLiteral("DP-1"));
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.connectedFrameOutput(), QStringLiteral("DP-1"));
+    QDBusInterface properties(busName, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"), bus_);
+    const QDBusReply<QVariantMap> snapshot = properties.call(QStringLiteral("GetAll"), interfaceName);
+    QVERIFY(snapshot.isValid());
+    auto previous = snapshot.value();
+    previous.remove(QStringLiteral("ConnectedFrameOutput"));
+    stopService();
+    QTRY_VERIFY(!client.available());
+    LegacyTimePropertiesFixture fixture(bus_, previous);
+    QVERIFY(fixture.start());
+    QTRY_VERIFY(client.available());
+    QVERIFY(!client.connectedFrameOutputSupported());
+    QVERIFY(client.connectedFrameOutput().isEmpty());
+    QVERIFY(client.standaloneDockOutputSupported());
+    QCOMPARE(client.standaloneDockOutput(), QStringLiteral("HDMI-A-1"));
+    QVERIFY(client.standaloneBarOutputSupported());
+    QCOMPARE(client.standaloneBarOutput(), QStringLiteral("eDP-1"));
+    client.setConnectedFrameOutput(QStringLiteral("DP-2"));
+    QVERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"));
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("connected-frame-output"));
+    QCOMPARE(fixture.unexpectedCalls, 0);
   }
 
   void olderAuthorityClearsTheDockFilterAndKeepsTheBarFilter() {
@@ -1060,6 +1138,7 @@ private slots:
                            QStringLiteral("DockPinDropSupported"), QStringLiteral("MaximumDockPins"),
                            QStringLiteral("DockPins"), QStringLiteral("DockIconSize"), QStringLiteral("DockItemSpacing"),
                            QStringLiteral("StandaloneBarOutput"), QStringLiteral("StandaloneDockOutput"),
+                           QStringLiteral("ConnectedFrameOutput"),
                            QStringLiteral("DockEnabled"), QStringLiteral("ConnectedFrameEnabled"),
                            QStringLiteral("FrameRailThickness"), QStringLiteral("FrameInnerRadius")})
       oldProperties.remove(key);
@@ -1160,6 +1239,10 @@ private slots:
     QTest::newRow("standalone-dock-invalid") << QVariantMap{{"StandaloneDockOutput", "DP/2"}, {"Revision", qulonglong(1)}};
     QTest::newRow("standalone-dock-no-revision") << QVariantMap{{"StandaloneDockOutput", "DP-2"}};
     QTest::newRow("standalone-dock-reused-revision") << QVariantMap{{"StandaloneDockOutput", "DP-2"}, {"Revision", qulonglong(0)}};
+    QTest::newRow("connected-frame-wrong-type") << QVariantMap{{"ConnectedFrameOutput", true}, {"Revision", qulonglong(1)}};
+    QTest::newRow("connected-frame-invalid") << QVariantMap{{"ConnectedFrameOutput", "DP/2"}, {"Revision", qulonglong(1)}};
+    QTest::newRow("connected-frame-no-revision") << QVariantMap{{"ConnectedFrameOutput", "DP-2"}};
+    QTest::newRow("connected-frame-reused-revision") << QVariantMap{{"ConnectedFrameOutput", "DP-2"}, {"Revision", qulonglong(0)}};
     QTest::newRow("standalone-output-wrong-type") << QVariantMap{{"StandaloneBarOutput", true}, {"Revision", qulonglong(1)}};
     QTest::newRow("standalone-output-invalid") << QVariantMap{{"StandaloneBarOutput", "DP/2"}, {"Revision", qulonglong(1)}};
     QTest::newRow("standalone-output-no-revision") << QVariantMap{{"StandaloneBarOutput", "DP-2"}};
@@ -1187,6 +1270,7 @@ private slots:
     QCOMPARE(client.lockLoginSettings(), layout);
     QVERIFY(client.standaloneDockOutput().isEmpty());
     QCOMPARE(client.dockItemSpacing(), 8U);
+    QVERIFY(client.connectedFrameOutput().isEmpty());
     QVERIFY(client.standaloneBarOutput().isEmpty());
     QCOMPARE(client.frameRailThickness(), 16U);
     QCOMPARE(client.frameInnerRadius(), 23U);

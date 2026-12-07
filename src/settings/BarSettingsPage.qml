@@ -11,6 +11,7 @@ Page {
     required property bool barAttachmentModeSupported
     property string standaloneBarOutput: ""
     property string standaloneDockOutput: ""
+    property string connectedFrameOutput: ""
     readonly property bool standaloneDockOnPreview: !standaloneDockOutput || standaloneDockOutput === previewOutputName
     property bool standaloneBarOutputSupported: false
     property string previewOutputName: Screen.name
@@ -334,7 +335,7 @@ Page {
 
                         Label {
                             Layout.fillWidth: true
-                            text: root.previewOutputName && (root.standaloneBarOutput || root.standaloneDockOutput)
+                            text: root.previewOutputName && (root.standaloneBarOutput || root.standaloneDockOutput || root.connectedFrameOutput)
                                 ? qsTr("Desktop preview · %1").arg(root.previewOutputName)
                                 : qsTr("Desktop preview")
                             textFormat: Text.PlainText
@@ -397,7 +398,8 @@ Page {
                     shellInnerSpacing: root.spacingDraftInner
                     shellOuterSpacing: root.spacingDraftOuter
                     connectedFrameEnabled: previewLayout.currentValue === "frame"
-                        || (previewLayout.currentValue !== "bar" && root.connectedFrameEnabled)
+                        || (previewLayout.currentValue !== "bar"
+                            && FrameGeometry.appliesToOutput(root.connectedFrameEnabled, root.connectedFrameOutput, root.previewOutputName))
                     barVisible: connectedFrameEnabled || !root.standaloneBarOutput
                         || root.standaloneBarOutput === root.previewOutputName
                     railThickness: root.railThickness
@@ -735,12 +737,12 @@ Page {
                             Layout.fillWidth: true
                             text: root.coreServiceAvailable && !root.standaloneBarOutputSupported
                                 ? qsTr("Update the configuration service to choose a bar display.")
-                                : qsTr("Choose where the top bar appears when the connected frame is off.")
+                                : qsTr("Choose where the top bar appears on displays without a connected frame.")
                             color: root.palette.placeholderText
                             wrapMode: Text.Wrap
                         }
 
-                        StandaloneOutputPicker {
+                        DisplayOutputPicker {
                             id: barOutputPicker
                             Layout.fillWidth: true
                             pickerName: "standaloneBarOutput"

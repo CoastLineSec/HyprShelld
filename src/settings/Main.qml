@@ -2577,6 +2577,7 @@ ApplicationWindow {
                     previewAnimationsEnabled: CompositorClient.appearanceValues["hyprland.animations.enabled"] !== false
                     barAttachmentMode: ConfigClient.barAttachmentMode
                     barAttachmentModeSupported: ConfigClient.barAttachmentModeSupported
+                    connectedFrameOutput: ConfigClient.connectedFrameOutput
                     standaloneBarOutput: ConfigClient.standaloneBarOutput
                     standaloneDockOutput: ConfigClient.standaloneDockOutput
                     standaloneBarOutputSupported: ConfigClient.standaloneBarOutputSupported
@@ -3604,8 +3605,13 @@ ApplicationWindow {
 
                 DesktopLayoutSettingsPage {
                     framePage: root.currentPage === "frame"
+                    connectedFrameOutput: ConfigClient.connectedFrameOutput
                     standaloneBarOutput: ConfigClient.standaloneBarOutput
                     standaloneDockOutput: ConfigClient.standaloneDockOutput
+                    connectedFrameOutputSupported: ConfigClient.connectedFrameOutputSupported
+                    connectedFrameOutputError: ConfigClient.lastErrorOperation === "connected-frame-output"
+                        ? ConfigClient.lastErrorMessage : ""
+                    onConnectedFrameOutputRequested: output => ConfigClient.setConnectedFrameOutput(output)
                     standaloneDockOutputSupported: ConfigClient.standaloneDockOutputSupported
                     standaloneDockOutputError: ConfigClient.lastErrorOperation === "standalone-dock-output"
                         ? ConfigClient.lastErrorMessage : ""

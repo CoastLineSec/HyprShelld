@@ -11,7 +11,8 @@ PanelWindow { // qmllint disable uncreatable-type
     id: root
 
     property var modelData
-    readonly property bool connectedFrameEnabled: ConfigClient.connectedFrameEnabled
+    readonly property bool connectedFrameEnabled: FrameGeometry.appliesToOutput(
+        ConfigClient.connectedFrameEnabled, ConfigClient.connectedFrameOutput, modelData?.name ?? "")
     readonly property int edgeMargin: root.connectedFrameEnabled ? ConfigClient.frameRailThickness : 8
 
     readonly property DockGeometry dockGeometry: DockGeometry {
@@ -25,6 +26,12 @@ PanelWindow { // qmllint disable uncreatable-type
     Component.onDestruction: {
         if (root.pinMenu?.sourceDock === root)
             root.pinMenu.dismiss();
+    }
+    onConnectedFrameEnabledChanged: {
+        if (root.pinMenu?.sourceDock === root)
+            root.pinMenu.dismiss();
+        if (dragArea?.sourceIndex >= 1)
+            dragArea.cancel();
     }
 
     function canActivate(app): bool {

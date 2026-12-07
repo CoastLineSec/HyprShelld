@@ -48,7 +48,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | --- | --- |
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
 | Show the dock and pin installed applications | **Dock** |
-| Join the bar and optional dock around each display | **Frame** |
+| Join the bar and optional dock around selected displays | **Frame** |
 | Hide or show the latest active notification on the managed lock screen | **Lock & Login → Hide notifications on the lock screen** |
 | Keep expired notifications in memory for this session | **Notifications → Session history** |
 | Shared 12/24-hour format, region, 12-hour leading zero and AM/PM, and seconds | **Time** |
@@ -108,8 +108,9 @@ If you disconnect the chosen monitor, the dock waits for it and returns
 when you reconnect it. **Reset** restores **All displays**.
 
 The bar has its own display selector. With **Connected frame** enabled,
-each frame includes the dock when **Show dock** is on. Turning the frame
-off restores the saved standalone assignments.
+each framed display includes the dock when **Show dock** is on. Other displays
+follow the standalone assignments. Turning the frame off restores those
+assignments everywhere.
 
 ### Change dock icon size
 
@@ -164,13 +165,20 @@ frame. Launcher favorites are managed separately.
 ## Connect the frame
 
 Open **Frame** and turn on **Connected frame**. The preview and desktop update
-as soon as the choice is saved. The bar joins the top edge of every display.
-If **Dock → Show dock** is on, the dock joins the bottom rail.
+as soon as the choice is saved. On each framed display, the bar joins the
+top edge. If **Dock → Show dock** is on, the dock joins the bottom rail.
 With the dock off, a slim rail leaves more room for windows.
 
+In **Connected frame display**, keep **All displays** or choose one named
+monitor. Other monitors follow your standalone bar and dock selections.
+Move Settings between monitors to preview each layout. If the chosen monitor
+disconnects, its frame returns when you reconnect it. **Reset** beside the
+display selector restores **All displays**. You can choose a monitor before
+turning the frame on.
+
 Use **Rail thickness** to set the width from 2 to 100 logical pixels. The
-preview follows the slider. Release it to apply the new width on every
-display, or use the arrow keys to adjust one pixel at a time. If the rail
+preview on a framed display follows the slider. Release it to apply the new width
+to all visible frames, or use the arrow keys to adjust one pixel at a time. If the rail
 is thicker than the bar, it extends below the bar. The dock stays joined
 to the bottom rail as it moves.
 

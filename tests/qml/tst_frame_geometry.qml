@@ -20,6 +20,17 @@ TestCase {
         containsMode: Shape.FillContains
     }
 
+    function test_displayAssignment() {
+        const outputs = ["DP-1", "HDMI-A-1"];
+        function framed(names, enabled, selected) {
+            return names.filter(name => FrameGeometry.appliesToOutput(enabled, selected, name));
+        }
+        compare(framed(outputs, true, ""), outputs);
+        compare(framed(outputs, true, "HDMI-A-1"), ["HDMI-A-1"]);
+        compare(framed(["DP-1"], true, "HDMI-A-1"), []);
+        compare(framed(outputs, false, "HDMI-A-1"), []);
+    }
+
     function test_contourJoinsAndDockRemoval() {
         frame.hasDock = true;
         tryVerify(() => frame.contains(Qt.point(150, 128)));
