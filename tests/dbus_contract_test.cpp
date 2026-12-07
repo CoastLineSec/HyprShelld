@@ -273,6 +273,9 @@ private slots:
             QStringLiteral("property=StandaloneDockOutput:s:read"),
             QStringLiteral("annotation=property:StandaloneDockOutput:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=StandaloneDockEdge:s:read"),
+            QStringLiteral("annotation=property:StandaloneDockEdge:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
             QStringLiteral("property=ConnectedFrameOutput:s:read"),
             QStringLiteral("annotation=property:ConnectedFrameOutput:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
@@ -587,6 +590,9 @@ private slots:
             QStringLiteral("method=SetStandaloneDockOutput"),
             QStringLiteral("arg=method:SetStandaloneDockOutput:output:s:in"),
             QStringLiteral("arg=method:SetStandaloneDockOutput:revision:t:out"),
+            QStringLiteral("method=SetStandaloneDockEdge"),
+            QStringLiteral("arg=method:SetStandaloneDockEdge:edge:s:in"),
+            QStringLiteral("arg=method:SetStandaloneDockEdge:revision:t:out"),
             QStringLiteral("method=SetConnectedFrameOutput"),
             QStringLiteral("arg=method:SetConnectedFrameOutput:output:s:in"),
             QStringLiteral("arg=method:SetConnectedFrameOutput:revision:t:out"),

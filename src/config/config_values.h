@@ -8,6 +8,12 @@ inline constexpr unsigned int minimumBarHeight = 24U;
 inline constexpr unsigned int maximumBarHeight = 96U;
 inline constexpr unsigned int defaultBarHeight = 40U;
 
+inline const QString defaultStandaloneDockEdge = QStringLiteral("bottom");
+
+[[nodiscard]] inline bool isValidStandaloneDockEdge(const QString &edge) {
+  return edge == defaultStandaloneDockEdge || edge == QStringLiteral("left");
+}
+
 inline constexpr unsigned int minimumDockIconSize = 24U;
 inline constexpr unsigned int maximumDockIconSize = 96U;
 inline constexpr unsigned int defaultDockIconSize = 42U;

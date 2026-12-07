@@ -13,11 +13,13 @@ MouseArea {
     required property real cornerRadius
     required property bool roundBottom
     required property bool ready
+    property bool vertical: false
     signal pinClicked(string desktopId)
     signal dropRequested(string desktopId, string targetId, var expectedPins)
 
     // Keep ownership of the press even if the live window model rebuilds its delegates.
     x: viewport.contentX
+    y: viewport.contentY
     width: viewport.width
     height: viewport.height
     acceptedButtons: Qt.LeftButton
@@ -31,12 +33,25 @@ MouseArea {
     property int sourceIndex: -1
     property point pressPoint: Qt.point(0, 0)
     property point pointer: Qt.point(0, 0)
-    property real pressContentX: 0
+    property real pressContentPosition: 0
     property bool armed: false
     property bool moved: false
     property bool dragging: false
     readonly property int hoveredIndex: containsMouse ? slotAt(mouseX, mouseY) : -1
     readonly property int targetIndex: dragging ? pinAt(pointer.x, pointer.y) : -1
+    readonly property real scrollOffset: vertical ? viewport.contentY : viewport.contentX
+    readonly property real viewportLength: vertical ? height : width
+
+    function positionAlongDock(x: real, y: real): real {
+        return vertical ? y : x;
+    }
+
+    function scrollTo(offset: real) {
+        if (vertical)
+            viewport.contentY = offset;
+        else
+            viewport.contentX = offset;
+    }
 
     // Index zero is Settings. The first icon starts at the fixed outer padding.
     function slotAt(x: real, y: real): int {
@@ -47,7 +62,7 @@ MouseArea {
         const dy = Math.max(0, radius - (roundBottom ? Math.min(y, height - y) : y));
         if (dx * dx + dy * dy > radius * radius)
             return -1;
-        return Math.max(0, Math.min(itemCount - 1, Math.floor((x + viewport.contentX
+        return Math.max(0, Math.min(itemCount - 1, Math.floor((positionAlongDock(x, y) + scrollOffset
             - root.dockGeometry.edgeAdjustment) / root.dockGeometry.itemStep)));
     }
 
@@ -60,7 +75,7 @@ MouseArea {
         if (targetIndex < 1)
             return 0;
         if (index === sourceIndex)
-            return pointer.x + viewport.contentX - pressContentX;
+            return positionAlongDock(pointer.x, pointer.y) + scrollOffset - pressContentPosition;
         if (sourceIndex < index && index <= targetIndex)
             return -root.dockGeometry.itemStep;
         if (targetIndex <= index && index < sourceIndex)
@@ -97,7 +112,7 @@ MouseArea {
         expectedPins = pins.slice();
         sourceIndex = index;
         pointer = pressPoint = Qt.point(mouse.x, mouse.y);
-        pressContentX = mouse.x + viewport.contentX;
+        pressContentPosition = positionAlongDock(mouse.x, mouse.y) + scrollOffset;
         hold.restart();
     }
     onPositionChanged: mouse => {
@@ -125,6 +140,7 @@ MouseArea {
         function onItemSpacingChanged() { root.cancel(); }
     }
     onPinsChanged: { if (sourceIndex >= 1) cancel(); }
+    onVerticalChanged: { if (sourceIndex >= 1) cancel(); }
     onReadyChanged: { if (!ready) cancel(); }
 
     Timer {
@@ -137,17 +153,19 @@ MouseArea {
     }
 
     Timer {
-        readonly property int direction: root.pointer.x < 18 ? -1
-            : root.pointer.x > root.width - 18 ? 1 : 0
+        readonly property real pointerPosition: root.positionAlongDock(root.pointer.x, root.pointer.y)
+        readonly property int direction: pointerPosition < 18 ? -1
+            : pointerPosition > root.viewportLength - 18 ? 1 : 0
         // Stop with the last saved launcher visible instead of scrolling into running-only apps.
-        readonly property real savedEnd: root.dockGeometry.contentWidth(root.pins.length + 1)
+        readonly property real savedEnd: root.dockGeometry.contentLength(root.pins.length + 1)
             - (root.itemCount > root.pins.length + 1 ? root.dockGeometry.edgeAdjustment : 0)
-        readonly property real limit: Math.max(0, Math.min(root.viewport.contentWidth, savedEnd) - root.width)
+        readonly property real contentLength: root.vertical ? root.viewport.contentHeight : root.viewport.contentWidth
+        readonly property real limit: Math.max(0, Math.min(contentLength, savedEnd) - root.viewportLength)
         interval: 32
         repeat: true
-        running: root.targetIndex > 0 && (direction < 0 ? root.viewport.contentX > 0
-            : direction > 0 && root.viewport.contentX < limit)
-        onTriggered: root.viewport.contentX = direction < 0 ? Math.max(0, root.viewport.contentX - 10)
-            : Math.min(limit, root.viewport.contentX + 10)
+        running: root.targetIndex > 0 && (direction < 0 ? root.scrollOffset > 0
+            : direction > 0 && root.scrollOffset < limit)
+        onTriggered: root.scrollTo(direction < 0 ? Math.max(0, root.scrollOffset - 10)
+            : Math.min(limit, root.scrollOffset + 10))
     }
 }

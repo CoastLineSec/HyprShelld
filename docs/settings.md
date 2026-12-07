@@ -91,7 +91,7 @@ Choose **Current layout** to follow the desktop configuration again. The menu
 only changes the preview. In the current layout, the sample is available with
 the frame enabled or with the bar alone.
 
-## Show the bottom dock
+## Show the dock
 
 Open **Dock** and turn on **Show dock**. A centered dock appears at the bottom
 of all displays by default. Click its Settings icon to open this application. The preview
@@ -103,7 +103,7 @@ starts off in new profiles. Upgrades preserve a saved dock choice.
 
 In **Dock → Standalone dock display**, choose **All displays** or a monitor
 by its connector name. The Settings preview follows the screen containing
-the Settings window. Displays without a dock regain its bottom work area.
+the Settings window. Displays without a dock regain the space it reserved.
 If you disconnect the chosen monitor, the dock waits for it and returns
 when you reconnect it. **Reset** restores **All displays**.
 
@@ -111,6 +111,14 @@ The bar has its own display selector. With **Connected frame** enabled,
 each framed display includes the dock when **Show dock** is on. Other displays
 follow the standalone assignments. Turning the frame off restores those
 assignments everywhere.
+
+### Choose the standalone dock edge
+
+In **Dock → Standalone dock edge**, choose **Bottom** or **Left**. A left dock
+places Settings at the top, then your pins and running apps. Tiled windows
+gain space at the bottom and leave room for the dock on the left. The preview
+follows the display containing Settings. Each connected frame keeps its dock
+on the bottom rail. **Reset** beside the edge selector returns to Bottom.
 
 ### Change dock icon size
 
@@ -126,8 +134,8 @@ Choose **Reset** beside the slider to restore 42 logical pixels.
 In **Dock**, drag **Spacing between dock items** to preview a gap from 0 to
 32 logical pixels. Release to apply it on every display. **Reset** beside
 the slider restores the 8-pixel gap. Icon size, outer padding and the space
-reserved below windows stay the same. A dock with a single icon keeps its
-width at every spacing value.
+reserved for the dock stay the same. A dock with a single icon keeps its
+size at every spacing value.
 
 ### Pin a running application
 
@@ -156,9 +164,9 @@ to pin an installed app directly. Use **Earlier** or **Later** on
 its row to change the order. Select its name to replace it in place, or
 choose **Unpin** to remove it. Settings always occupies the first position.
 
-You can keep up to 64 saved apps. Scroll horizontally or use the mouse wheel
-over the dock to reach icons that extend past the available space. The dock
-keeps the same bottom work area as apps come and go. Your pin order survives
+You can keep up to 64 saved apps. Scroll along the dock or use the mouse wheel
+to reach icons that extend past the available space. The dock reserves the
+same space along its edge as apps come and go. Your pin order survives
 Dockd restarts and switching between the standalone dock and the connected
 frame. Launcher favorites are managed separately.
 

@@ -22,7 +22,8 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 32;
+constexpr auto formatVersion = 33;
+constexpr auto connectedFrameOutputFormatVersion = 32;
 constexpr auto standaloneDockOutputFormatVersion = 31;
 constexpr auto dockItemSpacingFormatVersion = 30;
 constexpr auto dockIconSizeFormatVersion = 29;
@@ -123,11 +124,13 @@ bool parseDisplayOutput(const QJsonValue &value, QString &output) {
   return true;
 }
 
-bool validateDisplayOutputs(const ConfigState &state, QString &error) {
+bool validateDisplayLayout(const ConfigState &state, QString &error) {
   if (!isValidDisplayOutput(state.standaloneBarOutput))
     error = QStringLiteral("Invalid standalone bar output");
   else if (!isValidDisplayOutput(state.standaloneDockOutput))
     error = QStringLiteral("Invalid standalone dock output");
+  else if (!ConfigValues::isValidStandaloneDockEdge(state.standaloneDockEdge))
+    error = QStringLiteral("Invalid standalone dock edge");
   else if (!isValidDisplayOutput(state.connectedFrameOutput))
     error = QStringLiteral("Invalid connected frame output");
   else
@@ -191,6 +194,7 @@ QByteArray serialize(
                 static_cast<qint64>(state.barHeight));
   object.insert(QStringLiteral("standaloneBarOutput"), state.standaloneBarOutput);
   object.insert(QStringLiteral("standaloneDockOutput"), state.standaloneDockOutput);
+  object.insert(QStringLiteral("standaloneDockEdge"), state.standaloneDockEdge);
   object.insert(QStringLiteral("connectedFrameOutput"), state.connectedFrameOutput);
   object.insert(QStringLiteral("barAttachmentMode"), state.barAttachmentMode);
   object.insert(QStringLiteral("dockEnabled"), state.dockEnabled);
@@ -647,7 +651,8 @@ ReadResult readSnapshot(const QString &path) {
       version != lockPrivacyFormatVersion && version != standaloneBarFormatVersion &&
       version != singleDockPinFormatVersion && version != orderedDockPinsFormatVersion &&
       version != dockIconSizeFormatVersion && version != dockItemSpacingFormatVersion &&
-      version != standaloneDockOutputFormatVersion && version != formatVersion) {
+      version != standaloneDockOutputFormatVersion && version != connectedFrameOutputFormatVersion &&
+      version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -822,10 +827,18 @@ ReadResult readSnapshot(const QString &path) {
     return {.status = FileStatus::Damaged,
             .error = QStringLiteral("Invalid standalone dock output in %1").arg(path)};
   }
-  if (version >= formatVersion &&
+  if (version >= connectedFrameOutputFormatVersion &&
       !parseDisplayOutput(object.value(QStringLiteral("connectedFrameOutput")), state.connectedFrameOutput)) {
     return {.status = FileStatus::Damaged,
             .error = QStringLiteral("Invalid connected frame output in %1").arg(path)};
+  }
+  if (version >= formatVersion) {
+    const auto edge = object.value(QStringLiteral("standaloneDockEdge")).toString();
+    if (!ConfigValues::isValidStandaloneDockEdge(edge)) {
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid standalone dock edge in %1").arg(path)};
+    }
+    state.standaloneDockEdge = edge;
   }
   if (version >= lockPrivacyFormatVersion) {
     const auto privacy = object.value(QStringLiteral("hideLockScreenNotifications"));
@@ -1258,7 +1271,7 @@ bool ConfigStore::persist(
     error = QStringLiteral("Invalid pinned dock application");
     return false;
   }
-  if (!validateDisplayOutputs(current, error) || !validateDisplayOutputs(next, error))
+  if (!validateDisplayLayout(current, error) || !validateDisplayLayout(next, error))
     return false;
   if (!ConfigValues::isValidBarAttachmentMode(current.barAttachmentMode) ||
       !ConfigValues::isValidBarAttachmentMode(next.barAttachmentMode)) {
@@ -1336,7 +1349,7 @@ bool ConfigStore::retireLegacyWorkspaceSettings(const ConfigState &state,
     error = QStringLiteral("Invalid pinned dock application");
     return false;
   }
-  if (!validateDisplayOutputs(state, error))
+  if (!validateDisplayLayout(state, error))
     return false;
   if (!ConfigValues::isValidBarAttachmentMode(state.barAttachmentMode)) {
     error = QStringLiteral("Invalid bar attachment mode");

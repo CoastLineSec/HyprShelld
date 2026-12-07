@@ -24,11 +24,11 @@ QtObject {
     readonly property int dockBodySize: defaultDock.bodySize
     readonly property int dockItemStep: defaultDock.itemStep
     function dockWidth(extraItems: int): int {
-        return defaultDock.contentWidth(extraItems + 1);
+        return defaultDock.contentLength(extraItems + 1);
     }
 
     function visibleDockWidth(itemCount: int, outputWidth: real, inset: real): int {
-        return defaultDock.visibleWidth(itemCount, outputWidth, inset);
+        return defaultDock.visibleLength(itemCount, outputWidth, inset);
     }
 
     readonly property int dockCutoutSize: defaultDock.cutoutSize

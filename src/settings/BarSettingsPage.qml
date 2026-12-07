@@ -11,6 +11,7 @@ Page {
     required property bool barAttachmentModeSupported
     property string standaloneBarOutput: ""
     property string standaloneDockOutput: ""
+    property string standaloneDockEdge: "bottom"
     property string connectedFrameOutput: ""
     readonly property bool standaloneDockOnPreview: !standaloneDockOutput || standaloneDockOutput === previewOutputName
     property bool standaloneBarOutputSupported: false
@@ -404,6 +405,7 @@ Page {
                         || root.standaloneBarOutput === root.previewOutputName
                     railThickness: root.railThickness
                     innerRadius: root.innerRadius
+                    standaloneDockEdge: root.standaloneDockEdge
                     dockPins: root.dockPins
                     dockIconSize: root.dockIconSize
                     dockItemSpacing: root.dockItemSpacing

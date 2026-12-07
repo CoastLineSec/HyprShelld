@@ -13,6 +13,7 @@ PanelWindow { // qmllint disable uncreatable-type
     property var modelData
     readonly property bool connectedFrameEnabled: FrameGeometry.appliesToOutput(
         ConfigClient.connectedFrameEnabled, ConfigClient.connectedFrameOutput, modelData?.name ?? "")
+    readonly property bool vertical: !connectedFrameEnabled && ConfigClient.standaloneDockEdge === "left"
     readonly property int edgeMargin: root.connectedFrameEnabled ? ConfigClient.frameRailThickness : 8
 
     readonly property DockGeometry dockGeometry: DockGeometry {
@@ -32,6 +33,15 @@ PanelWindow { // qmllint disable uncreatable-type
             root.pinMenu.dismiss();
         if (dragArea?.sourceIndex >= 1)
             dragArea.cancel();
+    }
+    onVerticalChanged: {
+        if (root.pinMenu?.sourceDock === root)
+            root.pinMenu.dismiss();
+        if (dockViewport) {
+            dockViewport.cancelFlick();
+            dockViewport.contentX = 0;
+            dockViewport.contentY = 0;
+        }
     }
 
     function canActivate(app): bool {
@@ -61,8 +71,9 @@ PanelWindow { // qmllint disable uncreatable-type
     color: "transparent"
     aboveWindows: true
     surfaceFormat.opaque: false
-    anchors { bottom: true; left: true; right: true }
-    implicitHeight: dock.height + edgeMargin
+    anchors { top: root.vertical; bottom: true; left: true; right: !root.vertical }
+    implicitWidth: root.vertical ? dockGeometry.bodySize + edgeMargin : 0
+    implicitHeight: root.vertical ? 0 : dockGeometry.bodySize + edgeMargin
     exclusionMode: root.connectedFrameEnabled ? ExclusionMode.Ignore : ExclusionMode.Auto
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.namespace: "hyprshelld:dock"
@@ -80,11 +91,14 @@ PanelWindow { // qmllint disable uncreatable-type
     Rectangle {
         id: dock
 
-        anchors.horizontalCenter: parent.horizontalCenter
-        width: root.dockGeometry.visibleWidth(root.applications.items.length, root.width, root.edgeMargin)
-        height: root.dockGeometry.bodySize
+        readonly property real length: root.dockGeometry.visibleLength(root.applications.items.length,
+            root.vertical ? root.height : root.width, root.edgeMargin)
+        x: root.vertical ? root.edgeMargin : Math.round((parent.width - width) / 2)
+        y: root.vertical ? Math.round((parent.height - height) / 2) : 0
+        width: root.vertical ? root.dockGeometry.bodySize : length
+        height: root.vertical ? length : root.dockGeometry.bodySize
         radius: root.connectedFrameEnabled ? FrameGeometry.dockCrestRadius
-            : Math.min(height / 2, ConfigClient.shellBorderRadius)
+            : Math.min(width / 2, height / 2, ConfigClient.shellBorderRadius)
         color: root.connectedFrameEnabled ? "transparent" : ShellTheme.floating
         border.width: !root.connectedFrameEnabled && ConfigClient.shellBorderEnabled
             ? ConfigClient.shellBorderWidth : 0
@@ -104,25 +118,31 @@ PanelWindow { // qmllint disable uncreatable-type
         Flickable {
             id: dockViewport
             anchors.fill: parent
-            contentWidth: buttons.width
-            contentHeight: height
+            contentWidth: root.vertical ? width : buttons.width
+            contentHeight: root.vertical ? buttons.height : height
             boundsBehavior: Flickable.StopAtBounds
-            flickableDirection: Flickable.HorizontalFlick
+            flickableDirection: root.vertical ? Flickable.VerticalFlick : Flickable.HorizontalFlick
             clip: true
 
             WheelHandler {
-                enabled: dockViewport.contentWidth > dockViewport.width
+                readonly property real limit: root.vertical ? dockViewport.contentHeight - dockViewport.height
+                    : dockViewport.contentWidth - dockViewport.width
+                enabled: limit > 0
                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                function alongEdge(delta: point): real {
+                    return root.vertical ? (delta.y || delta.x) : (delta.x || delta.y);
+                }
                 onWheel: event => {
-                    const delta = event.pixelDelta.x || event.pixelDelta.y
-                        || (event.angleDelta.x || event.angleDelta.y) / 120 * root.dockGeometry.itemStep;
-                    dockViewport.contentX = Math.max(0, Math.min(dockViewport.contentWidth - dockViewport.width, dockViewport.contentX - delta));
+                    const delta = alongEdge(event.pixelDelta)
+                        || alongEdge(event.angleDelta) / 120 * root.dockGeometry.itemStep;
+                    dragArea.scrollTo(Math.max(0, Math.min(limit, dragArea.scrollOffset - delta)));
                     event.accepted = true;
                 }
             }
 
-            Row {
+            Grid {
                 id: buttons
+                columns: root.vertical ? 1 : Math.max(1, root.applications.items.length)
                 Repeater {
                     model: root.applications.items
                     DockAppButton {
@@ -130,6 +150,7 @@ PanelWindow { // qmllint disable uncreatable-type
                         required property int index
                         required property var modelData
                         dockGeometry: root.dockGeometry
+                        vertical: root.vertical
                         app: modelData
                         first: index === 0
                         last: index === root.applications.items.length - 1
@@ -139,7 +160,10 @@ PanelWindow { // qmllint disable uncreatable-type
                         hovered: !dragArea.dragging && dragArea.hoveredIndex === index
                         held: dragArea.sourceIndex === index && (!dragArea.moved || dragArea.dragging)
                         z: dragArea.dragging && dragArea.sourceIndex === index ? 1 : 0
-                        transform: Translate { x: dragArea.shiftFor(slot.index) }
+                        transform: Translate {
+                            x: root.vertical ? 0 : dragArea.shiftFor(slot.index)
+                            y: root.vertical ? dragArea.shiftFor(slot.index) : 0
+                        }
                         showHints: !root.pinMenu.visible && !dragArea.pressed
                         hint: root.hintFor(app)
                         cornerRadius: dock.radius
@@ -147,8 +171,10 @@ PanelWindow { // qmllint disable uncreatable-type
                             : Math.max(2, dock.border.width)
                         onActivationRequested: root.activate(app)
                         onMenuRequested: {
-                            const center = slot.mapToItem(root.contentItem, slot.iconCenterX, 0);
-                            root.pinMenu.showFor(root, app, center.x);
+                            const center = slot.mapToItem(root.contentItem,
+                                root.vertical ? slot.width / 2 : slot.iconCenter,
+                                root.vertical ? slot.iconCenter : slot.height / 2);
+                            root.pinMenu.showFor(root, app, root.vertical ? center.y : center.x, root.vertical);
                         }
                     }
                 }
@@ -157,6 +183,7 @@ PanelWindow { // qmllint disable uncreatable-type
             DockPinDragArea {
                 id: dragArea
                 viewport: dockViewport
+                vertical: root.vertical
                 dockGeometry: root.dockGeometry
                 pins: ConfigClient.dockPinnedDesktopIds
                 itemCount: root.applications.items.length

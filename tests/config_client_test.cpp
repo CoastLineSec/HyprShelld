@@ -803,6 +803,37 @@ private slots:
     QVERIFY(!client.dockEnabled());
   }
 
+  void standaloneDockEdgePublishesPersistsAndResets() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    HyprShelld::ConfigClient peer(bus_, nullptr);
+    QTRY_VERIFY(client.standaloneDockEdgeSupported() && peer.standaloneDockEdgeSupported());
+    QCOMPARE(client.standaloneDockEdge(), QStringLiteral("bottom"));
+    QSignalSpy changed(&peer, &HyprShelld::ConfigClient::standaloneDockEdgeChanged);
+    client.setStandaloneDockEdge(QStringLiteral("left"));
+    QTRY_COMPARE(peer.standaloneDockEdge(), QStringLiteral("left"));
+    QTRY_VERIFY(!client.busy());
+    client.setStandaloneDockEdge(QStringLiteral("top"));
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidStandaloneDockEdge"));
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("standalone-dock-edge"));
+    client.setStandaloneDockEdge(QStringLiteral("left"));
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.revision(), 1ULL);
+    QCOMPARE(changed.count(), 1);
+    stopService();
+    QTRY_VERIFY(!client.standaloneDockEdgeSupported());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(client.standaloneDockEdgeSupported() && peer.standaloneDockEdgeSupported());
+    QCOMPARE(client.standaloneDockEdge(), QStringLiteral("left"));
+    client.setStandaloneDockEdge(QStringLiteral("bottom"));
+    QTRY_COMPARE(peer.standaloneDockEdge(), QStringLiteral("bottom"));
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.revision(), 2ULL);
+    QCOMPARE(changed.count(), 2);
+  }
+
   void connectedFrameOutputPersistsAndResetsIndependentlyFromStandaloneOutputs() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -882,6 +913,37 @@ private slots:
     QCOMPARE(peer.standaloneBarOutput(), bar);
     QCOMPARE(client.revision(), 3ULL);
     QCOMPARE(changed.count(), 2);
+  }
+
+  void olderAuthorityFallsBackToBottomWithoutLosingFrameAssignment() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.standaloneDockEdgeSupported());
+    client.setConnectedFrameOutput(QStringLiteral("DP-1"));
+    QTRY_VERIFY(!client.busy());
+    client.setStandaloneDockEdge(QStringLiteral("left"));
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.standaloneDockEdge(), QStringLiteral("left"));
+    QDBusInterface properties(busName, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"), bus_);
+    const QDBusReply<QVariantMap> snapshot = properties.call(QStringLiteral("GetAll"), interfaceName);
+    QVERIFY(snapshot.isValid());
+    auto previous = snapshot.value();
+    previous.remove(QStringLiteral("StandaloneDockEdge"));
+    stopService();
+    QTRY_VERIFY(!client.available());
+    LegacyTimePropertiesFixture fixture(bus_, previous);
+    QVERIFY(fixture.start());
+    QTRY_VERIFY(client.available());
+    QVERIFY(!client.standaloneDockEdgeSupported());
+    QCOMPARE(client.standaloneDockEdge(), QStringLiteral("bottom"));
+    QVERIFY(client.connectedFrameOutputSupported());
+    QCOMPARE(client.connectedFrameOutput(), QStringLiteral("DP-1"));
+    client.setStandaloneDockEdge(QStringLiteral("left"));
+    QVERIFY(!client.busy());
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("standalone-dock-edge"));
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"));
+    QCOMPARE(fixture.unexpectedCalls, 0);
   }
 
   void olderAuthorityClearsTheFrameFilterAndKeepsStandaloneAssignments() {
@@ -1239,6 +1301,10 @@ private slots:
     QTest::newRow("standalone-dock-invalid") << QVariantMap{{"StandaloneDockOutput", "DP/2"}, {"Revision", qulonglong(1)}};
     QTest::newRow("standalone-dock-no-revision") << QVariantMap{{"StandaloneDockOutput", "DP-2"}};
     QTest::newRow("standalone-dock-reused-revision") << QVariantMap{{"StandaloneDockOutput", "DP-2"}, {"Revision", qulonglong(0)}};
+    QTest::newRow("dock-edge-wrong-type") << QVariantMap{{"StandaloneDockEdge", true}, {"Revision", qulonglong(1)}};
+    QTest::newRow("dock-edge-invalid") << QVariantMap{{"StandaloneDockEdge", "top"}, {"Revision", qulonglong(1)}};
+    QTest::newRow("dock-edge-no-revision") << QVariantMap{{"StandaloneDockEdge", "left"}};
+    QTest::newRow("dock-edge-reused-revision") << QVariantMap{{"StandaloneDockEdge", "left"}, {"Revision", qulonglong(0)}};
     QTest::newRow("connected-frame-wrong-type") << QVariantMap{{"ConnectedFrameOutput", true}, {"Revision", qulonglong(1)}};
     QTest::newRow("connected-frame-invalid") << QVariantMap{{"ConnectedFrameOutput", "DP/2"}, {"Revision", qulonglong(1)}};
     QTest::newRow("connected-frame-no-revision") << QVariantMap{{"ConnectedFrameOutput", "DP-2"}};
@@ -1267,6 +1333,7 @@ private slots:
     QVERIFY(client.fontFamily().isEmpty());
     QVERIFY(!client.timeShowSeconds());
     QCOMPARE(client.dockIconSize(), 42U);
+    QCOMPARE(client.standaloneDockEdge(), QStringLiteral("bottom"));
     QCOMPARE(client.lockLoginSettings(), layout);
     QVERIFY(client.standaloneDockOutput().isEmpty());
     QCOMPARE(client.dockItemSpacing(), 8U);
