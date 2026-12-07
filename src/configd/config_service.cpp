@@ -135,6 +135,10 @@ QString ConfigService::dockPinnedDesktopId() const { return state_.dockPinnedDes
 QString ConfigService::standaloneBarOutput() const { return state_.standaloneBarOutput; }
 QString ConfigService::standaloneDockOutput() const { return state_.standaloneDockOutput; }
 QString ConfigService::standaloneDockEdge() const { return state_.standaloneDockEdge; }
+QString ConfigService::standaloneBarEdge() const { return state_.standaloneBarEdge; }
+QString ConfigService::connectedFrameBarEdge() const { return state_.connectedFrameBarEdge; }
+QString ConfigService::connectedFrameDockEdge() const { return state_.connectedFrameDockEdge; }
+QString ConfigService::dockVisibilityMode() const { return state_.dockVisibilityMode; }
 QString ConfigService::connectedFrameOutput() const { return state_.connectedFrameOutput; }
 QString ConfigService::barAttachmentMode() const { return state_.barAttachmentMode; }
 
@@ -665,13 +669,50 @@ qulonglong ConfigService::SetStandaloneDockOutput(const QString &output) {
 }
 
 qulonglong ConfigService::SetStandaloneDockEdge(const QString &edge) {
-  if (!ConfigValues::isValidStandaloneDockEdge(edge)) {
-    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidStandaloneDockEdge"),
-                QStringLiteral("Standalone dock edge must be bottom or left"));
+  return setPanelEdge(edge, false, false);
+}
+
+qulonglong ConfigService::SetStandaloneBarEdge(const QString &edge) {
+  return setPanelEdge(edge, true, false);
+}
+
+qulonglong ConfigService::SetConnectedFrameBarEdge(const QString &edge) {
+  return setPanelEdge(edge, true, true);
+}
+
+qulonglong ConfigService::SetConnectedFrameDockEdge(const QString &edge) {
+  return setPanelEdge(edge, false, true);
+}
+
+qulonglong ConfigService::setPanelEdge(const QString &edge, bool bar, bool framed) {
+  if (!ConfigValues::isValidPanelEdge(edge)) {
+    reportError(!bar && !framed ? QStringLiteral("org.hyprshelld.Config1.Error.InvalidStandaloneDockEdge")
+                                : QStringLiteral("org.hyprshelld.Config1.Error.InvalidPanelEdge"),
+                QStringLiteral("The edge must be top, bottom, left or right"));
     return state_.revision;
   }
   auto next = state_;
-  next.standaloneDockEdge = edge;
+  auto &selected = framed ? (bar ? next.connectedFrameBarEdge : next.connectedFrameDockEdge)
+                          : (bar ? next.standaloneBarEdge : next.standaloneDockEdge);
+  if (selected == edge)
+    return state_.revision;
+  const auto conflict = next.panelLayout().conflict(bar, framed, edge);
+  if (!conflict.isEmpty()) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.EdgeOccupied"), conflict);
+    return state_.revision;
+  }
+  selected = edge;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::SetDockVisibilityMode(const QString &mode) {
+  if (!ConfigValues::isValidDockVisibilityMode(mode)) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidDockVisibilityMode"),
+                QStringLiteral("Dock visibility must be always, auto-hide or dodge"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.dockVisibilityMode = mode;
   return persistSharedPreferences(std::move(next));
 }
 
@@ -796,6 +837,11 @@ qulonglong ConfigService::SetTimeShowSeconds(const bool showSeconds) {
 
 qulonglong ConfigService::persistSharedPreferences(ConfigState next) {
   if (next == state_) return state_.revision;
+  const auto conflict = next.panelLayout().activeConflict();
+  if (!conflict.isEmpty()) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.EdgeOccupied"), conflict);
+    return state_.revision;
+  }
   if (state_.revision == std::numeric_limits<quint64>::max()) {
     reportError(persistenceError, QStringLiteral("Configuration revision is exhausted"));
     return state_.revision;
@@ -1930,6 +1976,14 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   if (state_.standaloneDockEdge != previous.standaloneDockEdge) {
     changed.insert(QStringLiteral("StandaloneDockEdge"), state_.standaloneDockEdge);
   }
+  if (state_.standaloneBarEdge != previous.standaloneBarEdge)
+    changed.insert(QStringLiteral("StandaloneBarEdge"), state_.standaloneBarEdge);
+  if (state_.connectedFrameBarEdge != previous.connectedFrameBarEdge)
+    changed.insert(QStringLiteral("ConnectedFrameBarEdge"), state_.connectedFrameBarEdge);
+  if (state_.connectedFrameDockEdge != previous.connectedFrameDockEdge)
+    changed.insert(QStringLiteral("ConnectedFrameDockEdge"), state_.connectedFrameDockEdge);
+  if (state_.dockVisibilityMode != previous.dockVisibilityMode)
+    changed.insert(QStringLiteral("DockVisibilityMode"), state_.dockVisibilityMode);
   if (state_.connectedFrameOutput != previous.connectedFrameOutput) {
     changed.insert(QStringLiteral("ConnectedFrameOutput"), state_.connectedFrameOutput);
   }

@@ -35,7 +35,7 @@
 
 namespace {
 
-constexpr int expectedSnapshotVersion = 33;
+constexpr int expectedSnapshotVersion = 34;
 const QString busName = QStringLiteral("org.hyprshelld.Config1");
 const QString startupBusName = QStringLiteral("org.hyprshelld.Config1.Startup");
 const QString objectPath = QStringLiteral("/org/hyprshelld/Config1");
@@ -327,7 +327,8 @@ private slots:
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
-    QVERIFY(connectPropertiesSignal());
+    // Runtime appearance updates can arrive while a wallpaper save is in flight.
+    QVERIFY(connectPropertiesSignal(true));
     OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
     const auto initial = proxy.wallpaperJson();
     QVERIFY(!QJsonDocument::fromJson(initial.toUtf8()).object()
@@ -738,7 +739,7 @@ private slots:
     QVERIFY(!bytesSeenAtSignal_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.size(), 42);
+    QCOMPARE(persisted.size(), 46);
     QCOMPARE(persisted.value(QStringLiteral("standaloneDockOutput")), QJsonValue(QString()));
     QCOMPARE(persisted.value(QStringLiteral("standaloneDockEdge")).toString(), QStringLiteral("bottom"));
     QCOMPARE(persisted.value(QStringLiteral("connectedFrameOutput")), QJsonValue(QString()));
@@ -2590,8 +2591,9 @@ private slots:
 
   void propertiesChanged(const QString &changedInterface,
                          const QVariantMap &changed,
-                         const QStringList &invalidated) {
-    if (changedInterface != interfaceName) {
+                         const QStringList &invalidated,
+                         const QDBusMessage &message) {
+    if (message.service() != signalOwner_ || changedInterface != interfaceName) {
       return;
     }
     if (persistedSignalsOnly_ && !changed.contains(QStringLiteral("Revision")))
@@ -2668,9 +2670,10 @@ private:
   }
 
   void stopService() {
+    signalOwner_.clear();
     bus_.disconnect(busName, objectPath, propertiesInterface,
                     QStringLiteral("PropertiesChanged"), this,
-                    SLOT(propertiesChanged(QString, QVariantMap, QStringList)));
+                    SLOT(propertiesChanged(QString, QVariantMap, QStringList, QDBusMessage)));
 
     if (process_.state() != QProcess::NotRunning) {
       process_.terminate();
@@ -2692,11 +2695,15 @@ private:
   }
 
   bool connectPropertiesSignal(const bool persistedOnly = false) {
+    const auto owner = bus_.interface()->serviceOwner(busName);
+    if (!owner.isValid() || owner.value().isEmpty())
+      return false;
+    signalOwner_ = owner.value();
     persistedSignalsOnly_ = persistedOnly;
     return bus_.connect(
         busName, objectPath, propertiesInterface,
         QStringLiteral("PropertiesChanged"), this,
-        SLOT(propertiesChanged(QString, QVariantMap, QStringList)));
+        SLOT(propertiesChanged(QString, QVariantMap, QStringList, QDBusMessage)));
   }
 
   void resetSignalCapture() {
@@ -2714,6 +2721,7 @@ private:
   QString processError_;
   QProcess process_;
   QDBusConnection bus_ = QDBusConnection::sessionBus();
+  QString signalOwner_;
   int signalCount_ = 0;
   bool persistedSignalsOnly_ = false;
   QVariantMap lastChanged_;

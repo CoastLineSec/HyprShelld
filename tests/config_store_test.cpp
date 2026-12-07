@@ -28,7 +28,7 @@ using HyprShelld::SearchFilesystemRoots;
 
 namespace {
 
-constexpr int currentConfigFormatVersion = 33;
+constexpr int currentConfigFormatVersion = 34;
 
 QByteArray futureSnapshot() {
   const QJsonObject snapshot{
@@ -419,6 +419,48 @@ private slots:
     QCOMPARE(canonical.value(QStringLiteral("standaloneDockEdge")).toString(), QStringLiteral("bottom"));
     QCOMPARE(canonical.value(QStringLiteral("formatVersion")), QJsonValue(currentConfigFormatVersion));
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+  }
+
+  void migrateVersion33AndRecoverOverlappingPlacement() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    const auto initial = store.load();
+    QVERIFY(initial.success);
+    auto saved = initial.state;
+    saved.standaloneDockEdge = QStringLiteral("left");
+    saved.dockEnabled = true;
+    saved.dockPinnedDesktopIds = {QStringLiteral("mail.desktop")};
+    saved.standaloneBarOutput = QStringLiteral("DP-1");
+    saved.connectedFrameOutput = QStringLiteral("DP-2");
+    saved.connectedFrameEnabled = true;
+    saved.revision = 9007199254740993ULL;
+    QString error;
+    QVERIFY2(store.persist(initial.state, saved, std::nullopt, error), qPrintable(error));
+    auto legacy = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    legacy.insert(QStringLiteral("formatVersion"), 33);
+    for (const auto key : {"standaloneBarEdge", "connectedFrameBarEdge", "connectedFrameDockEdge", "dockVisibilityMode"})
+      legacy.remove(QLatin1String(key));
+    const auto bytes = QJsonDocument(legacy).toJson();
+    QVERIFY(writeFile(paths.activeFile, bytes));
+    QVERIFY(writeFile(paths.recoveryFile, bytes));
+    const auto migrated = store.load();
+    QVERIFY2(migrated.success, qPrintable(migrated.error));
+    QCOMPARE(migrated.state, saved);
+    const auto good = readFile(paths.activeFile);
+    QCOMPARE(good, readFile(paths.recoveryFile));
+    for (const auto key : {"standaloneBarEdge", "connectedFrameDockEdge", "dockVisibilityMode"}) {
+      auto invalid = QJsonDocument::fromJson(good).object();
+      const auto value = QLatin1String(key) == QLatin1String("standaloneBarEdge") ? "left"
+                       : QLatin1String(key) == QLatin1String("connectedFrameDockEdge") ? "top" : "invalid";
+      invalid.insert(QLatin1String(key), QString::fromLatin1(value));
+      QVERIFY(writeFile(paths.activeFile, QJsonDocument(invalid).toJson()));
+      const auto restored = store.load();
+      QCOMPARE(restored.recoveryState, ConfigRecoveryState::Recovered);
+      QCOMPARE(restored.state, saved);
+      QCOMPARE(readFile(paths.activeFile), good);
+      QCOMPARE(readFile(paths.recoveryFile), good);
+    }
   }
 
   void invalidDisplayLayoutPreservesAllAssignments_data() {
@@ -2064,7 +2106,7 @@ private slots:
 
     const auto object =
         QJsonDocument::fromJson(readFile(paths.activeFile)).object();
-    QCOMPARE(object.size(), 42);
+    QCOMPARE(object.size(), 46);
     QCOMPARE(object.value(QStringLiteral("standaloneDockOutput")), QJsonValue(QString()));
     QCOMPARE(object.value(QStringLiteral("standaloneDockEdge")).toString(), QStringLiteral("bottom"));
     QCOMPARE(object.value(QStringLiteral("connectedFrameOutput")), QJsonValue(QString()));

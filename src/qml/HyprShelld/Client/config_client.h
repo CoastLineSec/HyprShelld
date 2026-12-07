@@ -69,6 +69,14 @@ class ConfigClient final : public QObject {
   Q_PROPERTY(bool standaloneDockOutputSupported READ standaloneDockOutputSupported NOTIFY standaloneDockOutputSupportChanged)
   Q_PROPERTY(QString standaloneDockEdge READ standaloneDockEdge NOTIFY standaloneDockEdgeChanged)
   Q_PROPERTY(bool standaloneDockEdgeSupported READ standaloneDockEdgeSupported NOTIFY standaloneDockEdgeSupportChanged)
+  Q_PROPERTY(QString standaloneBarEdge READ standaloneBarEdge NOTIFY panelPreferencesChanged)
+  Q_PROPERTY(bool standaloneBarEdgeSupported READ standaloneBarEdgeSupported NOTIFY panelPreferencesChanged)
+  Q_PROPERTY(QString connectedFrameBarEdge READ connectedFrameBarEdge NOTIFY panelPreferencesChanged)
+  Q_PROPERTY(bool connectedFrameBarEdgeSupported READ connectedFrameBarEdgeSupported NOTIFY panelPreferencesChanged)
+  Q_PROPERTY(QString connectedFrameDockEdge READ connectedFrameDockEdge NOTIFY panelPreferencesChanged)
+  Q_PROPERTY(bool connectedFrameDockEdgeSupported READ connectedFrameDockEdgeSupported NOTIFY panelPreferencesChanged)
+  Q_PROPERTY(QString dockVisibilityMode READ dockVisibilityMode NOTIFY panelPreferencesChanged)
+  Q_PROPERTY(bool dockVisibilityModeSupported READ dockVisibilityModeSupported NOTIFY panelPreferencesChanged)
   Q_PROPERTY(QString connectedFrameOutput READ connectedFrameOutput NOTIFY connectedFrameOutputChanged)
   Q_PROPERTY(bool connectedFrameOutputSupported READ connectedFrameOutputSupported NOTIFY connectedFrameOutputSupportChanged)
   Q_PROPERTY(QString barAttachmentMode READ barAttachmentMode NOTIFY barAttachmentModeChanged)
@@ -305,6 +313,14 @@ public:
   [[nodiscard]] bool standaloneDockOutputSupported() const;
   [[nodiscard]] QString standaloneDockEdge() const;
   [[nodiscard]] bool standaloneDockEdgeSupported() const;
+  [[nodiscard]] QString standaloneBarEdge() const;
+  [[nodiscard]] bool standaloneBarEdgeSupported() const;
+  [[nodiscard]] QString connectedFrameBarEdge() const;
+  [[nodiscard]] bool connectedFrameBarEdgeSupported() const;
+  [[nodiscard]] QString connectedFrameDockEdge() const;
+  [[nodiscard]] bool connectedFrameDockEdgeSupported() const;
+  [[nodiscard]] QString dockVisibilityMode() const;
+  [[nodiscard]] bool dockVisibilityModeSupported() const;
   [[nodiscard]] QString connectedFrameOutput() const;
   [[nodiscard]] bool connectedFrameOutputSupported() const;
   [[nodiscard]] QString barAttachmentMode() const;
@@ -445,6 +461,11 @@ public:
   Q_INVOKABLE void setStandaloneBarOutput(const QString &output);
   Q_INVOKABLE void setStandaloneDockOutput(const QString &output);
   Q_INVOKABLE void setStandaloneDockEdge(const QString &edge);
+  Q_INVOKABLE void setStandaloneBarEdge(const QString &edge);
+  Q_INVOKABLE void setConnectedFrameBarEdge(const QString &edge);
+  Q_INVOKABLE void setConnectedFrameDockEdge(const QString &edge);
+  Q_INVOKABLE void setDockVisibilityMode(const QString &mode);
+  Q_INVOKABLE QString edgeConflict(const QString &component, bool framed, const QString &edge) const;
   Q_INVOKABLE void setConnectedFrameOutput(const QString &output);
   Q_INVOKABLE void setBarAttachmentMode(const QString &mode);
   Q_INVOKABLE void resetBarAttachmentMode();
@@ -540,6 +561,7 @@ signals:
   void standaloneDockOutputSupportChanged();
   void standaloneDockEdgeChanged();
   void standaloneDockEdgeSupportChanged();
+  void panelPreferencesChanged();
   void connectedFrameOutputChanged();
   void connectedFrameOutputSupportChanged();
   void barAttachmentModeChanged();
@@ -645,6 +667,14 @@ private:
   bool standaloneDockOutputSupported_ = false;
   QString standaloneDockEdge_;
   bool standaloneDockEdgeSupported_ = false;
+  QString standaloneBarEdge_;
+  bool standaloneBarEdgeSupported_ = false;
+  QString connectedFrameBarEdge_;
+  bool connectedFrameBarEdgeSupported_ = false;
+  QString connectedFrameDockEdge_;
+  bool connectedFrameDockEdgeSupported_ = false;
+  QString dockVisibilityMode_;
+  bool dockVisibilityModeSupported_ = false;
   QString connectedFrameOutput_;
   bool connectedFrameOutputSupported_ = false;
   QString barAttachmentMode_;

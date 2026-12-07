@@ -276,6 +276,18 @@ private slots:
             QStringLiteral("property=StandaloneDockEdge:s:read"),
             QStringLiteral("annotation=property:StandaloneDockEdge:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=StandaloneBarEdge:s:read"),
+            QStringLiteral("annotation=property:StandaloneBarEdge:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=ConnectedFrameBarEdge:s:read"),
+            QStringLiteral("annotation=property:ConnectedFrameBarEdge:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=ConnectedFrameDockEdge:s:read"),
+            QStringLiteral("annotation=property:ConnectedFrameDockEdge:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=DockVisibilityMode:s:read"),
+            QStringLiteral("annotation=property:DockVisibilityMode:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
             QStringLiteral("property=ConnectedFrameOutput:s:read"),
             QStringLiteral("annotation=property:ConnectedFrameOutput:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
@@ -593,6 +605,18 @@ private slots:
             QStringLiteral("method=SetStandaloneDockEdge"),
             QStringLiteral("arg=method:SetStandaloneDockEdge:edge:s:in"),
             QStringLiteral("arg=method:SetStandaloneDockEdge:revision:t:out"),
+            QStringLiteral("method=SetStandaloneBarEdge"),
+            QStringLiteral("arg=method:SetStandaloneBarEdge:edge:s:in"),
+            QStringLiteral("arg=method:SetStandaloneBarEdge:revision:t:out"),
+            QStringLiteral("method=SetConnectedFrameBarEdge"),
+            QStringLiteral("arg=method:SetConnectedFrameBarEdge:edge:s:in"),
+            QStringLiteral("arg=method:SetConnectedFrameBarEdge:revision:t:out"),
+            QStringLiteral("method=SetConnectedFrameDockEdge"),
+            QStringLiteral("arg=method:SetConnectedFrameDockEdge:edge:s:in"),
+            QStringLiteral("arg=method:SetConnectedFrameDockEdge:revision:t:out"),
+            QStringLiteral("method=SetDockVisibilityMode"),
+            QStringLiteral("arg=method:SetDockVisibilityMode:mode:s:in"),
+            QStringLiteral("arg=method:SetDockVisibilityMode:revision:t:out"),
             QStringLiteral("method=SetConnectedFrameOutput"),
             QStringLiteral("arg=method:SetConnectedFrameOutput:output:s:in"),
             QStringLiteral("arg=method:SetConnectedFrameOutput:revision:t:out"),

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config/config_values.h"
+#include "config/panel_layout.h"
 #include "config/color_config.h"
 #include "config/idle_lock_config.h"
 #include "config/lock_login_config.h"
@@ -63,6 +64,10 @@ struct ConfigState final {
   QString standaloneBarOutput;
   QString standaloneDockOutput;
   QString standaloneDockEdge = ConfigValues::defaultStandaloneDockEdge;
+  QString standaloneBarEdge = ConfigValues::defaultBarEdge;
+  QString connectedFrameBarEdge = ConfigValues::defaultBarEdge;
+  QString connectedFrameDockEdge = ConfigValues::defaultStandaloneDockEdge;
+  QString dockVisibilityMode = ConfigValues::defaultDockVisibilityMode;
   QString connectedFrameOutput;
   QString barAttachmentMode = ConfigValues::automaticBarAttachmentMode;
   bool dockEnabled = false;
@@ -103,6 +108,12 @@ struct ConfigState final {
   ColorConfig colors;
   RecentColors recentColors;
   quint64 revision = 0;
+
+  [[nodiscard]] PanelLayout panelLayout() const {
+    return {standaloneBarOutput, standaloneDockOutput, connectedFrameOutput,
+            standaloneBarEdge, standaloneDockEdge, connectedFrameBarEdge,
+            connectedFrameDockEdge, dockEnabled, connectedFrameEnabled};
+  }
 
   friend bool operator==(const ConfigState &, const ConfigState &) = default;
 };

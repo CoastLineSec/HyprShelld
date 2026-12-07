@@ -22,7 +22,8 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 33;
+constexpr auto formatVersion = 34;
+constexpr auto standaloneDockEdgeFormatVersion = 33;
 constexpr auto connectedFrameOutputFormatVersion = 32;
 constexpr auto standaloneDockOutputFormatVersion = 31;
 constexpr auto dockItemSpacingFormatVersion = 30;
@@ -129,12 +130,19 @@ bool validateDisplayLayout(const ConfigState &state, QString &error) {
     error = QStringLiteral("Invalid standalone bar output");
   else if (!isValidDisplayOutput(state.standaloneDockOutput))
     error = QStringLiteral("Invalid standalone dock output");
-  else if (!ConfigValues::isValidStandaloneDockEdge(state.standaloneDockEdge))
-    error = QStringLiteral("Invalid standalone dock edge");
+  else if (!ConfigValues::isValidPanelEdge(state.standaloneDockEdge) ||
+           !ConfigValues::isValidPanelEdge(state.standaloneBarEdge) ||
+           !ConfigValues::isValidPanelEdge(state.connectedFrameDockEdge) ||
+           !ConfigValues::isValidPanelEdge(state.connectedFrameBarEdge))
+    error = QStringLiteral("Invalid bar or dock edge");
+  else if (!ConfigValues::isValidDockVisibilityMode(state.dockVisibilityMode))
+    error = QStringLiteral("Invalid dock visibility mode");
   else if (!isValidDisplayOutput(state.connectedFrameOutput))
     error = QStringLiteral("Invalid connected frame output");
-  else
-    return true;
+  else {
+    error = state.panelLayout().activeConflict();
+    return error.isEmpty();
+  }
   return false;
 }
 
@@ -195,6 +203,10 @@ QByteArray serialize(
   object.insert(QStringLiteral("standaloneBarOutput"), state.standaloneBarOutput);
   object.insert(QStringLiteral("standaloneDockOutput"), state.standaloneDockOutput);
   object.insert(QStringLiteral("standaloneDockEdge"), state.standaloneDockEdge);
+  object.insert(QStringLiteral("standaloneBarEdge"), state.standaloneBarEdge);
+  object.insert(QStringLiteral("connectedFrameBarEdge"), state.connectedFrameBarEdge);
+  object.insert(QStringLiteral("connectedFrameDockEdge"), state.connectedFrameDockEdge);
+  object.insert(QStringLiteral("dockVisibilityMode"), state.dockVisibilityMode);
   object.insert(QStringLiteral("connectedFrameOutput"), state.connectedFrameOutput);
   object.insert(QStringLiteral("barAttachmentMode"), state.barAttachmentMode);
   object.insert(QStringLiteral("dockEnabled"), state.dockEnabled);
@@ -652,7 +664,7 @@ ReadResult readSnapshot(const QString &path) {
       version != singleDockPinFormatVersion && version != orderedDockPinsFormatVersion &&
       version != dockIconSizeFormatVersion && version != dockItemSpacingFormatVersion &&
       version != standaloneDockOutputFormatVersion && version != connectedFrameOutputFormatVersion &&
-      version != formatVersion) {
+      version != standaloneDockEdgeFormatVersion && version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -832,13 +844,23 @@ ReadResult readSnapshot(const QString &path) {
     return {.status = FileStatus::Damaged,
             .error = QStringLiteral("Invalid connected frame output in %1").arg(path)};
   }
-  if (version >= formatVersion) {
+  if (version >= standaloneDockEdgeFormatVersion) {
     const auto edge = object.value(QStringLiteral("standaloneDockEdge")).toString();
-    if (!ConfigValues::isValidStandaloneDockEdge(edge)) {
+    if (!ConfigValues::isValidPanelEdge(edge) || (version == standaloneDockEdgeFormatVersion &&
+        edge != QStringLiteral("bottom") && edge != QStringLiteral("left"))) {
       return {.status = FileStatus::Damaged,
               .error = QStringLiteral("Invalid standalone dock edge in %1").arg(path)};
     }
     state.standaloneDockEdge = edge;
+  }
+  if (version >= formatVersion) {
+    state.standaloneBarEdge = object.value(QStringLiteral("standaloneBarEdge")).toString();
+    state.connectedFrameBarEdge = object.value(QStringLiteral("connectedFrameBarEdge")).toString();
+    state.connectedFrameDockEdge = object.value(QStringLiteral("connectedFrameDockEdge")).toString();
+    state.dockVisibilityMode = object.value(QStringLiteral("dockVisibilityMode")).toString();
+    QString error;
+    if (!validateDisplayLayout(state, error))
+      return {.status = FileStatus::Damaged, .error = QStringLiteral("%1 in %2").arg(error, path)};
   }
   if (version >= lockPrivacyFormatVersion) {
     const auto privacy = object.value(QStringLiteral("hideLockScreenNotifications"));
