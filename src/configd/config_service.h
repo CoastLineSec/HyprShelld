@@ -25,6 +25,7 @@ class ConfigService final : public QObject, protected QDBusContext {
   Q_PROPERTY(bool ConnectedFrameEnabled READ connectedFrameEnabled)
   Q_PROPERTY(uint FrameRailThickness READ frameRailThickness)
   Q_PROPERTY(uint FrameInnerRadius READ frameInnerRadius)
+  Q_PROPERTY(QStringList DockPinnedDesktopIds READ dockPinnedDesktopIds)
   Q_PROPERTY(QString DockPinnedDesktopId READ dockPinnedDesktopId)
   Q_PROPERTY(QString StandaloneBarOutput READ standaloneBarOutput)
   Q_PROPERTY(QString BarAttachmentMode READ barAttachmentMode)
@@ -132,6 +133,7 @@ public:
   [[nodiscard]] bool connectedFrameEnabled() const;
   [[nodiscard]] uint frameRailThickness() const;
   [[nodiscard]] uint frameInnerRadius() const;
+  [[nodiscard]] QStringList dockPinnedDesktopIds() const;
   [[nodiscard]] QString dockPinnedDesktopId() const;
   [[nodiscard]] QString standaloneBarOutput() const;
   [[nodiscard]] QString barAttachmentMode() const;
@@ -235,6 +237,9 @@ public slots:
   qulonglong ResetFrameRailThickness();
   qulonglong SetFrameInnerRadius(uint radius);
   qulonglong ResetFrameInnerRadius();
+  qulonglong AddDockPin(const QString &desktopId);
+  qulonglong RemoveDockPin(const QString &desktopId);
+  qulonglong ReplaceDockPin(const QString &oldId, const QString &newId);
   qulonglong SetDockPinnedDesktopId(const QString &desktopId);
   qulonglong SetStandaloneBarOutput(const QString &output);
   qulonglong SetBarAttachmentMode(const QString &mode);
@@ -334,6 +339,7 @@ private:
                             const QString &previousNightLightSunset,
                             const QString &previousNightLightStatus) const;
   void attemptLegacyWorkspaceRetirement();
+  bool validateDockPin(const QString &desktopId) const;
   void reportError(const QString &name, const QString &message) const;
   void publishChange(const ConfigState &previous) const;
 

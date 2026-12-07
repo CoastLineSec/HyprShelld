@@ -47,7 +47,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | What you want to change | Where to go |
 | --- | --- |
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
-| Show the dock and pin an installed application | **Dock** |
+| Show the dock and pin installed applications | **Dock** |
 | Join the bar and optional dock around each display | **Frame** |
 | Hide or show the latest active notification on the managed lock screen | **Lock & Login → Hide notifications on the lock screen** |
 | Keep expired notifications in memory for this session | **Notifications → Session history** |
@@ -99,17 +99,22 @@ shows how the dock fits the current layout. Turn the switch off or choose
 **Reset** to hide the dock and return its reserved space to windows. The dock
 starts off in new profiles. Upgrades preserve a saved dock choice.
 
-### Pin an application
+### Pin applications
 
-In **Settings → Dock → Pinned application**, choose an installed app. Its icon
-appears beside Settings on each dock. Click it to launch the app. Choosing a
-different app replaces the pin. **Unpin** removes it and leaves Settings
-available. If you uninstall the app, you can still unpin it by its saved name
-or desktop ID.
+In **Settings → Dock → Pinned applications**, choose **Add an application**
+and select an installed app. Choose **Add an application** again to pin a
+second app. Their icons appear beside Settings in the order you added them
+on each display. Click an icon to launch its app.
 
-The pin survives restarting Dockd, turning the dock off, and switching between
-the standalone dock and the connected frame. Both layouts keep the same bottom
-work area when the dock widens. Launcher favorites are managed separately.
+To replace a pin in place, select its name and choose another app. To remove
+it, choose **Unpin** on its row. The other pin and the fixed Settings launcher
+stay available. If you uninstall a pinned app, you can still remove its entry
+by desktop ID.
+
+Your pins keep their order across Dockd restarts, turning the dock off, and
+switching between the standalone dock and the connected frame. Both layouts
+adjust their width while keeping the same bottom work area. Launcher favorites
+are managed separately.
 
 ## Connect the frame
 

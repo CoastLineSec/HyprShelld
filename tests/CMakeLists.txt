@@ -2828,9 +2828,8 @@ add_test(
 set_tests_properties(
     qml-modules
     PROPERTIES
-        # The complete data-driven suite now runs nearly a thousand cases.
-        # Keep a bounded aggregate budget; focused page tests remain at 60s.
-        TIMEOUT 180
+        # The offscreen suite runs over 1,300 cases in one process.
+        TIMEOUT 300
 )
 
 # Keep the generic Basic style in coverage: its larger controls exposed real

@@ -246,6 +246,9 @@ private slots:
             QStringLiteral("property=FrameInnerRadius:u:read"),
             QStringLiteral("annotation=property:FrameInnerRadius:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=DockPinnedDesktopIds:as:read"),
+            QStringLiteral("annotation=property:DockPinnedDesktopIds:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
             QStringLiteral("property=DockPinnedDesktopId:s:read"),
             QStringLiteral("annotation=property:DockPinnedDesktopId:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
@@ -525,6 +528,16 @@ private slots:
             QStringLiteral("arg=method:SetFrameInnerRadius:revision:t:out"),
             QStringLiteral("method=ResetFrameInnerRadius"),
             QStringLiteral("arg=method:ResetFrameInnerRadius:revision:t:out"),
+            QStringLiteral("method=AddDockPin"),
+            QStringLiteral("arg=method:AddDockPin:desktopId:s:in"),
+            QStringLiteral("arg=method:AddDockPin:revision:t:out"),
+            QStringLiteral("method=RemoveDockPin"),
+            QStringLiteral("arg=method:RemoveDockPin:desktopId:s:in"),
+            QStringLiteral("arg=method:RemoveDockPin:revision:t:out"),
+            QStringLiteral("method=ReplaceDockPin"),
+            QStringLiteral("arg=method:ReplaceDockPin:oldId:s:in"),
+            QStringLiteral("arg=method:ReplaceDockPin:newId:s:in"),
+            QStringLiteral("arg=method:ReplaceDockPin:revision:t:out"),
             QStringLiteral("method=SetDockPinnedDesktopId"),
             QStringLiteral("arg=method:SetDockPinnedDesktopId:desktopId:s:in"),
             QStringLiteral("arg=method:SetDockPinnedDesktopId:revision:t:out"),

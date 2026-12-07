@@ -77,7 +77,7 @@ Page {
     property bool connectedFrameEnabled: false
     property int railThickness: FrameGeometry.railThickness
     property int innerRadius: FrameGeometry.innerRadius
-    property var dockPin: null
+    property var dockPins: []
     property bool dockVisible: false
     property bool dockEnabled: dockVisible
     property bool previewMaximized: false
@@ -409,7 +409,7 @@ Page {
                         || root.standaloneBarOutput === root.previewOutputName
                     railThickness: root.railThickness
                     innerRadius: root.innerRadius
-                    dockPin: root.dockPin
+                    dockPins: root.dockPins
                     dockVisible: previewLayout.currentValue !== "bar" && root.dockVisible
                     samplePlacement: previewPosition.currentValue ?? "right"
                     sampleAvailable: barVisible && (connectedFrameEnabled || previewLayout.currentValue === "bar" || !root.dockEnabled)

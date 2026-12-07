@@ -14,13 +14,8 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property bool connectedFrameEnabled: ConfigClient.connectedFrameEnabled
     readonly property int edgeMargin: root.connectedFrameEnabled ? ConfigClient.frameRailThickness : 8
 
-    readonly property string pinId: ConfigClient.dockPinnedDesktopId
-    readonly property bool hasPin: pinId.length > 0
-    // Quickshell exposes desktop entry IDs without the .desktop suffix.
-    // Only presentation uses this lookup. Searchd resolves each launch.
-    readonly property DesktopEntry pinnedEntry: hasPin
-        ? DesktopEntries.applications.values.find(entry => entry.id + ".desktop" === root.pinId) ?? null
-        : null
+    readonly property list<string> desktopIds: [DockSettingsLauncher.settingsDesktopId,
+                                                ...ConfigClient.dockPinnedDesktopIds]
 
     screen: modelData
     color: "transparent"
@@ -45,7 +40,7 @@ PanelWindow { // qmllint disable uncreatable-type
         id: dock
 
         anchors.horizontalCenter: parent.horizontalCenter
-        width: FrameGeometry.dockWidth(root.hasPin)
+        width: FrameGeometry.dockWidth(root.desktopIds.length - 1)
         height: FrameGeometry.dockBodySize
         radius: root.connectedFrameEnabled ? FrameGeometry.dockCrestRadius
             : Math.min(height / 2, ConfigClient.shellBorderRadius)
@@ -68,18 +63,23 @@ PanelWindow { // qmllint disable uncreatable-type
         Row {
             anchors.fill: parent
             Repeater {
-                model: root.hasPin ? 2 : 1
+                model: root.desktopIds
 
                 Item {
                     id: slot
                     required property int index
+                    required property string modelData
                     readonly property bool settings: index === 0
-                    readonly property string desktopId: settings ? DockSettingsLauncher.settingsDesktopId : root.pinId
-                    readonly property string label: settings ? qsTr("HyprShelld Settings") : root.pinnedEntry?.name || root.pinId
-                    readonly property string iconName: settings ? "preferences-system" : root.pinnedEntry?.icon || ""
+                    readonly property int leadingInset: index === 0 ? FrameGeometry.dockPadding / 2 : 0
+                    readonly property int trailingInset: index === root.desktopIds.length - 1 ? FrameGeometry.dockPadding / 2 : 0
+                    // Quickshell omits the .desktop suffix. Searchd resolves the ID for activation.
+                    readonly property DesktopEntry entry: settings ? null : DesktopEntries.applications.values.find(
+                        desktopEntry => desktopEntry.id + ".desktop" === slot.modelData) ?? null
+                    readonly property string label: settings ? qsTr("HyprShelld Settings") : entry?.name || modelData
+                    readonly property string iconName: settings ? "preferences-system" : entry?.icon || ""
                     readonly property string hint: !DockSettingsLauncher.available ? qsTr("Application launcher unavailable")
-                        : DockSettingsLauncher.errorDesktopId === desktopId ? DockSettingsLauncher.errorText : label
-                    width: root.hasPin ? dock.width / 2 : dock.width
+                        : DockSettingsLauncher.errorDesktopId === modelData ? DockSettingsLauncher.errorText : label
+                    width: FrameGeometry.dockItemStep + leadingInset + trailingInset
                     height: dock.height
 
                     HoverHandler { id: hover }
@@ -97,7 +97,7 @@ PanelWindow { // qmllint disable uncreatable-type
                             if (slot.settings)
                                 DockSettingsLauncher.openSettings();
                             else
-                                DockSettingsLauncher.openPinnedApplication(slot.desktopId);
+                                DockSettingsLauncher.openPinnedApplication(slot.modelData);
                         }
                         background: Rectangle {
                             anchors.fill: parent
@@ -111,8 +111,7 @@ PanelWindow { // qmllint disable uncreatable-type
                         contentItem: Item {
                             Item {
                                 anchors.centerIn: parent
-                                anchors.horizontalCenterOffset: !root.hasPin ? 0 : (slot.settings ? 1 : -1)
-                                    * (slot.width - FrameGeometry.dockItemStep) / 2
+                                anchors.horizontalCenterOffset: (slot.leadingInset - slot.trailingInset) / 2
                                 width: FrameGeometry.dockIconSize
                                 height: width
                                 Image {

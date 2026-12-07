@@ -280,12 +280,21 @@ the configuration revision. Reset restores false. An unchanged choice keeps
 its revision and sends no change signal. The running coordinator observes
 this preference and owns service lifecycle.
 
-`DockPinnedDesktopId` stores the optional launcher alongside the fixed
-Settings item. `SetDockPinnedDesktopId(desktopId)` takes an installed app’s
-desktop entry ID or an empty string to unpin it, and returns the resulting
-revision. It preserves dock visibility and launcher favorites. Search1 checks
-the catalog at activation time, so uninstalling an app leaves its saved pin
-available for removal.
+`DockPinnedDesktopIds` is an ordered list of up to two distinct desktop file
+IDs beside the fixed Settings launcher. `AddDockPin(desktopId)` appends an app.
+`RemoveDockPin(desktopId)` removes that app and preserves the order of the
+others. Repeating either operation keeps the revision. `ReplaceDockPin(oldId,
+newId)` changes an existing pin in place and rejects stale or duplicate IDs.
+These operations persist atomically and return the resulting revision. Search1
+checks the catalog when launching, so an uninstalled app can still be unpinned.
+Dock visibility and Launcher favorites have their own settings.
+
+For earlier clients, `DockPinnedDesktopId` exposes the first pin or an empty
+string. `SetDockPinnedDesktopId(desktopId)` replaces the first pin, or adds it
+if the dock has no app pins. An empty string removes the first pin. A remaining
+pin becomes the first. A change to the first pin publishes both properties
+together with the revision. A change to the second pin publishes the list and
+revision.
 
 `ConnectedFrameEnabled` selects the connected layout. `SetConnectedFrameEnabled`
 and `ResetConnectedFrameEnabled` persist the choice and return the resulting
@@ -421,7 +430,7 @@ media metadata is enabled. Matched excerpts are valid only when at least one
 extracted source is enabled.
 `ResetSearchFilesystem` restores both baseline and advanced defaults.
 
-The current snapshot format is version 27. Valid version-1 through version-26
+The current snapshot format is version 28. Valid version-1 through version-27
 snapshots migrate during loading without incrementing their revision. Version 1
 receives the established border migration; later versions retain their complete
 border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing
@@ -475,6 +484,9 @@ Version 26 adds `standaloneBarOutput`. New and migrated profiles select
 all displays by default.
 Version 27 adds `dockPinnedDesktopId`, an empty string on new and upgraded
 profiles until a user pins an application.
+Version 28 stores the ordered list in `dockPinnedDesktopIds`. Migration moves
+a saved pin into the first position. A profile without a pin starts with an
+empty list.
 
 The active snapshot follows the XDG base directories at
 `$XDG_CONFIG_HOME/hyprshelld/settings.json`, normally
@@ -494,6 +506,9 @@ warning.
 
 Configuration errors have these meanings:
 
+- `org.hyprshelld.Config1.Error.DockPinLimitReached` indicates that adding another app would exceed two pins.
+- `org.hyprshelld.Config1.Error.DockPinNotFound` indicates that the app selected for replacement has since been unpinned.
+- `org.hyprshelld.Config1.Error.DockPinAlreadyPinned` indicates that the replacement app occupies another position.
 - `org.hyprshelld.Config1.Error.InvalidDockPinnedDesktopId` indicates an invalid desktop ID or the built-in Settings entry.
 - `org.hyprshelld.Config1.Error.InvalidStandaloneBarOutput` indicates an invalid connector name.
 - `org.hyprshelld.Config1.Error.InvalidBarAttachmentMode`: an unknown placement mode.

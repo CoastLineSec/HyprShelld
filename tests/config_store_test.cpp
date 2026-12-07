@@ -28,7 +28,7 @@ using HyprShelld::SearchFilesystemRoots;
 
 namespace {
 
-constexpr int currentConfigFormatVersion = 27;
+constexpr int currentConfigFormatVersion = 28;
 
 ConfigPaths pathsFor(const QString &root) {
   return {
@@ -155,37 +155,72 @@ private slots:
     profile.insert(QStringLiteral("standaloneBarOutput"), QStringLiteral("DP-1"));
     profile.insert(QStringLiteral("launcherFavoriteDesktopIds"), QJsonArray{favorite});
     profile.insert(QStringLiteral("dockEnabled"), true);
-    profile.remove(QStringLiteral("dockPinnedDesktopId"));
+    profile.remove(QStringLiteral("dockPinnedDesktopIds"));
     QVERIFY(writeFile(paths.activeFile, QJsonDocument(profile).toJson()));
     const auto loaded = store.load();
     QVERIFY2(loaded.success, qPrintable(loaded.error));
     QCOMPARE(loaded.state.revision, 9007199254740993ULL);
-    QVERIFY(loaded.state.dockPinnedDesktopId.isEmpty());
+    QVERIFY(loaded.state.dockPinnedDesktopIds.isEmpty());
     QCOMPARE(loaded.state.standaloneBarOutput, QStringLiteral("DP-1"));
     QCOMPARE(loaded.state.launcherFavoriteDesktopIds, QStringList{favorite});
     QVERIFY(loaded.state.dockEnabled);
     const auto migrated = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
-    QCOMPARE(migrated.value(QStringLiteral("dockPinnedDesktopId")), QJsonValue(QStringLiteral("")));
+    QCOMPARE(migrated.value(QStringLiteral("dockPinnedDesktopIds")), QJsonValue(QJsonArray{}));
     QCOMPARE(migrated.value(QStringLiteral("formatVersion")).toInt(), currentConfigFormatVersion);
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
   }
 
-  void malformedDockPinRecoversPreviousApplication() {
+  void version27MigratesTheExistingPin_data() {
+    QTest::addColumn<QString>("legacyPin");
+    QTest::newRow("empty") << QString();
+    QTest::newRow("pinned") << QStringLiteral("org.example.Editor.desktop");
+  }
+
+  void version27MigratesTheExistingPin() {
+    QFETCH(QString, legacyPin);
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    QVERIFY(store.load().success);
+    auto old = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    old.remove(QStringLiteral("dockPinnedDesktopIds"));
+    old.insert(QStringLiteral("dockPinnedDesktopId"), legacyPin);
+    old.insert(QStringLiteral("formatVersion"), 27);
+    old.insert(QStringLiteral("revision"), QStringLiteral("9007199254740993"));
+    const auto bytes = QJsonDocument(old).toJson();
+    QVERIFY(writeFile(paths.activeFile, bytes));
+    QVERIFY(writeFile(paths.recoveryFile, bytes));
+    const QStringList expected = legacyPin.isEmpty() ? QStringList{} : QStringList{legacyPin};
+    const auto loaded = store.load();
+    QVERIFY2(loaded.success, qPrintable(loaded.error));
+    QCOMPARE(loaded.state.dockPinnedDesktopIds, expected);
+    QCOMPARE(loaded.state.revision, 9007199254740993ULL);
+    const auto canonical = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    QCOMPARE(canonical.value(QStringLiteral("formatVersion")).toInt(), currentConfigFormatVersion);
+    QCOMPARE(canonical.value(QStringLiteral("dockPinnedDesktopIds")), QJsonValue(QJsonArray::fromStringList(expected)));
+    QVERIFY(!canonical.contains(QStringLiteral("dockPinnedDesktopId")));
+    QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+  }
+
+  void malformedDockPinsRecoverPreviousOrder() {
     QTemporaryDir directory;
     const auto paths = pathsFor(directory.path());
     const ConfigStore store(paths);
     const auto first = store.load();
     QVERIFY(first.success);
     auto pinned = first.state;
-    pinned.dockPinnedDesktopId = QStringLiteral("org.example.Notes.desktop");
+    pinned.dockPinnedDesktopIds = {QStringLiteral("org.example.Notes.desktop"), QStringLiteral("browser.desktop")};
     ++pinned.revision;
     QString error;
     QVERIFY2(store.persist(first.state, pinned, std::nullopt, error), qPrintable(error));
     const auto good = readFile(paths.activeFile);
-    for (const auto &invalid : {QJsonValue(true), QJsonValue(QStringLiteral("/tmp/Notes.desktop")),
+    const auto app = QStringLiteral("mail.desktop");
+    for (const auto &invalid : {QJsonValue(true), QJsonValue(QJsonArray{true}), QJsonValue(QJsonArray{""}),
+                                QJsonValue(QJsonArray{app, app}), QJsonValue(QJsonArray{"/tmp/Notes.desktop"}),
+                                QJsonValue(QJsonArray{app, "calc.desktop", "text.desktop"}),
                                 QJsonValue(QJsonValue::Undefined)}) {
       auto broken = QJsonDocument::fromJson(good).object();
-      broken.insert(QStringLiteral("dockPinnedDesktopId"), invalid);
+      broken.insert(QStringLiteral("dockPinnedDesktopIds"), invalid);
       QVERIFY(writeFile(paths.activeFile, QJsonDocument(broken).toJson()));
       const auto restored = store.load();
       QCOMPARE(restored.recoveryState, ConfigRecoveryState::Recovered);
@@ -3311,7 +3346,7 @@ private slots:
     QVERIFY(ConfigStore(paths).load().success);
 
     const QByteArray future(
-        "{\"formatVersion\":28,\"revision\":\"9\",\"barHeight\":80}\n");
+        "{\"formatVersion\":29,\"revision\":\"9\",\"barHeight\":80}\n");
     QVERIFY(writeFile(paths.activeFile, future));
 
     const auto loaded = ConfigStore(paths).load();
@@ -3329,7 +3364,7 @@ private slots:
 
     const auto active = readFile(paths.activeFile);
     const QByteArray future(
-        "{\"formatVersion\":28,\"revision\":\"9\",\"barHeight\":80}\n");
+        "{\"formatVersion\":29,\"revision\":\"9\",\"barHeight\":80}\n");
     QVERIFY(writeFile(paths.recoveryFile, future));
 
     const auto loaded = ConfigStore(paths).load();

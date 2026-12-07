@@ -4003,60 +4003,143 @@ TestCase {
     function test_dockPinSelectionTracksSavedIdentityAndCatalog() {
         const window = createTemporaryObject(dockPageComponent, this);
         const page = window.page;
-        const choice = findChild(page, "dockPinPicker");
-        const unpin = findChild(page, "unpinDockApp");
         const preview = findChild(page, "dockPreviewSurface");
-        const previewPin = findChild(page, "dockPreviewPinnedApp");
         const frame = findChild(page, "layoutPreviewFrame");
         const editor = {desktopId: "editor.desktop", name: "Editor", iconSource: ""};
+        const clock = {desktopId: "clock.desktop", name: "Clock", iconSource: ""};
+        const alt = {desktopId: "etime.desktop", name: "Clock", iconSource: ""};
         const settings = {desktopId: Application.name + ".desktop", name: "Settings"};
-        let requests = [];
-        page.dockPinRequested.connect(id => requests.push(id));
+        const appId = pin => pin.desktopId;
+        const control = name => findChild(page, name);
+        let actions = [];
+        page.addDockPinRequested.connect(id => actions.push(["add", id]));
+        page.removeDockPinRequested.connect(id => actions.push(["remove", id]));
+        page.replaceDockPinRequested.connect((oldId, newId) => actions.push(["replace", oldId, newId]));
         page.catalogStatus = "ready";
-        page.installedApps = ({[settings.desktopId]: settings, [editor.desktopId]: editor});
-        compare(choice.enabled, false);
-        page.dockPinSupported = true;
-        compare(choice.enabled, true);
-        compare(choice.count, 1);
-        compare(choice.indexOfValue(settings.desktopId), -1);
-        compare(choice.displayText, "Choose an application");
-        compare(unpin.enabled, false);
-        choice.currentIndex = 0;
-        choice.activated(0);
-        compare(requests, [editor.desktopId]);
-        compare(choice.currentIndex, -1);
-        compare(previewPin.visible, false);
-
-        page.dockPin = editor;
-        compare(choice.displayText, "Editor");
-        compare(unpin.enabled, true);
+        page.installedApps = ({[settings.desktopId]: settings, [editor.desktopId]: editor,
+                               [clock.desktopId]: clock, [alt.desktopId]: alt});
         page.dockEnabled = true;
-        compare(previewPin.visible, true);
+        const choose = (picker, app) => {
+            const index = picker.indexOfValue(app.desktopId);
+            verify(index >= 0);
+            picker.currentIndex = index;
+            picker.activated(index);
+        };
+
+        let add = control("dockPinPicker");
+        verify(!add.enabled);
+        page.dockPinsSupported = true;
+        verify(add.enabled);
+        compare(add.count, 3);
+        compare(add.indexOfValue(settings.desktopId), -1);
+        compare(add.displayText, "Add an application");
+        choose(add, editor);
+        compare(actions, [["add", editor.desktopId]]);
+        compare(add.currentIndex, -1);
+        compare(preview.width, 29); // Until Configd confirms the change.
+
+        page.dockPins = [editor];
+        add = control("dockPinPicker");
+        compare(control("dockPinPicker0").displayText, "Editor");
+        compare(add.indexOfValue(editor.desktopId), -1);
+        compare(control("dockPreviewPinnedApp0").modelData.desktopId, editor.desktopId);
         compare(preview.width, 54);
+        choose(add, clock);
+        compare(actions[1], ["add", clock.desktopId]);
+        page.dockPins = [editor, clock];
+        verify(!control("dockPinPicker"));
+        compare(control("dockPinPicker0").indexOfValue(clock.desktopId), -1);
+        compare(control("dockPinPicker1").indexOfValue(editor.desktopId), -1);
+        compare(control("dockPinPicker1").displayText, "Clock (clock.desktop)");
+        compare(control("dockPreviewPinnedApp1").modelData.desktopId, clock.desktopId);
+        compare(preview.width, 79);
         compare(preview.height, 29);
         page.connectedFrameEnabled = true;
+        compare(frame.dockWidth, 158);
+
+        choose(control("dockPinPicker1"), alt);
+        compare(actions[2], ["replace", clock.desktopId, alt.desktopId]);
+        compare(page.dockPins.map(appId), [editor.desktopId, clock.desktopId]);
+        page.dockPins = [editor, alt];
+        choose(control("dockPinPicker0"), clock);
+        compare(actions[3], ["replace", editor.desktopId, clock.desktopId]);
+        compare(page.dockPins.map(appId), [editor.desktopId, alt.desktopId]);
+        control("unpinDockApp1").click();
+        compare(actions[4], ["remove", alt.desktopId]);
+        compare(page.dockPins.map(appId), [editor.desktopId, alt.desktopId]);
+        control("unpinDockApp0").click();
+        compare(actions[5], ["remove", editor.desktopId]);
+        page.dockPins = [alt];
+        compare(control("dockPreviewPinnedApp0").modelData.desktopId, alt.desktopId);
+        compare(preview.width, 54);
         compare(frame.dockWidth, 108);
+        verify(control("dockPinPicker").indexOfValue(editor.desktopId) >= 0);
+
         page.installedApps = ({});
-        page.dockPin = {desktopId: editor.desktopId, name: editor.desktopId, iconSource: ""};
-        compare(choice.enabled, false);
-        compare(choice.displayText, "editor.desktop");
-        compare(unpin.enabled, true);
+        page.dockPins = [{desktopId: alt.desktopId, name: alt.desktopId, iconSource: ""}];
         page.catalogStatus = "unavailable";
-        compare(unpin.enabled, true);
+        compare(control("dockPinPicker0").displayText, alt.desktopId);
+        verify(!control("dockPinPicker0").enabled);
+        verify(control("unpinDockApp0").enabled);
         page.busy = true;
-        compare(unpin.enabled, false);
+        verify(!control("unpinDockApp0").enabled);
         page.busy = false;
         page.serviceAvailable = false;
-        compare(unpin.enabled, false);
+        verify(!control("unpinDockApp0").enabled);
         page.serviceAvailable = true;
-        unpin.click();
-        compare(requests, [editor.desktopId, ""]);
-        compare(previewPin.visible, true);
-        page.dockPin = null;
-        compare(previewPin.visible, false);
+        control("unpinDockApp0").click();
+        compare(actions[6], ["remove", alt.desktopId]);
+        page.dockPins = [];
         compare(preview.width, 29);
-        compare(choice.displayText, "Choose an application");
-        compare(unpin.enabled, false);
+        compare(frame.dockWidth, 58);
+        verify(!control("unpinDockApp0").visible);
+    }
+
+    function test_dockPinCatalogStatusWaitsForCompleteApplicationCache() {
+        const window = createTemporaryObject(dockPageComponent, this);
+        const page = window.page;
+        const status = findChild(page, "dockPinCatalogStatus");
+        const editor = {desktopId: "editor.desktop", name: "Editor"};
+        const clock = {desktopId: "clock.desktop", name: "Clock"};
+        page.dockPinsSupported = true;
+        page.catalogStatus = "ready";
+        compare(status.text, "Loading installed applications…");
+        page.dockPins = [editor, clock];
+        page.installedApps = ({[editor.desktopId]: editor});
+        compare(status.text, "Loading installed applications…");
+        page.installedApps = ({[editor.desktopId]: editor, [clock.desktopId]: clock});
+        page.catalogComplete = true;
+        compare(status.text, "");
+
+        page.installedApps = ({[editor.desktopId]: editor});
+        compare(status.text, "A pinned application is missing from the catalog.");
+        page.dockPins = [editor];
+        compare(status.text, "No other installed applications are available.");
+        page.catalogComplete = false;
+        compare(status.text, "Loading installed applications…");
+        page.catalogStatus = "unavailable";
+        compare(status.text, "The application catalog is unavailable.");
+    }
+
+    function test_openDockPickerClosesWhenItsPinChangesExternally() {
+        const window = createTemporaryObject(dockPageComponent, this);
+        const page = window.page;
+        const editor = {desktopId: "editor.desktop", name: "Editor"};
+        const clock = {desktopId: "clock.desktop", name: "Clock"};
+        const files = {desktopId: "files.desktop", name: "Files"};
+        page.catalogStatus = "ready";
+        page.dockPinsSupported = true;
+        page.installedApps = ({[editor.desktopId]: editor, [clock.desktopId]: clock, [files.desktopId]: files});
+        page.dockPins = [editor, clock];
+        const picker = findChild(page, "dockPinPicker0");
+        let replacements = [];
+        page.replaceDockPinRequested.connect((oldId, newId) => replacements.push([oldId, newId]));
+        picker.popup.open();
+        tryCompare(picker.popup, "visible", true);
+        page.dockPins = [clock];
+        tryCompare(picker.popup, "visible", false);
+        compare(picker.displayText, "Clock");
+        compare(replacements, []);
     }
 
     function test_framePreviewFollowsSavedLayoutAndReset() {

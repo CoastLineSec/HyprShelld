@@ -63,7 +63,7 @@ struct ConfigState final {
   QString standaloneBarOutput;
   QString barAttachmentMode = ConfigValues::automaticBarAttachmentMode;
   bool dockEnabled = false;
-  QString dockPinnedDesktopId;
+  QStringList dockPinnedDesktopIds;
   bool notificationHistoryEnabled = false;
   bool hideLockScreenNotifications = true;
   bool connectedFrameEnabled = false;
