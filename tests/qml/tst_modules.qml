@@ -368,6 +368,91 @@ TestCase {
         compare(bar.height, 42);
     }
 
+    function test_barSideLabels_data() {
+        return [
+            { tag: "left-minimum", edge: "left", thickness: 24, frame: false },
+            { tag: "right-minimum", edge: "right", thickness: 24, frame: true },
+            { tag: "left-frame", edge: "left", thickness: 40, frame: true },
+            { tag: "right-standalone", edge: "right", thickness: 40, frame: false },
+            { tag: "top", edge: "top", thickness: 24, frame: false },
+            { tag: "bottom", edge: "bottom", thickness: 40, frame: true }
+        ];
+    }
+
+    function test_barSideLabels(data) {
+        const testWindow = createTemporaryObject(barWindowComponent, this);
+        verify(testWindow !== null);
+        const bar = createTemporaryObject(barComponent, testWindow.contentItem);
+        verify(bar !== null);
+        bar.edge = data.edge;
+        bar.barHeight = data.thickness;
+        bar.connectedFrameEnabled = data.frame;
+        bar.width = bar.vertical ? data.thickness : 800;
+        bar.height = bar.vertical ? 800 : data.thickness;
+        bar.shellDegraded = true;
+        bar.healthSummary = "A service needs attention";
+        bar.startComponent = startSlotComponent;
+        bar.centerComponent = centerSlotComponent;
+        bar.endComponent = endSlotComponent;
+        const screen = findChild(bar, "barScreenLabel");
+        const indicator = findChild(bar, "shellHealthIndicator");
+        const glyph = findChild(bar, "shellHealthIndicatorGlyph");
+        const endSlot = findChild(bar, "barEndComponentSlot");
+        const auxiliary = findChild(bar, "barAuxiliaryComponentSlot");
+        const screenSlot = findChild(bar, "barScreenSlot");
+        verify(screen !== null);
+        verify(indicator !== null);
+        verify(glyph !== null);
+        verify(endSlot !== null);
+        verify(auxiliary !== null);
+        verify(screenSlot !== null);
+        compare(indicator.Accessible.name, "HyprShelld needs attention");
+        compare(indicator.Accessible.description, bar.healthSummary);
+        compare(indicator.visible, true);
+
+        for (const name of ["DP-2", "HDMI-A-1", "HDMI-A-2", "DP-1-12", "A very long monitor connector name that must fit", "屏幕 123", "", "DP-2"]) {
+            bar.screenName = name;
+            wait(0);
+            compare(screen.Accessible.name, name);
+            if (!bar.vertical || !screen.text.includes("…"))
+                compare(screen.text, name);
+            if (bar.vertical && screen.text.includes("…")) {
+                verify(name.endsWith(screen.text.split("\n").pop()));
+                compare(screen.truncated, false);
+            }
+            if (bar.vertical && data.thickness === 24
+                    && (name === "HDMI-A-1" || name === "HDMI-A-2")) {
+                verify(screen.text.includes("…"));
+                verify(screen.text.endsWith(name.slice(-1)));
+            }
+            if (name.length === 0)
+                compare(screenSlot.width, 0);
+            const origin = screen.mapToItem(bar, 0, 0);
+            const baseline = screen.mapToItem(bar, 1, 0);
+            fuzzyCompare(baseline.x - origin.x, 1, 0.001);
+            fuzzyCompare(baseline.y - origin.y, 0, 0.001);
+            const glyphOrigin = glyph.mapToItem(bar, 0, 0);
+            const glyphBaseline = glyph.mapToItem(bar, 1, 0);
+            fuzzyCompare(glyphBaseline.x - glyphOrigin.x, 1, 0.001);
+            fuzzyCompare(glyphBaseline.y - glyphOrigin.y, 0, 0.001);
+            if (bar.vertical) {
+                verify(screen.width <= data.thickness - 4);
+                verify(screen.lineCount <= 3);
+                verify(screen.height <= 60);
+                verify(endSlot.width > 0);
+                for (const placement of ["left", "center", "right"]) {
+                    bar.auxiliaryEndComponent = startSlotComponent;
+                    bar.auxiliaryPlacement = placement;
+                    wait(0);
+                    verify(endSlot.x + endSlot.width <= screenSlot.x);
+                    verify(auxiliary.x + auxiliary.width <= screenSlot.x);
+                }
+            }
+        }
+        bar.shellDegraded = false;
+        compare(indicator.visible, false);
+    }
+
     function test_barCentersGenericSlotsWithoutFixedClock() {
         const testWindow = createTemporaryObject(barWindowComponent, this);
         verify(testWindow !== null);
