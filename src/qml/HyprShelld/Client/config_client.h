@@ -67,6 +67,8 @@ class ConfigClient final : public QObject {
   Q_PROPERTY(bool standaloneBarOutputSupported READ standaloneBarOutputSupported NOTIFY standaloneBarOutputSupportChanged)
   Q_PROPERTY(QString standaloneDockOutput READ standaloneDockOutput NOTIFY standaloneDockOutputChanged)
   Q_PROPERTY(bool standaloneDockOutputSupported READ standaloneDockOutputSupported NOTIFY standaloneDockOutputSupportChanged)
+  Q_PROPERTY(QString standaloneDockEdge READ standaloneDockEdge NOTIFY standaloneDockEdgeChanged)
+  Q_PROPERTY(bool standaloneDockEdgeSupported READ standaloneDockEdgeSupported NOTIFY standaloneDockEdgeSupportChanged)
   Q_PROPERTY(QString connectedFrameOutput READ connectedFrameOutput NOTIFY connectedFrameOutputChanged)
   Q_PROPERTY(bool connectedFrameOutputSupported READ connectedFrameOutputSupported NOTIFY connectedFrameOutputSupportChanged)
   Q_PROPERTY(QString barAttachmentMode READ barAttachmentMode NOTIFY barAttachmentModeChanged)
@@ -301,6 +303,8 @@ public:
   [[nodiscard]] bool standaloneBarOutputSupported() const;
   [[nodiscard]] QString standaloneDockOutput() const;
   [[nodiscard]] bool standaloneDockOutputSupported() const;
+  [[nodiscard]] QString standaloneDockEdge() const;
+  [[nodiscard]] bool standaloneDockEdgeSupported() const;
   [[nodiscard]] QString connectedFrameOutput() const;
   [[nodiscard]] bool connectedFrameOutputSupported() const;
   [[nodiscard]] QString barAttachmentMode() const;
@@ -440,6 +444,7 @@ public:
   Q_INVOKABLE void setDockPinnedDesktopId(const QString &desktopId);
   Q_INVOKABLE void setStandaloneBarOutput(const QString &output);
   Q_INVOKABLE void setStandaloneDockOutput(const QString &output);
+  Q_INVOKABLE void setStandaloneDockEdge(const QString &edge);
   Q_INVOKABLE void setConnectedFrameOutput(const QString &output);
   Q_INVOKABLE void setBarAttachmentMode(const QString &mode);
   Q_INVOKABLE void resetBarAttachmentMode();
@@ -533,6 +538,8 @@ signals:
   void standaloneBarOutputSupportChanged();
   void standaloneDockOutputChanged();
   void standaloneDockOutputSupportChanged();
+  void standaloneDockEdgeChanged();
+  void standaloneDockEdgeSupportChanged();
   void connectedFrameOutputChanged();
   void connectedFrameOutputSupportChanged();
   void barAttachmentModeChanged();
@@ -636,6 +643,8 @@ private:
   bool standaloneBarOutputSupported_ = false;
   QString standaloneDockOutput_;
   bool standaloneDockOutputSupported_ = false;
+  QString standaloneDockEdge_;
+  bool standaloneDockEdgeSupported_ = false;
   QString connectedFrameOutput_;
   bool connectedFrameOutputSupported_ = false;
   QString barAttachmentMode_;

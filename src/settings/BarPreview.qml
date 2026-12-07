@@ -22,6 +22,7 @@ Control {
     property var dockPins: []
     property int dockIconSize: FrameGeometry.dockIconSize
     property int dockItemSpacing: FrameGeometry.defaultDock.itemSpacing
+    property string standaloneDockEdge: "bottom"
     property bool dockVisible: false
     readonly property bool attachedToTopEdge:
         connectedFrameEnabled || attachmentMode === "always-attached" || maximizedWindow
@@ -455,11 +456,11 @@ Control {
             Rectangle {
                 id: primaryWindow
 
-                x: root.maximizedWindow ? edgePreview.sideInset : 34
+                x: root.maximizedWindow ? edgePreview.leftInset : Math.max(34, edgePreview.leftInset)
                 y: reservedBoundary.y
                     + (root.maximizedWindow ? 1 : 26)
                 width: root.maximizedWindow
-                    ? Math.max(0, parent.width - 2 * edgePreview.sideInset)
+                    ? Math.max(0, parent.width - edgePreview.leftInset - edgePreview.sideInset)
                     : Math.max(120, parent.width * 0.55)
                 height: root.maximizedWindow
                     ? Math.max(0, parent.height - y - edgePreview.bottomInset)
@@ -556,6 +557,8 @@ Control {
                 railThickness: root.railThickness
                 innerRadius: root.innerRadius
                 dockVisible: root.dockVisible
+                standaloneDockEdge: root.standaloneDockEdge
+                standaloneTopInset: reservedBoundary.y
                 dockPins: root.dockPins
                 dockIconSize: root.dockIconSize
                 dockItemSpacing: root.dockItemSpacing
@@ -579,7 +582,7 @@ Control {
                 railThickness: root.railThickness
                 innerRadius: root.innerRadius
                 hasDock: root.dockVisible
-                dockWidth: edgePreview.dockWidth
+                dockWidth: edgePreview.dockLength
                 dockGeometry: edgePreview.dockGeometry
                 popout: samplePopout
                 appName: qsTr("Calendar")
@@ -610,7 +613,7 @@ Control {
                 railThickness: root.railThickness
                 innerRadius: root.innerRadius
                 hasDock: root.dockVisible
-                dockWidth: edgePreview.dockWidth
+                dockWidth: edgePreview.dockLength
                 dockGeometry: edgePreview.dockGeometry
                 barEdgeY: previewBar.height
                 requestedOpen: root.sampleOpen && root.sampleAvailable

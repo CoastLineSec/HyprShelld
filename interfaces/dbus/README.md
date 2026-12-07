@@ -274,7 +274,7 @@ saved preferences; it accepts no settings or service name, and its empty reply
 does not confirm that automatic locking has started. Settings reads and retries
 without D-Bus activation, so inspecting this state cannot start the shell.
 
-`DockEnabled` stores whether the optional bottom dock should run in the shell
+`DockEnabled` stores whether the optional dock should run in the shell
 session. It defaults to false. `SetDockEnabled` and `ResetDockEnabled` return
 the configuration revision. Reset restores false. An unchanged choice keeps
 its revision and sends no change signal. The running coordinator observes
@@ -359,6 +359,12 @@ displays. A connector name selects one display and may be saved while it is
 disconnected. `SetStandaloneDockOutput(output)` returns the resulting
 revision. Each display using the connected frame includes the dock when
 `DockEnabled` is true.
+
+`StandaloneDockEdge` accepts `bottom` (default) or `left`. It applies to each
+visible standalone dock. Connected frames keep their enabled dock on the
+bottom edge. `SetStandaloneDockEdge(edge)` returns the committed revision.
+Pass `bottom` to restore the default. Older services provide the bottom
+placement and do not support changing it.
 
 `ConnectedFrameOutput` selects which displays use the frame when
 `ConnectedFrameEnabled` is true. The default empty string selects all displays.
@@ -473,7 +479,7 @@ media metadata is enabled. Matched excerpts are valid only when at least one
 extracted source is enabled.
 `ResetSearchFilesystem` restores both baseline and advanced defaults.
 
-The current snapshot format is version 32. Valid version-1 through version-31
+The current snapshot format is version 33. Valid version-1 through version-32
 snapshots migrate during loading without incrementing their revision. Version 1
 receives the established border migration; later versions retain their complete
 border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing
@@ -539,6 +545,9 @@ displays selected and retain their bar display and other settings.
 Version 32 adds `connectedFrameOutput`. Earlier profiles retain the frame on
 all displays and preserve both standalone display selections.
 
+Version 33 adds `standaloneDockEdge`. Earlier profiles retain the bottom dock,
+all three display assignments, geometry and pin order.
+
 The active snapshot follows the XDG base directories at
 `$XDG_CONFIG_HOME/hyprshelld/settings.json`, normally
 `~/.config/hyprshelld/settings.json`. Its last-known-good recovery snapshot is
@@ -563,6 +572,7 @@ Configuration errors have these meanings:
 - `org.hyprshelld.Config1.Error.DockPinAlreadyPinned` indicates that the replacement app occupies another position.
 - `org.hyprshelld.Config1.Error.InvalidDockPinnedDesktopId` indicates an invalid desktop ID or the built-in Settings entry.
 - `org.hyprshelld.Config1.Error.InvalidStandaloneBarOutput` indicates an invalid connector name.
+- `org.hyprshelld.Config1.Error.InvalidStandaloneDockEdge` indicates an edge other than `bottom` or `left`.
 - `org.hyprshelld.Config1.Error.InvalidStandaloneDockOutput` indicates an invalid dock connector name.
 - `org.hyprshelld.Config1.Error.InvalidConnectedFrameOutput` indicates an invalid frame connector name.
 - `org.hyprshelld.Config1.Error.InvalidBarAttachmentMode`: an unknown placement mode.

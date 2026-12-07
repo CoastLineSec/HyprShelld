@@ -17,13 +17,15 @@ PanelWindow { // qmllint disable uncreatable-type
     property string itemKey: ""
     property bool pinnedAtOpen: false
     property real iconCenter: 0
+    property bool vertical: false
     property string editedId: ""
     readonly property var app: itemKey ? applications.items.find(row => row.key === itemKey) : null
     readonly property bool full: ConfigClient.dockPinnedDesktopIds.length >= ConfigClient.maximumDockPins
 
-    function showFor(dock: PanelWindow, target, x: real) {
+    function showFor(dock: PanelWindow, target, center: real, onLeft: bool) {
         sourceDock = dock;
-        iconCenter = x;
+        vertical = onLeft;
+        iconCenter = center;
         pinnedAtOpen = target.pinned;
         itemKey = target.key;
         action.forceActiveFocus();
@@ -73,8 +75,11 @@ PanelWindow { // qmllint disable uncreatable-type
             id: menu
             width: Math.min(Math.max(0, root.width - 12), Math.max(148, action.implicitWidth + 12))
             height: action.implicitHeight + 12
-            x: Math.max(6, Math.min(root.width - width - 6, root.iconCenter - width / 2))
-            y: Math.max(0, root.height - (root.sourceDock?.height ?? 0) - height - 4)
+            x: Math.max(6, Math.min(root.width - width - 6, root.vertical
+                ? (root.sourceDock?.width ?? 0) + 4 : root.iconCenter - width / 2))
+            y: root.vertical ? Math.max(6, Math.min(root.height - height - 6,
+                root.height - (root.sourceDock?.height ?? 0) + root.iconCenter - height / 2))
+                : Math.max(0, root.height - (root.sourceDock?.height ?? 0) - height - 4)
             radius: 10
             color: ShellTheme.floating
             border.color: ShellTheme.outline

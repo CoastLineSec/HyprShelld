@@ -3991,7 +3991,7 @@ TestCase {
         compare(preview.visible, true);
         tryCompare(preview, "width", 29);
         compare(preview.height, 29);
-        compare(preview.anchors.bottomMargin, 4);
+        compare(preview.y + preview.height, preview.parent.height - 4);
         compare(preview.radius, 8);
         compare(reset.enabled, true);
         reset.click();
@@ -4371,7 +4371,7 @@ TestCase {
         page.dockEnabled = true;
         compare(frame.hasDock, true);
         compare(dock.visible, true);
-        compare(dock.anchors.bottomMargin, 8);
+        compare(dock.y + dock.height, dock.parent.height - 8);
         page.dockVisible = false; // An enabled dock stopped in Services.
         compare(frame.hasDock, false);
         compare(dock.visible, false);
@@ -4386,7 +4386,7 @@ TestCase {
         compare(bar.x, 0);
         compare(bar.connectedFrameEnabled, false);
         compare(page.dockEnabled, true);
-        compare(dock.anchors.bottomMargin, 4);
+        compare(dock.y + dock.height, dock.parent.height - 4);
         page.barAttached = false;
         compare(bar.x, 6);
 
@@ -4441,7 +4441,7 @@ TestCase {
         compare(page.railThickness, 16);
         compare(readout.text, draft + " px");
         compare(outline.railThickness, draft);
-        compare(dock.anchors.bottomMargin, draft * 0.5);
+        compare(dock.y + dock.height, dock.parent.height - draft * 0.5);
         mouseRelease(slider, slider.width * 0.7, y);
         compare(requests, [draft]);
         compare(slider.value, draft);
@@ -4475,7 +4475,7 @@ TestCase {
         compare(slider.visible, false);
         page.railThickness = 38;
         compare(outline.railThickness, 38);
-        compare(dock.anchors.bottomMargin, 19);
+        compare(dock.y + dock.height, dock.parent.height - 19);
     }
 
     function test_frameInnerRadiusPreviewsAndResetsIndependently() {
@@ -4516,7 +4516,7 @@ TestCase {
         compare(outline.innerRadius, draft);
         compare(readout.text, draft + " px");
         compare(outline.railThickness, 38);
-        compare(dock.anchors.bottomMargin, 19);
+        compare(dock.y + dock.height, dock.parent.height - 19);
         compare(page.innerRadius, 23);
         compare(requests, []);
         mouseRelease(slider, slider.width * 0.66, y);
@@ -4835,6 +4835,71 @@ TestCase {
         layouts.currentIndex = layouts.indexOfValue("frame");
         verify(preview.connectedFrameEnabled && preview.barVisible && dock.visible);
         compare(page.connectedFrameOutput, "DP-1");
+    }
+
+    function test_standaloneDockEdgeSelection() {
+        const window = createTemporaryObject(dockPageComponent, this, {height: 820});
+        const page = window.page;
+        const choice = findChild(page, "standaloneDockEdgePicker");
+        const reset = findChild(page, "resetStandaloneDockEdge");
+        const dock = findChild(page, "dockPreviewSurface");
+        page.dockEnabled = true;
+        page.dockPins = [{desktopId: "a.desktop", name: "A"}, {desktopId: "b.desktop", name: "B"}];
+        const first = findChild(page, "dockPreviewPinnedApp0");
+        const second = findChild(page, "dockPreviewPinnedApp1");
+        const requests = [];
+        page.standaloneDockEdgeRequested.connect(edge => requests.push(edge));
+        compare(choice.currentText, "Bottom");
+        verify(!choice.enabled && !reset.enabled);
+        tryVerify(() => second.x > first.x && second.y === first.y);
+        tryCompare(dock, "width", 79);
+        compare(dock.height, 29);
+        page.standaloneDockEdgeSupported = true;
+        choice.activated(1);
+        compare(requests, ["left"]);
+        compare(choice.currentText, "Bottom");
+        page.standaloneDockEdge = "left";
+        compare(choice.currentText, "Left");
+        compare(dock.x, 4);
+        verify(reset.enabled && dock.height > dock.width);
+        tryVerify(() => second.y > first.y && second.x === first.x);
+        page.framePage = true;
+        page.connectedFrameEnabled = true;
+        verify(!choice.visible && dock.width > dock.height);
+        tryVerify(() => second.x > first.x && second.y === first.y);
+        page.connectedFrameOutput = "DP-2";
+        page.previewOutputName = "DP-1";
+        verify(dock.height > dock.width);
+        page.framePage = false;
+        page.dockEnabled = false;
+        verify(!dock.visible && choice.enabled && reset.enabled);
+        page.busy = true;
+        verify(!choice.enabled && !reset.enabled);
+        page.busy = false;
+        page.serviceAvailable = false;
+        verify(!choice.enabled && !reset.enabled);
+        page.serviceAvailable = true;
+        reset.click();
+        compare(requests, ["left", "bottom"]);
+        page.standaloneDockEdge = "bottom";
+        verify(!reset.enabled);
+        compare(choice.currentText, "Bottom");
+    }
+
+    function test_barPreviewUsesDockEdgeOnStandaloneMonitor() {
+        const page = createTemporaryObject(pageComponent, this.Window.window.contentItem, {
+            connectedFrameEnabled: true, connectedFrameOutput: "DP-2",
+            previewOutputName: "DP-1", standaloneDockEdge: "left", dockEnabled: true, dockVisible: true,
+            dockPins: [{desktopId: "a.desktop", name: "A"}]
+        });
+        const dock = findChild(page, "dockPreviewSurface");
+        verify(dock.visible && dock.height > dock.width);
+        page.previewOutputName = "DP-2";
+        verify(dock.visible && dock.width > dock.height);
+        page.previewOutputName = "DP-1";
+        page.standaloneDockOutput = "DP-2";
+        verify(!dock.visible);
+        compare(page.standaloneDockEdge, "left");
     }
 
     function test_standaloneDockOutputSelection() {

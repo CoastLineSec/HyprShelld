@@ -2580,6 +2580,7 @@ ApplicationWindow {
                     connectedFrameOutput: ConfigClient.connectedFrameOutput
                     standaloneBarOutput: ConfigClient.standaloneBarOutput
                     standaloneDockOutput: ConfigClient.standaloneDockOutput
+                    standaloneDockEdge: ConfigClient.standaloneDockEdge
                     standaloneBarOutputSupported: ConfigClient.standaloneBarOutputSupported
                     onStandaloneBarOutputRequested: output => ConfigClient.setStandaloneBarOutput(output)
                     barHeight: ConfigClient.barHeight
@@ -3608,6 +3609,7 @@ ApplicationWindow {
                     connectedFrameOutput: ConfigClient.connectedFrameOutput
                     standaloneBarOutput: ConfigClient.standaloneBarOutput
                     standaloneDockOutput: ConfigClient.standaloneDockOutput
+                    standaloneDockEdge: ConfigClient.standaloneDockEdge
                     connectedFrameOutputSupported: ConfigClient.connectedFrameOutputSupported
                     connectedFrameOutputError: ConfigClient.lastErrorOperation === "connected-frame-output"
                         ? ConfigClient.lastErrorMessage : ""
@@ -3616,6 +3618,11 @@ ApplicationWindow {
                     standaloneDockOutputError: ConfigClient.lastErrorOperation === "standalone-dock-output"
                         ? ConfigClient.lastErrorMessage : ""
                     onStandaloneDockOutputRequested: output => ConfigClient.setStandaloneDockOutput(output)
+                    standaloneDockEdgeSupported: ConfigClient.standaloneDockEdgeSupported
+                    standaloneDockEdgeError: ConfigClient.lastErrorOperation === "standalone-dock-edge"
+                        ? ConfigClient.lastErrorMessage : ""
+                    onStandaloneDockEdgeRequested: edge => ConfigClient.setStandaloneDockEdge(edge)
+                    barInnerSpacing: ConfigClient.shellInnerSpacing
                     dockIconSizeSupported: ConfigClient.dockIconSizeSupported
                     minimumDockIconSize: ConfigClient.minimumDockIconSize
                     maximumDockIconSize: ConfigClient.maximumDockIconSize

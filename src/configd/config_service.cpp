@@ -134,6 +134,7 @@ QStringList ConfigService::dockPinnedDesktopIds() const { return state_.dockPinn
 QString ConfigService::dockPinnedDesktopId() const { return state_.dockPinnedDesktopIds.value(0); }
 QString ConfigService::standaloneBarOutput() const { return state_.standaloneBarOutput; }
 QString ConfigService::standaloneDockOutput() const { return state_.standaloneDockOutput; }
+QString ConfigService::standaloneDockEdge() const { return state_.standaloneDockEdge; }
 QString ConfigService::connectedFrameOutput() const { return state_.connectedFrameOutput; }
 QString ConfigService::barAttachmentMode() const { return state_.barAttachmentMode; }
 
@@ -660,6 +661,17 @@ qulonglong ConfigService::SetStandaloneDockOutput(const QString &output) {
   }
   auto next = state_;
   next.standaloneDockOutput = output;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::SetStandaloneDockEdge(const QString &edge) {
+  if (!ConfigValues::isValidStandaloneDockEdge(edge)) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidStandaloneDockEdge"),
+                QStringLiteral("Standalone dock edge must be bottom or left"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.standaloneDockEdge = edge;
   return persistSharedPreferences(std::move(next));
 }
 
@@ -1914,6 +1926,9 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   }
   if (state_.standaloneDockOutput != previous.standaloneDockOutput) {
     changed.insert(QStringLiteral("StandaloneDockOutput"), state_.standaloneDockOutput);
+  }
+  if (state_.standaloneDockEdge != previous.standaloneDockEdge) {
+    changed.insert(QStringLiteral("StandaloneDockEdge"), state_.standaloneDockEdge);
   }
   if (state_.connectedFrameOutput != previous.connectedFrameOutput) {
     changed.insert(QStringLiteral("ConnectedFrameOutput"), state_.connectedFrameOutput);

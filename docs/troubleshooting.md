@@ -66,7 +66,7 @@ Use the unit matching the failing part: `hyprshelld.service` for coordination,
 `hyprshelld-compositord.service` for managed Hyprland configuration,
 `hyprshelld-searchd.service` for search, `hyprshelld-colord.service` for
 colors, `hyprshelld-bard.service` for the bar and workspace widgets,
-`hyprshelld-dockd.service` for the optional bottom dock,
+`hyprshelld-dockd.service` for the optional dock,
 `hyprshelld-launcherd.service` for the launcher windows and their shortcuts,
 or `hyprshelld-surfaced.service` for the picker, wallpaper transitions and
 the lock shortcut.

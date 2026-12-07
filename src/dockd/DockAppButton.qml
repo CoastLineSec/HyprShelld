@@ -12,6 +12,7 @@ Item {
     required property var app
     required property bool first
     required property bool last
+    required property bool vertical
     required property bool startsRunningGroup
     property bool held: false
     required property bool canActivate
@@ -25,9 +26,10 @@ Item {
 
     readonly property real leadingInset: first ? dockGeometry.padding : dockGeometry.halfGap
     readonly property real trailingInset: last ? dockGeometry.padding : dockGeometry.halfGap
-    readonly property real iconCenterX: leadingInset + dockGeometry.iconSize / 2
-    width: leadingInset + dockGeometry.iconSize + trailingInset
-    height: dockGeometry.bodySize
+    readonly property real iconCenter: leadingInset + dockGeometry.iconSize / 2
+    readonly property real slotLength: leadingInset + dockGeometry.iconSize + trailingInset
+    width: vertical ? dockGeometry.bodySize : slotLength
+    height: vertical ? slotLength : dockGeometry.bodySize
 
     AbstractButton {
         id: button
@@ -47,8 +49,8 @@ Item {
         }
         contentItem: Item {
             Item {
-                anchors.verticalCenter: parent.verticalCenter
-                x: root.leadingInset
+                x: root.vertical ? (parent.width - width) / 2 : root.leadingInset
+                y: root.vertical ? root.leadingInset : (parent.height - height) / 2
                 width: root.dockGeometry.iconSize
                 height: width
                 Image {
@@ -77,17 +79,16 @@ Item {
     }
 
     Rectangle {
-        anchors.left: parent.left
-        anchors.verticalCenter: parent.verticalCenter
+        x: root.vertical ? (parent.width - width) / 2 : 0
+        y: root.vertical ? 0 : (parent.height - height) / 2
         visible: root.startsRunningGroup
-        width: 1
-        height: root.dockGeometry.iconSize * 0.55
+        width: root.vertical ? root.dockGeometry.iconSize * 0.55 : 1
+        height: root.vertical ? 1 : root.dockGeometry.iconSize * 0.55
         color: ShellTheme.outline
     }
     Rectangle {
-        x: root.iconCenterX - width / 2
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 3
+        x: root.vertical ? 3 : root.iconCenter - width / 2
+        y: root.vertical ? root.iconCenter - height / 2 : parent.height - height - 3
         visible: root.app.windows.length > 0
         width: 4
         height: 4
@@ -107,7 +108,8 @@ Item {
         visible: root.showHints && root.hovered
         delay: 500
         text: root.hint
-        y: -implicitHeight - 4
+        x: root.vertical ? root.width + 4 : root.iconCenter - implicitWidth / 2
+        y: root.vertical ? root.iconCenter - implicitHeight / 2 : -implicitHeight - 4
         contentItem: Text {
             text: tip.text
             textFormat: Text.PlainText

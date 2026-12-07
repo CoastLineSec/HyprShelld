@@ -107,6 +107,7 @@ ConfigClient::ConfigClient(QDBusConnection connection, QObject *parent)
       dockItemSpacing_(ConfigValues::defaultDockItemSpacing),
       frameRailThickness_(ConfigValues::defaultFrameRailThickness),
       frameInnerRadius_(ConfigValues::defaultFrameInnerRadius),
+      standaloneDockEdge_(ConfigValues::defaultStandaloneDockEdge),
       barAttachmentMode_(ConfigValues::automaticBarAttachmentMode),
       shellBorderEnabled_(ConfigValues::defaultShellBorderEnabled),
       shellBorderWidth_(ConfigValues::defaultShellBorderWidth),
@@ -226,6 +227,10 @@ bool ConfigClient::standaloneBarOutputSupported() const {
 QString ConfigClient::standaloneDockOutput() const { return standaloneDockOutput_; }
 bool ConfigClient::standaloneDockOutputSupported() const {
   return available_ && standaloneDockOutputSupported_;
+}
+QString ConfigClient::standaloneDockEdge() const { return standaloneDockEdge_; }
+bool ConfigClient::standaloneDockEdgeSupported() const {
+  return available_ && standaloneDockEdgeSupported_;
 }
 QString ConfigClient::connectedFrameOutput() const { return connectedFrameOutput_; }
 bool ConfigClient::connectedFrameOutputSupported() const {
@@ -704,6 +709,15 @@ void ConfigClient::setStandaloneDockOutput(const QString &output) {
     return;
   }
   beginMutation(interface_->SetStandaloneDockOutput(output), QStringLiteral("standalone-dock-output"));
+}
+
+void ConfigClient::setStandaloneDockEdge(const QString &edge) {
+  if (!standaloneDockEdgeSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Dock edge selection is unavailable"), QStringLiteral("standalone-dock-edge"));
+    return;
+  }
+  beginMutation(interface_->SetStandaloneDockEdge(edge), QStringLiteral("standalone-dock-edge"));
 }
 
 void ConfigClient::setConnectedFrameOutput(const QString &output) {
@@ -1622,6 +1636,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
        properties.contains(QStringLiteral("DockPinnedDesktopId")) ||
        properties.contains(QStringLiteral("StandaloneBarOutput")) ||
        properties.contains(QStringLiteral("StandaloneDockOutput")) ||
+       properties.contains(QStringLiteral("StandaloneDockEdge")) ||
        properties.contains(QStringLiteral("ConnectedFrameOutput")) ||
        properties.contains(QStringLiteral("BarAttachmentMode")) ||
        sharedBorderSupplied || sharedSpacingSupplied ||
@@ -1817,20 +1832,29 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
       !readDisplayOutput(QStringLiteral("ConnectedFrameOutput"), nextConnectedFrameOutput, nextConnectedFrameOutputSupported)) {
     return false;
   }
+  auto nextStandaloneDockEdge = standaloneDockEdge_;
+  auto nextStandaloneDockEdgeSupported = standaloneDockEdgeSupported_;
   auto nextBarAttachmentMode = barAttachmentMode_;
   auto nextBarAttachmentModeSupported = barAttachmentModeSupported_;
-  const auto mode = properties.constFind(QStringLiteral("BarAttachmentMode"));
-  if (mode != properties.cend()) {
-    if (mode->metaType().id() != QMetaType::QString ||
-        !ConfigValues::isValidBarAttachmentMode(mode->toString())) {
-      return false;
+  const auto readChoice = [&](const QString &key, QString &value, bool &supported,
+                              const QString &fallback, auto isValid) {
+    const auto property = properties.constFind(key);
+    if (property != properties.cend()) {
+      if (property->metaType().id() != QMetaType::QString || !isValid(property->toString()))
+        return false;
+      value = property->toString();
+      supported = true;
+    } else if (requireComplete) {
+      value = fallback;
+      supported = false;
     }
-    nextBarAttachmentMode = mode->toString();
-    nextBarAttachmentModeSupported = true;
-  } else if (requireComplete) {
-    nextBarAttachmentMode = ConfigValues::automaticBarAttachmentMode;
-    nextBarAttachmentModeSupported = false;
-  }
+    return true;
+  };
+  if (!readChoice(QStringLiteral("StandaloneDockEdge"), nextStandaloneDockEdge, nextStandaloneDockEdgeSupported,
+                  ConfigValues::defaultStandaloneDockEdge, ConfigValues::isValidStandaloneDockEdge) ||
+      !readChoice(QStringLiteral("BarAttachmentMode"), nextBarAttachmentMode, nextBarAttachmentModeSupported,
+                  ConfigValues::automaticBarAttachmentMode, ConfigValues::isValidBarAttachmentMode))
+    return false;
   auto nextFontFamily = fontFamily_;
   auto nextIconTheme = iconTheme_;
   auto nextTypographySupported = sharedTypographySupported_;
@@ -2460,6 +2484,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   const bool barOutputSupportChanged = nextStandaloneBarOutputSupported != standaloneBarOutputSupported_;
   const bool dockOutputChanged = nextStandaloneDockOutput != standaloneDockOutput_;
   const bool dockOutputSupportChanged = nextStandaloneDockOutputSupported != standaloneDockOutputSupported_;
+  const bool dockEdgeChanged = nextStandaloneDockEdge != standaloneDockEdge_;
+  const bool dockEdgeSupportChanged = nextStandaloneDockEdgeSupported != standaloneDockEdgeSupported_;
   const bool frameOutputChanged = nextConnectedFrameOutput != connectedFrameOutput_;
   const bool frameOutputSupportChanged = nextConnectedFrameOutputSupported != connectedFrameOutputSupported_;
   const bool attachmentChanged = nextBarAttachmentMode != barAttachmentMode_;
@@ -2585,6 +2611,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
          (dockPinsSupported_ && nextDockPinsSupported && dockPinsChanged) ||
          (standaloneBarOutputSupported_ && nextStandaloneBarOutputSupported && barOutputChanged) ||
          (standaloneDockOutputSupported_ && nextStandaloneDockOutputSupported && dockOutputChanged) ||
+         (standaloneDockEdgeSupported_ && nextStandaloneDockEdgeSupported && dockEdgeChanged) ||
          (connectedFrameOutputSupported_ && nextConnectedFrameOutputSupported && frameOutputChanged) ||
          (barAttachmentModeSupported_ && nextBarAttachmentModeSupported && attachmentChanged) ||
          appearanceModeChanged || appearanceAutomationChanged ||
@@ -2626,6 +2653,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   standaloneBarOutputSupported_ = nextStandaloneBarOutputSupported;
   standaloneDockOutput_ = nextStandaloneDockOutput;
   standaloneDockOutputSupported_ = nextStandaloneDockOutputSupported;
+  standaloneDockEdge_ = nextStandaloneDockEdge;
+  standaloneDockEdgeSupported_ = nextStandaloneDockEdgeSupported;
   connectedFrameOutput_ = nextConnectedFrameOutput;
   connectedFrameOutputSupported_ = nextConnectedFrameOutputSupported;
   barAttachmentMode_ = nextBarAttachmentMode;
@@ -2751,6 +2780,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if (barOutputSupportChanged && available_) emit standaloneBarOutputSupportChanged();
   if (dockOutputChanged) emit standaloneDockOutputChanged();
   if (dockOutputSupportChanged && available_) emit standaloneDockOutputSupportChanged();
+  if (dockEdgeChanged) emit standaloneDockEdgeChanged();
+  if (dockEdgeSupportChanged && available_) emit standaloneDockEdgeSupportChanged();
   if (frameOutputChanged) emit connectedFrameOutputChanged();
   if (frameOutputSupportChanged && available_) emit connectedFrameOutputSupportChanged();
   if (attachmentChanged) emit barAttachmentModeChanged();
@@ -2927,6 +2958,7 @@ void ConfigClient::setAvailable(bool available) {
   if (dockPinSupported_ || dockPinsSupported_) emit dockPinCapabilitiesChanged();
   if (standaloneBarOutputSupported_) emit standaloneBarOutputSupportChanged();
   if (standaloneDockOutputSupported_) emit standaloneDockOutputSupportChanged();
+  if (standaloneDockEdgeSupported_) emit standaloneDockEdgeSupportChanged();
   if (connectedFrameOutputSupported_) emit connectedFrameOutputSupportChanged();
   if (barAttachmentModeSupported_) emit barAttachmentModeSupportChanged();
 

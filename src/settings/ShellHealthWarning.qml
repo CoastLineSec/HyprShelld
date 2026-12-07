@@ -180,7 +180,7 @@ Frame {
         if (unitName === "hyprshelld-bard.service")
             return qsTr("Displays the bar and its widgets on each screen.");
         if (unitName === "hyprshelld-dockd.service")
-            return qsTr("Displays the optional bottom dock on each screen.");
+            return qsTr("Displays the dock on the selected monitors.");
         if (unitName === "hyprshelld-launcherd.service")
             return qsTr("Displays the Full launcher and Search bar.");
         if (unitName === "hyprshelld-surfaced.service")

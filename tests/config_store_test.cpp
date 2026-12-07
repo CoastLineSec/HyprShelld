@@ -28,7 +28,15 @@ using HyprShelld::SearchFilesystemRoots;
 
 namespace {
 
-constexpr int currentConfigFormatVersion = 32;
+constexpr int currentConfigFormatVersion = 33;
+
+QByteArray futureSnapshot() {
+  const QJsonObject snapshot{
+      {QStringLiteral("formatVersion"), currentConfigFormatVersion + 1},
+      {QStringLiteral("revision"), QStringLiteral("9")},
+      {QStringLiteral("barHeight"), 80}};
+  return QJsonDocument(snapshot).toJson();
+}
 
 ConfigPaths pathsFor(const QString &root) {
   return {
@@ -370,6 +378,7 @@ private slots:
     QTest::addColumn<int>("version");
     QTest::newRow("before-standalone-dock") << 30;
     QTest::newRow("before-frame-display") << 31;
+    QTest::newRow("before-dock-edge") << 32;
   }
 
   void migratingDisplayPreferencesPreservesAssignmentsAndRevision() {
@@ -382,6 +391,7 @@ private slots:
     auto saved = initial.state;
     saved.standaloneBarOutput = QStringLiteral("eDP-1");
     if (version >= 31) saved.standaloneDockOutput = QStringLiteral("HDMI-A-1");
+    if (version >= 32) saved.connectedFrameOutput = QStringLiteral("DP-4");
     saved.frameRailThickness = 20;
     saved.frameInnerRadius = 12;
     saved.dockEnabled = true;
@@ -395,7 +405,8 @@ private slots:
     auto old = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
     old.insert(QStringLiteral("formatVersion"), version);
     if (version < 31) old.remove(QStringLiteral("standaloneDockOutput"));
-    old.remove(QStringLiteral("connectedFrameOutput"));
+    if (version < 32) old.remove(QStringLiteral("connectedFrameOutput"));
+    old.remove(QStringLiteral("standaloneDockEdge"));
     const auto bytes = QJsonDocument(old).toJson();
     QVERIFY(writeFile(paths.activeFile, bytes));
     QVERIFY(writeFile(paths.recoveryFile, bytes));
@@ -404,19 +415,21 @@ private slots:
     QCOMPARE(migrated.state, saved);
     const auto canonical = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
     QCOMPARE(canonical.value(QStringLiteral("standaloneDockOutput")), QJsonValue(saved.standaloneDockOutput));
-    QCOMPARE(canonical.value(QStringLiteral("connectedFrameOutput")), QJsonValue(QString()));
+    QCOMPARE(canonical.value(QStringLiteral("connectedFrameOutput")), QJsonValue(saved.connectedFrameOutput));
+    QCOMPARE(canonical.value(QStringLiteral("standaloneDockEdge")).toString(), QStringLiteral("bottom"));
     QCOMPARE(canonical.value(QStringLiteral("formatVersion")), QJsonValue(currentConfigFormatVersion));
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
   }
 
-  void invalidDisplayOutputPreservesAllAssignments_data() {
+  void invalidDisplayLayoutPreservesAllAssignments_data() {
     QTest::addColumn<QString>("property");
     QTest::newRow("bar") << QStringLiteral("standaloneBarOutput");
     QTest::newRow("dock") << QStringLiteral("standaloneDockOutput");
     QTest::newRow("frame") << QStringLiteral("connectedFrameOutput");
+    QTest::newRow("dock-edge") << QStringLiteral("standaloneDockEdge");
   }
 
-  void invalidDisplayOutputPreservesAllAssignments() {
+  void invalidDisplayLayoutPreservesAllAssignments() {
     QFETCH(QString, property);
     QTemporaryDir directory;
     const auto paths = pathsFor(directory.path());
@@ -427,6 +440,7 @@ private slots:
     saved.standaloneBarOutput = QStringLiteral("DP-3");
     saved.standaloneDockOutput = QStringLiteral("HDMI-A-1");
     saved.connectedFrameOutput = QStringLiteral("DP-4");
+    saved.standaloneDockEdge = QStringLiteral("left");
     ++saved.revision;
     QString error;
     QVERIFY2(store.persist(initial.state, saved, std::nullopt, error), qPrintable(error));
@@ -443,7 +457,8 @@ private slots:
     }
     auto invalid = saved;
     const auto value = QStringLiteral("DP-1/extra");
-    if (property == "connectedFrameOutput") invalid.connectedFrameOutput = value;
+    if (property == "standaloneDockEdge") invalid.standaloneDockEdge = value;
+    else if (property == "connectedFrameOutput") invalid.connectedFrameOutput = value;
     else if (property == "standaloneDockOutput") invalid.standaloneDockOutput = value;
     else invalid.standaloneBarOutput = value;
     QVERIFY(!store.persist(saved, invalid, std::nullopt, error));
@@ -2049,8 +2064,9 @@ private slots:
 
     const auto object =
         QJsonDocument::fromJson(readFile(paths.activeFile)).object();
-    QCOMPARE(object.size(), 41);
+    QCOMPARE(object.size(), 42);
     QCOMPARE(object.value(QStringLiteral("standaloneDockOutput")), QJsonValue(QString()));
+    QCOMPARE(object.value(QStringLiteral("standaloneDockEdge")).toString(), QStringLiteral("bottom"));
     QCOMPARE(object.value(QStringLiteral("connectedFrameOutput")), QJsonValue(QString()));
     QCOMPARE(object.value(QStringLiteral("dockItemSpacing")), QJsonValue(8));
     QCOMPARE(object.value(QStringLiteral("dockIconSize")), QJsonValue(42));
@@ -3521,8 +3537,7 @@ private slots:
     const auto paths = pathsFor(directory.path());
     QVERIFY(ConfigStore(paths).load().success);
 
-    const QByteArray future(
-        "{\"formatVersion\":33,\"revision\":\"9\",\"barHeight\":80}\n");
+    const auto future = futureSnapshot();
     QVERIFY(writeFile(paths.activeFile, future));
 
     const auto loaded = ConfigStore(paths).load();
@@ -3539,8 +3554,7 @@ private slots:
     QVERIFY(ConfigStore(paths).load().success);
 
     const auto active = readFile(paths.activeFile);
-    const QByteArray future(
-        "{\"formatVersion\":33,\"revision\":\"9\",\"barHeight\":80}\n");
+    const auto future = futureSnapshot();
     QVERIFY(writeFile(paths.recoveryFile, future));
 
     const auto loaded = ConfigStore(paths).load();

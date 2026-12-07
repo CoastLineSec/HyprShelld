@@ -18,7 +18,7 @@ Scope {
         iconSize: ConfigClient.dockIconSize
         itemSpacing: ConfigClient.dockItemSpacing
     }
-    readonly property int dockWidth: dockGeometry.visibleWidth(dockItemCount, frame.width, railThickness)
+    readonly property int dockWidth: dockGeometry.visibleLength(dockItemCount, frame.width, railThickness)
     required property bool hasDock
     required property int railThickness
     required property int innerRadius

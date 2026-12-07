@@ -152,6 +152,9 @@
     <property name="StandaloneDockOutput" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
+    <property name="StandaloneDockEdge" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
     <property name="ConnectedFrameOutput" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
@@ -549,6 +552,12 @@
     <!-- Empty selects all outputs. A connector name selects its standalone dock. -->
     <method name="SetStandaloneDockOutput">
       <arg name="output" type="s" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+
+    <!-- Bottom is the default standalone dock edge. Connected frames retain a bottom dock. -->
+    <method name="SetStandaloneDockEdge">
+      <arg name="edge" type="s" direction="in"/>
       <arg name="revision" type="t" direction="out"/>
     </method>
 

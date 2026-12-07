@@ -62,6 +62,7 @@ struct ConfigState final {
   quint32 barHeight = ConfigValues::defaultBarHeight;
   QString standaloneBarOutput;
   QString standaloneDockOutput;
+  QString standaloneDockEdge = ConfigValues::defaultStandaloneDockEdge;
   QString connectedFrameOutput;
   QString barAttachmentMode = ConfigValues::automaticBarAttachmentMode;
   bool dockEnabled = false;

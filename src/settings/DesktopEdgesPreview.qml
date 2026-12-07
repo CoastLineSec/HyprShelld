@@ -7,6 +7,9 @@ Item {
     id: root
 
     required property bool connectedFrame
+    property string standaloneDockEdge: "bottom"
+    readonly property bool verticalDock: !connectedFrame && standaloneDockEdge === "left"
+    property real standaloneTopInset: 0
     property var dockPins: []
     property int dockIconSize: FrameGeometry.dockIconSize
     property int dockItemSpacing: FrameGeometry.defaultDock.itemSpacing
@@ -24,11 +27,14 @@ Item {
     required property int borderWidth
     required property int cornerRadius
 
-    readonly property int dockWidth: dockGeometry.visibleWidth(dockPins.length + 1,
-        desktopScale > 0 ? width / desktopScale : 0, connectedFrame ? railThickness : 8)
-    readonly property real sideInset: connectedFrame ? root.railThickness * desktopScale : 0
-    readonly property real bottomInset: sideInset + (dockVisible
-        ? (root.dockGeometry.bodySize + (connectedFrame ? 0 : 8)) * desktopScale : 0)
+    readonly property real availableLength: verticalDock ? Math.max(0, height - standaloneTopInset) : width
+    readonly property int dockLength: dockGeometry.visibleLength(dockPins.length + 1,
+        desktopScale > 0 ? availableLength / desktopScale : 0, connectedFrame ? railThickness : 8)
+    readonly property real sideInset: connectedFrame ? railThickness * desktopScale : 0
+    readonly property real dockReservation: dockVisible
+        ? (dockGeometry.bodySize + (connectedFrame ? 0 : 8)) * desktopScale : 0
+    readonly property real leftInset: sideInset + (verticalDock ? dockReservation : 0)
+    readonly property real bottomInset: sideInset + (verticalDock ? 0 : dockReservation)
 
     Accessible.ignored: true
 
@@ -43,7 +49,7 @@ Item {
         banner: root.banner
         barHeight: root.renderedBarHeight
         hasDock: root.dockVisible
-        dockWidth: root.dockWidth
+        dockWidth: root.dockLength
         dockGeometry: root.dockGeometry
         scale: root.desktopScale
         transformOrigin: Item.TopLeft
@@ -52,13 +58,13 @@ Item {
     Rectangle {
         objectName: "dockPreviewSurface"
         clip: true
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: (root.connectedFrame ? root.railThickness : 8) * root.desktopScale
+        x: root.verticalDock ? 8 * root.desktopScale : (parent.width - width) / 2
+        y: root.verticalDock ? root.standaloneTopInset + (root.availableLength - height) / 2
+            : parent.height - height - (root.connectedFrame ? root.railThickness : 8) * root.desktopScale
         visible: root.dockVisible
-        width: root.dockWidth * root.desktopScale
-        height: root.dockGeometry.bodySize * root.desktopScale
-        radius: root.connectedFrame ? 0 : Math.min(height / 2, root.cornerRadius * root.desktopScale)
+        width: (root.verticalDock ? root.dockGeometry.bodySize : root.dockLength) * root.desktopScale
+        height: (root.verticalDock ? root.dockLength : root.dockGeometry.bodySize) * root.desktopScale
+        radius: root.connectedFrame ? 0 : Math.min(root.dockGeometry.bodySize / 2, root.cornerRadius) * root.desktopScale
         color: root.connectedFrame ? "transparent" : ShellTheme.floating
         border.width: root.connectedFrame ? 0 : root.borderWidth * root.desktopScale
         border.color: ShellTheme.shellBorder
@@ -70,10 +76,10 @@ Item {
             color: FrameGeometry.surfaceColor
             radius: 2 * root.desktopScale
         }
-        Row {
-            anchors.left: parent.left
-            anchors.leftMargin: root.dockGeometry.padding * root.desktopScale
-            anchors.verticalCenter: parent.verticalCenter
+        Grid {
+            columns: root.verticalDock ? 1 : root.dockPins.length + 1
+            x: root.dockGeometry.padding * root.desktopScale
+            y: root.dockGeometry.padding * root.desktopScale
             spacing: root.dockGeometry.itemSpacing * root.desktopScale
 
             Text {

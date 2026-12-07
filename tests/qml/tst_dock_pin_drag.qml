@@ -9,23 +9,26 @@ TestCase {
     when: windowShown
     visible: true
     width: 420
-    height: 160
+    height: 420
 
     DockGeometry { id: geometry; iconSize: 42 }
 
     Flickable {
         id: strip
+        property bool vertical: false
+        property real span: 258
         x: 10
         y: 48
-        width: 258
-        height: geometry.bodySize
-        contentWidth: geometry.contentWidth(area.itemCount)
-        contentHeight: height
+        width: vertical ? geometry.bodySize : span
+        height: vertical ? span : geometry.bodySize
+        contentWidth: vertical ? width : geometry.contentLength(area.itemCount)
+        contentHeight: vertical ? geometry.contentLength(area.itemCount) : height
         boundsBehavior: Flickable.StopAtBounds
 
         Dock.DockPinDragArea {
             id: area
             viewport: strip
+            vertical: strip.vertical
             dockGeometry: geometry
             pins: ["editor.desktop", "meter.desktop", "clock.desktop"]
             cornerRadius: 16
@@ -44,17 +47,30 @@ TestCase {
         area.roundBottom = true;
         area.ready = true;
         area.pins = ["editor.desktop", "meter.desktop", "clock.desktop"];
-        strip.width = 258;
+        strip.vertical = false;
+        strip.span = 258;
         strip.contentX = 0;
+        strip.contentY = 0;
         clicks.clear();
         drops.clear();
     }
 
     function beginDrag() {
-        mousePress(area, 79, 29, Qt.LeftButton);
+        const start = localPoint(79, 29);
+        mousePress(area, start.x, start.y, Qt.LeftButton);
         tryCompare(area, "armed", true, 1000);
-        mouseMove(area, 91, 29);
+        const next = localPoint(91, 29);
+        mouseMove(area, next.x, next.y);
         tryCompare(area, "dragging", true);
+    }
+
+    function localPoint(along, across) {
+        return strip.vertical ? Qt.point(across, along) : Qt.point(along, across);
+    }
+
+    function slotAt(along, across) {
+        const point = localPoint(along, across);
+        return area.slotAt(point.x, point.y);
     }
 
     function test_oneReleaseMovesAcrossSeveralPins() {
@@ -122,7 +138,7 @@ TestCase {
 
     function test_transparentCornerIsNotADropTarget() {
         // With more pins than visible slots, both outer edges can cover a saved app.
-        strip.width = 158;
+        strip.span = 158;
         strip.contentX = 30;
         compare(area.pinAt(157, 1), -1);
         compare(area.pinAt(157, 57), -1);
@@ -136,9 +152,8 @@ TestCase {
         const cases = [];
         for (const icon of [24, 96]) {
             for (const gap of [0, 5, 8, 32]) {
-                for (const connected of [false, true]) {
-                    cases.push({tag: (connected ? "frame" : "standalone") + "-" + icon + "-" + gap,
-                        icon, gap, connected});
+                for (const layout of ["bottom", "left", "frame"]) {
+                    cases.push({tag: layout + "-" + icon + "-" + gap, icon, gap, layout});
                 }
             }
         }
@@ -148,43 +163,58 @@ TestCase {
     function test_configuredSlotHitsAndDrag(data) {
         geometry.iconSize = data.icon;
         geometry.itemSpacing = data.gap;
-        area.roundBottom = !data.connected;
+        strip.vertical = data.layout === "left";
+        area.roundBottom = data.layout !== "frame";
         const step = data.icon + data.gap;
         const y = (data.icon + 16) / 2;
-        strip.width = 16 + 3 * data.icon + 2 * data.gap;
-        compare(strip.height, data.icon + 16);
+        strip.span = 16 + 3 * data.icon + 2 * data.gap;
+        compare(strip.vertical ? strip.width : strip.height, data.icon + 16);
         const split = 8 + data.icon + data.gap / 2;
-        compare(area.slotAt(split - 0.01, y), 0);
-        compare(area.slotAt(split, y), 1);
+        compare(slotAt(split - 0.01, y), 0);
+        compare(slotAt(split, y), 1);
         // Reach the third pin by scrolling Settings out of the narrow viewport.
-        strip.contentX = step;
-        compare(area.slotAt(split - 0.01, y), 1);
-        compare(area.slotAt(split, y), 2);
-        const first = 8 + data.icon / 2;
-        const third = first + 2 * step;
-        mouseClick(area, third, y);
+        area.scrollTo(step);
+        compare(slotAt(split - 0.01, y), 1);
+        compare(slotAt(split, y), 2);
+        const first = localPoint(8 + data.icon / 2, y);
+        const third = localPoint(8 + data.icon / 2 + 2 * step, y);
+        mouseClick(area, third.x, third.y);
         compare(clicks.signalArguments[0][0], "clock.desktop");
-        mousePress(area, first, y);
+        mousePress(area, first.x, first.y);
         tryCompare(area, "armed", true, 1000);
-        mouseMove(area, third, y);
+        mouseMove(area, third.x, third.y);
         tryCompare(area, "targetIndex", 3);
         compare(area.shiftFor(2), -step);
-        mouseRelease(area, third, y);
+        mouseRelease(area, third.x, third.y);
         compare(drops.count, 1);
         compare(drops.signalArguments[0][1], "clock.desktop");
         compare(clicks.count, 1);
     }
 
-    function test_shrinkingScrolledDockKeepsButtonsInView() {
+    function test_shrinkingScrolledDockKeepsButtonsInView_data() {
+        return [{tag: "bottom", vertical: false}, {tag: "left", vertical: true}];
+    }
+    function test_shrinkingScrolledDockKeepsButtonsInView(data) {
+        strip.vertical = data.vertical;
         geometry.iconSize = 96;
-        strip.width = Qt.binding(() => Math.min(258, strip.contentWidth));
-        strip.contentX = strip.contentWidth - strip.width;
-        verify(strip.contentX > 0);
+        strip.span = Qt.binding(() => Math.min(258, geometry.contentLength(area.itemCount)));
+        area.scrollTo(geometry.contentLength(area.itemCount) - strip.span);
+        verify(area.scrollOffset > 0);
         geometry.iconSize = 24;
-        tryCompare(strip, "width", 168);
-        tryCompare(strip, "contentX", 0, 1000);
-        compare(area.slotAt(20, 20), 0);
-        compare(area.slotAt(148, 20), 4);
+        tryCompare(strip, "span", 168);
+        tryCompare(area, "scrollOffset", 0, 1000);
+        compare(slotAt(20, 20), 0);
+        compare(slotAt(148, 20), 4);
+    }
+
+    function test_changingEdgeCancelsHeldDrag() {
+        strip.vertical = true;
+        beginDrag();
+        strip.vertical = false;
+        mouseRelease(area, 179, 29);
+        verify(!area.dragging);
+        compare(drops.count, 0);
+        compare(clicks.count, 0);
     }
 
     function test_resizeCancelsHeldDrag_data() {
@@ -215,6 +245,8 @@ TestCase {
 
     function test_edgeScrollReachesAnOffscreenPin_data() {
         const cases = [0, 5, 8, 32].map(gap => ({tag: "standalone-" + gap, gap, connected: false}));
+        for (const gap of [0, 5, 8, 32])
+            cases.push({tag: "left-" + gap, gap, vertical: true});
         for (const gap of [0, 32])
             cases.push({tag: "frame-" + gap, gap, connected: true});
         return cases;
@@ -222,16 +254,18 @@ TestCase {
 
     function test_edgeScrollReachesAnOffscreenPin(data) {
         geometry.itemSpacing = data.gap;
+        strip.vertical = !!data.vertical;
         area.roundBottom = !data.connected;
         area.pins = Array.from({length: 10}, (_, i) => "app" + i + ".desktop");
-        strip.width = 158;
+        strip.span = 158;
         beginDrag();
-        mouseMove(area, 151, 29);
-        // The far right rests at the midpoint between the last pin and the running app.
-        tryCompare(strip, "contentX", 8 + 11 * 42 + 10.5 * data.gap - 158, 3500);
+        const end = localPoint(151, 29);
+        mouseMove(area, end.x, end.y);
+        // Stop at the midpoint between the last pin and the running app.
+        tryCompare(area, "scrollOffset", 8 + 11 * 42 + 10.5 * data.gap - 158, 3500);
         wait(100);
         compare(area.targetIndex, 10);
-        mouseRelease(area, 151, 29);
+        mouseRelease(area, end.x, end.y);
         compare(drops.count, 1);
         compare(drops.signalArguments[0][1], "app9.desktop");
         compare(clicks.count, 0);
