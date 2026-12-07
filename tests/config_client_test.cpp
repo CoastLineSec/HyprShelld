@@ -349,6 +349,73 @@ private slots:
     QCOMPARE(changes.count(), 3);
   }
 
+  void dockItemSpacingPersistsIndependentlyFromIconSize() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    HyprShelld::ConfigClient peer(bus_, nullptr);
+    QTRY_VERIFY(client.dockItemSpacingSupported() && peer.dockItemSpacingSupported());
+    QCOMPARE(client.dockItemSpacing(), 8U);
+    QCOMPARE(client.minimumDockItemSpacing(), 0U);
+    QCOMPARE(client.maximumDockItemSpacing(), 32U);
+    QCOMPARE(client.defaultDockItemSpacing(), 8U);
+    client.setDockIconSize(71);
+    QTRY_VERIFY(!client.busy());
+    QSignalSpy changes(&peer, &HyprShelld::ConfigClient::dockItemSpacingChanged);
+    for (const uint spacing : {32U, 0U}) {
+      client.setDockItemSpacing(spacing);
+      QTRY_VERIFY(!client.busy());
+      QTRY_COMPARE(peer.dockItemSpacing(), spacing);
+    }
+    client.setDockItemSpacing(33);
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidDockItemSpacing"));
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("dock-item-spacing"));
+    client.setDockItemSpacing(0);
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.revision(), 3ULL);
+    QCOMPARE(changes.count(), 2);
+    stopService();
+    QTRY_VERIFY(!client.dockItemSpacingSupported() && !peer.dockItemSpacingSupported());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(client.dockItemSpacingSupported() && peer.dockItemSpacingSupported());
+    QCOMPARE(client.dockItemSpacing(), 0U);
+    client.resetDockItemSpacing();
+    QTRY_VERIFY(!client.busy());
+    QTRY_COMPARE(peer.dockItemSpacing(), 8U);
+    client.resetDockItemSpacing();
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.revision(), 4ULL);
+    QCOMPARE(changes.count(), 3);
+    QCOMPARE(peer.dockIconSize(), 71U);
+    QVERIFY(!client.dockEnabled());
+  }
+
+  void previousDockAuthorityProvidesSizeWithoutSpacingEdits() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QDBusInterface properties(busName, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"), bus_);
+    const QDBusReply<QVariantMap> snapshot = properties.call(QStringLiteral("GetAll"), interfaceName);
+    QVERIFY(snapshot.isValid());
+    auto previous = snapshot.value();
+    previous.remove(QStringLiteral("DockItemSpacing"));
+    previous.insert(QStringLiteral("DockIconSize"), 89U);
+    stopService();
+    LegacyTimePropertiesFixture fixture(bus_, previous);
+    QVERIFY(fixture.start());
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.dockIconSizeSupported());
+    QCOMPARE(client.dockIconSize(), 89U);
+    QVERIFY(!client.dockItemSpacingSupported());
+    QCOMPARE(client.dockItemSpacing(), 8U);
+    client.setDockItemSpacing(14);
+    client.resetDockItemSpacing();
+    QVERIFY(!client.busy());
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("dock-item-spacing"));
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"));
+    QCOMPARE(fixture.unexpectedCalls, 0);
+  }
+
   void previousDockAuthoritySupportsPinsWithoutSizeEdits() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -357,6 +424,7 @@ private slots:
     QVERIFY(snapshot.isValid());
     auto previous = snapshot.value();
     previous.remove(QStringLiteral("DockIconSize"));
+    previous.remove(QStringLiteral("DockItemSpacing"));
     stopService();
     LegacyTimePropertiesFixture fixture(bus_, previous);
     QVERIFY(fixture.start());
@@ -921,7 +989,7 @@ private slots:
                            QStringLiteral("IdleLockSettingsJson"), QStringLiteral("BarAttachmentMode"),
                            QStringLiteral("DockPinnedDesktopId"), QStringLiteral("DockPinnedDesktopIds"),
                            QStringLiteral("DockPinDropSupported"), QStringLiteral("MaximumDockPins"),
-                           QStringLiteral("DockPins"), QStringLiteral("DockIconSize"),
+                           QStringLiteral("DockPins"), QStringLiteral("DockIconSize"), QStringLiteral("DockItemSpacing"),
                            QStringLiteral("StandaloneBarOutput"),
                            QStringLiteral("DockEnabled"), QStringLiteral("ConnectedFrameEnabled"),
                            QStringLiteral("FrameRailThickness"), QStringLiteral("FrameInnerRadius")})
@@ -982,6 +1050,10 @@ private slots:
     QTest::newRow("dock-wrong-type") << QVariantMap{{"DockEnabled", "false"}, {"Revision", qulonglong(1)}};
     QTest::newRow("dock-no-revision") << QVariantMap{{"DockEnabled", true}};
     QTest::newRow("dock-reused-revision") << QVariantMap{{"DockEnabled", true}, {"Revision", qulonglong(0)}};
+    QTest::newRow("dock-spacing-wrong-type") << QVariantMap{{"DockItemSpacing", 12}, {"Revision", qulonglong(1)}};
+    QTest::newRow("dock-spacing-out-of-range") << QVariantMap{{"DockItemSpacing", 33U}, {"Revision", qulonglong(1)}};
+    QTest::newRow("dock-spacing-no-revision") << QVariantMap{{"DockItemSpacing", 0U}};
+    QTest::newRow("dock-spacing-reused-revision") << QVariantMap{{"DockItemSpacing", 0U}, {"Revision", qulonglong(0)}};
     QTest::newRow("dock-size-wrong-type") << QVariantMap{{"DockIconSize", 40}, {"Revision", qulonglong(1)}};
     QTest::newRow("dock-size-out-of-range") << QVariantMap{{"DockIconSize", 97U}, {"Revision", qulonglong(1)}};
     QTest::newRow("dock-size-no-revision") << QVariantMap{{"DockIconSize", 64U}};
@@ -1040,6 +1112,7 @@ private slots:
     QVERIFY(!client.timeShowSeconds());
     QCOMPARE(client.dockIconSize(), 42U);
     QCOMPARE(client.lockLoginSettings(), layout);
+    QCOMPARE(client.dockItemSpacing(), 8U);
     QVERIFY(client.standaloneBarOutput().isEmpty());
     QCOMPARE(client.frameRailThickness(), 16U);
     QCOMPARE(client.frameInnerRadius(), 23U);

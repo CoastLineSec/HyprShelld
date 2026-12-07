@@ -2,15 +2,19 @@ import QtQuick
 
 QtObject {
     required property int iconSize
+    property int itemSpacing: 8
 
     readonly property int padding: 8
     readonly property int bodySize: iconSize + 2 * padding
-    readonly property int itemStep: iconSize + padding
+    readonly property int itemStep: iconSize + itemSpacing
+    // Between apps each hit area owns half the gap. At the ends it owns the outer padding.
+    readonly property real halfGap: itemSpacing / 2
+    readonly property real edgeAdjustment: padding - halfGap
     // Dockd paints the icon and its pressed/hover state through this opening.
     readonly property int cutoutSize: iconSize + 4
 
     function contentWidth(itemCount: int): int {
-        return Math.max(1, itemCount) * itemStep + padding;
+        return bodySize + Math.max(0, itemCount - 1) * itemStep;
     }
 
     function visibleWidth(itemCount: int, outputWidth: real, inset: real): int {

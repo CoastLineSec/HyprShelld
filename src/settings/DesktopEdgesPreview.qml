@@ -9,7 +9,11 @@ Item {
     required property bool connectedFrame
     property var dockPins: []
     property int dockIconSize: FrameGeometry.dockIconSize
-    readonly property DockGeometry dockGeometry: DockGeometry { iconSize: root.dockIconSize }
+    property int dockItemSpacing: FrameGeometry.defaultDock.itemSpacing
+    readonly property DockGeometry dockGeometry: DockGeometry {
+        iconSize: root.dockIconSize
+        itemSpacing: root.dockItemSpacing
+    }
     required property bool dockVisible
     required property real desktopScale
     required property int railThickness
@@ -70,7 +74,7 @@ Item {
             anchors.left: parent.left
             anchors.leftMargin: root.dockGeometry.padding * root.desktopScale
             anchors.verticalCenter: parent.verticalCenter
-            spacing: root.dockGeometry.padding * root.desktopScale
+            spacing: root.dockGeometry.itemSpacing * root.desktopScale
 
             Text {
                 width: root.dockIconSize * root.desktopScale

@@ -123,6 +123,7 @@ bool ConfigService::notificationHistoryEnabled() const { return state_.notificat
 bool ConfigService::hideLockScreenNotifications() const { return state_.hideLockScreenNotifications; }
 bool ConfigService::connectedFrameEnabled() const { return state_.connectedFrameEnabled; }
 uint ConfigService::dockIconSize() const { return state_.dockIconSize; }
+uint ConfigService::dockItemSpacing() const { return state_.dockItemSpacing; }
 uint ConfigService::frameRailThickness() const { return state_.frameRailThickness; }
 uint ConfigService::frameInnerRadius() const { return state_.frameInnerRadius; }
 
@@ -489,6 +490,23 @@ qulonglong ConfigService::SetDockIconSize(uint size) {
 
 qulonglong ConfigService::ResetDockIconSize() {
   return SetDockIconSize(ConfigValues::defaultDockIconSize);
+}
+
+qulonglong ConfigService::SetDockItemSpacing(uint spacing) {
+  if (!ConfigValues::isValidDockItemSpacing(spacing)) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidDockItemSpacing"),
+                QStringLiteral("Dock item spacing must be between %1 and %2 logical pixels")
+                    .arg(ConfigValues::minimumDockItemSpacing)
+                    .arg(ConfigValues::maximumDockItemSpacing));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.dockItemSpacing = spacing;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::ResetDockItemSpacing() {
+  return SetDockItemSpacing(ConfigValues::defaultDockItemSpacing);
 }
 
 qulonglong ConfigService::SetFrameRailThickness(uint thickness) {
@@ -1850,6 +1868,9 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   }
   if (state_.dockIconSize != previous.dockIconSize) {
     changed.insert(QStringLiteral("DockIconSize"), state_.dockIconSize);
+  }
+  if (state_.dockItemSpacing != previous.dockItemSpacing) {
+    changed.insert(QStringLiteral("DockItemSpacing"), state_.dockItemSpacing);
   }
   if (state_.frameRailThickness != previous.frameRailThickness) {
     changed.insert(QStringLiteral("FrameRailThickness"), state_.frameRailThickness);

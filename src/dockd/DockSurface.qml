@@ -14,7 +14,10 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property bool connectedFrameEnabled: ConfigClient.connectedFrameEnabled
     readonly property int edgeMargin: root.connectedFrameEnabled ? ConfigClient.frameRailThickness : 8
 
-    readonly property DockGeometry dockGeometry: DockGeometry { iconSize: ConfigClient.dockIconSize }
+    readonly property DockGeometry dockGeometry: DockGeometry {
+        iconSize: ConfigClient.dockIconSize
+        itemSpacing: ConfigClient.dockItemSpacing
+    }
 
     required property DockApplications applications
     required property DockPinMenu pinMenu
@@ -132,7 +135,7 @@ PanelWindow { // qmllint disable uncreatable-type
                             : Math.max(2, dock.border.width)
                         onActivationRequested: root.activate(app)
                         onMenuRequested: {
-                            const center = slot.mapToItem(root.contentItem, slot.width / 2, 0);
+                            const center = slot.mapToItem(root.contentItem, slot.iconCenterX, 0);
                             root.pinMenu.showFor(root, app, center.x);
                         }
                     }

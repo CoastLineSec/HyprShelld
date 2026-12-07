@@ -3861,6 +3861,11 @@ TestCase {
                 maximumDockIconSize: 96
                 defaultDockIconSize: 42
                 dockIconSizeSupported: true
+                dockItemSpacing: 8
+                minimumDockItemSpacing: 0
+                maximumDockItemSpacing: 32
+                defaultDockItemSpacing: 8
+                dockItemSpacingSupported: true
                 anchors.fill: parent
                 framePage: false
                 innerRadius: 23
@@ -4072,6 +4077,74 @@ TestCase {
         verify(!slider.visible);
         page.dockIconSize = 72;
         compare(dock.height, 44);
+    }
+
+    function test_dockSpacingMovesOnlyTheGaps() {
+        const window = createTemporaryObject(dockPageComponent, this);
+        window.height = 760;
+        const page = window.page;
+        const slider = findChild(page, "dockItemSpacingSlider");
+        const reset = findChild(page, "resetDockItemSpacing");
+        const sizeSlider = findChild(page, "dockIconSizeSlider");
+        const dock = findChild(page, "dockPreviewSurface");
+        page.dockIconSize = 56;
+        page.dockPins = [{desktopId: "editor.desktop", name: "Editor", iconSource: ""}];
+        const pin = findChild(page, "dockPreviewPinnedApp0");
+        waitForRendering(page);
+        compare(slider.from, 0);
+        compare(slider.to, 32);
+        compare(slider.value, 8);
+        verify(!reset.enabled);
+
+        const writes = [];
+        page.dockItemSpacingRequested.connect(spacing => {
+            writes.push(spacing);
+            page.dockItemSpacing = spacing;
+        });
+        page.dockItemSpacingResetRequested.connect(() => { page.dockItemSpacing = 8; });
+        const y = slider.height / 2;
+        mousePress(slider, slider.width / 2, y);
+        mouseMove(slider, slider.width * 0.8, y, 15, Qt.LeftButton);
+        const draft = Math.round(slider.value);
+        verify(draft > 8);
+        verify(dock.visible);
+        compare(writes, []);
+        compare(page.dockItemSpacing, 8);
+        compare(dock.width, (16 + 2 * 56 + draft) / 2);
+        compare(pin.width, 28);
+        compare(dock.height, 36);
+        mouseRelease(slider, slider.width * 0.8, y);
+        compare(writes, [draft]);
+        verify(!dock.visible);
+
+        page.dockEnabled = true;
+        page.connectedFrameEnabled = true;
+        slider.forceActiveFocus();
+        keyClick(Qt.Key_Home);
+        compare(dock.width, 64);
+        keyClick(Qt.Key_End);
+        compare(dock.width, 80);
+        tryVerify(() => pin.mapToItem(dock, 0, 0).x === 48);
+        compare(dock.height, 36);
+        compare(sizeSlider.value, 56);
+        reset.click();
+        compare(dock.width, 68);
+        verify(!reset.enabled);
+        page.dockPins = [];
+        page.dockItemSpacing = 32;
+        compare(dock.width, 36);
+        page.dockItemSpacingSupported = false;
+        verify(!slider.enabled);
+        verify(sizeSlider.enabled);
+        page.dockItemSpacingSupported = true;
+        page.busy = true;
+        verify(!slider.enabled);
+        page.busy = false;
+        page.serviceAvailable = false;
+        verify(!slider.enabled);
+        page.serviceAvailable = true;
+        page.framePage = true;
+        verify(!slider.visible);
     }
 
     function test_dockPinSelectionTracksSavedIdentityAndCatalog() {

@@ -16,6 +16,14 @@ inline constexpr unsigned int defaultDockIconSize = 42U;
   return size >= minimumDockIconSize && size <= maximumDockIconSize;
 }
 
+inline constexpr unsigned int minimumDockItemSpacing = 0U;
+inline constexpr unsigned int maximumDockItemSpacing = 32U;
+inline constexpr unsigned int defaultDockItemSpacing = 8U;
+
+[[nodiscard]] inline constexpr bool isValidDockItemSpacing(qint64 spacing) {
+  return spacing >= minimumDockItemSpacing && spacing <= maximumDockItemSpacing;
+}
+
 inline constexpr unsigned int minimumFrameRailThickness = 2U;
 inline constexpr unsigned int maximumFrameRailThickness = 100U;
 inline constexpr unsigned int defaultFrameRailThickness = 16U;

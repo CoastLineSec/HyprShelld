@@ -41,6 +41,11 @@ class ConfigClient final : public QObject {
   Q_PROPERTY(uint minimumDockIconSize READ minimumDockIconSize CONSTANT)
   Q_PROPERTY(uint maximumDockIconSize READ maximumDockIconSize CONSTANT)
   Q_PROPERTY(uint defaultDockIconSize READ defaultDockIconSize CONSTANT)
+  Q_PROPERTY(uint dockItemSpacing READ dockItemSpacing NOTIFY dockItemSpacingChanged)
+  Q_PROPERTY(bool dockItemSpacingSupported READ dockItemSpacingSupported NOTIFY dockItemSpacingSupportedChanged)
+  Q_PROPERTY(uint minimumDockItemSpacing READ minimumDockItemSpacing CONSTANT)
+  Q_PROPERTY(uint maximumDockItemSpacing READ maximumDockItemSpacing CONSTANT)
+  Q_PROPERTY(uint defaultDockItemSpacing READ defaultDockItemSpacing CONSTANT)
   Q_PROPERTY(uint frameRailThickness READ frameRailThickness NOTIFY frameRailThicknessChanged)
   Q_PROPERTY(bool frameRailThicknessSupported READ frameRailThicknessSupported NOTIFY frameRailThicknessSupportChanged)
   Q_PROPERTY(uint minimumFrameRailThickness READ minimumFrameRailThickness CONSTANT)
@@ -266,6 +271,11 @@ public:
   [[nodiscard]] uint minimumDockIconSize() const;
   [[nodiscard]] uint maximumDockIconSize() const;
   [[nodiscard]] uint defaultDockIconSize() const;
+  [[nodiscard]] uint dockItemSpacing() const;
+  [[nodiscard]] bool dockItemSpacingSupported() const;
+  [[nodiscard]] uint minimumDockItemSpacing() const;
+  [[nodiscard]] uint maximumDockItemSpacing() const;
+  [[nodiscard]] uint defaultDockItemSpacing() const;
   [[nodiscard]] uint frameRailThickness() const;
   [[nodiscard]] bool frameRailThicknessSupported() const;
   [[nodiscard]] uint minimumFrameRailThickness() const;
@@ -407,6 +417,8 @@ public:
   Q_INVOKABLE void resetConnectedFrameEnabled();
   Q_INVOKABLE void setDockIconSize(uint size);
   Q_INVOKABLE void resetDockIconSize();
+  Q_INVOKABLE void setDockItemSpacing(uint spacing);
+  Q_INVOKABLE void resetDockItemSpacing();
   Q_INVOKABLE void setFrameRailThickness(uint thickness);
   Q_INVOKABLE void resetFrameRailThickness();
   Q_INVOKABLE void setFrameInnerRadius(uint radius);
@@ -496,6 +508,8 @@ signals:
   void connectedFrameSupportChanged();
   void dockIconSizeChanged();
   void dockIconSizeSupportedChanged();
+  void dockItemSpacingChanged();
+  void dockItemSpacingSupportedChanged();
   void frameRailThicknessChanged();
   void frameRailThicknessSupportChanged();
   void frameInnerRadiusChanged();
@@ -593,6 +607,8 @@ private:
   bool connectedFrameSupported_ = false;
   uint dockIconSize_;
   bool dockIconSizeSupported_ = false;
+  uint dockItemSpacing_;
+  bool dockItemSpacingSupported_ = false;
   uint frameRailThickness_;
   bool frameRailThicknessSupported_ = false;
   uint frameInnerRadius_;

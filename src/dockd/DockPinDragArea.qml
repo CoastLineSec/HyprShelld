@@ -38,7 +38,7 @@ MouseArea {
     readonly property int hoveredIndex: containsMouse ? slotAt(mouseX, mouseY) : -1
     readonly property int targetIndex: dragging ? pinAt(pointer.x, pointer.y) : -1
 
-    // Index zero is Settings. The two outer slots each have an extra half padding.
+    // Index zero is Settings. The first icon starts at the fixed outer padding.
     function slotAt(x: real, y: real): int {
         if (x < 0 || x >= width || y < 0 || y >= height)
             return -1;
@@ -48,7 +48,7 @@ MouseArea {
         if (dx * dx + dy * dy > radius * radius)
             return -1;
         return Math.max(0, Math.min(itemCount - 1, Math.floor((x + viewport.contentX
-            - root.dockGeometry.padding / 2) / root.dockGeometry.itemStep)));
+            - root.dockGeometry.edgeAdjustment) / root.dockGeometry.itemStep)));
     }
 
     function pinAt(x: real, y: real): int {
@@ -122,6 +122,7 @@ MouseArea {
     Connections {
         target: root.dockGeometry
         function onIconSizeChanged() { root.cancel(); }
+        function onItemSpacingChanged() { root.cancel(); }
     }
     onPinsChanged: { if (sourceIndex >= 1) cancel(); }
     onReadyChanged: { if (!ready) cancel(); }
@@ -140,7 +141,7 @@ MouseArea {
             : root.pointer.x > root.width - 18 ? 1 : 0
         // Stop with the last saved launcher visible instead of scrolling into running-only apps.
         readonly property real savedEnd: root.dockGeometry.contentWidth(root.pins.length + 1)
-            - (root.itemCount > root.pins.length + 1 ? root.dockGeometry.padding / 2 : 0)
+            - (root.itemCount > root.pins.length + 1 ? root.dockGeometry.edgeAdjustment : 0)
         readonly property real limit: Math.max(0, Math.min(root.viewport.contentWidth, savedEnd) - root.width)
         interval: 32
         repeat: true

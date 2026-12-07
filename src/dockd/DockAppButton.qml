@@ -23,9 +23,10 @@ Item {
     signal activationRequested()
     signal menuRequested()
 
-    readonly property int leadingInset: first ? dockGeometry.padding / 2 : 0
-    readonly property int trailingInset: last ? dockGeometry.padding / 2 : 0
-    width: dockGeometry.itemStep + leadingInset + trailingInset
+    readonly property real leadingInset: first ? dockGeometry.padding : dockGeometry.halfGap
+    readonly property real trailingInset: last ? dockGeometry.padding : dockGeometry.halfGap
+    readonly property real iconCenterX: leadingInset + dockGeometry.iconSize / 2
+    width: leadingInset + dockGeometry.iconSize + trailingInset
     height: dockGeometry.bodySize
 
     AbstractButton {
@@ -46,8 +47,8 @@ Item {
         }
         contentItem: Item {
             Item {
-                anchors.centerIn: parent
-                anchors.horizontalCenterOffset: (root.leadingInset - root.trailingInset) / 2
+                anchors.verticalCenter: parent.verticalCenter
+                x: root.leadingInset
                 width: root.dockGeometry.iconSize
                 height: width
                 Image {
@@ -84,8 +85,7 @@ Item {
         color: ShellTheme.outline
     }
     Rectangle {
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.horizontalCenterOffset: (root.leadingInset - root.trailingInset) / 2
+        x: root.iconCenterX - width / 2
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 3
         visible: root.app.windows.length > 0

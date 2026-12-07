@@ -108,6 +108,14 @@ You can preview a size with the dock hidden. With the slider focused, use
 the arrow keys for one-pixel changes or **Home** and **End** for the limits.
 Choose **Reset** beside the slider to restore 42 logical pixels.
 
+### Change the gap between dock items
+
+In **Dock**, drag **Spacing between dock items** to preview a gap from 0 to
+32 logical pixels. Release to apply it on every display. **Reset** beside
+the slider restores the 8-pixel gap. Icon size, outer padding and the space
+reserved below windows stay the same. A dock with a single icon keeps its
+width at every spacing value.
+
 ### Pin a running application
 
 Open an app. Its icon appears in the running section of the dock on each

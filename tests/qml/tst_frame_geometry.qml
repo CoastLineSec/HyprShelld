@@ -389,6 +389,32 @@ TestCase {
         }
     }
 
+    function test_spacingWidensFrameDockWithoutRaisingIt() {
+        const scene = createTemporaryObject(joinedFixture, testCase, {width: 600, height: 330});
+        const p = scene.panel, outline = scene.outline, banner = scene.notification;
+        const metrics = createTemporaryObject(sizedDock, scene, {iconSize: 42});
+        for (const surface of [p, outline, banner]) {
+            surface.dockGeometry = metrics;
+            surface.dockWidth = Qt.binding(() => metrics.contentWidth(2));
+        }
+        p.hasDock = true;
+        p.attachment = "right";
+        p.preferredPanelHeight = 300;
+        p.requestedOpen = true;
+        const dockTop = scene.height - p.railThickness - 58;
+        for (const gap of [0, 5, 32, 8]) {
+            metrics.itemSpacing = gap;
+            compare(metrics.contentWidth(1), 58);
+            compare(metrics.contentWidth(2), 100 + gap);
+            compare(outline.opening.dockTop, dockTop);
+            compare(outline.opening.dockWidth, 100 + gap);
+            if (gap === 32)
+                compare(p.panelRect.bottom, dockTop - 1);
+            else
+                verify(p.panelRect.bottom > dockTop);
+        }
+    }
+
     function test_dockWidthIncludesRunningAppsAndFitsInsideTheRails() {
         compare(FrameGeometry.visibleDockWidth(1, 800, 28), 58);
         compare(FrameGeometry.visibleDockWidth(4, 800, 28), 208);

@@ -14,7 +14,10 @@ Scope {
     required property var notice
     readonly property int barHeight: sourceBar.implicitHeight
     required property int dockItemCount
-    readonly property DockGeometry dockGeometry: DockGeometry { iconSize: ConfigClient.dockIconSize }
+    readonly property DockGeometry dockGeometry: DockGeometry {
+        iconSize: ConfigClient.dockIconSize
+        itemSpacing: ConfigClient.dockItemSpacing
+    }
     readonly property int dockWidth: dockGeometry.visibleWidth(dockItemCount, frame.width, railThickness)
     required property bool hasDock
     required property int railThickness

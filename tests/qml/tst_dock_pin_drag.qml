@@ -40,6 +40,7 @@ TestCase {
 
     function init() {
         geometry.iconSize = 42;
+        geometry.itemSpacing = 8;
         area.roundBottom = true;
         area.ready = true;
         area.pins = ["editor.desktop", "meter.desktop", "clock.desktop"];
@@ -132,25 +133,34 @@ TestCase {
     }
 
     function test_configuredSlotHitsAndDrag_data() {
-        return [{tag: "small standalone", icon: 24, connected: false},
-                {tag: "small frame", icon: 24, connected: true},
-                {tag: "large standalone", icon: 96, connected: false},
-                {tag: "large frame", icon: 96, connected: true}];
+        const cases = [];
+        for (const icon of [24, 96]) {
+            for (const gap of [0, 5, 8, 32]) {
+                for (const connected of [false, true]) {
+                    cases.push({tag: (connected ? "frame" : "standalone") + "-" + icon + "-" + gap,
+                        icon, gap, connected});
+                }
+            }
+        }
+        return cases;
     }
 
     function test_configuredSlotHitsAndDrag(data) {
         geometry.iconSize = data.icon;
+        geometry.itemSpacing = data.gap;
         area.roundBottom = !data.connected;
-        const step = data.icon + 8;
+        const step = data.icon + data.gap;
         const y = (data.icon + 16) / 2;
-        // Reach the third pin by scrolling Settings out of the narrow viewport.
-        strip.width = 3 * step + 8;
-        strip.contentX = step;
+        strip.width = 16 + 3 * data.icon + 2 * data.gap;
         compare(strip.height, data.icon + 16);
-        compare(area.slotAt(3, y), 0);
-        compare(area.slotAt(4, y), 1);
-        compare(area.slotAt(4 + step, y), 2);
-        const first = 4 + step / 2;
+        const split = 8 + data.icon + data.gap / 2;
+        compare(area.slotAt(split - 0.01, y), 0);
+        compare(area.slotAt(split, y), 1);
+        // Reach the third pin by scrolling Settings out of the narrow viewport.
+        strip.contentX = step;
+        compare(area.slotAt(split - 0.01, y), 1);
+        compare(area.slotAt(split, y), 2);
+        const first = 8 + data.icon / 2;
         const third = first + 2 * step;
         mouseClick(area, third, y);
         compare(clicks.signalArguments[0][0], "clock.desktop");
@@ -177,10 +187,15 @@ TestCase {
         compare(area.slotAt(148, 20), 4);
     }
 
-    function test_resizeCancelsHeldDrag() {
+    function test_resizeCancelsHeldDrag_data() {
+        return [{tag: "icon size", property: "iconSize", value: 96},
+                {tag: "spacing", property: "itemSpacing", value: 0}];
+    }
+
+    function test_resizeCancelsHeldDrag(data) {
         beginDrag();
         mouseMove(area, 179, 29);
-        geometry.iconSize = 96;
+        geometry[data.property] = data.value;
         mouseRelease(area, 179, 29);
         compare(drops.count, 0);
         compare(clicks.count, 0);
@@ -198,12 +213,22 @@ TestCase {
         compare(drops.count, 0);
     }
 
-    function test_edgeScrollReachesAnOffscreenPin() {
+    function test_edgeScrollReachesAnOffscreenPin_data() {
+        const cases = [0, 5, 8, 32].map(gap => ({tag: "standalone-" + gap, gap, connected: false}));
+        for (const gap of [0, 32])
+            cases.push({tag: "frame-" + gap, gap, connected: true});
+        return cases;
+    }
+
+    function test_edgeScrollReachesAnOffscreenPin(data) {
+        geometry.itemSpacing = data.gap;
+        area.roundBottom = !data.connected;
         area.pins = Array.from({length: 10}, (_, i) => "app" + i + ".desktop");
         strip.width = 158;
         beginDrag();
         mouseMove(area, 151, 29);
-        tryCompare(strip, "contentX", 396, 2500);
+        // The far right rests at the midpoint between the last pin and the running app.
+        tryCompare(strip, "contentX", 8 + 11 * 42 + 10.5 * data.gap - 158, 3500);
         wait(100);
         compare(area.targetIndex, 10);
         mouseRelease(area, 151, 29);
