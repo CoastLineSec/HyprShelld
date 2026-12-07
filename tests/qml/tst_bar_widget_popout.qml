@@ -49,6 +49,54 @@ TestCase {
         verify(!panel.visible);
     }
 
+    Component {
+        id: populatedCenter
+        NotificationCenter {
+            objectName: "motionCenter"
+            available: true
+            entries: ListModel {
+                ListElement {
+                    entryKey: "mail"
+                    entryAppName: "Calendar"
+                    entrySummary: "Mailbox"
+                    entryBody: "Meeting today"
+                }
+            }
+        }
+    }
+
+    function test_sideCenterKeepsFittedContentDuringClose_data() {
+        return [
+            { tag: "standalone left", edge: "left", region: "center", framed: false },
+            { tag: "standalone right", edge: "right", region: "right", framed: false },
+            { tag: "frame upper left", edge: "left", region: "left", framed: true },
+            { tag: "frame lower right", edge: "right", region: "right", framed: true }
+        ];
+    }
+
+    function test_sideCenterKeepsFittedContentDuringClose(data) {
+        const popout = makePopout({ width: 640, height: 540, barEdge: data.edge,
+            preferredPanelWidth: 352, preferredPanelHeight: 360, attachment: data.region,
+            contentComponent: populatedCenter, connectedFrame: data.framed,
+            requestedOpen: true, reducedMotion: true });
+        const center = findChild(popout, "motionCenter");
+        verify(center !== null);
+        tryVerify(() => !!findChild(center, "notificationRow-mail"));
+        compare(center.width, 352);
+        compare(center.height, 360);
+        popout.reducedMotion = false;
+        popout.requestedOpen = false;
+        tryVerify(() => popout.panelRect.height > 0 && popout.panelRect.height < 220);
+        compare(center.width, 352);
+        compare(center.height, 360);
+        tryCompare(popout, "progress", 0);
+        verify(!popout.panelItem.visible);
+        popout.reducedMotion = true;
+        popout.requestedOpen = true;
+        compare(popout.progress, 1);
+        verify(findChild(center, "notificationRow-mail") !== null);
+    }
+
     function test_reversingUsesCurrentPosition() {
         const popout = makePopout();
         popout.requestedOpen = true;

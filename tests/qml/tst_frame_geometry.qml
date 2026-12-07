@@ -136,6 +136,45 @@ TestCase {
         });
     }
 
+    Component {
+        id: bellSlotFixture
+        BarWidgetSlot {
+            width: implicitWidth
+            height: 72
+            sourceComponent: Component { NotificationButton {} }
+        }
+    }
+
+    function test_bellAnchorFollowsTransformedSlot_data() {
+        return test_edgeTransforms_data();
+    }
+
+    function test_bellAnchorFollowsTransformedSlot(data) {
+        const side = FrameGeometry.vertical(data.edge);
+        const bar = createTemporaryObject(barFixture, testCase, { edge: data.edge,
+            width: side ? 76 : 560, height: side ? 560 : 76 });
+        const slot = createTemporaryObject(bellSlotFixture, bar.layoutItem,
+            { x: 110, y: 2, uprightOnSide: side });
+        const bell = findChild(slot, "notificationButton");
+        verify(bell !== null);
+        const margin = Qt.point(12, 8);
+        function anchor() {
+            return FrameGeometry.barAnchor(bar.layoutItem, bell, margin, null);
+        }
+        // The tall bar makes the click target non-square on every edge.
+        // On a side bar its screen-space width spans the bar's thickness.
+        compare(bell.width, side ? 72 : slot.width);
+        compare(anchor(), Qt.rect(122, 10, slot.width, 72));
+        slot.x += 50;
+        slot.height = 24;
+        compare(anchor(), Qt.rect(172, 10, slot.width, 24));
+        slot.visible = false;
+        compare(anchor(), Qt.rect(0, 0, 0, 0));
+        slot.visible = true;
+        slot.parent = testCase;
+        compare(anchor(), Qt.rect(0, 0, 0, 0));
+    }
+
     function test_contourJoinsAndDockRemoval() {
         frame.hasDock = true;
         tryVerify(() => frame.contains(Qt.point(150, 128)));

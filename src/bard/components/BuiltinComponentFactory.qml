@@ -126,7 +126,7 @@ Item {
 
         objectName: "builtinComponentLoader"
         anchors.fill: parent
-        uprightOnSide: root.verticalBar && (root.timeFactorySupported || root.workspaceFactorySupported)
+        uprightOnSide: root.verticalBar
         active: root.workspaceFactorySupported
             || root.launcherFactorySupported
             || root.timeFactorySupported || root.notificationsFactorySupported

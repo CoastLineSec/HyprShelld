@@ -6202,6 +6202,49 @@ TestCase {
         tryVerify(() => side ? second.y > first.y : second.x > first.x);
     }
 
+    function test_barPreviewKeepsButtonsUpright_data() {
+        const cases = [];
+        for (const edge of ["left", "right", "top", "bottom"]) {
+            for (const framed of [false, true])
+                cases.push({tag: edge + (framed ? "-frame" : "-standalone"), edge, framed});
+        }
+        return cases;
+    }
+
+    function test_barPreviewKeepsButtonsUpright(data) {
+        const page = createTemporaryObject(pageComponent, this.Window.window.contentItem);
+        const preview = findChild(page, "barPreview");
+        page.standaloneBarEdge = data.edge;
+        page.connectedFrameBarEdge = data.edge;
+        page.connectedFrameEnabled = data.framed;
+        preview.widgetOrder = {
+            start: [{id: "launcher", factory: "launcher", enabled: true}],
+            center: [{id: "bell", factory: "notifications", enabled: true}],
+            end: []
+        };
+        compare(preview.barEdge, data.edge);
+        compare(preview.connectedFrameEnabled, data.framed);
+        const first = findChild(preview, "launcherButtonGlyphDot-0");
+        const next = findChild(preview, "launcherButtonGlyphDot-1");
+        const below = findChild(preview, "launcherButtonGlyphDot-3");
+        const bell = findChild(preview, "notificationButton");
+        const badge = findChild(bell, "notificationUnreadDot");
+        verify(first && next && below && bell && badge);
+        tryVerify(() => bell.width > 0 && bell.height > 0);
+        const origin = first.mapToItem(preview, 0, 0);
+        const right = next.mapToItem(preview, 0, 0);
+        const down = below.mapToItem(preview, 0, 0);
+        verify(right.x > origin.x && Math.abs(right.y - origin.y) < 0.001);
+        verify(down.y > origin.y && Math.abs(down.x - origin.x) < 0.001);
+        const center = bell.mapToItem(preview, bell.width / 2, bell.height / 2);
+        const dot = badge.mapToItem(preview, badge.width / 2, badge.height / 2);
+        verify(dot.x > center.x && dot.y < center.y);
+        if (data.edge === "left" || data.edge === "right")
+            compare(bell.height, 40);
+        else
+            compare(bell.width, 40);
+    }
+
     function test_previewDemonstratesWorkspaceSettings() {
         const page = createTemporaryObject(pageComponent, this);
         verify(page !== null);

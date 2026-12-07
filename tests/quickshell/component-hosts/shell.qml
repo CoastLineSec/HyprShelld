@@ -186,6 +186,13 @@ ShellRoot {
                     "protected Launcher factory did not load")) {
                 return;
             }
+            // On a thick side bar, both upright buttons span the bar width
+            // and keep their original target length along the bar.
+            const bell = root.findNamed(launcherHost, "notificationButton");
+            if (!root.check(bell && bell.width === 64 && bell.height === 40
+                    && launcherButton.width === 64 && launcherButton.height === 40,
+                    "side-bar buttons lost their upright hit areas"))
+                return;
             launcherButton.click();
             const timeButton = root.findNamed(timeHost, "timeWidgetControl");
             const invalidTimeLoader = root.findNamed(invalidTimeFactory, "builtinComponentLoader");
@@ -404,12 +411,22 @@ ShellRoot {
         id: launcherHost
 
         width: implicitWidth
-        height: 40
+        height: 64
+        verticalBar: true
         outputName: "DP-4"
         workspaceSource: workspaceSource
         interactive: true
         animationsEnabled: false
-        instances: [root.launcherActivation()]
+        instances: [root.launcherActivation(), {
+            instanceId: "test-bell",
+            componentId: "io.github.coastlinesec.hyprshelld.notifications",
+            componentType: "bar-widget",
+            packageDigest: "a".repeat(64),
+            runtimeKind: "builtin-v1",
+            factory: "notifications",
+            compiledFallback: false,
+            settings: {}
+        }]
 
         onLauncherRequested: outputName => {
             ++root.launcherRequestCount;

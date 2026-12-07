@@ -158,8 +158,9 @@ Control {
             required property var modelData
             objectName: "barPreviewWidget-" + modelData.id
             height: region.height
-            uprightOnSide: region.verticalBar && (modelData.factory === "workspace-switcher" || modelData.factory === "time")
-            sourceComponent: region.factories[modelData.factory] || namedWidget
+            readonly property Component builtin: region.factories[modelData.factory] || null
+            uprightOnSide: region.verticalBar && builtin !== null
+            sourceComponent: builtin || namedWidget
             onImplicitWidthChanged: region.scheduleLayout()
             onIndexChanged: region.scheduleLayout()
 

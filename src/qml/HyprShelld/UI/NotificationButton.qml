@@ -12,7 +12,7 @@ AbstractButton {
 
     objectName: "notificationButton"
     implicitWidth: 40
-    implicitHeight: 32
+    implicitHeight: implicitWidth
     hoverEnabled: true
     text: qsTr("Notifications")
     Accessible.name: text
@@ -49,6 +49,7 @@ AbstractButton {
             }
         }
         Rectangle {
+            objectName: "notificationUnreadDot"
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.horizontalCenterOffset: 7
             anchors.verticalCenter: parent.verticalCenter

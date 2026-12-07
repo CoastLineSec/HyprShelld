@@ -147,7 +147,11 @@ FocusScope {
             edge: root.barEdge
             inverse: true
             Loader {
-                anchors.fill: parent
+                // Clip the fitted content as the panel moves. Relaying the
+                // animated side-panel width to wrapped text can stall layout.
+                anchors.centerIn: parent
+                width: Math.max(0, Math.round(FrameGeometry.vertical(root.barEdge) ? motion.fullHeight : motion.fullWidth))
+                height: Math.max(0, Math.round(FrameGeometry.vertical(root.barEdge) ? motion.fullWidth : motion.fullHeight))
                 opacity: motion.ease((motion.growth - 0.65) / 0.35)
                 enabled: root.requestedOpen && opacity === 1
                 focus: true
