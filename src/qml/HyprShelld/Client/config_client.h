@@ -46,6 +46,8 @@ class ConfigClient final : public QObject {
   Q_PROPERTY(uint minimumFrameInnerRadius READ minimumFrameInnerRadius CONSTANT)
   Q_PROPERTY(uint maximumFrameInnerRadius READ maximumFrameInnerRadius CONSTANT)
   Q_PROPERTY(uint defaultFrameInnerRadius READ defaultFrameInnerRadius CONSTANT)
+  Q_PROPERTY(QStringList dockPinnedDesktopIds READ dockPinnedDesktopIds NOTIFY dockPinnedDesktopIdsChanged)
+  Q_PROPERTY(bool dockPinsSupported READ dockPinsSupported NOTIFY dockPinsSupportChanged)
   Q_PROPERTY(QString dockPinnedDesktopId READ dockPinnedDesktopId NOTIFY dockPinnedDesktopIdChanged)
   Q_PROPERTY(bool dockPinSupported READ dockPinSupported NOTIFY dockPinSupportChanged)
   Q_PROPERTY(QString standaloneBarOutput READ standaloneBarOutput NOTIFY standaloneBarOutputChanged)
@@ -261,6 +263,8 @@ public:
   [[nodiscard]] uint minimumFrameInnerRadius() const;
   [[nodiscard]] uint maximumFrameInnerRadius() const;
   [[nodiscard]] uint defaultFrameInnerRadius() const;
+  [[nodiscard]] QStringList dockPinnedDesktopIds() const;
+  [[nodiscard]] bool dockPinsSupported() const;
   [[nodiscard]] QString dockPinnedDesktopId() const;
   [[nodiscard]] bool dockPinSupported() const;
   [[nodiscard]] QString standaloneBarOutput() const;
@@ -389,6 +393,9 @@ public:
   Q_INVOKABLE void resetFrameRailThickness();
   Q_INVOKABLE void setFrameInnerRadius(uint radius);
   Q_INVOKABLE void resetFrameInnerRadius();
+  Q_INVOKABLE void addDockPin(const QString &desktopId);
+  Q_INVOKABLE void removeDockPin(const QString &desktopId);
+  Q_INVOKABLE void replaceDockPin(const QString &oldId, const QString &newId);
   Q_INVOKABLE void setDockPinnedDesktopId(const QString &desktopId);
   Q_INVOKABLE void setStandaloneBarOutput(const QString &output);
   Q_INVOKABLE void setBarAttachmentMode(const QString &mode);
@@ -470,6 +477,8 @@ signals:
   void frameRailThicknessSupportChanged();
   void frameInnerRadiusChanged();
   void frameInnerRadiusSupportChanged();
+  void dockPinnedDesktopIdsChanged();
+  void dockPinsSupportChanged();
   void dockPinnedDesktopIdChanged();
   void dockPinSupportChanged();
   void standaloneBarOutputChanged();
@@ -516,6 +525,7 @@ private:
   void refresh();
   [[nodiscard]] bool applyProperties(const QVariantMap &properties,
                                      bool requireComplete);
+  bool canEditDockPins();
   void beginMutation(const QDBusPendingCall &call, const QString &operation);
   void drainRememberedColors();
   [[nodiscard]] bool sharedPresentationMutationAllowed(const QString &expectedRevision,
@@ -561,7 +571,8 @@ private:
   bool frameRailThicknessSupported_ = false;
   uint frameInnerRadius_;
   bool frameInnerRadiusSupported_ = false;
-  QString dockPinnedDesktopId_;
+  QStringList dockPinnedDesktopIds_;
+  bool dockPinsSupported_ = false;
   bool dockPinSupported_ = false;
   QString standaloneBarOutput_;
   bool standaloneBarOutputSupported_ = false;

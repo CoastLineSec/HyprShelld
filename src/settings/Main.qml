@@ -33,10 +33,8 @@ ApplicationWindow {
         return ConfigClient.dockEnabled && (!CoordinatorClient.available
             || (dockState !== "inactive" && dockState !== "failed"));
     }
-    readonly property var dockPin: {
-        const id = ConfigClient.dockPinnedDesktopId;
-        return id ? launcherPage.applicationCache[id] || { desktopId: id, name: id, iconSource: "" } : null;
-    }
+    readonly property var dockPins: ConfigClient.dockPinnedDesktopIds.map(id =>
+        launcherPage.applicationCache[id] || { desktopId: id, name: id, iconSource: "" })
 
     Connections {
         target: LauncherController.applicationModel
@@ -2572,7 +2570,7 @@ ApplicationWindow {
                     railThickness: ConfigClient.frameRailThickness
                     innerRadius: ConfigClient.frameInnerRadius
                     dockVisible: root.previewDockVisible
-                    dockPin: root.dockPin
+                    dockPins: root.dockPins
                     dockEnabled: ConfigClient.dockEnabled
                     previewAnimationsEnabled: CompositorClient.appearanceValues["hyprland.animations.enabled"] !== false
                     barAttachmentMode: ConfigClient.barAttachmentMode
@@ -3603,11 +3601,14 @@ ApplicationWindow {
 
                 DesktopLayoutSettingsPage {
                     framePage: root.currentPage === "frame"
-                    dockPinSupported: ConfigClient.dockPinSupported
+                    dockPinsSupported: ConfigClient.dockPinsSupported
                     installedApps: launcherPage.applicationCache
+                    catalogComplete: launcherPage.fullCatalogObserved
                     catalogStatus: LauncherController.catalogStatus
                     pinError: ConfigClient.lastErrorOperation === "dock-pin" ? ConfigClient.lastErrorMessage : ""
-                    onDockPinRequested: desktopId => ConfigClient.setDockPinnedDesktopId(desktopId)
+                    onAddDockPinRequested: id => ConfigClient.addDockPin(id)
+                    onRemoveDockPinRequested: id => ConfigClient.removeDockPin(id)
+                    onReplaceDockPinRequested: (oldId, newId) => ConfigClient.replaceDockPin(oldId, newId)
                     minimumInnerRadius: ConfigClient.minimumFrameInnerRadius
                     maximumInnerRadius: ConfigClient.maximumFrameInnerRadius
                     defaultInnerRadius: ConfigClient.defaultFrameInnerRadius
@@ -3629,7 +3630,7 @@ ApplicationWindow {
                     railThickness: ConfigClient.frameRailThickness
                     innerRadius: ConfigClient.frameInnerRadius
                     dockVisible: root.previewDockVisible
-                    dockPin: root.dockPin
+                    dockPins: root.dockPins
                     serviceAvailable: ConfigClient.available
                     preferenceSupported: framePage ? ConfigClient.connectedFrameSupported : ConfigClient.dockSupported
                     busy: ConfigClient.busy

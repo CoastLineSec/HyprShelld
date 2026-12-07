@@ -345,12 +345,23 @@ TestCase {
         const dockTop = shape.height - shape.railThickness - FrameGeometry.dockBodySize;
         const x = shape.width / 2 + 40;
         verify(!shape.contains(Qt.point(x, dockTop + 2)));
-        shape.dockWidth = FrameGeometry.dockWidth(true);
+        shape.dockWidth = FrameGeometry.dockWidth(1);
         tryVerify(() => shape.contains(Qt.point(x, dockTop + 2)));
         verify(!shape.contains(Qt.point(x, dockTop - 2)));
         verify(!shape.contains(Qt.point(x, dockTop + 20)));
         verify(!shape.contains(Qt.point(shape.width / 2 - 40, dockTop + 20)));
-        shape.dockWidth = FrameGeometry.dockWidth(false);
+        const secondEdge = shape.width / 2 + 65;
+        verify(!shape.contains(Qt.point(secondEdge, dockTop + 2)));
+        shape.dockWidth = FrameGeometry.dockWidth(2);
+        compare(shape.dockWidth, 158);
+        tryVerify(() => shape.contains(Qt.point(secondEdge, dockTop + 2)));
+        verify(!shape.contains(Qt.point(secondEdge, dockTop - 2)));
+        verify(!shape.contains(Qt.point(secondEdge, dockTop + 20)));
+        verify(!shape.contains(Qt.point(shape.width / 2 - 65, dockTop + 20)));
+        shape.dockWidth = FrameGeometry.dockWidth(1);
+        tryVerify(() => !shape.contains(Qt.point(secondEdge, dockTop + 2)));
+        verify(shape.contains(Qt.point(x, dockTop + 2)));
+        shape.dockWidth = FrameGeometry.dockWidth(0);
         tryVerify(() => !shape.contains(Qt.point(x, dockTop + 2)));
     }
 

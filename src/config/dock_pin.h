@@ -12,4 +12,16 @@ namespace HyprShelld::DockPin {
        desktopId != QStringLiteral(HYPRSHELLD_SETTINGS_DESKTOP_ID ".desktop"));
 }
 
+inline constexpr qsizetype maximumPins = 2;
+
+[[nodiscard]] inline bool isValidList(const QStringList &pins) {
+  if (pins.size() > maximumPins)
+    return false;
+  for (const auto &pin : pins) {
+    if (pin.isEmpty() || !isValid(pin) || pins.count(pin) > 1)
+      return false;
+  }
+  return true;
+}
+
 } // namespace HyprShelld::DockPin

@@ -126,7 +126,8 @@ uint ConfigService::frameRailThickness() const { return state_.frameRailThicknes
 uint ConfigService::frameInnerRadius() const { return state_.frameInnerRadius; }
 
 uint ConfigService::barHeight() const { return state_.barHeight; }
-QString ConfigService::dockPinnedDesktopId() const { return state_.dockPinnedDesktopId; }
+QStringList ConfigService::dockPinnedDesktopIds() const { return state_.dockPinnedDesktopIds; }
+QString ConfigService::dockPinnedDesktopId() const { return state_.dockPinnedDesktopIds.value(0); }
 QString ConfigService::standaloneBarOutput() const { return state_.standaloneBarOutput; }
 QString ConfigService::barAttachmentMode() const { return state_.barAttachmentMode; }
 
@@ -504,15 +505,64 @@ qulonglong ConfigService::ResetFrameInnerRadius() {
   return SetFrameInnerRadius(ConfigValues::defaultFrameInnerRadius);
 }
 
-qulonglong ConfigService::SetDockPinnedDesktopId(const QString &desktopId) {
-  if (!DockPin::isValid(desktopId)) {
-    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidDockPinnedDesktopId"),
-                QStringLiteral("Choose a desktop application other than the built-in Settings launcher"));
+bool ConfigService::validateDockPin(const QString &desktopId) const {
+  if (!desktopId.isEmpty() && DockPin::isValid(desktopId))
+    return true;
+  reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidDockPinnedDesktopId"),
+              QStringLiteral("Choose a desktop application other than the built-in Settings launcher"));
+  return false;
+}
+
+qulonglong ConfigService::AddDockPin(const QString &desktopId) {
+  if (!validateDockPin(desktopId) || state_.dockPinnedDesktopIds.contains(desktopId))
+    return state_.revision;
+  if (state_.dockPinnedDesktopIds.size() >= DockPin::maximumPins) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.DockPinLimitReached"),
+                QStringLiteral("The dock already has two pinned applications"));
     return state_.revision;
   }
   auto next = state_;
-  next.dockPinnedDesktopId = desktopId;
+  next.dockPinnedDesktopIds.append(desktopId);
   return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::RemoveDockPin(const QString &desktopId) {
+  if (!validateDockPin(desktopId))
+    return state_.revision;
+  auto next = state_;
+  next.dockPinnedDesktopIds.removeOne(desktopId);
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::ReplaceDockPin(const QString &oldId, const QString &newId) {
+  if (!validateDockPin(oldId) || !validateDockPin(newId))
+    return state_.revision;
+  const auto index = state_.dockPinnedDesktopIds.indexOf(oldId);
+  if (index < 0) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.DockPinNotFound"),
+                QStringLiteral("The application being replaced is no longer pinned"));
+    return state_.revision;
+  }
+  if (oldId != newId && state_.dockPinnedDesktopIds.contains(newId)) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.DockPinAlreadyPinned"),
+                QStringLiteral("That application is already pinned"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.dockPinnedDesktopIds[index] = newId;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::SetDockPinnedDesktopId(const QString &desktopId) {
+  // Older clients see only the first pin. Preserve all other positions.
+  const auto first = dockPinnedDesktopId();
+  if (first == desktopId)
+    return state_.revision;
+  if (desktopId.isEmpty())
+    return RemoveDockPin(first);
+  if (first.isEmpty())
+    return AddDockPin(desktopId);
+  return ReplaceDockPin(first, desktopId);
 }
 
 qulonglong ConfigService::SetStandaloneBarOutput(const QString &output) {
@@ -1748,8 +1798,10 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   if (state_.frameInnerRadius != previous.frameInnerRadius) {
     changed.insert(QStringLiteral("FrameInnerRadius"), state_.frameInnerRadius);
   }
-  if (state_.dockPinnedDesktopId != previous.dockPinnedDesktopId) {
-    changed.insert(QStringLiteral("DockPinnedDesktopId"), state_.dockPinnedDesktopId);
+  if (state_.dockPinnedDesktopIds != previous.dockPinnedDesktopIds) {
+    changed.insert(QStringLiteral("DockPinnedDesktopIds"), state_.dockPinnedDesktopIds);
+    if (dockPinnedDesktopId() != previous.dockPinnedDesktopIds.value(0))
+      changed.insert(QStringLiteral("DockPinnedDesktopId"), dockPinnedDesktopId());
   }
   if (state_.standaloneBarOutput != previous.standaloneBarOutput) {
     changed.insert(QStringLiteral("StandaloneBarOutput"), state_.standaloneBarOutput);

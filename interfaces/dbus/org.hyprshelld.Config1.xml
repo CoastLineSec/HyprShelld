@@ -125,6 +125,9 @@
     <property name="FrameInnerRadius" type="u" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
+    <property name="DockPinnedDesktopIds" type="as" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
     <property name="DockPinnedDesktopId" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
@@ -470,7 +473,20 @@
       <arg name="revision" type="t" direction="out"/>
     </method>
 
-    <!-- Empty clears the optional application pin. Settings has a permanent launcher. -->
+    <method name="AddDockPin">
+      <arg name="desktopId" type="s" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="RemoveDockPin">
+      <arg name="desktopId" type="s" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ReplaceDockPin">
+      <arg name="oldId" type="s" direction="in"/>
+      <arg name="newId" type="s" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <!-- The legacy setter changes or clears the first optional pin. -->
     <method name="SetDockPinnedDesktopId">
       <arg name="desktopId" type="s" direction="in"/>
       <arg name="revision" type="t" direction="out"/>

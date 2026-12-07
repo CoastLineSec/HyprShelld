@@ -7,7 +7,7 @@ Item {
     id: root
 
     required property bool connectedFrame
-    property var dockPin: null
+    property var dockPins: []
     required property bool dockVisible
     required property real desktopScale
     required property int railThickness
@@ -35,7 +35,7 @@ Item {
         banner: root.banner
         barHeight: root.renderedBarHeight
         hasDock: root.dockVisible
-        dockWidth: FrameGeometry.dockWidth(!!root.dockPin)
+        dockWidth: FrameGeometry.dockWidth(root.dockPins.length)
         scale: root.desktopScale
         transformOrigin: Item.TopLeft
     }
@@ -46,7 +46,7 @@ Item {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: (root.connectedFrame ? root.railThickness : 8) * root.desktopScale
         visible: root.dockVisible
-        width: FrameGeometry.dockWidth(!!root.dockPin) * root.desktopScale
+        width: FrameGeometry.dockWidth(root.dockPins.length) * root.desktopScale
         height: FrameGeometry.dockBodySize * root.desktopScale
         radius: root.connectedFrame ? 0 : Math.min(height / 2, root.cornerRadius * root.desktopScale)
         color: root.connectedFrame ? "transparent" : ShellTheme.floating
@@ -75,28 +75,33 @@ Item {
                 Accessible.ignored: true
             }
 
-            Item {
-                objectName: "dockPreviewPinnedApp"
-                visible: !!root.dockPin
-                width: FrameGeometry.dockIconSize * root.desktopScale
-                height: width
+            Repeater {
+                model: root.dockPins
+                Item {
+                    id: pin
+                    required property var modelData
+                    required property int index
+                    objectName: "dockPreviewPinnedApp" + index
+                    width: FrameGeometry.dockIconSize * root.desktopScale
+                    height: width
 
-                Image {
-                    id: pinIcon
-                    anchors.fill: parent
-                    sourceSize.width: width
-                    sourceSize.height: height
-                    source: root.dockPin?.iconSource || ""
-                    fillMode: Image.PreserveAspectFit
-                }
+                    Image {
+                        id: pinIcon
+                        anchors.fill: parent
+                        sourceSize.width: width
+                        sourceSize.height: height
+                        source: pin.modelData.iconSource || ""
+                        fillMode: Image.PreserveAspectFit
+                    }
 
-                Text {
-                    anchors.centerIn: parent
-                    visible: pinIcon.status !== Image.Ready
-                    text: (root.dockPin?.name || "").charAt(0).toUpperCase()
-                    textFormat: Text.PlainText
-                    color: ShellTheme.onSurface
-                    font.pixelSize: Math.max(1, parent.height * 0.75)
+                    Text {
+                        anchors.centerIn: parent
+                        visible: pinIcon.status !== Image.Ready
+                        text: (pin.modelData.name || "").charAt(0).toUpperCase()
+                        textFormat: Text.PlainText
+                        color: ShellTheme.onSurface
+                        font.pixelSize: Math.max(1, parent.height * 0.75)
+                    }
                 }
             }
         }
