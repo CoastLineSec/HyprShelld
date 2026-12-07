@@ -35,7 +35,7 @@
 
 namespace {
 
-constexpr int expectedSnapshotVersion = 31;
+constexpr int expectedSnapshotVersion = 32;
 const QString busName = QStringLiteral("org.hyprshelld.Config1");
 const QString startupBusName = QStringLiteral("org.hyprshelld.Config1.Startup");
 const QString objectPath = QStringLiteral("/org/hyprshelld/Config1");
@@ -738,8 +738,9 @@ private slots:
     QVERIFY(!bytesSeenAtSignal_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.size(), 40);
+    QCOMPARE(persisted.size(), 41);
     QCOMPARE(persisted.value(QStringLiteral("standaloneDockOutput")), QJsonValue(QString()));
+    QCOMPARE(persisted.value(QStringLiteral("connectedFrameOutput")), QJsonValue(QString()));
     QCOMPARE(persisted.value(QStringLiteral("dockItemSpacing")), QJsonValue(8));
     QCOMPARE(persisted.value(QStringLiteral("dockIconSize")), QJsonValue(42));
     QCOMPARE(persisted.value(QStringLiteral("dockPinnedDesktopIds")), QJsonValue(QJsonArray{}));

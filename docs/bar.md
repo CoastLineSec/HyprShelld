@@ -42,8 +42,8 @@ Bard keeps the choice and restores the bar when that connector returns.
 Choose **All displays** or **Reset** to show the bar everywhere again.
 
 This setting also applies when the standalone dock is visible. The dock keeps
-its own placement. Turning on **Connected frame** gives every display its
-frame and top bar. Turning it off restores the standalone bar selection.
+its own placement. On displays selected in **Frame → Connected frame display**,
+the frame supplies the top bar. Other displays use your standalone selection.
 
 ## Reorder bar widgets
 
@@ -71,7 +71,9 @@ On a bar, the center opens from the bell and detaches. In a connected frame,
 the bell’s region determines where the panel joins the frame. In **Center**,
 it joins the top rail only. In **Start** or **End**, it joins the top rail
 and the left or right rail respectively. A new banner on the same side sits
-beneath the open panel.
+beneath the open panel. When the focused display uses the standalone layout,
+incoming notifications appear in the center without opening a banner on another
+display. Moving the frame to another monitor withdraws its visible banner.
 
 Delivery currently uses a private D-Bus broker. Bard reads the address from
 `HYPRSHELLD_NOTIFICATION_BUS_ADDRESS`, and the notification service takes the

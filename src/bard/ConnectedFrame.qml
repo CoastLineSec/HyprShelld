@@ -46,7 +46,7 @@ Scope {
     PanelWindow { // qmllint disable uncreatable-type
         id: frame
 
-        screen: root.sourceBar.screen
+        screen: root.sourceBar.modelData
         color: "transparent"
         surfaceFormat.opaque: false
         anchors { top: true; bottom: true; left: true; right: true }
@@ -203,7 +203,7 @@ Scope {
             id: reserve
             required property string modelData
 
-            screen: root.sourceBar.screen
+            screen: root.sourceBar.modelData
             color: "transparent"
             mask: Region {}
             implicitWidth: 1

@@ -3,6 +3,10 @@ pragma Singleton
 import QtQuick
 
 QtObject {
+    function appliesToOutput(enabled: bool, selectedOutput: string, outputName: string): bool {
+        return enabled && (!selectedOutput || selectedOutput === outputName);
+    }
+
     readonly property int railThickness: 16
     readonly property int innerRadius: 23
 

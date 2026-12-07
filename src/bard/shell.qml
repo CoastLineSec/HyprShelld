@@ -20,12 +20,15 @@ ShellRoot {
     Binding { target: ShellTime; property: "preferenceProvider"; value: ConfigClient }
 
     // Defer the first layer reservation until Configd has answered the initial read.
+    readonly property var frameScreens: ConfigClient.initialSnapshotPending ? []
+        : Quickshell.screens.filter(screen => FrameGeometry.appliesToOutput(
+            ConfigClient.connectedFrameEnabled, ConfigClient.connectedFrameOutput, screen.name))
     readonly property var barScreens: {
         if (ConfigClient.initialSnapshotPending)
             return [];
-        if (ConfigClient.connectedFrameEnabled || !ConfigClient.standaloneBarOutput)
-            return Quickshell.screens;
-        return Quickshell.screens.filter(screen => screen.name === ConfigClient.standaloneBarOutput);
+        const selected = ConfigClient.standaloneBarOutput;
+        return Quickshell.screens.filter(screen => !selected || screen.name === selected
+            || root.frameScreens.includes(screen));
     }
 
     readonly property bool notificationPresentationAllowed: SessionLockState.desktopVisible
@@ -40,21 +43,21 @@ ShellRoot {
     Binding {
         target: NotificationBannerClient
         property: "enabled"
-        value: root.notificationPresentationAllowed && ConfigClient.available && Quickshell.screens.length > 0 && (ConfigClient.connectedFrameEnabled
+        value: root.notificationPresentationAllowed && ConfigClient.available && root.barScreens.length > 0 && (root.frameScreens.length > 0
             || bars.instances.some(surface => (surface as BarSurface)?.hasNotificationsWidget))
     }
 
     readonly property FrameDockOutputs frameDocks: frameDockLoader.item as FrameDockOutputs
     LazyLoader {
         id: frameDockLoader
-        active: ConfigClient.connectedFrameEnabled
+        active: root.frameScreens.length > 0
         FrameDockOutputs { socketPath: Hyprland.requestSocketPath }
     }
 
     // Only a mapped dock needs a matching aperture in the frame.
     LazyLoader {
         id: frameAppsLoader
-        active: (root.frameDocks?.outputs.length ?? 0) > 0
+        active: root.frameScreens.some(screen => root.frameDocks?.outputs.includes(screen.name))
         DockApplications {}
     }
     readonly property DockApplications frameApps: frameAppsLoader.item as DockApplications
@@ -76,7 +79,7 @@ ShellRoot {
 
     function updateBanner() {
         const id = NotificationBannerClient.notificationId;
-        if (!notificationPresentationAllowed || !ConfigClient.connectedFrameEnabled || !id) {
+        if (!notificationPresentationAllowed || !id) {
             bannerId = 0;
             bannerOutput = "";
             frameNotice = null;
@@ -84,16 +87,15 @@ ShellRoot {
         }
         if (id !== bannerId) {
             const focused = Hyprland.focusedMonitor?.name ?? "";
-            bannerOutput = Quickshell.screens.some(screen => screen.name === focused)
-                ? focused : firstScreenName();
-            if (!bannerOutput)
-                return;
+            const delivery = Quickshell.screens.some(screen => screen.name === focused)
+                ? focused : (frameScreens[0]?.name ?? "");
+            bannerOutput = frameScreens.some(screen => screen.name === delivery) ? delivery : "";
             bannerId = id;
             bannerSide = popoutSource?.outputName === bannerOutput
                 && popoutPlacement === "left" ? "left" : "right";
         }
-        if (!bannerOutput || !Quickshell.screens.some(screen => screen.name === bannerOutput)) {
-            // A replacement belongs to its original output, even after unplug.
+        if (!bannerOutput || !frameScreens.some(screen => screen.name === bannerOutput)) {
+            // A replacement cannot move or revive a banner whose frame was withdrawn.
             bannerOutput = "";
             frameNotice = null;
             return;
@@ -123,14 +125,6 @@ ShellRoot {
         popoutSource = null;
         popoutTrigger = null;
         notificationsOpen = false;
-    }
-
-    Connections {
-        target: ConfigClient
-        function onConnectedFrameEnabledChanged() {
-            root.clearPopout();
-            root.updateBanner();
-        }
     }
 
     onPopoutSourceChanged: { if (!popoutSource) popoutOpen = false; }
@@ -347,12 +341,12 @@ ShellRoot {
         reconcileFailureNoticeScreen();
         Qt.callLater(root.authorizeRuntimePlan);
     }
+    onFrameScreensChanged: root.updateBanner()
 
     Connections {
         target: Quickshell
         function onScreensChanged() {
             root.frameDocks?.refresh();
-            root.updateBanner();
         }
     }
 
@@ -370,9 +364,14 @@ ShellRoot {
 
         BarSurface {
             id: barSurface
-            connectedFrameEnabled: ConfigClient.connectedFrameEnabled
+            connectedFrameEnabled: root.frameScreens.includes(barSurface.modelData)
+            onConnectedFrameEnabledChanged: {
+                if (root.popoutSource === barSurface)
+                    root.clearPopout();
+            }
             LazyLoader {
-                active: barSurface.connectedFrameEnabled && !!barSurface.screen
+                // The window can report Qt's primary screen before its assigned output.
+                active: barSurface.connectedFrameEnabled && !!barSurface.modelData
                 ConnectedFrame {
                     sourceBar: barSurface
                     notificationPresentationAllowed: root.notificationPresentationAllowed

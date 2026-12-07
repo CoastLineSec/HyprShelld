@@ -324,10 +324,11 @@ client connected to an earlier Config1 with only the two-pin property can
 still add or remove up to two pins. Reordering requires `MaximumDockPins`
 and `DockPins`.
 
-`ConnectedFrameEnabled` selects the connected layout. `SetConnectedFrameEnabled`
-and `ResetConnectedFrameEnabled` persist the choice and return the resulting
-revision. The default and Reset value is false. Existing bar placement and
-dock enablement preferences survive layout changes.
+`ConnectedFrameEnabled` enables the frame on the displays selected by
+`ConnectedFrameOutput`. `SetConnectedFrameEnabled` and
+`ResetConnectedFrameEnabled` persist the choice and return the resulting
+revision. The default and Reset value is false. Switching the layout preserves
+the frame display, standalone bar and dock assignments, and dock enablement.
 
 `FrameRailThickness` is an unsigned integer from 2 to 100 logical pixels.
 `SetFrameRailThickness` persists the width and `ResetFrameRailThickness`
@@ -346,17 +347,25 @@ only the frame contour and preserves the rail thickness and window work area.
 `SetBarAttachmentMode` persists a change and `ResetBarAttachmentMode` restores
 `automatic`. The bar applies the mode independently of managed Hyprland gaps.
 
-`StandaloneBarOutput` selects the outputs receiving a standalone bar. An empty
-string selects all displays. Otherwise the value is an exact connector name,
-which can be saved while the monitor is disconnected.
-`SetStandaloneBarOutput(output)` returns the resulting revision. Connected
-frames and the independent dock retain their own placement rules.
+`StandaloneBarOutput` selects where to show the bar on displays using the
+standalone layout. The default empty string selects all such displays. A
+connector name selects one display and remains saved during a disconnect.
+`SetStandaloneBarOutput(output)` returns the resulting revision. Each
+display using the connected frame includes its own bar.
 
-`StandaloneDockOutput` selects where the standalone dock appears. An empty
-string selects all displays. A connector name selects that display and may be
-saved while it is disconnected. `SetStandaloneDockOutput(output)` returns the
-saved revision. Passing an empty string restores all displays. The choice is
-independent of `StandaloneBarOutput` and is retained in connected frame mode.
+`StandaloneDockOutput` selects where the enabled dock appears on displays
+using the standalone layout. The default empty string selects all such
+displays. A connector name selects one display and may be saved while it is
+disconnected. `SetStandaloneDockOutput(output)` returns the resulting
+revision. Each display using the connected frame includes the dock when
+`DockEnabled` is true.
+
+`ConnectedFrameOutput` selects which displays use the frame when
+`ConnectedFrameEnabled` is true. The default empty string selects all displays.
+A connector name selects one display, including one that is disconnected.
+Other displays use their saved standalone bar and dock assignments.
+`SetConnectedFrameOutput(output)` returns the resulting revision. Pass an
+empty string to restore all displays.
 
 `BarHeight` is measured in logical pixels, defaults to 40, and accepts values
 from 24 through 96. `SetBarHeight` and `ResetBarHeight` persist a real change
@@ -464,7 +473,7 @@ media metadata is enabled. Matched excerpts are valid only when at least one
 extracted source is enabled.
 `ResetSearchFilesystem` restores both baseline and advanced defaults.
 
-The current snapshot format is version 31. Valid version-1 through version-30
+The current snapshot format is version 32. Valid version-1 through version-31
 snapshots migrate during loading without incrementing their revision. Version 1
 receives the established border migration; later versions retain their complete
 border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing
@@ -527,6 +536,8 @@ Version 30 adds `dockItemSpacing`. Earlier profiles receive 8 logical pixels
 and retain the icon size, pin order and revision.
 Version 31 adds `standaloneDockOutput`. Earlier profiles start with all dock
 displays selected and retain their bar display and other settings.
+Version 32 adds `connectedFrameOutput`. Earlier profiles retain the frame on
+all displays and preserve both standalone display selections.
 
 The active snapshot follows the XDG base directories at
 `$XDG_CONFIG_HOME/hyprshelld/settings.json`, normally
@@ -553,6 +564,7 @@ Configuration errors have these meanings:
 - `org.hyprshelld.Config1.Error.InvalidDockPinnedDesktopId` indicates an invalid desktop ID or the built-in Settings entry.
 - `org.hyprshelld.Config1.Error.InvalidStandaloneBarOutput` indicates an invalid connector name.
 - `org.hyprshelld.Config1.Error.InvalidStandaloneDockOutput` indicates an invalid dock connector name.
+- `org.hyprshelld.Config1.Error.InvalidConnectedFrameOutput` indicates an invalid frame connector name.
 - `org.hyprshelld.Config1.Error.InvalidBarAttachmentMode`: an unknown placement mode.
 - `org.hyprshelld.Config1.Error.InvalidBarHeight`: the requested height is
   outside the accepted range;

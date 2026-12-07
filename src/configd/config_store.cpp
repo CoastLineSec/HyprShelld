@@ -22,7 +22,8 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 31;
+constexpr auto formatVersion = 32;
+constexpr auto standaloneDockOutputFormatVersion = 31;
 constexpr auto dockItemSpacingFormatVersion = 30;
 constexpr auto dockIconSizeFormatVersion = 29;
 constexpr auto orderedDockPinsFormatVersion = 28;
@@ -111,6 +112,29 @@ QJsonArray serializeFilesystemRoots(const SearchFilesystemRoots &roots) {
   return serialized;
 }
 
+bool isValidDisplayOutput(const QString &output) {
+  return output.isEmpty() || WallpaperSettings::isValidConnector(output);
+}
+
+bool parseDisplayOutput(const QJsonValue &value, QString &output) {
+  if (!value.isString() || !isValidDisplayOutput(value.toString()))
+    return false;
+  output = value.toString();
+  return true;
+}
+
+bool validateDisplayOutputs(const ConfigState &state, QString &error) {
+  if (!isValidDisplayOutput(state.standaloneBarOutput))
+    error = QStringLiteral("Invalid standalone bar output");
+  else if (!isValidDisplayOutput(state.standaloneDockOutput))
+    error = QStringLiteral("Invalid standalone dock output");
+  else if (!isValidDisplayOutput(state.connectedFrameOutput))
+    error = QStringLiteral("Invalid connected frame output");
+  else
+    return true;
+  return false;
+}
+
 bool parseSchedule(const QJsonValue &value, ScheduleConfig &schedule) {
   if (!value.isObject()) {
     return false;
@@ -167,6 +191,7 @@ QByteArray serialize(
                 static_cast<qint64>(state.barHeight));
   object.insert(QStringLiteral("standaloneBarOutput"), state.standaloneBarOutput);
   object.insert(QStringLiteral("standaloneDockOutput"), state.standaloneDockOutput);
+  object.insert(QStringLiteral("connectedFrameOutput"), state.connectedFrameOutput);
   object.insert(QStringLiteral("barAttachmentMode"), state.barAttachmentMode);
   object.insert(QStringLiteral("dockEnabled"), state.dockEnabled);
   object.insert(QStringLiteral("dockIconSize"), static_cast<int>(state.dockIconSize));
@@ -622,7 +647,7 @@ ReadResult readSnapshot(const QString &path) {
       version != lockPrivacyFormatVersion && version != standaloneBarFormatVersion &&
       version != singleDockPinFormatVersion && version != orderedDockPinsFormatVersion &&
       version != dockIconSizeFormatVersion && version != dockItemSpacingFormatVersion &&
-      version != formatVersion) {
+      version != standaloneDockOutputFormatVersion && version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -787,21 +812,20 @@ ReadResult readSnapshot(const QString &path) {
     if (!pin.toString().isEmpty())
       state.dockPinnedDesktopIds.append(pin.toString());
   }
-  if (version >= standaloneBarFormatVersion) {
-    const auto output = object.value(QStringLiteral("standaloneBarOutput"));
-    if (!output.isString() || (!output.toString().isEmpty() && !WallpaperSettings::isValidConnector(output.toString()))) {
-      return {.status = FileStatus::Damaged,
-              .error = QStringLiteral("Invalid standalone bar output in %1").arg(path)};
-    }
-    state.standaloneBarOutput = output.toString();
+  if (version >= standaloneBarFormatVersion &&
+      !parseDisplayOutput(object.value(QStringLiteral("standaloneBarOutput")), state.standaloneBarOutput)) {
+    return {.status = FileStatus::Damaged,
+            .error = QStringLiteral("Invalid standalone bar output in %1").arg(path)};
   }
-  if (version >= formatVersion) {
-    const auto output = object.value(QStringLiteral("standaloneDockOutput"));
-    if (!output.isString() || (!output.toString().isEmpty() && !WallpaperSettings::isValidConnector(output.toString()))) {
-      return {.status = FileStatus::Damaged,
-              .error = QStringLiteral("Invalid standalone dock output in %1").arg(path)};
-    }
-    state.standaloneDockOutput = output.toString();
+  if (version >= standaloneDockOutputFormatVersion &&
+      !parseDisplayOutput(object.value(QStringLiteral("standaloneDockOutput")), state.standaloneDockOutput)) {
+    return {.status = FileStatus::Damaged,
+            .error = QStringLiteral("Invalid standalone dock output in %1").arg(path)};
+  }
+  if (version >= formatVersion &&
+      !parseDisplayOutput(object.value(QStringLiteral("connectedFrameOutput")), state.connectedFrameOutput)) {
+    return {.status = FileStatus::Damaged,
+            .error = QStringLiteral("Invalid connected frame output in %1").arg(path)};
   }
   if (version >= lockPrivacyFormatVersion) {
     const auto privacy = object.value(QStringLiteral("hideLockScreenNotifications"));
@@ -1234,16 +1258,8 @@ bool ConfigStore::persist(
     error = QStringLiteral("Invalid pinned dock application");
     return false;
   }
-  if ((!current.standaloneBarOutput.isEmpty() && !WallpaperSettings::isValidConnector(current.standaloneBarOutput)) ||
-      (!next.standaloneBarOutput.isEmpty() && !WallpaperSettings::isValidConnector(next.standaloneBarOutput))) {
-    error = QStringLiteral("Invalid standalone bar output");
+  if (!validateDisplayOutputs(current, error) || !validateDisplayOutputs(next, error))
     return false;
-  }
-  if ((!current.standaloneDockOutput.isEmpty() && !WallpaperSettings::isValidConnector(current.standaloneDockOutput)) ||
-      (!next.standaloneDockOutput.isEmpty() && !WallpaperSettings::isValidConnector(next.standaloneDockOutput))) {
-    error = QStringLiteral("Invalid standalone dock output");
-    return false;
-  }
   if (!ConfigValues::isValidBarAttachmentMode(current.barAttachmentMode) ||
       !ConfigValues::isValidBarAttachmentMode(next.barAttachmentMode)) {
     error = QStringLiteral("Invalid bar attachment mode");
@@ -1320,14 +1336,8 @@ bool ConfigStore::retireLegacyWorkspaceSettings(const ConfigState &state,
     error = QStringLiteral("Invalid pinned dock application");
     return false;
   }
-  if (!state.standaloneBarOutput.isEmpty() && !WallpaperSettings::isValidConnector(state.standaloneBarOutput)) {
-    error = QStringLiteral("Invalid standalone bar output");
+  if (!validateDisplayOutputs(state, error))
     return false;
-  }
-  if (!state.standaloneDockOutput.isEmpty() && !WallpaperSettings::isValidConnector(state.standaloneDockOutput)) {
-    error = QStringLiteral("Invalid standalone dock output");
-    return false;
-  }
   if (!ConfigValues::isValidBarAttachmentMode(state.barAttachmentMode)) {
     error = QStringLiteral("Invalid bar attachment mode");
     return false;
