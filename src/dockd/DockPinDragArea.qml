@@ -11,7 +11,7 @@ MouseArea {
     required property var pins
     required property int itemCount
     required property real cornerRadius
-    required property bool roundBottom
+    required property string joinedEdge
     required property bool ready
     property bool vertical: false
     signal pinClicked(string desktopId)
@@ -59,8 +59,10 @@ MouseArea {
             return -1;
         const radius = Math.min(cornerRadius, width / 2, height / 2);
         const dx = Math.max(0, radius - Math.min(x, width - x));
-        const dy = Math.max(0, radius - (roundBottom ? Math.min(y, height - y) : y));
-        if (dx * dx + dy * dy > radius * radius)
+        const dy = Math.max(0, radius - Math.min(y, height - y));
+        const squareCorner = (joinedEdge === "top" && y < height / 2) || (joinedEdge === "bottom" && y >= height / 2)
+            || (joinedEdge === "left" && x < width / 2) || (joinedEdge === "right" && x >= width / 2);
+        if (!squareCorner && dx * dx + dy * dy > radius * radius)
             return -1;
         return Math.max(0, Math.min(itemCount - 1, Math.floor((positionAlongDock(x, y) + scrollOffset
             - root.dockGeometry.edgeAdjustment) / root.dockGeometry.itemStep)));

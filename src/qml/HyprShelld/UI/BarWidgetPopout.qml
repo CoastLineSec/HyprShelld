@@ -6,6 +6,11 @@ import "FrameOutlinePath.js" as Outline
 FocusScope {
     id: root
 
+    property string barEdge: "top"
+    property string dockEdge: "bottom"
+    readonly property bool oppositeDock: hasDock && FrameGeometry.relativeEdge(barEdge, dockEdge) === "bottom"
+    readonly property int alongExtent: FrameGeometry.vertical(barEdge) ? preferredPanelHeight : preferredPanelWidth
+    readonly property int inwardExtent: FrameGeometry.vertical(barEdge) ? preferredPanelWidth : preferredPanelHeight
     required property real anchorX
     required property real barEdgeY
     property real anchorWidth: 40
@@ -48,10 +53,10 @@ FocusScope {
         readonly property rect area: {
             if (root.cornerAttached)
                 return Outline.cornerArea(root.width, root.height, root.barEdgeY, root.railThickness,
-                    root.innerRadius, root.hasDock ? root.dockWidth : 0, root.hasDock ? root.dockGeometry.bodySize : 0, FrameGeometry.dockShoulderRadius, root.preferredPanelWidth);
+                    root.innerRadius, root.oppositeDock ? root.dockWidth : 0, root.oppositeDock ? root.dockGeometry.bodySize : 0, FrameGeometry.dockShoulderRadius, root.alongExtent);
             if (root.connectedFrame)
                 return Outline.popoutArea(root.width, root.height, root.barEdgeY, root.railThickness,
-                    root.innerRadius, root.hasDock ? root.dockWidth : 0, root.hasDock ? root.dockGeometry.bodySize : 0, FrameGeometry.dockShoulderRadius);
+                    root.innerRadius, root.oppositeDock ? root.dockWidth : 0, root.oppositeDock ? root.dockGeometry.bodySize : 0, FrameGeometry.dockShoulderRadius);
             const top = Math.max(0, Math.min(Math.floor(root.height), Math.round(root.barEdgeY)));
             return Qt.rect(0, top, Math.max(0, Math.floor(root.width)), Math.max(0, Math.floor(root.height) - top));
         }
@@ -61,13 +66,13 @@ FocusScope {
         // When a second row is needed, share limited height as the banner opens.
         readonly property real bannerRoom: root.connectedFrame && (root.attachment === root.bannerSide
             || Outline.needsSecondRow(root.width, root.railThickness, root.innerRadius, root.anchorX,
-                root.attachment, root.bannerSide, root.preferredPanelWidth))
+                root.attachment, root.bannerSide, root.alongExtent))
             ? root.bannerProgress : 0
         readonly property real usableHeight: Math.max(0, area.height - gap)
-        readonly property real fullHeight: Math.min(root.preferredPanelHeight, usableHeight
+        readonly property real fullHeight: Math.min(root.inwardExtent, usableHeight
             - bannerRoom * Math.min(FrameGeometry.widgetPanelHeight, usableHeight / 2))
-        readonly property real fullWidth: root.cornerAttached ? Outline.cornerWidth(area.width, root.preferredPanelWidth, root.innerRadius)
-            : Math.min(root.preferredPanelWidth, area.width - 2 * maxShoulder)
+        readonly property real fullWidth: root.cornerAttached ? Outline.cornerWidth(area.width, root.alongExtent, root.innerRadius)
+            : Math.min(root.alongExtent, area.width - 2 * maxShoulder)
         readonly property real startWidth: Math.max(0, Math.min(fullWidth, root.anchorWidth))
         readonly property real growth: root.connectedFrame ? ease(progress) : ease(progress / 0.68)
         readonly property real separation: root.connectedFrame ? 0 : ease((progress - 0.68) / 0.32)
@@ -137,12 +142,17 @@ FocusScope {
         bottomRightRadius: root.bottomRadius
         clip: true
 
-        Loader {
+        EdgePlane {
             anchors.fill: parent
-            opacity: motion.ease((motion.growth - 0.65) / 0.35)
-            enabled: root.requestedOpen && opacity === 1
-            focus: true
-            sourceComponent: root.contentComponent
+            edge: root.barEdge
+            inverse: true
+            Loader {
+                anchors.fill: parent
+                opacity: motion.ease((motion.growth - 0.65) / 0.35)
+                enabled: root.requestedOpen && opacity === 1
+                focus: true
+                sourceComponent: root.contentComponent
+            }
         }
     }
 }

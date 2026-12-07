@@ -3,6 +3,9 @@ import QtQuick
 Item {
     id: root
 
+    property string edge: "top"
+    readonly property bool vertical: FrameGeometry.vertical(edge)
+    readonly property Item layoutItem: layout
     required property int barHeight
     required property bool shellBorderEnabled
     required property int shellBorderWidth
@@ -31,7 +34,7 @@ Item {
         : 0
     readonly property real renderedBodyWidth: Math.max(
         0,
-        width - renderedBorderWidth * 2
+        (vertical ? height : width) - renderedBorderWidth * 2
     )
     readonly property int renderedCornerRadius: connectedFrameEnabled ? 0 : Math.floor(Math.min(
         Math.max(0, Math.min(20, shellBorderRadius)),
@@ -41,22 +44,16 @@ Item {
     readonly property int renderedOuterCornerRadius:
         connectedFrameEnabled ? 0 : renderedCornerRadius + renderedBorderWidth
     readonly property int cornerRadius: renderedCornerRadius
-    readonly property int renderedTopLeftCornerRadius:
-        attachedToTopEdge ? 0 : renderedCornerRadius
-    readonly property int renderedTopRightCornerRadius:
-        attachedToTopEdge ? 0 : renderedCornerRadius
-    readonly property int renderedBottomLeftCornerRadius:
-        renderedCornerRadius
-    readonly property int renderedBottomRightCornerRadius:
-        renderedCornerRadius
-    readonly property int renderedOuterTopLeftCornerRadius:
-        attachedToTopEdge ? 0 : renderedOuterCornerRadius
-    readonly property int renderedOuterTopRightCornerRadius:
-        attachedToTopEdge ? 0 : renderedOuterCornerRadius
-    readonly property int renderedOuterBottomLeftCornerRadius:
-        renderedOuterCornerRadius
-    readonly property int renderedOuterBottomRightCornerRadius:
-        renderedOuterCornerRadius
+    readonly property bool attachStart: attachedToTopEdge && (edge === "top" || edge === "right")
+    readonly property bool attachEnd: attachedToTopEdge && !attachStart
+    readonly property int renderedTopLeftCornerRadius: attachStart ? 0 : renderedCornerRadius
+    readonly property int renderedTopRightCornerRadius: renderedTopLeftCornerRadius
+    readonly property int renderedBottomLeftCornerRadius: attachEnd ? 0 : renderedCornerRadius
+    readonly property int renderedBottomRightCornerRadius: renderedBottomLeftCornerRadius
+    readonly property int renderedOuterTopLeftCornerRadius: attachStart ? 0 : renderedOuterCornerRadius
+    readonly property int renderedOuterTopRightCornerRadius: renderedOuterTopLeftCornerRadius
+    readonly property int renderedOuterBottomLeftCornerRadius: attachEnd ? 0 : renderedOuterCornerRadius
+    readonly property int renderedOuterBottomRightCornerRadius: renderedOuterBottomLeftCornerRadius
     readonly property string accessibleHealthSummary: healthSummary.length > 0
         ? healthSummary
         : qsTr("A HyprShelld component needs attention.")
@@ -64,7 +61,16 @@ Item {
     implicitHeight: barHeight + renderedBorderWidth * 2
     height: implicitHeight
 
+    Item {
+        id: layout
+        anchors.centerIn: parent
+        width: root.vertical ? root.height : root.width
+        height: root.vertical ? root.width : root.height
+        rotation: root.vertical ? 90 : 0
+    }
+
     Rectangle {
+        parent: layout
         objectName: "barBorderFrame"
         anchors.fill: parent
         visible: root.connectedFrameEnabled || root.renderedBorderWidth > 0
@@ -87,6 +93,8 @@ Item {
 
     Rectangle {
         id: background
+        parent: layout
+        z: 1
         objectName: "barBackground"
         readonly property real leadingEdge: root.shellDegraded
             ? healthIndicator.x + healthIndicator.width : brandLabel.x + brandLabel.width

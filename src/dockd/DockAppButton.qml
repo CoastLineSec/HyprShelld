@@ -12,6 +12,7 @@ Item {
     required property var app
     required property bool first
     required property bool last
+    required property string edge
     required property bool vertical
     required property bool startsRunningGroup
     property bool held: false
@@ -87,8 +88,8 @@ Item {
         color: ShellTheme.outline
     }
     Rectangle {
-        x: root.vertical ? 3 : root.iconCenter - width / 2
-        y: root.vertical ? root.iconCenter - height / 2 : parent.height - height - 3
+        x: root.vertical ? (root.edge === "left" ? 3 : parent.width - width - 3) : root.iconCenter - width / 2
+        y: root.vertical ? root.iconCenter - height / 2 : (root.edge === "top" ? 3 : parent.height - height - 3)
         visible: root.app.windows.length > 0
         width: 4
         height: 4
@@ -108,8 +109,8 @@ Item {
         visible: root.showHints && root.hovered
         delay: 500
         text: root.hint
-        x: root.vertical ? root.width + 4 : root.iconCenter - implicitWidth / 2
-        y: root.vertical ? root.iconCenter - implicitHeight / 2 : -implicitHeight - 4
+        x: root.vertical ? (root.edge === "left" ? root.width + 4 : -implicitWidth - 4) : root.iconCenter - implicitWidth / 2
+        y: root.vertical ? root.iconCenter - implicitHeight / 2 : (root.edge === "top" ? root.height + 4 : -implicitHeight - 4)
         contentItem: Text {
             text: tip.text
             textFormat: Text.PlainText

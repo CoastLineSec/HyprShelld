@@ -34,12 +34,12 @@ PanelWindow { // qmllint disable uncreatable-type
         let x = sideMargin;
         let y = outerMargin;
         let item = trigger;
-        while (item && item !== bar) {
+        while (item && item !== bar.layoutItem) {
             x += item.x;
             y += item.y;
             item = item.parent;
         }
-        return item === bar ? Qt.rect(x, y, trigger.width, trigger.height) : Qt.rect(0, 0, 0, 0);
+        return item === bar.layoutItem ? Qt.rect(x, y, trigger.width, trigger.height) : Qt.rect(0, 0, 0, 0);
     }
     readonly property real popoutBarEdge: outerMargin + bar.implicitHeight
     readonly property Component panelContent: notificationsOpen ? notificationsCenter : sampleContent
@@ -65,6 +65,9 @@ PanelWindow { // qmllint disable uncreatable-type
 
     property var modelData
     property bool connectedFrameEnabled: false
+    readonly property string edge: connectedFrameEnabled ? ConfigClient.connectedFrameBarEdge : ConfigClient.standaloneBarEdge
+    readonly property bool vertical: FrameGeometry.vertical(edge)
+    readonly property int thickness: bar.implicitHeight
     required property bool shellDegraded
     required property string healthSummary
     required property bool failureNoticeActive
@@ -121,20 +124,22 @@ PanelWindow { // qmllint disable uncreatable-type
     screen: modelData
     color: "transparent"
     aboveWindows: true
-    implicitHeight: bar.implicitHeight
+    implicitHeight: vertical ? 0 : thickness
+    implicitWidth: vertical ? thickness : 0
     exclusionMode: root.connectedFrameEnabled ? ExclusionMode.Ignore : ExclusionMode.Auto
 
     anchors {
-        top: true
-        left: true
-        right: true
+        top: root.edge !== "bottom"
+        bottom: root.edge !== "top"
+        left: root.edge !== "right"
+        right: root.edge !== "left"
     }
 
     property margins barMargins
-    barMargins.top: root.outerMargin
-    barMargins.bottom: root.inwardSpacing
-    barMargins.left: root.sideMargin
-    barMargins.right: root.sideMargin
+    barMargins.top: root.edge === "bottom" ? root.inwardSpacing : root.outerMargin
+    barMargins.bottom: root.edge === "top" ? root.inwardSpacing : root.outerMargin
+    barMargins.left: root.edge === "right" ? root.inwardSpacing : root.outerMargin
+    barMargins.right: root.edge === "left" ? root.inwardSpacing : root.outerMargin
     Binding {
         target: root
         property: "margins"
@@ -158,14 +163,15 @@ PanelWindow { // qmllint disable uncreatable-type
 
     mask: Region {
         item: bar
-        topLeftRadius: bar.renderedOuterTopLeftCornerRadius
-        topRightRadius: bar.renderedOuterTopRightCornerRadius
-        bottomLeftRadius: bar.renderedOuterBottomLeftCornerRadius
-        bottomRightRadius: bar.renderedOuterBottomRightCornerRadius
+        topLeftRadius: bar.attachedToTopEdge && (root.edge === "top" || root.edge === "left") ? 0 : bar.renderedOuterCornerRadius
+        topRightRadius: bar.attachedToTopEdge && (root.edge === "top" || root.edge === "right") ? 0 : bar.renderedOuterCornerRadius
+        bottomLeftRadius: bar.attachedToTopEdge && (root.edge === "bottom" || root.edge === "left") ? 0 : bar.renderedOuterCornerRadius
+        bottomRightRadius: bar.attachedToTopEdge && (root.edge === "bottom" || root.edge === "right") ? 0 : bar.renderedOuterCornerRadius
     }
 
     Bar {
         id: bar
+        edge: root.edge
 
         focus: root.popoutActive
         Keys.onEscapePressed: event => {

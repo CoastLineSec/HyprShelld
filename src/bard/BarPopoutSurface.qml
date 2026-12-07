@@ -35,11 +35,17 @@ PanelWindow { // qmllint disable uncreatable-type
         : needsCenterFocus && !acquiredCenterFocus ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
 
     mask: Region {
-        item: popout.panelItem
-        topLeftRadius: Math.round(popout.topRadius)
-        topRightRadius: Math.round(popout.topRadius)
-        bottomLeftRadius: Math.round(popout.bottomRadius)
-        bottomRightRadius: Math.round(popout.bottomRadius)
+        readonly property rect bounds: FrameGeometry.screenRect(root.sourceBar.edge, popout.panelRect, root.width, root.height)
+        readonly property var corners: FrameGeometry.cornerRadii(root.sourceBar.edge, popout.topRadius,
+            popout.topRadius, popout.bottomRadius, popout.bottomRadius)
+        x: bounds.x
+        y: bounds.y
+        width: bounds.width
+        height: bounds.height
+        topLeftRadius: Math.round(corners[0])
+        topRightRadius: Math.round(corners[1])
+        bottomLeftRadius: Math.round(corners[2])
+        bottomRightRadius: Math.round(corners[3])
     }
 
     function reconcilePresentation() {
@@ -55,7 +61,15 @@ PanelWindow { // qmllint disable uncreatable-type
     onFirstFramePresentedChanged: Qt.callLater(reconcilePresentation)
     onClosed: dismissRequested()
 
+    EdgePlane {
+        id: plane
+        anchors.fill: parent
+        edge: root.sourceBar.edge
+    }
+
     BarWidgetPopout {
+        parent: plane.planeItem
+        barEdge: root.sourceBar.edge
         id: popout
 
         anchors.fill: parent

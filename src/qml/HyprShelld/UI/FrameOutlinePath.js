@@ -264,3 +264,67 @@ function addDockAperture(commands, width, height, barBottom, m, cutoutSize) {
     if (bottom > clippedTop)
         commands.push("M", left, clippedTop, "H", width - left, "V", bottom, "H", left, "Z");
 }
+
+// Transform the straight segments and circular arcs of a frame opening from
+// bar-relative coordinates to the physical screen. The default path is kept
+// as authored. Reflections also reverse the sweep of a circular corner.
+function onEdge(path, edge, width, height) {
+    if (!path || edge === "top")
+        return path;
+    const point = (x, y) => edge === "bottom" ? [x, height - y]
+        : edge === "left" ? [y, x] : [width - y, x];
+    const tokens = path.split(" ");
+    const output = [];
+    let x = 0, y = 0, i = 0;
+    const next = () => Number(tokens[i++]);
+    while (i < tokens.length) {
+        const op = tokens[i++];
+        switch (op) {
+        case "M": case "L":
+            x = next(); y = next(); output.push(op, ...point(x, y));
+            break;
+        case "H":
+            x = next(); output.push("L", ...point(x, y));
+            break;
+        case "V":
+            y = next(); output.push("L", ...point(x, y));
+            break;
+        case "Q": {
+            const control = point(next(), next());
+            x = next(); y = next(); output.push("Q", ...control, ...point(x, y));
+            break;
+        }
+        case "A": {
+            const rx = next(), ry = next(), rotation = next(), large = next(), sweep = next();
+            x = next(); y = next();
+            output.push("A", rx, ry, rotation, large, edge === "right" ? sweep : 1 - sweep, ...point(x, y));
+            break;
+        }
+        case "Z":
+            output.push("Z");
+            break;
+        }
+    }
+    return output.join(" ");
+}
+
+// A dock parallel to a side rail can share that rail while the bar and its
+// temporary panels keep their own independently oriented contour.
+function dockJoin(width, height, edge, rail, length, depth, shoulder, crest, cutout) {
+    if (length <= 0 || depth <= 0)
+        return "";
+    const span = edge === "left" || edge === "right" ? height : width;
+    const left = (span - length) / 2, right = span - left;
+    const s = Math.min(shoulder, depth / 2, Math.max(0, left - rail));
+    const r = Math.min(crest, depth / 2, length / 2);
+    const inner = rail + depth;
+    const path = ["M", left-s, rail, "Q", left, rail, left, rail+s, "V", inner-r,
+        "Q", left, inner, left+r, inner, "H", right-r, "Q", right, inner, right, inner-r,
+        "V", rail+s, "Q", right, rail, right+s, rail, "V", Math.max(0, rail-1),
+        "H", left-s, "Z"];
+    const inset = (depth - cutout) / 2;
+    if (cutout > 0 && cutout <= depth && length > 2 * inset)
+        path.push("M", left+inset, rail+inset, "H", right-inset, "V", inner-inset,
+            "H", left+inset, "Z");
+    return onEdge(path.join(" "), edge, width, height);
+}

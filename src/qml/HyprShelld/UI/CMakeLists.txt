@@ -27,6 +27,7 @@ qt_add_qml_module(
         ShellTime.qml
         DockGeometry.qml
         FrameGeometry.qml
+        EdgePlane.qml
         FrameNotificationBanner.qml
         FrameOutline.qml
         FrameOutlinePath.js

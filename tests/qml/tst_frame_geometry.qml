@@ -31,6 +31,111 @@ TestCase {
         compare(framed(outputs, false, "HDMI-A-1"), []);
     }
 
+    function test_frameEdgePairs_data() {
+        const rows = [];
+        for (const bar of ["top", "bottom", "left", "right"])
+            for (const dock of ["top", "bottom", "left", "right"])
+                if (dock !== bar)
+                    rows.push({tag: bar + "-bar-" + dock + "-dock", bar, dock});
+        return rows;
+    }
+
+    function test_frameEdgePairs(data) {
+        const width = 480, height = 360;
+        const shape = createTemporaryObject(sizedOutline, testCase, {
+            width, height, barEdge: data.bar, dockEdge: data.dock
+        });
+        function midway(edge, depth) {
+            switch (edge) {
+            case "top": return Qt.point(width/2, depth);
+            case "bottom": return Qt.point(width/2, height-depth);
+            case "left": return Qt.point(depth, height/2);
+            default: return Qt.point(width-depth, height/2);
+            }
+        }
+        // The frame surrounds each mapped dock, with its central controls open.
+        tryVerify(() => shape.contains(midway(data.dock, 72)));
+        verify(!shape.contains(midway(data.dock, 44)), "dock control aperture");
+        verify(!shape.contains(midway(data.bar, 16)), "bar control aperture");
+        verify(shape.contains(midway(data.dock, 6)), "dock attaches to rail");
+        verify(!shape.contains(Qt.point(width/2, height/2)), "desktop opening");
+        shape.hasDock = false;
+        tryVerify(() => !shape.contains(midway(data.dock, 72)));
+        verify(shape.contains(midway(data.dock, 6)), "hiding leaves the original rail");
+        compare(FrameGeometry.dockLengthInset(16, 40, data.bar, data.dock),
+            FrameGeometry.vertical(data.bar) === FrameGeometry.vertical(data.dock) ? 16 : 40);
+    }
+
+    Component {
+        id: orientedContent
+        EdgePlane {
+            id: surface
+            width: 480
+            height: 360
+            property alias control: control
+            property alias popout: popout
+            BarWidgetPopout {
+                id: popout
+                anchors.fill: parent
+                requestedOpen: true
+                reducedMotion: true
+                anchorX: 180
+                barEdgeY: 40
+                barEdge: surface.edge
+                contentComponent: Component {
+                    Rectangle { objectName: "uprightExample"; color: "red" }
+                }
+            }
+            Item { id: control; x: 25; y: 30; width: 45; height: 18 }
+        }
+    }
+
+    function test_edgeTransforms_data() {
+        return ["top", "bottom", "left", "right"].map(edge => ({tag: edge, edge}));
+    }
+
+    function test_edgeTransforms(data) {
+        const surface = createTemporaryObject(orientedContent, testCase, {edge: data.edge});
+        const control = surface.control;
+        const visual = control.mapToItem(surface, Qt.rect(0, 0, control.width, control.height));
+        compare(visual, FrameGeometry.screenRect(data.edge, Qt.rect(25, 30, 45, 18), 480, 360));
+        const body = findChild(surface, "uprightExample");
+        verify(!!body);
+        const origin = body.mapToItem(surface, 0, 0);
+        const opposite = body.mapToItem(surface, body.width, body.height);
+        compare(opposite.x - origin.x, FrameGeometry.widgetPanelWidth);
+        compare(opposite.y - origin.y, FrameGeometry.widgetPanelHeight);
+    }
+
+    Component {
+        id: barFixture
+        Bar {
+            barHeight: 40
+            shellBorderWidth: 2
+            shellBorderRadius: 8
+            shellBorderEnabled: true
+            screenName: ""
+            configurationAvailable: true
+            centerComponent: Component { Rectangle { implicitWidth: 24; color: "lime" } }
+        }
+    }
+
+    function test_barContentOnEveryEdge_data() {
+        return test_edgeTransforms_data();
+    }
+
+    function test_barContentOnEveryEdge(data) {
+        const vertical = FrameGeometry.vertical(data.edge);
+        const bar = createTemporaryObject(barFixture, testCase, {
+            edge: data.edge, width: vertical ? 44 : 280, height: vertical ? 280 : 44
+        });
+        tryVerify(() => {
+            const image = grabImage(bar);
+            const x = bar.width / 2, y = bar.height / 2;
+            return image.green(x, y) === 255 && image.red(x, y) === 0;
+        });
+    }
+
     function test_contourJoinsAndDockRemoval() {
         frame.hasDock = true;
         tryVerify(() => frame.contains(Qt.point(150, 128)));

@@ -1,2 +1,3 @@
 module HyprShelld.Dock
 DockApplications 1.0 DockApplications.qml
+HyprlandSocketRequest 1.0 HyprlandSocketRequest.qml

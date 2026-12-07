@@ -6,6 +6,9 @@ import "FrameOutlinePath.js" as Outline
 Item {
     id: root
 
+    property string barEdge: "top"
+    property string dockEdge: "bottom"
+    readonly property bool oppositeDock: hasDock && FrameGeometry.relativeEdge(barEdge, dockEdge) === "bottom"
     required property int barHeight
     property int railThickness: FrameGeometry.railThickness
     property int innerRadius: FrameGeometry.innerRadius
@@ -19,12 +22,13 @@ Item {
     property string appName: ""
     property string summary: ""
     property string body: ""
-    readonly property int preferredPanelWidth: motion.stacked ? popout.preferredPanelWidth : FrameGeometry.widgetPanelWidth
-    readonly property int preferredPanelHeight: FrameGeometry.widgetPanelHeight
+    readonly property int preferredPanelWidth: motion.stacked ? popout.alongExtent
+        : FrameGeometry.vertical(barEdge) ? FrameGeometry.widgetPanelHeight : FrameGeometry.widgetPanelWidth
+    readonly property int preferredPanelHeight: FrameGeometry.vertical(barEdge) ? FrameGeometry.widgetPanelWidth : FrameGeometry.widgetPanelHeight
     readonly property real progress: motion.progress
     readonly property bool belowOtherSlot: motion.widgetVisible && root.popout.attachment !== attachment
         && Outline.needsSecondRow(width, railThickness, innerRadius, root.popout.anchorX,
-            root.popout.attachment, attachment, root.popout.preferredPanelWidth)
+            root.popout.attachment, attachment, root.popout.alongExtent)
     readonly property rect panelRect: Qt.rect(panel.x, panel.y, panel.width, panel.height)
 
     QtObject {
@@ -32,7 +36,7 @@ Item {
         property real progress: 0
         property bool ready: false
         readonly property rect area: Outline.cornerArea(root.width, root.height, root.barHeight, root.railThickness,
-            root.innerRadius, root.hasDock ? root.dockWidth : 0, root.hasDock ? root.dockGeometry.bodySize : 0, FrameGeometry.dockShoulderRadius, root.preferredPanelWidth)
+            root.innerRadius, root.oppositeDock ? root.dockWidth : 0, root.oppositeDock ? root.dockGeometry.bodySize : 0, FrameGeometry.dockShoulderRadius, root.preferredPanelWidth)
         readonly property bool widgetVisible: !!root.popout?.connectedFrame && root.popout.panelRect.height > 0
         readonly property bool stacked: widgetVisible && root.popout.attachment === root.attachment
         readonly property int panelWidth: {
@@ -87,7 +91,15 @@ Item {
         visible: height > 0
         clip: true
 
+        EdgePlane {
+            id: upright
+            anchors.fill: parent
+            edge: root.barEdge
+            inverse: true
+        }
+
         Column {
+            parent: upright.planeItem
             anchors.verticalCenter: parent.verticalCenter
             x: 12
             width: Math.max(0, parent.width - 24)
@@ -97,7 +109,7 @@ Item {
             Text {
                 width: parent.width
                 text: root.appName
-                visible: text.length > 0 && panel.height >= 64
+                visible: text.length > 0 && upright.planeItem.height >= 64
                 color: ShellTheme.onSurfaceMuted
                 font.family: ShellTheme.fontFamily
                 font.pixelSize: 11
@@ -120,12 +132,12 @@ Item {
             Text {
                 width: parent.width
                 text: root.body
-                visible: text.length > 0 && panel.height >= 35
+                visible: text.length > 0 && upright.planeItem.height >= 35
                 color: ShellTheme.onSurface
                 font.family: ShellTheme.fontFamily
                 font.pixelSize: 13
                 wrapMode: Text.Wrap
-                maximumLineCount: panel.height >= 58 ? 2 : 1
+                maximumLineCount: upright.planeItem.height >= 58 ? 2 : 1
                 elide: Text.ElideRight
                 textFormat: Text.PlainText
             }

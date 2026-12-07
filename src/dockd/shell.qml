@@ -19,7 +19,7 @@ ShellRoot {
 
     // Wait for the initial read before reserving any output.
     readonly property var dockScreens: {
-        if (ConfigClient.initialSnapshotPending)
+        if (ConfigClient.initialSnapshotPending || (!ConfigClient.dockEnabled && (ConfigClient.dockSupported || !ConfigClient.available)))
             return [];
         const selected = ConfigClient.standaloneDockOutput;
         return Quickshell.screens.filter(screen => !selected || screen.name === selected
@@ -28,11 +28,29 @@ ShellRoot {
 
     DockApplications { id: dockApps }
 
+    LazyLoader {
+        id: trackerLoader
+        active: ConfigClient.dockVisibilityMode === "dodge" && root.dockScreens.length > 0
+        DockWindowTracker {}
+    }
+    readonly property DockWindowTracker windowTracker: trackerLoader.item as DockWindowTracker
+
     DockPinMenu { id: menu; applications: dockApps }
 
     Variants {
         model: root.dockScreens
 
-        DockSurface { applications: dockApps; pinMenu: menu }
+        Scope {
+            id: output
+            required property var modelData
+            DockSurface {
+                id: body
+                modelData: output.modelData
+                applications: dockApps
+                pinMenu: menu
+                overlapOutput: root.windowTracker?.outputs[output.modelData.name]
+            }
+            DockRevealSurface { dock: body }
+        }
     }
 }
