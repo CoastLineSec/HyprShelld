@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Window
 import QtTest
 import HyprShelld.Client
+import HyprShelld.UI as ShellUI
 import "../../src/settings" as Settings
 
 TestCase {
@@ -6135,6 +6136,70 @@ TestCase {
             false,
             "disabled"
         ), null);
+    }
+
+    Component {
+        id: previewClockPreferences
+        Binding {
+            target: ShellUI.ShellTime
+            property: "preferenceProvider"
+            value: null
+        }
+    }
+
+    function test_barPreviewKeepsClockAndWorkspacesUpright_data() {
+        const rows = [];
+        for (const edge of ["left", "right", "top", "bottom"]) {
+            for (const grouped of [false, true])
+                rows.push({tag: edge + (grouped ? "-group" : "-default"), edge, grouped});
+        }
+        return rows;
+    }
+    function test_barPreviewKeepsClockAndWorkspacesUpright(data) {
+        // This preview fixture uses the default locale without a running Configd.
+        const preferences = createTemporaryObject(previewClockPreferences, this);
+        verify(preferences !== null);
+        const page = createTemporaryObject(pageComponent, this.Window.window.contentItem);
+        const preview = findChild(page, "barPreview");
+        page.timeFeatureAvailable = true;
+        page.timeFeatureEnabled = true;
+        page.standaloneBarEdge = data.edge;
+        page.timeShowSeconds = true;
+        preview.workspaceShowApplications = true;
+        preview.workspaceShowNames = true;
+        if (data.grouped) {
+            preview.widgetOrder = {start: [
+                {id: "ws", factory: "workspace-switcher", enabled: true},
+                {id: "clock", factory: "time", enabled: true}], center: [], end: []};
+        }
+        const side = ["left", "right"].includes(data.edge);
+        const workspace = findChild(preview, "workspaceSwitcher");
+        const clock = findChild(preview, "timeWidget");
+        verify(workspace && clock);
+        tryVerify(() => workspace.width > 0 && workspace.height > 0 && clock.width > 0 && clock.height > 0);
+        compare(workspace.vertical, side);
+        compare(clock.vertical, side);
+        for (const widget of [workspace, clock]) {
+            const origin = widget.mapToItem(preview, 0, 0);
+            const right = widget.mapToItem(preview, 1, 0);
+            const down = widget.mapToItem(preview, 0, 1);
+            verify(right.x > origin.x && Math.abs(right.y - origin.y) < 0.001);
+            verify(down.y > origin.y && Math.abs(down.x - origin.x) < 0.001);
+        }
+        if (side && data.grouped) {
+            const slot = findChild(preview, "barStartComponentSlot");
+            const ws = findChild(preview, "barPreviewWidget-ws");
+            const time = findChild(preview, "barPreviewWidget-clock");
+            tryVerify(() => ws.width > 0 && ws.width < ws.implicitWidth);
+            verify(time.x >= ws.x + ws.width);
+            verify(time.x + time.width <= slot.width + 0.01);
+            compare(clock.height, clock.implicitHeight);
+        }
+        const label = findChild(clock, "timeWidgetLabel");
+        compare(label.text.includes("\n"), side);
+        const first = findChild(workspace, "workspaceIndicator-1");
+        const second = findChild(workspace, "workspaceIndicator-2");
+        tryVerify(() => side ? second.y > first.y : second.x > first.x);
     }
 
     function test_previewDemonstratesWorkspaceSettings() {

@@ -192,6 +192,7 @@ PanelWindow { // qmllint disable uncreatable-type
         auxiliaryEndComponent: root.sampleEnabled ? sampleButton : null
         startComponent: Component {
             Components.BarComponentHost {
+                verticalBar: bar.vertical
                 instances: root.componentRegions.start
                 selectedTrigger: root.popoutOpen ? root.popoutTrigger : null
                 onNotificationsRequested: trigger => root.popoutRequested(trigger, "left", true)
@@ -209,6 +210,7 @@ PanelWindow { // qmllint disable uncreatable-type
         }
         centerComponent: Component {
             Components.BarComponentHost {
+                verticalBar: bar.vertical
                 instances: root.componentRegions.center
                 selectedTrigger: root.popoutOpen ? root.popoutTrigger : null
                 onNotificationsRequested: trigger => root.popoutRequested(trigger, "center", true)
@@ -226,6 +228,7 @@ PanelWindow { // qmllint disable uncreatable-type
         }
         endComponent: Component {
             Components.BarComponentHost {
+                verticalBar: bar.vertical
                 instances: root.componentRegions.end
                 selectedTrigger: root.popoutOpen ? root.popoutTrigger : null
                 onNotificationsRequested: trigger => root.popoutRequested(trigger, "right", true)

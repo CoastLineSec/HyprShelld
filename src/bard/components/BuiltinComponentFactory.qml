@@ -10,6 +10,7 @@ Item {
     required property var activation
     required property string outputName
     required property var workspaceSource
+    property bool verticalBar: false
     property bool interactive: true
     property bool keyboardNavigationEnabled: false
     property bool animationsEnabled: true
@@ -71,7 +72,6 @@ Item {
         && String(root.activation.factory || "") === "time"
         && root.authorityValid
         && root.hasExactKeys(root.settings, [])
-    readonly property Item loadedComponent: componentLoader.item as Item
 
     function hasExactKeys(object, expectedKeys) {
         if (!object || typeof object !== "object" || Array.isArray(object))
@@ -118,18 +118,15 @@ Item {
             root.activation.instanceId || "invalid"
         )
         : "builtinComponentFactory-invalid"
-    implicitWidth: root.loadedComponent
-        ? root.loadedComponent.implicitWidth
-        : 0
-    implicitHeight: root.loadedComponent
-        ? root.loadedComponent.implicitHeight
-        : 0
+    implicitWidth: componentLoader.implicitWidth
+    implicitHeight: componentLoader.implicitHeight
 
-    Loader {
+    BarWidgetSlot {
         id: componentLoader
 
         objectName: "builtinComponentLoader"
         anchors.fill: parent
+        uprightOnSide: root.verticalBar && (root.timeFactorySupported || root.workspaceFactorySupported)
         active: root.workspaceFactorySupported
             || root.launcherFactorySupported
             || root.timeFactorySupported || root.notificationsFactorySupported
@@ -155,6 +152,7 @@ Item {
     Component {
         id: timeComponent
         TimeComponent {
+            vertical: root.verticalBar
             activation: root.activation
             interactive: root.interactive
             keyboardNavigationEnabled: root.keyboardNavigationEnabled
@@ -184,6 +182,7 @@ Item {
         id: workspaceSwitcherComponent
 
         WorkspaceSwitcherComponent {
+            vertical: root.verticalBar
             activation: root.activation
             outputName: root.outputName
             workspaceSource: root.workspaceSource

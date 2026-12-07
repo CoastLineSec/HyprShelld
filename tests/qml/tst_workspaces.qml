@@ -1321,6 +1321,92 @@ TestCase {
         verify(Math.abs(flickable.contentX - stableContentX) < 0.5);
     }
 
+    function test_verticalStackPreservesTargetsAndDetails_data() {
+        return [{tag: "narrow", thickness: 20}, {tag: "normal", thickness: 44}];
+    }
+
+    function test_verticalStackPreservesTargetsAndDetails(data) {
+        const win = createTemporaryObject(switcherWindowComponent, this, {height: 430});
+        const sw = win.switcher;
+        sw.vertical = true;
+        sw.width = data.thickness;
+        sw.height = 390;
+        sw.showNames = true;
+        waitForRendering(sw);
+        const first = findChild(sw, "workspaceIndicator-1");
+        const active = findChild(sw, "workspaceIndicator-2");
+        const last = findChild(sw, "workspaceIndicator--44");
+        const label = findChild(sw, "workspaceLabel-2");
+        const app = findChild(sw, "workspaceApplication-2-0");
+        const secondApp = findChild(sw, "workspaceApplication-2-1");
+        const overflow = findChild(sw, "workspaceApplicationOverflow-2");
+        const circle = findChild(sw, "workspaceCircle-2");
+        const inactiveApp = findChild(sw, "workspaceApplication--44-0");
+        const button = findChild(sw, "workspaceButton--44");
+
+        compare(first.x, active.x);
+        verify(first.y + first.height < active.y);
+        verify(active.y + active.height < last.y);
+        compare(active.width, data.thickness);
+        compare(circle.mapToItem(active, circle.width / 2, 0).x, data.thickness / 2);
+        verify(label.width <= data.thickness - 4);
+        verify(app.width <= data.thickness && app.width > 0);
+        verify(label.y + label.height <= app.y);
+        verify(app.y + app.height < secondApp.y);
+        verify(secondApp.y + secondApp.height < overflow.y);
+        compare(overflow.Accessible.name, "2 more applications");
+        verify(button.Accessible.name.includes("chat"));
+        verify(findChild(sw, "workspaceUrgentMarker--44").visible);
+
+        applicationSpy.target = sw;
+        requestSpy.target = sw;
+        mouseClick(app, app.width / 2, app.height / 2, Qt.LeftButton);
+        compare(Array.from(applicationSpy.signalArguments[0]), [2, "0xa"]);
+        compare(requestSpy.count, 0);
+        const point = inactiveApp.mapToItem(sw, inactiveApp.width / 2, inactiveApp.height / 2);
+        mouseClick(sw, point.x, point.y, Qt.LeftButton);
+        compare(Array.from(requestSpy.signalArguments[0]), [-44]);
+        button.forceActiveFocus();
+        keyClick(Qt.Key_Return);
+        compare(requestSpy.count, 2);
+
+        sw.showApplications = false;
+        sw.showNames = false;
+        compare(active.height, sw.workspaceHitCellWidth);
+        compare(findChild(sw, "workspaceIdentifier-2").text, "2");
+        compare(last.height, first.height);
+    }
+
+    function test_verticalOverflowRevealsActiveAndResetsAxis() {
+        const win = createTemporaryObject(switcherWindowComponent, this, {height: 260});
+        const sw = win.switcher;
+        sw.vertical = true;
+        sw.width = 32;
+        sw.height = 74;
+        sw.showNames = true;
+        sw.workspaces = Array.from({length: 8}, (_, i) => Object.assign({}, sampleWorkspaces[0], {
+            key: "w" + i, workspaceId: i + 1, numberLabel: String(i + 1),
+            name: String(i + 1), active: i === 7
+        }));
+        const flick = findChild(sw, "workspaceFlickable");
+        const last = findChild(sw, "workspaceIndicator-8");
+        tryVerify(() => flick.contentY > 0 && last.mapToItem(flick, 0, last.height).y <= flick.height + 1);
+        compare(flick.contentWidth, flick.width);
+        compare(flick.flickableDirection, Flickable.VerticalFlick);
+        verify(flick.interactive);
+
+        stepSpy.target = sw;
+        sw.scrollMode = "normal";
+        mouseWheel(sw, 12, 12, 0, -120);
+        compare(Array.from(stepSpy.signalArguments[0]), [1]);
+        sw.vertical = false;
+        sw.height = 40;
+        sw.width = 100;
+        tryCompare(flick, "contentY", 0);
+        tryVerify(() => flick.contentX > 0 && last.mapToItem(flick, last.width, 0).x <= flick.width + 1);
+        compare(flick.flickableDirection, Flickable.HorizontalFlick);
+    }
+
     function test_unavailableStateIsVisibleAndInert() {
         const testWindow = createTemporaryObject(
             switcherWindowComponent,

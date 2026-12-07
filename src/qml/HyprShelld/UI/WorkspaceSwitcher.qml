@@ -9,6 +9,7 @@ Item {
     required property var workspaces
     required property bool available
     required property string outputName
+    property bool vertical: false
     property bool showIdentifiers: true
     property bool showNames: false
     property bool showApplications: false
@@ -39,15 +40,12 @@ Item {
     readonly property color mutedTextColor: ShellTheme.onSurfaceMuted
     readonly property color urgentColor: ShellTheme.error
 
-    readonly property real activeCircleSize: 24
-    readonly property real inactiveCircleSize: 18
+    readonly property real activeCircleSize: vertical ? Math.min(24, width) : 24
+    readonly property real inactiveCircleSize: vertical ? Math.min(18, width) : 18
     readonly property real workspaceHitCellWidth: 32
     readonly property real trailingHeight: 28
-    readonly property real applicationIconSize: Math.max(
-        12,
-        Math.min(18, trailingHeight - 8)
-    )
-    readonly property real applicationButtonSize: 24
+    readonly property real applicationIconSize: Math.min(18, applicationButtonSize)
+    readonly property real applicationButtonSize: vertical ? Math.min(24, width) : 24
     readonly property real rowHorizontalPadding: 2
     readonly property int transitionDuration: 150
 
@@ -136,45 +134,27 @@ Item {
     }
 
     function revealActiveWorkspaceNow() {
-        if (!root.available || workspaceFlickable.width <= 0)
+        const indicator = activeIndicator;
+        const viewport = vertical ? workspaceFlickable.height : workspaceFlickable.width;
+        if (!available || !indicator || viewport <= 0)
             return;
 
-        const indicator = root.activeIndicator;
-        if (!indicator)
-            return;
-
-        const leftEdge = workspaceRow.x + indicator.x;
-        const rightEdge = leftEdge + indicator.width;
-        const maximumContentX = Math.max(
-            0,
-            workspaceFlickable.contentWidth - workspaceFlickable.width
-        );
-        if (indicator.width >= workspaceFlickable.width) {
-            workspaceFlickable.contentX = Math.max(
-                0,
-                Math.min(maximumContentX, leftEdge)
-            );
-            return;
-        }
-        if (leftEdge < workspaceFlickable.contentX) {
-            workspaceFlickable.contentX = Math.max(
-                0,
-                Math.min(maximumContentX, leftEdge)
-            );
-        } else if (rightEdge > workspaceFlickable.contentX
-                + workspaceFlickable.width) {
-            workspaceFlickable.contentX = Math.min(
-                maximumContentX,
-                rightEdge - workspaceFlickable.width
-            );
-        }
+        const start = vertical ? workspaceRow.y + indicator.y : workspaceRow.x + indicator.x;
+        const length = vertical ? indicator.height : indicator.width;
+        const contentLength = vertical ? workspaceFlickable.contentHeight : workspaceFlickable.contentWidth;
+        const offset = vertical ? workspaceFlickable.contentY : workspaceFlickable.contentX;
+        const target = length >= viewport ? start : Math.min(start, Math.max(offset, start + length - viewport));
+        const bounded = Math.max(0, Math.min(target, contentLength - viewport));
+        if (vertical)
+            workspaceFlickable.contentY = bounded;
+        else
+            workspaceFlickable.contentX = bounded;
     }
 
     objectName: "workspaceSwitcher"
-    implicitWidth: available
-        ? workspaceRow.implicitWidth + rowHorizontalPadding * 2
+    implicitWidth: vertical ? 36 : available ? workspaceRow.layout.length + rowHorizontalPadding * 2
         : unavailableLabel.implicitWidth + 12
-    implicitHeight: 36
+    implicitHeight: vertical && available ? workspaceRow.layout.length + rowHorizontalPadding * 2 : 36
     Accessible.role: Accessible.Grouping
     Accessible.name: outputName.length > 0
         ? qsTr("Workspaces on %1").arg(outputName)
@@ -183,6 +163,13 @@ Item {
 
     onWorkspacesChanged: root.revealActiveWorkspace()
     onWidthChanged: root.revealActiveWorkspace()
+    onHeightChanged: root.revealActiveWorkspace()
+    onVerticalChanged: {
+        workspaceFlickable.cancelFlick();
+        workspaceFlickable.contentX = 0;
+        workspaceFlickable.contentY = 0;
+        root.revealActiveWorkspace();
+    }
     onScrollModeChanged: {
         root.wheelAccumulator = 0;
         root.wheelCoolingDown = false;
@@ -204,72 +191,51 @@ Item {
 
         objectName: "workspaceFlickable"
         anchors.fill: parent
-        contentWidth: workspaceRow.implicitWidth
-            + root.rowHorizontalPadding * 2
-        contentHeight: height
+        contentWidth: root.vertical ? width : workspaceRow.layout.length + root.rowHorizontalPadding * 2
+        contentHeight: root.vertical ? workspaceRow.layout.length + root.rowHorizontalPadding * 2 : height
         clip: true
-        interactive: root.interactive && contentWidth > width
+        interactive: root.interactive && (root.vertical ? contentHeight > height : contentWidth > width)
         boundsBehavior: Flickable.StopAtBounds
-        flickableDirection: Flickable.HorizontalFlick
+        flickableDirection: root.vertical ? Flickable.VerticalFlick : Flickable.HorizontalFlick
 
-        onContentWidthChanged: root.revealActiveWorkspace()
+        onContentWidthChanged: { if (!root.vertical) root.revealActiveWorkspace(); }
+        onContentHeightChanged: { if (root.vertical) root.revealActiveWorkspace(); }
 
         Item {
             id: workspaceRow
 
-            x: root.rowHorizontalPadding
-            y: (parent.height - height) / 2
-            height: parent.height
-            property real spacing: 2
+            x: root.vertical ? 0 : root.rowHorizontalPadding
+            y: root.vertical ? root.rowHorizontalPadding : 0
             property int layoutRevision: 0
-            implicitWidth: {
-                layoutRevision;
-                let width = 0;
-                let visibleCount = 0;
-                for (let index = 0;
-                        index < workspaceRepeater.count; ++index) {
-                    const indicator = workspaceRepeater.itemAt(index);
-                    if (!indicator || indicator.width <= 0)
-                        continue;
-                    if (visibleCount > 0)
-                        width += spacing;
-                    width += indicator.width;
-                    ++visibleCount;
-                }
-                return width;
-            }
 
-            function positionFor(targetIndex) {
-                let position = 0;
-                let visibleCount = 0;
-                for (let index = 0; index < targetIndex; ++index) {
-                    const indicator = workspaceRepeater.itemAt(index);
-                    if (!indicator || indicator.width <= 0)
-                        continue;
-                    if (visibleCount > 0)
-                        position += spacing;
-                    position += indicator.width;
-                    ++visibleCount;
+            // Repeater itemAt() is not a property. Re-evaluate the positions
+            // when delegates are created or moved as well as when their size changes.
+            readonly property var layout: measure(layoutRevision)
+            width: root.vertical ? root.width : layout.length
+            height: root.vertical ? layout.length : root.height
+
+            function measure(revision: int): var {
+                const offsets = [];
+                let end = 0;
+                for (let i = 0; i < workspaceRepeater.count; ++i) {
+                    const item = workspaceRepeater.itemAt(i) as WorkspaceEntry;
+                    const length = item?.alongLength ?? 0;
+                    if (end > 0 && length > 0)
+                        end += 2;
+                    offsets.push(end);
+                    end += length;
                 }
-                if (visibleCount > 0) {
-                    const target = workspaceRepeater.itemAt(targetIndex);
-                    if (target && target.width > 0)
-                        position += spacing;
-                }
-                return position;
+                return { offsets: offsets, length: end };
             }
 
             Repeater {
                 id: workspaceRepeater
-
                 model: root.available ? root.workspaces : []
+                onCountChanged: ++workspaceRow.layoutRevision
 
-                onCountChanged: {
-                    ++workspaceRow.layoutRevision;
-                    root.revealActiveWorkspace();
-                }
+                delegate: WorkspaceEntry {}
 
-                delegate: Item {
+                component WorkspaceEntry: Item {
                     id: workspaceIndicator
 
                     required property var modelData
@@ -318,21 +284,16 @@ Item {
                         && (nameLabel.length > 0
                             || visibleApplications.length > 0
                             || applicationOverflow > 0)
-                    readonly property real trailingContentWidth:
-                        hasTrailingContent
-                            ? workspaceTrailingContent.implicitWidth
-                            : 0
-                    readonly property real targetWidth: validWorkspace
-                        ? root.workspaceHitCellWidth
-                            + (hasTrailingContent
-                                ? trailingContentWidth + 6
-                                : 0)
-                        : 0
+                    readonly property real trailingLength: root.vertical
+                        ? workspaceTrailingContent.implicitHeight : workspaceTrailingContent.implicitWidth
+                    readonly property real targetLength: validWorkspace ? root.workspaceHitCellWidth
+                        + (hasTrailingContent ? trailingLength + 6 : 0) : 0
 
                     function claimActiveIndicator() {
                         if (!workspaceIndicator.validWorkspace)
                             return;
                         root.activeIndicator = workspaceIndicator;
+                        root.revealActiveWorkspaceNow();
                         root.revealActiveWorkspace();
                     }
 
@@ -340,12 +301,12 @@ Item {
                         ? "workspaceIndicator-" + workspaceId
                         : ""
                     visible: validWorkspace
-                    x: {
-                        workspaceRow.layoutRevision;
-                        return workspaceRow.positionFor(index);
-                    }
-                    width: targetWidth
-                    height: root.height
+                    property real alongLength: targetLength
+                    readonly property real offset: workspaceRow.layout.offsets[index] ?? 0
+                    x: root.vertical ? 0 : offset
+                    y: root.vertical ? offset : 0
+                    width: root.vertical ? root.width : alongLength
+                    height: root.vertical ? alongLength : root.height
                     z: 1
 
                     onWorkspaceActiveChanged: {
@@ -356,22 +317,17 @@ Item {
                             root.activeIndicator = null;
                         }
                     }
-                    onWidthChanged: {
-                        ++workspaceRow.layoutRevision;
+                    onAlongLengthChanged: {
                         if (workspaceActive) {
                             root.revealActiveWorkspaceNow();
                             root.revealActiveWorkspace();
                         }
                     }
-                    onXChanged: {
+                    onOffsetChanged: {
                         if (workspaceActive)
                             root.revealActiveWorkspace();
                     }
-                    onIndexChanged: {
-                        ++workspaceRow.layoutRevision;
-                        if (workspaceActive)
-                            root.revealActiveWorkspace();
-                    }
+                    onIndexChanged: ++workspaceRow.layoutRevision
 
                     Component.onCompleted: {
                         ++workspaceRow.layoutRevision;
@@ -459,11 +415,13 @@ Item {
                     Rectangle {
                         id: workspaceTrailingInteraction
 
-                        anchors.verticalCenter: parent.verticalCenter
-                        x: root.workspaceHitCellWidth - 2
-                        width: Math.max(0, parent.width - x)
-                        height: root.trailingHeight
-                        radius: height / 2
+                        x: root.vertical ? (parent.width - width) / 2 : root.workspaceHitCellWidth - 2
+                        y: root.vertical ? root.workspaceHitCellWidth - 2 : (parent.height - height) / 2
+                        width: root.vertical ? Math.min(parent.width, root.trailingHeight)
+                            : Math.max(0, parent.width - root.workspaceHitCellWidth + 2)
+                        height: root.vertical ? Math.max(0, parent.height - root.workspaceHitCellWidth + 2)
+                            : root.trailingHeight
+                        radius: Math.min(width, height) / 2
                         visible: workspaceIndicator.hasTrailingContent
                             && (workspaceButton.hovered
                                 || workspaceButton.down)
@@ -490,8 +448,8 @@ Item {
                             ? "workspaceCircle-"
                                 + workspaceIndicator.workspaceId
                             : ""
-                        anchors.verticalCenter: parent.verticalCenter
-                        x: (root.workspaceHitCellWidth - width) / 2
+                        x: ((root.vertical ? parent.width : root.workspaceHitCellWidth) - width) / 2
+                        y: ((root.vertical ? root.workspaceHitCellWidth : parent.height) - height) / 2
                         width: workspaceIndicator.workspaceActive
                             ? root.activeCircleSize
                             : root.inactiveCircleSize
@@ -675,11 +633,13 @@ Item {
                         }
                     }
 
-                    Row {
+                    Grid {
                         id: workspaceTrailingContent
 
-                        x: root.workspaceHitCellWidth + 2
-                        anchors.verticalCenter: parent.verticalCenter
+                        x: root.vertical ? (parent.width - width) / 2 : root.workspaceHitCellWidth + 2
+                        y: root.vertical ? root.workspaceHitCellWidth + 2 : (parent.height - height) / 2
+                        columns: root.vertical ? 1 : workspaceIndicator.visibleApplications.length + 2
+                        horizontalItemAlignment: root.vertical ? Grid.AlignHCenter : Grid.AlignLeft
                         spacing: 5
                         visible: workspaceIndicator.hasTrailingContent
                         z: 3
@@ -691,7 +651,7 @@ Item {
                                     + workspaceIndicator.workspaceId
                                 : ""
                             visible: workspaceIndicator.nameLabel.length > 0
-                            width: Math.min(implicitWidth, 88)
+                            width: Math.min(implicitWidth, root.vertical ? Math.max(0, root.width - 4) : 88)
                             text: workspaceIndicator.nameLabel
                             color: workspaceIndicator.workspaceActive
                                 ? root.strongTextColor
@@ -984,8 +944,8 @@ Item {
                             ? "workspaceFocusRing-"
                                 + workspaceIndicator.workspaceId
                             : ""
-                        anchors.verticalCenter: parent.verticalCenter
-                        x: (root.workspaceHitCellWidth - width) / 2
+                        x: ((root.vertical ? parent.width : root.workspaceHitCellWidth) - width) / 2
+                        y: ((root.vertical ? root.workspaceHitCellWidth : parent.height) - height) / 2
                         visible: workspaceButton.activeFocus
                         width: workspaceCircle.width + 4
                         height: width
@@ -1006,13 +966,9 @@ Item {
                         }
                     }
 
-                    Behavior on width {
+                    Behavior on alongLength {
                         enabled: root.animationsEnabled
-
-                        NumberAnimation {
-                            duration: root.transitionDuration
-                            easing.type: Easing.OutCubic
-                        }
+                        NumberAnimation { duration: root.transitionDuration; easing.type: Easing.OutCubic }
                     }
                 }
             }
@@ -1059,13 +1015,13 @@ Item {
         objectName: "workspaceUnavailableLabel"
         anchors.centerIn: parent
         visible: !root.available
-        text: qsTr("Workspaces unavailable")
+        text: root.vertical ? "—" : qsTr("Workspaces unavailable")
         color: root.mutedTextColor
         font.pixelSize: 11
         Accessible.role: Accessible.StaticText
         Accessible.name: root.outputName.length > 0
             ? qsTr("Workspaces unavailable on %1").arg(root.outputName)
-            : text
+            : qsTr("Workspaces unavailable")
         Accessible.ignored: !root.interactive
 
         Behavior on color {
