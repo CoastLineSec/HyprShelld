@@ -803,6 +803,75 @@ private slots:
     QVERIFY(!client.dockEnabled());
   }
 
+  void standaloneDockOutputPersistsAndResetsIndependentlyFromBar() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    HyprShelld::ConfigClient peer(bus_, nullptr);
+    QTRY_VERIFY(client.standaloneDockOutputSupported() && peer.standaloneDockOutputSupported());
+    QVERIFY(client.standaloneDockOutput().isEmpty());
+    const auto bar = QStringLiteral("eDP-1");
+    const auto dock = QStringLiteral("HDMI-A-1");
+    client.setStandaloneBarOutput(bar);
+    QTRY_VERIFY(!client.busy());
+    QSignalSpy changed(&peer, &HyprShelld::ConfigClient::standaloneDockOutputChanged);
+    client.setStandaloneDockOutput(dock);
+    QTRY_VERIFY(!client.busy());
+    QTRY_COMPARE(peer.standaloneDockOutput(), dock);
+    QCOMPARE(peer.standaloneBarOutput(), bar);
+    client.setStandaloneDockOutput(QStringLiteral("HDMI/A"));
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidStandaloneDockOutput"));
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("standalone-dock-output"));
+    client.setStandaloneDockOutput(dock);
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.revision(), 2ULL);
+    QCOMPARE(changed.count(), 1);
+    stopService();
+    QTRY_VERIFY(!client.standaloneDockOutputSupported() && !peer.standaloneDockOutputSupported());
+    QCOMPARE(client.standaloneDockOutput(), dock);
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(client.standaloneDockOutputSupported() && peer.standaloneDockOutputSupported());
+    QCOMPARE(client.standaloneDockOutput(), dock);
+    client.setStandaloneDockOutput(QString());
+    QTRY_VERIFY(!client.busy());
+    QTRY_VERIFY(peer.standaloneDockOutput().isEmpty());
+    QCOMPARE(peer.standaloneBarOutput(), bar);
+    QCOMPARE(client.revision(), 3ULL);
+    QCOMPARE(changed.count(), 2);
+  }
+
+  void olderAuthorityClearsTheDockFilterAndKeepsTheBarFilter() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.standaloneDockOutputSupported());
+    client.setStandaloneBarOutput(QStringLiteral("eDP-1"));
+    QTRY_VERIFY(!client.busy());
+    client.setStandaloneDockOutput(QStringLiteral("DP-1"));
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.standaloneDockOutput(), QStringLiteral("DP-1"));
+    QDBusInterface properties(busName, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"), bus_);
+    const QDBusReply<QVariantMap> snapshot = properties.call(QStringLiteral("GetAll"), interfaceName);
+    QVERIFY(snapshot.isValid());
+    auto previous = snapshot.value();
+    previous.remove(QStringLiteral("StandaloneDockOutput"));
+    stopService();
+    QTRY_VERIFY(!client.available());
+    LegacyTimePropertiesFixture fixture(bus_, previous);
+    QVERIFY(fixture.start());
+    QTRY_VERIFY(client.available());
+    QVERIFY(!client.standaloneDockOutputSupported());
+    QVERIFY(client.standaloneDockOutput().isEmpty());
+    QVERIFY(client.standaloneBarOutputSupported());
+    QCOMPARE(client.standaloneBarOutput(), QStringLiteral("eDP-1"));
+    client.setStandaloneDockOutput(QStringLiteral("DP-2"));
+    QVERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"));
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("standalone-dock-output"));
+    QCOMPARE(fixture.unexpectedCalls, 0);
+  }
+
   void standaloneBarOutputPersistsAcrossConfigdRestart() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -990,7 +1059,7 @@ private slots:
                            QStringLiteral("DockPinnedDesktopId"), QStringLiteral("DockPinnedDesktopIds"),
                            QStringLiteral("DockPinDropSupported"), QStringLiteral("MaximumDockPins"),
                            QStringLiteral("DockPins"), QStringLiteral("DockIconSize"), QStringLiteral("DockItemSpacing"),
-                           QStringLiteral("StandaloneBarOutput"),
+                           QStringLiteral("StandaloneBarOutput"), QStringLiteral("StandaloneDockOutput"),
                            QStringLiteral("DockEnabled"), QStringLiteral("ConnectedFrameEnabled"),
                            QStringLiteral("FrameRailThickness"), QStringLiteral("FrameInnerRadius")})
       oldProperties.remove(key);
@@ -1087,6 +1156,10 @@ private slots:
     QTest::newRow("dock-pin-path") << QVariantMap{{"DockPinnedDesktopId", "/tmp/mail.desktop"}, {"Revision", qulonglong(1)}};
     QTest::newRow("dock-pin-no-revision") << QVariantMap{{"DockPinnedDesktopId", "mail.desktop"}};
     QTest::newRow("dock-pin-reused-revision") << QVariantMap{{"DockPinnedDesktopId", "mail.desktop"}, {"Revision", qulonglong(0)}};
+    QTest::newRow("standalone-dock-wrong-type") << QVariantMap{{"StandaloneDockOutput", true}, {"Revision", qulonglong(1)}};
+    QTest::newRow("standalone-dock-invalid") << QVariantMap{{"StandaloneDockOutput", "DP/2"}, {"Revision", qulonglong(1)}};
+    QTest::newRow("standalone-dock-no-revision") << QVariantMap{{"StandaloneDockOutput", "DP-2"}};
+    QTest::newRow("standalone-dock-reused-revision") << QVariantMap{{"StandaloneDockOutput", "DP-2"}, {"Revision", qulonglong(0)}};
     QTest::newRow("standalone-output-wrong-type") << QVariantMap{{"StandaloneBarOutput", true}, {"Revision", qulonglong(1)}};
     QTest::newRow("standalone-output-invalid") << QVariantMap{{"StandaloneBarOutput", "DP/2"}, {"Revision", qulonglong(1)}};
     QTest::newRow("standalone-output-no-revision") << QVariantMap{{"StandaloneBarOutput", "DP-2"}};
@@ -1112,6 +1185,7 @@ private slots:
     QVERIFY(!client.timeShowSeconds());
     QCOMPARE(client.dockIconSize(), 42U);
     QCOMPARE(client.lockLoginSettings(), layout);
+    QVERIFY(client.standaloneDockOutput().isEmpty());
     QCOMPARE(client.dockItemSpacing(), 8U);
     QVERIFY(client.standaloneBarOutput().isEmpty());
     QCOMPARE(client.frameRailThickness(), 16U);

@@ -270,6 +270,9 @@ private slots:
             QStringLiteral("property=StandaloneBarOutput:s:read"),
             QStringLiteral("annotation=property:StandaloneBarOutput:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=StandaloneDockOutput:s:read"),
+            QStringLiteral("annotation=property:StandaloneDockOutput:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
             QStringLiteral("property=BarAttachmentMode:s:read"),
             QStringLiteral("annotation=property:BarAttachmentMode:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
@@ -578,6 +581,9 @@ private slots:
             QStringLiteral("method=SetStandaloneBarOutput"),
             QStringLiteral("arg=method:SetStandaloneBarOutput:output:s:in"),
             QStringLiteral("arg=method:SetStandaloneBarOutput:revision:t:out"),
+            QStringLiteral("method=SetStandaloneDockOutput"),
+            QStringLiteral("arg=method:SetStandaloneDockOutput:output:s:in"),
+            QStringLiteral("arg=method:SetStandaloneDockOutput:revision:t:out"),
             QStringLiteral("method=SetBarAttachmentMode"),
             QStringLiteral("arg=method:SetBarAttachmentMode:mode:s:in"),
             QStringLiteral("arg=method:SetBarAttachmentMode:revision:t:out"),

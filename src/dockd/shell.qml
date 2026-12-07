@@ -12,15 +12,26 @@ import HyprShelld.Dock
 import HyprShelld.UI
 
 ShellRoot {
+    id: root
+
     Binding { target: ShellTheme; property: "appearanceProvider"; value: ConfigClient }
     Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
+
+    // Wait for the initial read before reserving any output.
+    readonly property var dockScreens: {
+        if (ConfigClient.initialSnapshotPending)
+            return [];
+        if (ConfigClient.connectedFrameEnabled || !ConfigClient.standaloneDockOutput)
+            return Quickshell.screens;
+        return Quickshell.screens.filter(screen => screen.name === ConfigClient.standaloneDockOutput);
+    }
 
     DockApplications { id: dockApps }
 
     DockPinMenu { id: menu; applications: dockApps }
 
     Variants {
-        model: Quickshell.screens
+        model: root.dockScreens
 
         DockSurface { applications: dockApps; pinMenu: menu }
     }

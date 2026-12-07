@@ -133,6 +133,7 @@ QStringList ConfigService::dockPins() const { return state_.dockPinnedDesktopIds
 QStringList ConfigService::dockPinnedDesktopIds() const { return state_.dockPinnedDesktopIds.mid(0, 2); }
 QString ConfigService::dockPinnedDesktopId() const { return state_.dockPinnedDesktopIds.value(0); }
 QString ConfigService::standaloneBarOutput() const { return state_.standaloneBarOutput; }
+QString ConfigService::standaloneDockOutput() const { return state_.standaloneDockOutput; }
 QString ConfigService::barAttachmentMode() const { return state_.barAttachmentMode; }
 
 bool ConfigService::shellBorderEnabled() const {
@@ -647,6 +648,17 @@ qulonglong ConfigService::SetStandaloneBarOutput(const QString &output) {
   }
   auto next = state_;
   next.standaloneBarOutput = output;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::SetStandaloneDockOutput(const QString &output) {
+  if (!output.isEmpty() && !WallpaperSettings::isValidConnector(output)) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidStandaloneDockOutput"),
+                QStringLiteral("Standalone dock output must be empty or a display connector name"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.standaloneDockOutput = output;
   return persistSharedPreferences(std::move(next));
 }
 
@@ -1887,6 +1899,9 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   }
   if (state_.standaloneBarOutput != previous.standaloneBarOutput) {
     changed.insert(QStringLiteral("StandaloneBarOutput"), state_.standaloneBarOutput);
+  }
+  if (state_.standaloneDockOutput != previous.standaloneDockOutput) {
+    changed.insert(QStringLiteral("StandaloneDockOutput"), state_.standaloneDockOutput);
   }
   if (state_.barAttachmentMode != previous.barAttachmentMode) {
     changed.insert(QStringLiteral("BarAttachmentMode"), state_.barAttachmentMode);

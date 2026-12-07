@@ -3989,7 +3989,7 @@ TestCase {
         toggle.click();
         compare(requests, [true, true]);
         compare(preview.visible, true);
-        compare(preview.width, 29);
+        tryCompare(preview, "width", 29);
         compare(preview.height, 29);
         compare(preview.anchors.bottomMargin, 4);
         compare(preview.radius, 8);
@@ -4183,7 +4183,7 @@ TestCase {
         choose(add, editor);
         compare(actions, [["add", editor.desktopId]]);
         compare(add.currentIndex, -1);
-        compare(preview.width, 29); // Until Configd confirms the change.
+        tryCompare(preview, "width", 29); // Until Configd confirms the change.
 
         page.dockPins = [editor];
         add = control("dockPinPicker");
@@ -4761,6 +4761,91 @@ TestCase {
         compare(barFrame.x, 12);
         compare(outline.visible, false);
         compare(page.barAttachmentMode, "automatic");
+    }
+
+    function test_standaloneDockOutputSelection() {
+        const window = createTemporaryObject(dockPageComponent, this);
+        const page = window.page;
+        page.connectedOutputNames = ["DP-1", "HDMI-A-1"];
+        page.previewOutputName = "DP-1";
+        page.standaloneBarOutput = "DP-1";
+        page.dockEnabled = true;
+        const choice = findChild(page, "standaloneDockOutputPicker");
+        const reset = findChild(page, "resetStandaloneDockOutput");
+        const dock = findChild(page, "dockPreviewSurface");
+        const bar = findChild(page, "layoutPreviewBar");
+        const saves = [];
+        page.standaloneDockOutputRequested.connect(output => saves.push(output));
+        compare(choice.currentText, "All displays");
+        compare(choice.Accessible.name, "Standalone dock display");
+        verify(!choice.enabled);
+        verify(!reset.enabled);
+        verify(findChild(page, "showDockSwitch").enabled);
+
+        page.standaloneDockOutputSupported = true;
+        const target = choice.indexOfValue("HDMI-A-1");
+        verify(target > 0);
+        choice.currentIndex = target;
+        choice.activated(target);
+        compare(saves, ["HDMI-A-1"]);
+        compare(choice.currentText, "All displays");
+        verify(dock.visible);
+        page.standaloneDockOutput = "HDMI-A-1";
+        compare(choice.currentText, "HDMI-A-1");
+        verify(!dock.visible && bar.visible);
+        verify(reset.enabled);
+        page.previewOutputName = "HDMI-A-1";
+        verify(dock.visible && !bar.visible);
+
+        choice.popup.open();
+        tryCompare(choice.popup, "visible", true);
+        page.connectedOutputNames = ["DP-1"];
+        tryCompare(choice.popup, "visible", false);
+        page.previewOutputName = "DP-1";
+        compare(choice.currentText, "HDMI-A-1 (disconnected)");
+        verify(!dock.visible && bar.visible);
+        page.connectedFrameEnabled = true;
+        verify(dock.visible && bar.visible);
+        page.framePage = true;
+        verify(!choice.visible);
+        page.framePage = false;
+        page.connectedFrameEnabled = false;
+        verify(!dock.visible);
+        page.connectedOutputNames = ["HDMI-A-1", "DP-1"];
+        compare(choice.currentText, "HDMI-A-1");
+        compare(saves, ["HDMI-A-1"]);
+        page.busy = true;
+        verify(!choice.enabled && !reset.enabled);
+        page.busy = false;
+        page.serviceAvailable = false;
+        verify(!choice.enabled && !reset.enabled);
+        page.serviceAvailable = true;
+        reset.click();
+        compare(saves, ["HDMI-A-1", ""]);
+        page.standaloneDockOutput = "";
+        verify(dock.visible);
+        verify(!reset.enabled);
+    }
+
+    function test_barAndDockAssignedToDifferentOutputs() {
+        const page = createTemporaryObject(pageComponent, this.Window.window.contentItem, {
+            standaloneBarOutput: "DP-1", standaloneDockOutput: "HDMI-A-1",
+            previewOutputName: "DP-1", dockVisible: true, dockEnabled: true
+        });
+        const bar = findChild(page, "previewBarFrame");
+        const dock = findChild(page, "dockPreviewSurface");
+        const preview = findChild(page, "barPreview");
+        const layouts = findChild(page, "barPreviewLayout");
+        verify(bar.visible && !dock.visible);
+        verify(preview.sampleAvailable);
+        preview.sampleOpen = true;
+        page.standaloneDockOutput = "DP-1";
+        verify(dock.visible && !preview.sampleAvailable && !preview.sampleOpen);
+        page.standaloneDockOutput = "HDMI-A-1";
+        page.previewOutputName = "HDMI-A-1";
+        verify(dock.visible && !bar.visible);
+        layouts.currentIndex = layouts.indexOfValue("frame");
+        verify(bar.visible && dock.visible);
     }
 
     function test_standaloneBarOutputSelection() {

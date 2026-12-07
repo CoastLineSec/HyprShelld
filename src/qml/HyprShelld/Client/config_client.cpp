@@ -223,6 +223,10 @@ QString ConfigClient::standaloneBarOutput() const { return standaloneBarOutput_;
 bool ConfigClient::standaloneBarOutputSupported() const {
   return available_ && standaloneBarOutputSupported_;
 }
+QString ConfigClient::standaloneDockOutput() const { return standaloneDockOutput_; }
+bool ConfigClient::standaloneDockOutputSupported() const {
+  return available_ && standaloneDockOutputSupported_;
+}
 QString ConfigClient::barAttachmentMode() const { return barAttachmentMode_; }
 bool ConfigClient::barAttachmentModeSupported() const {
   return available_ && barAttachmentModeSupported_;
@@ -687,6 +691,15 @@ void ConfigClient::setStandaloneBarOutput(const QString &output) {
     return;
   }
   beginMutation(interface_->SetStandaloneBarOutput(output), QStringLiteral("standalone-bar-output"));
+}
+
+void ConfigClient::setStandaloneDockOutput(const QString &output) {
+  if (!standaloneDockOutputSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Dock display selection is unavailable"), QStringLiteral("standalone-dock-output"));
+    return;
+  }
+  beginMutation(interface_->SetStandaloneDockOutput(output), QStringLiteral("standalone-dock-output"));
 }
 
 void ConfigClient::setBarAttachmentMode(const QString &mode) {
@@ -1595,6 +1608,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
        properties.contains(QStringLiteral("DockPinnedDesktopIds")) ||
        properties.contains(QStringLiteral("DockPinnedDesktopId")) ||
        properties.contains(QStringLiteral("StandaloneBarOutput")) ||
+       properties.contains(QStringLiteral("StandaloneDockOutput")) ||
        properties.contains(QStringLiteral("BarAttachmentMode")) ||
        sharedBorderSupplied || sharedSpacingSupplied ||
        properties.contains(QStringLiteral("AppearanceMode")) ||
@@ -1762,17 +1776,29 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if (nextDockPinsSupported && (!nextDockPinSupported ||
       nextDockPins.value(0) != (hasPin ? pin->toString() : dockPinnedDesktopId())))
     return false;
+  const auto readStandaloneOutput = [&](const QString &key, QString &output, bool &supported) {
+    const auto property = properties.constFind(key);
+    if (property != properties.cend()) {
+      if (property->metaType().id() != QMetaType::QString)
+        return false;
+      const auto connector = property->toString();
+      if (!connector.isEmpty() && !WallpaperSettings::isValidConnector(connector))
+        return false;
+      output = connector;
+      supported = true;
+    } else if (requireComplete) {
+      output.clear();
+      supported = false;
+    }
+    return true;
+  };
   auto nextStandaloneBarOutput = standaloneBarOutput_;
   auto nextStandaloneBarOutputSupported = standaloneBarOutputSupported_;
-  const auto output = properties.constFind(QStringLiteral("StandaloneBarOutput"));
-  if (output != properties.cend()) {
-    if (output->metaType().id() != QMetaType::QString ||
-        (!output->toString().isEmpty() && !WallpaperSettings::isValidConnector(output->toString()))) return false;
-    nextStandaloneBarOutput = output->toString();
-    nextStandaloneBarOutputSupported = true;
-  } else if (requireComplete) {
-    nextStandaloneBarOutput.clear();
-    nextStandaloneBarOutputSupported = false;
+  auto nextStandaloneDockOutput = standaloneDockOutput_;
+  auto nextStandaloneDockOutputSupported = standaloneDockOutputSupported_;
+  if (!readStandaloneOutput(QStringLiteral("StandaloneBarOutput"), nextStandaloneBarOutput, nextStandaloneBarOutputSupported) ||
+      !readStandaloneOutput(QStringLiteral("StandaloneDockOutput"), nextStandaloneDockOutput, nextStandaloneDockOutputSupported)) {
+    return false;
   }
   auto nextBarAttachmentMode = barAttachmentMode_;
   auto nextBarAttachmentModeSupported = barAttachmentModeSupported_;
@@ -2415,6 +2441,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   const bool dockPinSupportUpdated = nextDockPinSupported != dockPinSupported_;
   const bool barOutputChanged = nextStandaloneBarOutput != standaloneBarOutput_;
   const bool barOutputSupportChanged = nextStandaloneBarOutputSupported != standaloneBarOutputSupported_;
+  const bool dockOutputChanged = nextStandaloneDockOutput != standaloneDockOutput_;
+  const bool dockOutputSupportChanged = nextStandaloneDockOutputSupported != standaloneDockOutputSupported_;
   const bool attachmentChanged = nextBarAttachmentMode != barAttachmentMode_;
   const bool attachmentSupportChanged = nextBarAttachmentModeSupported != barAttachmentModeSupported_;
   const auto typographyValueChanged = nextFontFamily != fontFamily_ || nextIconTheme != iconTheme_;
@@ -2537,6 +2565,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
          (dockPinSupported_ && nextDockPinSupported && dockPinChanged) ||
          (dockPinsSupported_ && nextDockPinsSupported && dockPinsChanged) ||
          (standaloneBarOutputSupported_ && nextStandaloneBarOutputSupported && barOutputChanged) ||
+         (standaloneDockOutputSupported_ && nextStandaloneDockOutputSupported && dockOutputChanged) ||
          (barAttachmentModeSupported_ && nextBarAttachmentModeSupported && attachmentChanged) ||
          appearanceModeChanged || appearanceAutomationChanged ||
          nightLightChanged || launcherFavoritesChanged ||
@@ -2575,6 +2604,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   dockPinSupported_ = nextDockPinSupported;
   standaloneBarOutput_ = nextStandaloneBarOutput;
   standaloneBarOutputSupported_ = nextStandaloneBarOutputSupported;
+  standaloneDockOutput_ = nextStandaloneDockOutput;
+  standaloneDockOutputSupported_ = nextStandaloneDockOutputSupported;
   barAttachmentMode_ = nextBarAttachmentMode;
   barAttachmentModeSupported_ = nextBarAttachmentModeSupported;
   fontFamily_ = nextFontFamily;
@@ -2696,6 +2727,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
     emit dockPinCapabilitiesChanged();
   if (barOutputChanged) emit standaloneBarOutputChanged();
   if (barOutputSupportChanged && available_) emit standaloneBarOutputSupportChanged();
+  if (dockOutputChanged) emit standaloneDockOutputChanged();
+  if (dockOutputSupportChanged && available_) emit standaloneDockOutputSupportChanged();
   if (attachmentChanged) emit barAttachmentModeChanged();
   if (attachmentSupportChanged && available_) emit barAttachmentModeSupportChanged();
   if (barHeightChanged) {
@@ -2869,6 +2902,7 @@ void ConfigClient::setAvailable(bool available) {
   if (dockPinsSupported_) emit dockPinsSupportChanged();
   if (dockPinSupported_ || dockPinsSupported_) emit dockPinCapabilitiesChanged();
   if (standaloneBarOutputSupported_) emit standaloneBarOutputSupportChanged();
+  if (standaloneDockOutputSupported_) emit standaloneDockOutputSupportChanged();
   if (barAttachmentModeSupported_) emit barAttachmentModeSupportChanged();
 
   if (available_) {

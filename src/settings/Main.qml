@@ -2578,6 +2578,7 @@ ApplicationWindow {
                     barAttachmentMode: ConfigClient.barAttachmentMode
                     barAttachmentModeSupported: ConfigClient.barAttachmentModeSupported
                     standaloneBarOutput: ConfigClient.standaloneBarOutput
+                    standaloneDockOutput: ConfigClient.standaloneDockOutput
                     standaloneBarOutputSupported: ConfigClient.standaloneBarOutputSupported
                     onStandaloneBarOutputRequested: output => ConfigClient.setStandaloneBarOutput(output)
                     barHeight: ConfigClient.barHeight
@@ -3603,6 +3604,12 @@ ApplicationWindow {
 
                 DesktopLayoutSettingsPage {
                     framePage: root.currentPage === "frame"
+                    standaloneBarOutput: ConfigClient.standaloneBarOutput
+                    standaloneDockOutput: ConfigClient.standaloneDockOutput
+                    standaloneDockOutputSupported: ConfigClient.standaloneDockOutputSupported
+                    standaloneDockOutputError: ConfigClient.lastErrorOperation === "standalone-dock-output"
+                        ? ConfigClient.lastErrorMessage : ""
+                    onStandaloneDockOutputRequested: output => ConfigClient.setStandaloneDockOutput(output)
                     dockIconSizeSupported: ConfigClient.dockIconSizeSupported
                     minimumDockIconSize: ConfigClient.minimumDockIconSize
                     maximumDockIconSize: ConfigClient.maximumDockIconSize

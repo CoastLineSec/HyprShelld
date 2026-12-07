@@ -22,6 +22,11 @@ PanelWindow { // qmllint disable uncreatable-type
     required property DockApplications applications
     required property DockPinMenu pinMenu
 
+    Component.onDestruction: {
+        if (root.pinMenu?.sourceDock === root)
+            root.pinMenu.dismiss();
+    }
+
     function canActivate(app): bool {
         return app.windows.length > 0 || (DockSettingsLauncher.available && !DockSettingsLauncher.busy);
     }

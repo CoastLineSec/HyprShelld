@@ -9,6 +9,13 @@ Page {
     id: root
 
     required property bool framePage
+    property string standaloneDockOutput: ""
+    property string standaloneBarOutput: ""
+    property bool standaloneDockOutputSupported: false
+    property string standaloneDockOutputError: ""
+    property string previewOutputName: Screen.name
+    property alias connectedOutputNames: dockOutputPicker.connectedOutputNames
+    signal standaloneDockOutputRequested(string output)
     required property bool dockEnabled
     required property bool connectedFrameEnabled
     required property int railThickness
@@ -114,7 +121,13 @@ Page {
             Label {
                 Layout.topMargin: root.viewportHeight < 540 ? Math.min(12, root.contentTopMargin) : root.contentTopMargin
                 Layout.leftMargin: 24
-                text: root.framePage ? qsTr("Frame") : qsTr("Dock")
+                Layout.rightMargin: 24
+                Layout.maximumWidth: Math.max(0, headerContents.width - 48)
+                readonly property string title: root.framePage ? qsTr("Frame") : qsTr("Dock")
+                text: !root.connectedFrameEnabled && root.previewOutputName
+                    && (root.standaloneDockOutput || root.standaloneBarOutput)
+                    ? qsTr("%1 · Preview on %2").arg(title).arg(root.previewOutputName) : title
+                elide: Text.ElideRight
                 color: ShellTheme.onSurface
                 font.pixelSize: 28
                 font.weight: Font.DemiBold
@@ -133,18 +146,25 @@ Page {
                 color: Qt.tint(ShellTheme.well, Qt.rgba(ShellTheme.primary.r,
                     ShellTheme.primary.g, ShellTheme.primary.b, 0.18))
                 clip: true
-                readonly property bool showDock: root.dockVisible
-                    || (!root.framePage && (iconSizeEditor.previewing || spacingEditor.previewing))
+                readonly property bool showBar: root.connectedFrameEnabled || !root.standaloneBarOutput
+                    || root.standaloneBarOutput === root.previewOutputName
+                readonly property bool showDock: (root.connectedFrameEnabled || !root.standaloneDockOutput
+                    || root.standaloneDockOutput === root.previewOutputName)
+                    && (root.dockVisible || (!root.framePage && (iconSizeEditor.previewing || spacingEditor.previewing)))
                 Accessible.role: Accessible.Graphic
+                Accessible.description: root.previewOutputName
+                    ? qsTr("Preview for %1").arg(root.previewOutputName) : ""
                 Accessible.name: root.connectedFrameEnabled
                     ? (preview.showDock ? qsTr("Desktop preview with the bar and dock joined to the frame")
                                         : qsTr("Desktop preview with the bar joined to the frame"))
-                    : (preview.showDock ? qsTr("Desktop preview with a bar and a separate bottom dock")
-                                        : qsTr("Desktop preview with the bar only"))
+                    : preview.showBar ? (preview.showDock ? qsTr("Desktop preview with a bar and a separate bottom dock")
+                                                         : qsTr("Desktop preview with the bar only"))
+                    : preview.showDock ? qsTr("Desktop preview with the dock only") : qsTr("Desktop preview")
 
                 Bar {
                     id: previewBar
                     objectName: "layoutPreviewBar"
+                    visible: preview.showBar
                     readonly property real inset: attachedToTopEdge ? 0 : root.outerSpacing * preview.desktopScale
                     x: inset
                     y: inset
@@ -173,7 +193,7 @@ Page {
                     dockItemSpacing: root.framePage ? root.dockItemSpacing : spacingEditor.previewValue
                     dockPins: root.dockPins
                     desktopScale: preview.desktopScale
-                    renderedBarHeight: previewBar.implicitHeight
+                    renderedBarHeight: preview.showBar ? previewBar.implicitHeight : 0
                     borderWidth: root.borderWidth
                     cornerRadius: root.cornerRadius
                 }
@@ -260,13 +280,54 @@ Page {
                             : !root.preferenceSupported
                                 ? qsTr("Update the configuration service to change this preference.")
                                 : root.framePage ? qsTr("Join the bar and any visible dock around each display.")
-                                                 : qsTr("Place the dock at the bottom of each display.")
+                                                 : qsTr("Show the dock at the bottom of the screen.")
                     }
 
                     Label {
                         Layout.fillWidth: true
                         visible: root.errorText.length > 0
                         text: root.errorText
+                        textFormat: Text.PlainText
+                        color: ShellTheme.error
+                        wrapMode: Text.Wrap
+                        Accessible.role: Accessible.AlertMessage
+                    }
+
+                    Label {
+                        id: dockOutputLabel
+                        visible: !root.framePage
+                        Layout.fillWidth: true
+                        Layout.topMargin: 8
+                        text: qsTr("Standalone dock display")
+                        color: ShellTheme.onSurface
+                        Accessible.role: Accessible.Heading
+                    }
+                    StandaloneOutputPicker {
+                        id: dockOutputPicker
+                        visible: !root.framePage
+                        Layout.fillWidth: true
+                        pickerName: "standaloneDockOutputPicker"
+                        resetName: "resetStandaloneDockOutput"
+                        label: dockOutputLabel.text
+                        resetLabel: qsTr("Reset standalone dock to all displays")
+                        savedOutput: root.standaloneDockOutput
+                        enabled: root.serviceAvailable && root.standaloneDockOutputSupported && !root.busy
+                        onOutputRequested: output => root.standaloneDockOutputRequested(output)
+                        onKeyboardFocusRequested: control => scroll.revealControl(control)
+                    }
+                    Label {
+                        visible: !root.framePage
+                        Layout.fillWidth: true
+                        text: root.serviceAvailable && !root.standaloneDockOutputSupported
+                            ? qsTr("Update the configuration service to choose a dock display.")
+                            : qsTr("Choose where the dock appears when the connected frame is off.")
+                        wrapMode: Text.Wrap
+                        color: ShellTheme.onSurfaceMuted
+                    }
+                    Label {
+                        visible: !root.framePage && root.standaloneDockOutputError.length > 0
+                        Layout.fillWidth: true
+                        text: root.standaloneDockOutputError
                         textFormat: Text.PlainText
                         color: ShellTheme.error
                         wrapMode: Text.Wrap

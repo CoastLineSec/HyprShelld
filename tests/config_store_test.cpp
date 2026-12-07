@@ -28,7 +28,7 @@ using HyprShelld::SearchFilesystemRoots;
 
 namespace {
 
-constexpr int currentConfigFormatVersion = 30;
+constexpr int currentConfigFormatVersion = 31;
 
 ConfigPaths pathsFor(const QString &root) {
   return {
@@ -366,7 +366,46 @@ private slots:
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
   }
 
-  void invalidStandaloneBarOutputPreservesSelectedConnector() {
+  void version30DefaultsDockToAllDisplaysAndPreservesOtherPreferences() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    const auto initial = store.load();
+    QVERIFY(initial.success);
+    auto saved = initial.state;
+    saved.standaloneBarOutput = QStringLiteral("eDP-1");
+    saved.dockEnabled = true;
+    saved.connectedFrameEnabled = true;
+    saved.dockItemSpacing = 0;
+    saved.dockIconSize = 64;
+    saved.dockPinnedDesktopIds = {QStringLiteral("mail.desktop"), QStringLiteral("files.desktop")};
+    saved.revision = 9007199254740993ULL;
+    QString error;
+    QVERIFY2(store.persist(initial.state, saved, std::nullopt, error), qPrintable(error));
+    auto old = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    old.insert(QStringLiteral("formatVersion"), 30);
+    old.remove(QStringLiteral("standaloneDockOutput"));
+    const auto bytes = QJsonDocument(old).toJson();
+    QVERIFY(writeFile(paths.activeFile, bytes));
+    QVERIFY(writeFile(paths.recoveryFile, bytes));
+    const auto migrated = store.load();
+    QVERIFY2(migrated.success, qPrintable(migrated.error));
+    QCOMPARE(migrated.state, saved);
+    const auto canonical = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    QCOMPARE(canonical.value(QStringLiteral("standaloneDockOutput")), QJsonValue(QString()));
+    QCOMPARE(canonical.value(QStringLiteral("formatVersion")), QJsonValue(currentConfigFormatVersion));
+    QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+  }
+
+  void invalidStandaloneOutputPreservesBothSelectedConnectors_data() {
+    QTest::addColumn<bool>("dock");
+    QTest::newRow("bar") << false;
+    QTest::newRow("dock") << true;
+  }
+
+  void invalidStandaloneOutputPreservesBothSelectedConnectors() {
+    QFETCH(bool, dock);
+    const auto property = dock ? QStringLiteral("standaloneDockOutput") : QStringLiteral("standaloneBarOutput");
     QTemporaryDir directory;
     const auto paths = pathsFor(directory.path());
     const ConfigStore store(paths);
@@ -374,6 +413,7 @@ private slots:
     QVERIFY(initial.success);
     auto saved = initial.state;
     saved.standaloneBarOutput = QStringLiteral("DP-3");
+    saved.standaloneDockOutput = QStringLiteral("HDMI-A-1");
     ++saved.revision;
     QString error;
     QVERIFY2(store.persist(initial.state, saved, std::nullopt, error), qPrintable(error));
@@ -382,14 +422,15 @@ private slots:
                                           QJsonValue(QJsonValue::Undefined)};
     for (const auto &invalid : invalidValues) {
       auto object = QJsonDocument::fromJson(good).object();
-      object.insert(QStringLiteral("standaloneBarOutput"), invalid);
+      object.insert(property, invalid);
       QVERIFY(writeFile(paths.activeFile, QJsonDocument(object).toJson()));
       const auto restored = store.load();
       QCOMPARE(restored.recoveryState, ConfigRecoveryState::Recovered);
       QCOMPARE(restored.state, saved);
     }
     auto invalid = saved;
-    invalid.standaloneBarOutput = QStringLiteral("DP-1/extra");
+    auto &selected = dock ? invalid.standaloneDockOutput : invalid.standaloneBarOutput;
+    selected = QStringLiteral("DP-1/extra");
     QVERIFY(!store.persist(saved, invalid, std::nullopt, error));
     QCOMPARE(readFile(paths.activeFile), good);
   }
@@ -1993,7 +2034,8 @@ private slots:
 
     const auto object =
         QJsonDocument::fromJson(readFile(paths.activeFile)).object();
-    QCOMPARE(object.size(), 39);
+    QCOMPARE(object.size(), 40);
+    QCOMPARE(object.value(QStringLiteral("standaloneDockOutput")), QJsonValue(QString()));
     QCOMPARE(object.value(QStringLiteral("dockItemSpacing")), QJsonValue(8));
     QCOMPARE(object.value(QStringLiteral("dockIconSize")), QJsonValue(42));
     QCOMPARE(object.value(QStringLiteral("hideLockScreenNotifications")), QJsonValue(true));
@@ -3464,7 +3506,7 @@ private slots:
     QVERIFY(ConfigStore(paths).load().success);
 
     const QByteArray future(
-        "{\"formatVersion\":31,\"revision\":\"9\",\"barHeight\":80}\n");
+        "{\"formatVersion\":32,\"revision\":\"9\",\"barHeight\":80}\n");
     QVERIFY(writeFile(paths.activeFile, future));
 
     const auto loaded = ConfigStore(paths).load();
@@ -3482,7 +3524,7 @@ private slots:
 
     const auto active = readFile(paths.activeFile);
     const QByteArray future(
-        "{\"formatVersion\":31,\"revision\":\"9\",\"barHeight\":80}\n");
+        "{\"formatVersion\":32,\"revision\":\"9\",\"barHeight\":80}\n");
     QVERIFY(writeFile(paths.recoveryFile, future));
 
     const auto loaded = ConfigStore(paths).load();

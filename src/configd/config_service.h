@@ -33,6 +33,7 @@ class ConfigService final : public QObject, protected QDBusContext {
   Q_PROPERTY(QStringList DockPinnedDesktopIds READ dockPinnedDesktopIds)
   Q_PROPERTY(QString DockPinnedDesktopId READ dockPinnedDesktopId)
   Q_PROPERTY(QString StandaloneBarOutput READ standaloneBarOutput)
+  Q_PROPERTY(QString StandaloneDockOutput READ standaloneDockOutput)
   Q_PROPERTY(QString BarAttachmentMode READ barAttachmentMode)
   Q_PROPERTY(bool ShellBorderEnabled READ shellBorderEnabled)
   Q_PROPERTY(uint ShellBorderWidth READ shellBorderWidth)
@@ -146,6 +147,7 @@ public:
   [[nodiscard]] QStringList dockPinnedDesktopIds() const;
   [[nodiscard]] QString dockPinnedDesktopId() const;
   [[nodiscard]] QString standaloneBarOutput() const;
+  [[nodiscard]] QString standaloneDockOutput() const;
   [[nodiscard]] QString barAttachmentMode() const;
   [[nodiscard]] bool shellBorderEnabled() const;
   [[nodiscard]] uint shellBorderWidth() const;
@@ -259,6 +261,7 @@ public slots:
   qulonglong ReplaceDockPin(const QString &oldId, const QString &newId);
   qulonglong SetDockPinnedDesktopId(const QString &desktopId);
   qulonglong SetStandaloneBarOutput(const QString &output);
+  qulonglong SetStandaloneDockOutput(const QString &output);
   qulonglong SetBarAttachmentMode(const QString &mode);
   qulonglong ResetBarAttachmentMode();
   qulonglong SetSharedBorder(bool enabled, uint width, uint radius,
