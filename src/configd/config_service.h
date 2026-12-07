@@ -35,6 +35,10 @@ class ConfigService final : public QObject, protected QDBusContext {
   Q_PROPERTY(QString StandaloneBarOutput READ standaloneBarOutput)
   Q_PROPERTY(QString StandaloneDockOutput READ standaloneDockOutput)
   Q_PROPERTY(QString StandaloneDockEdge READ standaloneDockEdge)
+  Q_PROPERTY(QString StandaloneBarEdge READ standaloneBarEdge)
+  Q_PROPERTY(QString ConnectedFrameBarEdge READ connectedFrameBarEdge)
+  Q_PROPERTY(QString ConnectedFrameDockEdge READ connectedFrameDockEdge)
+  Q_PROPERTY(QString DockVisibilityMode READ dockVisibilityMode)
   Q_PROPERTY(QString ConnectedFrameOutput READ connectedFrameOutput)
   Q_PROPERTY(QString BarAttachmentMode READ barAttachmentMode)
   Q_PROPERTY(bool ShellBorderEnabled READ shellBorderEnabled)
@@ -151,6 +155,10 @@ public:
   [[nodiscard]] QString standaloneBarOutput() const;
   [[nodiscard]] QString standaloneDockOutput() const;
   [[nodiscard]] QString standaloneDockEdge() const;
+  [[nodiscard]] QString standaloneBarEdge() const;
+  [[nodiscard]] QString connectedFrameBarEdge() const;
+  [[nodiscard]] QString connectedFrameDockEdge() const;
+  [[nodiscard]] QString dockVisibilityMode() const;
   [[nodiscard]] QString connectedFrameOutput() const;
   [[nodiscard]] QString barAttachmentMode() const;
   [[nodiscard]] bool shellBorderEnabled() const;
@@ -267,6 +275,10 @@ public slots:
   qulonglong SetStandaloneBarOutput(const QString &output);
   qulonglong SetStandaloneDockOutput(const QString &output);
   qulonglong SetStandaloneDockEdge(const QString &edge);
+  qulonglong SetStandaloneBarEdge(const QString &edge);
+  qulonglong SetConnectedFrameBarEdge(const QString &edge);
+  qulonglong SetConnectedFrameDockEdge(const QString &edge);
+  qulonglong SetDockVisibilityMode(const QString &mode);
   qulonglong SetConnectedFrameOutput(const QString &output);
   qulonglong SetBarAttachmentMode(const QString &mode);
   qulonglong ResetBarAttachmentMode();
@@ -341,6 +353,7 @@ private:
   qulonglong setTimePreferences(const QString &hourCycle, const QString &localeName,
                                 bool leadingZero, bool showPeriod, bool showSeconds);
   qulonglong persistSharedPreferences(ConfigState next);
+  qulonglong setPanelEdge(const QString &edge, bool bar, bool framed);
   qulonglong
   setAppearanceAutomation(const AppearanceAutomationConfig &automation);
   qulonglong setNightLightSettings(const NightLightConfig &nightLight);

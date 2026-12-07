@@ -10,8 +10,17 @@ inline constexpr unsigned int defaultBarHeight = 40U;
 
 inline const QString defaultStandaloneDockEdge = QStringLiteral("bottom");
 
-[[nodiscard]] inline bool isValidStandaloneDockEdge(const QString &edge) {
-  return edge == defaultStandaloneDockEdge || edge == QStringLiteral("left");
+inline const QString defaultBarEdge = QStringLiteral("top");
+inline const QString defaultDockVisibilityMode = QStringLiteral("always");
+
+[[nodiscard]] inline bool isValidPanelEdge(const QString &edge) {
+  return edge == defaultBarEdge || edge == defaultStandaloneDockEdge ||
+         edge == QStringLiteral("left") || edge == QStringLiteral("right");
+}
+
+[[nodiscard]] inline bool isValidDockVisibilityMode(const QString &mode) {
+  return mode == defaultDockVisibilityMode || mode == QStringLiteral("auto-hide") ||
+         mode == QStringLiteral("dodge");
 }
 
 inline constexpr unsigned int minimumDockIconSize = 24U;

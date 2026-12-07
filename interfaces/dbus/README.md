@@ -360,11 +360,19 @@ disconnected. `SetStandaloneDockOutput(output)` returns the resulting
 revision. Each display using the connected frame includes the dock when
 `DockEnabled` is true.
 
-`StandaloneDockEdge` accepts `bottom` (default) or `left`. It applies to each
-visible standalone dock. Connected frames keep their enabled dock on the
-bottom edge. `SetStandaloneDockEdge(edge)` returns the committed revision.
-Pass `bottom` to restore the default. Older services provide the bottom
-placement and do not support changing it.
+The four panel edge properties accept `top`, `bottom`, `left` and `right`.
+`StandaloneBarEdge` and `ConnectedFrameBarEdge` default to `top`.
+`StandaloneDockEdge` and `ConnectedFrameDockEdge` default to `bottom`.
+Each `Set…Edge(edge)` method returns the committed revision (including a
+no-op). A bar and an enabled dock may share an edge on different monitors.
+Placement, enablement, display assignment and frame changes that would claim
+the same edge on a shared monitor return `EdgeOccupied` and preserve the
+previous configuration and revision. A frame's bare rails permit placement.
+Configured outputs include disconnected connectors and monitors attached later.
+
+`DockVisibilityMode` accepts `always` (default), `auto-hide` or `dodge`
+(hide when a window overlaps). `SetDockVisibilityMode(mode)` stores the choice
+for both layouts. A hidden enabled dock retains its assigned edge.
 
 `ConnectedFrameOutput` selects which displays use the frame when
 `ConnectedFrameEnabled` is true. The default empty string selects all displays.
@@ -479,7 +487,7 @@ media metadata is enabled. Matched excerpts are valid only when at least one
 extracted source is enabled.
 `ResetSearchFilesystem` restores both baseline and advanced defaults.
 
-The current snapshot format is version 33. Valid version-1 through version-32
+The current snapshot format is version 34. Valid version-1 through version-33
 snapshots migrate during loading without incrementing their revision. Version 1
 receives the established border migration; later versions retain their complete
 border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing
@@ -547,6 +555,7 @@ all displays and preserve both standalone display selections.
 
 Version 33 adds `standaloneDockEdge`. Earlier profiles retain the bottom dock,
 all three display assignments, geometry and pin order.
+Version 34 retains that dock edge and adds the standalone bar edge, both connected-frame edges and the dock visibility mode. Migrated profiles keep the top bar, bottom framed dock and always-visible behavior.
 
 The active snapshot follows the XDG base directories at
 `$XDG_CONFIG_HOME/hyprshelld/settings.json`, normally
@@ -572,7 +581,9 @@ Configuration errors have these meanings:
 - `org.hyprshelld.Config1.Error.DockPinAlreadyPinned` indicates that the replacement app occupies another position.
 - `org.hyprshelld.Config1.Error.InvalidDockPinnedDesktopId` indicates an invalid desktop ID or the built-in Settings entry.
 - `org.hyprshelld.Config1.Error.InvalidStandaloneBarOutput` indicates an invalid connector name.
-- `org.hyprshelld.Config1.Error.InvalidStandaloneDockEdge` indicates an edge other than `bottom` or `left`.
+- `org.hyprshelld.Config1.Error.InvalidStandaloneDockEdge` and `InvalidPanelEdge` indicate an unknown edge.
+- `org.hyprshelld.Config1.Error.EdgeOccupied` identifies a bar or dock already claiming the requested edge.
+- `org.hyprshelld.Config1.Error.InvalidDockVisibilityMode` indicates an unknown visibility mode.
 - `org.hyprshelld.Config1.Error.InvalidStandaloneDockOutput` indicates an invalid dock connector name.
 - `org.hyprshelld.Config1.Error.InvalidConnectedFrameOutput` indicates an invalid frame connector name.
 - `org.hyprshelld.Config1.Error.InvalidBarAttachmentMode`: an unknown placement mode.

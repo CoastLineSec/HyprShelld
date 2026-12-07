@@ -814,7 +814,7 @@ private slots:
     client.setStandaloneDockEdge(QStringLiteral("left"));
     QTRY_COMPARE(peer.standaloneDockEdge(), QStringLiteral("left"));
     QTRY_VERIFY(!client.busy());
-    client.setStandaloneDockEdge(QStringLiteral("top"));
+    client.setStandaloneDockEdge(QStringLiteral("diagonal"));
     QTRY_VERIFY(!client.busy());
     QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidStandaloneDockEdge"));
     QCOMPARE(client.lastErrorOperation(), QStringLiteral("standalone-dock-edge"));
@@ -832,6 +832,92 @@ private slots:
     QTRY_VERIFY(!client.busy());
     QCOMPARE(client.revision(), 2ULL);
     QCOMPARE(changed.count(), 2);
+  }
+
+  void panelPlacementAcrossMixedDisplaysAndRestart() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    HyprShelld::ConfigClient peer(bus_, nullptr);
+    QTRY_VERIFY(client.standaloneBarEdgeSupported() && peer.dockVisibilityModeSupported());
+    const QString occupied = QStringLiteral("org.hyprshelld.Config1.Error.EdgeOccupied");
+    QCOMPARE(client.edgeConflict("dock", false, "bottom"), QString());
+    QVERIFY(client.edgeConflict("dock", false, "top").contains("bar"));
+    client.setDockEnabled(true);
+    QTRY_VERIFY(peer.dockEnabled() && !client.busy());
+    client.setStandaloneDockEdge("top");
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), occupied);
+    QCOMPARE(client.revision(), 1ULL);
+
+    client.setStandaloneBarOutput("DP-1");
+    QTRY_VERIFY(!client.busy());
+    client.setStandaloneDockOutput("DP-2");
+    QTRY_VERIFY(!client.busy());
+    QVERIFY(client.edgeConflict("dock", false, "top").isEmpty());
+    client.setStandaloneDockEdge("top");
+    QTRY_VERIFY(peer.standaloneDockEdge() == "top" && !client.busy());
+    client.setStandaloneBarOutput("");
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), occupied);
+    QVERIFY(client.lastErrorMessage().contains("DP-2"));
+    QCOMPARE(client.standaloneBarOutput(), QStringLiteral("DP-1"));
+
+    client.setConnectedFrameOutput("DP-2");
+    QTRY_VERIFY(!client.busy());
+    client.setConnectedFrameEnabled(true);
+    QTRY_VERIFY(!client.busy());
+    client.setStandaloneBarOutput("");
+    QTRY_VERIFY(peer.standaloneBarOutput().isEmpty() && !client.busy());
+    const auto revision = client.revision();
+    client.setConnectedFrameOutput("DP-1");
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), occupied);
+    QCOMPARE(client.revision(), revision);
+    client.setConnectedFrameEnabled(false);
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), occupied);
+    QVERIFY(peer.connectedFrameEnabled());
+    client.setConnectedFrameBarEdge("left");
+    QTRY_VERIFY(!client.busy());
+    client.setConnectedFrameDockEdge("right");
+    QTRY_VERIFY(peer.connectedFrameDockEdge() == "right" && !client.busy());
+    QVERIFY(client.edgeConflict("dock", true, "left").contains("DP-2"));
+    QVERIFY(client.edgeConflict("bar", true, "right").contains("dock"));
+    client.setConnectedFrameBarEdge("right");
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), occupied);
+    QCOMPARE(peer.connectedFrameBarEdge(), QStringLiteral("left"));
+
+    client.setDockEnabled(false);
+    QTRY_VERIFY(!client.busy());
+    client.setConnectedFrameEnabled(false);
+    QTRY_VERIFY(!client.busy());
+    client.setDockEnabled(true);
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), occupied);
+    QVERIFY(!client.dockEnabled());
+    client.setStandaloneBarEdge("bottom");
+    QTRY_VERIFY(!client.busy());
+    client.setDockEnabled(true);
+    QTRY_VERIFY(peer.dockEnabled() && !client.busy());
+    client.setDockVisibilityMode("auto-hide");
+    QTRY_VERIFY(peer.dockVisibilityMode() == "auto-hide" && !client.busy());
+    client.setDockVisibilityMode("dodge");
+    QTRY_VERIFY(peer.dockVisibilityMode() == "dodge" && !client.busy());
+    client.setDockVisibilityMode("invalid");
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidDockVisibilityMode"));
+
+    stopService();
+    QTRY_VERIFY(!peer.available());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(peer.dockVisibilityModeSupported());
+    QCOMPARE(peer.dockVisibilityMode(), QStringLiteral("dodge"));
+    QCOMPARE(peer.standaloneBarEdge(), QStringLiteral("bottom"));
+    QCOMPARE(peer.standaloneDockEdge(), QStringLiteral("top"));
+    QCOMPARE(peer.connectedFrameBarEdge(), QStringLiteral("left"));
+    QCOMPARE(peer.connectedFrameDockEdge(), QStringLiteral("right"));
   }
 
   void connectedFrameOutputPersistsAndResetsIndependentlyFromStandaloneOutputs() {
@@ -1302,7 +1388,7 @@ private slots:
     QTest::newRow("standalone-dock-no-revision") << QVariantMap{{"StandaloneDockOutput", "DP-2"}};
     QTest::newRow("standalone-dock-reused-revision") << QVariantMap{{"StandaloneDockOutput", "DP-2"}, {"Revision", qulonglong(0)}};
     QTest::newRow("dock-edge-wrong-type") << QVariantMap{{"StandaloneDockEdge", true}, {"Revision", qulonglong(1)}};
-    QTest::newRow("dock-edge-invalid") << QVariantMap{{"StandaloneDockEdge", "top"}, {"Revision", qulonglong(1)}};
+    QTest::newRow("dock-edge-invalid") << QVariantMap{{"StandaloneDockEdge", "diagonal"}, {"Revision", qulonglong(1)}};
     QTest::newRow("dock-edge-no-revision") << QVariantMap{{"StandaloneDockEdge", "left"}};
     QTest::newRow("dock-edge-reused-revision") << QVariantMap{{"StandaloneDockEdge", "left"}, {"Revision", qulonglong(0)}};
     QTest::newRow("connected-frame-wrong-type") << QVariantMap{{"ConnectedFrameOutput", true}, {"Revision", qulonglong(1)}};

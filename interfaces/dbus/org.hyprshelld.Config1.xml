@@ -155,6 +155,18 @@
     <property name="StandaloneDockEdge" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
+    <property name="StandaloneBarEdge" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="ConnectedFrameBarEdge" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="ConnectedFrameDockEdge" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="DockVisibilityMode" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
     <property name="ConnectedFrameOutput" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
@@ -555,9 +567,25 @@
       <arg name="revision" type="t" direction="out"/>
     </method>
 
-    <!-- Bottom is the default standalone dock edge. Connected frames retain a bottom dock. -->
+    <!-- Each enabled bar and dock must occupy distinct edges on every shared output. -->
     <method name="SetStandaloneDockEdge">
       <arg name="edge" type="s" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="SetStandaloneBarEdge">
+      <arg name="edge" type="s" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="SetConnectedFrameBarEdge">
+      <arg name="edge" type="s" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="SetConnectedFrameDockEdge">
+      <arg name="edge" type="s" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="SetDockVisibilityMode">
+      <arg name="mode" type="s" direction="in"/>
       <arg name="revision" type="t" direction="out"/>
     </method>
 
