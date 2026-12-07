@@ -110,6 +110,9 @@
     <property name="DockEnabled" type="b" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
+    <property name="DockIconSize" type="u" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
     <property name="NotificationHistoryEnabled" type="b" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
@@ -439,6 +442,14 @@
       <arg name="revision" type="t" direction="out"/>
     </method>
     <method name="ResetDockEnabled">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+
+    <method name="SetDockIconSize">
+      <arg name="size" type="u" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ResetDockIconSize">
       <arg name="revision" type="t" direction="out"/>
     </method>
 

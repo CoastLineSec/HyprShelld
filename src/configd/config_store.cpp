@@ -22,7 +22,8 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 28;
+constexpr auto formatVersion = 29;
+constexpr auto orderedDockPinsFormatVersion = 28;
 constexpr auto singleDockPinFormatVersion = 27;
 constexpr auto standaloneBarFormatVersion = 26;
 constexpr auto lockPrivacyFormatVersion = 25;
@@ -165,6 +166,7 @@ QByteArray serialize(
   object.insert(QStringLiteral("standaloneBarOutput"), state.standaloneBarOutput);
   object.insert(QStringLiteral("barAttachmentMode"), state.barAttachmentMode);
   object.insert(QStringLiteral("dockEnabled"), state.dockEnabled);
+  object.insert(QStringLiteral("dockIconSize"), static_cast<int>(state.dockIconSize));
   object.insert(QStringLiteral("dockPinnedDesktopIds"), QJsonArray::fromStringList(state.dockPinnedDesktopIds));
   object.insert(QStringLiteral("notificationHistoryEnabled"), state.notificationHistoryEnabled);
   object.insert(QStringLiteral("hideLockScreenNotifications"), state.hideLockScreenNotifications);
@@ -614,7 +616,8 @@ ReadResult readSnapshot(const QString &path) {
       version != connectedFrameFormatVersion && version != frameRailFormatVersion &&
       version != frameRadiusFormatVersion && version != notificationHistoryFormatVersion &&
       version != lockPrivacyFormatVersion && version != standaloneBarFormatVersion &&
-      version != singleDockPinFormatVersion && version != formatVersion) {
+      version != singleDockPinFormatVersion && version != orderedDockPinsFormatVersion &&
+      version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -742,6 +745,14 @@ ReadResult readSnapshot(const QString &path) {
     state.notificationHistoryEnabled = history.toBool();
   }
   if (version >= formatVersion) {
+    const auto size = object.value(QStringLiteral("dockIconSize")).toInteger(-1);
+    if (!ConfigValues::isValidDockIconSize(size)) {
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid dock icon size in %1").arg(path)};
+    }
+    state.dockIconSize = static_cast<quint32>(size);
+  }
+  if (version >= orderedDockPinsFormatVersion) {
     const auto pins = object.value(QStringLiteral("dockPinnedDesktopIds"));
     const auto array = pins.toArray();
     if (!pins.isArray() || array.size() > DockPin::maximumPins) {
@@ -1178,6 +1189,11 @@ bool ConfigStore::persist(
     const ConfigState &current, const ConfigState &next,
     const std::optional<LegacyWorkspaceSettings> &legacyWorkspaceSettings,
     QString &error) const {
+  if (!ConfigValues::isValidDockIconSize(current.dockIconSize) ||
+      !ConfigValues::isValidDockIconSize(next.dockIconSize)) {
+    error = QStringLiteral("Invalid dock icon size");
+    return false;
+  }
   if (!ConfigValues::isValidFrameRailThickness(current.frameRailThickness) ||
       !ConfigValues::isValidFrameRailThickness(next.frameRailThickness)) {
     error = QStringLiteral("Invalid frame rail thickness");

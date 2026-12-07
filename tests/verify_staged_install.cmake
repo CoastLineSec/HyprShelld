@@ -258,6 +258,7 @@ set(required_files
     "${qml_root}/HyprShelld/UI/hyprshelld-ui.qmltypes"
     "${qml_root}/HyprShelld/UI/libhyprshelld-uiplugin.so"
     "${qml_root}/HyprShelld/UI/Bar.qml"
+    "${qml_root}/HyprShelld/UI/DockGeometry.qml"
     "${qml_root}/HyprShelld/UI/FrameGeometry.qml"
     "${qml_root}/HyprShelld/UI/FrameOutline.qml"
     "${qml_root}/HyprShelld/UI/FrameOutlinePath.js"

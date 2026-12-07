@@ -352,6 +352,7 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarWidgetPopout.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarSampleButton.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/WidgetPopoutSample.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/DockGeometry.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameGeometry.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameOutline.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameNotificationBanner.qml"

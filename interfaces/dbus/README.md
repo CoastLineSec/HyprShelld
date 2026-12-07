@@ -280,6 +280,13 @@ the configuration revision. Reset restores false. An unchanged choice keeps
 its revision and sends no change signal. The running coordinator observes
 this preference and owns service lifecycle.
 
+`DockIconSize` is the requested dock icon size in logical pixels. It defaults to
+42. `SetDockIconSize(size)` accepts whole numbers from 24 through 96.
+`ResetDockIconSize()` restores 42. Both return the saved revision. Changes
+publish the size and revision together and can be saved while the dock is off.
+A client connected to an older Config1 owner can use the default size and
+disable editing when the property is absent.
+
 `DockPins` contains the ordered desktop file IDs beside the fixed Settings
 launcher. `MaximumDockPins` advertises the limit of 64 distinct applications.
 `AddDockPin(desktopId)` appends an app.
@@ -444,7 +451,7 @@ media metadata is enabled. Matched excerpts are valid only when at least one
 extracted source is enabled.
 `ResetSearchFilesystem` restores both baseline and advanced defaults.
 
-The current snapshot format is version 28. Valid version-1 through version-27
+The current snapshot format is version 29. Valid version-1 through version-28
 snapshots migrate during loading without incrementing their revision. Version 1
 receives the established border migration; later versions retain their complete
 border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing
@@ -501,6 +508,8 @@ profiles until a user pins an application.
 Version 28 stores the ordered list in `dockPinnedDesktopIds`. Migration moves
 a saved pin into the first position. A profile without a pin starts with an
 empty list.
+Version 29 adds `dockIconSize`. Earlier snapshots receive the 42-pixel default
+and retain their saved pin order and revision.
 
 The active snapshot follows the XDG base directories at
 `$XDG_CONFIG_HOME/hyprshelld/settings.json`, normally

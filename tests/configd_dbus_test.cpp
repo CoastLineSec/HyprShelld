@@ -35,7 +35,7 @@
 
 namespace {
 
-constexpr int expectedSnapshotVersion = 28;
+constexpr int expectedSnapshotVersion = 29;
 const QString busName = QStringLiteral("org.hyprshelld.Config1");
 const QString startupBusName = QStringLiteral("org.hyprshelld.Config1.Startup");
 const QString objectPath = QStringLiteral("/org/hyprshelld/Config1");
@@ -738,7 +738,8 @@ private slots:
     QVERIFY(!bytesSeenAtSignal_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.size(), 37);
+    QCOMPARE(persisted.size(), 38);
+    QCOMPARE(persisted.value(QStringLiteral("dockIconSize")), QJsonValue(42));
     QCOMPARE(persisted.value(QStringLiteral("dockPinnedDesktopIds")), QJsonValue(QJsonArray{}));
     QCOMPARE(persisted.value(QStringLiteral("standaloneBarOutput")), QJsonValue(QString()));
     QCOMPARE(persisted.value(QStringLiteral("dockEnabled")), QJsonValue(false));

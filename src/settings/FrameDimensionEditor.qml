@@ -20,8 +20,8 @@ ColumnLayout {
     property alias sliderName: slider.objectName
     property alias readoutName: readout.objectName
     property alias resetName: resetButton.objectName
-    readonly property int previewValue: slider.pressed && slider.enabled
-        ? Math.round(slider.value) : savedValue
+    readonly property bool previewing: slider.pressed && slider.enabled
+    readonly property int previewValue: previewing ? Math.round(slider.value) : savedValue
 
     signal valueRequested(int value)
     signal resetRequested()

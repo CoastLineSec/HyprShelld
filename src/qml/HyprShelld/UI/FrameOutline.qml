@@ -9,7 +9,8 @@ Shape {
 
     required property int barHeight
     required property bool hasDock
-    property int dockWidth: FrameGeometry.dockBodySize
+    property DockGeometry dockGeometry: FrameGeometry.defaultDock
+    property int dockWidth: dockGeometry.bodySize
     property int railThickness: FrameGeometry.railThickness
     property int innerRadius: FrameGeometry.innerRadius
     property BarWidgetPopout popout: null
@@ -19,7 +20,7 @@ Shape {
     readonly property rect widgetRect: popout?.connectedFrame ? popout.panelRect : Qt.rect(0, 0, 0, 0)
     readonly property rect bannerRect: banner?.panelRect ?? Qt.rect(0, 0, 0, 0)
     readonly property var opening: Outline.openingMetrics(width, height, barHeight, railThickness, innerRadius,
-        hasDock ? dockWidth : 0, hasDock ? FrameGeometry.dockBodySize : 0, FrameGeometry.dockShoulderRadius)
+        hasDock ? dockWidth : 0, hasDock ? root.dockGeometry.bodySize : 0, FrameGeometry.dockShoulderRadius)
     readonly property var leftPanel: Outline.cornerPanel(widgetRect, widgetSide, bannerRect,
         banner?.attachment, "left", opening)
     readonly property var rightPanel: Outline.cornerPanel(widgetRect, widgetSide, bannerRect,
@@ -37,8 +38,8 @@ Shape {
         PathSvg {
             path: Outline.path(root.width, root.height, root.barHeight,
                 root.railThickness, root.innerRadius,
-                root.hasDock ? root.dockWidth : 0, root.hasDock ? FrameGeometry.dockBodySize : 0,
-                FrameGeometry.dockShoulderRadius, FrameGeometry.dockCrestRadius, FrameGeometry.dockCutoutSize,
+                root.hasDock ? root.dockWidth : 0, root.hasDock ? root.dockGeometry.bodySize : 0,
+                FrameGeometry.dockShoulderRadius, FrameGeometry.dockCrestRadius, root.dockGeometry.cutoutSize,
                 root.widgetSide === "center" ? root.widgetRect : null,
                 root.popout?.shoulderRadius ?? 0, root.popout?.bottomRadius ?? 0, root.leftPanel, root.rightPanel,
                 root.widgetRect, root.banner?.belowOtherSlot ? root.bannerRect : null)

@@ -20,6 +20,7 @@ Control {
     property int railThickness: FrameGeometry.railThickness
     property int innerRadius: FrameGeometry.innerRadius
     property var dockPins: []
+    property int dockIconSize: FrameGeometry.dockIconSize
     property bool dockVisible: false
     readonly property bool attachedToTopEdge:
         connectedFrameEnabled || attachmentMode === "always-attached" || maximizedWindow
@@ -370,7 +371,7 @@ Control {
                 readonly property real availableWidth: Math.max(0, parent.width - 2 * x)
                 // Keep the full sample visible beside thick rails and a dock.
                 readonly property real minimumFrameHeight: Math.max(root.railThickness, previewBar.implicitHeight)
-                    + root.railThickness + (root.dockVisible ? FrameGeometry.dockBodySize : 0)
+                    + root.railThickness + (root.dockVisible ? edgePreview.dockGeometry.bodySize : 0)
                     + samplePopout.preferredPanelHeight + previewBanner.preferredPanelHeight + 2
                 width: Math.max(560, availableWidth, root.connectedFrameEnabled && parent.height > 0
                     ? availableWidth * minimumFrameHeight / parent.height : 0)
@@ -555,6 +556,7 @@ Control {
                 innerRadius: root.innerRadius
                 dockVisible: root.dockVisible
                 dockPins: root.dockPins
+                dockIconSize: root.dockIconSize
                 desktopScale: barFrame.scale
                 renderedBarHeight: previewBar.implicitHeight
                 borderWidth: previewBar.renderedBorderWidth
@@ -576,6 +578,7 @@ Control {
                 innerRadius: root.innerRadius
                 hasDock: root.dockVisible
                 dockWidth: edgePreview.dockWidth
+                dockGeometry: edgePreview.dockGeometry
                 popout: samplePopout
                 appName: qsTr("Calendar")
                 summary: qsTr("Meeting reminder")
@@ -606,6 +609,7 @@ Control {
                 innerRadius: root.innerRadius
                 hasDock: root.dockVisible
                 dockWidth: edgePreview.dockWidth
+                dockGeometry: edgePreview.dockGeometry
                 barEdgeY: previewBar.height
                 requestedOpen: root.sampleOpen && root.sampleAvailable
                 reducedMotion: !root.animationsEnabled

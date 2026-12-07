@@ -6,6 +6,7 @@ import HyprShelld.UI
 MouseArea {
     id: root
 
+    required property DockGeometry dockGeometry
     required property Flickable viewport
     required property var pins
     required property int itemCount
@@ -47,7 +48,7 @@ MouseArea {
         if (dx * dx + dy * dy > radius * radius)
             return -1;
         return Math.max(0, Math.min(itemCount - 1, Math.floor((x + viewport.contentX
-            - FrameGeometry.dockPadding / 2) / FrameGeometry.dockItemStep)));
+            - root.dockGeometry.padding / 2) / root.dockGeometry.itemStep)));
     }
 
     function pinAt(x: real, y: real): int {
@@ -61,9 +62,9 @@ MouseArea {
         if (index === sourceIndex)
             return pointer.x + viewport.contentX - pressContentX;
         if (sourceIndex < index && index <= targetIndex)
-            return -FrameGeometry.dockItemStep;
+            return -root.dockGeometry.itemStep;
         if (targetIndex <= index && index < sourceIndex)
-            return FrameGeometry.dockItemStep;
+            return root.dockGeometry.itemStep;
         return 0;
     }
 
@@ -118,6 +119,10 @@ MouseArea {
             pinClicked(source);
     }
     onCanceled: cancel()
+    Connections {
+        target: root.dockGeometry
+        function onIconSizeChanged() { root.cancel(); }
+    }
     onPinsChanged: { if (sourceIndex >= 1) cancel(); }
     onReadyChanged: { if (!ready) cancel(); }
 
@@ -134,8 +139,8 @@ MouseArea {
         readonly property int direction: root.pointer.x < 18 ? -1
             : root.pointer.x > root.width - 18 ? 1 : 0
         // Stop with the last saved launcher visible instead of scrolling into running-only apps.
-        readonly property real savedEnd: FrameGeometry.dockWidth(root.pins.length)
-            - (root.itemCount > root.pins.length + 1 ? FrameGeometry.dockPadding / 2 : 0)
+        readonly property real savedEnd: root.dockGeometry.contentWidth(root.pins.length + 1)
+            - (root.itemCount > root.pins.length + 1 ? root.dockGeometry.padding / 2 : 0)
         readonly property real limit: Math.max(0, Math.min(root.viewport.contentWidth, savedEnd) - root.width)
         interval: 32
         repeat: true

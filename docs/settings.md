@@ -99,6 +99,15 @@ shows how the dock fits the current layout. Turn the switch off or choose
 **Reset** to hide the dock and return its reserved space to windows. The dock
 starts off in new profiles. Upgrades preserve a saved dock choice.
 
+### Change dock icon size
+
+In **Dock**, drag **Icon size** to preview sizes from 24 to 96 logical pixels.
+Release to resize the icons, their click targets and the space reserved for
+the dock on each display. The connected frame follows the new dock size.
+You can preview a size with the dock hidden. With the slider focused, use
+the arrow keys for one-pixel changes or **Home** and **End** for the limits.
+Choose **Reset** beside the slider to restore 42 logical pixels.
+
 ### Pin a running application
 
 Open an app. Its icon appears in the running section of the dock on each
