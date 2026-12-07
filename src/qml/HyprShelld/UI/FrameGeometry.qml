@@ -12,23 +12,22 @@ QtObject {
     readonly property int notificationCenterWidth: 352
     readonly property int notificationCenterHeight: 360
 
-    readonly property int dockIconSize: 42
-    readonly property int dockPadding: 8
+    readonly property DockGeometry defaultDock: DockGeometry { iconSize: 42 }
+    readonly property int dockIconSize: defaultDock.iconSize
+    readonly property int dockPadding: defaultDock.padding
     readonly property int dockShoulderRadius: 23
     readonly property int dockCrestRadius: 2 * dockPadding
-    readonly property int dockBodySize: dockIconSize + 2 * dockPadding
-    readonly property int dockItemStep: dockIconSize + dockPadding
+    readonly property int dockBodySize: defaultDock.bodySize
+    readonly property int dockItemStep: defaultDock.itemStep
     function dockWidth(extraItems: int): int {
-        return dockBodySize + extraItems * dockItemStep;
+        return defaultDock.contentWidth(extraItems + 1);
     }
 
     function visibleDockWidth(itemCount: int, outputWidth: real, inset: real): int {
-        const available = Math.max(0, Math.floor(outputWidth - 2 * inset));
-        return Math.min(dockWidth(Math.max(0, itemCount - 1)), available);
+        return defaultDock.visibleWidth(itemCount, outputWidth, inset);
     }
 
-    // Dockd paints the icon and its pressed/hover state through this opening.
-    readonly property int dockCutoutSize: dockIconSize + 4
+    readonly property int dockCutoutSize: defaultDock.cutoutSize
 
     readonly property color surfaceColor: Qt.rgba(
         ShellTheme.card.r, ShellTheme.card.g, ShellTheme.card.b, 1

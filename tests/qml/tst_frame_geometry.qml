@@ -365,6 +365,30 @@ TestCase {
         tryVerify(() => !shape.contains(Qt.point(x, dockTop + 2)));
     }
 
+    Component { id: sizedDock; DockGeometry { iconSize: 24 } }
+
+    function test_resizingDockChangesApertureAndProtectsPanelSpace() {
+        const fixture = createTemporaryObject(joinedFixture, testCase, {width: 400, height: 280});
+        const p = fixture.panel, outline = fixture.outline, banner = fixture.notification;
+        const metrics = createTemporaryObject(sizedDock, fixture);
+        p.dockGeometry = outline.dockGeometry = banner.dockGeometry = metrics;
+        p.hasDock = true;
+        p.preferredPanelHeight = 260;
+        p.requestedOpen = true;
+        for (const size of [24, 96, 42]) {
+            metrics.iconSize = size;
+            const top = fixture.height - p.railThickness - (size + 16);
+            compare(outline.opening.dockTop, top);
+            compare(metrics.cutoutSize, size + 4);
+            compare(metrics.contentWidth(4), 4 * (size + 8) + 8);
+            compare(metrics.visibleWidth(64, 400, 16), 368);
+            compare(p.panelRect.bottom, top - 1);
+            const center = fixture.width / 2;
+            tryVerify(() => outline.contains(Qt.point(center, top + 2)));
+            verify(!outline.contains(Qt.point(center, top + 8)));
+        }
+    }
+
     function test_dockWidthIncludesRunningAppsAndFitsInsideTheRails() {
         compare(FrameGeometry.visibleDockWidth(1, 800, 28), 58);
         compare(FrameGeometry.visibleDockWidth(4, 800, 28), 208);

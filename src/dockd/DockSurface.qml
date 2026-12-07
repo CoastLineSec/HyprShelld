@@ -14,6 +14,8 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property bool connectedFrameEnabled: ConfigClient.connectedFrameEnabled
     readonly property int edgeMargin: root.connectedFrameEnabled ? ConfigClient.frameRailThickness : 8
 
+    readonly property DockGeometry dockGeometry: DockGeometry { iconSize: ConfigClient.dockIconSize }
+
     required property DockApplications applications
     required property DockPinMenu pinMenu
 
@@ -64,8 +66,8 @@ PanelWindow { // qmllint disable uncreatable-type
         id: dock
 
         anchors.horizontalCenter: parent.horizontalCenter
-        width: FrameGeometry.visibleDockWidth(root.applications.items.length, root.width, root.edgeMargin)
-        height: FrameGeometry.dockBodySize
+        width: root.dockGeometry.visibleWidth(root.applications.items.length, root.width, root.edgeMargin)
+        height: root.dockGeometry.bodySize
         radius: root.connectedFrameEnabled ? FrameGeometry.dockCrestRadius
             : Math.min(height / 2, ConfigClient.shellBorderRadius)
         color: root.connectedFrameEnabled ? "transparent" : ShellTheme.floating
@@ -78,7 +80,7 @@ PanelWindow { // qmllint disable uncreatable-type
         Rectangle {
             visible: root.connectedFrameEnabled
             anchors.centerIn: parent
-            height: FrameGeometry.dockCutoutSize + 4
+            height: root.dockGeometry.cutoutSize + 4
             width: height + dock.width - dock.height
             radius: 2
             color: FrameGeometry.surfaceColor
@@ -98,7 +100,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 onWheel: event => {
                     const delta = event.pixelDelta.x || event.pixelDelta.y
-                        || (event.angleDelta.x || event.angleDelta.y) / 120 * FrameGeometry.dockItemStep;
+                        || (event.angleDelta.x || event.angleDelta.y) / 120 * root.dockGeometry.itemStep;
                     dockViewport.contentX = Math.max(0, Math.min(dockViewport.contentWidth - dockViewport.width, dockViewport.contentX - delta));
                     event.accepted = true;
                 }
@@ -112,6 +114,7 @@ PanelWindow { // qmllint disable uncreatable-type
                         id: slot
                         required property int index
                         required property var modelData
+                        dockGeometry: root.dockGeometry
                         app: modelData
                         first: index === 0
                         last: index === root.applications.items.length - 1
@@ -125,7 +128,7 @@ PanelWindow { // qmllint disable uncreatable-type
                         showHints: !root.pinMenu.visible && !dragArea.pressed
                         hint: root.hintFor(app)
                         cornerRadius: dock.radius
-                        hoverMargin: root.connectedFrameEnabled ? (FrameGeometry.dockBodySize - FrameGeometry.dockCutoutSize) / 2
+                        hoverMargin: root.connectedFrameEnabled ? (root.dockGeometry.bodySize - root.dockGeometry.cutoutSize) / 2
                             : Math.max(2, dock.border.width)
                         onActivationRequested: root.activate(app)
                         onMenuRequested: {
@@ -139,6 +142,7 @@ PanelWindow { // qmllint disable uncreatable-type
             DockPinDragArea {
                 id: dragArea
                 viewport: dockViewport
+                dockGeometry: root.dockGeometry
                 pins: ConfigClient.dockPinnedDesktopIds
                 itemCount: root.applications.items.length
                 cornerRadius: dock.radius

@@ -25,6 +25,7 @@ qt_add_qml_module(
     QML_FILES
         ShellTheme.qml
         ShellTime.qml
+        DockGeometry.qml
         FrameGeometry.qml
         FrameNotificationBanner.qml
         FrameOutline.qml

@@ -34,6 +34,10 @@ PanelWindow { // qmllint disable uncreatable-type
         sourceDock = null;
     }
 
+    Connections {
+        target: ConfigClient
+        function onDockIconSizeChanged() { if (root.visible) root.dismiss(); }
+    }
     onAppChanged: { if (itemKey && (!app || app.pinned !== pinnedAtOpen)) dismiss(); }
     screen: sourceDock?.screen ?? null
     visible: !!sourceDock && !!app

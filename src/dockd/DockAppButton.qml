@@ -8,6 +8,7 @@ import HyprShelld.UI
 Item {
     id: root
 
+    required property DockGeometry dockGeometry
     required property var app
     required property bool first
     required property bool last
@@ -22,10 +23,10 @@ Item {
     signal activationRequested()
     signal menuRequested()
 
-    readonly property int leadingInset: first ? FrameGeometry.dockPadding / 2 : 0
-    readonly property int trailingInset: last ? FrameGeometry.dockPadding / 2 : 0
-    width: FrameGeometry.dockItemStep + leadingInset + trailingInset
-    height: FrameGeometry.dockBodySize
+    readonly property int leadingInset: first ? dockGeometry.padding / 2 : 0
+    readonly property int trailingInset: last ? dockGeometry.padding / 2 : 0
+    width: dockGeometry.itemStep + leadingInset + trailingInset
+    height: dockGeometry.bodySize
 
     AbstractButton {
         id: button
@@ -47,7 +48,7 @@ Item {
             Item {
                 anchors.centerIn: parent
                 anchors.horizontalCenterOffset: (root.leadingInset - root.trailingInset) / 2
-                width: FrameGeometry.dockIconSize
+                width: root.dockGeometry.iconSize
                 height: width
                 Image {
                     id: icon
@@ -67,7 +68,7 @@ Item {
                     clip: true
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
-                    font.pixelSize: FrameGeometry.dockIconSize
+                    font.pixelSize: root.dockGeometry.iconSize
                     color: button.enabled ? ShellTheme.onSurface : ShellTheme.onSurfaceDisabled
                 }
             }
@@ -79,7 +80,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         visible: root.startsRunningGroup
         width: 1
-        height: FrameGeometry.dockIconSize * 0.55
+        height: root.dockGeometry.iconSize * 0.55
         color: ShellTheme.outline
     }
     Rectangle {

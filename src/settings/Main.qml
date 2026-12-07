@@ -2571,6 +2571,7 @@ ApplicationWindow {
                     innerRadius: ConfigClient.frameInnerRadius
                     dockVisible: root.previewDockVisible
                     dockPins: root.dockPins
+                    dockIconSize: ConfigClient.dockIconSize
                     dockEnabled: ConfigClient.dockEnabled
                     previewAnimationsEnabled: CompositorClient.appearanceValues["hyprland.animations.enabled"] !== false
                     barAttachmentMode: ConfigClient.barAttachmentMode
@@ -3601,6 +3602,14 @@ ApplicationWindow {
 
                 DesktopLayoutSettingsPage {
                     framePage: root.currentPage === "frame"
+                    dockIconSizeSupported: ConfigClient.dockIconSizeSupported
+                    minimumDockIconSize: ConfigClient.minimumDockIconSize
+                    maximumDockIconSize: ConfigClient.maximumDockIconSize
+                    defaultDockIconSize: ConfigClient.defaultDockIconSize
+                    dockIconSizeError: ConfigClient.lastErrorOperation === "dock-icon-size"
+                        ? ConfigClient.lastErrorMessage : ""
+                    onDockIconSizeRequested: size => ConfigClient.setDockIconSize(size)
+                    onDockIconSizeResetRequested: ConfigClient.resetDockIconSize()
                     dockPinsSupported: ConfigClient.dockPinsSupported
                     dockPinReorderSupported: ConfigClient.dockPinReorderSupported
                     maximumDockPins: ConfigClient.maximumDockPins
@@ -3634,6 +3643,7 @@ ApplicationWindow {
                     innerRadius: ConfigClient.frameInnerRadius
                     dockVisible: root.previewDockVisible
                     dockPins: root.dockPins
+                    dockIconSize: ConfigClient.dockIconSize
                     serviceAvailable: ConfigClient.available
                     preferenceSupported: framePage ? ConfigClient.connectedFrameSupported : ConfigClient.dockSupported
                     busy: ConfigClient.busy

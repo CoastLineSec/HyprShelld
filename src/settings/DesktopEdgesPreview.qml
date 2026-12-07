@@ -8,6 +8,8 @@ Item {
 
     required property bool connectedFrame
     property var dockPins: []
+    property int dockIconSize: FrameGeometry.dockIconSize
+    readonly property DockGeometry dockGeometry: DockGeometry { iconSize: root.dockIconSize }
     required property bool dockVisible
     required property real desktopScale
     required property int railThickness
@@ -18,11 +20,11 @@ Item {
     required property int borderWidth
     required property int cornerRadius
 
-    readonly property int dockWidth: FrameGeometry.visibleDockWidth(dockPins.length + 1,
+    readonly property int dockWidth: dockGeometry.visibleWidth(dockPins.length + 1,
         desktopScale > 0 ? width / desktopScale : 0, connectedFrame ? railThickness : 8)
     readonly property real sideInset: connectedFrame ? root.railThickness * desktopScale : 0
     readonly property real bottomInset: sideInset + (dockVisible
-        ? (FrameGeometry.dockBodySize + (connectedFrame ? 0 : 8)) * desktopScale : 0)
+        ? (root.dockGeometry.bodySize + (connectedFrame ? 0 : 8)) * desktopScale : 0)
 
     Accessible.ignored: true
 
@@ -38,6 +40,7 @@ Item {
         barHeight: root.renderedBarHeight
         hasDock: root.dockVisible
         dockWidth: root.dockWidth
+        dockGeometry: root.dockGeometry
         scale: root.desktopScale
         transformOrigin: Item.TopLeft
     }
@@ -50,7 +53,7 @@ Item {
         anchors.bottomMargin: (root.connectedFrame ? root.railThickness : 8) * root.desktopScale
         visible: root.dockVisible
         width: root.dockWidth * root.desktopScale
-        height: FrameGeometry.dockBodySize * root.desktopScale
+        height: root.dockGeometry.bodySize * root.desktopScale
         radius: root.connectedFrame ? 0 : Math.min(height / 2, root.cornerRadius * root.desktopScale)
         color: root.connectedFrame ? "transparent" : ShellTheme.floating
         border.width: root.connectedFrame ? 0 : root.borderWidth * root.desktopScale
@@ -58,19 +61,19 @@ Item {
         Rectangle {
             visible: root.connectedFrame
             anchors.centerIn: parent
-            width: parent.width - (FrameGeometry.dockBodySize - FrameGeometry.dockCutoutSize - 4) * root.desktopScale
-            height: (FrameGeometry.dockCutoutSize + 4) * root.desktopScale
+            width: parent.width - (root.dockGeometry.bodySize - root.dockGeometry.cutoutSize - 4) * root.desktopScale
+            height: (root.dockGeometry.cutoutSize + 4) * root.desktopScale
             color: FrameGeometry.surfaceColor
             radius: 2 * root.desktopScale
         }
         Row {
             anchors.left: parent.left
-            anchors.leftMargin: FrameGeometry.dockPadding * root.desktopScale
+            anchors.leftMargin: root.dockGeometry.padding * root.desktopScale
             anchors.verticalCenter: parent.verticalCenter
-            spacing: FrameGeometry.dockPadding * root.desktopScale
+            spacing: root.dockGeometry.padding * root.desktopScale
 
             Text {
-                width: FrameGeometry.dockIconSize * root.desktopScale
+                width: root.dockIconSize * root.desktopScale
                 height: width
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
@@ -87,7 +90,7 @@ Item {
                     required property var modelData
                     required property int index
                     objectName: "dockPreviewPinnedApp" + index
-                    width: FrameGeometry.dockIconSize * root.desktopScale
+                    width: root.dockIconSize * root.desktopScale
                     height: width
 
                     Image {

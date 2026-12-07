@@ -308,6 +308,70 @@ private slots:
     QCOMPARE(fixture.unexpectedCalls, 0);
   }
 
+  void dockIconSizePersistsWhileDisabledAndPublishesOneChange() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    HyprShelld::ConfigClient peer(bus_, nullptr);
+    QTRY_VERIFY(client.dockIconSizeSupported() && peer.dockIconSizeSupported());
+    QCOMPARE(client.dockIconSize(), 42U);
+    QCOMPARE(client.defaultDockIconSize(), 42U);
+    QCOMPARE(client.minimumDockIconSize(), 24U);
+    QCOMPARE(client.maximumDockIconSize(), 96U);
+    QSignalSpy changes(&peer, &HyprShelld::ConfigClient::dockIconSizeChanged);
+    for (const auto size : {24U, 96U}) {
+      client.setDockIconSize(size);
+      QTRY_VERIFY(!client.busy());
+      QTRY_COMPARE(peer.dockIconSize(), size);
+    }
+    for (const auto size : {23U, 97U}) {
+      client.setDockIconSize(size);
+      QTRY_VERIFY(!client.busy());
+      QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidDockIconSize"));
+      QCOMPARE(client.lastErrorOperation(), QStringLiteral("dock-icon-size"));
+    }
+    client.setDockIconSize(96);
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.revision(), 2ULL);
+    QCOMPARE(changes.count(), 2);
+    stopService();
+    QTRY_VERIFY(!client.dockIconSizeSupported() && !peer.dockIconSizeSupported());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(client.dockIconSizeSupported() && peer.dockIconSizeSupported());
+    QCOMPARE(client.dockIconSize(), 96U);
+    QVERIFY(!client.dockEnabled());
+    client.resetDockIconSize();
+    QTRY_VERIFY(!client.busy());
+    QTRY_COMPARE(peer.dockIconSize(), 42U);
+    client.resetDockIconSize();
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.revision(), 3ULL);
+    QCOMPARE(changes.count(), 3);
+  }
+
+  void previousDockAuthoritySupportsPinsWithoutSizeEdits() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QDBusInterface properties(busName, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"), bus_);
+    const QDBusReply<QVariantMap> snapshot = properties.call(QStringLiteral("GetAll"), interfaceName);
+    QVERIFY(snapshot.isValid());
+    auto previous = snapshot.value();
+    previous.remove(QStringLiteral("DockIconSize"));
+    stopService();
+    LegacyTimePropertiesFixture fixture(bus_, previous);
+    QVERIFY(fixture.start());
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.dockPinDropSupported());
+    QVERIFY(!client.dockIconSizeSupported());
+    QCOMPARE(client.dockIconSize(), 42U);
+    client.setDockIconSize(54);
+    client.resetDockIconSize();
+    QVERIFY(!client.busy());
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("dock-icon-size"));
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"));
+    QCOMPARE(fixture.unexpectedCalls, 0);
+  }
+
   void railThicknessValidatesEndpointsPersistsAndResetsIndependently() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -857,7 +921,7 @@ private slots:
                            QStringLiteral("IdleLockSettingsJson"), QStringLiteral("BarAttachmentMode"),
                            QStringLiteral("DockPinnedDesktopId"), QStringLiteral("DockPinnedDesktopIds"),
                            QStringLiteral("DockPinDropSupported"), QStringLiteral("MaximumDockPins"),
-                           QStringLiteral("DockPins"),
+                           QStringLiteral("DockPins"), QStringLiteral("DockIconSize"),
                            QStringLiteral("StandaloneBarOutput"),
                            QStringLiteral("DockEnabled"), QStringLiteral("ConnectedFrameEnabled"),
                            QStringLiteral("FrameRailThickness"), QStringLiteral("FrameInnerRadius")})
@@ -918,6 +982,10 @@ private slots:
     QTest::newRow("dock-wrong-type") << QVariantMap{{"DockEnabled", "false"}, {"Revision", qulonglong(1)}};
     QTest::newRow("dock-no-revision") << QVariantMap{{"DockEnabled", true}};
     QTest::newRow("dock-reused-revision") << QVariantMap{{"DockEnabled", true}, {"Revision", qulonglong(0)}};
+    QTest::newRow("dock-size-wrong-type") << QVariantMap{{"DockIconSize", 40}, {"Revision", qulonglong(1)}};
+    QTest::newRow("dock-size-out-of-range") << QVariantMap{{"DockIconSize", 97U}, {"Revision", qulonglong(1)}};
+    QTest::newRow("dock-size-no-revision") << QVariantMap{{"DockIconSize", 64U}};
+    QTest::newRow("dock-size-reused-revision") << QVariantMap{{"DockIconSize", 64U}, {"Revision", qulonglong(0)}};
     QTest::newRow("rail-wrong-type") << QVariantMap{{"FrameRailThickness", 20}, {"Revision", qulonglong(1)}};
     QTest::newRow("rail-out-of-range") << QVariantMap{{"FrameRailThickness", 101U}, {"Revision", qulonglong(1)}};
     QTest::newRow("rail-no-revision") << QVariantMap{{"FrameRailThickness", 40U}};
@@ -970,6 +1038,7 @@ private slots:
     QVERIFY(!client.available());
     QVERIFY(client.fontFamily().isEmpty());
     QVERIFY(!client.timeShowSeconds());
+    QCOMPARE(client.dockIconSize(), 42U);
     QCOMPARE(client.lockLoginSettings(), layout);
     QVERIFY(client.standaloneBarOutput().isEmpty());
     QCOMPARE(client.frameRailThickness(), 16U);

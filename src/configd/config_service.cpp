@@ -122,6 +122,7 @@ bool ConfigService::dockEnabled() const { return state_.dockEnabled; }
 bool ConfigService::notificationHistoryEnabled() const { return state_.notificationHistoryEnabled; }
 bool ConfigService::hideLockScreenNotifications() const { return state_.hideLockScreenNotifications; }
 bool ConfigService::connectedFrameEnabled() const { return state_.connectedFrameEnabled; }
+uint ConfigService::dockIconSize() const { return state_.dockIconSize; }
 uint ConfigService::frameRailThickness() const { return state_.frameRailThickness; }
 uint ConfigService::frameInnerRadius() const { return state_.frameInnerRadius; }
 
@@ -471,6 +472,23 @@ qulonglong ConfigService::SetConnectedFrameEnabled(bool enabled) {
 
 qulonglong ConfigService::ResetConnectedFrameEnabled() {
   return SetConnectedFrameEnabled(false);
+}
+
+qulonglong ConfigService::SetDockIconSize(uint size) {
+  if (!ConfigValues::isValidDockIconSize(size)) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidDockIconSize"),
+                QStringLiteral("Dock icon size must be between %1 and %2 logical pixels")
+                    .arg(ConfigValues::minimumDockIconSize)
+                    .arg(ConfigValues::maximumDockIconSize));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.dockIconSize = size;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::ResetDockIconSize() {
+  return SetDockIconSize(ConfigValues::defaultDockIconSize);
 }
 
 qulonglong ConfigService::SetFrameRailThickness(uint thickness) {
@@ -1829,6 +1847,9 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   }
   if (state_.connectedFrameEnabled != previous.connectedFrameEnabled) {
     changed.insert(QStringLiteral("ConnectedFrameEnabled"), state_.connectedFrameEnabled);
+  }
+  if (state_.dockIconSize != previous.dockIconSize) {
+    changed.insert(QStringLiteral("DockIconSize"), state_.dockIconSize);
   }
   if (state_.frameRailThickness != previous.frameRailThickness) {
     changed.insert(QStringLiteral("FrameRailThickness"), state_.frameRailThickness);

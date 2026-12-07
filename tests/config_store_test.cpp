@@ -28,7 +28,7 @@ using HyprShelld::SearchFilesystemRoots;
 
 namespace {
 
-constexpr int currentConfigFormatVersion = 28;
+constexpr int currentConfigFormatVersion = 29;
 
 ConfigPaths pathsFor(const QString &root) {
   return {
@@ -200,6 +200,63 @@ private slots:
     QCOMPARE(canonical.value(QStringLiteral("dockPinnedDesktopIds")), QJsonValue(QJsonArray::fromStringList(expected)));
     QVERIFY(!canonical.contains(QStringLiteral("dockPinnedDesktopId")));
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+  }
+
+  void version28PreservesOrderedPinsAndDefaultsDockIconSize() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    QVERIFY(store.load().success);
+    const QStringList pins{"second.desktop", "third.desktop", "first.desktop"};
+    auto old = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    old.insert(QStringLiteral("formatVersion"), 28);
+    old.insert(QStringLiteral("revision"), QStringLiteral("9007199254740993"));
+    old.insert(QStringLiteral("dockEnabled"), true);
+    old.insert(QStringLiteral("dockPinnedDesktopIds"), QJsonArray::fromStringList(pins));
+    old.remove(QStringLiteral("dockIconSize"));
+    const auto bytes = QJsonDocument(old).toJson();
+    QVERIFY(writeFile(paths.activeFile, bytes));
+    QVERIFY(writeFile(paths.recoveryFile, bytes));
+
+    const auto migrated = store.load();
+    QVERIFY2(migrated.success, qPrintable(migrated.error));
+    QCOMPARE(migrated.state.revision, 9007199254740993ULL);
+    QVERIFY(migrated.state.dockEnabled);
+    QCOMPARE(migrated.state.dockPinnedDesktopIds, pins);
+    QCOMPARE(migrated.state.dockIconSize, 42U);
+    const auto canonical = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    QCOMPARE(canonical.value(QStringLiteral("formatVersion")).toInt(), currentConfigFormatVersion);
+    QCOMPARE(canonical.value(QStringLiteral("dockIconSize")), QJsonValue(42));
+    QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+  }
+
+  void damagedDockIconSizeRestoresTheSavedSizeAndPinOrder() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    const auto initial = store.load();
+    QVERIFY(initial.success);
+    auto saved = initial.state;
+    saved.dockIconSize = 68;
+    saved.dockPinnedDesktopIds = {QStringLiteral("files.desktop"), QStringLiteral("mail.desktop")};
+    ++saved.revision;
+    QString error;
+    QVERIFY2(store.persist(initial.state, saved, std::nullopt, error), qPrintable(error));
+    const auto good = readFile(paths.activeFile);
+    for (const auto &value : {QJsonValue("60"), QJsonValue(42.5), QJsonValue(23), QJsonValue(97),
+                              QJsonValue(QJsonValue::Undefined)}) {
+      auto damaged = QJsonDocument::fromJson(good).object();
+      damaged.insert(QStringLiteral("dockIconSize"), value);
+      QVERIFY(writeFile(paths.activeFile, QJsonDocument(damaged).toJson()));
+      const auto restored = store.load();
+      QCOMPARE(restored.recoveryState, ConfigRecoveryState::Recovered);
+      QCOMPARE(restored.state, saved);
+    }
+    auto invalid = saved;
+    invalid.dockIconSize = 97;
+    QVERIFY(!store.persist(saved, invalid, std::nullopt, error));
+    QCOMPARE(readFile(paths.activeFile), good);
+    QCOMPARE(readFile(paths.recoveryFile), good);
   }
 
   void malformedDockPinsRecoverPreviousOrder() {
@@ -1878,7 +1935,8 @@ private slots:
 
     const auto object =
         QJsonDocument::fromJson(readFile(paths.activeFile)).object();
-    QCOMPARE(object.size(), 37);
+    QCOMPARE(object.size(), 38);
+    QCOMPARE(object.value(QStringLiteral("dockIconSize")), QJsonValue(42));
     QCOMPARE(object.value(QStringLiteral("hideLockScreenNotifications")), QJsonValue(true));
     QCOMPARE(object.value(QStringLiteral("dockEnabled")), QJsonValue(false));
     QCOMPARE(object.value(QStringLiteral("connectedFrameEnabled")), QJsonValue(false));
@@ -3347,7 +3405,7 @@ private slots:
     QVERIFY(ConfigStore(paths).load().success);
 
     const QByteArray future(
-        "{\"formatVersion\":29,\"revision\":\"9\",\"barHeight\":80}\n");
+        "{\"formatVersion\":30,\"revision\":\"9\",\"barHeight\":80}\n");
     QVERIFY(writeFile(paths.activeFile, future));
 
     const auto loaded = ConfigStore(paths).load();
@@ -3365,7 +3423,7 @@ private slots:
 
     const auto active = readFile(paths.activeFile);
     const QByteArray future(
-        "{\"formatVersion\":29,\"revision\":\"9\",\"barHeight\":80}\n");
+        "{\"formatVersion\":30,\"revision\":\"9\",\"barHeight\":80}\n");
     QVERIFY(writeFile(paths.recoveryFile, future));
 
     const auto loaded = ConfigStore(paths).load();

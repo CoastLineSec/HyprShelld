@@ -14,11 +14,12 @@ Scope {
     required property var notice
     readonly property int barHeight: sourceBar.implicitHeight
     required property int dockItemCount
-    readonly property int dockWidth: FrameGeometry.visibleDockWidth(dockItemCount, frame.width, railThickness)
+    readonly property DockGeometry dockGeometry: DockGeometry { iconSize: ConfigClient.dockIconSize }
+    readonly property int dockWidth: dockGeometry.visibleWidth(dockItemCount, frame.width, railThickness)
     required property bool hasDock
     required property int railThickness
     required property int innerRadius
-    readonly property int bottomInset: root.railThickness + (root.hasDock ? FrameGeometry.dockBodySize : 0)
+    readonly property int bottomInset: root.railThickness + (root.hasDock ? root.dockGeometry.bodySize : 0)
 
     // Each inner shoulder fills the part of a square outside a quarter circle.
     // Quickshell child regions use the same surface coordinates as their parent.
@@ -106,6 +107,7 @@ Scope {
             barHeight: root.barHeight
             hasDock: root.hasDock
             dockWidth: root.dockWidth
+            dockGeometry: root.dockGeometry
             railThickness: root.railThickness
             innerRadius: root.innerRadius
             popout: frame.popout
@@ -120,6 +122,7 @@ Scope {
             innerRadius: root.innerRadius
             hasDock: root.hasDock
             dockWidth: root.dockWidth
+            dockGeometry: root.dockGeometry
             popout: frame.popout
             requestedOpen: root.notificationPresentationAllowed && root.notice !== null
             reducedMotion: !root.notificationPresentationAllowed || CompositorClient.appearanceValues["hyprland.animations.enabled"] === false
@@ -161,6 +164,7 @@ Scope {
                 innerRadius: root.innerRadius
                 hasDock: root.hasDock
                 dockWidth: root.dockWidth
+                dockGeometry: root.dockGeometry
                 anchorX: root.sourceBar.popoutAnchor.x + root.sourceBar.popoutAnchor.width / 2
                 anchorWidth: root.sourceBar.popoutAnchor.width
                 preferredPanelWidth: root.sourceBar.panelWidth

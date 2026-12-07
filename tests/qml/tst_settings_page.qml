@@ -3856,6 +3856,11 @@ TestCase {
             property alias page: dockPage
             Settings.DesktopLayoutSettingsPage {
                 id: dockPage
+                dockIconSize: 42
+                minimumDockIconSize: 24
+                maximumDockIconSize: 96
+                defaultDockIconSize: 42
+                dockIconSizeSupported: true
                 anchors.fill: parent
                 framePage: false
                 innerRadius: 23
@@ -3998,6 +4003,75 @@ TestCase {
         page.serviceAvailable = false;
         compare(toggle.enabled, false);
         compare(requests, [true, true]);
+    }
+
+    function test_dockIconSizePreviewsWithoutSavingUntilRelease() {
+        const window = createTemporaryObject(dockPageComponent, this);
+        window.height = 720;
+        const page = window.page;
+        const slider = findChild(page, "dockIconSizeSlider");
+        const reset = findChild(page, "resetDockIconSize");
+        const readout = findChild(page, "dockIconSizeValue");
+        const dock = findChild(page, "dockPreviewSurface");
+        waitForRendering(page);
+        const writes = [];
+        let accept = true;
+        page.dockIconSizeRequested.connect(size => {
+            writes.push(size);
+            if (accept) page.dockIconSize = size;
+        });
+        page.dockIconSizeResetRequested.connect(() => { page.dockIconSize = 42; });
+
+        compare(slider.from, 24);
+        compare(slider.to, 96);
+        verify(!reset.enabled);
+        verify(!dock.visible);
+        const y = slider.height / 2;
+        mousePress(slider, slider.width / 2, y);
+        mouseMove(slider, slider.width * 0.8, y, 15, Qt.LeftButton);
+        const draft = Math.round(slider.value);
+        verify(draft > 42);
+        compare(writes, []);
+        compare(page.dockIconSize, 42);
+        compare(readout.text, draft + " px");
+        verify(dock.visible);
+        compare(dock.height, (draft + 16) / 2);
+        mouseRelease(slider, slider.width * 0.8, y);
+        compare(writes, [draft]);
+        verify(!dock.visible);
+        verify(!page.dockEnabled);
+
+        page.dockEnabled = true;
+        page.connectedFrameEnabled = true;
+        slider.forceActiveFocus();
+        keyClick(Qt.Key_End);
+        compare(dock.height, 56);
+        keyClick(Qt.Key_Home);
+        compare(dock.width, 20);
+        compare(dock.height, 20);
+        compare(writes, [draft, 96, 24]);
+        accept = false;
+        keyClick(Qt.Key_Right);
+        compare(writes, [draft, 96, 24, 25]);
+        compare(readout.text, "24 px");
+        reset.click();
+        compare(dock.height, 29);
+        verify(!reset.enabled);
+
+        page.dockIconSizeSupported = false;
+        verify(!slider.enabled);
+        verify(findChild(page, "showDockSwitch").enabled);
+        page.dockIconSizeSupported = true;
+        page.busy = true;
+        verify(!slider.enabled);
+        page.busy = false;
+        page.serviceAvailable = false;
+        verify(!slider.enabled);
+        page.serviceAvailable = true;
+        page.framePage = true;
+        verify(!slider.visible);
+        page.dockIconSize = 72;
+        compare(dock.height, 44);
     }
 
     function test_dockPinSelectionTracksSavedIdentityAndCatalog() {

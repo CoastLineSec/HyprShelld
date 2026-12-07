@@ -8,6 +8,14 @@ inline constexpr unsigned int minimumBarHeight = 24U;
 inline constexpr unsigned int maximumBarHeight = 96U;
 inline constexpr unsigned int defaultBarHeight = 40U;
 
+inline constexpr unsigned int minimumDockIconSize = 24U;
+inline constexpr unsigned int maximumDockIconSize = 96U;
+inline constexpr unsigned int defaultDockIconSize = 42U;
+
+[[nodiscard]] inline constexpr bool isValidDockIconSize(qint64 size) {
+  return size >= minimumDockIconSize && size <= maximumDockIconSize;
+}
+
 inline constexpr unsigned int minimumFrameRailThickness = 2U;
 inline constexpr unsigned int maximumFrameRailThickness = 100U;
 inline constexpr unsigned int defaultFrameRailThickness = 16U;

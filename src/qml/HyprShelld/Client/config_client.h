@@ -36,6 +36,11 @@ class ConfigClient final : public QObject {
   Q_PROPERTY(bool lockNotificationPrivacySupported READ lockNotificationPrivacySupported NOTIFY lockNotificationPrivacyChanged)
   Q_PROPERTY(bool connectedFrameEnabled READ connectedFrameEnabled NOTIFY connectedFrameEnabledChanged)
   Q_PROPERTY(bool connectedFrameSupported READ connectedFrameSupported NOTIFY connectedFrameSupportChanged)
+  Q_PROPERTY(uint dockIconSize READ dockIconSize NOTIFY dockIconSizeChanged)
+  Q_PROPERTY(bool dockIconSizeSupported READ dockIconSizeSupported NOTIFY dockIconSizeSupportedChanged)
+  Q_PROPERTY(uint minimumDockIconSize READ minimumDockIconSize CONSTANT)
+  Q_PROPERTY(uint maximumDockIconSize READ maximumDockIconSize CONSTANT)
+  Q_PROPERTY(uint defaultDockIconSize READ defaultDockIconSize CONSTANT)
   Q_PROPERTY(uint frameRailThickness READ frameRailThickness NOTIFY frameRailThicknessChanged)
   Q_PROPERTY(bool frameRailThicknessSupported READ frameRailThicknessSupported NOTIFY frameRailThicknessSupportChanged)
   Q_PROPERTY(uint minimumFrameRailThickness READ minimumFrameRailThickness CONSTANT)
@@ -256,6 +261,11 @@ public:
   [[nodiscard]] bool lockNotificationPrivacySupported() const;
   [[nodiscard]] bool connectedFrameEnabled() const;
   [[nodiscard]] bool connectedFrameSupported() const;
+  [[nodiscard]] uint dockIconSize() const;
+  [[nodiscard]] bool dockIconSizeSupported() const;
+  [[nodiscard]] uint minimumDockIconSize() const;
+  [[nodiscard]] uint maximumDockIconSize() const;
+  [[nodiscard]] uint defaultDockIconSize() const;
   [[nodiscard]] uint frameRailThickness() const;
   [[nodiscard]] bool frameRailThicknessSupported() const;
   [[nodiscard]] uint minimumFrameRailThickness() const;
@@ -395,6 +405,8 @@ public:
   Q_INVOKABLE void resetHideLockScreenNotifications();
   Q_INVOKABLE void setConnectedFrameEnabled(bool enabled);
   Q_INVOKABLE void resetConnectedFrameEnabled();
+  Q_INVOKABLE void setDockIconSize(uint size);
+  Q_INVOKABLE void resetDockIconSize();
   Q_INVOKABLE void setFrameRailThickness(uint thickness);
   Q_INVOKABLE void resetFrameRailThickness();
   Q_INVOKABLE void setFrameInnerRadius(uint radius);
@@ -482,6 +494,8 @@ signals:
   void lockNotificationPrivacyChanged();
   void connectedFrameEnabledChanged();
   void connectedFrameSupportChanged();
+  void dockIconSizeChanged();
+  void dockIconSizeSupportedChanged();
   void frameRailThicknessChanged();
   void frameRailThicknessSupportChanged();
   void frameInnerRadiusChanged();
@@ -577,6 +591,8 @@ private:
   bool lockNotificationPrivacySupported_ = false;
   bool connectedFrameEnabled_ = false;
   bool connectedFrameSupported_ = false;
+  uint dockIconSize_;
+  bool dockIconSizeSupported_ = false;
   uint frameRailThickness_;
   bool frameRailThicknessSupported_ = false;
   uint frameInnerRadius_;

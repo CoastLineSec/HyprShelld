@@ -19,7 +19,8 @@ FocusScope {
     property int railThickness: FrameGeometry.railThickness
     property int innerRadius: FrameGeometry.innerRadius
     property bool hasDock: false
-    property int dockWidth: FrameGeometry.dockBodySize
+    property DockGeometry dockGeometry: FrameGeometry.defaultDock
+    property int dockWidth: dockGeometry.bodySize
     property Component contentComponent: Component {
         WidgetPopoutSample { onDismissRequested: root.dismissRequested() }
     }
@@ -47,10 +48,10 @@ FocusScope {
         readonly property rect area: {
             if (root.cornerAttached)
                 return Outline.cornerArea(root.width, root.height, root.barEdgeY, root.railThickness,
-                    root.innerRadius, root.hasDock ? root.dockWidth : 0, root.hasDock ? FrameGeometry.dockBodySize : 0, FrameGeometry.dockShoulderRadius, root.preferredPanelWidth);
+                    root.innerRadius, root.hasDock ? root.dockWidth : 0, root.hasDock ? root.dockGeometry.bodySize : 0, FrameGeometry.dockShoulderRadius, root.preferredPanelWidth);
             if (root.connectedFrame)
                 return Outline.popoutArea(root.width, root.height, root.barEdgeY, root.railThickness,
-                    root.innerRadius, root.hasDock ? root.dockWidth : 0, root.hasDock ? FrameGeometry.dockBodySize : 0, FrameGeometry.dockShoulderRadius);
+                    root.innerRadius, root.hasDock ? root.dockWidth : 0, root.hasDock ? root.dockGeometry.bodySize : 0, FrameGeometry.dockShoulderRadius);
             const top = Math.max(0, Math.min(Math.floor(root.height), Math.round(root.barEdgeY)));
             return Qt.rect(0, top, Math.max(0, Math.floor(root.width)), Math.max(0, Math.floor(root.height) - top));
         }

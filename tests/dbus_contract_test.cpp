@@ -231,6 +231,9 @@ private slots:
             QStringLiteral("property=DockEnabled:b:read"),
             QStringLiteral("annotation=property:DockEnabled:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=DockIconSize:u:read"),
+            QStringLiteral("annotation=property:DockIconSize:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
             QStringLiteral("property=NotificationHistoryEnabled:b:read"),
             QStringLiteral("annotation=property:NotificationHistoryEnabled:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
@@ -512,6 +515,11 @@ private slots:
             QStringLiteral("arg=method:SetDockEnabled:revision:t:out"),
             QStringLiteral("method=ResetDockEnabled"),
             QStringLiteral("arg=method:ResetDockEnabled:revision:t:out"),
+            QStringLiteral("method=SetDockIconSize"),
+            QStringLiteral("arg=method:SetDockIconSize:size:u:in"),
+            QStringLiteral("arg=method:SetDockIconSize:revision:t:out"),
+            QStringLiteral("method=ResetDockIconSize"),
+            QStringLiteral("arg=method:ResetDockIconSize:revision:t:out"),
             QStringLiteral("method=SetNotificationHistoryEnabled"),
             QStringLiteral("arg=method:SetNotificationHistoryEnabled:enabled:b:in"),
             QStringLiteral("arg=method:SetNotificationHistoryEnabled:revision:t:out"),

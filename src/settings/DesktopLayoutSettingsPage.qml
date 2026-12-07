@@ -23,6 +23,14 @@ Page {
     required property int defaultInnerRadius
     required property bool innerRadiusSupported
     property string innerRadiusError: ""
+    required property int dockIconSize
+    required property int minimumDockIconSize
+    required property int maximumDockIconSize
+    required property int defaultDockIconSize
+    required property bool dockIconSizeSupported
+    property string dockIconSizeError: ""
+    signal dockIconSizeRequested(int size)
+    signal dockIconSizeResetRequested()
     property var dockPins: []
     property bool dockPinsSupported: false
     property bool dockPinReorderSupported: false
@@ -116,11 +124,12 @@ Page {
                 color: Qt.tint(ShellTheme.well, Qt.rgba(ShellTheme.primary.r,
                     ShellTheme.primary.g, ShellTheme.primary.b, 0.18))
                 clip: true
+                readonly property bool showDock: root.dockVisible || (!root.framePage && iconSizeEditor.previewing)
                 Accessible.role: Accessible.Graphic
                 Accessible.name: root.connectedFrameEnabled
-                    ? (root.dockVisible ? qsTr("Desktop preview with the bar and dock joined to the frame")
+                    ? (preview.showDock ? qsTr("Desktop preview with the bar and dock joined to the frame")
                                         : qsTr("Desktop preview with the bar joined to the frame"))
-                    : (root.dockVisible ? qsTr("Desktop preview with a bar and a separate bottom dock")
+                    : (preview.showDock ? qsTr("Desktop preview with a bar and a separate bottom dock")
                                         : qsTr("Desktop preview with the bar only"))
 
                 Bar {
@@ -149,7 +158,8 @@ Page {
                     connectedFrame: root.connectedFrameEnabled
                     railThickness: root.framePage ? railEditor.previewValue : root.railThickness
                     innerRadius: root.framePage ? radiusEditor.previewValue : root.innerRadius
-                    dockVisible: root.dockVisible
+                    dockVisible: preview.showDock
+                    dockIconSize: root.framePage ? root.dockIconSize : iconSizeEditor.previewValue
                     dockPins: root.dockPins
                     desktopScale: preview.desktopScale
                     renderedBarHeight: previewBar.implicitHeight
@@ -250,6 +260,29 @@ Page {
                         color: ShellTheme.error
                         wrapMode: Text.Wrap
                         Accessible.role: Accessible.AlertMessage
+                    }
+
+                    FrameDimensionEditor {
+                        id: iconSizeEditor
+                        visible: !root.framePage
+                        Layout.fillWidth: true
+                        Layout.topMargin: 8
+                        title: qsTr("Icon size")
+                        resetLabel: qsTr("Reset dock icon size")
+                        sliderName: "dockIconSizeSlider"
+                        readoutName: "dockIconSizeValue"
+                        resetName: "resetDockIconSize"
+                        editable: !root.framePage && root.serviceAvailable && root.dockIconSizeSupported && !root.busy
+                        minimumValue: root.minimumDockIconSize
+                        maximumValue: root.maximumDockIconSize
+                        defaultValue: root.defaultDockIconSize
+                        savedValue: root.dockIconSize
+                        unavailableText: root.serviceAvailable && !root.dockIconSizeSupported
+                            ? qsTr("Update the configuration service to adjust dock icon size.") : ""
+                        errorText: root.dockIconSizeError
+                        onValueRequested: value => root.dockIconSizeRequested(value)
+                        onResetRequested: root.dockIconSizeResetRequested()
+                        onKeyboardFocusRequested: control => scroll.revealControl(control)
                     }
                 }
             }
