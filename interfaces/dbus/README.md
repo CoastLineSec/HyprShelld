@@ -352,6 +352,12 @@ which can be saved while the monitor is disconnected.
 `SetStandaloneBarOutput(output)` returns the resulting revision. Connected
 frames and the independent dock retain their own placement rules.
 
+`StandaloneDockOutput` selects where the standalone dock appears. An empty
+string selects all displays. A connector name selects that display and may be
+saved while it is disconnected. `SetStandaloneDockOutput(output)` returns the
+saved revision. Passing an empty string restores all displays. The choice is
+independent of `StandaloneBarOutput` and is retained in connected frame mode.
+
 `BarHeight` is measured in logical pixels, defaults to 40, and accepts values
 from 24 through 96. `SetBarHeight` and `ResetBarHeight` persist a real change
 atomically before publishing it and return the resulting revision. An
@@ -458,7 +464,7 @@ media metadata is enabled. Matched excerpts are valid only when at least one
 extracted source is enabled.
 `ResetSearchFilesystem` restores both baseline and advanced defaults.
 
-The current snapshot format is version 30. Valid version-1 through version-29
+The current snapshot format is version 31. Valid version-1 through version-30
 snapshots migrate during loading without incrementing their revision. Version 1
 receives the established border migration; later versions retain their complete
 border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing
@@ -519,6 +525,8 @@ Version 29 adds `dockIconSize`. Earlier snapshots receive the 42-pixel default
 and retain their saved pin order and revision.
 Version 30 adds `dockItemSpacing`. Earlier profiles receive 8 logical pixels
 and retain the icon size, pin order and revision.
+Version 31 adds `standaloneDockOutput`. Earlier profiles start with all dock
+displays selected and retain their bar display and other settings.
 
 The active snapshot follows the XDG base directories at
 `$XDG_CONFIG_HOME/hyprshelld/settings.json`, normally
@@ -544,6 +552,7 @@ Configuration errors have these meanings:
 - `org.hyprshelld.Config1.Error.DockPinAlreadyPinned` indicates that the replacement app occupies another position.
 - `org.hyprshelld.Config1.Error.InvalidDockPinnedDesktopId` indicates an invalid desktop ID or the built-in Settings entry.
 - `org.hyprshelld.Config1.Error.InvalidStandaloneBarOutput` indicates an invalid connector name.
+- `org.hyprshelld.Config1.Error.InvalidStandaloneDockOutput` indicates an invalid dock connector name.
 - `org.hyprshelld.Config1.Error.InvalidBarAttachmentMode`: an unknown placement mode.
 - `org.hyprshelld.Config1.Error.InvalidBarHeight`: the requested height is
   outside the accepted range;

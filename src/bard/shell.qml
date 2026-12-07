@@ -61,7 +61,7 @@ ShellRoot {
 
     readonly property string sampleMode: Quickshell.env("HYPRSHELLD_BAR_POPOUT_SAMPLE") ?? ""
     readonly property bool sampleEnabled: ["1", "left", "center", "right"].includes(sampleMode)
-        && ConfigClient.available && (ConfigClient.connectedFrameEnabled || !ConfigClient.dockEnabled)
+        && ConfigClient.available
     property BarSurface popoutSource: null
     property Item popoutTrigger: null
     property string popoutPlacement: "right"
@@ -384,7 +384,8 @@ ShellRoot {
                 }
             }
             samplePlacement: root.sampleMode === "left" || root.sampleMode === "center" ? root.sampleMode : "right"
-            sampleEnabled: root.sampleEnabled && widgetsAvailable
+            sampleEnabled: root.sampleEnabled && widgetsAvailable && (connectedFrameEnabled || !ConfigClient.dockEnabled
+                || (ConfigClient.standaloneDockOutput !== "" && ConfigClient.standaloneDockOutput !== outputName))
             onWidgetsAvailableChanged: {
                 if (!widgetsAvailable && root.popoutSource === barSurface)
                     root.clearPopout();

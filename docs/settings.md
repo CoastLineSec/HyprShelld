@@ -94,16 +94,28 @@ the frame enabled or with the bar alone.
 ## Show the bottom dock
 
 Open **Dock** and turn on **Show dock**. A centered dock appears at the bottom
-of each display. Click its Settings icon to open this application. The preview
+of all displays by default. Click its Settings icon to open this application. The preview
 shows how the dock fits the current layout. Turn the switch off or choose
 **Reset** to hide the dock and return its reserved space to windows. The dock
 starts off in new profiles. Upgrades preserve a saved dock choice.
+
+### Choose the standalone dock display
+
+In **Dock → Standalone dock display**, choose **All displays** or a monitor
+by its connector name. The Settings preview follows the screen containing
+the Settings window. Displays without a dock regain its bottom work area.
+If you disconnect the chosen monitor, the dock waits for it and returns
+when you reconnect it. **Reset** restores **All displays**.
+
+The bar has its own display selector. With **Connected frame** enabled,
+each frame includes the dock when **Show dock** is on. Turning the frame
+off restores the saved standalone assignments.
 
 ### Change dock icon size
 
 In **Dock**, drag **Icon size** to preview sizes from 24 to 96 logical pixels.
 Release to resize the icons, their click targets and the space reserved for
-the dock on each display. The connected frame follows the new dock size.
+each visible dock. The connected frame follows the new dock size.
 You can preview a size with the dock hidden. With the slider focused, use
 the arrow keys for one-pixel changes or **Home** and **End** for the limits.
 Choose **Reset** beside the slider to restore 42 logical pixels.
@@ -118,8 +130,7 @@ width at every spacing value.
 
 ### Pin a running application
 
-Open an app. Its icon appears in the running section of the dock on each
-display. Right-click the icon and choose **Pin to Dock**. The icon moves
+Open an app. Its icon appears in the running section of each visible dock. Right-click the icon and choose **Pin to Dock**. The icon moves
 beside your saved launchers and stays there when you close its last window.
 Click it later to launch the app again.
 

@@ -65,6 +65,8 @@ class ConfigClient final : public QObject {
   Q_PROPERTY(bool dockPinSupported READ dockPinSupported NOTIFY dockPinSupportChanged)
   Q_PROPERTY(QString standaloneBarOutput READ standaloneBarOutput NOTIFY standaloneBarOutputChanged)
   Q_PROPERTY(bool standaloneBarOutputSupported READ standaloneBarOutputSupported NOTIFY standaloneBarOutputSupportChanged)
+  Q_PROPERTY(QString standaloneDockOutput READ standaloneDockOutput NOTIFY standaloneDockOutputChanged)
+  Q_PROPERTY(bool standaloneDockOutputSupported READ standaloneDockOutputSupported NOTIFY standaloneDockOutputSupportChanged)
   Q_PROPERTY(QString barAttachmentMode READ barAttachmentMode NOTIFY barAttachmentModeChanged)
   Q_PROPERTY(bool barAttachmentModeSupported READ barAttachmentModeSupported NOTIFY barAttachmentModeSupportChanged)
   Q_PROPERTY(bool shellBorderEnabled READ shellBorderEnabled NOTIFY
@@ -295,6 +297,8 @@ public:
   [[nodiscard]] bool dockPinSupported() const;
   [[nodiscard]] QString standaloneBarOutput() const;
   [[nodiscard]] bool standaloneBarOutputSupported() const;
+  [[nodiscard]] QString standaloneDockOutput() const;
+  [[nodiscard]] bool standaloneDockOutputSupported() const;
   [[nodiscard]] QString barAttachmentMode() const;
   [[nodiscard]] bool barAttachmentModeSupported() const;
   [[nodiscard]] bool shellBorderEnabled() const;
@@ -431,6 +435,7 @@ public:
   Q_INVOKABLE void replaceDockPin(const QString &oldId, const QString &newId);
   Q_INVOKABLE void setDockPinnedDesktopId(const QString &desktopId);
   Q_INVOKABLE void setStandaloneBarOutput(const QString &output);
+  Q_INVOKABLE void setStandaloneDockOutput(const QString &output);
   Q_INVOKABLE void setBarAttachmentMode(const QString &mode);
   Q_INVOKABLE void resetBarAttachmentMode();
   Q_INVOKABLE void setSharedBorder(bool enabled, uint width, uint radius,
@@ -521,6 +526,8 @@ signals:
   void dockPinSupportChanged();
   void standaloneBarOutputChanged();
   void standaloneBarOutputSupportChanged();
+  void standaloneDockOutputChanged();
+  void standaloneDockOutputSupportChanged();
   void barAttachmentModeChanged();
   void barAttachmentModeSupportChanged();
   void sharedBorderChanged();
@@ -620,6 +627,8 @@ private:
   bool dockPinSupported_ = false;
   QString standaloneBarOutput_;
   bool standaloneBarOutputSupported_ = false;
+  QString standaloneDockOutput_;
+  bool standaloneDockOutputSupported_ = false;
   QString barAttachmentMode_;
   bool barAttachmentModeSupported_ = false;
   bool shellBorderEnabled_ = true;

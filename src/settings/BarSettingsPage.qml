@@ -10,20 +10,11 @@ Page {
     required property string barAttachmentMode
     required property bool barAttachmentModeSupported
     property string standaloneBarOutput: ""
+    property string standaloneDockOutput: ""
+    readonly property bool standaloneDockOnPreview: !standaloneDockOutput || standaloneDockOutput === previewOutputName
     property bool standaloneBarOutputSupported: false
     property string previewOutputName: Screen.name
-    property list<string> connectedOutputNames: Array.from(Application.screens, screen => screen.name)
-        .filter(name => name.length > 0).sort()
-    readonly property var barOutputChoices: {
-        const choices = [{label: qsTr("All displays"), output: ""}];
-        for (const name of root.connectedOutputNames)
-            choices.push({label: name, output: name});
-        if (root.standaloneBarOutput && !root.connectedOutputNames.includes(root.standaloneBarOutput)) {
-            choices.push({label: qsTr("%1 (disconnected)").arg(root.standaloneBarOutput),
-                          output: root.standaloneBarOutput});
-        }
-        return choices;
-    }
+    property alias connectedOutputNames: barOutputPicker.connectedOutputNames
     signal standaloneBarOutputRequested(string output)
     required property int barHeight
     required property int minimumBarHeight
@@ -343,7 +334,7 @@ Page {
 
                         Label {
                             Layout.fillWidth: true
-                            text: root.previewOutputName && root.standaloneBarOutput
+                            text: root.previewOutputName && (root.standaloneBarOutput || root.standaloneDockOutput)
                                 ? qsTr("Desktop preview · %1").arg(root.previewOutputName)
                                 : qsTr("Desktop preview")
                             textFormat: Text.PlainText
@@ -415,8 +406,10 @@ Page {
                     dockIconSize: root.dockIconSize
                     dockItemSpacing: root.dockItemSpacing
                     dockVisible: previewLayout.currentValue !== "bar" && root.dockVisible
+                        && (connectedFrameEnabled || root.standaloneDockOnPreview)
                     samplePlacement: previewPosition.currentValue ?? "right"
-                    sampleAvailable: barVisible && (connectedFrameEnabled || previewLayout.currentValue === "bar" || !root.dockEnabled)
+                    sampleAvailable: barVisible && (connectedFrameEnabled || previewLayout.currentValue === "bar"
+                        || !root.dockEnabled || !root.standaloneDockOnPreview)
                     attachmentMode: root.barAttachmentMode
                     maximizedWindow: root.previewMaximized
                     adjusting: heightControl.adjusting
@@ -747,38 +740,16 @@ Page {
                             wrapMode: Text.Wrap
                         }
 
-                        RowLayout {
+                        StandaloneOutputPicker {
+                            id: barOutputPicker
                             Layout.fillWidth: true
-                            spacing: 12
-
-                            ComboBox {
-                                id: outputControl
-                                objectName: "standaloneBarOutput"
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                implicitHeight: Math.max(44, implicitContentHeight + topPadding + bottomPadding)
-                                enabled: root.coreControlsEnabled && root.standaloneBarOutputSupported
-                                Accessible.name: outputHeading.text
-                                model: root.barOutputChoices
-                                textRole: "label"
-                                valueRole: "output"
-                                currentValue: root.standaloneBarOutput
-                                onActivated: index => {
-                                    const output = valueAt(index);
-                                    currentValue = Qt.binding(() => root.standaloneBarOutput);
-                                    if (enabled && typeof output === "string" && output !== root.standaloneBarOutput)
-                                        root.standaloneBarOutputRequested(output);
-                                }
-                            }
-
-                            Button {
-                                objectName: "resetStandaloneBarOutput"
-                                text: qsTr("Reset")
-                                implicitHeight: Math.max(44, implicitContentHeight + topPadding + bottomPadding)
-                                enabled: outputControl.enabled && root.standaloneBarOutput.length > 0
-                                Accessible.name: qsTr("Reset standalone bar to all displays")
-                                onClicked: root.standaloneBarOutputRequested("")
-                            }
+                            pickerName: "standaloneBarOutput"
+                            resetName: "resetStandaloneBarOutput"
+                            label: outputHeading.text
+                            resetLabel: qsTr("Reset standalone bar to all displays")
+                            savedOutput: root.standaloneBarOutput
+                            enabled: root.coreControlsEnabled && root.standaloneBarOutputSupported
+                            onOutputRequested: output => root.standaloneBarOutputRequested(output)
                         }
                     }
                 }

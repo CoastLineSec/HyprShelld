@@ -48,6 +48,7 @@ qt_add_qml_module(
         DesktopLayoutSettingsPage.qml
         NotificationsPage.qml
         FrameDimensionEditor.qml
+        StandaloneOutputPicker.qml
         DesktopEdgesPreview.qml
         BindingEditor.qml
         BindingsPage.qml
