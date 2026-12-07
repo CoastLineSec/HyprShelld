@@ -18,6 +18,8 @@ Item {
     required property int borderWidth
     required property int cornerRadius
 
+    readonly property int dockWidth: FrameGeometry.visibleDockWidth(dockPins.length + 1,
+        desktopScale > 0 ? width / desktopScale : 0, connectedFrame ? railThickness : 8)
     readonly property real sideInset: connectedFrame ? root.railThickness * desktopScale : 0
     readonly property real bottomInset: sideInset + (dockVisible
         ? (FrameGeometry.dockBodySize + (connectedFrame ? 0 : 8)) * desktopScale : 0)
@@ -35,18 +37,19 @@ Item {
         banner: root.banner
         barHeight: root.renderedBarHeight
         hasDock: root.dockVisible
-        dockWidth: FrameGeometry.dockWidth(root.dockPins.length)
+        dockWidth: root.dockWidth
         scale: root.desktopScale
         transformOrigin: Item.TopLeft
     }
 
     Rectangle {
         objectName: "dockPreviewSurface"
+        clip: true
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: (root.connectedFrame ? root.railThickness : 8) * root.desktopScale
         visible: root.dockVisible
-        width: FrameGeometry.dockWidth(root.dockPins.length) * root.desktopScale
+        width: root.dockWidth * root.desktopScale
         height: FrameGeometry.dockBodySize * root.desktopScale
         radius: root.connectedFrame ? 0 : Math.min(height / 2, root.cornerRadius * root.desktopScale)
         color: root.connectedFrame ? "transparent" : ShellTheme.floating
@@ -61,7 +64,9 @@ Item {
             radius: 2 * root.desktopScale
         }
         Row {
-            anchors.centerIn: parent
+            anchors.left: parent.left
+            anchors.leftMargin: FrameGeometry.dockPadding * root.desktopScale
+            anchors.verticalCenter: parent.verticalCenter
             spacing: FrameGeometry.dockPadding * root.desktopScale
 
             Text {

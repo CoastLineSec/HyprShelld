@@ -280,21 +280,28 @@ the configuration revision. Reset restores false. An unchanged choice keeps
 its revision and sends no change signal. The running coordinator observes
 this preference and owns service lifecycle.
 
-`DockPinnedDesktopIds` is an ordered list of up to two distinct desktop file
-IDs beside the fixed Settings launcher. `AddDockPin(desktopId)` appends an app.
+`DockPins` contains the ordered desktop file IDs beside the fixed Settings
+launcher. `MaximumDockPins` advertises the limit of 64 distinct applications.
+`AddDockPin(desktopId)` appends an app.
 `RemoveDockPin(desktopId)` removes that app and preserves the order of the
 others. Repeating either operation keeps the revision. `ReplaceDockPin(oldId,
 newId)` changes an existing pin in place and rejects stale or duplicate IDs.
+`MoveDockPinBefore(desktopId, beforeId)` puts the first named app directly
+before the second. They must be adjacent at the time of the request. A repeat
+with both already in that order keeps the revision. An invalid pair leaves
+the order intact.
 These operations persist atomically and return the resulting revision. Search1
 checks the catalog when launching, so an uninstalled app can still be unpinned.
 Dock visibility and Launcher favorites have their own settings.
 
-For earlier clients, `DockPinnedDesktopId` exposes the first pin or an empty
-string. `SetDockPinnedDesktopId(desktopId)` replaces the first pin, or adds it
+For earlier clients, `DockPinnedDesktopIds` exposes the first two pins and
+`DockPinnedDesktopId` exposes the first pin or an empty string. `SetDockPinnedDesktopId(desktopId)` replaces the first pin, or adds it
 if the dock has no app pins. An empty string removes the first pin. A remaining
-pin becomes the first. A change to the first pin publishes both properties
-together with the revision. A change to the second pin publishes the list and
-revision.
+pin becomes the first. Config1 publishes the complete list and revision on
+each change, together with each earlier property whose value changed. A
+client connected to an earlier Config1 with only the two-pin property can
+still add or remove up to two pins. Reordering requires `MaximumDockPins`
+and `DockPins`.
 
 `ConnectedFrameEnabled` selects the connected layout. `SetConnectedFrameEnabled`
 and `ResetConnectedFrameEnabled` persist the choice and return the resulting
@@ -506,7 +513,8 @@ warning.
 
 Configuration errors have these meanings:
 
-- `org.hyprshelld.Config1.Error.DockPinLimitReached` indicates that adding another app would exceed two pins.
+- `org.hyprshelld.Config1.Error.DockPinLimitReached` indicates that adding another app would exceed `MaximumDockPins`.
+- `org.hyprshelld.Config1.Error.DockPinOrderChanged` indicates that the IDs supplied for reordering are no longer two distinct, adjacent pins.
 - `org.hyprshelld.Config1.Error.DockPinNotFound` indicates that the app selected for replacement has since been unpinned.
 - `org.hyprshelld.Config1.Error.DockPinAlreadyPinned` indicates that the replacement app occupies another position.
 - `org.hyprshelld.Config1.Error.InvalidDockPinnedDesktopId` indicates an invalid desktop ID or the built-in Settings entry.

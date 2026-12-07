@@ -3602,12 +3602,15 @@ ApplicationWindow {
                 DesktopLayoutSettingsPage {
                     framePage: root.currentPage === "frame"
                     dockPinsSupported: ConfigClient.dockPinsSupported
+                    dockPinReorderSupported: ConfigClient.dockPinReorderSupported
+                    maximumDockPins: ConfigClient.maximumDockPins
                     installedApps: launcherPage.applicationCache
                     catalogComplete: launcherPage.fullCatalogObserved
                     catalogStatus: LauncherController.catalogStatus
                     pinError: ConfigClient.lastErrorOperation === "dock-pin" ? ConfigClient.lastErrorMessage : ""
                     onAddDockPinRequested: id => ConfigClient.addDockPin(id)
                     onRemoveDockPinRequested: id => ConfigClient.removeDockPin(id)
+                    onMoveDockPinBeforeRequested: (id, before) => ConfigClient.moveDockPinBefore(id, before)
                     onReplaceDockPinRequested: (oldId, newId) => ConfigClient.replaceDockPin(oldId, newId)
                     minimumInnerRadius: ConfigClient.minimumFrameInnerRadius
                     maximumInnerRadius: ConfigClient.maximumFrameInnerRadius

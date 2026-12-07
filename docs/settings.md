@@ -99,22 +99,32 @@ shows how the dock fits the current layout. Turn the switch off or choose
 **Reset** to hide the dock and return its reserved space to windows. The dock
 starts off in new profiles. Upgrades preserve a saved dock choice.
 
-### Pin applications
+### Pin a running application
+
+Open an app. Its icon appears in the running section of the dock on each
+display. Right-click the icon and choose **Pin to Dock**. The icon moves
+beside your saved launchers and stays there when you close its last window.
+Click it later to launch the app again.
+
+Right-click a pin and choose **Unpin from Dock** to remove the saved
+launcher. If the app still has a window open, it stays in the running
+section until that window closes. Windows from the same app share an icon.
+Click a running icon to focus its window, or click again to cycle through
+its windows. A running app needs a matching installed desktop entry to be
+pinned. You can still focus an app whose entry cannot be identified.
+
+### Organize pinned applications
 
 In **Settings → Dock → Pinned applications**, choose **Add an application**
-and select an installed app. Choose **Add an application** again to pin a
-second app. Their icons appear beside Settings in the order you added them
-on each display. Click an icon to launch its app.
+to pin an installed app directly. Use **Earlier** or **Later** on
+its row to change the order. Select its name to replace it in place, or
+choose **Unpin** to remove it. Settings always occupies the first position.
 
-To replace a pin in place, select its name and choose another app. To remove
-it, choose **Unpin** on its row. The other pin and the fixed Settings launcher
-stay available. If you uninstall a pinned app, you can still remove its entry
-by desktop ID.
-
-Your pins keep their order across Dockd restarts, turning the dock off, and
-switching between the standalone dock and the connected frame. Both layouts
-adjust their width while keeping the same bottom work area. Launcher favorites
-are managed separately.
+You can keep up to 64 saved apps. Scroll horizontally or use the mouse wheel
+over the dock to reach icons that extend past the available space. The dock
+keeps the same bottom work area as apps come and go. Your pin order survives
+Dockd restarts and switching between the standalone dock and the connected
+frame. Launcher favorites are managed separately.
 
 ## Connect the frame
 

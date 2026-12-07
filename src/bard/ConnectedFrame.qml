@@ -13,7 +13,8 @@ Scope {
     required property bool notificationPresentationAllowed
     required property var notice
     readonly property int barHeight: sourceBar.implicitHeight
-    readonly property int dockWidth: FrameGeometry.dockWidth(ConfigClient.dockPinnedDesktopIds.length)
+    required property int dockItemCount
+    readonly property int dockWidth: FrameGeometry.visibleDockWidth(dockItemCount, frame.width, railThickness)
     required property bool hasDock
     required property int railThickness
     required property int innerRadius

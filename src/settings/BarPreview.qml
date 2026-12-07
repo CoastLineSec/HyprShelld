@@ -575,7 +575,7 @@ Control {
                 railThickness: root.railThickness
                 innerRadius: root.innerRadius
                 hasDock: root.dockVisible
-                dockWidth: FrameGeometry.dockWidth(root.dockPins.length)
+                dockWidth: edgePreview.dockWidth
                 popout: samplePopout
                 appName: qsTr("Calendar")
                 summary: qsTr("Meeting reminder")
@@ -605,7 +605,7 @@ Control {
                 railThickness: root.railThickness
                 innerRadius: root.innerRadius
                 hasDock: root.dockVisible
-                dockWidth: FrameGeometry.dockWidth(root.dockPins.length)
+                dockWidth: edgePreview.dockWidth
                 barEdgeY: previewBar.height
                 requestedOpen: root.sampleOpen && root.sampleAvailable
                 reducedMotion: !root.animationsEnabled

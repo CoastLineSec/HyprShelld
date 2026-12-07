@@ -8,15 +8,20 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import HyprShelld.Client
+import HyprShelld.Dock
 import HyprShelld.UI
 
 ShellRoot {
     Binding { target: ShellTheme; property: "appearanceProvider"; value: ConfigClient }
     Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
 
+    DockApplications { id: dockApps }
+
+    DockPinMenu { id: menu; applications: dockApps }
+
     Variants {
         model: Quickshell.screens
 
-        DockSurface {}
+        DockSurface { applications: dockApps; pinMenu: menu }
     }
 }

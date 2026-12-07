@@ -1,0 +1,2 @@
+module HyprShelld.Dock
+DockApplications 1.0 DockApplications.qml

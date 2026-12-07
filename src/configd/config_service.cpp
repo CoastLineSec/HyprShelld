@@ -126,7 +126,9 @@ uint ConfigService::frameRailThickness() const { return state_.frameRailThicknes
 uint ConfigService::frameInnerRadius() const { return state_.frameInnerRadius; }
 
 uint ConfigService::barHeight() const { return state_.barHeight; }
-QStringList ConfigService::dockPinnedDesktopIds() const { return state_.dockPinnedDesktopIds; }
+uint ConfigService::maximumDockPins() const { return DockPin::maximumPins; }
+QStringList ConfigService::dockPins() const { return state_.dockPinnedDesktopIds; }
+QStringList ConfigService::dockPinnedDesktopIds() const { return state_.dockPinnedDesktopIds.mid(0, 2); }
 QString ConfigService::dockPinnedDesktopId() const { return state_.dockPinnedDesktopIds.value(0); }
 QString ConfigService::standaloneBarOutput() const { return state_.standaloneBarOutput; }
 QString ConfigService::barAttachmentMode() const { return state_.barAttachmentMode; }
@@ -518,7 +520,7 @@ qulonglong ConfigService::AddDockPin(const QString &desktopId) {
     return state_.revision;
   if (state_.dockPinnedDesktopIds.size() >= DockPin::maximumPins) {
     reportError(QStringLiteral("org.hyprshelld.Config1.Error.DockPinLimitReached"),
-                QStringLiteral("The dock already has two pinned applications"));
+                QStringLiteral("The dock already has %1 pinned applications").arg(maximumDockPins()));
     return state_.revision;
   }
   auto next = state_;
@@ -550,6 +552,23 @@ qulonglong ConfigService::ReplaceDockPin(const QString &oldId, const QString &ne
   }
   auto next = state_;
   next.dockPinnedDesktopIds[index] = newId;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::MoveDockPinBefore(const QString &desktopId, const QString &beforeId) {
+  if (!validateDockPin(desktopId) || !validateDockPin(beforeId))
+    return state_.revision;
+  const auto from = state_.dockPinnedDesktopIds.indexOf(desktopId);
+  const auto to = state_.dockPinnedDesktopIds.indexOf(beforeId);
+  if (from < 0 || to < 0 || (from != to + 1 && to != from + 1)) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.DockPinOrderChanged"),
+                QStringLiteral("Choose two adjacent pinned applications in the current order"));
+    return state_.revision;
+  }
+  if (from < to)
+    return state_.revision;
+  auto next = state_;
+  next.dockPinnedDesktopIds.swapItemsAt(from, to);
   return persistSharedPreferences(std::move(next));
 }
 
@@ -1799,7 +1818,9 @@ void ConfigService::publishChange(const ConfigState &previous) const {
     changed.insert(QStringLiteral("FrameInnerRadius"), state_.frameInnerRadius);
   }
   if (state_.dockPinnedDesktopIds != previous.dockPinnedDesktopIds) {
-    changed.insert(QStringLiteral("DockPinnedDesktopIds"), state_.dockPinnedDesktopIds);
+    changed.insert(QStringLiteral("DockPins"), state_.dockPinnedDesktopIds);
+    if (dockPinnedDesktopIds() != previous.dockPinnedDesktopIds.mid(0, 2))
+      changed.insert(QStringLiteral("DockPinnedDesktopIds"), dockPinnedDesktopIds());
     if (dockPinnedDesktopId() != previous.dockPinnedDesktopIds.value(0))
       changed.insert(QStringLiteral("DockPinnedDesktopId"), dockPinnedDesktopId());
   }

@@ -25,6 +25,21 @@ Page {
     property string innerRadiusError: ""
     property var dockPins: []
     property bool dockPinsSupported: false
+    property bool dockPinReorderSupported: false
+    property int maximumDockPins: 2
+    readonly property var pinnedIds: new Set(dockPins.map(pin => pin.desktopId))
+    property string restorePinFocus: ""
+    property int restoreMoveStep: 0
+    signal moveFocusRequested(string desktopId, int step)
+    function restoreMoveFocus() {
+        if (!restorePinFocus || busy)
+            return;
+        moveFocusRequested(restorePinFocus, restoreMoveStep);
+        restorePinFocus = "";
+    }
+    onDockPinsChanged: Qt.callLater(restoreMoveFocus)
+    onBusyChanged: { if (!busy) Qt.callLater(restoreMoveFocus); }
+    onVisibleChanged: { if (!visible) restorePinFocus = ""; }
     property var installedApps: ({})
     property string catalogStatus: "unavailable"
     property bool catalogComplete: false
@@ -44,6 +59,7 @@ Page {
     }
     signal addDockPinRequested(string desktopId)
     signal removeDockPinRequested(string desktopId)
+    signal moveDockPinBeforeRequested(string desktopId, string beforeId)
     signal replaceDockPinRequested(string oldId, string newId)
     required property bool dockVisible
     required property bool serviceAvailable
@@ -252,6 +268,7 @@ Page {
                 }
 
                 contentItem: ColumnLayout {
+                    id: pinList
                     spacing: 8
 
                     Label {
@@ -262,9 +279,9 @@ Page {
                     }
 
                     Repeater {
-                        model: Math.min(2, root.dockPins.length + 1)
+                        model: root.dockPins.length + (root.dockPins.length < root.maximumDockPins ? 1 : 0)
 
-                        RowLayout {
+                        GridLayout {
                             id: pinRow
 
                             required property int index
@@ -273,7 +290,23 @@ Page {
                             readonly property string pinLabel: root.pinChoices.find(app => app.id === desktopId)?.label
                                 || pin?.name || desktopId
                             readonly property bool editable: root.serviceAvailable && root.dockPinsSupported && !root.busy
+                            readonly property bool reorder: !!pin && root.dockPinReorderSupported && root.dockPins.length > 1
+                            readonly property bool compact: reorder && pinList.width < 420
+                            columns: compact ? 3 : 4
                             Layout.fillWidth: true
+                            Layout.maximumWidth: Infinity
+
+                            Connections {
+                                target: root
+                                function onMoveFocusRequested(desktopId: string, step: int) {
+                                    if (pinRow.desktopId !== desktopId) return;
+                                    const preferred = step < 0 ? earlier : later;
+                                    const other = step < 0 ? later : earlier;
+                                    if (preferred.enabled) preferred.forceActiveFocus(Qt.TabFocusReason);
+                                    else if (other.enabled) other.forceActiveFocus(Qt.TabFocusReason);
+                                }
+                            }
+
                             onDesktopIdChanged: {
                                 if (pinPicker?.popup?.visible)
                                     pinPicker.popup.close();
@@ -284,11 +317,12 @@ Page {
                                 objectName: pinRow.pin ? "dockPinPicker" + pinRow.index : "dockPinPicker"
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
+                                Layout.columnSpan: pinRow.compact ? 3 : (pinRow.reorder ? 1 : pinRow.pin ? 3 : 4)
                                 implicitHeight: 44
                                 textRole: "label"
                                 valueRole: "id"
                                 model: root.pinChoices.filter(app => app.id === pinRow.desktopId
-                                    || !root.dockPins.some(pin => pin.desktopId === app.id))
+                                    || !root.pinnedIds.has(app.id))
                                 currentValue: pinRow.desktopId
                                 displayText: pinRow.pin ? pinRow.pinLabel : qsTr("Add an application")
                                 Accessible.name: pinRow.pin ? qsTr("Change %1").arg(pinRow.pinLabel) : displayText
@@ -306,10 +340,50 @@ Page {
                                 }
                             }
 
+                            component MovePinButton: Button {
+                                required property int step
+                                readonly property string neighborId: root.dockPins[pinRow.index + step]?.desktopId ?? ""
+                                property string pressedId
+                                property string pressedNeighbor
+                                visible: pinRow.reorder
+                                Layout.fillWidth: pinRow.compact
+                                enabled: visible && pinRow.editable && !!neighborId
+                                implicitHeight: 44
+                                text: step < 0 ? qsTr("Earlier") : qsTr("Later")
+                                Accessible.name: step < 0 ? qsTr("Move %1 earlier").arg(pinRow.pinLabel)
+                                                         : qsTr("Move %1 later").arg(pinRow.pinLabel)
+                                onVisualFocusChanged: { if (visualFocus) scroll.revealControl(this); }
+                                onPressed: {
+                                    pressedId = pinRow.desktopId;
+                                    pressedNeighbor = neighborId;
+                                }
+                                onClicked: {
+                                    if (pressedId !== pinRow.desktopId || pressedNeighbor !== neighborId)
+                                        return;
+                                    if (visualFocus) {
+                                        root.restorePinFocus = pressedId;
+                                        root.restoreMoveStep = step;
+                                    }
+                                    root.moveDockPinBeforeRequested(step < 0 ? pressedId : pressedNeighbor,
+                                                                    step < 0 ? pressedNeighbor : pressedId);
+                                }
+                            }
+                            MovePinButton {
+                                id: earlier
+                                objectName: "dockPinEarlier" + pinRow.index
+                                step: -1
+                            }
+                            MovePinButton {
+                                id: later
+                                objectName: "dockPinLater" + pinRow.index
+                                step: 1
+                            }
+
                             Button {
                                 id: unpin
                                 objectName: "unpinDockApp" + pinRow.index
                                 visible: !!pinRow.pin
+                                Layout.fillWidth: pinRow.compact
                                 text: qsTr("Unpin")
                                 implicitHeight: 44
                                 enabled: visible && pinRow.editable
@@ -330,7 +404,7 @@ Page {
                             : !root.catalogUsable ? qsTr("The application catalog is unavailable.")
                             : root.dockPins.some(pin => !root.installedApps[pin.desktopId])
                                 ? qsTr("A pinned application is missing from the catalog.")
-                            : root.dockPins.length < 2 && root.pinChoices.length === root.dockPins.length
+                            : root.dockPins.length < root.maximumDockPins && root.pinChoices.length === root.dockPins.length
                                 ? qsTr("No other installed applications are available.") : ""
                         visible: text.length > 0
                         wrapMode: Text.Wrap

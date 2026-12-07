@@ -209,7 +209,8 @@ private slots:
     const auto first = store.load();
     QVERIFY(first.success);
     auto pinned = first.state;
-    pinned.dockPinnedDesktopIds = {QStringLiteral("org.example.Notes.desktop"), QStringLiteral("browser.desktop")};
+    for (int index = 0; index < 64; ++index)
+      pinned.dockPinnedDesktopIds.append(QStringLiteral("fixture-%1.desktop").arg(index));
     ++pinned.revision;
     QString error;
     QVERIFY2(store.persist(first.state, pinned, std::nullopt, error), qPrintable(error));
@@ -217,7 +218,7 @@ private slots:
     const auto app = QStringLiteral("mail.desktop");
     for (const auto &invalid : {QJsonValue(true), QJsonValue(QJsonArray{true}), QJsonValue(QJsonArray{""}),
                                 QJsonValue(QJsonArray{app, app}), QJsonValue(QJsonArray{"/tmp/Notes.desktop"}),
-                                QJsonValue(QJsonArray{app, "calc.desktop", "text.desktop"}),
+                                QJsonValue(QJsonArray::fromStringList(pinned.dockPinnedDesktopIds + QStringList{app})),
                                 QJsonValue(QJsonValue::Undefined)}) {
       auto broken = QJsonDocument::fromJson(good).object();
       broken.insert(QStringLiteral("dockPinnedDesktopIds"), invalid);
