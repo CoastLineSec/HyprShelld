@@ -8,6 +8,7 @@ Item {
     id: root
 
     property bool showSeconds: ShellTime.showSeconds
+    property bool vertical: false
     property bool interactive: true
     property bool keyboardNavigationEnabled: true
     property bool animationsEnabled: true
@@ -17,11 +18,29 @@ Item {
         root.currentTime, root.showSeconds
     )
 
+    readonly property string stackedText: {
+        if (!vertical || !displayText)
+            return "";
+        const formatter = ShellTime.formatter;
+        const hour = currentTime.getHours();
+        const twelveHour = formatter.hourCycle === "12h";
+        const hourDigits = twelveHour && !formatter.leadingZero ? 1 : 2;
+        const lines = [
+            formatter.localizedNumber(twelveHour ? (hour + 11) % 12 + 1 : hour, hourDigits),
+            formatter.localizedNumber(currentTime.getMinutes(), 2)
+        ];
+        if (showSeconds)
+            lines.push(formatter.localizedNumber(currentTime.getSeconds(), 2));
+        if (twelveHour && formatter.showPeriod)
+            lines.push(formatter.dayPeriods[hour < 12 ? 0 : 1]);
+        return lines.join("\n");
+    }
+
     signal requested()
 
     objectName: "timeWidget"
-    implicitWidth: Math.max(44, timeLabel.implicitWidth + 20)
-    implicitHeight: 40
+    implicitWidth: vertical ? 40 : Math.max(44, timeLabel.implicitWidth + 20)
+    implicitHeight: vertical ? Math.max(44, timeLabel.implicitHeight + 8) : 40
 
     TimeClock {
         id: clock
@@ -67,7 +86,9 @@ Item {
             font.family: ShellTheme.fontFamily
             id: timeLabel
             objectName: "timeWidgetLabel"
-            text: root.displayText
+            text: root.vertical ? root.stackedText : root.displayText
+            textFormat: Text.PlainText
+            wrapMode: root.vertical ? Text.Wrap : Text.NoWrap
             color: ShellTheme.onSurface
             font.pixelSize: 14
             font.weight: Font.Medium

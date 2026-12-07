@@ -104,6 +104,7 @@ Control {
 
         WorkspaceSwitcher {
             objectName: "workspaceSwitcher"
+            vertical: root.verticalBar
             workspaces: root.previewWorkspaces
             available: true
             outputName: qsTr("Preview")
@@ -121,6 +122,7 @@ Control {
     Component {
         id: previewTimeComponent
         TimeWidget {
+            vertical: root.verticalBar
             currentTime: new Date(1991, 8, 17, 15, 42, 8)
             clockRunning: false
             showSeconds: root.timeShowSeconds
@@ -143,40 +145,50 @@ Control {
         "time": previewTimeComponent, "notifications": previewNotifications
     })
 
-    component WidgetRegion: Item {
+    component WidgetRegion: BarWidgetRegion {
         id: region
         required property var entries
         required property var factories
-        implicitWidth: widgets.implicitWidth
-        clip: true
+        widgetModel: entries.filter(entry => entry.enabled)
+        verticalBar: root.verticalBar
+        canShrink: index => region.widgetModel[index]?.factory === "workspace-switcher"
+        widgetDelegate: BarWidgetSlot {
+            id: widget
+            required property int index
+            required property var modelData
+            objectName: "barPreviewWidget-" + modelData.id
+            height: region.height
+            uprightOnSide: region.verticalBar && (modelData.factory === "workspace-switcher" || modelData.factory === "time")
+            sourceComponent: region.factories[modelData.factory] || namedWidget
+            onImplicitWidthChanged: region.scheduleLayout()
+            onIndexChanged: region.scheduleLayout()
 
-        Row {
-            id: widgets
-            height: parent.height
-            spacing: 8
-            Repeater {
-                model: region.entries.filter(entry => entry.enabled)
-                delegate: Loader {
-                    id: widget
-                    required property var modelData
-                    objectName: "barPreviewWidget-" + modelData.id
-                    height: widgets.height
-                    sourceComponent: region.factories[modelData.factory] || namedWidget
-
-                    Component {
-                        id: namedWidget
-                        Label {
-                            verticalAlignment: Text.AlignVCenter
-                            textFormat: Text.PlainText
-                            text: widget.modelData.name
-                            color: ShellTheme.onSurface
-                            elide: Text.ElideRight
-                            width: Math.min(128, implicitWidth)
-                        }
+            Component {
+                id: namedWidget
+                Item {
+                    implicitWidth: Math.min(128, nameLabel.implicitWidth)
+                    implicitHeight: nameLabel.implicitHeight
+                    Label {
+                        id: nameLabel
+                        anchors.fill: parent
+                        verticalAlignment: Text.AlignVCenter
+                        textFormat: Text.PlainText
+                        text: widget.modelData.name
+                        color: ShellTheme.onSurface
+                        elide: Text.ElideRight
                     }
                 }
             }
         }
+    }
+
+    Component {
+        id: defaultWorkspaces
+        BarWidgetSlot { uprightOnSide: root.verticalBar; sourceComponent: previewWorkspaceComponent }
+    }
+    Component {
+        id: defaultTime
+        BarWidgetSlot { uprightOnSide: root.verticalBar; sourceComponent: previewTimeComponent }
     }
     Component { id: previewStart; WidgetRegion { entries: root.widgetOrder?.start || []; factories: root.previewFactories } }
     Component { id: previewCenter; WidgetRegion { entries: root.widgetOrder?.center || []; factories: root.previewFactories } }
@@ -401,12 +413,12 @@ Control {
                     shellBorderRadius: root.shellBorderRadius
                     auxiliaryPlacement: root.connectedFrameEnabled ? root.samplePlacement : "right"
                     auxiliaryEndComponent: root.sampleAvailable ? sampleButtonComponent : null
-                    centerComponent: root.widgetOrder ? previewCenter : root.timeComponentEnabled ? previewTimeComponent : null
+                    centerComponent: root.widgetOrder ? previewCenter : root.timeComponentEnabled ? defaultTime : null
                     endComponent: root.widgetOrder ? previewEnd : null
                     screenName: qsTr("Preview")
                     configurationAvailable: root.configurationAvailable
                     startComponent: root.widgetOrder ? previewStart : root.workspaceComponentEnabled
-                        ? previewWorkspaceComponent : null
+                        ? defaultWorkspaces : null
                     animationsEnabled: root.animationsEnabled
 
                     Behavior on barHeight {

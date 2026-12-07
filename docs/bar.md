@@ -30,6 +30,13 @@ control: 12/24-hour format, region, 12-hour leading zero and AM/PM, and
 **Show seconds**. These controls stay together on the Time page; the Bar preview
 reflects the saved choices. See the [Time guide](time.md).
 
+On a left or right bar, the clock stacks the hour above the minutes. Seconds
+and AM/PM each get a line when enabled. Workspace indicators run from top to
+bottom, with names and application icons upright beneath their indicator.
+Long names shorten to fit the bar. If the list outgrows its space, you can
+scroll through it, and switching workspaces brings the active one into view.
+The same layout appears in a connected frame and in the Bar preview.
+
 ## Choose which display shows the standalone bar
 
 Open **Settings → Bar → Standalone bar display**. Leave **All displays**
@@ -43,7 +50,7 @@ Choose **All displays** or **Reset** to show the bar everywhere again.
 
 This setting also applies when the standalone dock is visible. The dock keeps
 its own placement. On displays selected in **Frame → Connected frame display**,
-the frame supplies the top bar. Other displays use your standalone selection.
+the frame supplies the bar on the edge selected under **Frame → Bar edge in frame**. Other displays use your standalone selection.
 
 ## Reorder bar widgets
 

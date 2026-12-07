@@ -9,6 +9,7 @@ Item {
     required property var activation
     required property string outputName
     required property var workspaceSource
+    property bool verticalBar: false
     property bool interactive: true
     property bool keyboardNavigationEnabled: false
     property bool animationsEnabled: true
@@ -134,6 +135,7 @@ Item {
 
         BuiltinComponentFactory {
             activation: root.activation
+            verticalBar: root.verticalBar
             outputName: root.outputName
             workspaceSource: root.workspaceSource
             interactive: root.interactive

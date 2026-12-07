@@ -11,6 +11,7 @@ Item {
     required property var activation
     required property string outputName
     required property var workspaceSource
+    property bool vertical: false
     property bool interactive: true
     property bool keyboardNavigationEnabled: false
     property bool animationsEnabled: true
@@ -142,6 +143,7 @@ Item {
         id: workspaceSwitcher
 
         anchors.fill: parent
+        vertical: root.vertical
         workspaces: workspaceModel
         available: root.workspaceOutputAvailable
         outputName: root.outputName
