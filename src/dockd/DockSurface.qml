@@ -1,10 +1,10 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls
 import Quickshell
 import Quickshell.Wayland
 import HyprShelld.Client
+import HyprShelld.Dock
 import HyprShelld.UI
 
 PanelWindow { // qmllint disable uncreatable-type
@@ -14,8 +14,27 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property bool connectedFrameEnabled: ConfigClient.connectedFrameEnabled
     readonly property int edgeMargin: root.connectedFrameEnabled ? ConfigClient.frameRailThickness : 8
 
-    readonly property list<string> desktopIds: [DockSettingsLauncher.settingsDesktopId,
-                                                ...ConfigClient.dockPinnedDesktopIds]
+    required property DockApplications applications
+    required property DockPinMenu pinMenu
+
+    function activate(app) {
+        if (app.windows.length)
+            applications.activateRunning(app);
+        else if (app.fixed)
+            DockSettingsLauncher.openSettings();
+        else
+            DockSettingsLauncher.openPinnedApplication(app.desktopId);
+    }
+
+    function hintFor(app): string {
+        if (pinMenu.editedId && pinMenu.editedId === app.desktopId && ConfigClient.lastErrorOperation === "dock-pin")
+            return ConfigClient.lastErrorMessage;
+        if (DockSettingsLauncher.errorDesktopId && DockSettingsLauncher.errorDesktopId === app.desktopId)
+            return DockSettingsLauncher.errorText;
+        if (!app.windows.length && !DockSettingsLauncher.available)
+            return qsTr("Application launcher unavailable");
+        return app.label;
+    }
 
     screen: modelData
     color: "transparent"
@@ -40,7 +59,7 @@ PanelWindow { // qmllint disable uncreatable-type
         id: dock
 
         anchors.horizontalCenter: parent.horizontalCenter
-        width: FrameGeometry.dockWidth(root.desktopIds.length - 1)
+        width: FrameGeometry.visibleDockWidth(root.applications.items.length, root.width, root.edgeMargin)
         height: FrameGeometry.dockBodySize
         radius: root.connectedFrameEnabled ? FrameGeometry.dockCrestRadius
             : Math.min(height / 2, ConfigClient.shellBorderRadius)
@@ -60,97 +79,49 @@ PanelWindow { // qmllint disable uncreatable-type
             color: FrameGeometry.surfaceColor
         }
 
-        Row {
+        Flickable {
+            id: viewport
             anchors.fill: parent
-            Repeater {
-                model: root.desktopIds
+            contentWidth: buttons.width
+            contentHeight: height
+            boundsBehavior: Flickable.StopAtBounds
+            flickableDirection: Flickable.HorizontalFlick
+            clip: true
 
-                Item {
-                    id: slot
-                    required property int index
-                    required property string modelData
-                    readonly property bool settings: index === 0
-                    readonly property int leadingInset: index === 0 ? FrameGeometry.dockPadding / 2 : 0
-                    readonly property int trailingInset: index === root.desktopIds.length - 1 ? FrameGeometry.dockPadding / 2 : 0
-                    // Quickshell omits the .desktop suffix. Searchd resolves the ID for activation.
-                    readonly property DesktopEntry entry: settings ? null : DesktopEntries.applications.values.find(
-                        desktopEntry => desktopEntry.id + ".desktop" === slot.modelData) ?? null
-                    readonly property string label: settings ? qsTr("HyprShelld Settings") : entry?.name || modelData
-                    readonly property string iconName: settings ? "preferences-system" : entry?.icon || ""
-                    readonly property string hint: !DockSettingsLauncher.available ? qsTr("Application launcher unavailable")
-                        : DockSettingsLauncher.errorDesktopId === modelData ? DockSettingsLauncher.errorText : label
-                    width: FrameGeometry.dockItemStep + leadingInset + trailingInset
-                    height: dock.height
+            WheelHandler {
+                enabled: viewport.contentWidth > viewport.width
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                onWheel: event => {
+                    const delta = event.pixelDelta.x || event.pixelDelta.y
+                        || (event.angleDelta.x || event.angleDelta.y) / 120 * FrameGeometry.dockItemStep;
+                    viewport.contentX = Math.max(0, Math.min(viewport.contentWidth - viewport.width, viewport.contentX - delta));
+                    event.accepted = true;
+                }
+            }
 
-                    HoverHandler { id: hover }
-
-                    AbstractButton {
-                        id: button
-                        anchors.fill: parent
-                        enabled: DockSettingsLauncher.available && !DockSettingsLauncher.busy
-                        focusPolicy: Qt.NoFocus
-                        hoverEnabled: true
-                        Accessible.name: slot.label
-                        Accessible.description: slot.hint
-                        Accessible.onPressAction: { if (enabled) clicked(); }
-                        onClicked: {
-                            if (slot.settings)
-                                DockSettingsLauncher.openSettings();
-                            else
-                                DockSettingsLauncher.openPinnedApplication(slot.modelData);
-                        }
-                        background: Rectangle {
-                            anchors.fill: parent
-                            anchors.margins: root.connectedFrameEnabled
-                                ? (FrameGeometry.dockBodySize - FrameGeometry.dockCutoutSize) / 2
-                                : Math.max(2, dock.border.width)
-                            radius: Math.max(0, dock.radius - anchors.margins)
-                            color: !button.enabled ? "transparent" : button.down ? ShellTheme.surfacePressed
-                                : button.hovered ? ShellTheme.surfaceHover : "transparent"
-                        }
-                        contentItem: Item {
-                            Item {
-                                anchors.centerIn: parent
-                                anchors.horizontalCenterOffset: (slot.leadingInset - slot.trailingInset) / 2
-                                width: FrameGeometry.dockIconSize
-                                height: width
-                                Image {
-                                    id: icon
-                                    anchors.fill: parent
-                                    sourceSize.width: width
-                                    sourceSize.height: height
-                                    source: slot.iconName && !/[/:\\]/.test(slot.iconName)
-                                        ? Quickshell.iconPath(slot.iconName, true) : ""
-                                    opacity: button.enabled ? 1 : 0.5
-                                    fillMode: Image.PreserveAspectFit
-                                }
-                                Text {
-                                    anchors.fill: parent
-                                    visible: icon.status !== Image.Ready
-                                    text: slot.settings ? "⚙" : slot.label.charAt(0).toUpperCase()
-                                    textFormat: Text.PlainText
-                                    clip: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                    font.pixelSize: FrameGeometry.dockIconSize
-                                    color: button.enabled ? ShellTheme.onSurface : ShellTheme.onSurfaceDisabled
-                                }
-                            }
-                        }
-                    }
-                    ToolTip {
-                        id: tip
-                        parent: slot
-                        popupType: Popup.Window
-                        visible: hover.hovered
-                        delay: 500
-                        text: slot.hint
-                        y: -implicitHeight - 4
-                        contentItem: Text {
-                            text: tip.text
-                            textFormat: Text.PlainText
-                            color: tip.palette.toolTipText
-                            font: tip.font
+            Row {
+                id: buttons
+                Repeater {
+                    model: root.applications.items
+                    DockAppButton {
+                        id: slot
+                        required property int index
+                        required property var modelData
+                        app: modelData
+                        first: index === 0
+                        last: index === root.applications.items.length - 1
+                        startsRunningGroup: !app.fixed && !app.pinned && index > 0
+                            && (root.applications.items[index - 1]?.pinned || index === 1)
+                        canActivate: app.windows.length > 0 || (DockSettingsLauncher.available && !DockSettingsLauncher.busy)
+                        showHints: !root.pinMenu.visible
+                        hint: root.hintFor(app)
+                        cornerRadius: dock.radius
+                        hoverMargin: root.connectedFrameEnabled ? (FrameGeometry.dockBodySize - FrameGeometry.dockCutoutSize) / 2
+                            : Math.max(2, dock.border.width)
+                        onActivationRequested: root.activate(app)
+                        onMenuRequested: {
+                            const center = slot.mapToItem(root.contentItem, slot.width / 2, 0);
+                            root.pinMenu.showFor(root, app, center.x);
                         }
                     }
                 }

@@ -125,6 +125,12 @@
     <property name="FrameInnerRadius" type="u" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
+    <property name="MaximumDockPins" type="u" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="const"/>
+    </property>
+    <property name="DockPins" type="as" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
     <property name="DockPinnedDesktopIds" type="as" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
@@ -484,6 +490,11 @@
     <method name="ReplaceDockPin">
       <arg name="oldId" type="s" direction="in"/>
       <arg name="newId" type="s" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="MoveDockPinBefore">
+      <arg name="desktopId" type="s" direction="in"/>
+      <arg name="beforeId" type="s" direction="in"/>
       <arg name="revision" type="t" direction="out"/>
     </method>
     <!-- The legacy setter changes or clears the first optional pin. -->

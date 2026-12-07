@@ -365,6 +365,14 @@ TestCase {
         tryVerify(() => !shape.contains(Qt.point(x, dockTop + 2)));
     }
 
+    function test_dockWidthIncludesRunningAppsAndFitsInsideTheRails() {
+        compare(FrameGeometry.visibleDockWidth(1, 800, 28), 58);
+        compare(FrameGeometry.visibleDockWidth(4, 800, 28), 208);
+        compare(FrameGeometry.visibleDockWidth(65, 800, 28), 744);
+        compare(FrameGeometry.visibleDockWidth(65, 1280, 8), 1264);
+        compare(FrameGeometry.visibleDockWidth(4, 0, 28), 0);
+    }
+
     function test_railExtents_data() {
         return [
             {tag: "minimum", rail: 2, width: 400, height: 360},

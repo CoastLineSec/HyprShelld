@@ -25,6 +25,8 @@ class ConfigService final : public QObject, protected QDBusContext {
   Q_PROPERTY(bool ConnectedFrameEnabled READ connectedFrameEnabled)
   Q_PROPERTY(uint FrameRailThickness READ frameRailThickness)
   Q_PROPERTY(uint FrameInnerRadius READ frameInnerRadius)
+  Q_PROPERTY(uint MaximumDockPins READ maximumDockPins CONSTANT)
+  Q_PROPERTY(QStringList DockPins READ dockPins)
   Q_PROPERTY(QStringList DockPinnedDesktopIds READ dockPinnedDesktopIds)
   Q_PROPERTY(QString DockPinnedDesktopId READ dockPinnedDesktopId)
   Q_PROPERTY(QString StandaloneBarOutput READ standaloneBarOutput)
@@ -133,6 +135,8 @@ public:
   [[nodiscard]] bool connectedFrameEnabled() const;
   [[nodiscard]] uint frameRailThickness() const;
   [[nodiscard]] uint frameInnerRadius() const;
+  [[nodiscard]] uint maximumDockPins() const;
+  [[nodiscard]] QStringList dockPins() const;
   [[nodiscard]] QStringList dockPinnedDesktopIds() const;
   [[nodiscard]] QString dockPinnedDesktopId() const;
   [[nodiscard]] QString standaloneBarOutput() const;
@@ -239,6 +243,7 @@ public slots:
   qulonglong ResetFrameInnerRadius();
   qulonglong AddDockPin(const QString &desktopId);
   qulonglong RemoveDockPin(const QString &desktopId);
+  qulonglong MoveDockPinBefore(const QString &desktopId, const QString &beforeId);
   qulonglong ReplaceDockPin(const QString &oldId, const QString &newId);
   qulonglong SetDockPinnedDesktopId(const QString &desktopId);
   qulonglong SetStandaloneBarOutput(const QString &output);

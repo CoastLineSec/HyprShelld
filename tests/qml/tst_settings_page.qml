@@ -4043,7 +4043,7 @@ TestCase {
         compare(control("dockPinPicker0").displayText, "Editor");
         compare(add.indexOfValue(editor.desktopId), -1);
         compare(control("dockPreviewPinnedApp0").modelData.desktopId, editor.desktopId);
-        compare(preview.width, 54);
+        tryCompare(preview, "width", 54);
         choose(add, clock);
         compare(actions[1], ["add", clock.desktopId]);
         page.dockPins = [editor, clock];
@@ -4119,6 +4119,53 @@ TestCase {
         compare(status.text, "Loading installed applications…");
         page.catalogStatus = "unavailable";
         compare(status.text, "The application catalog is unavailable.");
+    }
+
+    function test_dockPinReorderTargetsAdjacentAppsAndRestoresKeyboardFocus() {
+        const window = createTemporaryObject(dockPageComponent, this, {width: 360, height: 540});
+        const page = window.page;
+        const apps = ["editor", "clock", "notes"].map(id => ({desktopId: id + ".desktop", name: id}));
+        page.maximumDockPins = 64;
+        page.dockPinsSupported = page.dockPinReorderSupported = true;
+        page.dockPins = apps;
+        const earlier = index => findChild(page, "dockPinEarlier" + index);
+        const later = index => findChild(page, "dockPinLater" + index);
+        const picker = findChild(page, "dockPinPicker0");
+        verify(later(0).enabled && !earlier(0).enabled);
+        verify(later(1).enabled && earlier(1).enabled);
+        verify(!later(2).enabled && earlier(2).enabled);
+        const unpin = findChild(page, "unpinDockApp0");
+        const add = findChild(page, "dockPinPicker");
+        verify(add !== null);
+        tryVerify(() => later(0).mapToItem(page, 0, 0).y >= picker.mapToItem(page, 0, picker.height).y);
+        tryVerify(() => picker.width === add.width && add.width > 200);
+        window.width = 1060;
+        tryVerify(() => add.width > 850 && picker.mapToItem(page, 0, 0).y === unpin.mapToItem(page, 0, 0).y);
+        compare(unpin.mapToItem(page, unpin.width, 0).x, add.mapToItem(page, add.width, 0).x);
+        verify(picker.width > 500);
+        window.width = 360;
+        tryVerify(() => later(0).mapToItem(page, 0, 0).y >= picker.mapToItem(page, 0, picker.height).y);
+        let moves = [];
+        page.moveDockPinBeforeRequested.connect((id, before) => moves.push([id, before]));
+        window.requestActivate();
+        tryVerify(() => window.active);
+        earlier(1).forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Space);
+        compare(moves, [["clock.desktop", "editor.desktop"]]);
+        compare(page.dockPins[1].desktopId, "clock.desktop");
+        page.busy = true;
+        page.dockPins = [apps[1], apps[0], apps[2]];
+        page.busy = false;
+        tryVerify(() => later(0).activeFocus);
+        verify(!earlier(0).enabled);
+        keyClick(Qt.Key_Space);
+        compare(moves[1], ["editor.desktop", "clock.desktop"]);
+
+        page.dockPinReorderSupported = false;
+        verify(!later(0).visible);
+        page.maximumDockPins = 2;
+        page.dockPins = [apps[1], apps[0]];
+        verify(findChild(page, "dockPinPicker") === null);
     }
 
     function test_openDockPickerClosesWhenItsPinChangesExternally() {

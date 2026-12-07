@@ -10,6 +10,7 @@ import Quickshell
 import Quickshell.Hyprland
 import HyprShelld.Client
 import HyprShelld.UI
+import HyprShelld.Dock
 
 ShellRoot {
     id: root
@@ -49,6 +50,14 @@ ShellRoot {
         active: ConfigClient.connectedFrameEnabled
         FrameDockOutputs { socketPath: Hyprland.requestSocketPath }
     }
+
+    // Only a mapped dock needs a matching aperture in the frame.
+    LazyLoader {
+        id: frameAppsLoader
+        active: (root.frameDocks?.outputs.length ?? 0) > 0
+        DockApplications {}
+    }
+    readonly property DockApplications frameApps: frameAppsLoader.item as DockApplications
 
     readonly property string sampleMode: Quickshell.env("HYPRSHELLD_BAR_POPOUT_SAMPLE") ?? ""
     readonly property bool sampleEnabled: ["1", "left", "center", "right"].includes(sampleMode)
@@ -370,6 +379,7 @@ ShellRoot {
                     notice: root.frameNotice?.output === barSurface.outputName ? root.frameNotice : null
                     railThickness: ConfigClient.frameRailThickness
                     innerRadius: ConfigClient.frameInnerRadius
+                    dockItemCount: root.frameApps?.items.length ?? 1
                     hasDock: !!root.frameDocks && root.frameDocks.outputs.includes(barSurface.outputName)
                 }
             }

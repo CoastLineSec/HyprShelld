@@ -195,6 +195,43 @@ private slots:
     resetSignalCapture();
   }
 
+  void dockPinSignalsKeepBothLegacyViewsInSync() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QVERIFY(connectPropertiesSignal(true));
+    OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+    const QString a = "first.desktop", b = "second.desktop", c = "third.desktop";
+    QCOMPARE(proxy.maximumDockPins(), 64U);
+
+    QCOMPARE(proxy.AddDockPin(a).value(), 1ULL);
+    QTRY_COMPARE(signalCount_, 1);
+    QCOMPARE(lastChanged_.value("DockPins").toStringList(), QStringList{a});
+    QCOMPARE(lastChanged_.value("DockPinnedDesktopIds").toStringList(), QStringList{a});
+    QCOMPARE(lastChanged_.value("DockPinnedDesktopId").toString(), a);
+
+    QCOMPARE(proxy.AddDockPin(b).value(), 2ULL);
+    QTRY_COMPARE(signalCount_, 2);
+    QCOMPARE(lastChanged_.value("DockPinnedDesktopIds").toStringList(), (QStringList{a, b}));
+    QVERIFY(!lastChanged_.contains("DockPinnedDesktopId"));
+
+    QCOMPARE(proxy.AddDockPin(c).value(), 3ULL);
+    QTRY_COMPARE(signalCount_, 3);
+    QCOMPARE(lastChanged_.size(), 2);
+    QCOMPARE(lastChanged_.value("DockPins").toStringList(), (QStringList{a, b, c}));
+    QCOMPARE(lastChanged_.value("Revision").toULongLong(), 3ULL);
+    QCOMPARE(proxy.MoveDockPinBefore(c, b).value(), 4ULL);
+    QTRY_COMPARE(signalCount_, 4);
+    QCOMPARE(lastChanged_.value("DockPins").toStringList(), (QStringList{a, c, b}));
+    QCOMPARE(lastChanged_.value("DockPinnedDesktopIds").toStringList(), (QStringList{a, c}));
+    QVERIFY(!lastChanged_.contains("DockPinnedDesktopId"));
+    QCOMPARE(proxy.MoveDockPinBefore(c, a).value(), 5ULL);
+    QTRY_COMPARE(signalCount_, 5);
+    QCOMPARE(lastChanged_.value("DockPinnedDesktopId").toString(), c);
+    QCOMPARE(proxy.dockPins(), (QStringList{c, a, b}));
+    QCOMPARE(proxy.dockPinnedDesktopIds(), (QStringList{c, a}));
+    QCOMPARE(proxy.dockPinnedDesktopId(), c);
+  }
+
   void colorsAndRecentsHaveIndependentAtomicCasUpdates() {
     using namespace HyprShelld;
     QTemporaryDir directory;

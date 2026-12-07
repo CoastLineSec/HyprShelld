@@ -47,6 +47,8 @@ class ConfigClient final : public QObject {
   Q_PROPERTY(uint maximumFrameInnerRadius READ maximumFrameInnerRadius CONSTANT)
   Q_PROPERTY(uint defaultFrameInnerRadius READ defaultFrameInnerRadius CONSTANT)
   Q_PROPERTY(QStringList dockPinnedDesktopIds READ dockPinnedDesktopIds NOTIFY dockPinnedDesktopIdsChanged)
+  Q_PROPERTY(uint maximumDockPins READ maximumDockPins NOTIFY dockPinCapabilitiesChanged)
+  Q_PROPERTY(bool dockPinReorderSupported READ dockPinReorderSupported NOTIFY dockPinCapabilitiesChanged)
   Q_PROPERTY(bool dockPinsSupported READ dockPinsSupported NOTIFY dockPinsSupportChanged)
   Q_PROPERTY(QString dockPinnedDesktopId READ dockPinnedDesktopId NOTIFY dockPinnedDesktopIdChanged)
   Q_PROPERTY(bool dockPinSupported READ dockPinSupported NOTIFY dockPinSupportChanged)
@@ -264,6 +266,8 @@ public:
   [[nodiscard]] uint maximumFrameInnerRadius() const;
   [[nodiscard]] uint defaultFrameInnerRadius() const;
   [[nodiscard]] QStringList dockPinnedDesktopIds() const;
+  [[nodiscard]] uint maximumDockPins() const;
+  [[nodiscard]] bool dockPinReorderSupported() const;
   [[nodiscard]] bool dockPinsSupported() const;
   [[nodiscard]] QString dockPinnedDesktopId() const;
   [[nodiscard]] bool dockPinSupported() const;
@@ -395,6 +399,7 @@ public:
   Q_INVOKABLE void resetFrameInnerRadius();
   Q_INVOKABLE void addDockPin(const QString &desktopId);
   Q_INVOKABLE void removeDockPin(const QString &desktopId);
+  Q_INVOKABLE void moveDockPinBefore(const QString &desktopId, const QString &beforeId);
   Q_INVOKABLE void replaceDockPin(const QString &oldId, const QString &newId);
   Q_INVOKABLE void setDockPinnedDesktopId(const QString &desktopId);
   Q_INVOKABLE void setStandaloneBarOutput(const QString &output);
@@ -479,6 +484,7 @@ signals:
   void frameInnerRadiusSupportChanged();
   void dockPinnedDesktopIdsChanged();
   void dockPinsSupportChanged();
+  void dockPinCapabilitiesChanged();
   void dockPinnedDesktopIdChanged();
   void dockPinSupportChanged();
   void standaloneBarOutputChanged();
@@ -573,6 +579,7 @@ private:
   bool frameInnerRadiusSupported_ = false;
   QStringList dockPinnedDesktopIds_;
   bool dockPinsSupported_ = false;
+  uint advertisedDockPinLimit_ = 0;
   bool dockPinSupported_ = false;
   QString standaloneBarOutput_;
   bool standaloneBarOutputSupported_ = false;
