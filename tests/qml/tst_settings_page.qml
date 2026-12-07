@@ -4102,6 +4102,7 @@ TestCase {
             page.dockItemSpacing = spacing;
         });
         page.dockItemSpacingResetRequested.connect(() => { page.dockItemSpacing = 8; });
+        findChild(page, "frameLayoutOptionsScroll").revealControl(slider);
         const y = slider.height / 2;
         mousePress(slider, slider.width / 2, y);
         mouseMove(slider, slider.width * 0.8, y, 15, Qt.LeftButton);
@@ -4431,6 +4432,7 @@ TestCase {
         });
         page.railThicknessResetRequested.connect(() => { page.railThickness = 16; });
 
+        findChild(page, "frameLayoutOptionsScroll").revealControl(slider);
         const y = slider.height / 2;
         mousePress(slider, slider.width * 0.16, y);
         mouseMove(slider, slider.width * 0.7, y, 15, Qt.LeftButton);
@@ -4507,6 +4509,7 @@ TestCase {
         compare(slider.to, 100);
         compare(slider.stepSize, 1);
         compare(radiusReset.enabled, false);
+        findChild(page, "frameLayoutOptionsScroll").revealControl(slider);
         const y = slider.height / 2;
         mousePress(slider, slider.width * 0.23, y);
         mouseMove(slider, slider.width * 0.66, y, 15, Qt.LeftButton);
@@ -4884,6 +4887,81 @@ TestCase {
         page.standaloneDockEdge = "bottom";
         verify(!reset.enabled);
         compare(choice.currentText, "Bottom");
+    }
+
+    function test_disabledEdgesAndConflictingReset() {
+        const window = createTemporaryObject(dockPageComponent, this, {height: 820});
+        const page = window.page;
+        page.fourEdgesSupported = true;
+        page.standaloneDockEdgeSupported = true;
+        page.standaloneDockEdge = "right";
+        page.standaloneDockConflicts = {bottom: "Bottom is used by the bar on DP-1."};
+        const picker = findChild(page, "standaloneDockEdgePicker");
+        const reset = findChild(page, "resetStandaloneDockEdge");
+        const requests = [];
+        page.standaloneDockEdgeRequested.connect(edge => requests.push(edge));
+        compare(picker.count, 4);
+        compare(picker.currentText, "Right");
+        verify(!reset.enabled);
+        picker.popup.open();
+        tryVerify(() => picker.popup.visible);
+        compare(picker.textAt(1), "Bottom");
+        picker.activated(1);
+        compare(requests, []);
+        compare(picker.currentText, "Right");
+        picker.popup.close();
+        tryCompare(picker.popup, "visible", false);
+        page.standaloneDockEdge = "top";
+        window.requestActivate();
+        tryCompare(window, "active", true);
+        picker.forceActiveFocus(Qt.TabFocusReason);
+        tryCompare(picker, "activeFocus", true);
+        keyClick(Qt.Key_Down);
+        compare(requests, ["left"]);
+        compare(picker.currentText, "Top");
+        page.standaloneDockConflicts = {};
+        verify(reset.enabled);
+        reset.click();
+        compare(requests, ["left", "bottom"]);
+    }
+
+    function test_fourDockEdgesInBothLayouts_data() {
+        const rows = [];
+        for (const framed of [false, true])
+            for (const edge of ["top", "bottom", "left", "right"])
+                rows.push({tag: (framed ? "frame-" : "standalone-") + edge, framed, edge});
+        return rows;
+    }
+    function test_fourDockEdgesInBothLayouts(data) {
+        const window = createTemporaryObject(dockPageComponent, this, {height: 820});
+        const page = window.page;
+        page.dockEnabled = true;
+        page.dockPins = [{desktopId: "a.desktop", name: "A"}];
+        page.connectedFrameEnabled = data.framed;
+        page.framePage = data.framed;
+        page.standaloneBarEdge = data.edge === "top" ? "left" : "top";
+        page.connectedFrameBarEdge = page.standaloneBarEdge;
+        page.standaloneDockEdge = data.edge;
+        page.connectedFrameDockEdge = data.edge;
+        const dock = findChild(page, "dockPreviewSurface");
+        const bar = findChild(page, "layoutPreviewBar");
+        const frame = findChild(page, "layoutPreviewFrame");
+        verify(dock.visible);
+        compare(bar.edge, page.standaloneBarEdge);
+        compare(frame.dockEdge, data.edge);
+        const margin = (data.framed ? page.railThickness : 8) * 0.5;
+        if (data.edge === "top") tryCompare(dock, "y", margin);
+        if (data.edge === "left") tryCompare(dock, "x", margin);
+        if (data.edge === "right") tryVerify(() => dock.x + dock.width === dock.parent.width - margin);
+        if (data.edge === "bottom") tryVerify(() => dock.y + dock.height === dock.parent.height - margin);
+        tryVerify(() => dock.width > 0 && dock.height > 0
+            && (["left", "right"].includes(data.edge) ? dock.height > dock.width : dock.width > dock.height));
+        const layout = dock.parent;
+        page.dockVisibilityMode = "auto-hide";
+        tryVerify(() => !dock.visible);
+        compare(layout.dockReservation, 0);
+        page.dockVisibilityMode = "dodge";
+        verify(dock.visible && layout.dockReservation === 0);
     }
 
     function test_barPreviewUsesDockEdgeOnStandaloneMonitor() {

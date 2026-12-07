@@ -11,6 +11,13 @@ Page {
     required property bool barAttachmentModeSupported
     property string standaloneBarOutput: ""
     property string standaloneDockOutput: ""
+    property string standaloneBarEdge: "top"
+    property bool standaloneBarEdgeSupported: false
+    property var standaloneBarConflicts: ({})
+    property string connectedFrameBarEdge: "top"
+    property string connectedFrameDockEdge: "bottom"
+    property string dockVisibilityMode: "always"
+    signal standaloneBarEdgeRequested(string edge)
     property string standaloneDockEdge: "bottom"
     property string connectedFrameOutput: ""
     readonly property bool standaloneDockOnPreview: !standaloneDockOutput || standaloneDockOutput === previewOutputName
@@ -405,7 +412,9 @@ Page {
                         || root.standaloneBarOutput === root.previewOutputName
                     railThickness: root.railThickness
                     innerRadius: root.innerRadius
-                    standaloneDockEdge: root.standaloneDockEdge
+                    barEdge: connectedFrameEnabled ? root.connectedFrameBarEdge : root.standaloneBarEdge
+                    dockEdge: connectedFrameEnabled ? root.connectedFrameDockEdge : root.standaloneDockEdge
+                    visibilityMode: root.dockVisibilityMode
                     dockPins: root.dockPins
                     dockIconSize: root.dockIconSize
                     dockItemSpacing: root.dockItemSpacing
@@ -739,7 +748,7 @@ Page {
                             Layout.fillWidth: true
                             text: root.coreServiceAvailable && !root.standaloneBarOutputSupported
                                 ? qsTr("Update the configuration service to choose a bar display.")
-                                : qsTr("Choose where the top bar appears on displays without a connected frame.")
+                                : qsTr("Choose where the bar appears on displays without a connected frame.")
                             color: root.palette.placeholderText
                             wrapMode: Text.Wrap
                         }
@@ -754,6 +763,20 @@ Page {
                             savedOutput: root.standaloneBarOutput
                             enabled: root.coreControlsEnabled && root.standaloneBarOutputSupported
                             onOutputRequested: output => root.standaloneBarOutputRequested(output)
+                        }
+                        PlacementChoice {
+                            Layout.fillWidth: true
+                            title: qsTr("Standalone bar edge")
+                            pickerName: "standaloneBarEdgePicker"
+                            resetName: "resetStandaloneBarEdge"
+                            resetLabel: qsTr("Reset standalone bar edge")
+                            defaultValue: "top"
+                            savedValue: root.standaloneBarEdge
+                            writable: root.coreControlsEnabled && root.standaloneBarEdgeSupported
+                            conflicts: root.standaloneBarConflicts
+                            description: root.coreServiceAvailable && !root.standaloneBarEdgeSupported
+                                ? qsTr("Update the configuration service to choose a bar edge.") : ""
+                            onValueRequested: value => root.standaloneBarEdgeRequested(value)
                         }
                     }
                 }

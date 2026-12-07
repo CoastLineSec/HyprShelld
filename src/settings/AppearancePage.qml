@@ -2884,7 +2884,7 @@ Page {
                                 {
                                     id: root.gapsOutId,
                                     title: qsTr("Outer window gaps"),
-                                    description: qsTr("Set the gap on each side between windows and monitor edges. While synced, the top is zero because the Bar reservation already supplies that spacing."),
+                                    description: qsTr("Set the gap on each side between windows and monitor edges. Shared spacing sets the top gap to zero on every monitor. Each bar and dock reserves space on its own selected edge."),
                                     prefix: "appearanceGapsOut"
                                 }
                             ]

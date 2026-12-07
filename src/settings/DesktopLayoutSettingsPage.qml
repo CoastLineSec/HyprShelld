@@ -14,6 +14,23 @@ Page {
     property bool standaloneDockEdgeSupported: false
     property string standaloneDockEdgeError: ""
     signal standaloneDockEdgeRequested(string edge)
+    property bool fourEdgesSupported: false
+    property string standaloneBarEdge: "top"
+    property string connectedFrameBarEdge: "top"
+    property string connectedFrameDockEdge: "bottom"
+    property string dockVisibilityMode: "always"
+    property bool connectedFrameBarEdgeSupported: false
+    property bool connectedFrameDockEdgeSupported: false
+    property bool dockVisibilityModeSupported: false
+    property string connectedFrameBarEdgeError: ""
+    property string connectedFrameDockEdgeError: ""
+    property string dockVisibilityModeError: ""
+    property var standaloneDockConflicts: ({})
+    property var frameBarConflicts: ({})
+    property var frameDockConflicts: ({})
+    signal connectedFrameBarEdgeRequested(string edge)
+    signal connectedFrameDockEdgeRequested(string edge)
+    signal dockVisibilityModeRequested(string value)
     property int barInnerSpacing: 8
     property string standaloneBarOutput: ""
     property string connectedFrameOutput: ""
@@ -165,12 +182,11 @@ Page {
                 Accessible.role: Accessible.Graphic
                 Accessible.description: root.previewOutputName
                     ? qsTr("Preview for %1").arg(root.previewOutputName) : ""
+                readonly property string barEdge: root.frameOnPreview ? root.connectedFrameBarEdge : root.standaloneBarEdge
                 Accessible.name: root.frameOnPreview
                     ? (preview.showDock ? qsTr("Desktop preview with the bar and dock joined to the frame")
                                         : qsTr("Desktop preview with the bar joined to the frame"))
-                    : preview.showBar ? (preview.showDock ? (root.standaloneDockEdge === "left"
-                        ? qsTr("Desktop preview with a bar and a separate left dock")
-                        : qsTr("Desktop preview with a bar and a separate bottom dock"))
+                    : preview.showBar ? (preview.showDock ? qsTr("Desktop preview with a bar and a separate dock")
                                                          : qsTr("Desktop preview with the bar only"))
                     : preview.showDock ? qsTr("Desktop preview with the dock only") : qsTr("Desktop preview")
 
@@ -179,9 +195,12 @@ Page {
                     objectName: "layoutPreviewBar"
                     visible: preview.showBar
                     readonly property real inset: attachedToTopEdge ? 0 : root.outerSpacing * preview.desktopScale
-                    x: inset
-                    y: inset
-                    width: Math.max(0, preview.width - 2 * inset) / preview.desktopScale
+                    edge: preview.barEdge
+                    readonly property bool verticalBar: FrameGeometry.vertical(edge)
+                    x: edge === "right" ? preview.width - width * scale - inset : inset
+                    y: edge === "bottom" ? preview.height - height * scale - inset : inset
+                    width: verticalBar ? implicitHeight : Math.max(0, preview.width - 2 * inset) / preview.desktopScale
+                    height: verticalBar ? Math.max(0, preview.height - 2 * inset) / preview.desktopScale : implicitHeight
                     scale: preview.desktopScale
                     transformOrigin: Item.TopLeft
                     barHeight: root.barHeight
@@ -204,8 +223,10 @@ Page {
                     dockVisible: preview.showDock
                     dockIconSize: root.framePage ? root.dockIconSize : iconSizeEditor.previewValue
                     dockItemSpacing: root.framePage ? root.dockItemSpacing : spacingEditor.previewValue
-                    standaloneDockEdge: root.standaloneDockEdge
-                    standaloneTopInset: preview.showBar ? previewBar.y + previewBar.implicitHeight * preview.desktopScale
+                    dockEdge: root.frameOnPreview ? root.connectedFrameDockEdge : root.standaloneDockEdge
+                    barEdge: preview.barEdge
+                    visibilityMode: root.dockVisibilityMode
+                    barReservation: preview.showBar ? previewBar.inset + previewBar.implicitHeight * preview.desktopScale
                         + (previewBar.attachedToTopEdge ? 0 : root.barInnerSpacing * preview.desktopScale) : 0
                     dockPins: root.dockPins
                     desktopScale: preview.desktopScale
@@ -365,68 +386,78 @@ Page {
                         Accessible.role: Accessible.AlertMessage
                     }
 
-                    Label {
-                        id: edgeLabel
-                        visible: !root.framePage
+                    PlacementChoice {
                         Layout.fillWidth: true
-                        Layout.topMargin: 8
-                        text: qsTr("Standalone dock edge")
-                        color: ShellTheme.onSurface
-                        Accessible.role: Accessible.Heading
-                    }
-                    RowLayout {
                         visible: !root.framePage
-                        Layout.fillWidth: true
-                        spacing: 12
-                        enabled: root.serviceAvailable && root.standaloneDockEdgeSupported && !root.busy
-
-                        ComboBox {
-                            id: edgePicker
-                            objectName: "standaloneDockEdgePicker"
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            implicitHeight: Math.max(44, implicitContentHeight + topPadding + bottomPadding)
-                            Accessible.name: edgeLabel.text
-                            palette.highlightedText: ShellTheme.onSurface
-                            model: [qsTr("Bottom"), qsTr("Left")]
-                            currentIndex: root.standaloneDockEdge === "left" ? 1 : 0
-                            onVisualFocusChanged: { if (visualFocus) scroll.revealControl(edgePicker); }
-                            onVisibleChanged: { if (!visible && popup?.visible) popup.close(); }
-                            onActivated: index => {
-                                const edge = index === 1 ? "left" : "bottom";
-                                currentIndex = Qt.binding(() => root.standaloneDockEdge === "left" ? 1 : 0);
-                                if (enabled && edge !== root.standaloneDockEdge)
-                                    root.standaloneDockEdgeRequested(edge);
-                            }
-                        }
-                        Button {
-                            id: resetEdge
-                            objectName: "resetStandaloneDockEdge"
-                            text: qsTr("Reset")
-                            Accessible.name: qsTr("Reset standalone dock edge")
-                            implicitHeight: Math.max(44, implicitContentHeight + topPadding + bottomPadding)
-                            enabled: root.standaloneDockEdge !== "bottom"
-                            onVisualFocusChanged: { if (visualFocus) scroll.revealControl(resetEdge); }
-                            onClicked: root.standaloneDockEdgeRequested("bottom")
-                        }
-                    }
-                    Label {
-                        visible: !root.framePage
-                        Layout.fillWidth: true
-                        text: root.serviceAvailable && !root.standaloneDockEdgeSupported
+                        title: qsTr("Standalone dock edge")
+                        pickerName: "standaloneDockEdgePicker"
+                        resetName: "resetStandaloneDockEdge"
+                        resetLabel: qsTr("Reset standalone dock edge")
+                        defaultValue: "bottom"
+                        savedValue: root.standaloneDockEdge
+                        writable: root.serviceAvailable && root.standaloneDockEdgeSupported && !root.busy
+                        choices: root.fourEdgesSupported ? ["top", "bottom", "left", "right"] : ["bottom", "left"]
+                        conflicts: root.standaloneDockConflicts
+                        description: root.serviceAvailable && !root.standaloneDockEdgeSupported
                             ? qsTr("Update the configuration service to choose a dock edge.")
-                            : qsTr("Connected frames keep the dock on the bottom.")
-                        wrapMode: Text.Wrap
-                        color: ShellTheme.onSurfaceMuted
+                            : qsTr("Choose the dock position on displays without a connected frame.")
+                        errorText: root.standaloneDockEdgeError
+                        onValueRequested: value => root.standaloneDockEdgeRequested(value)
+                        onKeyboardFocusRequested: control => scroll.revealControl(control)
                     }
-                    Label {
-                        visible: !root.framePage && text.length > 0
+                    PlacementChoice {
                         Layout.fillWidth: true
-                        text: root.standaloneDockEdgeError
-                        textFormat: Text.PlainText
-                        color: ShellTheme.error
-                        wrapMode: Text.Wrap
-                        Accessible.role: Accessible.AlertMessage
+                        visible: root.framePage
+                        title: qsTr("Bar edge in frame")
+                        pickerName: "connectedFrameBarEdgePicker"
+                        resetName: "resetConnectedFrameBarEdge"
+                        resetLabel: qsTr("Reset framed bar edge")
+                        defaultValue: "top"
+                        savedValue: root.connectedFrameBarEdge
+                        conflicts: root.frameBarConflicts
+                        writable: root.serviceAvailable && root.connectedFrameBarEdgeSupported && !root.busy
+                        errorText: root.connectedFrameBarEdgeError
+                        onValueRequested: value => root.connectedFrameBarEdgeRequested(value)
+                        onKeyboardFocusRequested: control => scroll.revealControl(control)
+                    }
+                    PlacementChoice {
+                        Layout.fillWidth: true
+                        visible: root.framePage
+                        title: qsTr("Dock edge in frame")
+                        pickerName: "connectedFrameDockEdgePicker"
+                        resetName: "resetConnectedFrameDockEdge"
+                        resetLabel: qsTr("Reset framed dock edge")
+                        defaultValue: "bottom"
+                        savedValue: root.connectedFrameDockEdge
+                        conflicts: root.frameDockConflicts
+                        writable: root.serviceAvailable && root.connectedFrameDockEdgeSupported && !root.busy
+                        description: root.serviceAvailable && !root.connectedFrameDockEdgeSupported
+                            ? qsTr("Update the configuration service to choose frame edges.") : ""
+                        errorText: root.connectedFrameDockEdgeError
+                        onValueRequested: value => root.connectedFrameDockEdgeRequested(value)
+                        onKeyboardFocusRequested: control => scroll.revealControl(control)
+                    }
+                    PlacementChoice {
+                        Layout.fillWidth: true
+                        visible: !root.framePage
+                        title: qsTr("Dock visibility")
+                        pickerName: "dockVisibilityModePicker"
+                        resetName: "resetDockVisibilityMode"
+                        resetLabel: qsTr("Reset dock visibility")
+                        choices: ["always", "auto-hide", "dodge"]
+                        labels: ({"always": qsTr("Always visible"), "auto-hide": qsTr("Auto-hide"),
+                            "dodge": qsTr("Hide on overlap")})
+                        defaultValue: "always"
+                        savedValue: root.dockVisibilityMode
+                        writable: root.serviceAvailable && root.dockVisibilityModeSupported && !root.busy
+                        description: root.serviceAvailable && !root.dockVisibilityModeSupported
+                            ? qsTr("Update the configuration service to change dock visibility.")
+                            : root.dockVisibilityMode === "always" ? qsTr("Reserve space for the dock.")
+                            : root.dockVisibilityMode === "auto-hide" ? qsTr("Move the pointer to the dock edge to reveal it.")
+                            : qsTr("Hide while a window covers the dock. Move the pointer to the dock edge to reveal it.")
+                        errorText: root.dockVisibilityModeError
+                        onValueRequested: value => root.dockVisibilityModeRequested(value)
+                        onKeyboardFocusRequested: control => scroll.revealControl(control)
                     }
 
                     FrameDimensionEditor {

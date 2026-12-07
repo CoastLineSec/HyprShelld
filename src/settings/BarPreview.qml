@@ -22,7 +22,10 @@ Control {
     property var dockPins: []
     property int dockIconSize: FrameGeometry.dockIconSize
     property int dockItemSpacing: FrameGeometry.defaultDock.itemSpacing
-    property string standaloneDockEdge: "bottom"
+    property string barEdge: "top"
+    property string dockEdge: "bottom"
+    property string visibilityMode: "always"
+    readonly property bool verticalBar: FrameGeometry.vertical(barEdge)
     property bool dockVisible: false
     readonly property bool attachedToTopEdge:
         connectedFrameEnabled || attachmentMode === "always-attached" || maximizedWindow
@@ -68,6 +71,8 @@ Control {
             samplePopout.resetMotion();
     }
 
+    onBarEdgeChanged: clearSample()
+    onDockEdgeChanged: clearSample()
     onConnectedFrameEnabledChanged: clearSample()
     onSamplePlacementChanged: clearSample()
     onSampleAvailableChanged: { if (!sampleAvailable) clearSample(); }
@@ -368,24 +373,27 @@ Control {
 
                 objectName: "previewBarFrame"
                 visible: root.barVisible
-                x: root.attachedToTopEdge ? 0 : root.renderedOuterSpacing
-                y: root.attachedToTopEdge ? 0 : root.renderedOuterSpacing
-                readonly property real availableWidth: Math.max(0, parent.width - 2 * x)
-                // Keep the full sample visible beside thick rails and a dock.
-                readonly property real minimumFrameHeight: Math.max(root.railThickness, previewBar.implicitHeight)
+                readonly property real margin: root.attachedToTopEdge ? 0 : root.renderedOuterSpacing
+                x: root.barEdge === "right" ? parent.width - width * scale - margin : margin
+                y: root.barEdge === "bottom" ? parent.height - height * scale - margin : margin
+                readonly property real availableLength: Math.max(0, (root.verticalBar ? parent.height : parent.width) - 2 * margin)
+                readonly property real availableDepth: root.verticalBar ? parent.width : parent.height
+                readonly property real minimumDepth: Math.max(root.railThickness, previewBar.implicitHeight)
                     + root.railThickness + (root.dockVisible ? edgePreview.dockGeometry.bodySize : 0)
                     + samplePopout.preferredPanelHeight + previewBanner.preferredPanelHeight + 2
-                width: Math.max(560, availableWidth, root.connectedFrameEnabled && parent.height > 0
-                    ? availableWidth * minimumFrameHeight / parent.height : 0)
-                height: previewBar.height
-                scale: Math.min(1, availableWidth / width)
+                readonly property real length: Math.max(560, availableLength, root.connectedFrameEnabled && availableDepth > 0
+                    ? availableLength * minimumDepth / availableDepth : 0)
+                width: root.verticalBar ? previewBar.implicitHeight : length
+                height: root.verticalBar ? length : previewBar.implicitHeight
+                scale: Math.min(1, availableLength / length)
                 transformOrigin: Item.TopLeft
 
                 Bar {
                     id: previewBar
 
                     objectName: "previewBarVisual"
-                    width: parent.width
+                    anchors.fill: parent
+                    edge: root.barEdge
                     connectedFrameEnabled: root.connectedFrameEnabled
                     barHeight: root.barHeight
                     shellBorderEnabled: root.shellBorderEnabled
@@ -422,27 +430,23 @@ Control {
                 id: reservedBoundary
                 objectName: "barPreviewReservedBoundary"
 
-                x: root.attachedToTopEdge ? edgePreview.sideInset : 18
+                readonly property real inset: root.attachedToTopEdge ? edgePreview.sideInset : 18
+                readonly property real depth: edgePreview.inset(root.barEdge)
+                x: !root.verticalBar ? inset : root.barEdge === "left" ? depth : parent.width - depth
+                y: root.verticalBar ? inset : root.barEdge === "top" ? depth : parent.height - depth
                 visible: root.barVisible
-                y: !root.barVisible ? 0 : barFrame.y + Math.max(barFrame.height * barFrame.scale, edgePreview.sideInset)
-                    + (root.attachedToTopEdge
-                        ? 0 : root.renderedInnerSpacing)
-                width: root.attachedToTopEdge
-                    ? Math.max(0, parent.width - 2 * edgePreview.sideInset)
-                    : Math.max(0, parent.width - 36)
-                height: 1
+                width: root.verticalBar ? 1 : Math.max(0, parent.width - 2 * inset)
+                height: root.verticalBar ? Math.max(0, parent.height - 2 * inset) : 1
                 color: root.palette.highlight
                 opacity: 0.45
             }
 
             Text {
                 font.family: ShellTheme.fontFamily
-                anchors {
-                    left: samplePopout.progress > 0 ? reservedBoundary.left : undefined
-                    right: samplePopout.progress > 0 ? undefined : reservedBoundary.right
-                    top: reservedBoundary.bottom
-                    topMargin: 5
-                }
+                x: samplePopout.progress > 0 ? edgePreview.leftInset + 4
+                    : Math.max(0, parent.width - edgePreview.rightInset - width - 4)
+                y: root.barEdge === "bottom" ? parent.height - edgePreview.bottomInset - height - 5
+                    : edgePreview.topInset + 5
 
                 objectName: "reservedWorkspaceLabel"
                 visible: root.barVisible
@@ -457,10 +461,9 @@ Control {
                 id: primaryWindow
 
                 x: root.maximizedWindow ? edgePreview.leftInset : Math.max(34, edgePreview.leftInset)
-                y: reservedBoundary.y
-                    + (root.maximizedWindow ? 1 : 26)
+                y: edgePreview.topInset + (root.maximizedWindow ? 1 : 26)
                 width: root.maximizedWindow
-                    ? Math.max(0, parent.width - edgePreview.leftInset - edgePreview.sideInset)
+                    ? Math.max(0, parent.width - edgePreview.leftInset - edgePreview.rightInset)
                     : Math.max(120, parent.width * 0.55)
                 height: root.maximizedWindow
                     ? Math.max(0, parent.height - y - edgePreview.bottomInset)
@@ -557,8 +560,12 @@ Control {
                 railThickness: root.railThickness
                 innerRadius: root.innerRadius
                 dockVisible: root.dockVisible
-                standaloneDockEdge: root.standaloneDockEdge
-                standaloneTopInset: reservedBoundary.y
+                barEdge: root.barEdge
+                dockEdge: root.dockEdge
+                visibilityMode: root.visibilityMode
+                windowOverlaps: root.maximizedWindow
+                barReservation: root.barVisible ? barFrame.margin + previewBar.implicitHeight * barFrame.scale
+                    + (root.attachedToTopEdge ? 0 : root.renderedInnerSpacing) : 0
                 dockPins: root.dockPins
                 dockIconSize: root.dockIconSize
                 dockItemSpacing: root.dockItemSpacing
@@ -568,58 +575,67 @@ Control {
                 cornerRadius: root.shellBorderRadius
             }
 
-            FrameNotificationBanner {
-                id: previewBanner
-                objectName: "previewNotificationBanner"
-                x: samplePopout.x
-                y: samplePopout.y
-                width: samplePopout.width
-                height: samplePopout.height
-                scale: samplePopout.scale
-                transformOrigin: Item.TopLeft
-                attachment: root.notificationSide
-                barHeight: previewBar.height
-                railThickness: root.railThickness
-                innerRadius: root.innerRadius
-                hasDock: root.dockVisible
-                dockWidth: edgePreview.dockLength
-                dockGeometry: edgePreview.dockGeometry
-                popout: samplePopout
-                appName: qsTr("Calendar")
-                summary: qsTr("Meeting reminder")
-                body: qsTr("Your meeting starts in 10 minutes.")
-                requestedOpen: root.connectedFrameEnabled && root.notificationOpen
-                visible: root.connectedFrameEnabled
-                reducedMotion: !root.animationsEnabled
-            }
+            EdgePlane {
+                anchors.fill: parent
+                edge: root.barEdge
 
-            BarWidgetPopout {
-                id: samplePopout
-                objectName: "previewWidgetPopout"
+                FrameNotificationBanner {
+                    id: previewBanner
+                    objectName: "previewNotificationBanner"
+                    x: samplePopout.x
+                    y: samplePopout.y
+                    width: samplePopout.width
+                    height: samplePopout.height
+                    scale: samplePopout.scale
+                    transformOrigin: Item.TopLeft
+                    attachment: root.notificationSide
+                    barHeight: previewBar.implicitHeight
+                    barEdge: root.barEdge
+                    dockEdge: root.dockEdge
+                    railThickness: root.railThickness
+                    innerRadius: root.innerRadius
+                    hasDock: edgePreview.dockShown
+                    dockWidth: edgePreview.dockLength
+                    dockGeometry: edgePreview.dockGeometry
+                    popout: samplePopout
+                    appName: qsTr("Calendar")
+                    summary: qsTr("Meeting reminder")
+                    body: qsTr("Your meeting starts in 10 minutes.")
+                    requestedOpen: root.connectedFrameEnabled && root.notificationOpen
+                    visible: root.connectedFrameEnabled
+                    reducedMotion: !root.animationsEnabled
+                }
 
-                // Work in the same logical coordinates as the miniature bar.
-                x: barFrame.x
-                y: barFrame.y
-                width: barFrame.width
-                height: barFrame.scale > 0 ? (parent.height - y) / barFrame.scale : 0
-                scale: barFrame.scale
-                transformOrigin: Item.TopLeft
-                anchorX: previewBar.auxiliaryEndRect.x + previewBar.auxiliaryEndRect.width / 2
-                anchorWidth: previewBar.auxiliaryEndRect.width
-                connectedFrame: root.connectedFrameEnabled
-                attachment: root.samplePlacement
-                bannerProgress: previewBanner.progress
-                bannerSide: previewBanner.attachment
-                railThickness: root.railThickness
-                innerRadius: root.innerRadius
-                hasDock: root.dockVisible
-                dockWidth: edgePreview.dockLength
-                dockGeometry: edgePreview.dockGeometry
-                barEdgeY: previewBar.height
-                requestedOpen: root.sampleOpen && root.sampleAvailable
-                reducedMotion: !root.animationsEnabled
-                onDismissRequested: root.closeSample()
-                onHasPanelSpaceChanged: { if (!hasPanelSpace && root.sampleOpen) root.clearSample(); }
+                BarWidgetPopout {
+                    id: samplePopout
+                    objectName: "previewWidgetPopout"
+
+                    // Work in the same logical coordinates as the miniature bar.
+                    x: barFrame.margin
+                    y: barFrame.margin
+                    width: barFrame.length
+                    height: barFrame.scale > 0 ? (parent.height - y) / barFrame.scale : 0
+                    scale: barFrame.scale
+                    transformOrigin: Item.TopLeft
+                    anchorX: previewBar.auxiliaryEndRect.x + previewBar.auxiliaryEndRect.width / 2
+                    anchorWidth: previewBar.auxiliaryEndRect.width
+                    connectedFrame: root.connectedFrameEnabled
+                    attachment: root.samplePlacement
+                    bannerProgress: previewBanner.progress
+                    bannerSide: previewBanner.attachment
+                    barEdge: root.barEdge
+                    dockEdge: root.dockEdge
+                    railThickness: root.railThickness
+                    innerRadius: root.innerRadius
+                    hasDock: edgePreview.dockShown
+                    dockWidth: edgePreview.dockLength
+                    dockGeometry: edgePreview.dockGeometry
+                    barEdgeY: previewBar.implicitHeight
+                    requestedOpen: root.sampleOpen && root.sampleAvailable
+                    reducedMotion: !root.animationsEnabled
+                    onDismissRequested: root.closeSample()
+                    onHasPanelSpaceChanged: { if (!hasPanelSpace && root.sampleOpen) root.clearSample(); }
+                }
             }
         }
     }

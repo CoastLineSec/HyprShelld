@@ -36,6 +36,15 @@ ApplicationWindow {
     readonly property var dockPins: ConfigClient.dockPinnedDesktopIds.map(id =>
         launcherPage.applicationCache[id] || { desktopId: id, name: id, iconSource: "" })
 
+    function placementConflicts(component: string, framed: bool, revision: string): var {
+        const reasons = {};
+        if (revision && ConfigClient.available && ConfigClient.standaloneBarEdgeSupported) {
+            for (const edge of ["top", "bottom", "left", "right"])
+                reasons[edge] = ConfigClient.edgeConflict(component, framed, edge);
+        }
+        return reasons;
+    }
+
     Connections {
         target: LauncherController.applicationModel
         function onModelReset() { Qt.callLater(launcherPage.cacheVisibleApplications); }
@@ -2581,7 +2590,14 @@ ApplicationWindow {
                     standaloneBarOutput: ConfigClient.standaloneBarOutput
                     standaloneDockOutput: ConfigClient.standaloneDockOutput
                     standaloneDockEdge: ConfigClient.standaloneDockEdge
+                    standaloneBarEdge: ConfigClient.standaloneBarEdge
+                    connectedFrameBarEdge: ConfigClient.connectedFrameBarEdge
+                    connectedFrameDockEdge: ConfigClient.connectedFrameDockEdge
+                    dockVisibilityMode: ConfigClient.dockVisibilityMode
                     standaloneBarOutputSupported: ConfigClient.standaloneBarOutputSupported
+                    standaloneBarEdgeSupported: ConfigClient.standaloneBarEdgeSupported
+                    standaloneBarConflicts: root.placementConflicts("bar", false, ConfigClient.revisionToken)
+                    onStandaloneBarEdgeRequested: edge => ConfigClient.setStandaloneBarEdge(edge)
                     onStandaloneBarOutputRequested: output => ConfigClient.setStandaloneBarOutput(output)
                     barHeight: ConfigClient.barHeight
                     minimumBarHeight: ConfigClient.minimumBarHeight
@@ -3610,6 +3626,10 @@ ApplicationWindow {
                     standaloneBarOutput: ConfigClient.standaloneBarOutput
                     standaloneDockOutput: ConfigClient.standaloneDockOutput
                     standaloneDockEdge: ConfigClient.standaloneDockEdge
+                    standaloneBarEdge: ConfigClient.standaloneBarEdge
+                    connectedFrameBarEdge: ConfigClient.connectedFrameBarEdge
+                    connectedFrameDockEdge: ConfigClient.connectedFrameDockEdge
+                    dockVisibilityMode: ConfigClient.dockVisibilityMode
                     connectedFrameOutputSupported: ConfigClient.connectedFrameOutputSupported
                     connectedFrameOutputError: ConfigClient.lastErrorOperation === "connected-frame-output"
                         ? ConfigClient.lastErrorMessage : ""
@@ -3619,6 +3639,19 @@ ApplicationWindow {
                         ? ConfigClient.lastErrorMessage : ""
                     onStandaloneDockOutputRequested: output => ConfigClient.setStandaloneDockOutput(output)
                     standaloneDockEdgeSupported: ConfigClient.standaloneDockEdgeSupported
+                    fourEdgesSupported: ConfigClient.standaloneBarEdgeSupported
+                    connectedFrameBarEdgeSupported: ConfigClient.connectedFrameBarEdgeSupported
+                    connectedFrameDockEdgeSupported: ConfigClient.connectedFrameDockEdgeSupported
+                    dockVisibilityModeSupported: ConfigClient.dockVisibilityModeSupported
+                    standaloneDockConflicts: root.placementConflicts("dock", false, ConfigClient.revisionToken)
+                    frameBarConflicts: root.placementConflicts("bar", true, ConfigClient.revisionToken)
+                    frameDockConflicts: root.placementConflicts("dock", true, ConfigClient.revisionToken)
+                    connectedFrameBarEdgeError: ConfigClient.lastErrorOperation === "connected-frame-bar-edge" ? ConfigClient.lastErrorMessage : ""
+                    connectedFrameDockEdgeError: ConfigClient.lastErrorOperation === "connected-frame-dock-edge" ? ConfigClient.lastErrorMessage : ""
+                    dockVisibilityModeError: ConfigClient.lastErrorOperation === "dock-visibility-mode" ? ConfigClient.lastErrorMessage : ""
+                    onConnectedFrameBarEdgeRequested: edge => ConfigClient.setConnectedFrameBarEdge(edge)
+                    onConnectedFrameDockEdgeRequested: edge => ConfigClient.setConnectedFrameDockEdge(edge)
+                    onDockVisibilityModeRequested: value => ConfigClient.setDockVisibilityMode(value)
                     standaloneDockEdgeError: ConfigClient.lastErrorOperation === "standalone-dock-edge"
                         ? ConfigClient.lastErrorMessage : ""
                     onStandaloneDockEdgeRequested: edge => ConfigClient.setStandaloneDockEdge(edge)
