@@ -1,0 +1,147 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import HyprShelld.UI
+
+MouseArea {
+    id: root
+
+    required property Flickable viewport
+    required property var pins
+    required property int itemCount
+    required property real cornerRadius
+    required property bool roundBottom
+    required property bool ready
+    signal pinClicked(string desktopId)
+    signal dropRequested(string desktopId, string targetId, var expectedPins)
+
+    // Keep ownership of the press even if the live window model rebuilds its delegates.
+    x: viewport.contentX
+    width: viewport.width
+    height: viewport.height
+    acceptedButtons: Qt.LeftButton
+    hoverEnabled: true
+    preventStealing: armed
+    cursorShape: dragging ? Qt.ClosedHandCursor : armed ? Qt.OpenHandCursor : Qt.ArrowCursor
+    focus: armed
+    Keys.onEscapePressed: cancel()
+
+    property var expectedPins: []
+    property int sourceIndex: -1
+    property point pressPoint: Qt.point(0, 0)
+    property point pointer: Qt.point(0, 0)
+    property real pressContentX: 0
+    property bool armed: false
+    property bool moved: false
+    property bool dragging: false
+    readonly property int hoveredIndex: containsMouse ? slotAt(mouseX, mouseY) : -1
+    readonly property int targetIndex: dragging ? pinAt(pointer.x, pointer.y) : -1
+
+    // Index zero is Settings. The two outer slots each have an extra half padding.
+    function slotAt(x: real, y: real): int {
+        if (x < 0 || x >= width || y < 0 || y >= height)
+            return -1;
+        const radius = Math.min(cornerRadius, width / 2, height / 2);
+        const dx = Math.max(0, radius - Math.min(x, width - x));
+        const dy = Math.max(0, radius - (roundBottom ? Math.min(y, height - y) : y));
+        if (dx * dx + dy * dy > radius * radius)
+            return -1;
+        return Math.max(0, Math.min(itemCount - 1, Math.floor((x + viewport.contentX
+            - FrameGeometry.dockPadding / 2) / FrameGeometry.dockItemStep)));
+    }
+
+    function pinAt(x: real, y: real): int {
+        const index = slotAt(x, y);
+        return index > 0 && index <= pins.length ? index : -1;
+    }
+
+    function shiftFor(index: int): real {
+        if (targetIndex < 1)
+            return 0;
+        if (index === sourceIndex)
+            return pointer.x + viewport.contentX - pressContentX;
+        if (sourceIndex < index && index <= targetIndex)
+            return -FrameGeometry.dockItemStep;
+        if (targetIndex <= index && index < sourceIndex)
+            return FrameGeometry.dockItemStep;
+        return 0;
+    }
+
+    function cancel() {
+        hold.stop();
+        sourceIndex = -1;
+        expectedPins = [];
+        dragging = false;
+        armed = false;
+        moved = false;
+    }
+
+    function track(x: real, y: real) {
+        pointer = Qt.point(x, y);
+        if (!moved && Math.hypot(x - pressPoint.x, y - pressPoint.y) > 5) {
+            moved = true;
+            if (armed)
+                dragging = true;
+            else
+                hold.stop();
+        }
+    }
+
+    onPressed: mouse => {
+        const index = pinAt(mouse.x, mouse.y);
+        if (!ready || pins.length < 2 || index < 1) {
+            mouse.accepted = false;
+            return;
+        }
+        expectedPins = pins.slice();
+        sourceIndex = index;
+        pointer = pressPoint = Qt.point(mouse.x, mouse.y);
+        pressContentX = mouse.x + viewport.contentX;
+        hold.restart();
+    }
+    onPositionChanged: mouse => {
+        if (sourceIndex >= 1)
+            track(mouse.x, mouse.y);
+    }
+    onReleased: mouse => {
+        if (sourceIndex < 1)
+            return;
+        track(mouse.x, mouse.y);
+        const original = expectedPins;
+        const source = original[sourceIndex - 1];
+        const target = targetIndex > 0 ? original[targetIndex - 1] : "";
+        const click = !moved && pinAt(mouse.x, mouse.y) === sourceIndex;
+        cancel();
+        if (target && source !== target)
+            dropRequested(source, target, original);
+        else if (click)
+            pinClicked(source);
+    }
+    onCanceled: cancel()
+    onPinsChanged: { if (sourceIndex >= 1) cancel(); }
+    onReadyChanged: { if (!ready) cancel(); }
+
+    Timer {
+        id: hold
+        interval: 500
+        onTriggered: {
+            root.armed = true;
+            root.forceActiveFocus();
+        }
+    }
+
+    Timer {
+        readonly property int direction: root.pointer.x < 18 ? -1
+            : root.pointer.x > root.width - 18 ? 1 : 0
+        // Stop with the last saved launcher visible instead of scrolling into running-only apps.
+        readonly property real savedEnd: FrameGeometry.dockWidth(root.pins.length)
+            - (root.itemCount > root.pins.length + 1 ? FrameGeometry.dockPadding / 2 : 0)
+        readonly property real limit: Math.max(0, Math.min(root.viewport.contentWidth, savedEnd) - root.width)
+        interval: 32
+        repeat: true
+        running: root.targetIndex > 0 && (direction < 0 ? root.viewport.contentX > 0
+            : direction > 0 && root.viewport.contentX < limit)
+        onTriggered: root.viewport.contentX = direction < 0 ? Math.max(0, root.viewport.contentX - 10)
+            : Math.min(limit, root.viewport.contentX + 10)
+    }
+}
