@@ -1,5 +1,5 @@
 [Unit]
-Description=HyprShelld bottom dock
+Description=HyprShelld application dock
 PartOf=hyprshelld.target graphical-session.target
 Requisite=graphical-session.target hyprshelld.service
 After=graphical-session.target hyprshelld.service

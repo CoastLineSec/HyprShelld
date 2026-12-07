@@ -365,6 +365,10 @@ ShellRoot {
         BarSurface {
             id: barSurface
             connectedFrameEnabled: root.frameScreens.includes(barSurface.modelData)
+            onEdgeChanged: {
+                if (root.popoutSource === barSurface)
+                    root.clearPopout();
+            }
             onConnectedFrameEnabledChanged: {
                 if (root.popoutSource === barSurface)
                     root.clearPopout();

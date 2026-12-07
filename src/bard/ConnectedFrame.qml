@@ -12,34 +12,49 @@ Scope {
     required property BarSurface sourceBar
     required property bool notificationPresentationAllowed
     required property var notice
-    readonly property int barHeight: sourceBar.implicitHeight
+    readonly property string barEdge: sourceBar.edge
+    readonly property string dockEdge: ConfigClient.connectedFrameDockEdge
+    readonly property int barHeight: sourceBar.thickness
     required property int dockItemCount
     readonly property DockGeometry dockGeometry: DockGeometry {
         iconSize: ConfigClient.dockIconSize
         itemSpacing: ConfigClient.dockItemSpacing
     }
-    readonly property int dockWidth: dockGeometry.visibleLength(dockItemCount, frame.width, railThickness)
+    readonly property int dockWidth: dockGeometry.visibleLength(dockItemCount,
+        FrameGeometry.vertical(dockEdge) ? frame.height : frame.width,
+        FrameGeometry.dockLengthInset(railThickness, barHeight, barEdge, dockEdge))
     required property bool hasDock
     required property int railThickness
     required property int innerRadius
-    readonly property int bottomInset: root.railThickness + (root.hasDock ? root.dockGeometry.bodySize : 0)
+    function reservation(edge: string): int {
+        if (edge === barEdge)
+            return Math.max(barHeight, railThickness);
+        if (edge === dockEdge && hasDock && ConfigClient.dockVisibilityMode === "always")
+            return railThickness + dockGeometry.bodySize;
+        return railThickness;
+    }
+
+    component MappedRegion: Region {
+        required property rect logicalRect
+        readonly property rect bounds: FrameGeometry.screenRect(root.barEdge, logicalRect, frame.width, frame.height)
+        x: bounds.x
+        y: bounds.y
+        width: bounds.width
+        height: bounds.height
+    }
 
     // Each inner shoulder fills the part of a square outside a quarter circle.
     // Quickshell child regions use the same surface coordinates as their parent.
-    component Fillet: Region {
+    component Fillet: MappedRegion {
         id: fillet
 
         required property int reach
         required property bool cutLeft
-        width: reach
-        height: reach
-        Region {
+        MappedRegion {
             intersection: Intersection.Subtract
             shape: RegionShape.Ellipse
-            x: fillet.cutLeft ? fillet.x - fillet.reach : fillet.x
-            y: fillet.y
-            width: 2 * fillet.reach
-            height: 2 * fillet.reach
+            logicalRect: Qt.rect(fillet.logicalRect.x - (fillet.cutLeft ? fillet.reach : 0),
+                fillet.logicalRect.y, 2 * fillet.reach, 2 * fillet.reach)
         }
     }
 
@@ -62,50 +77,53 @@ Scope {
             : needsCenterFocus && !acquiredCenterFocus ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
         readonly property BarWidgetPopout popout: popoutLoader.item as BarWidgetPopout
         // The lower banner stays pointer-transparent even while the two bodies are joined.
-        mask: Region {
+        mask: MappedRegion {
             id: hit
             readonly property var contour: outline.widgetContour
-            x: contour.x
-            y: contour.y
-            width: contour.width
-            height: contour.height
-            bottomLeftRadius: contour.bottomLeftRadius
-            bottomRightRadius: contour.bottomRightRadius
+            logicalRect: Qt.rect(contour.x, contour.y, contour.width, contour.height)
+            readonly property var corners: FrameGeometry.cornerRadii(root.barEdge, 0, 0,
+                contour.bottomLeftRadius, contour.bottomRightRadius)
+            topLeftRadius: corners[0]
+            topRightRadius: corners[1]
+            bottomLeftRadius: corners[2]
+            bottomRightRadius: corners[3]
             Fillet {
-                x: hit.x - reach
-                y: hit.y
+                logicalRect: Qt.rect(hit.logicalRect.x - reach, hit.logicalRect.y, reach, reach)
                 reach: hit.contour.leftShoulder
                 cutLeft: true
             }
             Fillet {
-                x: hit.x + hit.width
-                y: hit.y
+                logicalRect: Qt.rect(hit.logicalRect.right, hit.logicalRect.y, reach, reach)
                 reach: hit.contour.rightShoulder
                 cutLeft: false
             }
             Fillet {
-                x: hit.x
-                y: hit.y + hit.height
+                logicalRect: Qt.rect(hit.logicalRect.x, hit.logicalRect.bottom, reach, reach)
                 reach: hit.contour.leftFoot
                 cutLeft: false
             }
             Fillet {
-                x: hit.x + hit.width - reach
-                y: hit.y + hit.height
+                logicalRect: Qt.rect(hit.logicalRect.right - reach, hit.logicalRect.bottom, reach, reach)
                 reach: hit.contour.rightFoot
                 cutLeft: true
             }
-            Region {
+            MappedRegion {
                 intersection: Intersection.Intersect
-                x: 0
-                y: hit.y
-                width: frame.width
-                height: hit.contour.clipHeight
+                logicalRect: Qt.rect(0, hit.logicalRect.y, outline.along, hit.contour.clipHeight)
             }
+        }
+
+        EdgePlane {
+            id: plane
+            z: 1
+            anchors.fill: parent
+            edge: root.barEdge
         }
 
         FrameOutline {
             id: outline
+            barEdge: root.barEdge
+            dockEdge: root.dockEdge
             anchors.fill: parent
             barHeight: root.barHeight
             hasDock: root.hasDock
@@ -119,6 +137,9 @@ Scope {
 
         FrameNotificationBanner {
             id: notificationBanner
+            parent: plane.planeItem
+            barEdge: root.barEdge
+            dockEdge: root.dockEdge
             anchors.fill: parent
             barHeight: root.barHeight
             railThickness: root.railThickness
@@ -154,12 +175,15 @@ Scope {
 
         Loader {
             id: popoutLoader
+            parent: plane.planeItem
             anchors.fill: parent
             active: root.sourceBar.popoutActive
             focus: active
 
             sourceComponent: BarWidgetPopout {
                 connectedFrame: true
+                barEdge: root.barEdge
+                dockEdge: root.dockEdge
                 attachment: root.sourceBar.popoutPlacement
                 bannerProgress: notificationBanner.progress
                 bannerSide: notificationBanner.attachment
@@ -214,8 +238,7 @@ Scope {
                 left: reserve.modelData !== "right"
                 right: reserve.modelData !== "left"
             }
-            exclusiveZone: reserve.modelData === "top" ? Math.max(root.barHeight, root.railThickness)
-                : reserve.modelData === "bottom" ? root.bottomInset : root.railThickness
+            exclusiveZone: root.reservation(reserve.modelData)
             WlrLayershell.namespace: "hyprshelld:frame-reserve-" + reserve.modelData
             WlrLayershell.layer: WlrLayer.Top
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.None

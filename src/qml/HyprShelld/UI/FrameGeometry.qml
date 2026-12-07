@@ -7,6 +7,46 @@ QtObject {
         return enabled && (!selectedOutput || selectedOutput === outputName);
     }
 
+    function vertical(edge: string): bool {
+        return edge === "left" || edge === "right";
+    }
+
+    // Along a bar, x increases left to right or top to bottom. Its local y
+    // always points into the desktop. Input regions use the same transform.
+    function screenRect(edge: string, rect: rect, width: real, height: real): rect {
+        if (edge === "bottom")
+            return Qt.rect(rect.x, height - rect.bottom, rect.width, rect.height);
+        if (edge === "left")
+            return Qt.rect(rect.y, rect.x, rect.height, rect.width);
+        if (edge === "right")
+            return Qt.rect(width - rect.bottom, rect.x, rect.height, rect.width);
+        return rect;
+    }
+
+    function relativeEdge(barEdge: string, edge: string): string {
+        if (barEdge === "bottom")
+            return edge === "bottom" ? "top" : edge === "top" ? "bottom" : edge;
+        if (barEdge === "left")
+            return ({left: "top", right: "bottom", top: "left", bottom: "right"})[edge];
+        if (barEdge === "right")
+            return ({right: "top", left: "bottom", top: "left", bottom: "right"})[edge];
+        return edge;
+    }
+
+    function dockLengthInset(rail: int, barThickness: int, barEdge: string, dockEdge: string): int {
+        return vertical(barEdge) === vertical(dockEdge) ? rail : Math.max(rail, barThickness);
+    }
+
+    function cornerRadii(edge: string, tl: real, tr: real, bl: real, br: real): var {
+        if (edge === "bottom")
+            return [bl, br, tl, tr];
+        if (edge === "left")
+            return [tl, bl, tr, br];
+        if (edge === "right")
+            return [bl, tl, br, tr];
+        return [tl, tr, bl, br];
+    }
+
     readonly property int railThickness: 16
     readonly property int innerRadius: 23
 

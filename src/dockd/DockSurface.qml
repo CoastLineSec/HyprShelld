@@ -6,6 +6,7 @@ import Quickshell.Wayland
 import HyprShelld.Client
 import HyprShelld.Dock
 import HyprShelld.UI
+import "DockOverlap.js" as Overlap
 
 PanelWindow { // qmllint disable uncreatable-type
     id: root
@@ -13,7 +14,35 @@ PanelWindow { // qmllint disable uncreatable-type
     property var modelData
     readonly property bool connectedFrameEnabled: FrameGeometry.appliesToOutput(
         ConfigClient.connectedFrameEnabled, ConfigClient.connectedFrameOutput, modelData?.name ?? "")
-    readonly property bool vertical: !connectedFrameEnabled && ConfigClient.standaloneDockEdge === "left"
+    readonly property string edge: connectedFrameEnabled ? ConfigClient.connectedFrameDockEdge : ConfigClient.standaloneDockEdge
+    readonly property string barEdge: connectedFrameEnabled ? ConfigClient.connectedFrameBarEdge : ConfigClient.standaloneBarEdge
+    readonly property bool vertical: edge === "left" || edge === "right"
+    readonly property bool dynamicVisibility: ConfigClient.dockVisibilityMode !== "always"
+    property var overlapOutput
+    readonly property bool wantsHidden: ConfigClient.dockVisibilityMode === "auto-hide"
+        || (ConfigClient.dockVisibilityMode === "dodge" && Overlap.overlaps(overlapOutput, edge,
+            dockGeometry.bodySize + edgeMargin, modelData?.width ?? 0, modelData?.height ?? 0))
+    property bool edgeHovered: false
+    property bool hoverLease: false
+    readonly property bool interacting: edgeHovered || bodyHover.hovered || dragArea.pressed || pinMenu?.sourceDock === root
+    visible: !wantsHidden || hoverLease || interacting || tapReveal.running
+    onInteractingChanged: {
+        if (interacting) {
+            hideDelay.stop();
+            hoverLease = true;
+        } else {
+            hideDelay.restart();
+        }
+    }
+    function setEdgeHovered(hovered: bool) { edgeHovered = hovered; }
+    function revealOnTap() { tapReveal.restart(); }
+    // A touch user lifts the first finger before tapping an app in the dock.
+    Timer { id: tapReveal; interval: 1800 }
+    Timer {
+        id: hideDelay
+        interval: 260
+        onTriggered: { if (!root.interacting) root.hoverLease = false; }
+    }
     readonly property int edgeMargin: root.connectedFrameEnabled ? ConfigClient.frameRailThickness : 8
 
     readonly property DockGeometry dockGeometry: DockGeometry {
@@ -34,7 +63,11 @@ PanelWindow { // qmllint disable uncreatable-type
         if (dragArea?.sourceIndex >= 1)
             dragArea.cancel();
     }
-    onVerticalChanged: {
+    onEdgeChanged: {
+        if (dragArea?.sourceIndex >= 1) dragArea.cancel();
+        hoverLease = false;
+        edgeHovered = false;
+        if (tapReveal) tapReveal.stop();
         if (root.pinMenu?.sourceDock === root)
             root.pinMenu.dismiss();
         if (dockViewport) {
@@ -42,6 +75,24 @@ PanelWindow { // qmllint disable uncreatable-type
             dockViewport.contentX = 0;
             dockViewport.contentY = 0;
         }
+    }
+
+    function visibleLength(span: real): real {
+        const barThickness = ConfigClient.barHeight + 2 * (ConfigClient.shellBorderEnabled ? ConfigClient.shellBorderWidth : 0);
+        const inset = connectedFrameEnabled ? FrameGeometry.dockLengthInset(edgeMargin, barThickness, barEdge, edge) : edgeMargin;
+        return dockGeometry.visibleLength(applications.items.length, span, inset);
+    }
+
+    // With exclusive-zone placement Hyprland already removes a perpendicular
+    // standalone bar from this layer's span. The menu uses whole-screen coordinates.
+    function menuCenter(center: real): real {
+        if (connectedFrameEnabled)
+            return center;
+        if (vertical && barEdge === "top")
+            return center + (modelData.height - height);
+        if (!vertical && barEdge === "left")
+            return center + (modelData.width - width);
+        return center;
     }
 
     function canActivate(app): bool {
@@ -71,30 +122,29 @@ PanelWindow { // qmllint disable uncreatable-type
     color: "transparent"
     aboveWindows: true
     surfaceFormat.opaque: false
-    anchors { top: root.vertical; bottom: true; left: true; right: !root.vertical }
+    anchors { top: root.edge !== "bottom"; bottom: root.edge !== "top"; left: root.edge !== "right"; right: root.edge !== "left" }
     implicitWidth: root.vertical ? dockGeometry.bodySize + edgeMargin : 0
     implicitHeight: root.vertical ? 0 : dockGeometry.bodySize + edgeMargin
-    exclusionMode: root.connectedFrameEnabled ? ExclusionMode.Ignore : ExclusionMode.Auto
-    WlrLayershell.layer: WlrLayer.Top
+    exclusionMode: root.connectedFrameEnabled ? ExclusionMode.Ignore : root.dynamicVisibility ? ExclusionMode.Normal : ExclusionMode.Auto
+    WlrLayershell.layer: root.dynamicVisibility ? WlrLayer.Overlay : WlrLayer.Top
     WlrLayershell.namespace: "hyprshelld:dock"
     focusable: dragArea.armed
     WlrLayershell.keyboardFocus: dragArea.armed ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
     mask: Region {
         item: dock
-        topLeftRadius: dock.radius
-        topRightRadius: dock.radius
-        bottomLeftRadius: root.connectedFrameEnabled ? 0 : dock.radius
-        bottomRightRadius: root.connectedFrameEnabled ? 0 : dock.radius
+        topLeftRadius: root.connectedFrameEnabled && (root.edge === "top" || root.edge === "left") ? 0 : dock.radius
+        topRightRadius: root.connectedFrameEnabled && (root.edge === "top" || root.edge === "right") ? 0 : dock.radius
+        bottomLeftRadius: root.connectedFrameEnabled && (root.edge === "bottom" || root.edge === "left") ? 0 : dock.radius
+        bottomRightRadius: root.connectedFrameEnabled && (root.edge === "bottom" || root.edge === "right") ? 0 : dock.radius
     }
 
     Rectangle {
         id: dock
 
-        readonly property real length: root.dockGeometry.visibleLength(root.applications.items.length,
-            root.vertical ? root.height : root.width, root.edgeMargin)
-        x: root.vertical ? root.edgeMargin : Math.round((parent.width - width) / 2)
-        y: root.vertical ? Math.round((parent.height - height) / 2) : 0
+        readonly property real length: root.visibleLength(root.vertical ? root.height : root.width)
+        x: root.vertical ? (root.edge === "left" ? root.edgeMargin : 0) : Math.round((parent.width - width) / 2)
+        y: root.vertical ? Math.round((parent.height - height) / 2) : (root.edge === "top" ? root.edgeMargin : 0)
         width: root.vertical ? root.dockGeometry.bodySize : length
         height: root.vertical ? length : root.dockGeometry.bodySize
         radius: root.connectedFrameEnabled ? FrameGeometry.dockCrestRadius
@@ -109,11 +159,14 @@ PanelWindow { // qmllint disable uncreatable-type
         Rectangle {
             visible: root.connectedFrameEnabled
             anchors.centerIn: parent
-            height: root.dockGeometry.cutoutSize + 4
-            width: height + dock.width - dock.height
+            readonly property int inset: root.dockGeometry.bodySize - root.dockGeometry.cutoutSize - 4
+            height: Math.max(0, dock.height - inset)
+            width: Math.max(0, dock.width - inset)
             radius: 2
             color: FrameGeometry.surfaceColor
         }
+
+        HoverHandler { id: bodyHover }
 
         Flickable {
             id: dockViewport
@@ -151,6 +204,7 @@ PanelWindow { // qmllint disable uncreatable-type
                         required property var modelData
                         dockGeometry: root.dockGeometry
                         vertical: root.vertical
+                        edge: root.edge
                         app: modelData
                         first: index === 0
                         last: index === root.applications.items.length - 1
@@ -174,7 +228,7 @@ PanelWindow { // qmllint disable uncreatable-type
                             const center = slot.mapToItem(root.contentItem,
                                 root.vertical ? slot.width / 2 : slot.iconCenter,
                                 root.vertical ? slot.iconCenter : slot.height / 2);
-                            root.pinMenu.showFor(root, app, root.vertical ? center.y : center.x, root.vertical);
+                            root.pinMenu.showFor(root, app, root.menuCenter(root.vertical ? center.y : center.x), root.edge);
                         }
                     }
                 }
@@ -188,7 +242,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 pins: ConfigClient.dockPinnedDesktopIds
                 itemCount: root.applications.items.length
                 cornerRadius: dock.radius
-                roundBottom: !root.connectedFrameEnabled
+                joinedEdge: root.connectedFrameEnabled ? root.edge : ""
                 ready: ConfigClient.dockPinDropSupported && !ConfigClient.busy && !root.pinMenu.visible
                 onPinClicked: desktopId => {
                     const app = root.applications.items.find(row => row.desktopId === desktopId);

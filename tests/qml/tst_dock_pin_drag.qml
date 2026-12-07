@@ -32,7 +32,7 @@ TestCase {
             dockGeometry: geometry
             pins: ["editor.desktop", "meter.desktop", "clock.desktop"]
             cornerRadius: 16
-            roundBottom: true
+            joinedEdge: ""
             itemCount: pins.length + 2   // fixed Settings and one running-only app
             ready: true
         }
@@ -44,7 +44,7 @@ TestCase {
     function init() {
         geometry.iconSize = 42;
         geometry.itemSpacing = 8;
-        area.roundBottom = true;
+        area.joinedEdge = "";
         area.ready = true;
         area.pins = ["editor.desktop", "meter.desktop", "clock.desktop"];
         strip.vertical = false;
@@ -53,6 +53,21 @@ TestCase {
         strip.contentY = 0;
         clicks.clear();
         drops.clear();
+    }
+
+    function test_framedCorner_data() {
+        return ["left", "right", "top", "bottom"].map(edge => ({tag: edge, edge: edge}));
+    }
+
+    function test_framedCorner(data) {
+        area.joinedEdge = data.edge;
+        for (const x of [1, area.width - 1]) {
+            for (const y of [1, area.height - 1]) {
+                const touchesRail = (data.edge === "left" && x === 1) || (data.edge === "right" && x !== 1)
+                    || (data.edge === "top" && y === 1) || (data.edge === "bottom" && y !== 1);
+                compare(area.slotAt(x, y) >= 0, touchesRail);
+            }
+        }
     }
 
     function beginDrag() {
@@ -142,10 +157,10 @@ TestCase {
         strip.contentX = 30;
         compare(area.pinAt(157, 1), -1);
         compare(area.pinAt(157, 57), -1);
-        area.roundBottom = false;
+        area.joinedEdge = "bottom";
         compare(area.pinAt(157, 1), -1);
         compare(area.pinAt(157, 57), 3);
-        area.roundBottom = true;
+        area.joinedEdge = "";
     }
 
     function test_configuredSlotHitsAndDrag_data() {
@@ -164,7 +179,7 @@ TestCase {
         geometry.iconSize = data.icon;
         geometry.itemSpacing = data.gap;
         strip.vertical = data.layout === "left";
-        area.roundBottom = data.layout !== "frame";
+        area.joinedEdge = data.layout === "frame" ? "bottom" : "";
         const step = data.icon + data.gap;
         const y = (data.icon + 16) / 2;
         strip.span = 16 + 3 * data.icon + 2 * data.gap;
@@ -255,7 +270,7 @@ TestCase {
     function test_edgeScrollReachesAnOffscreenPin(data) {
         geometry.itemSpacing = data.gap;
         strip.vertical = !!data.vertical;
-        area.roundBottom = !data.connected;
+        area.joinedEdge = data.connected ? "bottom" : "";
         area.pins = Array.from({length: 10}, (_, i) => "app" + i + ".desktop");
         strip.span = 158;
         beginDrag();
