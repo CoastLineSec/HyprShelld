@@ -23,6 +23,19 @@ QtObject {
         return rect;
     }
 
+    // transformChange is the Quickshell TransformWatcher's binding dependency.
+    // mapToItem accounts for the side widget's counter-rotation and its pivot.
+    function barAnchor(layout: Item, trigger: Item, margin: point, transformChange: QtObject): rect {
+        let ancestor = trigger;
+        while (ancestor && ancestor !== layout)
+            ancestor = ancestor.parent;
+        if (!layout || ancestor !== layout || !trigger.visible || trigger.width <= 0 || trigger.height <= 0)
+            return Qt.rect(0, 0, 0, 0);
+
+        const bounds = trigger.mapToItem(layout, Qt.rect(0, 0, trigger.width, trigger.height));
+        return Qt.rect(margin.x + bounds.x, margin.y + bounds.y, bounds.width, bounds.height);
+    }
+
     function relativeEdge(barEdge: string, edge: string): string {
         if (barEdge === "bottom")
             return edge === "bottom" ? "top" : edge === "top" ? "bottom" : edge;

@@ -69,6 +69,29 @@ TestCase {
         verify(!list.visible && state.visible);
     }
 
+    function test_narrowPopulatedCenterKeepsScrollbarGutter() {
+        const entries = createTemporaryObject(fixtureModel, testCase);
+        entries.append({entryKey: "mail", entryAppName: "Calendar",
+            entrySummary: "Mailbox", entryBody: "Meeting today"});
+        const center = createTemporaryObject(fixtureCenter, testCase, {entries, available: true});
+        const list = findChild(center, "activeNotificationList");
+        tryVerify(() => !!list.currentItem && list.contentHeight <= list.height);
+        const row = list.currentItem;
+        const fullWidth = row.width;
+        center.height = 85;
+        tryVerify(() => list.contentHeight > list.height);
+        compare(row.width, fullWidth);
+        center.height = 360;
+        for (const width of [110, 95, 85, 80, 72, 64, 40, 24]) {
+            center.width = width;
+            verify(row.width >= 0);
+            verify(findChild(row, "entryBody").width >= 0);
+            compare(row.Accessible.name, "Calendar. Mailbox. Meeting today");
+        }
+        center.width = 352;
+        compare(row.width, fullWidth);
+    }
+
     function test_keyboardAndMouseDismissPreserveFocus() {
         const entries = createTemporaryObject(fixtureModel, testCase);
         for (const key of ["first", "next", "last"])
@@ -225,8 +248,11 @@ TestCase {
 
     function test_disabledBellRedactsCount() {
         const trigger = createTemporaryObject(fixtureButton, testCase, {notificationCount: 3});
+        const badge = findChild(trigger, "notificationUnreadDot");
+        verify(badge.visible);
         verify(trigger.Accessible.description.includes("3"));
         trigger.enabled = false;
+        verify(!badge.visible);
         verify(trigger.Accessible.ignored);
         compare(trigger.Accessible.description, "");
     }

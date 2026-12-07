@@ -35,7 +35,9 @@ and AM/PM each get a line when enabled. Workspace indicators run from top to
 bottom, with names and application icons upright beneath their indicator.
 Long names shorten to fit the bar. If the list outgrows its space, you can
 scroll through it, and switching workspaces brings the active one into view.
-The same layout appears in a connected frame and in the Bar preview.
+The launcher and notification bell also stay upright. The dot on a bell
+with active notifications appears at its upper right. The same layout appears
+in a connected frame and in the Bar preview.
 
 ## Choose which display shows the standalone bar
 
@@ -74,11 +76,13 @@ an item to dismiss it, or press Escape to close the center and keep the item.
 Expired notifications and notifications closed by the sending application leave
 the list automatically.
 
-On a bar, the center opens from the bell and detaches. In a connected frame,
-the bell’s region determines where the panel joins the frame. In **Center**,
-it joins the top rail only. In **Start** or **End**, it joins the top rail
-and the left or right rail respectively. A new banner on the same side sits
-beneath the open panel. When the focused display uses the standalone layout,
+On a standalone bar, the center opens from the bell and detaches. Dismissing
+it closes the gap before the panel shrinks back to the bell. In a connected
+frame, the bell’s region determines where the panel joins and retracts. In
+**Center**, it joins the bar edge. In **Start** or **End**, it also joins the
+adjacent frame edge. On a side bar, Start is at the top and End is at the
+bottom. A new banner at the same corner sits against the open panel.
+When the focused display uses the standalone layout,
 incoming notifications appear in the center without opening a banner on another
 display. Moving the frame to another monitor withdraws its visible banner.
 

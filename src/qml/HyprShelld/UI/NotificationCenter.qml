@@ -187,7 +187,9 @@ FocusScope {
             policy: list.contentHeight > list.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
         }
         delegate: NoticeRow {
-            width: Math.max(0, list.width - (scrollbar.visible ? scrollbar.width + 2 : 0))
+            // Wrapped rows determine whether the scrollbar is needed. Keep its
+            // gutter stable so showing the scrollbar cannot change that decision.
+            width: Math.max(0, list.width - scrollbar.width - 2)
         }
     }
 
@@ -213,7 +215,9 @@ FocusScope {
         }
         Column {
             id: details
-            anchors { left: parent.left; leftMargin: 10; right: dismiss.visible ? dismiss.left : parent.right; rightMargin: dismiss.visible ? 4 : 10; top: parent.top; topMargin: 6 }
+            anchors { left: parent.left; leftMargin: 10; top: parent.top; topMargin: 6 }
+            width: Math.max(0, (dismiss.visible ? dismiss.x - 4 : row.width - 10) - x)
+            clip: true
             spacing: 2
 
             Text {

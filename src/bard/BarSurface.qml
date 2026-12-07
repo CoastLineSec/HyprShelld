@@ -26,21 +26,13 @@ PanelWindow { // qmllint disable uncreatable-type
     property bool sampleEnabled: false
     readonly property bool widgetsAvailable: ConfigClient.available && visibleWorkspaceCoveringMode !== 2
         && !(failureNoticeActive && outputName === failureNoticeScreenName)
-    // Follow the actual invoking button as the output or its bar region resizes.
-    readonly property rect popoutAnchor: {
-        const trigger = popoutTrigger;
-        if (!trigger || !trigger.visible)
-            return Qt.rect(0, 0, 0, 0);
-        let x = sideMargin;
-        let y = outerMargin;
-        let item = trigger;
-        while (item && item !== bar.layoutItem) {
-            x += item.x;
-            y += item.y;
-            item = item.parent;
-        }
-        return item === bar.layoutItem ? Qt.rect(x, y, trigger.width, trigger.height) : Qt.rect(0, 0, 0, 0);
+    TransformWatcher {
+        id: triggerWatcher
+        a: bar.layoutItem
+        b: root.popoutTrigger
     }
+    readonly property rect popoutAnchor: FrameGeometry.barAnchor(bar.layoutItem, popoutTrigger,
+        Qt.point(sideMargin, outerMargin), triggerWatcher.transform)
     readonly property real popoutBarEdge: outerMargin + bar.implicitHeight
     readonly property Component panelContent: notificationsOpen ? notificationsCenter : sampleContent
     readonly property int panelWidth: notificationsOpen ? FrameGeometry.notificationCenterWidth : FrameGeometry.widgetPanelWidth

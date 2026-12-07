@@ -389,6 +389,16 @@ ShellRoot {
             samplePlacement: root.sampleMode === "left" || root.sampleMode === "center" ? root.sampleMode : "right"
             sampleEnabled: root.sampleEnabled && widgetsAvailable && (connectedFrameEnabled || !ConfigClient.dockEnabled
                 || (ConfigClient.standaloneDockOutput !== "" && ConfigClient.standaloneDockOutput !== outputName))
+            // Reparenting during a layout update can briefly detach the control.
+            // Withdraw the panel if layout settles without a visible anchor.
+            function clearUnavailableTrigger() {
+                if (popoutActive && popoutAnchor.width <= 0)
+                    root.clearPopout();
+            }
+            onPopoutAnchorChanged: {
+                if (popoutActive && popoutAnchor.width <= 0)
+                    Qt.callLater(clearUnavailableTrigger);
+            }
             onWidgetsAvailableChanged: {
                 if (!widgetsAvailable && root.popoutSource === barSurface)
                     root.clearPopout();
