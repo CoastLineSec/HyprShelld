@@ -37,6 +37,7 @@ PanelWindow { // qmllint disable uncreatable-type
     Connections {
         target: ConfigClient
         function onDockIconSizeChanged() { if (root.visible) root.dismiss(); }
+        function onDockItemSpacingChanged() { if (root.visible) root.dismiss(); }
     }
     onAppChanged: { if (itemKey && (!app || app.pinned !== pinnedAtOpen)) dismiss(); }
     screen: sourceDock?.screen ?? null

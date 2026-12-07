@@ -24,6 +24,7 @@ class ConfigService final : public QObject, protected QDBusContext {
   Q_PROPERTY(bool HideLockScreenNotifications READ hideLockScreenNotifications)
   Q_PROPERTY(bool ConnectedFrameEnabled READ connectedFrameEnabled)
   Q_PROPERTY(uint DockIconSize READ dockIconSize)
+  Q_PROPERTY(uint DockItemSpacing READ dockItemSpacing)
   Q_PROPERTY(uint FrameRailThickness READ frameRailThickness)
   Q_PROPERTY(uint FrameInnerRadius READ frameInnerRadius)
   Q_PROPERTY(bool DockPinDropSupported READ dockPinDropSupported CONSTANT)
@@ -136,6 +137,7 @@ public:
   [[nodiscard]] bool hideLockScreenNotifications() const;
   [[nodiscard]] bool connectedFrameEnabled() const;
   [[nodiscard]] uint dockIconSize() const;
+  [[nodiscard]] uint dockItemSpacing() const;
   [[nodiscard]] uint frameRailThickness() const;
   [[nodiscard]] uint frameInnerRadius() const;
   [[nodiscard]] bool dockPinDropSupported() const { return true; }
@@ -243,6 +245,8 @@ public slots:
   qulonglong ResetConnectedFrameEnabled();
   qulonglong SetDockIconSize(uint size);
   qulonglong ResetDockIconSize();
+  qulonglong SetDockItemSpacing(uint spacing);
+  qulonglong ResetDockItemSpacing();
   qulonglong SetFrameRailThickness(uint thickness);
   qulonglong ResetFrameRailThickness();
   qulonglong SetFrameInnerRadius(uint radius);

@@ -287,6 +287,13 @@ publish the size and revision together and can be saved while the dock is off.
 A client connected to an older Config1 owner can use the default size and
 disable editing when the property is absent.
 
+`DockItemSpacing` is the space between consecutive dock items in logical pixels.
+`SetDockItemSpacing(spacing)` accepts whole numbers from 0 through 32.
+`ResetDockItemSpacing()` restores the default of 8. Both methods return the
+saved revision. A change publishes the spacing and revision together, including
+when the dock is off. Reapplying a saved value keeps the revision. Older
+authorities omit the property. Clients can use the default and disable editing.
+
 `DockPins` contains the ordered desktop file IDs beside the fixed Settings
 launcher. `MaximumDockPins` advertises the limit of 64 distinct applications.
 `AddDockPin(desktopId)` appends an app.
@@ -451,7 +458,7 @@ media metadata is enabled. Matched excerpts are valid only when at least one
 extracted source is enabled.
 `ResetSearchFilesystem` restores both baseline and advanced defaults.
 
-The current snapshot format is version 29. Valid version-1 through version-28
+The current snapshot format is version 30. Valid version-1 through version-29
 snapshots migrate during loading without incrementing their revision. Version 1
 receives the established border migration; later versions retain their complete
 border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing
@@ -510,6 +517,8 @@ a saved pin into the first position. A profile without a pin starts with an
 empty list.
 Version 29 adds `dockIconSize`. Earlier snapshots receive the 42-pixel default
 and retain their saved pin order and revision.
+Version 30 adds `dockItemSpacing`. Earlier profiles receive 8 logical pixels
+and retain the icon size, pin order and revision.
 
 The active snapshot follows the XDG base directories at
 `$XDG_CONFIG_HOME/hyprshelld/settings.json`, normally

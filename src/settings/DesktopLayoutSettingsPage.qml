@@ -31,6 +31,14 @@ Page {
     property string dockIconSizeError: ""
     signal dockIconSizeRequested(int size)
     signal dockIconSizeResetRequested()
+    required property int dockItemSpacing
+    required property int minimumDockItemSpacing
+    required property int maximumDockItemSpacing
+    required property int defaultDockItemSpacing
+    required property bool dockItemSpacingSupported
+    property string dockItemSpacingError: ""
+    signal dockItemSpacingRequested(int spacing)
+    signal dockItemSpacingResetRequested()
     property var dockPins: []
     property bool dockPinsSupported: false
     property bool dockPinReorderSupported: false
@@ -80,6 +88,7 @@ Page {
     required property int cornerRadius
     property string errorText: ""
     property real contentTopMargin: 28
+    readonly property real viewportHeight: Window.window?.height ?? 480
     readonly property bool controlsEnabled: serviceAvailable && preferenceSupported && !busy
     readonly property bool savedValue: framePage ? connectedFrameEnabled : dockEnabled
     signal preferenceRequested(bool enabled)
@@ -100,10 +109,10 @@ Page {
 
             width: Math.min(parent.width, 1028)
             anchors.horizontalCenter: parent.horizontalCenter
-            spacing: root.height < 540 ? 8 : 14
+            spacing: root.viewportHeight < 540 ? 8 : 14
 
             Label {
-                Layout.topMargin: root.height < 540 ? Math.min(12, root.contentTopMargin) : root.contentTopMargin
+                Layout.topMargin: root.viewportHeight < 540 ? Math.min(12, root.contentTopMargin) : root.contentTopMargin
                 Layout.leftMargin: 24
                 text: root.framePage ? qsTr("Frame") : qsTr("Dock")
                 color: ShellTheme.onSurface
@@ -119,12 +128,13 @@ Page {
                 Layout.fillWidth: true
                 Layout.leftMargin: 24
                 Layout.rightMargin: 24
-                implicitHeight: root.height < 540 ? Math.max(64, Math.round(root.height * 0.22)) : 160
+                implicitHeight: root.viewportHeight < 540 ? Math.max(64, Math.round(root.viewportHeight * 0.22)) : 160
                 readonly property real desktopScale: 0.5
                 color: Qt.tint(ShellTheme.well, Qt.rgba(ShellTheme.primary.r,
                     ShellTheme.primary.g, ShellTheme.primary.b, 0.18))
                 clip: true
-                readonly property bool showDock: root.dockVisible || (!root.framePage && iconSizeEditor.previewing)
+                readonly property bool showDock: root.dockVisible
+                    || (!root.framePage && (iconSizeEditor.previewing || spacingEditor.previewing))
                 Accessible.role: Accessible.Graphic
                 Accessible.name: root.connectedFrameEnabled
                     ? (preview.showDock ? qsTr("Desktop preview with the bar and dock joined to the frame")
@@ -160,6 +170,7 @@ Page {
                     innerRadius: root.framePage ? radiusEditor.previewValue : root.innerRadius
                     dockVisible: preview.showDock
                     dockIconSize: root.framePage ? root.dockIconSize : iconSizeEditor.previewValue
+                    dockItemSpacing: root.framePage ? root.dockItemSpacing : spacingEditor.previewValue
                     dockPins: root.dockPins
                     desktopScale: preview.desktopScale
                     renderedBarHeight: previewBar.implicitHeight
@@ -283,6 +294,38 @@ Page {
                         onValueRequested: value => root.dockIconSizeRequested(value)
                         onResetRequested: root.dockIconSizeResetRequested()
                         onKeyboardFocusRequested: control => scroll.revealControl(control)
+                    }
+
+                    FrameDimensionEditor {
+                        id: spacingEditor
+                        visible: !root.framePage
+                        Layout.fillWidth: true
+                        Layout.topMargin: 8
+                        title: qsTr("Spacing between dock items")
+                        resetLabel: qsTr("Reset dock item spacing")
+                        sliderName: "dockItemSpacingSlider"
+                        readoutName: "dockItemSpacingValue"
+                        resetName: "resetDockItemSpacing"
+                        editable: !root.framePage && root.serviceAvailable && root.dockItemSpacingSupported && !root.busy
+                        minimumValue: root.minimumDockItemSpacing
+                        maximumValue: root.maximumDockItemSpacing
+                        defaultValue: root.defaultDockItemSpacing
+                        savedValue: root.dockItemSpacing
+                        unavailableText: root.serviceAvailable && !root.dockItemSpacingSupported
+                            ? qsTr("Update the configuration service to adjust dock item spacing.") : ""
+                        errorText: root.dockItemSpacingError
+                        onValueRequested: value => root.dockItemSpacingRequested(value)
+                        onResetRequested: root.dockItemSpacingResetRequested()
+                        onKeyboardFocusRequested: control => scroll.revealControl(control)
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        visible: !root.framePage && root.serviceAvailable
+                            && root.dockItemSpacingSupported && root.dockPins.length === 0
+                        text: qsTr("Pin an app to see the gap between icons in the preview.")
+                        color: ShellTheme.onSurfaceMuted
+                        wrapMode: Text.Wrap
                     }
                 }
             }

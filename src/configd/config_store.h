@@ -64,6 +64,7 @@ struct ConfigState final {
   QString barAttachmentMode = ConfigValues::automaticBarAttachmentMode;
   bool dockEnabled = false;
   quint32 dockIconSize = ConfigValues::defaultDockIconSize;
+  quint32 dockItemSpacing = ConfigValues::defaultDockItemSpacing;
   QStringList dockPinnedDesktopIds;
   bool notificationHistoryEnabled = false;
   bool hideLockScreenNotifications = true;

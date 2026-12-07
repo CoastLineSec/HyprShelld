@@ -79,6 +79,7 @@ Page {
     property int innerRadius: FrameGeometry.innerRadius
     property var dockPins: []
     property int dockIconSize: FrameGeometry.dockIconSize
+    property int dockItemSpacing: FrameGeometry.defaultDock.itemSpacing
     property bool dockVisible: false
     property bool dockEnabled: dockVisible
     property bool previewMaximized: false
@@ -412,6 +413,7 @@ Page {
                     innerRadius: root.innerRadius
                     dockPins: root.dockPins
                     dockIconSize: root.dockIconSize
+                    dockItemSpacing: root.dockItemSpacing
                     dockVisible: previewLayout.currentValue !== "bar" && root.dockVisible
                     samplePlacement: previewPosition.currentValue ?? "right"
                     sampleAvailable: barVisible && (connectedFrameEnabled || previewLayout.currentValue === "bar" || !root.dockEnabled)

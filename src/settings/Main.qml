@@ -2572,6 +2572,7 @@ ApplicationWindow {
                     dockVisible: root.previewDockVisible
                     dockPins: root.dockPins
                     dockIconSize: ConfigClient.dockIconSize
+                    dockItemSpacing: ConfigClient.dockItemSpacing
                     dockEnabled: ConfigClient.dockEnabled
                     previewAnimationsEnabled: CompositorClient.appearanceValues["hyprland.animations.enabled"] !== false
                     barAttachmentMode: ConfigClient.barAttachmentMode
@@ -3610,6 +3611,14 @@ ApplicationWindow {
                         ? ConfigClient.lastErrorMessage : ""
                     onDockIconSizeRequested: size => ConfigClient.setDockIconSize(size)
                     onDockIconSizeResetRequested: ConfigClient.resetDockIconSize()
+                    dockItemSpacingSupported: ConfigClient.dockItemSpacingSupported
+                    minimumDockItemSpacing: ConfigClient.minimumDockItemSpacing
+                    maximumDockItemSpacing: ConfigClient.maximumDockItemSpacing
+                    defaultDockItemSpacing: ConfigClient.defaultDockItemSpacing
+                    dockItemSpacingError: ConfigClient.lastErrorOperation === "dock-item-spacing"
+                        ? ConfigClient.lastErrorMessage : ""
+                    onDockItemSpacingRequested: spacing => ConfigClient.setDockItemSpacing(spacing)
+                    onDockItemSpacingResetRequested: ConfigClient.resetDockItemSpacing()
                     dockPinsSupported: ConfigClient.dockPinsSupported
                     dockPinReorderSupported: ConfigClient.dockPinReorderSupported
                     maximumDockPins: ConfigClient.maximumDockPins
@@ -3644,6 +3653,7 @@ ApplicationWindow {
                     dockVisible: root.previewDockVisible
                     dockPins: root.dockPins
                     dockIconSize: ConfigClient.dockIconSize
+                    dockItemSpacing: ConfigClient.dockItemSpacing
                     serviceAvailable: ConfigClient.available
                     preferenceSupported: framePage ? ConfigClient.connectedFrameSupported : ConfigClient.dockSupported
                     busy: ConfigClient.busy

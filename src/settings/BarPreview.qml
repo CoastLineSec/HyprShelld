@@ -21,6 +21,7 @@ Control {
     property int innerRadius: FrameGeometry.innerRadius
     property var dockPins: []
     property int dockIconSize: FrameGeometry.dockIconSize
+    property int dockItemSpacing: FrameGeometry.defaultDock.itemSpacing
     property bool dockVisible: false
     readonly property bool attachedToTopEdge:
         connectedFrameEnabled || attachmentMode === "always-attached" || maximizedWindow
@@ -557,6 +558,7 @@ Control {
                 dockVisible: root.dockVisible
                 dockPins: root.dockPins
                 dockIconSize: root.dockIconSize
+                dockItemSpacing: root.dockItemSpacing
                 desktopScale: barFrame.scale
                 renderedBarHeight: previewBar.implicitHeight
                 borderWidth: previewBar.renderedBorderWidth

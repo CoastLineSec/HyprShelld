@@ -104,6 +104,7 @@ ConfigClient::ConfigClient(QDBusConnection connection, QObject *parent)
     : QObject(parent), connection_(std::move(connection)),
       barHeight_(ConfigValues::defaultBarHeight),
       dockIconSize_(ConfigValues::defaultDockIconSize),
+      dockItemSpacing_(ConfigValues::defaultDockItemSpacing),
       frameRailThickness_(ConfigValues::defaultFrameRailThickness),
       frameInnerRadius_(ConfigValues::defaultFrameInnerRadius),
       barAttachmentMode_(ConfigValues::automaticBarAttachmentMode),
@@ -192,6 +193,11 @@ bool ConfigClient::dockIconSizeSupported() const { return available_ && dockIcon
 uint ConfigClient::minimumDockIconSize() const { return ConfigValues::minimumDockIconSize; }
 uint ConfigClient::maximumDockIconSize() const { return ConfigValues::maximumDockIconSize; }
 uint ConfigClient::defaultDockIconSize() const { return ConfigValues::defaultDockIconSize; }
+uint ConfigClient::dockItemSpacing() const { return dockItemSpacing_; }
+bool ConfigClient::dockItemSpacingSupported() const { return available_ && dockItemSpacingSupported_; }
+uint ConfigClient::minimumDockItemSpacing() const { return ConfigValues::minimumDockItemSpacing; }
+uint ConfigClient::maximumDockItemSpacing() const { return ConfigValues::maximumDockItemSpacing; }
+uint ConfigClient::defaultDockItemSpacing() const { return ConfigValues::defaultDockItemSpacing; }
 uint ConfigClient::frameRailThickness() const { return frameRailThickness_; }
 bool ConfigClient::frameRailThicknessSupported() const { return available_ && frameRailThicknessSupported_; }
 uint ConfigClient::minimumFrameRailThickness() const { return ConfigValues::minimumFrameRailThickness; }
@@ -567,6 +573,24 @@ void ConfigClient::resetDockIconSize() {
     return;
   }
   beginMutation(interface_->ResetDockIconSize(), QStringLiteral("dock-icon-size"));
+}
+
+void ConfigClient::setDockItemSpacing(uint spacing) {
+  if (!dockItemSpacingSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Dock item spacing is unavailable"), QStringLiteral("dock-item-spacing"));
+    return;
+  }
+  beginMutation(interface_->SetDockItemSpacing(spacing), QStringLiteral("dock-item-spacing"));
+}
+
+void ConfigClient::resetDockItemSpacing() {
+  if (!dockItemSpacingSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Dock item spacing is unavailable"), QStringLiteral("dock-item-spacing"));
+    return;
+  }
+  beginMutation(interface_->ResetDockItemSpacing(), QStringLiteral("dock-item-spacing"));
 }
 
 void ConfigClient::setFrameRailThickness(uint thickness) {
@@ -1564,6 +1588,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
        properties.contains(QStringLiteral("HideLockScreenNotifications")) ||
        properties.contains(QStringLiteral("ConnectedFrameEnabled")) ||
        properties.contains(QStringLiteral("DockIconSize")) ||
+       properties.contains(QStringLiteral("DockItemSpacing")) ||
        properties.contains(QStringLiteral("FrameRailThickness")) ||
        properties.contains(QStringLiteral("FrameInnerRadius")) ||
        properties.contains(QStringLiteral("DockPins")) ||
@@ -1645,6 +1670,20 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   } else if (requireComplete) {
     nextDockIconSize = ConfigValues::defaultDockIconSize;
     nextDockIconSizeSupported = false;
+  }
+  auto nextDockItemSpacing = dockItemSpacing_;
+  bool nextDockItemSpacingSupported = dockItemSpacingSupported_;
+  const auto spacing = properties.constFind(QStringLiteral("DockItemSpacing"));
+  if (spacing != properties.cend()) {
+    if (spacing->metaType().id() != QMetaType::UInt ||
+        !ConfigValues::isValidDockItemSpacing(spacing->toUInt())) {
+      return false;
+    }
+    nextDockItemSpacing = spacing->toUInt();
+    nextDockItemSpacingSupported = true;
+  } else if (requireComplete) {
+    nextDockItemSpacing = ConfigValues::defaultDockItemSpacing;
+    nextDockItemSpacingSupported = false;
   }
   auto nextFrameRailThickness = frameRailThickness_;
   bool nextFrameRailThicknessSupported = frameRailThicknessSupported_;
@@ -2362,6 +2401,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   const bool connectedFrameSupportDidChange = nextConnectedFrameSupported != connectedFrameSupported_;
   const bool iconSizeChanged = nextDockIconSize != dockIconSize_;
   const bool iconSizeSupportChanged = nextDockIconSizeSupported != dockIconSizeSupported_;
+  const bool itemSpacingChanged = nextDockItemSpacing != dockItemSpacing_;
+  const bool itemSpacingSupportChanged = nextDockItemSpacingSupported != dockItemSpacingSupported_;
   const bool thicknessChanged = nextFrameRailThickness != frameRailThickness_;
   const bool thicknessSupportChanged = nextFrameRailThicknessSupported != frameRailThicknessSupported_;
   const bool radiusChanged = nextFrameInnerRadius != frameInnerRadius_;
@@ -2490,6 +2531,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
          (lockNotificationPrivacySupported_ && nextLockNotificationPrivacySupported && lockPrivacyChanged) ||
          (connectedFrameSupported_ && nextConnectedFrameSupported && connectedFrameChanged) ||
          (dockIconSizeSupported_ && nextDockIconSizeSupported && iconSizeChanged) ||
+         (dockItemSpacingSupported_ && nextDockItemSpacingSupported && itemSpacingChanged) ||
          (frameRailThicknessSupported_ && nextFrameRailThicknessSupported && thicknessChanged) ||
          (frameInnerRadiusSupported_ && nextFrameInnerRadiusSupported && radiusChanged) ||
          (dockPinSupported_ && nextDockPinSupported && dockPinChanged) ||
@@ -2520,6 +2562,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   connectedFrameSupported_ = nextConnectedFrameSupported;
   dockIconSize_ = nextDockIconSize;
   dockIconSizeSupported_ = nextDockIconSizeSupported;
+  dockItemSpacing_ = nextDockItemSpacing;
+  dockItemSpacingSupported_ = nextDockItemSpacingSupported;
   frameRailThickness_ = nextFrameRailThickness;
   frameRailThicknessSupported_ = nextFrameRailThicknessSupported;
   frameInnerRadius_ = nextFrameInnerRadius;
@@ -2638,6 +2682,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if (connectedFrameSupportDidChange && available_) emit connectedFrameSupportChanged();
   if (iconSizeChanged) emit dockIconSizeChanged();
   if (iconSizeSupportChanged && available_) emit dockIconSizeSupportedChanged();
+  if (itemSpacingChanged) emit dockItemSpacingChanged();
+  if (itemSpacingSupportChanged && available_) emit dockItemSpacingSupportedChanged();
   if (thicknessChanged) emit frameRailThicknessChanged();
   if (thicknessSupportChanged && available_) emit frameRailThicknessSupportChanged();
   if (radiusChanged) emit frameInnerRadiusChanged();
@@ -2816,6 +2862,7 @@ void ConfigClient::setAvailable(bool available) {
   if (lockNotificationPrivacySupported_) emit lockNotificationPrivacyChanged();
   if (connectedFrameSupported_) emit connectedFrameSupportChanged();
   if (dockIconSizeSupported_) emit dockIconSizeSupportedChanged();
+  if (dockItemSpacingSupported_) emit dockItemSpacingSupportedChanged();
   if (frameRailThicknessSupported_) emit frameRailThicknessSupportChanged();
   if (frameInnerRadiusSupported_) emit frameInnerRadiusSupportChanged();
   if (dockPinSupported_) emit dockPinSupportChanged();
