@@ -239,6 +239,7 @@ set(required_files
     "${data_root}/hyprshelld/dockd/shell.qml"
     "${data_root}/hyprshelld/dockd/DockSurface.qml"
     "${data_root}/hyprshelld/dockd/DockAppButton.qml"
+    "${data_root}/hyprshelld/dockd/DockPinDragArea.qml"
     "${data_root}/hyprshelld/dockd/DockPinMenu.qml"
     "${data_root}/hyprshelld/surfaced/shell.qml"
     "${data_root}/hyprshelld/surfaced/ColorPickerSurface.qml"

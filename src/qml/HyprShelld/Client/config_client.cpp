@@ -202,6 +202,7 @@ uint ConfigClient::maximumDockPins() const {
     return advertisedDockPinLimit_ ? advertisedDockPinLimit_ : 2;
   return dockPinSupported() ? 1 : 0;
 }
+bool ConfigClient::dockPinDropSupported() const { return dockPinReorderSupported() && dockPinDropSupported_; }
 bool ConfigClient::dockPinReorderSupported() const { return dockPinsSupported() && advertisedDockPinLimit_ > 0; }
 bool ConfigClient::dockPinsSupported() const { return available_ && dockPinsSupported_; }
 QString ConfigClient::dockPinnedDesktopId() const { return dockPinnedDesktopIds_.value(0); }
@@ -605,6 +606,16 @@ void ConfigClient::moveDockPinBefore(const QString &desktopId, const QString &be
     return;
   }
   beginMutation(interface_->MoveDockPinBefore(desktopId, beforeId), QStringLiteral("dock-pin"));
+}
+
+void ConfigClient::moveDockPinTo(const QString &desktopId, const QString &targetId,
+                                 const QStringList &expectedPins) {
+  if (!dockPinDropSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Dragging a dock pin is unavailable"), QStringLiteral("dock-pin"));
+    return;
+  }
+  beginMutation(interface_->MoveDockPinTo(desktopId, targetId, expectedPins), QStringLiteral("dock-pin"));
 }
 
 void ConfigClient::replaceDockPin(const QString &oldId, const QString &newId) {
@@ -1639,6 +1650,13 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
       return false;
     nextDockPinLimit = std::min<uint>(limit->toUInt(), DockPin::maximumPins);
   }
+  bool nextDockPinDropSupported = !requireComplete && dockPinDropSupported_;
+  const auto drop = properties.constFind(QStringLiteral("DockPinDropSupported"));
+  if (drop != properties.cend()) {
+    if (!requireComplete || !nextDockPinLimit || drop->metaType().id() != QMetaType::Bool)
+      return false;
+    nextDockPinDropSupported = drop->toBool();
+  }
   if (hasPin && (pin->metaType().id() != QMetaType::QString || !DockPin::isValid(pin->toString())))
     return false;
   if (hasPins && pins->metaType() != QMetaType::fromType<QStringList>())
@@ -2310,6 +2328,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   const bool dockPinsChanged = nextDockPins != dockPinnedDesktopIds_;
   const bool dockPinChanged = nextDockPins.value(0) != dockPinnedDesktopId();
   const bool dockPinsSupportUpdated = nextDockPinsSupported != dockPinsSupported_;
+  const bool dockDropSupportChanged = nextDockPinDropSupported != dockPinDropSupported_;
   const bool dockLimitChanged = nextDockPinLimit != advertisedDockPinLimit_;
   const bool dockPinSupportUpdated = nextDockPinSupported != dockPinSupported_;
   const bool barOutputChanged = nextStandaloneBarOutput != standaloneBarOutput_;
@@ -2463,6 +2482,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   frameInnerRadiusSupported_ = nextFrameInnerRadiusSupported;
   dockPinnedDesktopIds_ = nextDockPins;
   dockPinsSupported_ = nextDockPinsSupported;
+  dockPinDropSupported_ = nextDockPinDropSupported;
   advertisedDockPinLimit_ = nextDockPinLimit;
   dockPinSupported_ = nextDockPinSupported;
   standaloneBarOutput_ = nextStandaloneBarOutput;
@@ -2580,7 +2600,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if (dockPinsSupportUpdated && available_) emit dockPinsSupportChanged();
   if (dockPinChanged) emit dockPinnedDesktopIdChanged();
   if (dockPinSupportUpdated && available_) emit dockPinSupportChanged();
-  if (available_ && (dockLimitChanged || dockPinSupportUpdated || dockPinsSupportUpdated)) emit dockPinCapabilitiesChanged();
+  if (available_ && (dockDropSupportChanged || dockLimitChanged || dockPinSupportUpdated || dockPinsSupportUpdated))
+    emit dockPinCapabilitiesChanged();
   if (barOutputChanged) emit standaloneBarOutputChanged();
   if (barOutputSupportChanged && available_) emit standaloneBarOutputSupportChanged();
   if (attachmentChanged) emit barAttachmentModeChanged();

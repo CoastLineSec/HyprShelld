@@ -294,6 +294,13 @@ These operations persist atomically and return the resulting revision. Search1
 checks the catalog when launching, so an uninstalled app can still be unpinned.
 Dock visibility and Launcher favorites have their own settings.
 
+`DockPinDropSupported` advertises `MoveDockPinTo(desktopId, targetId, expectedPins)`.
+Pass the complete ordered `DockPins` list captured at drag start. Config1 moves
+the source app to the target's original index in one durable revision. Moving
+to the same position leaves the revision unchanged. If the list differs at
+drop time or either app is absent, Config1 rejects the request and preserves
+the current order. An unrelated preference change does not invalidate a drop.
+
 For earlier clients, `DockPinnedDesktopIds` exposes the first two pins and
 `DockPinnedDesktopId` exposes the first pin or an empty string. `SetDockPinnedDesktopId(desktopId)` replaces the first pin, or adds it
 if the dock has no app pins. An empty string removes the first pin. A remaining
@@ -514,7 +521,7 @@ warning.
 Configuration errors have these meanings:
 
 - `org.hyprshelld.Config1.Error.DockPinLimitReached` indicates that adding another app would exceed `MaximumDockPins`.
-- `org.hyprshelld.Config1.Error.DockPinOrderChanged` indicates that the IDs supplied for reordering are no longer two distinct, adjacent pins.
+- `org.hyprshelld.Config1.Error.DockPinOrderChanged` indicates a stale or unavailable target for a dock move. `MoveDockPinBefore` requires two distinct adjacent pins. `MoveDockPinTo` requires both pins and an exact match for the captured list.
 - `org.hyprshelld.Config1.Error.DockPinNotFound` indicates that the app selected for replacement has since been unpinned.
 - `org.hyprshelld.Config1.Error.DockPinAlreadyPinned` indicates that the replacement app occupies another position.
 - `org.hyprshelld.Config1.Error.InvalidDockPinnedDesktopId` indicates an invalid desktop ID or the built-in Settings entry.

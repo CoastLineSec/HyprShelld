@@ -505,6 +505,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/dockd/shell.qml"
         "${PROJECT_SOURCE_DIR}/src/dockd/DockSurface.qml"
         "${PROJECT_SOURCE_DIR}/src/dockd/DockAppButton.qml"
+        "${PROJECT_SOURCE_DIR}/src/dockd/DockPinDragArea.qml"
         "${PROJECT_SOURCE_DIR}/src/dockd/DockPinMenu.qml"
         "${PROJECT_SOURCE_DIR}/src/qml/HyprShelld/Dock/DockApplications.qml"
         "${PROJECT_SOURCE_DIR}/src/launcherd/LauncherSurface.qml"

@@ -450,6 +450,69 @@ private slots:
     QCOMPARE(client.revision(), 9ULL);
   }
 
+  void dropMovesToCapturedPositionInOneRevision() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    HyprShelld::ConfigClient peer(bus_, nullptr);
+    QTRY_VERIFY(client.dockPinDropSupported() && peer.dockPinDropSupported());
+    const QString a = "a.desktop", b = "b.desktop", c = "c.desktop", d = "d.desktop";
+    const QStringList initial{a, b, c, d};
+    const QStringList moved{b, c, d, a};
+    for (const auto &id : initial)
+      client.addDockPin(id);
+    QTRY_COMPARE(peer.dockPinnedDesktopIds(), initial);
+    QTRY_VERIFY(!client.busy());
+    QSignalSpy order(&peer, &HyprShelld::ConfigClient::dockPinnedDesktopIdsChanged);
+
+    client.moveDockPinTo(a, d, initial);
+    peer.moveDockPinTo(c, a, initial);
+    QTRY_VERIFY(!client.busy() && !peer.busy());
+    QTRY_COMPARE(peer.dockPinnedDesktopIds(), moved);
+    QCOMPARE(peer.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.DockPinOrderChanged"));
+    QCOMPARE(client.revision(), 5ULL);
+    QCOMPARE(order.count(), 1);
+
+    client.moveDockPinTo(a, a, moved);
+    QTRY_VERIFY(!client.busy());
+    QVERIFY(client.lastErrorName().isEmpty());
+    QCOMPARE(client.revision(), 5ULL);
+    client.moveDockPinTo(a, "absent.desktop", moved);
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.DockPinOrderChanged"));
+    QCOMPARE(order.count(), 1);
+    client.moveDockPinTo(a, b, moved);
+    QTRY_COMPARE(peer.dockPinnedDesktopIds(), initial);
+    QCOMPARE(peer.revision(), 6ULL);
+    QCOMPARE(order.count(), 2);
+
+    stopService();
+    QTRY_VERIFY(!client.dockPinDropSupported());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(client.dockPinDropSupported());
+    QCOMPARE(client.dockPinnedDesktopIds(), initial);
+    QCOMPARE(client.revision(), 6ULL);
+  }
+
+  void earlierReorderAuthorityDoesNotAcceptDropCalls() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QDBusInterface properties(busName, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"), bus_);
+    const QDBusReply<QVariantMap> snapshot = properties.call(QStringLiteral("GetAll"), interfaceName);
+    QVERIFY(snapshot.isValid());
+    auto old = snapshot.value();
+    old.remove(QStringLiteral("DockPinDropSupported"));
+    stopService();
+    LegacyTimePropertiesFixture fixture(bus_, old);
+    QVERIFY(fixture.start());
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.dockPinReorderSupported());
+    QVERIFY(!client.dockPinDropSupported());
+    client.moveDockPinTo("a.desktop", "b.desktop", {"a.desktop", "b.desktop"});
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"));
+    QCOMPARE(fixture.unexpectedCalls, 0);
+  }
+
   void movesAdjacentPinsWithoutRetargetingOrDroppingOlderViews() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -519,6 +582,7 @@ private slots:
     QVERIFY(snapshot.isValid());
     auto old = snapshot.value();
     const QStringList pins{"a.desktop", "b.desktop"};
+    old.remove(QStringLiteral("DockPinDropSupported"));
     old.remove(QStringLiteral("MaximumDockPins"));
     old.remove(QStringLiteral("DockPins"));
     old.insert(QStringLiteral("DockPinnedDesktopIds"), pins);
@@ -544,6 +608,7 @@ private slots:
     QVERIFY(snapshot.isValid());
     const auto app = QStringLiteral("mail.desktop");
     auto single = snapshot.value();
+    single.remove(QStringLiteral("DockPinDropSupported"));
     single.remove(QStringLiteral("MaximumDockPins"));
     single.remove(QStringLiteral("DockPins"));
     single.remove(QStringLiteral("DockPinnedDesktopIds"));
@@ -791,7 +856,8 @@ private slots:
                            QStringLiteral("TimeShowSeconds"), QStringLiteral("LockLoginSettingsJson"),
                            QStringLiteral("IdleLockSettingsJson"), QStringLiteral("BarAttachmentMode"),
                            QStringLiteral("DockPinnedDesktopId"), QStringLiteral("DockPinnedDesktopIds"),
-                           QStringLiteral("MaximumDockPins"), QStringLiteral("DockPins"),
+                           QStringLiteral("DockPinDropSupported"), QStringLiteral("MaximumDockPins"),
+                           QStringLiteral("DockPins"),
                            QStringLiteral("StandaloneBarOutput"),
                            QStringLiteral("DockEnabled"), QStringLiteral("ConnectedFrameEnabled"),
                            QStringLiteral("FrameRailThickness"), QStringLiteral("FrameInnerRadius")})

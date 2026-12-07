@@ -17,6 +17,10 @@ PanelWindow { // qmllint disable uncreatable-type
     required property DockApplications applications
     required property DockPinMenu pinMenu
 
+    function canActivate(app): bool {
+        return app.windows.length > 0 || (DockSettingsLauncher.available && !DockSettingsLauncher.busy);
+    }
+
     function activate(app) {
         if (app.windows.length)
             applications.activateRunning(app);
@@ -45,7 +49,8 @@ PanelWindow { // qmllint disable uncreatable-type
     exclusionMode: root.connectedFrameEnabled ? ExclusionMode.Ignore : ExclusionMode.Auto
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.namespace: "hyprshelld:dock"
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+    focusable: dragArea.armed
+    WlrLayershell.keyboardFocus: dragArea.armed ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
     mask: Region {
         item: dock
@@ -80,7 +85,7 @@ PanelWindow { // qmllint disable uncreatable-type
         }
 
         Flickable {
-            id: viewport
+            id: dockViewport
             anchors.fill: parent
             contentWidth: buttons.width
             contentHeight: height
@@ -89,12 +94,12 @@ PanelWindow { // qmllint disable uncreatable-type
             clip: true
 
             WheelHandler {
-                enabled: viewport.contentWidth > viewport.width
+                enabled: dockViewport.contentWidth > dockViewport.width
                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 onWheel: event => {
                     const delta = event.pixelDelta.x || event.pixelDelta.y
                         || (event.angleDelta.x || event.angleDelta.y) / 120 * FrameGeometry.dockItemStep;
-                    viewport.contentX = Math.max(0, Math.min(viewport.contentWidth - viewport.width, viewport.contentX - delta));
+                    dockViewport.contentX = Math.max(0, Math.min(dockViewport.contentWidth - dockViewport.width, dockViewport.contentX - delta));
                     event.accepted = true;
                 }
             }
@@ -112,8 +117,12 @@ PanelWindow { // qmllint disable uncreatable-type
                         last: index === root.applications.items.length - 1
                         startsRunningGroup: !app.fixed && !app.pinned && index > 0
                             && (root.applications.items[index - 1]?.pinned || index === 1)
-                        canActivate: app.windows.length > 0 || (DockSettingsLauncher.available && !DockSettingsLauncher.busy)
-                        showHints: !root.pinMenu.visible
+                        canActivate: root.canActivate(app)
+                        hovered: !dragArea.dragging && dragArea.hoveredIndex === index
+                        held: dragArea.sourceIndex === index && (!dragArea.moved || dragArea.dragging)
+                        z: dragArea.dragging && dragArea.sourceIndex === index ? 1 : 0
+                        transform: Translate { x: dragArea.shiftFor(slot.index) }
+                        showHints: !root.pinMenu.visible && !dragArea.pressed
                         hint: root.hintFor(app)
                         cornerRadius: dock.radius
                         hoverMargin: root.connectedFrameEnabled ? (FrameGeometry.dockBodySize - FrameGeometry.dockCutoutSize) / 2
@@ -124,6 +133,25 @@ PanelWindow { // qmllint disable uncreatable-type
                             root.pinMenu.showFor(root, app, center.x);
                         }
                     }
+                }
+            }
+
+            DockPinDragArea {
+                id: dragArea
+                viewport: dockViewport
+                pins: ConfigClient.dockPinnedDesktopIds
+                itemCount: root.applications.items.length
+                cornerRadius: dock.radius
+                roundBottom: !root.connectedFrameEnabled
+                ready: ConfigClient.dockPinDropSupported && !ConfigClient.busy && !root.pinMenu.visible
+                onPinClicked: desktopId => {
+                    const app = root.applications.items.find(row => row.desktopId === desktopId);
+                    if (app && root.canActivate(app))
+                        root.activate(app);
+                }
+                onDropRequested: (desktopId, targetId, expectedPins) => {
+                    root.pinMenu.editedId = desktopId;
+                    ConfigClient.moveDockPinTo(desktopId, targetId, expectedPins);
                 }
             }
         }

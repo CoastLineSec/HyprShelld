@@ -115,6 +115,13 @@ pinned. You can still focus an app whose entry cannot be identified.
 
 ### Organize pinned applications
 
+To reorder apps on the dock, press and hold a saved launcher for half a
+second, then drag it over another saved launcher. The neighboring icons show
+where it will land. Hold near the end of a crowded dock to scroll to more
+pins. Release over a saved launcher to apply the order on every display.
+Press **Escape** or release outside the dock to cancel. To reorder a running
+app, pin it first.
+
 In **Settings → Dock → Pinned applications**, choose **Add an application**
 to pin an installed app directly. Use **Earlier** or **Later** on
 its row to change the order. Select its name to replace it in place, or

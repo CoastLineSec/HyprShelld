@@ -12,7 +12,9 @@ Item {
     required property bool first
     required property bool last
     required property bool startsRunningGroup
+    property bool held: false
     required property bool canActivate
+    required property bool hovered
     required property bool showHints
     required property int cornerRadius
     required property int hoverMargin
@@ -30,7 +32,6 @@ Item {
         anchors.fill: parent
         enabled: root.canActivate
         focusPolicy: Qt.NoFocus
-        hoverEnabled: true
         Accessible.name: root.app.label
         Accessible.description: root.hint
         Accessible.onPressAction: { if (enabled) clicked(); }
@@ -39,8 +40,8 @@ Item {
             anchors.fill: parent
             anchors.margins: root.hoverMargin
             radius: Math.max(0, root.cornerRadius - root.hoverMargin)
-            color: !button.enabled ? "transparent" : button.down ? ShellTheme.surfacePressed
-                : button.hovered ? ShellTheme.surfaceHover : "transparent"
+            color: !button.enabled && !root.held ? "transparent" : button.down || root.held ? ShellTheme.surfacePressed
+                : root.hovered ? ShellTheme.surfaceHover : "transparent"
         }
         contentItem: Item {
             Item {
@@ -98,12 +99,11 @@ Item {
         acceptedButtons: Qt.RightButton
         onTapped: root.menuRequested()
     }
-    HoverHandler { id: hover }
     ToolTip {
         id: tip
         parent: root
         popupType: Popup.Window
-        visible: root.showHints && hover.hovered
+        visible: root.showHints && root.hovered
         delay: 500
         text: root.hint
         y: -implicitHeight - 4

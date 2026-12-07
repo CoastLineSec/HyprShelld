@@ -572,6 +572,25 @@ qulonglong ConfigService::MoveDockPinBefore(const QString &desktopId, const QStr
   return persistSharedPreferences(std::move(next));
 }
 
+qulonglong ConfigService::MoveDockPinTo(const QString &desktopId, const QString &targetId,
+                                        const QStringList &expectedPins) {
+  if (!validateDockPin(desktopId) || !validateDockPin(targetId))
+    return state_.revision;
+  const auto &pins = state_.dockPinnedDesktopIds;
+  const auto from = pins.indexOf(desktopId);
+  const auto to = pins.indexOf(targetId);
+  if (pins != expectedPins || from < 0 || to < 0) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.DockPinOrderChanged"),
+                QStringLiteral("The saved dock pins changed. Try moving the app again."));
+    return state_.revision;
+  }
+  if (from == to)
+    return state_.revision;
+  auto next = state_;
+  next.dockPinnedDesktopIds.move(from, to);
+  return persistSharedPreferences(std::move(next));
+}
+
 qulonglong ConfigService::SetDockPinnedDesktopId(const QString &desktopId) {
   // Older clients see only the first pin. Preserve all other positions.
   const auto first = dockPinnedDesktopId();

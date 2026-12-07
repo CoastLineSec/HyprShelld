@@ -230,6 +230,15 @@ private slots:
     QCOMPARE(proxy.dockPins(), (QStringList{c, a, b}));
     QCOMPARE(proxy.dockPinnedDesktopIds(), (QStringList{c, a}));
     QCOMPARE(proxy.dockPinnedDesktopId(), c);
+
+    const QStringList beforeDrop{c, a, b};
+    QVERIFY(proxy.dockPinDropSupported());
+    QCOMPARE(proxy.MoveDockPinTo(b, c, beforeDrop).value(), 6ULL);
+    QTRY_COMPARE(signalCount_, 6);
+    QCOMPARE(lastChanged_.value("DockPins").toStringList(), (QStringList{b, c, a}));
+    QCOMPARE(lastChanged_.value("DockPinnedDesktopIds").toStringList(), (QStringList{b, c}));
+    QCOMPARE(lastChanged_.value("DockPinnedDesktopId").toString(), b);
+    QCOMPARE(lastChanged_.value("Revision").toULongLong(), 6ULL);
   }
 
   void colorsAndRecentsHaveIndependentAtomicCasUpdates() {

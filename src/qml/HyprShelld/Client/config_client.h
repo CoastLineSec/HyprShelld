@@ -48,6 +48,7 @@ class ConfigClient final : public QObject {
   Q_PROPERTY(uint defaultFrameInnerRadius READ defaultFrameInnerRadius CONSTANT)
   Q_PROPERTY(QStringList dockPinnedDesktopIds READ dockPinnedDesktopIds NOTIFY dockPinnedDesktopIdsChanged)
   Q_PROPERTY(uint maximumDockPins READ maximumDockPins NOTIFY dockPinCapabilitiesChanged)
+  Q_PROPERTY(bool dockPinDropSupported READ dockPinDropSupported NOTIFY dockPinCapabilitiesChanged)
   Q_PROPERTY(bool dockPinReorderSupported READ dockPinReorderSupported NOTIFY dockPinCapabilitiesChanged)
   Q_PROPERTY(bool dockPinsSupported READ dockPinsSupported NOTIFY dockPinsSupportChanged)
   Q_PROPERTY(QString dockPinnedDesktopId READ dockPinnedDesktopId NOTIFY dockPinnedDesktopIdChanged)
@@ -267,6 +268,7 @@ public:
   [[nodiscard]] uint defaultFrameInnerRadius() const;
   [[nodiscard]] QStringList dockPinnedDesktopIds() const;
   [[nodiscard]] uint maximumDockPins() const;
+  [[nodiscard]] bool dockPinDropSupported() const;
   [[nodiscard]] bool dockPinReorderSupported() const;
   [[nodiscard]] bool dockPinsSupported() const;
   [[nodiscard]] QString dockPinnedDesktopId() const;
@@ -399,6 +401,8 @@ public:
   Q_INVOKABLE void resetFrameInnerRadius();
   Q_INVOKABLE void addDockPin(const QString &desktopId);
   Q_INVOKABLE void removeDockPin(const QString &desktopId);
+  Q_INVOKABLE void moveDockPinTo(const QString &desktopId, const QString &targetId,
+                                 const QStringList &expectedPins);
   Q_INVOKABLE void moveDockPinBefore(const QString &desktopId, const QString &beforeId);
   Q_INVOKABLE void replaceDockPin(const QString &oldId, const QString &newId);
   Q_INVOKABLE void setDockPinnedDesktopId(const QString &desktopId);
@@ -579,6 +583,7 @@ private:
   bool frameInnerRadiusSupported_ = false;
   QStringList dockPinnedDesktopIds_;
   bool dockPinsSupported_ = false;
+  bool dockPinDropSupported_ = false;
   uint advertisedDockPinLimit_ = 0;
   bool dockPinSupported_ = false;
   QString standaloneBarOutput_;
