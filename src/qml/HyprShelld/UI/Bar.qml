@@ -100,7 +100,7 @@ Item {
             ? healthIndicator.x + healthIndicator.width : brandLabel.x + brandLabel.width
         readonly property bool sampleLeft: auxiliaryLoader.active && root.auxiliaryPlacement === "left"
         readonly property bool sampleCenter: auxiliaryLoader.active && root.auxiliaryPlacement === "center"
-        readonly property real trailingEdge: sampleLeft || sampleCenter ? screenLabel.x : auxiliaryLoader.x
+        readonly property real trailingEdge: sampleLeft || sampleCenter ? screenSlot.x : auxiliaryLoader.x
         anchors {
             fill: parent
             margins: root.renderedBorderWidth
@@ -211,15 +211,16 @@ Item {
 
         Loader {
             id: auxiliaryLoader
+            objectName: "barAuxiliaryComponentSlot"
 
             active: root.auxiliaryEndComponent !== null
             visible: active && !root.failureNoticeVisible
             sourceComponent: root.auxiliaryEndComponent
             x: background.sampleLeft ? background.leadingEdge + 10
-                : background.sampleCenter ? (parent.width - width) / 2 : screenLabel.x - width - (active ? 10 : 0)
+                : background.sampleCenter ? (parent.width - width) / 2 : screenSlot.x - width - (active ? 10 : 0)
             anchors.verticalCenter: parent.verticalCenter
             readonly property real leftRoom: parent.width / 2 - background.leadingEdge - 20
-            readonly property real rightRoom: screenLabel.x - parent.width / 2 - 20
+            readonly property real rightRoom: screenSlot.x - parent.width / 2 - 20
             width: active ? Math.min(implicitWidth, Math.max(0, background.sampleLeft ? leftRoom
                 : background.sampleCenter ? 2 * Math.min(leftRoom, rightRoom) : rightRoom)) : 0
             height: parent.height
@@ -297,6 +298,7 @@ Item {
                 objectName: "shellHealthIndicatorGlyph"
                 anchors.centerIn: parent
                 text: "!"
+                rotation: root.vertical ? -90 : 0
                 color: ShellTheme.errorContainerForeground
                 font.pixelSize: Math.max(10, parent.height - 6)
                 font.weight: Font.Bold
@@ -378,27 +380,71 @@ Item {
             }
         }
 
-        Text {
-            font.family: ShellTheme.fontFamily
-            id: screenLabel
+        Item {
+            id: screenSlot
+            objectName: "barScreenSlot"
 
             anchors {
                 right: parent.right
                 rightMargin: 18
                 verticalCenter: parent.verticalCenter
             }
+            width: root.screenName.length === 0 ? 0
+                : root.vertical ? screenLabel.implicitHeight : screenLabel.implicitWidth
+            height: parent.height
 
-            text: root.screenName
-            color: ShellTheme.onSurfaceMuted
-            font.pixelSize: 12
+            FontMetrics {
+                id: screenTextMetrics
+                font: screenLabel.font
+            }
 
+            Text {
+                id: fullScreenLabel
+                visible: false
+                width: Math.max(0, screenSlot.height - 4)
+                text: root.screenName
+                wrapMode: Text.WrapAnywhere
+                maximumLineCount: 3
+                elide: Text.ElideRight
+                font: screenLabel.font
+            }
 
-            Behavior on color {
-                enabled: root.animationsEnabled
+            Text {
+                id: screenLabel
+                objectName: "barScreenLabel"
+                anchors.centerIn: parent
+                width: root.vertical ? Math.max(0, screenSlot.height - 4) : implicitWidth
+                height: implicitHeight
+                rotation: root.vertical ? -90 : 0
+                text: {
+                    if (!root.vertical || !fullScreenLabel.truncated
+                            || !/^[\x20-\x7e]+$/.test(root.screenName))
+                        return root.screenName;
+                    let prefix = root.screenName.slice(0, 2);
+                    let suffix = root.screenName.slice(-2);
+                    if (screenTextMetrics.advanceWidth(prefix) > width)
+                        prefix = root.screenName.slice(0, 1);
+                    if (screenTextMetrics.advanceWidth(suffix) > width)
+                        suffix = root.screenName.slice(-1);
+                    return prefix + "\n…\n" + suffix;
+                }
+                wrapMode: root.vertical ? Text.WrapAnywhere : Text.NoWrap
+                maximumLineCount: root.vertical ? 3 : 1
+                elide: Text.ElideRight
+                horizontalAlignment: Text.AlignHCenter
+                font.family: ShellTheme.fontFamily
+                color: ShellTheme.onSurfaceMuted
+                font.pixelSize: 12
+                Accessible.role: Accessible.StaticText
+                Accessible.name: root.screenName
 
-                ColorAnimation {
-                    duration: ShellTheme.transitionDuration
-                    easing.type: Easing.OutCubic
+                Behavior on color {
+                    enabled: root.animationsEnabled
+
+                    ColorAnimation {
+                        duration: ShellTheme.transitionDuration
+                        easing.type: Easing.OutCubic
+                    }
                 }
             }
         }

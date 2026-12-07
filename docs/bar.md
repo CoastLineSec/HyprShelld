@@ -37,7 +37,10 @@ Long names shorten to fit the bar. If the list outgrows its space, you can
 scroll through it, and switching workspaces brings the active one into view.
 The launcher and notification bell also stay upright. The dot on a bell
 with active notifications appears at its upper right. The same layout appears
-in a connected frame and in the Bar preview.
+in a connected frame and in the Bar preview. The monitor name and the
+service-health indicator also stay upright on side bars. Long monitor names
+may appear in a compact form to fit the bar, with their full name available
+to accessibility tools.
 
 ## Choose which display shows the standalone bar
 
