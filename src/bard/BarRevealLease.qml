@@ -13,47 +13,42 @@ Item {
     property bool bodyHovered: false
     property bool popoutActive: false
     property int floatingGap: 0
-    readonly property bool interacting: edgeHovered || bodyHovered || popoutActive
-    readonly property bool revealed: hoverLease || interacting
+    property bool revealed: false
     readonly property int delayInterval: hideDelay.interval
-    property bool hoverLease: false
-    property bool crossingFromEdge: false
 
     visible: false
-    width: 0
-    height: 0
 
-    function setEdgeHovered(hovered: bool) {
-        if (edgeHovered && !hovered && !bodyHovered && !popoutActive)
-            crossingFromEdge = true;
-        edgeHovered = hovered;
-    }
-
-    function reset() {
-        hideDelay.stop();
-        hoverLease = false;
-        crossingFromEdge = false;
-        edgeHovered = false;
-    }
-
-    onInteractingChanged: {
-        if (interacting) {
+    function updateReveal(gap: int) {
+        if (!autoHideEnabled)
+            return;
+        if (edgeHovered || bodyHovered || popoutActive) {
             hideDelay.stop();
-            hoverLease = true;
-            if (bodyHovered || popoutActive)
-                crossingFromEdge = false;
-        } else {
-            const gap = Math.max(0, Math.min(32, floatingGap));
-            hideDelay.interval = 250 + (crossingFromEdge ? gap * 20 : 0);
-            crossingFromEdge = false;
+            revealed = true;
+        } else if (revealed) {
+            hideDelay.interval = 250 + 20 * Math.max(0, Math.min(32, gap));
             hideDelay.restart();
         }
     }
-    onAutoHideEnabledChanged: { if (!autoHideEnabled) reset(); }
+
+    function reset() {
+        edgeHovered = false;
+        hideDelay.stop();
+        revealed = autoHideEnabled && (bodyHovered || popoutActive);
+    }
+
+    onEdgeHoveredChanged: updateReveal(floatingGap)
+    onBodyHoveredChanged: updateReveal(0)
+    onPopoutActiveChanged: updateReveal(0)
+    onAutoHideEnabledChanged: {
+        if (autoHideEnabled)
+            updateReveal(0);
+        else
+            reset();
+    }
 
     Timer {
         id: hideDelay
         interval: 250
-        onTriggered: { if (!root.interacting) root.hoverLease = false; }
+        onTriggered: root.revealed = false
     }
 }

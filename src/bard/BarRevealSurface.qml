@@ -28,7 +28,7 @@ PanelWindow { // qmllint disable uncreatable-type
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
     mask: Region { item: target }
-    MouseArea {
+    BarRevealInput {
         id: target
         anchors.fill: parent
         // Leave the corners to perpendicular dock and bar edge strips.
@@ -36,12 +36,8 @@ PanelWindow { // qmllint disable uncreatable-type
         anchors.bottomMargin: root.bar.vertical ? 3 : 0
         anchors.leftMargin: root.bar.vertical ? 0 : 3
         anchors.rightMargin: root.bar.vertical ? 0 : 3
-        hoverEnabled: true
-        onContainsMouseChanged: root.bar.setEdgeHovered(containsMouse)
-        onPressed: root.bar.setEdgeHovered(true)
-        onReleased: root.bar.setEdgeHovered(containsMouse)
-        onClicked: root.bar.revealOnTap()
-        onCanceled: root.bar.setEdgeHovered(false)
+        onEdgeHoveredChanged: root.bar.setEdgeHovered(edgeHovered)
+        onTouchTapped: root.bar.revealOnTap()
     }
     Component.onDestruction: { if (bar) bar.setEdgeHovered(false); }
 }

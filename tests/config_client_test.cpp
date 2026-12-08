@@ -935,8 +935,37 @@ private slots:
     client.setStandaloneBarAutoHide(true);
     QTRY_VERIFY(peer.standaloneBarAutoHide() && !client.busy());
     stopService();
+    QTRY_VERIFY(!peer.available());
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
     QTRY_VERIFY(peer.standaloneBarAutoHideSupported() && peer.standaloneBarAutoHide());
+  }
+
+  void olderAuthorityClearsStandaloneBarAutoHide() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.standaloneBarAutoHideSupported());
+    client.setStandaloneBarAutoHide(true);
+    QTRY_VERIFY(client.standaloneBarAutoHide() && !client.busy());
+
+    QDBusInterface properties(busName, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"), bus_);
+    const QDBusReply<QVariantMap> snapshot = properties.call(QStringLiteral("GetAll"), interfaceName);
+    QVERIFY(snapshot.isValid());
+    auto previous = snapshot.value();
+    QCOMPARE(previous.remove(QStringLiteral("StandaloneBarAutoHide")), 1);
+    stopService();
+    QTRY_VERIFY(!client.available());
+    LegacyTimePropertiesFixture fixture(bus_, previous);
+    QVERIFY(fixture.start());
+    QTRY_VERIFY(client.available());
+    QVERIFY(client.standaloneBarEdgeSupported());
+    QVERIFY(!client.standaloneBarAutoHideSupported());
+    QVERIFY(!client.standaloneBarAutoHide());
+    client.setStandaloneBarAutoHide(true);
+    QVERIFY(!client.busy());
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("standalone-bar-auto-hide"));
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"));
+    QCOMPARE(fixture.unexpectedCalls, 0);
   }
 
   void connectedFrameOutputPersistsAndResetsIndependentlyFromStandaloneOutputs() {

@@ -87,7 +87,6 @@ Page {
     property bool dockVisible: false
     property bool dockEnabled: dockVisible
     property bool previewMaximized: false
-    property bool previewBarRevealed: false
     readonly property bool compactPreview:
         root.width < 560 || root.height < 640
     readonly property bool defaultShellBorderEnabled: true
@@ -397,15 +396,14 @@ Page {
                 }
 
                 CheckBox {
+                    id: revealBar
                     objectName: "previewRevealBar"
                     visible: barPreview.autoHideBar
                     Layout.alignment: Qt.AlignRight
                     implicitHeight: Math.max(44, implicitBackgroundHeight,
                         implicitContentHeight + topPadding + bottomPadding)
-                    checked: root.previewBarRevealed
                     text: qsTr("Reveal bar")
                     Accessible.name: qsTr("Reveal the bar in the preview")
-                    onClicked: root.previewBarRevealed = checked
                 }
 
                 BarPreview {
@@ -419,7 +417,7 @@ Page {
                     barHeight: heightControl.previewValue
                     standaloneBarAutoHide: root.coreServiceAvailable
                         && root.standaloneBarAutoHideSupported && root.standaloneBarAutoHide
-                    previewBarRevealed: root.previewBarRevealed
+                    previewBarRevealed: revealBar.checked
                     shellBorderEnabled: root.borderDraftEnabled
                     shellBorderWidth: root.borderDraftWidth
                     shellBorderRadius: root.borderDraftRadius

@@ -2,6 +2,7 @@ install(
     FILES
         shell.qml
         BarSurface.qml
+        BarRevealInput.qml
         BarRevealSurface.qml
         BarRevealLease.qml
         BarStartupReveal.qml

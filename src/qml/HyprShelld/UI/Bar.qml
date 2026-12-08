@@ -238,7 +238,7 @@ Item {
             }
             readonly property real sideSpace: Math.max(0, screenSlot.x - x
                 - (root.shellDegraded ? healthIndicator.width + 8 : 0)
-                - (root.failureNoticeVisible ? 44 : 0) - 6)
+                - (root.failureNoticeVisible ? failureNotice.preferredSideLength + 12 : 6))
             width: !root.vertical ? brandLabel.implicitWidth
                 : sideSpace >= brandLabel.implicitHeight ? brandLabel.implicitHeight : 0
             height: parent.height
@@ -344,11 +344,12 @@ Item {
             readonly property real sideStart: background.leadingEdge + 6
             readonly property real sideEnd: screenSlot.x - 6
             readonly property real sideAvailable: Math.max(0, sideEnd - sideStart)
+            readonly property real preferredSideLength: noticeMeasure.implicitHeight + 12
             x: root.vertical ? Math.max(sideStart, Math.min((parent.width - width) / 2, sideEnd - width))
                 : (parent.width - width) / 2
             y: (parent.height - height) / 2
             visible: root.failureNoticeVisible
-            width: root.vertical ? Math.min(sideAvailable, noticeMeasure.implicitHeight + 12)
+            width: root.vertical ? Math.min(sideAvailable, preferredSideLength)
                 : Math.min(parent.width * 0.52, noticeHorizontalMeasure.implicitWidth + 28)
             height: root.vertical ? Math.max(0, parent.height - 2)
                 : Math.min(28, Math.max(20, parent.height - 6))
@@ -379,6 +380,7 @@ Item {
 
             Text {
                 id: noticeMeasure
+                textFormat: Text.PlainText
                 visible: false
                 text: noticeLabel.text
                 width: Math.max(0, failureNotice.height - 4)
@@ -390,6 +392,7 @@ Item {
             // label's width while an edge change switches its orientation.
             Text {
                 id: noticeHorizontalMeasure
+                textFormat: Text.PlainText
                 visible: false
                 text: qsTr("!  %1").arg(root.failureNoticeText)
                 font: noticeLabel.font
@@ -402,6 +405,7 @@ Item {
 
             Text {
                 id: noticeLabel
+                textFormat: Text.PlainText
                 objectName: "failureNoticeLabel"
                 anchors.centerIn: parent
                 width: root.vertical ? Math.max(0, failureNotice.height - 4)
@@ -461,6 +465,7 @@ Item {
 
             Text {
                 id: fullScreenLabel
+                textFormat: Text.PlainText
                 visible: false
                 width: Math.max(0, screenSlot.height - 4)
                 text: root.screenName
@@ -472,6 +477,7 @@ Item {
 
             Text {
                 id: screenLabel
+                textFormat: Text.PlainText
                 objectName: "barScreenLabel"
                 anchors.centerIn: parent
                 width: root.vertical ? Math.max(0, screenSlot.height - 4) : implicitWidth

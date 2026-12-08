@@ -504,6 +504,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/surfaced/WallpaperTransitionRouting.js"
         "${PROJECT_SOURCE_DIR}/src/surfaced/WallpaperTransitionSurface.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/BarSurface.qml"
+        "${PROJECT_SOURCE_DIR}/src/bard/BarRevealInput.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/BarRevealSurface.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/BarRevealLease.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/BarStartupReveal.qml"
