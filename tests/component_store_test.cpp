@@ -146,17 +146,33 @@ class ComponentStoreTest final : public QObject {
     Q_OBJECT
 
 private slots:
-    void existingTimeOnlyClocksKeepTheirInstancesAndPlacement()
+    void existingClocksKeepTheirClickActionAndPlacement_data()
     {
+        QTest::addColumn<QString>("digest");
+        QTest::addColumn<QJsonObject>("savedFace");
+        QTest::newRow("original-empty") << QStringLiteral(
+            "b65ea18ba90e590f632c1592e3a6d0666c63cd5eba6d1db5c61fe102e69fb2ad") << QJsonObject{};
+        QTest::newRow("date-and-time-custom") << QStringLiteral(
+            "3e1b5796578250455d37940577fef60e7761030d6a4114fff365aa225d4beea8")
+            << QJsonObject{{QStringLiteral("displayMode"), QStringLiteral("date")},
+                           {QStringLiteral("dateStyle"), QStringLiteral("custom")},
+                           {QStringLiteral("customDateFormat"), QStringLiteral("ddd d MMM")}};
+    }
+
+    void existingClocksKeepTheirClickActionAndPlacement()
+    {
+        QFETCH(QString, digest);
+        QFETCH(QJsonObject, savedFace);
         QTemporaryDir directory;
         const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
         auto previous = protectedDefaultConfiguration();
-        previous.components[timeId].packageDigest = QStringLiteral(
-            "b65ea18ba90e590f632c1592e3a6d0666c63cd5eba6d1db5c61fe102e69fb2ad");
-        previous.instances[timeInstanceId].settings = {};
+        previous.components[timeId].packageDigest = digest;
+        previous.instances[timeInstanceId].settings = savedFace;
         const auto extraId = QStringLiteral("6c20d7c6-3791-4bf1-87bf-46e66a554245");
         previous.instances.insert(extraId, previous.instances[timeInstanceId]);
         previous.instances[extraId].enabled = false;
+        if (!savedFace.isEmpty())
+            previous.instances[extraId].settings.insert(QStringLiteral("displayMode"), QStringLiteral("date-time"));
         auto bar = previous.bars.take(mainLayoutId);
         bar.outputs = {.mode = QStringLiteral("named"), .names = {QStringLiteral("DP-4")}};
         bar.center.clear();
@@ -169,8 +185,12 @@ private slots:
         auto expected = previous;
         ++expected.revision;
         expected.components[timeId].packageDigest = catalog().entries.value(timeId).packageDigest;
-        for (const auto &id : {timeInstanceId, extraId})
-            expected.instances[id].settings = Components::legacyTimeSettings();
+        for (const auto &id : {timeInstanceId, extraId}) {
+            if (savedFace.isEmpty())
+                expected.instances[id].settings = Components::legacyTimeSettings();
+            else
+                expected.instances[id].settings.insert(QStringLiteral("clickAction"), QStringLiteral("time-settings"));
+        }
         ComponentStore store(paths);
         const auto loaded = store.load(catalog());
         QVERIFY2(loaded.writable, qPrintable(loaded.error));

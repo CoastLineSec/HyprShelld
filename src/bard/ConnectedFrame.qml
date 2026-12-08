@@ -70,13 +70,13 @@ Scope {
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.layer: WlrLayer.Top
         WlrLayershell.namespace: "hyprshelld:frame"
-        property bool acquiredCenterFocus: false
-        readonly property bool needsCenterFocus: root.sourceBar.notificationsOpen && root.sourceBar.popoutOpen
+        property bool acquiredPanelFocus: false
+        readonly property bool needsPanelFocus: root.sourceBar.panelTakesKeyboard && root.sourceBar.popoutOpen
         readonly property bool windowActive: outline.Window.active
-        onNeedsCenterFocusChanged: acquiredCenterFocus = needsCenterFocus && windowActive
-        onWindowActiveChanged: { if (needsCenterFocus && windowActive) acquiredCenterFocus = true; }
+        onNeedsPanelFocusChanged: acquiredPanelFocus = needsPanelFocus && windowActive
+        onWindowActiveChanged: { if (needsPanelFocus && windowActive) acquiredPanelFocus = true; }
         WlrLayershell.keyboardFocus: !root.sourceBar.popoutActive ? WlrKeyboardFocus.None
-            : needsCenterFocus && !acquiredCenterFocus ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
+            : needsPanelFocus && !acquiredPanelFocus ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
         readonly property BarWidgetPopout popout: popoutLoader.item as BarWidgetPopout
         // The lower banner stays pointer-transparent even while the two bodies are joined.
         mask: MappedRegion {

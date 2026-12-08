@@ -351,6 +351,8 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/Bar.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarWidgetRegion.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarWidgetSlot.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/CalendarMonth.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarCalendarMonth.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarWidgetPopout.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarSampleButton.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/WidgetPopoutSample.qml"

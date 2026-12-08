@@ -28,7 +28,9 @@ constexpr auto workspaceSwitcherIdentifierFlagsPackageDigest =
     "4887e8c9e981ce892d39382e696de83d5b2dee4236e83db6da84780064aeaf54";
 constexpr auto launcherInitialPackageDigest =
     "4b1f3e577e3835271ca83c14aeb85a4a200eef3201f6b1a6a19ba7e5bce0128a";
-constexpr auto dateTimePackageDigest =
+constexpr auto calendarPopoutPackageDigest =
+    "08ad7603de4cdbe47582db71c3fd7546e16c2c6366e2f8f53d8bd311c1e3df21";
+constexpr auto dateTimeFacePackageDigest =
     "3e1b5796578250455d37940577fef60e7761030d6a4114fff365aa225d4beea8";
 constexpr auto timeInitialPackageDigest =
     "b65ea18ba90e590f632c1592e3a6d0666c63cd5eba6d1db5c61fe102e69fb2ad";
@@ -373,27 +375,37 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
     const auto instanceId = QString::fromLatin1(Components::timeDefaultInstanceId);
     const auto timeCatalog = catalog.entries.constFind(timeId);
     const auto oldTime = next.components.find(timeId);
+    const bool hasSavedFace = oldTime != next.components.end()
+        && oldTime->packageDigest == QLatin1StringView(dateTimeFacePackageDigest);
     const bool usesLegacySeconds = oldTime != next.components.end()
         && oldTime->packageDigest == QLatin1StringView(timeSecondsPackageDigest);
     if (oldTime != next.components.end()
-        && (usesLegacySeconds || oldTime->packageDigest == QLatin1StringView(timeInitialPackageDigest))
+        && (hasSavedFace || usesLegacySeconds || oldTime->packageDigest == QLatin1StringView(timeInitialPackageDigest))
         && oldTime->settings.isEmpty() && oldTime->grantedCapabilities.isEmpty()
         && timeCatalog != catalog.entries.cend()
-        && timeCatalog->packageDigest == QLatin1StringView(dateTimePackageDigest)
+        && timeCatalog->packageDigest == QLatin1StringView(calendarPopoutPackageDigest)
         && timeCatalog->origin == Components::ComponentOrigin::System
         && timeCatalog->type == Components::ComponentType::BarWidget
         && current.revision < std::numeric_limits<quint64>::max()) {
         const bool recognized = std::ranges::all_of(next.instances, [&](const auto &instance) {
-            return instance.componentId != timeId || (usesLegacySeconds
-                ? previousTimeSeconds(instance.settings).has_value() : instance.settings.isEmpty());
+            if (instance.componentId != timeId)
+                return true;
+            if (hasSavedFace)
+                return !instance.settings.contains(QStringLiteral("clickAction"))
+                    && Components::isValidTimeSettings(instance.settings);
+            return usesLegacySeconds ? previousTimeSeconds(instance.settings).has_value() : instance.settings.isEmpty();
         });
         if (recognized) {
-            // Config1 has already imported legacy seconds. Retain the time-only face
-            // of each saved clock, including disabled instances and custom placements.
-            const auto previousFace = Components::legacyTimeSettings();
+            // Config1 has already imported legacy seconds. Preserve the click behavior
+            // for every previous clock, including individually configured and disabled ones.
             oldTime->packageDigest = timeCatalog->packageDigest;
             for (auto &instance : next.instances) {
-                if (instance.componentId == timeId) instance.settings = previousFace;
+                if (instance.componentId != timeId)
+                    continue;
+                if (hasSavedFace && !instance.settings.isEmpty())
+                    instance.settings.insert(QStringLiteral("clickAction"), QStringLiteral("time-settings"));
+                else
+                    instance.settings = Components::legacyTimeSettings();
             }
             next.revision = current.revision + 1;
         }
@@ -408,7 +420,7 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
     if (main != next.bars.end()
         && !next.components.contains(timeId) && !next.instances.contains(instanceId)
         && timeCatalog != catalog.entries.cend()
-        && timeCatalog->packageDigest == QLatin1StringView(dateTimePackageDigest)
+        && timeCatalog->packageDigest == QLatin1StringView(calendarPopoutPackageDigest)
         && timeCatalog->origin == Components::ComponentOrigin::System
         && timeCatalog->type == Components::ComponentType::BarWidget
         && current.revision < std::numeric_limits<quint64>::max()) {

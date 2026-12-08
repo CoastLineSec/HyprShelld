@@ -73,6 +73,14 @@ private slots:
         });
         plan.barLayouts[QStringLiteral("main")].center = {id};
         QCOMPARE(timeDefaultSettings().value(QStringLiteral("displayMode")).toString(), QStringLiteral("date-time"));
+        auto &actionSettings = plan.instances[id].settings;
+        QCOMPARE(actionSettings.value(QStringLiteral("clickAction")).toString(), QStringLiteral("calendar"));
+        actionSettings.insert(QStringLiteral("clickAction"), QStringLiteral("time-settings"));
+        QVERIFY(makeSurfacePlanArtifact(plan));
+        actionSettings.insert(QStringLiteral("clickAction"), QStringLiteral("launch"));
+        QVERIFY(!makeSurfacePlanArtifact(plan));
+        actionSettings.remove(QStringLiteral("clickAction"));  // Previous three-field activation.
+
         QVERIFY(makeSurfacePlanArtifact(plan));
         auto &settings = plan.instances[id].settings;
         settings.insert(QStringLiteral("displayMode"), QStringLiteral("date"));

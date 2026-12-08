@@ -34,6 +34,8 @@ qt_add_qml_module(
         FrameOutlinePath.js
         TimeInput.qml
         TimeWidget.qml
+        CalendarMonth.qml
+        BarCalendarMonth.qml
         ColorPicker.qml
         Bar.qml
         BarWidgetRegion.qml

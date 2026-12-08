@@ -43,6 +43,20 @@
       "minimumLength": 1,
       "maximumLength": 64,
       "visibleWhen": {"key": "dateStyle", "equals": "custom"}
+    },
+    {
+      "key": "clickAction",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Click opens",
+      "description": "Choose what opens when you click the widget.",
+      "group": "behavior",
+      "order": 40,
+      "default": "calendar",
+      "options": [
+        {"value": "calendar", "label": "Calendar"},
+        {"value": "time-settings", "label": "Time settings"}
+      ]
     }
   ]
 }

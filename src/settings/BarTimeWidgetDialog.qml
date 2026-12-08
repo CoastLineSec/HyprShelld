@@ -36,7 +36,8 @@ Dialog {
 
     function same(a, b) {
         return !!a && !!b && a.displayMode === b.displayMode
-            && a.dateStyle === b.dateStyle && a.customDateFormat === b.customDateFormat;
+            && a.dateStyle === b.dateStyle && a.customDateFormat === b.customDateFormat
+            && a.clickAction === b.clickAction;
     }
 
     function edit(id) {
@@ -103,7 +104,7 @@ Dialog {
                         settingValue: root.draft[settingKey]
                         liveTextEdits: true
                         controlsEnabled: root.editable
-                        visible: settingKey === "displayMode" || (root.draft.displayMode !== "time"
+                        visible: settingKey === "displayMode" || settingKey === "clickAction" || (root.draft.displayMode !== "time"
                             && (!definition.visibleWhen || root.draft[definition.visibleWhen.key] === definition.visibleWhen.equals))
                         onValueEdited: value => {
                             const next = Object.assign({}, root.draft, { [settingKey]: value });

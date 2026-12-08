@@ -6476,7 +6476,8 @@ TestCase {
             {key: "displayMode", type: "enum", options: ["date-time", "time", "date"].map(value => ({value, label: value}))},
             {key: "dateStyle", type: "enum", options: ["short", "long", "custom"].map(value => ({value, label: value}))},
             {key: "customDateFormat", type: "string", minimumLength: 1, maximumLength: 64,
-             visibleWhen: {key: "dateStyle", equals: "custom"}}
+             visibleWhen: {key: "dateStyle", equals: "custom"}},
+            {key: "clickAction", type: "enum", options: ["calendar", "time-settings"].map(value => ({value, label: value}))}
         ];
         const clockId = "io.github.coastlinesec.hyprshelld.time";
         page.widgetCatalog = [{id: clockId, name: "Date & Time", origin: "system", packageDigest: "aa",
@@ -6515,6 +6516,12 @@ TestCase {
         tryCompare(draftPreview, "vertical", false);
         compare(slot("first").widget.vertical, false);
         compare(save.enabled, false);
+        const clickAction = field("Enum-clickAction");
+        verify(clickAction.visible);
+        compare(clickAction.currentIndex, 1);
+        clickAction.activated(0);
+        verify(save.enabled);
+        compare(draftPreview.widgetSettings.clickAction, "calendar");
         field("Enum-displayMode").activated(0);
         field("Enum-dateStyle").activated(2);
         const format = field("String-customDateFormat");
@@ -6538,7 +6545,7 @@ TestCase {
         let submitted = null;
         page.widgetOrderSaveRequested.connect(next => { submitted = next; });
         save.click();
-        compare(submitted.instances.first.settings, {displayMode: "date-time", dateStyle: "custom", customDateFormat: "yy"});
+        compare(submitted.instances.first.settings, {displayMode: "date-time", dateStyle: "custom", customDateFormat: "yy", clickAction: "calendar"});
         compare(submitted.instances.second, snapshot.instances.second);
         compare(submitted.instances.dormant, snapshot.instances.dormant);
         compare(submitted.layouts, snapshot.layouts);
@@ -6558,7 +6565,7 @@ TestCase {
         field("Enum-dateStyle").activated(1);
         verify(save.enabled);
         const changed = JSON.parse(JSON.stringify(submitted));
-        changed.instances.first.settings.displayMode = "date";
+        changed.instances.first.settings.clickAction = "time-settings";
         page.widgetSnapshot = changed;
         tryCompare(dialog, "stale", true);
         verify(!save.enabled);
