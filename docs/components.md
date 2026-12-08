@@ -18,7 +18,8 @@ under **Bar → Workspaces**. When the component is off, that card remains
 visible with its values, but its controls and Reset are unavailable.
 
 Enable **Date & Time** in **Bar Widgets**. Choose its face, layout, date format and click action in
-**Settings → Bar → Widget order → Configure**. The hour format, region and
+**Settings → Bar → Widget order → Configure**. In **Widget order**, you can
+also separate the two parts and move or hide either one. The hour format, region and
 **Show seconds** live in **Settings → Time** and also apply to lock and login
 clocks. [Date & Time widget](time.md#customize-the-date--time-widget)
 

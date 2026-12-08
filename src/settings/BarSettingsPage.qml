@@ -71,8 +71,7 @@ Page {
     property string componentRecoveryState: ""
     property bool previewAnimationsEnabled: true
     property bool timeShowSeconds: false
-    property bool timeFeatureAvailable: false
-    property bool timeFeatureEnabled: false
+    property bool fallbackClockVisible: false
     property real contentTopMargin: 28
     property bool borderDraftEnabled: shellBorderEnabled
     property int borderDraftWidth: shellBorderWidth
@@ -499,7 +498,7 @@ Page {
                     maximizedWindow: root.previewMaximized
                     adjusting: heightControl.adjusting
                     configurationAvailable: root.coreServiceAvailable
-                    timeComponentEnabled: root.timeFeatureAvailable && root.timeFeatureEnabled
+                    timeComponentEnabled: root.fallbackClockVisible
                     timeShowSeconds: root.timeShowSeconds
                     animationsEnabled: root.previewAnimationsEnabled
                     workspaceShowIdentifiers:
@@ -885,6 +884,21 @@ Page {
                     order: root.widgetOrder
                     onConfigureTimeRequested: instanceId => clockEditor.edit(instanceId)
                     writable: root.componentWritable && !root.componentBusy
+                    onSplitClockRequested: instanceId => {
+                        const next = WidgetOrder.splitClock(root.widgetSnapshot, root.widgetOrder, instanceId, TimeWidgetSettings.newInstanceId());
+                        if (next)
+                            root.widgetOrderSaveRequested(next);
+                    }
+                    onCombineClocksRequested: (anchorId, peerId) => {
+                        const next = WidgetOrder.combineClocks(root.widgetSnapshot, root.widgetOrder, anchorId, peerId);
+                        if (next)
+                            root.widgetOrderSaveRequested(next);
+                    }
+                    onClockVisibilityRequested: (instanceId, visible) => {
+                        const next = WidgetOrder.setClockVisible(root.widgetSnapshot, root.widgetOrder, instanceId, visible);
+                        if (next)
+                            root.widgetOrderSaveRequested(next);
+                    }
                     onMoveRequested: (region, instanceId, step) => {
                         const next = WidgetOrder.moved(root.widgetSnapshot, root.widgetOrder, region, instanceId, step);
                         if (next)

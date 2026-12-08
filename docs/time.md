@@ -58,6 +58,29 @@ calendar. A horizontal bar shows the time followed by the date on one line.
 Upgrading preserves each clock's saved face, date format, position, visibility
 and click action. Hover over the clock for the full date and time.
 
+## Place the time and date separately
+
+1. In **Settings → Bar → Widget order**, choose **Separate widgets** beside
+   **Date & Time**. **Time** and **Date** appear next to each other in the
+   same region, in your chosen order.
+2. Move either entry to **Start**, **Center** or **End**. Use **Earlier** or
+   **Later** to position it among the other widgets. For example, put Date
+   beside your workspaces and keep Time in the center.
+3. Use **Configure** on either entry to choose what it opens. Both start
+   with the original clock's click action. **Hide** removes just that entry
+   from the bar. **Show** brings it back in its saved position.
+
+To rejoin them, choose **Combine here** beside the entry whose position
+you want to keep. If several dates or times are eligible, choose the one
+to combine by its region and position. The combined clock uses the date
+entry's date format and the chosen location's click action, visibility,
+layout, order and text emphasis. If you combine at a hidden entry, use
+**Show** beside the combined clock to display it.
+
+Widget order edits the main bar layout. Changes appear on the displays
+using that layout. The shared hour format and seconds setting continue to
+apply to every clock.
+
 ## Browse the month from the bar
 
 Click a clock set to **Calendar** to open the current month on that display.
@@ -73,9 +96,10 @@ browse dates offline and with Calendard disabled. Opening the month leaves the
 full application closed. For scheduled events, open Calendard from the
 application menu. [Calendard guide](calendard.md)
 
-To hide the widget, use **Settings → Components → Bar Widgets → Date & Time**.
-Your widget preferences and placement stay saved. Shared time formatting
-continues to apply to lock and login clocks.
+To turn off every Date & Time entry together, use **Settings → Components →
+Bar Widgets → Date & Time**. Their preferences, positions and individual
+visibility choices stay saved. Shared time formatting continues to apply to
+lock and login clocks.
 
 ## Select a scheduled time
 

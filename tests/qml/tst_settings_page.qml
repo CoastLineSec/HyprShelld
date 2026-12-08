@@ -5647,6 +5647,24 @@ TestCase {
         compare(switcher.showNames, false);
     }
 
+    function test_fallbackClockRecognizesRecombinedDatePlacement() {
+        const application = createTemporaryObject(mainComponent, this);
+        const id = application.timeComponentId;
+        const digest = "a".repeat(64);
+        const catalog = [{ id, type: "bar-widget", origin: "system", packageDigest: digest }];
+        const clock = { componentId: id, enabled: true, settings: {
+            displayMode: "date", dateStyle: "long", customDateFormat: "yyyy-MM-dd", clickAction: "calendar"
+        } };
+        const snapshot = { instances: { "e080ed96-e0ab-459f-ac04-aa222a230098": clock },
+            components: { [id]: { enabled: true, packageDigest: digest } } };
+        const visible = () => application.clockVisibleInSnapshot(snapshot, catalog, true, true, digest, digest);
+        verify(!visible());
+        clock.settings.displayMode = "date-time";
+        verify(visible());
+        clock.enabled = false;
+        verify(!visible());
+    }
+
     function test_workspaceAuthorityDistinguishesGlobalAndInstanceState() {
         const application = createTemporaryObject(mainComponent, this);
         verify(application !== null);
@@ -6484,6 +6502,112 @@ TestCase {
         ];
     }
 
+    function clockPlacementFixture(page, multiple) {
+        enableWorkspaceSettings(page);
+        const componentId = "io.github.coastlinesec.hyprshelld.time";
+        page.widgetCatalog = [{ id: componentId, name: "Date & Time", origin: "system",
+            packageDigest: "aa", runtime: { factory: "time" } }];
+        function instance(mode) {
+            return { componentId, enabled: true, settings: Object.assign({}, ShellUI.TimeWidgetSettings.legacyDefaults,
+                { displayMode: mode, layout: "stacked", order: "date-first", emphasis: "time", clickAction: "calendar" }) };
+        }
+        const instances = { clock: instance(multiple ? "time" : "date-time") };
+        if (multiple) {
+            instances.first = instance("date");
+            instances.second = instance("date");
+        }
+        page.widgetSnapshot = {
+            revision: "14", components: { [componentId]: { packageDigest: "aa", enabled: true } }, instances,
+            layouts: { bars: { main: { regions: {
+                start: multiple ? ["first", "second"] : [], center: ["clock"], end: []
+            } } } }
+        };
+    }
+
+    function test_clockPlacementActionsSaveAndRestoreKeyboardFocus() {
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem, { width: 380 });
+        clockPlacementFixture(page, false);
+        let saves = 0;
+        page.widgetOrderSaveRequested.connect(next => { saves++; page.widgetSnapshot = next; });
+        const control = (name, id) => findChild(page, "bar" + name + "-" + id);
+        const separate = control("SeparateClock", "clock");
+        verify(separate && separate.visible && separate.enabled);
+        waitForRendering(page);
+        separate.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Space);
+        compare(saves, 1);
+        const region = page.widgetSnapshot.layouts.bars.main.regions.center;
+        compare(region.length, 2);
+        compare(region[1], "clock");
+        const dateId = region[0];
+        tryVerify(() => !!control("CombineClock", "clock")?.activeFocus);
+        control("WidgetRegion", dateId).activated(2);
+        compare(page.widgetSnapshot.layouts.bars.main.regions.end, [dateId]);
+        tryVerify(() => !!control("WidgetRegion", dateId)?.activeFocus);
+        control("ToggleClock", dateId).forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Space);
+        tryVerify(() => !!control("ToggleClock", dateId)?.activeFocus);
+        compare(control("ToggleClock", dateId).text, "Show");
+        tryCompare(page.widgetOrder.end[0], "enabled", false);
+        verify(!findChild(page, "barPreviewWidget-" + dateId));
+        verify(!!findChild(page, "barPreviewWidget-clock"));
+        control("CombineClock", dateId).click();
+        compare(saves, 4);
+        compare(Object.keys(page.widgetSnapshot.instances), [dateId]);
+        compare(page.widgetSnapshot.instances[dateId].enabled, false);
+        compare(page.widgetSnapshot.instances[dateId].settings.displayMode, "date-time");
+        compare(page.widgetSnapshot.layouts.bars.main.regions.end, [dateId]);
+        tryVerify(() => !!control("SeparateClock", dateId)?.visible);
+        const show = control("ToggleClock", dateId);
+        verify(show.visible && show.enabled);
+        show.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Space);
+        compare(saves, 5);
+        tryVerify(() => !!control("SeparateClock", dateId)?.activeFocus);
+        tryVerify(() => !!findChild(page, "barPreviewWidget-" + dateId));
+    }
+
+    function test_combineChooserRequiresExplicitCurrentPeer() {
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem);
+        clockPlacementFixture(page, true);
+        let saves = 0;
+        page.widgetOrderSaveRequested.connect(next => { saves++; page.widgetSnapshot = next; });
+        const open = () => findChild(page, "barCombineClock-clock").click();
+        open();
+        const dialog = findChild(page, "barCombineChooser");
+        tryCompare(dialog, "opened", true);
+        const picker = findChild(dialog.contentItem, "barCombinePeer");
+        const submit = findChild(dialog.footer, "barConfirmCombine");
+        compare(picker.count, 2);
+        compare(picker.textAt(0), "Date — Start, position 1");
+        compare(picker.textAt(1), "Date — Start, position 2");
+        verify(!submit.enabled);
+        compare(saves, 0);
+        picker.currentIndex = 0;
+        verify(submit.enabled);
+        page.componentBusy = true;
+        verify(!submit.enabled);
+        page.componentBusy = false;
+        const refreshed = JSON.parse(JSON.stringify(page.widgetSnapshot));
+        refreshed.revision = "15";
+        page.widgetSnapshot = refreshed;
+        tryCompare(dialog, "visible", false);
+        compare(saves, 0);
+        open();
+        tryCompare(dialog, "opened", true);
+        compare(picker.currentIndex, -1);
+        picker.currentIndex = 1;
+        submit.click();
+        compare(saves, 1);
+        compare(page.widgetSnapshot.layouts.bars.main.regions.start, ["first"]);
+        compare(page.widgetSnapshot.instances.clock.settings.displayMode, "date-time");
+        verify(page.widgetSnapshot.instances.first !== undefined);
+        verify(page.widgetSnapshot.instances.second === undefined);
+        tryCompare(dialog, "visible", false);
+    }
+
     function test_dateTimeWidgetEditorPreservesOtherInstancesAndRetries() {
         verify(createTemporaryObject(previewClockPreferences, this));
         const window = createTemporaryObject(widgetOrderWindow, this);
@@ -6670,8 +6794,7 @@ TestCase {
         verify(preferences !== null);
         const page = createTemporaryObject(pageComponent, this.Window.window.contentItem);
         const preview = findChild(page, "barPreview");
-        page.timeFeatureAvailable = true;
-        page.timeFeatureEnabled = true;
+        page.fallbackClockVisible = true;
         page.standaloneBarEdge = data.edge;
         page.timeShowSeconds = true;
         preview.workspaceShowApplications = true;
@@ -6757,8 +6880,7 @@ TestCase {
     function test_previewDemonstratesWorkspaceSettings() {
         const page = createTemporaryObject(pageComponent, this);
         verify(page !== null);
-        page.timeFeatureAvailable = true;
-        page.timeFeatureEnabled = true;
+        page.fallbackClockVisible = true;
         compare(findChild(page, "timeWidgetSettingsCard"), null);
         compare(findChild(page, "timeWidgetShowSeconds"), null);
         compare(findChild(page, "timeWidgetReset"), null);

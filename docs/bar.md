@@ -85,7 +85,12 @@ bar on each selected display update when the change saves. Bard restores
 the placement after a restart.
 
 Each widget keeps its settings when moved. **Earlier** and **Later** skip
-disabled widgets. To enable one again, open **Settings → Components → Bar Widgets**.
+disabled widgets. For Date & Time, **Separate widgets** gives the time and date
+their own positions and visibility controls. Choose **Combine here** beside
+either entry to bring them back together at that position.
+[Place the time and date separately](time.md#place-the-time-and-date-separately)
+
+To enable a disabled component, open **Settings → Components → Bar Widgets**.
 A missing or changed package makes its saved bar layout read-only until the
 component is restored or reviewed.
 
