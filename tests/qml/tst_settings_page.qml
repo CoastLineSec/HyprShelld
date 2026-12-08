@@ -6208,6 +6208,23 @@ TestCase {
         verify(preview.autoHideBar && !barFrame.visible && reveal.visible);
     }
 
+    function test_autoHidePreviewFollowsBarOutput() {
+        const page = createTemporaryObject(pageComponent, this.Window.window.contentItem, {
+            coreServiceAvailable: true, standaloneBarAutoHideSupported: true,
+            standaloneBarAutoHide: true, standaloneBarOutput: "DP-1", previewOutputName: "DP-2"
+        });
+        const reveal = findChild(page, "previewRevealBar");
+        const frame = findChild(page, "previewBarFrame");
+        verify(!frame.visible);
+        verify(!reveal.visible);
+        page.previewOutputName = "DP-1";
+        verify(reveal.visible && !frame.visible);
+        mouseClick(reveal);
+        verify(frame.visible);
+        page.previewOutputName = "DP-2";
+        verify(!reveal.visible && !frame.visible);
+    }
+
     function test_autoHidePreviewControlsFitCompactWindow() {
         const page = createTemporaryObject(pageComponent, this.Window.window.contentItem,
             {width: 360, height: 520, standaloneBarAutoHide: true,
@@ -6223,12 +6240,23 @@ TestCase {
         }
     }
 
+    Component {
+        id: previewTestWindow
+        Window { width: 720; height: 520; visible: true }
+    }
+
+    Component {
+        id: barSwatch
+        Rectangle { anchors.centerIn: parent; width: 18; height: 18; color: "magenta" }
+    }
+
     function test_autoHideBarPreview_data() {
         return ["top", "bottom", "left", "right"].map(edge => ({tag: edge, edge}));
     }
 
     function test_autoHideBarPreview(data) {
-        const page = createTemporaryObject(pageComponent, this.Window.window.contentItem);
+        const window = createTemporaryObject(previewTestWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem);
         const preview = findChild(page, "barPreview");
         const barFrame = findChild(page, "previewBarFrame");
         const reveal = findChild(page, "previewRevealBar");
@@ -6246,6 +6274,18 @@ TestCase {
         tryCompare(preview, "barShown", true);
         verify(barFrame.visible);
         compare(edges.barReservation, 0);
+        // A maximized window extends beneath the revealed bar on every edge.
+        // Sample a solid swatch on the bar so this checks the painted result.
+        page.previewMaximized = true;
+        const swatch = createTemporaryObject(barSwatch, barFrame);
+        tryVerify(() => {
+            const point = swatch.mapToItem(window.contentItem, swatch.width / 2, swatch.height / 2);
+            const image = grabImage(window.contentItem);
+            const x = Math.round(point.x), y = Math.round(point.y);
+            return image.red(x, y) === 255 && image.green(x, y) === 0 && image.blue(x, y) === 255;
+        });
+        swatch.visible = false;
+        page.previewMaximized = false;
         const sample = findChild(page, "previewWidgetButton");
         verify(sample && sample.visible && sample.enabled);
         mouseClick(sample);

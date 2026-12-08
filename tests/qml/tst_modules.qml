@@ -453,6 +453,23 @@ TestCase {
         compare(indicator.visible, false);
     }
 
+    function test_barLabelsDisplayLiteralText() {
+        const window = createTemporaryObject(barWindowComponent, this);
+        const bar = createTemporaryObject(barComponent, window.contentItem);
+        const plain = createTemporaryQmlObject('import QtQuick; Text { textFormat: Text.PlainText }', bar);
+        const screen = findChild(bar, "barScreenLabel");
+        const notice = findChild(bar, "failureNoticeLabel");
+        bar.screenName = "<b>DP-1</b>";
+        bar.failureNoticeText = "<b>Service failed</b>";
+        bar.failureNoticeVisible = true;
+        for (const label of [screen, notice]) {
+            plain.font = label.font;
+            plain.text = label.text;
+            compare(label.implicitWidth, plain.implicitWidth);
+        }
+        compare(findChild(bar, "failureNotice").Accessible.name, bar.failureNoticeText);
+    }
+
     function test_barLiveEdgeTransitions() {
         const testWindow = createTemporaryObject(barWindowComponent, this);
         const bar = createTemporaryObject(barComponent, testWindow.contentItem);
@@ -604,6 +621,15 @@ TestCase {
         verify(health.x + health.width <= notice.x);
         verify(notice.x + notice.width <= screen.x);
         verify(!start.visible && !center.visible && !end.visible);
+        // Leave slightly less than the measured room for both the alert and brand.
+        const fullNoticeWidth = notice.width;
+        const spareSpace = screen.x - (health.x + health.width) - 12 - fullNoticeWidth;
+        bar.height -= Math.ceil(spareSpace) + 2;
+        verify(screen.visible);
+        compare(brandSlot.width, 0);
+        compare(notice.width, fullNoticeWidth);
+        verify(!label.truncated);
+
         bar.height = 128;
         tryVerify(() => !screen.visible);
         verify(notice.width > 0);

@@ -90,7 +90,7 @@ PanelWindow { // qmllint disable uncreatable-type
     }
     onAutoHideChanged: { if (!autoHide) touchReveal.stop(); }
 
-    function setEdgeHovered(hovered: bool) { revealLease.setEdgeHovered(hovered); }
+    function setEdgeHovered(hovered: bool) { revealLease.edgeHovered = hovered; }
     function revealOnTap() { touchReveal.restart(); }
 
     // A touch user lifts the first finger before using a bar control.

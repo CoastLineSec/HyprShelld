@@ -233,6 +233,7 @@ set(required_files
     "${data_root}/hyprshelld/bard/shell.qml"
     "${data_root}/hyprshelld/bard/ConnectedFrame.qml"
     "${data_root}/hyprshelld/bard/BarPopoutSurface.qml"
+    "${data_root}/hyprshelld/bard/BarRevealInput.qml"
     "${data_root}/hyprshelld/bard/BarRevealSurface.qml"
     "${data_root}/hyprshelld/bard/BarRevealLease.qml"
     "${data_root}/hyprshelld/bard/BarStartupReveal.qml"

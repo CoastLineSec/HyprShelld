@@ -18,7 +18,8 @@ Control {
     property bool connectedFrameEnabled: false
     property bool barVisible: true
     property bool standaloneBarAutoHide: false
-    readonly property bool autoHideBar: standaloneBarAutoHide && !connectedFrameEnabled
+    readonly property bool autoHideBar: barVisible && standaloneBarAutoHide && !connectedFrameEnabled
+    readonly property bool barReservesSpace: barVisible && !autoHideBar
     property bool previewBarRevealed: false
     readonly property bool barShown: barVisible && (!autoHideBar || previewBarRevealed
         || sampleOpen || samplePopout.progress > 0)
@@ -386,95 +387,6 @@ Control {
                 opacity: 0.07
             }
 
-            Item {
-                id: barFrame
-
-                objectName: "previewBarFrame"
-                visible: root.barShown
-                readonly property real margin: root.attachedToTopEdge ? 0 : root.renderedOuterSpacing
-                x: root.barEdge === "right" ? parent.width - width * scale - margin : margin
-                y: root.barEdge === "bottom" ? parent.height - height * scale - margin : margin
-                readonly property real availableLength: Math.max(0, (root.verticalBar ? parent.height : parent.width) - 2 * margin)
-                readonly property real availableDepth: root.verticalBar ? parent.width : parent.height
-                readonly property real minimumDepth: Math.max(root.railThickness, previewBar.implicitHeight)
-                    + root.railThickness + (root.dockVisible ? edgePreview.dockGeometry.bodySize : 0)
-                    + samplePopout.preferredPanelHeight + previewBanner.preferredPanelHeight + 2
-                readonly property real length: Math.max(560, availableLength, root.connectedFrameEnabled && availableDepth > 0
-                    ? availableLength * minimumDepth / availableDepth : 0)
-                width: root.verticalBar ? previewBar.implicitHeight : length
-                height: root.verticalBar ? length : previewBar.implicitHeight
-                scale: Math.min(1, availableLength / length)
-                transformOrigin: Item.TopLeft
-
-                Bar {
-                    id: previewBar
-
-                    objectName: "previewBarVisual"
-                    anchors.fill: parent
-                    edge: root.barEdge
-                    connectedFrameEnabled: root.connectedFrameEnabled
-                    barHeight: root.barHeight
-                    shellBorderEnabled: root.shellBorderEnabled
-                    shellBorderWidth: root.shellBorderWidth
-                    shellBorderRadius: root.shellBorderRadius
-                    auxiliaryPlacement: root.connectedFrameEnabled ? root.samplePlacement : "right"
-                    auxiliaryEndComponent: root.sampleAvailable ? sampleButtonComponent : null
-                    centerComponent: root.widgetOrder ? previewCenter : root.timeComponentEnabled ? defaultTime : null
-                    endComponent: root.widgetOrder ? previewEnd : null
-                    screenName: qsTr("Preview")
-                    configurationAvailable: root.configurationAvailable
-                    startComponent: root.widgetOrder ? previewStart : root.workspaceComponentEnabled
-                        ? defaultWorkspaces : null
-                    animationsEnabled: root.animationsEnabled
-
-                    Behavior on barHeight {
-                        enabled: root.animationsEnabled && !root.adjusting
-
-                        NumberAnimation {
-                            duration: 180
-                            easing.type: Easing.OutCubic
-                        }
-                    }
-                }
-
-                Binding {
-                    target: previewBar
-                    property: "attachedToTopEdge"
-                    value: root.attachedToTopEdge
-                }
-            }
-
-            Rectangle {
-                id: reservedBoundary
-                objectName: "barPreviewReservedBoundary"
-
-                readonly property real inset: root.attachedToTopEdge ? edgePreview.sideInset : 18
-                readonly property real depth: edgePreview.inset(root.barEdge)
-                x: !root.verticalBar ? inset : root.barEdge === "left" ? depth : parent.width - depth
-                y: root.verticalBar ? inset : root.barEdge === "top" ? depth : parent.height - depth
-                visible: root.barVisible && !root.autoHideBar
-                width: root.verticalBar ? 1 : Math.max(0, parent.width - 2 * inset)
-                height: root.verticalBar ? Math.max(0, parent.height - 2 * inset) : 1
-                color: root.palette.highlight
-                opacity: 0.45
-            }
-
-            Text {
-                font.family: ShellTheme.fontFamily
-                x: samplePopout.progress > 0 ? edgePreview.leftInset + 4
-                    : Math.max(0, parent.width - edgePreview.rightInset - width - 4)
-                y: root.barEdge === "bottom" ? parent.height - edgePreview.bottomInset - height - 5
-                    : edgePreview.topInset + 5
-
-                objectName: "reservedWorkspaceLabel"
-                visible: root.barVisible
-                text: root.maximizedWindow
-                    ? qsTr("Maximized workspace")
-                    : qsTr("Reserved workspace")
-                color: root.palette.placeholderText
-                font.pixelSize: 11
-            }
-
             Rectangle {
                 id: primaryWindow
 
@@ -569,6 +481,95 @@ Control {
                 }
             }
 
+            Item {
+                id: barFrame
+
+                objectName: "previewBarFrame"
+                visible: root.barShown
+                readonly property real margin: root.attachedToTopEdge ? 0 : root.renderedOuterSpacing
+                x: root.barEdge === "right" ? parent.width - width * scale - margin : margin
+                y: root.barEdge === "bottom" ? parent.height - height * scale - margin : margin
+                readonly property real availableLength: Math.max(0, (root.verticalBar ? parent.height : parent.width) - 2 * margin)
+                readonly property real availableDepth: root.verticalBar ? parent.width : parent.height
+                readonly property real minimumDepth: Math.max(root.railThickness, previewBar.implicitHeight)
+                    + root.railThickness + (root.dockVisible ? edgePreview.dockGeometry.bodySize : 0)
+                    + samplePopout.preferredPanelHeight + previewBanner.preferredPanelHeight + 2
+                readonly property real length: Math.max(560, availableLength, root.connectedFrameEnabled && availableDepth > 0
+                    ? availableLength * minimumDepth / availableDepth : 0)
+                width: root.verticalBar ? previewBar.implicitHeight : length
+                height: root.verticalBar ? length : previewBar.implicitHeight
+                scale: Math.min(1, availableLength / length)
+                transformOrigin: Item.TopLeft
+
+                Bar {
+                    id: previewBar
+
+                    objectName: "previewBarVisual"
+                    anchors.fill: parent
+                    edge: root.barEdge
+                    connectedFrameEnabled: root.connectedFrameEnabled
+                    barHeight: root.barHeight
+                    shellBorderEnabled: root.shellBorderEnabled
+                    shellBorderWidth: root.shellBorderWidth
+                    shellBorderRadius: root.shellBorderRadius
+                    auxiliaryPlacement: root.connectedFrameEnabled ? root.samplePlacement : "right"
+                    auxiliaryEndComponent: root.sampleAvailable ? sampleButtonComponent : null
+                    centerComponent: root.widgetOrder ? previewCenter : root.timeComponentEnabled ? defaultTime : null
+                    endComponent: root.widgetOrder ? previewEnd : null
+                    screenName: qsTr("Preview")
+                    configurationAvailable: root.configurationAvailable
+                    startComponent: root.widgetOrder ? previewStart : root.workspaceComponentEnabled
+                        ? defaultWorkspaces : null
+                    animationsEnabled: root.animationsEnabled
+
+                    Behavior on barHeight {
+                        enabled: root.animationsEnabled && !root.adjusting
+
+                        NumberAnimation {
+                            duration: 180
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                }
+
+                Binding {
+                    target: previewBar
+                    property: "attachedToTopEdge"
+                    value: root.attachedToTopEdge
+                }
+            }
+
+            Rectangle {
+                id: reservedBoundary
+                objectName: "barPreviewReservedBoundary"
+
+                readonly property real inset: root.attachedToTopEdge ? edgePreview.sideInset : 18
+                readonly property real depth: edgePreview.inset(root.barEdge)
+                x: !root.verticalBar ? inset : root.barEdge === "left" ? depth : parent.width - depth
+                y: root.verticalBar ? inset : root.barEdge === "top" ? depth : parent.height - depth
+                visible: root.barReservesSpace
+                width: root.verticalBar ? 1 : Math.max(0, parent.width - 2 * inset)
+                height: root.verticalBar ? Math.max(0, parent.height - 2 * inset) : 1
+                color: root.palette.highlight
+                opacity: 0.45
+            }
+
+            Text {
+                font.family: ShellTheme.fontFamily
+                x: samplePopout.progress > 0 ? edgePreview.leftInset + 4
+                    : Math.max(0, parent.width - edgePreview.rightInset - width - 4)
+                y: root.barEdge === "bottom" ? parent.height - edgePreview.bottomInset - height - 5
+                    : edgePreview.topInset + 5
+
+                objectName: "reservedWorkspaceLabel"
+                visible: root.barReservesSpace
+                text: root.maximizedWindow
+                    ? qsTr("Maximized workspace")
+                    : qsTr("Reserved workspace")
+                color: root.palette.placeholderText
+                font.pixelSize: 11
+            }
+
             DesktopEdgesPreview {
                 id: edgePreview
                 objectName: "barPreviewEdges"
@@ -583,7 +584,7 @@ Control {
                 dockEdge: root.dockEdge
                 visibilityMode: root.visibilityMode
                 windowOverlaps: root.maximizedWindow
-                barReservation: root.barVisible && !root.autoHideBar ? barFrame.margin + previewBar.implicitHeight * barFrame.scale
+                barReservation: root.barReservesSpace ? barFrame.margin + previewBar.implicitHeight * barFrame.scale
                     + (root.attachedToTopEdge ? 0 : root.renderedInnerSpacing) : 0
                 dockPins: root.dockPins
                 dockIconSize: root.dockIconSize
