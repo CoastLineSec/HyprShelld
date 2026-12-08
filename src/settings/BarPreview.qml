@@ -527,6 +527,7 @@ Control {
                     objectName: "previewBarVisual"
                     anchors.fill: parent
                     edge: root.barEdge
+                    maximized: root.maximizedWindow
                     connectedFrameEnabled: root.connectedFrameEnabled
                     barHeight: root.barHeight
                     shellBorderEnabled: root.shellBorderEnabled

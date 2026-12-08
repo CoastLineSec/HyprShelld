@@ -171,6 +171,62 @@ TestCase {
         });
     }
 
+    function test_maximizedBarPaintsSquareCorners_data() {
+        const rows = [];
+        for (const edge of ["top", "bottom", "left", "right"]) {
+            for (const border of [false, true])
+                rows.push({tag: edge + (border ? "-border" : "-borderless"), edge, border});
+        }
+        return rows;
+    }
+
+    function test_maximizedBarPaintsSquareCorners(data) {
+        const vertical = FrameGeometry.vertical(data.edge);
+        const thickness = data.border ? 48 : 40;
+        const bar = createTemporaryObject(barFixture, testCase, {
+            edge: data.edge, width: vertical ? thickness : 180, height: vertical ? 180 : thickness,
+            shellBorderRadius: 18, shellBorderEnabled: data.border, shellBorderWidth: 4,
+            attachedToTopEdge: true, animationsEnabled: false
+        });
+        findChild(bar, "barBorderFrame").color = "red";
+        findChild(bar, "barBackground").color = "lime";
+
+        function checkPaint() {
+            tryVerify(() => {
+                const image = grabImage(bar);
+                for (const left of [true, false]) {
+                    for (const top of [true, false]) {
+                        const onEdge = data.edge === "top" && top || data.edge === "bottom" && !top
+                            || data.edge === "left" && left || data.edge === "right" && !left;
+                        const square = bar.maximized || (bar.attachedToTopEdge && onEdge);
+                        const inner = bar.renderedBorderWidth + 1;
+                        const x = left ? inner : bar.width - 1 - inner;
+                        const y = top ? inner : bar.height - 1 - inner;
+                        const bodyPainted = image.green(x, y) === 255 && image.red(x, y) === 0;
+                        if (bodyPainted !== square)
+                            return false;
+                        if (data.border) {
+                            const ox = left ? 1 : bar.width - 2;
+                            const oy = top ? 1 : bar.height - 2;
+                            const borderPainted = image.red(ox, oy) === 255 && image.green(ox, oy) === 0;
+                            if (borderPainted !== square)
+                                return false;
+                        }
+                    }
+                }
+                return true;
+            });
+        }
+
+        checkPaint();  // Always attached before maximizing.
+        bar.maximized = true;
+        checkPaint();
+        bar.maximized = false;
+        checkPaint();
+        bar.attachedToTopEdge = false;
+        checkPaint();  // Floating after restore.
+    }
+
     Component {
         id: bellSlotFixture
         BarWidgetSlot {

@@ -219,6 +219,7 @@ PanelWindow { // qmllint disable uncreatable-type
         id: bar
         visible: !root.fullscreen
         edge: root.edge
+        maximized: root.maximized
 
         focus: root.popoutActive
         Keys.onEscapePressed: event => {

@@ -134,8 +134,8 @@ chosen edge. The choice saves automatically and applies to every bar.
 - **Automatic** uses the saved floating spacing. When a maximized window
   covers the current workspace, the bar on that display attaches to the edge.
 - **Always attached** spans the chosen edge on each selected display, including
-  empty workspaces. The two corners against the screen edge are square and the
-  two facing the workspace follow the shared radius.
+  empty workspaces. On an ordinary workspace, the two corners against the
+  screen edge are square and the two facing the workspace follow the shared radius.
 
 Use **Reset** in Placement to return to **Automatic**. Your saved spacing is
 used again when the bar floats. Existing installations start in **Automatic**.
@@ -186,7 +186,7 @@ off, preserving prior window gaps until you opt in.
 
 ### When a window is maximized
 
-A maximized window keeps the bar visible from end to end on its selected edge. The bar releases its floating margins and reserves its thickness. The dock attaches to its own edge with the app icons centered. An auto-hidden dock appears when you move to the edge. The window shrinks to make room while the dock is visible and grows back when it hides.
+A maximized window keeps the bar visible from end to end on its selected edge, with all four bar corners square. The bar releases its floating margins and reserves its thickness. In a connected frame, **Inner corner radius** still shapes the desktop opening. The dock attaches to its own edge with the app icons centered. An auto-hidden dock appears when you move to the edge. The window shrinks to make room while the dock is visible and grows back when it hides.
 
 Attachment follows the visible workspace on each display. Restoring the window returns that display to its saved placement and visibility settings. Hyprland's own window gaps still apply. In true fullscreen, the bar and dock yield the display, including their edge-reveal targets.
 
