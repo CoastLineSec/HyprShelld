@@ -4025,15 +4025,22 @@ TestCase {
         const page = window.page;
         page.dockEnabled = true;
         page.connectedFrameEnabled = data.frame;
+        page.framePage = data.frame;
         page.connectedFrameBarEdge = page.standaloneBarEdge = data.edge === "top" ? "left" : "top";
         page.connectedFrameDockEdge = page.standaloneDockEdge = data.edge;
         page.dockVisibilityMode = "auto-hide";
         const viewport = findChild(page, "frameLayoutDesktopPreview");
+        const bar = findChild(page, "layoutPreviewBar");
+        const frame = findChild(page, "layoutPreviewFrame");
         const dock = findChild(page, "dockPreviewSurface");
         const client = findChild(page, "layoutPreviewMaximizedClient");
         const button = findChild(page, "layoutPreviewMaximized");
         mouseClick(button);
         verify(client.visible);
+        compare(bar.renderedCornerRadius, 0);
+        compare(bar.renderedOuterCornerRadius, 0);
+        if (data.frame)
+            compare(frame.innerRadius, page.innerRadius);
         mouseMove(viewport, viewport.width / 2, viewport.height / 2);
         tryVerify(() => !dock.visible);
         const vertical = data.edge === "left" || data.edge === "right";
@@ -4051,6 +4058,8 @@ TestCase {
         mouseMove(viewport, viewport.width / 2, viewport.height / 2);
         tryVerify(() => !dock.visible);
         fuzzyCompare(vertical ? client.width : client.height, free, 0.01);
+        mouseClick(button);
+        compare(bar.renderedCornerRadius, data.frame ? 0 : page.cornerRadius);
     }
 
     function test_dockIconSizePreviewsWithoutSavingUntilRelease() {
@@ -5328,8 +5337,8 @@ TestCase {
         compare(bar.attachedToTopEdge, true);
         compare(bar.renderedTopLeftCornerRadius, 0);
         compare(bar.renderedTopRightCornerRadius, 0);
-        compare(bar.renderedBottomLeftCornerRadius, 15);
-        compare(bar.renderedBottomRightCornerRadius, 15);
+        compare(bar.renderedBottomLeftCornerRadius, 0);
+        compare(bar.renderedBottomRightCornerRadius, 0);
         compare(reservedLabel.text, "Maximized workspace");
 
         reset.clicked();
@@ -6311,6 +6320,7 @@ TestCase {
         const page = createTemporaryObject(pageComponent, window.contentItem);
         const preview = findChild(page, "barPreview");
         const barFrame = findChild(page, "previewBarFrame");
+        const bar = findChild(page, "previewBarVisual");
         const reveal = findChild(page, "previewRevealBar");
         const edges = findChild(page, "barPreviewEdges");
         verify(preview && barFrame && reveal && edges);
@@ -6329,6 +6339,8 @@ TestCase {
         // A maximized workspace keeps the bar attached regardless of this preference.
         page.previewMaximized = true;
         verify(preview.barShown && !reveal.visible && edges.barReservation > 0);
+        compare(bar.renderedCornerRadius, 0);
+        compare(bar.renderedOuterCornerRadius, 0);
         const swatch = createTemporaryObject(barSwatch, barFrame);
         tryVerify(() => {
             const point = swatch.mapToItem(window.contentItem, swatch.width / 2, swatch.height / 2);
@@ -6338,6 +6350,7 @@ TestCase {
         });
         swatch.visible = false;
         page.previewMaximized = false;
+        compare(bar.renderedCornerRadius, page.shellBorderRadius);
         const sample = findChild(page, "previewWidgetButton");
         verify(sample && sample.visible && sample.enabled);
         mouseClick(sample);

@@ -23,6 +23,7 @@ Item {
         auxiliaryLoader.width, auxiliaryLoader.height)
     property bool animationsEnabled: true
     property bool attachedToTopEdge: false
+    property bool maximized: false
     property bool connectedFrameEnabled: false
     property bool shellDegraded: false
     property string healthSummary: ""
@@ -36,13 +37,14 @@ Item {
         0,
         (vertical ? height : width) - renderedBorderWidth * 2
     )
-    readonly property int renderedCornerRadius: connectedFrameEnabled ? 0 : Math.floor(Math.min(
+    readonly property bool squareCorners: maximized || connectedFrameEnabled
+    readonly property int renderedCornerRadius: squareCorners ? 0 : Math.floor(Math.min(
         Math.max(0, Math.min(20, shellBorderRadius)),
         renderedBodyWidth / 2,
         barHeight / 2
     ))
     readonly property int renderedOuterCornerRadius:
-        connectedFrameEnabled ? 0 : renderedCornerRadius + renderedBorderWidth
+        squareCorners ? 0 : renderedCornerRadius + renderedBorderWidth
     readonly property int cornerRadius: renderedCornerRadius
     readonly property bool attachStart: attachedToTopEdge && (edge === "top" || edge === "right")
     readonly property bool attachEnd: attachedToTopEdge && !attachStart

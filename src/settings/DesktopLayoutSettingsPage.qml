@@ -231,7 +231,8 @@ Page {
                     shellBorderWidth: root.borderWidth
                     shellBorderRadius: root.cornerRadius
                     connectedFrameEnabled: root.frameOnPreview
-                    attachedToTopEdge: connectedFrameEnabled || root.barAttached || maximizePreview.checked
+                    maximized: maximizePreview.checked
+                    attachedToTopEdge: connectedFrameEnabled || root.barAttached || maximized
                     configurationAvailable: root.serviceAvailable
                     screenName: qsTr("Preview")
                     animationsEnabled: false
