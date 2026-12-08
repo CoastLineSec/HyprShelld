@@ -6467,21 +6467,31 @@ TestCase {
         verify(edges.barReservation > 0);
     }
 
+    function clockEditorDefinitions() {
+        function choice(key, values, visibleWhen) {
+            return {key, type: "enum", options: values.map(value => ({value, label: value})), visibleWhen};
+        }
+        const combined = {key: "displayMode", equals: "date-time"};
+        return [
+            choice("displayMode", ["date-time", "time", "date"]),
+            choice("layout", ["inline", "stacked"], combined),
+            choice("order", ["time-first", "date-first"], combined),
+            choice("emphasis", ["equal", "time", "date"], {key: "layout", equals: "stacked"}),
+            choice("dateStyle", ["short", "long", "custom"]),
+            {key: "customDateFormat", type: "string", minimumLength: 1, maximumLength: 64,
+             visibleWhen: {key: "dateStyle", equals: "custom"}},
+            choice("clickAction", ["calendar", "time-settings"])
+        ];
+    }
+
     function test_dateTimeWidgetEditorPreservesOtherInstancesAndRetries() {
         verify(createTemporaryObject(previewClockPreferences, this));
         const window = createTemporaryObject(widgetOrderWindow, this);
         const page = createTemporaryObject(pageComponent, window.contentItem);
         enableWorkspaceSettings(page);
-        const definitions = [
-            {key: "displayMode", type: "enum", options: ["date-time", "time", "date"].map(value => ({value, label: value}))},
-            {key: "dateStyle", type: "enum", options: ["short", "long", "custom"].map(value => ({value, label: value}))},
-            {key: "customDateFormat", type: "string", minimumLength: 1, maximumLength: 64,
-             visibleWhen: {key: "dateStyle", equals: "custom"}},
-            {key: "clickAction", type: "enum", options: ["calendar", "time-settings"].map(value => ({value, label: value}))}
-        ];
         const clockId = "io.github.coastlinesec.hyprshelld.time";
         page.widgetCatalog = [{id: clockId, name: "Date & Time", origin: "system", packageDigest: "aa",
-            runtime: {factory: "time"}, settingsDefinitions: definitions}];
+            runtime: {factory: "time"}, settingsDefinitions: clockEditorDefinitions()}];
         const snapshot = {
             components: {[clockId]: {enabled: true, packageDigest: "aa"}},
             instances: {
@@ -6545,7 +6555,8 @@ TestCase {
         let submitted = null;
         page.widgetOrderSaveRequested.connect(next => { submitted = next; });
         save.click();
-        compare(submitted.instances.first.settings, {displayMode: "date-time", dateStyle: "custom", customDateFormat: "yy", clickAction: "calendar"});
+        compare(submitted.instances.first.settings, {displayMode: "date-time", dateStyle: "custom",
+            customDateFormat: "yy", clickAction: "calendar", layout: "inline", order: "time-first", emphasis: "equal"});
         compare(submitted.instances.second, snapshot.instances.second);
         compare(submitted.instances.dormant, snapshot.instances.dormant);
         compare(submitted.layouts, snapshot.layouts);
@@ -6565,11 +6576,84 @@ TestCase {
         field("Enum-dateStyle").activated(1);
         verify(save.enabled);
         const changed = JSON.parse(JSON.stringify(submitted));
-        changed.instances.first.settings.clickAction = "time-settings";
+        changed.instances.first.settings.emphasis = "time";
         page.widgetSnapshot = changed;
         tryCompare(dialog, "stale", true);
         verify(!save.enabled);
         dialog.close();
+    }
+
+    Component {
+        id: clockLayoutEditor
+        Settings.BarTimeWidgetDialog {
+            writable: true
+            busy: false
+            errorText: ""
+            showSeconds: true
+            barHeight: 24
+            vertical: false
+        }
+    }
+
+    function test_dateTimeWidgetLayoutPreview_data() {
+        return [{tag: "horizontal", side: false}, {tag: "side", side: true}];
+    }
+
+    function test_dateTimeWidgetLayoutPreview(data) {
+        // The tall side clock needs more room for its fixed preview.
+        const window = createTemporaryObject(widgetOrderWindow, this, {height: data.side ? 310 : 240});
+        const original = Object.assign({}, ShellUI.TimeWidgetSettings.legacyDefaults, {displayMode: "date-time"});
+        const dialog = createTemporaryObject(clockLayoutEditor, window.contentItem, {
+            definitions: clockEditorDefinitions(), savedSettings: original, vertical: data.side
+        });
+        dialog.edit("clock");
+        tryCompare(dialog, "opened", true);
+        const select = key => findChild(dialog.contentItem, "componentSettingEnum-" + key);
+        const preview = findChild(dialog.contentItem, "barTimeDraftPreview");
+        const save = findChild(dialog.footer, "saveBarTimeWidget");
+        const fields = findChild(dialog.contentItem, "barTimeFields");
+        compare(preview.vertical, data.side);
+        compare(data.side ? preview.width : preview.height, 24);
+        verify(!select("emphasis").visible);
+        verify(!save.enabled);
+        compare(select("order").textAt(1), data.side ? "Date above time" : "Date then time");
+        select("order").activated(1);
+        compare(preview.faceSettings.order, "date-first");
+        verify(save.enabled);
+        select("order").activated(0);
+        verify(!save.enabled);
+        select("layout").activated(1);
+        verify(save.enabled);
+        compare(select("order").textAt(1), "Date above time");
+        verify(select("emphasis").visible);
+        select("emphasis").activated(1);
+        select("order").activated(1);
+        compare(preview.faceSettings.emphasis, "time");
+        compare(preview.faceSettings.order, "date-first");
+        select("displayMode").activated(2);
+        verify(!select("order").visible && !select("layout").visible && !select("emphasis").visible);
+        verify(select("dateStyle").visible && select("clickAction").visible);
+        select("displayMode").activated(1);
+        verify(!select("dateStyle").visible && select("clickAction").visible);
+        select("displayMode").activated(0);
+        compare(select("order").currentIndex, 1);
+        compare(select("layout").currentIndex, 1);
+        compare(select("emphasis").currentIndex, 1);
+        select("layout").activated(0);
+        verify(!select("emphasis").visible);
+        select("layout").activated(1);
+        compare(preview.faceSettings.emphasis, "time");
+
+        tryVerify(() => fields.contentHeight > fields.availableHeight && fields.availableHeight > 0);
+        const position = preview.mapToItem(window.contentItem, 0, 0);
+        fields.contentItem.contentY = fields.contentHeight - fields.availableHeight;
+        tryVerify(() => fields.contentItem.contentY > 0);
+        compare(preview.mapToItem(window.contentItem, 0, 0), position);
+        const last = select("clickAction");
+        const lastBottom = last.mapToItem(fields, 0, last.height).y;
+        verify(lastBottom <= fields.height + 1 && lastBottom > 0);
+        dialog.close();
+        compare(dialog.savedSettings, original);
     }
 
     function test_barPreviewKeepsClockAndWorkspacesUpright_data() {

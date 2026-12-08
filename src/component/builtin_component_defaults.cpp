@@ -35,6 +35,9 @@ QJsonObject timeDefaultSettings()
 {
     return {
         {QStringLiteral("displayMode"), QStringLiteral("date-time")},
+        {QStringLiteral("layout"), QStringLiteral("inline")},
+        {QStringLiteral("order"), QStringLiteral("time-first")},
+        {QStringLiteral("emphasis"), QStringLiteral("equal")},
         {QStringLiteral("dateStyle"), QStringLiteral("short")},
         {QStringLiteral("customDateFormat"), QStringLiteral("yyyy-MM-dd")},
         {QStringLiteral("clickAction"), QStringLiteral("calendar")},
@@ -61,6 +64,19 @@ bool isValidTimeSettings(const QJsonObject &settings)
         if (action != QStringLiteral("calendar") && action != QStringLiteral("time-settings"))
             return false;
         keys.append(QStringLiteral("clickAction"));
+    }
+    if (settings.contains(QStringLiteral("layout"))) {
+        const auto layout = settings.value(QStringLiteral("layout")).toString();
+        const auto order = settings.value(QStringLiteral("order")).toString();
+        const auto emphasis = settings.value(QStringLiteral("emphasis")).toString();
+        if (!settings.contains(QStringLiteral("clickAction"))
+            || (layout != QStringLiteral("inline") && layout != QStringLiteral("stacked"))
+            || (order != QStringLiteral("time-first") && order != QStringLiteral("date-first"))
+            || (emphasis != QStringLiteral("equal") && emphasis != QStringLiteral("time")
+                && emphasis != QStringLiteral("date"))) {
+            return false;
+        }
+        keys.append({QStringLiteral("layout"), QStringLiteral("order"), QStringLiteral("emphasis")});
     }
     if (!hasExactKeys(settings, keys))
         return false;

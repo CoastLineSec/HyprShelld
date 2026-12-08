@@ -38,19 +38,25 @@ format. Machine-readable timestamps and durations keep their existing formats.
 ## Customize the Date & Time widget
 
 1. Open **Settings → Bar → Widget order** and choose **Configure** beside **Date & Time**.
-2. Select **Date & time**, **Time only** or **Date only**. On a horizontal bar,
-   the combined face shows the time followed by the date. On a side bar, the
-   clock digits stay upright and the month and day follow your regional order.
-3. For a face with a date, choose **Short**, **Long** or **Custom**. A custom
+2. Select **Date & time**, **Time only** or **Date only**. For the combined
+   face, choose **Side by side** or **Stacked** and use **Order** to put the
+   time or date first. On left and right bars both parts stay upright, with
+   the first part at the top. The compact date follows your regional month
+   and day order.
+3. For a stacked face, choose **Equal size**, **Larger time** or **Larger
+   date** under **Text emphasis**. For a small date above a larger clock,
+   place the date first and choose **Larger time**. Swapping the order keeps
+   the emphasis on the same part.
+4. For a face with a date, choose **Short**, **Long** or **Custom**. A custom
    Qt date pattern such as `yyyy-MM-dd` shows a year, month and day. The date
    format applies on horizontal bars. Side bars always use the compact date.
-4. Under **Click opens**, choose **Calendar** or **Time settings**. Each face
+5. Under **Click opens**, choose **Calendar** or **Time settings**. Each face
    supports either action. Check the preview and save.
 
-A new installation starts with a combined face in the center that opens the
-calendar. On upgrade, each existing clock keeps its face, date format, position,
-visibility and direct Time settings action. Hover over the clock for the full
-date and time.
+A new installation starts with a centered, combined clock that opens the
+calendar. A horizontal bar shows the time followed by the date on one line.
+Upgrading preserves each clock's saved face, date format, position, visibility
+and click action. Hover over the clock for the full date and time.
 
 ## Browse the month from the bar
 

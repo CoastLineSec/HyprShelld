@@ -17,7 +17,7 @@ Switcher** is enabled here, but its labels, icons, and scrolling behavior live
 under **Bar → Workspaces**. When the component is off, that card remains
 visible with its values, but its controls and Reset are unavailable.
 
-Enable **Date & Time** in **Bar Widgets**. Choose its face, date format and click action in
+Enable **Date & Time** in **Bar Widgets**. Choose its face, layout, date format and click action in
 **Settings → Bar → Widget order → Configure**. The hour format, region and
 **Show seconds** live in **Settings → Time** and also apply to lock and login
 clocks. [Date & Time widget](time.md#customize-the-date--time-widget)

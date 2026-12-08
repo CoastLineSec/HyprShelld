@@ -26,9 +26,11 @@ placement. The bar itself does not take keyboard focus: use the pointer or
 your configured [Hyprland shortcuts](keyboard-shortcuts.md) for desktop actions.
 
 In **Widget order**, choose **Configure** beside Date & Time to set the face,
-date format and click action for that clock. New clocks on a fresh installation
-open a month calendar on the display you click. Existing clocks keep their
-direct Time settings action when upgraded. Choose **Calendar** under **Click
+date format and click action for that clock. A combined clock can display the
+time and date in either order, side by side or stacked. A stacked clock can
+emphasize either part. New clocks on a fresh installation open a month calendar
+on the display you click. Existing clocks keep their saved click action on
+upgrade. Choose **Calendar** under **Click
 opens** to use the month view on any face.
 
 The calendar detaches from a standalone bar and clears a revealed dock. In a

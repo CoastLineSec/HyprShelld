@@ -157,6 +157,15 @@ private slots:
             << QJsonObject{{QStringLiteral("displayMode"), QStringLiteral("date")},
                            {QStringLiteral("dateStyle"), QStringLiteral("custom")},
                            {QStringLiteral("customDateFormat"), QStringLiteral("ddd d MMM")}};
+        const auto monthDigest = QStringLiteral(
+            "08ad7603de4cdbe47582db71c3fd7546e16c2c6366e2f8f53d8bd311c1e3df21");
+        QJsonObject monthFace{{QStringLiteral("displayMode"), QStringLiteral("time")},
+                              {QStringLiteral("dateStyle"), QStringLiteral("custom")},
+                              {QStringLiteral("customDateFormat"), QStringLiteral("dddd d MMMM")},
+                              {QStringLiteral("clickAction"), QStringLiteral("calendar")}};
+        QTest::newRow("month-calendar-click") << monthDigest << monthFace;
+        monthFace.insert(QStringLiteral("clickAction"), QStringLiteral("time-settings"));
+        QTest::newRow("month-time-settings-click") << monthDigest << monthFace;
     }
 
     void existingClocksKeepTheirClickActionAndPlacement()
@@ -188,8 +197,14 @@ private slots:
         for (const auto &id : {timeInstanceId, extraId}) {
             if (savedFace.isEmpty())
                 expected.instances[id].settings = Components::legacyTimeSettings();
-            else
-                expected.instances[id].settings.insert(QStringLiteral("clickAction"), QStringLiteral("time-settings"));
+            else {
+                auto &settings = expected.instances[id].settings;
+                if (!settings.contains(QStringLiteral("clickAction")))
+                    settings.insert(QStringLiteral("clickAction"), QStringLiteral("time-settings"));
+                settings.insert(QStringLiteral("layout"), QStringLiteral("inline"));
+                settings.insert(QStringLiteral("order"), QStringLiteral("time-first"));
+                settings.insert(QStringLiteral("emphasis"), QStringLiteral("equal"));
+            }
         }
         ComponentStore store(paths);
         const auto loaded = store.load(catalog());
@@ -198,6 +213,64 @@ private slots:
         QCOMPARE(store.load(catalog()).state, expected);
         QCOMPARE(Tests::readBytes(paths.activeFile), Components::serializeComponentConfiguration(expected));
         QCOMPARE(Tests::readBytes(paths.recoveryFile), Tests::readBytes(paths.activeFile));
+    }
+
+    void sparseClocksKeepTheirHistoricalSchemaDefaults_data()
+    {
+        QTest::addColumn<QString>("digest");
+        QTest::addColumn<QString>("defaultAction");
+        QTest::newRow("date-and-time") << QStringLiteral(
+            "3e1b5796578250455d37940577fef60e7761030d6a4114fff365aa225d4beea8") << QStringLiteral("time-settings");
+        QTest::newRow("month-popout") << QStringLiteral(
+            "08ad7603de4cdbe47582db71c3fd7546e16c2c6366e2f8f53d8bd311c1e3df21") << QStringLiteral("calendar");
+    }
+
+    void sparseClocksKeepTheirHistoricalSchemaDefaults()
+    {
+        QFETCH(QString, digest);
+        QFETCH(QString, defaultAction);
+        QTemporaryDir directory;
+        const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
+        auto previous = protectedDefaultConfiguration();
+        previous.components[timeId].packageDigest = digest;
+        previous.instances[timeInstanceId].settings = {};
+        const auto extraId = QStringLiteral("ffffffff-3791-4bf1-87bf-46e66a554245");
+        previous.instances.insert(extraId, previous.instances[timeInstanceId]);
+        previous.instances[extraId].settings = {{QStringLiteral("dateStyle"), QStringLiteral("long")}};
+        previous.bars[mainLayoutId].end.append(extraId);
+        QVERIFY(Tests::writeBytes(paths.activeFile, Components::serializeComponentConfiguration(previous)));
+
+        ComponentStore store(paths);
+        const auto loaded = store.load(catalog());
+        QVERIFY2(loaded.writable, qPrintable(loaded.error));
+        auto expected = Components::timeDefaultSettings();
+        expected.insert(QStringLiteral("clickAction"), defaultAction);
+        QCOMPARE(expected.value(QStringLiteral("displayMode")).toString(), QStringLiteral("date-time"));
+        QCOMPARE(loaded.state.instances.value(timeInstanceId).settings, expected);
+        expected.insert(QStringLiteral("dateStyle"), QStringLiteral("long"));
+        QCOMPARE(loaded.state.instances.value(extraId).settings, expected);
+    }
+
+    void unrecognizedMonthSettingsPreserveAllInstances()
+    {
+        QTemporaryDir directory;
+        const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
+        auto previous = protectedDefaultConfiguration();
+        previous.components[timeId].packageDigest = QStringLiteral(
+            "08ad7603de4cdbe47582db71c3fd7546e16c2c6366e2f8f53d8bd311c1e3df21");
+        previous.instances[timeInstanceId].settings = {{QStringLiteral("clickAction"), QStringLiteral("calendar")}};
+        const auto extraId = QStringLiteral("ffffffff-3791-4bf1-87bf-46e66a554245");
+        previous.instances.insert(extraId, previous.instances[timeInstanceId]);
+        previous.instances[extraId].settings.insert(QStringLiteral("clickAction"), QStringLiteral("unknown"));
+        previous.bars[mainLayoutId].end.append(extraId);
+        const auto bytes = Components::serializeComponentConfiguration(previous);
+        QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
+
+        ComponentStore store(paths);
+        const auto loaded = store.load(catalog());
+        QVERIFY2(loaded.writable, qPrintable(loaded.error));
+        QCOMPARE(loaded.state, previous);
+        QCOMPARE(Tests::readBytes(paths.activeFile), bytes);
     }
 
     void sharedSecondsReadPrecedesNarrowComponentRetirement()
