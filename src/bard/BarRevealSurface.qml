@@ -9,7 +9,7 @@ PanelWindow { // qmllint disable uncreatable-type
     id: root
 
     required property BarSurface bar
-    visible: bar.wantsHidden
+    visible: !bar.fullscreen && bar.wantsHidden
     onVisibleChanged: { if (!visible && bar) bar.setEdgeHovered(false); }
     screen: bar.modelData
     color: "transparent"

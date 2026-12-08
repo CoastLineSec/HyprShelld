@@ -8,7 +8,7 @@ FocusScope {
 
     property string barEdge: "top"
     property string dockEdge: "bottom"
-    readonly property bool oppositeDock: hasDock && FrameGeometry.relativeEdge(barEdge, dockEdge) === "bottom"
+    property bool dockAttached: false
     readonly property int alongExtent: FrameGeometry.vertical(barEdge) ? preferredPanelHeight : preferredPanelWidth
     readonly property int inwardExtent: FrameGeometry.vertical(barEdge) ? preferredPanelWidth : preferredPanelHeight
     required property real anchorX
@@ -26,6 +26,9 @@ FocusScope {
     property bool hasDock: false
     property DockGeometry dockGeometry: FrameGeometry.defaultDock
     property int dockWidth: dockGeometry.bodySize
+    readonly property var opening: Outline.openingMetrics(width, height, barEdgeY, railThickness, innerRadius,
+        hasDock ? FrameGeometry.relativeEdge(barEdge, dockEdge) : "", dockAttached, dockWidth, dockGeometry.bodySize,
+        FrameGeometry.dockShoulderRadius)
     property Component contentComponent: Component {
         WidgetPopoutSample { onDismissRequested: root.dismissRequested() }
     }
@@ -52,11 +55,9 @@ FocusScope {
         property real progress: 0
         readonly property rect area: {
             if (root.cornerAttached)
-                return Outline.cornerArea(root.width, root.height, root.barEdgeY, root.railThickness,
-                    root.innerRadius, root.oppositeDock ? root.dockWidth : 0, root.oppositeDock ? root.dockGeometry.bodySize : 0, FrameGeometry.dockShoulderRadius, root.alongExtent);
+                return Outline.cornerArea(root.opening, root.alongExtent, root.innerRadius);
             if (root.connectedFrame)
-                return Outline.popoutArea(root.width, root.height, root.barEdgeY, root.railThickness,
-                    root.innerRadius, root.oppositeDock ? root.dockWidth : 0, root.oppositeDock ? root.dockGeometry.bodySize : 0, FrameGeometry.dockShoulderRadius);
+                return Outline.popoutArea(root.opening);
             const top = Math.max(0, Math.min(Math.floor(root.height), Math.round(root.barEdgeY)));
             return Qt.rect(0, top, Math.max(0, Math.floor(root.width)), Math.max(0, Math.floor(root.height) - top));
         }
@@ -65,7 +66,7 @@ FocusScope {
         readonly property real gap: root.connectedFrame ? 0 : Math.min(8, Math.floor(area.height / 4))
         // When a second row is needed, share limited height as the banner opens.
         readonly property real bannerRoom: root.connectedFrame && (root.attachment === root.bannerSide
-            || Outline.needsSecondRow(root.width, root.railThickness, root.innerRadius, root.anchorX,
+            || Outline.needsSecondRow(root.opening, root.innerRadius, root.anchorX,
                 root.attachment, root.bannerSide, root.alongExtent))
             ? root.bannerProgress : 0
         readonly property real usableHeight: Math.max(0, area.height - gap)

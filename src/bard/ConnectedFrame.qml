@@ -29,8 +29,9 @@ Scope {
     function reservation(edge: string): int {
         if (edge === barEdge)
             return Math.max(barHeight, railThickness);
-        if (edge === dockEdge && hasDock && ConfigClient.dockVisibilityMode === "always")
-            return railThickness + dockGeometry.bodySize;
+        if (edge === dockEdge)
+            return FrameGeometry.frameDockReservation(railThickness, dockGeometry.bodySize,
+                hasDock, sourceBar.maximized, ConfigClient.dockVisibilityMode);
         return railThickness;
     }
 
@@ -60,6 +61,7 @@ Scope {
 
     PanelWindow { // qmllint disable uncreatable-type
         id: frame
+        visible: !root.sourceBar.fullscreen
 
         screen: root.sourceBar.modelData
         color: "transparent"
@@ -127,6 +129,7 @@ Scope {
             anchors.fill: parent
             barHeight: root.barHeight
             hasDock: root.hasDock
+            dockAttached: root.sourceBar.maximized
             dockWidth: root.dockWidth
             dockGeometry: root.dockGeometry
             railThickness: root.railThickness
@@ -145,6 +148,7 @@ Scope {
             railThickness: root.railThickness
             innerRadius: root.innerRadius
             hasDock: root.hasDock
+            dockAttached: root.sourceBar.maximized
             dockWidth: root.dockWidth
             dockGeometry: root.dockGeometry
             popout: frame.popout
@@ -190,6 +194,7 @@ Scope {
                 railThickness: root.railThickness
                 innerRadius: root.innerRadius
                 hasDock: root.hasDock
+                dockAttached: root.sourceBar.maximized
                 dockWidth: root.dockWidth
                 dockGeometry: root.dockGeometry
                 anchorX: root.sourceBar.popoutAnchor.x + root.sourceBar.popoutAnchor.width / 2

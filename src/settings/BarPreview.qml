@@ -18,9 +18,10 @@ Control {
     property bool connectedFrameEnabled: false
     property bool barVisible: true
     property string standaloneBarVisibilityMode: "always"
-    readonly property bool barReservesSpace: barVisible && (connectedFrameEnabled || standaloneBarVisibilityMode === "always")
-    readonly property bool barWouldHide: barVisible && !connectedFrameEnabled
-        && (standaloneBarVisibilityMode === "auto-hide" || (standaloneBarVisibilityMode === "dodge" && maximizedWindow))
+    property bool floatingWindowOverBar: false
+    readonly property bool barReservesSpace: barVisible && (connectedFrameEnabled || maximizedWindow || standaloneBarVisibilityMode === "always")
+    readonly property bool barWouldHide: barVisible && !connectedFrameEnabled && !maximizedWindow
+        && (standaloneBarVisibilityMode === "auto-hide" || (standaloneBarVisibilityMode === "dodge" && floatingWindowOverBar))
     property bool previewBarRevealed: false
     readonly property bool barShown: barVisible && (!barWouldHide || previewBarRevealed
         || sampleOpen || samplePopout.progress > 0)
@@ -390,10 +391,9 @@ Control {
 
             Item {
                 anchors.fill: parent
-                // The floating example sits clear of the dodging bar. Maximizing it
-                // then demonstrates an overlap without changing the reserved work area.
+                // Keep the floating sample clear until the user moves it to the edge.
                 readonly property real clearance: root.barVisible && !root.connectedFrameEnabled
-                    && root.standaloneBarVisibilityMode === "dodge" && !root.maximizedWindow
+                    && root.standaloneBarVisibilityMode === "dodge" && !root.maximizedWindow && !root.floatingWindowOverBar
                     ? barFrame.margin + previewBar.implicitHeight * barFrame.scale : 0
                 anchors.topMargin: root.barEdge === "top" ? clearance : 0
                 anchors.bottomMargin: root.barEdge === "bottom" ? clearance : 0
@@ -405,14 +405,18 @@ Control {
                     id: primaryWindow
                     objectName: "previewPrimaryWindow"
 
-                    x: root.maximizedWindow ? edgePreview.leftInset : Math.max(34, edgePreview.leftInset)
-                    y: edgePreview.topInset + (root.maximizedWindow ? 1 : 26)
+                    x: root.maximizedWindow ? edgePreview.leftInset
+                        : root.floatingWindowOverBar && root.verticalBar
+                            ? (root.barEdge === "left" ? 0 : parent.width - width) : Math.max(34, edgePreview.leftInset)
+                    y: root.maximizedWindow ? edgePreview.topInset + 1
+                        : root.floatingWindowOverBar && !root.verticalBar
+                            ? (root.barEdge === "top" ? 0 : parent.height - height) : edgePreview.topInset + 26
                     width: root.maximizedWindow
                         ? Math.max(0, parent.width - edgePreview.leftInset - edgePreview.rightInset)
                         : Math.max(120, parent.width * 0.55)
                     height: root.maximizedWindow
                         ? Math.max(0, parent.height - y - edgePreview.bottomInset)
-                        : Math.max(54, parent.height - y - 22 - edgePreview.bottomInset)
+                        : Math.max(54, parent.height - edgePreview.topInset - 48 - edgePreview.bottomInset)
                     radius: root.maximizedWindow ? 0 : 10
                     color: Qt.rgba(
                         root.palette.base.r,
@@ -599,6 +603,7 @@ Control {
                 barEdge: root.barEdge
                 dockEdge: root.dockEdge
                 visibilityMode: root.visibilityMode
+                maximized: root.maximizedWindow
                 windowOverlaps: root.maximizedWindow
                 barReservation: root.barReservesSpace ? barFrame.margin + previewBar.implicitHeight * barFrame.scale
                     + (root.attachedToTopEdge ? 0 : root.renderedInnerSpacing) : 0
@@ -631,6 +636,7 @@ Control {
                     railThickness: root.railThickness
                     innerRadius: root.innerRadius
                     hasDock: edgePreview.dockShown
+                    dockAttached: root.maximizedWindow
                     dockWidth: edgePreview.dockLength
                     dockGeometry: edgePreview.dockGeometry
                     popout: samplePopout
@@ -664,6 +670,7 @@ Control {
                     railThickness: root.railThickness
                     innerRadius: root.innerRadius
                     hasDock: edgePreview.dockShown
+                    dockAttached: root.maximizedWindow
                     dockWidth: edgePreview.dockLength
                     dockGeometry: edgePreview.dockGeometry
                     barEdgeY: previewBar.implicitHeight

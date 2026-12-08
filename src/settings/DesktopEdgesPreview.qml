@@ -13,6 +13,7 @@ Item {
     property real barReservation: 0
     property string visibilityMode: "always"
     property bool windowOverlaps: false
+    property bool maximized: false
     readonly property bool dockShown: dockVisible && (visibilityMode === "always" || reveal.hovered
         || (visibilityMode === "dodge" && !windowOverlaps))
     property var dockPins: []
@@ -32,17 +33,18 @@ Item {
     required property int borderWidth
     required property int cornerRadius
 
-    readonly property real alongBar: !connectedFrame && verticalDock !== FrameGeometry.vertical(barEdge)
-        ? barReservation : 0
+    readonly property real alongBar: (maximized || !connectedFrame) && verticalDock !== FrameGeometry.vertical(barEdge)
+        ? (connectedFrame ? Math.max(sideInset, barReservation) : barReservation) : 0
     readonly property real availableLength: Math.max(0, (verticalDock ? height : width) - alongBar)
     readonly property real startInset: barEdge === "top" || barEdge === "left" ? alongBar : 0
     readonly property int dockLength: dockGeometry.visibleLength(dockPins.length + 1,
         desktopScale > 0 ? availableLength / desktopScale : 0,
         connectedFrame ? FrameGeometry.dockLengthInset(railThickness, renderedBarHeight, barEdge, dockEdge) : 8)
     readonly property real sideInset: connectedFrame ? railThickness * desktopScale : 0
-    readonly property real dockMargin: (connectedFrame ? railThickness : 8) * desktopScale
-    readonly property real dockReservation: dockVisible && visibilityMode === "always"
-        ? dockGeometry.bodySize * desktopScale + dockMargin : 0
+    readonly property real dockMargin: maximized ? 0 : (connectedFrame ? railThickness : 8) * desktopScale
+    readonly property real dockReservation: connectedFrame
+        ? FrameGeometry.frameDockReservation(railThickness, dockGeometry.bodySize, dockShown, maximized, visibilityMode) * desktopScale
+        : dockShown && (maximized || visibilityMode === "always") ? dockGeometry.bodySize * desktopScale + dockMargin : 0
     function inset(edge: string): real {
         return Math.max(sideInset, edge === barEdge ? barReservation : 0, edge === dockEdge ? dockReservation : 0);
     }
@@ -66,6 +68,7 @@ Item {
         barEdge: root.barEdge
         dockEdge: root.dockEdge
         hasDock: root.dockShown
+        dockAttached: root.maximized
         dockWidth: root.dockLength
         dockGeometry: root.dockGeometry
         scale: root.desktopScale
@@ -81,14 +84,15 @@ Item {
         y: !root.verticalDock ? (root.dockEdge === "top" ? root.dockMargin : parent.height - height - root.dockMargin)
             : root.startInset + (root.availableLength - height) / 2
         visible: root.dockShown
-        width: (root.verticalDock ? root.dockGeometry.bodySize : root.dockLength) * root.desktopScale
-        height: (root.verticalDock ? root.dockLength : root.dockGeometry.bodySize) * root.desktopScale
-        radius: root.connectedFrame ? 0 : Math.min(root.dockGeometry.bodySize / 2, root.cornerRadius) * root.desktopScale
-        color: root.connectedFrame ? "transparent" : ShellTheme.floating
+        readonly property real along: root.maximized ? root.availableLength : root.dockLength * root.desktopScale
+        width: root.verticalDock ? root.dockGeometry.bodySize * root.desktopScale : along
+        height: root.verticalDock ? along : root.dockGeometry.bodySize * root.desktopScale
+        radius: root.connectedFrame || root.maximized ? 0 : Math.min(root.dockGeometry.bodySize / 2, root.cornerRadius) * root.desktopScale
+        color: root.connectedFrame ? (root.maximized ? FrameGeometry.surfaceColor : "transparent") : ShellTheme.floating
         border.width: root.connectedFrame ? 0 : root.borderWidth * root.desktopScale
         border.color: ShellTheme.shellBorder
         Rectangle {
-            visible: root.connectedFrame
+            visible: root.connectedFrame && !root.maximized
             anchors.centerIn: parent
             readonly property real trim: (root.dockGeometry.bodySize - root.dockGeometry.cutoutSize - 4) * root.desktopScale
             width: parent.width - trim
@@ -98,8 +102,10 @@ Item {
         }
         Grid {
             columns: root.verticalDock ? 1 : root.dockPins.length + 1
-            x: root.dockGeometry.padding * root.desktopScale
-            y: root.dockGeometry.padding * root.desktopScale
+            x: root.maximized && !root.verticalDock ? Math.max(root.dockGeometry.padding * root.desktopScale, (dock.width - width) / 2)
+                : root.dockGeometry.padding * root.desktopScale
+            y: root.maximized && root.verticalDock ? Math.max(root.dockGeometry.padding * root.desktopScale, (dock.height - height) / 2)
+                : root.dockGeometry.padding * root.desktopScale
             spacing: root.dockGeometry.itemSpacing * root.desktopScale
 
             Text {

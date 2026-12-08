@@ -141,8 +141,9 @@ display containing Settings.
 - **Hide on overlap** keeps the dock visible until a window on that monitor
   overlaps its edge. Move the pointer there to reveal the dock over the window.
 
-The two hiding modes let windows use the dock's space. An open app menu keeps
-the dock reachable until you dismiss it.
+On ordinary workspaces both hiding modes let windows use the dock's space. With a maximized window, the dock stretches from end to end on its selected edge. Its icons stay centered. **Auto-hide** and **Hide on overlap** reveal the dock when you move to that edge. The maximized window shrinks by the space the dock needs, then grows back when the dock hides. An open app menu keeps it visible. The **Maximized** switch in the Dock or Frame preview demonstrates the change.
+
+A true fullscreen window takes over its display. Other displays keep their own layout.
 
 ### Change dock icon size
 

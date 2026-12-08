@@ -398,15 +398,31 @@ Page {
                     }
                 }
 
-                CheckBox {
-                    id: revealBar
-                    objectName: "previewRevealBar"
-                    visible: barPreview.barWouldHide
+                RowLayout {
                     Layout.alignment: Qt.AlignRight
-                    implicitHeight: Math.max(44, implicitBackgroundHeight,
-                        implicitContentHeight + topPadding + bottomPadding)
-                    text: qsTr("Reveal bar")
-                    Accessible.name: qsTr("Reveal the bar in the preview")
+                    readonly property bool canMoveWindow: barPreview.barVisible && !barPreview.connectedFrameEnabled
+                        && !root.previewMaximized && barPreview.standaloneBarVisibilityMode === "dodge"
+                    id: previewInteractions
+                    visible: canMoveWindow || barPreview.barWouldHide
+
+                    CheckBox {
+                        id: moveWindow
+                        objectName: "previewWindowOverBar"
+                        visible: previewInteractions.canMoveWindow
+                        text: qsTr("Overlap bar")
+                        Accessible.name: qsTr("Move the preview window across the bar")
+                        implicitHeight: Math.max(44, implicitBackgroundHeight,
+                            implicitContentHeight + topPadding + bottomPadding)
+                    }
+                    CheckBox {
+                        id: revealBar
+                        objectName: "previewRevealBar"
+                        visible: barPreview.barWouldHide
+                        implicitHeight: Math.max(44, implicitBackgroundHeight,
+                            implicitContentHeight + topPadding + bottomPadding)
+                        text: qsTr("Reveal bar")
+                        Accessible.name: qsTr("Reveal the bar in the preview")
+                    }
                 }
 
                 BarPreview {
@@ -420,6 +436,7 @@ Page {
                     barHeight: heightControl.previewValue
                     standaloneBarVisibilityMode: root.coreServiceAvailable && root.barVisibilitySupported
                         ? root.standaloneBarVisibilityMode : "always"
+                    floatingWindowOverBar: previewInteractions.canMoveWindow && moveWindow.checked
                     previewBarRevealed: revealBar.checked
                     shellBorderEnabled: root.borderDraftEnabled
                     shellBorderWidth: root.borderDraftWidth
@@ -817,9 +834,9 @@ Page {
                                 if (root.coreServiceAvailable && !root.barVisibilitySupported)
                                     return qsTr("Update the configuration service to change bar visibility.");
                                 if (savedValue === "dodge")
-                                    return qsTr("Hide when a window overlaps the bar on this display. Move the pointer to the edge to reveal it.");
+                                    return qsTr("Hide when a window overlaps this bar. Move to the edge to reveal it. A maximized window keeps the bar attached.");
                                 if (savedValue === "auto-hide")
-                                    return qsTr("Move the pointer to the bar edge to reveal it. An open bar panel keeps it visible.");
+                                    return qsTr("Move to the edge to reveal the bar. It stays visible with an open panel or a maximized window.");
                                 return qsTr("Reserve space for the standalone bar.");
                             }
                             errorText: root.standaloneBarVisibilityModeError
@@ -871,7 +888,7 @@ Page {
                             Layout.fillWidth: true
                             text: root.coreServiceAvailable && !root.barAttachmentModeSupported
                                 ? qsTr("Update the configuration service to change bar attachment.")
-                                : qsTr("Automatic attaches the bar when a window is maximized on its display. Always attached keeps it against the top edge.")
+                                : qsTr("Automatic attaches the bar when a window is maximized on its display. Always attached keeps it against its chosen edge.")
                             color: root.palette.placeholderText
                             font.pixelSize: 13
                             wrapMode: Text.Wrap

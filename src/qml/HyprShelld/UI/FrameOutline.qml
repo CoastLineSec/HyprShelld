@@ -11,7 +11,7 @@ Shape {
     property string dockEdge: "bottom"
     readonly property real along: FrameGeometry.vertical(barEdge) ? height : width
     readonly property real inward: FrameGeometry.vertical(barEdge) ? width : height
-    readonly property bool oppositeDock: hasDock && FrameGeometry.relativeEdge(barEdge, dockEdge) === "bottom"
+    property bool dockAttached: false
     required property int barHeight
     required property bool hasDock
     property DockGeometry dockGeometry: FrameGeometry.defaultDock
@@ -25,7 +25,8 @@ Shape {
     readonly property rect widgetRect: popout?.connectedFrame ? popout.panelRect : Qt.rect(0, 0, 0, 0)
     readonly property rect bannerRect: banner?.panelRect ?? Qt.rect(0, 0, 0, 0)
     readonly property var opening: Outline.openingMetrics(along, inward, barHeight, railThickness, innerRadius,
-        oppositeDock ? dockWidth : 0, oppositeDock ? root.dockGeometry.bodySize : 0, FrameGeometry.dockShoulderRadius)
+        hasDock ? FrameGeometry.relativeEdge(barEdge, dockEdge) : "", dockAttached, dockWidth, dockGeometry.bodySize,
+        FrameGeometry.dockShoulderRadius)
     readonly property var leftPanel: Outline.cornerPanel(widgetRect, widgetSide, bannerRect,
         banner?.attachment, "left", opening)
     readonly property var rightPanel: Outline.cornerPanel(widgetRect, widgetSide, bannerRect,
@@ -42,9 +43,7 @@ Shape {
         strokeWidth: -1
         PathSvg {
             path: Outline.onEdge(Outline.path(root.along, root.inward, root.barHeight,
-                root.railThickness, root.innerRadius,
-                root.oppositeDock ? root.dockWidth : 0, root.oppositeDock ? root.dockGeometry.bodySize : 0,
-                FrameGeometry.dockShoulderRadius, FrameGeometry.dockCrestRadius, root.dockGeometry.cutoutSize,
+                root.opening, root.innerRadius, FrameGeometry.dockCrestRadius, root.dockGeometry.cutoutSize,
                 root.widgetSide === "center" ? root.widgetRect : null,
                 root.popout?.shoulderRadius ?? 0, root.popout?.bottomRadius ?? 0, root.leftPanel, root.rightPanel,
                 root.widgetRect, root.banner?.belowOtherSlot ? root.bannerRect : null), root.barEdge, root.width, root.height)
@@ -56,7 +55,7 @@ Shape {
         fillRule: ShapePath.OddEvenFill
         strokeWidth: -1
         PathSvg {
-            path: root.hasDock && !root.oppositeDock && root.barEdge !== root.dockEdge
+            path: root.hasDock && !root.dockAttached && FrameGeometry.vertical(root.barEdge) !== FrameGeometry.vertical(root.dockEdge)
                 ? Outline.dockJoin(root.width, root.height, root.dockEdge, root.railThickness,
                     root.dockWidth, root.dockGeometry.bodySize, FrameGeometry.dockShoulderRadius,
                     FrameGeometry.dockCrestRadius, root.dockGeometry.cutoutSize) : ""

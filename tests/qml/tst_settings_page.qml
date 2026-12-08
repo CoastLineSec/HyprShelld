@@ -4011,6 +4011,48 @@ TestCase {
         compare(requests, [true, true]);
     }
 
+    function test_maximizedDockPreviewReflowsClient_data() {
+        const rows = [];
+        for (const edge of ["top", "bottom", "left", "right"]) {
+            for (const frame of [false, true])
+                rows.push({tag: edge + (frame ? "-frame" : "-standalone"), edge, frame});
+        }
+        return rows;
+    }
+
+    function test_maximizedDockPreviewReflowsClient(data) {
+        const window = createTemporaryObject(dockPageComponent, this);
+        const page = window.page;
+        page.dockEnabled = true;
+        page.connectedFrameEnabled = data.frame;
+        page.connectedFrameBarEdge = page.standaloneBarEdge = data.edge === "top" ? "left" : "top";
+        page.connectedFrameDockEdge = page.standaloneDockEdge = data.edge;
+        page.dockVisibilityMode = "auto-hide";
+        const viewport = findChild(page, "frameLayoutDesktopPreview");
+        const dock = findChild(page, "dockPreviewSurface");
+        const client = findChild(page, "layoutPreviewMaximizedClient");
+        const button = findChild(page, "layoutPreviewMaximized");
+        mouseClick(button);
+        verify(client.visible);
+        mouseMove(viewport, viewport.width / 2, viewport.height / 2);
+        tryVerify(() => !dock.visible);
+        const vertical = data.edge === "left" || data.edge === "right";
+        const free = vertical ? client.width : client.height;
+        const axis = vertical ? dock.y + dock.height / 2 : dock.x + dock.width / 2;
+        const x = vertical ? (data.edge === "left" ? 1 : viewport.width - 2) : axis;
+        const y = vertical ? axis : (data.edge === "top" ? 1 : viewport.height - 2);
+        mouseMove(viewport, x, y);
+        tryVerify(() => dock.visible);
+        const edges = dock.parent;
+        compare(vertical ? dock.height : dock.width, edges.availableLength);
+        compare(vertical ? dock.width : dock.height, edges.dockGeometry.bodySize * edges.desktopScale);
+        const delta = Math.max(0, edges.dockGeometry.bodySize * edges.desktopScale - edges.sideInset);
+        fuzzyCompare(free - (vertical ? client.width : client.height), delta, 0.01);
+        mouseMove(viewport, viewport.width / 2, viewport.height / 2);
+        tryVerify(() => !dock.visible);
+        fuzzyCompare(vertical ? client.width : client.height, free, 0.01);
+    }
+
     function test_dockIconSizePreviewsWithoutSavingUntilRelease() {
         const window = createTemporaryObject(dockPageComponent, this);
         window.height = 720;
@@ -4960,9 +5002,11 @@ TestCase {
         const layout = dock.parent;
         page.dockVisibilityMode = "auto-hide";
         tryVerify(() => !dock.visible);
-        compare(layout.dockReservation, 0);
+        const remainingInset = data.framed ? page.railThickness * layout.desktopScale : 0;
+        compare(layout.inset(data.edge), remainingInset);
         page.dockVisibilityMode = "dodge";
-        verify(dock.visible && layout.dockReservation === 0);
+        verify(dock.visible);
+        compare(layout.inset(data.edge), remainingInset);
     }
 
     function test_barPreviewUsesDockEdgeOnStandaloneMonitor() {
@@ -6282,9 +6326,9 @@ TestCase {
         tryCompare(preview, "barShown", true);
         verify(barFrame.visible);
         compare(edges.barReservation, 0);
-        // A maximized window extends beneath the revealed bar on every edge.
-        // Sample a solid swatch on the bar so this checks the painted result.
+        // A maximized workspace keeps the bar attached regardless of this preference.
         page.previewMaximized = true;
+        verify(preview.barShown && !reveal.visible && edges.barReservation > 0);
         const swatch = createTemporaryObject(barSwatch, barFrame);
         tryVerify(() => {
             const point = swatch.mapToItem(window.contentItem, swatch.width / 2, swatch.height / 2);
@@ -6327,6 +6371,7 @@ TestCase {
         const application = findChild(page, "previewPrimaryWindow");
         const reveal = findChild(page, "previewRevealBar");
         const edges = findChild(page, "barPreviewEdges");
+        const overlap = findChild(page, "previewWindowOverBar");
         function overlaps() {
             const bar = barFrame.mapToItem(preview, Qt.rect(0, 0, barFrame.width, barFrame.height));
             const client = application.mapToItem(preview, Qt.rect(0, 0, application.width, application.height));
@@ -6336,7 +6381,7 @@ TestCase {
         tryVerify(() => barFrame.visible && application.width > 0 && !overlaps());
         verify(!reveal.visible);
         compare(edges.barReservation, 0);
-        page.previewMaximized = true;
+        mouseClick(overlap);
         tryVerify(() => overlaps() && !barFrame.visible && reveal.visible);
         mouseClick(reveal);
         verify(barFrame.visible);
@@ -6348,7 +6393,13 @@ TestCase {
         verify(barFrame.visible);
         preview.closeSample();
         tryVerify(() => !barFrame.visible);
+        page.previewMaximized = true;
+        tryVerify(() => !overlaps() && barFrame.visible && !reveal.visible && !overlap.visible);
+        verify(edges.barReservation > 0);
         page.previewMaximized = false;
+        tryVerify(() => overlaps() && !barFrame.visible && reveal.visible);
+        verify(waitForPolish(window));
+        mouseClick(overlap);
         tryVerify(() => barFrame.visible && !overlaps());
         compare(edges.barReservation, 0);
         page.previewOutputName = "DP-2";

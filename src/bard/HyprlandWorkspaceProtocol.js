@@ -171,8 +171,12 @@ function dockOutputs(payload) {
         const levels = output.levels === undefined ? output : output.levels;
         if (!isObject(levels))
             return null;
+        // Hyprland may still list a destroyed surface until its next render.
+        // Its pid becomes -1 when the resource disappears. Alpha can also be
+        // zero on a live dock covered by fullscreen, so it cannot identify it.
         if (Object.values(levels).some(rows => Array.isArray(rows)
-                && rows.some(layer => layer && layer.namespace === "hyprshelld:dock"))) {
+                && rows.some(layer => layer && layer.namespace === "hyprshelld:dock"
+                    && layer.pid !== -1 && layer.mapped !== false))) {
             present.push(name);
         }
     }

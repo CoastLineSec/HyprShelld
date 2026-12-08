@@ -11,6 +11,9 @@ PanelWindow { // qmllint disable uncreatable-type
     id: root
 
     property var modelData
+    required property int coveringMode
+    readonly property bool maximized: coveringMode === 1
+    readonly property bool fullscreen: coveringMode === 2
     readonly property bool connectedFrameEnabled: FrameGeometry.appliesToOutput(
         ConfigClient.connectedFrameEnabled, ConfigClient.connectedFrameOutput, modelData?.name ?? "")
     readonly property string edge: connectedFrameEnabled ? ConfigClient.connectedFrameDockEdge : ConfigClient.standaloneDockEdge
@@ -19,12 +22,12 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property bool dynamicVisibility: ConfigClient.dockVisibilityMode !== "always"
     property PanelWindowTracker windowTracker
     readonly property bool wantsHidden: ConfigClient.dockVisibilityMode === "auto-hide"
-        || (ConfigClient.dockVisibilityMode === "dodge" && !!windowTracker?.dockOverlaps(modelData?.name ?? "", edge,
-            dockGeometry.bodySize + edgeMargin, modelData?.width ?? 0, modelData?.height ?? 0))
+        || (ConfigClient.dockVisibilityMode === "dodge" && (maximized || !!windowTracker?.dockOverlaps(
+            modelData?.name ?? "", edge, dockGeometry.bodySize + edgeMargin, modelData?.width ?? 0, modelData?.height ?? 0)))
     property bool edgeHovered: false
     property bool hoverLease: false
     readonly property bool interacting: edgeHovered || bodyHover.hovered || dragArea.pressed || pinMenu?.sourceDock === root
-    visible: !wantsHidden || hoverLease || interacting || tapReveal.running
+    visible: !fullscreen && (!wantsHidden || hoverLease || interacting || tapReveal.running)
     onInteractingChanged: {
         if (interacting) {
             hideDelay.stop();
@@ -42,7 +45,14 @@ PanelWindow { // qmllint disable uncreatable-type
         interval: 260
         onTriggered: { if (!root.interacting) root.hoverLease = false; }
     }
-    readonly property int edgeMargin: root.connectedFrameEnabled ? ConfigClient.frameRailThickness : 8
+    readonly property int edgeMargin: maximized ? 0 : connectedFrameEnabled ? ConfigClient.frameRailThickness : 8
+    readonly property int barThickness: ConfigClient.barHeight
+        + 2 * (ConfigClient.shellBorderEnabled ? ConfigClient.shellBorderWidth : 0)
+    // In a frame Dockd ignores reservations because Bard owns all four edges.
+    // The perpendicular bar owns their shared corner, including its input.
+    readonly property int frameCorner: maximized && connectedFrameEnabled && FrameGeometry.vertical(barEdge) !== vertical
+        ? Math.max(barThickness, ConfigClient.frameRailThickness) : 0
+    readonly property int cornerAtStart: barEdge === "top" || barEdge === "left" ? frameCorner : 0
 
     readonly property DockGeometry dockGeometry: DockGeometry {
         iconSize: ConfigClient.dockIconSize
@@ -55,6 +65,18 @@ PanelWindow { // qmllint disable uncreatable-type
     Component.onDestruction: {
         if (root.pinMenu?.sourceDock === root)
             root.pinMenu.dismiss();
+    }
+    onCoveringModeChanged: {
+        if (pinMenu?.sourceDock === root)
+            pinMenu.dismiss();
+        if (dragArea?.sourceIndex >= 1)
+            dragArea.cancel();
+        if (fullscreen) {
+            edgeHovered = false;
+            hoverLease = false;
+            if (tapReveal) tapReveal.stop();
+            if (hideDelay) hideDelay.stop();
+        }
     }
     onConnectedFrameEnabledChanged: {
         if (root.pinMenu?.sourceDock === root)
@@ -77,8 +99,8 @@ PanelWindow { // qmllint disable uncreatable-type
     }
 
     function visibleLength(span: real): real {
-        const barThickness = ConfigClient.barHeight + 2 * (ConfigClient.shellBorderEnabled ? ConfigClient.shellBorderWidth : 0);
-        const inset = connectedFrameEnabled ? FrameGeometry.dockLengthInset(edgeMargin, barThickness, barEdge, edge) : edgeMargin;
+        const inset = connectedFrameEnabled && !maximized
+            ? FrameGeometry.dockLengthInset(edgeMargin, barThickness, barEdge, edge) : edgeMargin;
         return dockGeometry.visibleLength(applications.items.length, span, inset);
     }
 
@@ -124,8 +146,9 @@ PanelWindow { // qmllint disable uncreatable-type
     anchors { top: root.edge !== "bottom"; bottom: root.edge !== "top"; left: root.edge !== "right"; right: root.edge !== "left" }
     implicitWidth: root.vertical ? dockGeometry.bodySize + edgeMargin : 0
     implicitHeight: root.vertical ? 0 : dockGeometry.bodySize + edgeMargin
-    exclusionMode: root.connectedFrameEnabled ? ExclusionMode.Ignore : root.dynamicVisibility ? ExclusionMode.Normal : ExclusionMode.Auto
-    WlrLayershell.layer: root.dynamicVisibility ? WlrLayer.Overlay : WlrLayer.Top
+    exclusionMode: root.connectedFrameEnabled ? ExclusionMode.Ignore
+        : root.maximized || !root.dynamicVisibility ? ExclusionMode.Auto : ExclusionMode.Normal
+    WlrLayershell.layer: root.maximized || root.dynamicVisibility ? WlrLayer.Overlay : WlrLayer.Top
     WlrLayershell.namespace: "hyprshelld:dock"
     focusable: dragArea.armed
     WlrLayershell.keyboardFocus: dragArea.armed ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
@@ -141,14 +164,18 @@ PanelWindow { // qmllint disable uncreatable-type
     Rectangle {
         id: dock
 
-        readonly property real length: root.visibleLength(root.vertical ? root.height : root.width)
-        x: root.vertical ? (root.edge === "left" ? root.edgeMargin : 0) : Math.round((parent.width - width) / 2)
-        y: root.vertical ? Math.round((parent.height - height) / 2) : (root.edge === "top" ? root.edgeMargin : 0)
+        readonly property real span: root.vertical ? root.height : root.width
+        readonly property real length: root.maximized
+            ? Math.max(0, span - root.frameCorner) : root.visibleLength(span)
+        readonly property real along: root.maximized && root.connectedFrameEnabled ? root.cornerAtStart
+            : Math.round((span - length) / 2)
+        x: root.vertical ? (root.edge === "left" ? root.edgeMargin : 0) : along
+        y: root.vertical ? along : (root.edge === "top" ? root.edgeMargin : 0)
         width: root.vertical ? root.dockGeometry.bodySize : length
         height: root.vertical ? length : root.dockGeometry.bodySize
-        radius: root.connectedFrameEnabled ? FrameGeometry.dockCrestRadius
+        radius: root.maximized ? 0 : root.connectedFrameEnabled ? FrameGeometry.dockCrestRadius
             : Math.min(width / 2, height / 2, ConfigClient.shellBorderRadius)
-        color: root.connectedFrameEnabled ? "transparent" : ShellTheme.floating
+        color: root.connectedFrameEnabled ? (root.maximized ? FrameGeometry.surfaceColor : "transparent") : ShellTheme.floating
         border.width: !root.connectedFrameEnabled && ConfigClient.shellBorderEnabled
             ? ConfigClient.shellBorderWidth : 0
         border.color: ShellTheme.shellBorder
@@ -156,7 +183,7 @@ PanelWindow { // qmllint disable uncreatable-type
         // The frame paints the island and its join. Overlap the aperture slightly
         // so fractional scaling and layer remapping cannot expose the desktop.
         Rectangle {
-            visible: root.connectedFrameEnabled
+            visible: root.connectedFrameEnabled && !root.maximized
             anchors.centerIn: parent
             readonly property int inset: root.dockGeometry.bodySize - root.dockGeometry.cutoutSize - 4
             height: Math.max(0, dock.height - inset)
@@ -169,7 +196,10 @@ PanelWindow { // qmllint disable uncreatable-type
 
         Flickable {
             id: dockViewport
-            anchors.fill: parent
+            anchors.centerIn: parent
+            readonly property real iconLength: Math.min(dock.length, root.dockGeometry.contentLength(root.applications.items.length))
+            width: root.vertical ? parent.width : iconLength
+            height: root.vertical ? iconLength : parent.height
             contentWidth: root.vertical ? width : buttons.width
             contentHeight: root.vertical ? buttons.height : height
             boundsBehavior: Flickable.StopAtBounds

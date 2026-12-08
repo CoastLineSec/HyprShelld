@@ -50,6 +50,14 @@ QtObject {
         return vertical(barEdge) === vertical(dockEdge) ? rail : Math.max(rail, barThickness);
     }
 
+    function frameDockReservation(rail: int, bodySize: int, hasDock: bool, maximized: bool, mode: string): int {
+        if (!hasDock)
+            return rail;
+        if (maximized)
+            return Math.max(rail, bodySize);
+        return mode === "always" ? rail + bodySize : rail;
+    }
+
     function cornerRadii(edge: string, tl: real, tr: real, bl: real, br: real): var {
         if (edge === "bottom")
             return [bl, br, tl, tr];

@@ -6,6 +6,9 @@ set(dock_qml_files
     DockApplicationModel.js
     PanelWindowTracker.qml
     PanelOverlap.js
+    "${PROJECT_SOURCE_DIR}/src/bard/BarRevealInput.qml"
+    "${PROJECT_SOURCE_DIR}/src/bard/HyprlandWorkspaceSource.qml"
+    "${PROJECT_SOURCE_DIR}/src/bard/HyprlandEventStream.qml"
     "${PROJECT_SOURCE_DIR}/src/bard/HyprlandSocketRequest.qml"
     "${PROJECT_SOURCE_DIR}/src/bard/HyprlandWorkspaceProtocol.js"
 )

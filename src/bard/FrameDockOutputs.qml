@@ -12,6 +12,16 @@ Scope {
     property HyprlandSocketRequest activeRequest: null
     property bool refreshPending: false
 
+    function layersChanged(closing: bool) {
+        root.refresh();
+        if (closing) {
+            // closelayer can precede removal from j/layers. Check again over
+            // several compositor frames, coalescing any burst of close events.
+            settle.interval = 80;
+            settle.restart();
+        }
+    }
+
     function refresh() {
         if (!root.socketPath)
             return;
@@ -50,6 +60,17 @@ Scope {
         onTriggered: root.refresh()
     }
 
+    Timer {
+        id: settle
+        onTriggered: {
+            root.refresh();
+            if (interval < 1280 && root.outputs.length > 0) {
+                interval *= 4;
+                restart();
+            }
+        }
+    }
+
     Component {
         id: request
         HyprlandSocketRequest {
@@ -61,5 +82,5 @@ Scope {
     }
 
     onSocketPathChanged: root.refresh()
-    Component.onCompleted: root.refresh()
+    Component.onCompleted: root.layersChanged(true)
 }

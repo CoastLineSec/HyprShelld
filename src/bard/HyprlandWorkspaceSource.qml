@@ -26,7 +26,7 @@ Scope {
         && !retryTimer.running
 
     signal dispatchRequested(string command)
-    signal dockLayersChanged()
+    signal dockLayersChanged(bool closing)
 
     property var _snapshot: WorkspaceProtocol.emptySnapshot()
     property var _urgentAddresses: ({})
@@ -167,7 +167,7 @@ Scope {
         eventReconnectTimer.stop();
         eventLossTimer.stop();
         root._eventReconnectAttempt = 0;
-        root.dockLayersChanged();
+        root.dockLayersChanged(true);
         root._eventGeneration += 1;
         root._refreshQueued = true;
         // The source-level `live` binding updates after this nested signal.
@@ -208,7 +208,7 @@ Scope {
 
     function _handleEventLine(line) {
         if (line === "openlayer>>hyprshelld:dock" || line === "closelayer>>hyprshelld:dock") {
-            root.dockLayersChanged();
+            root.dockLayersChanged(line.startsWith("closelayer>>"));
             return;
         }
         if (String(line || "").length > 256 * 1024) {
