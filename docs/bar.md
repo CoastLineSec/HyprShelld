@@ -280,7 +280,10 @@ forgetting its values. Re-enable the component to edit it again.
 
 If a component cannot restart automatically, one bar temporarily replaces its
 widgets with a failure notice, for up to six seconds or until recovery. The **!**
-badge then remains on every bar while the failure persists.
+badge then remains on every bar while the failure persists. On a narrow side
+bar, the notice uses a shorter service-error message. On a very short bar it
+temporarily hides some labels to make room. The full failure message remains
+available to accessibility tools.
 
 Open Settings to see which component is affected. If the shell health service
 is available, **Restart** requests recovery; the warning clears only after

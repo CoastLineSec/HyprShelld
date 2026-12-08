@@ -97,7 +97,7 @@ Item {
         z: 1
         objectName: "barBackground"
         readonly property real leadingEdge: root.shellDegraded
-            ? healthIndicator.x + healthIndicator.width : brandLabel.x + brandLabel.width
+            ? healthIndicator.x + healthIndicator.width : brandSlot.x + brandSlot.width
         readonly property bool sampleLeft: auxiliaryLoader.active && root.auxiliaryPlacement === "left"
         readonly property bool sampleCenter: auxiliaryLoader.active && root.auxiliaryPlacement === "center"
         readonly property real trailingEdge: sampleLeft || sampleCenter ? screenSlot.x : auxiliaryLoader.x
@@ -129,11 +129,12 @@ Item {
 
             anchors {
                 left: parent.left
-                leftMargin: 18
+                leftMargin: screenSlot.shortFailureRail ? 4 : 18
                 verticalCenter: parent.verticalCenter
             }
 
-            width: 9
+            visible: !screenSlot.shortFailureRail
+            width: screenSlot.shortFailureRail ? 0 : 9
             height: 9
             radius: width / 2
             color: root.configurationAvailable
@@ -226,27 +227,48 @@ Item {
             height: parent.height
         }
 
-        Text {
-            font.family: ShellTheme.fontFamily
-            id: brandLabel
+        Item {
+            id: brandSlot
+            objectName: "barBrandSlot"
 
             anchors {
                 left: statusIndicator.right
-                leftMargin: 10
+                leftMargin: screenSlot.shortFailureRail ? 0 : 10
                 verticalCenter: parent.verticalCenter
             }
+            readonly property real sideSpace: Math.max(0, screenSlot.x - x
+                - (root.shellDegraded ? healthIndicator.width + 8 : 0)
+                - (root.failureNoticeVisible ? 44 : 0) - 6)
+            width: !root.vertical ? brandLabel.implicitWidth
+                : sideSpace >= brandLabel.implicitHeight ? brandLabel.implicitHeight : 0
+            height: parent.height
+            clip: root.vertical
 
-            text: "HyprShelld"
-            color: ShellTheme.onSurface
-            font.pixelSize: 14
-            font.weight: Font.DemiBold
+            Text {
+                id: brandLabel
+                objectName: "barBrandLabel"
+                anchors.centerIn: parent
+                width: root.vertical ? Math.max(0, brandSlot.height - 4) : implicitWidth
+                height: implicitHeight
+                rotation: root.vertical ? -90 : 0
+                text: "HyprShelld"
+                wrapMode: root.vertical ? Text.WrapAnywhere : Text.NoWrap
+                horizontalAlignment: Text.AlignHCenter
+                font.family: ShellTheme.fontFamily
+                color: ShellTheme.onSurface
+                font.pixelSize: root.vertical ? 12 : 14
+                font.weight: Font.DemiBold
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+                Accessible.ignored: root.vertical && brandSlot.width <= 0
 
-            Behavior on color {
-                enabled: root.animationsEnabled
+                Behavior on color {
+                    enabled: root.animationsEnabled
 
-                ColorAnimation {
-                    duration: ShellTheme.transitionDuration
-                    easing.type: Easing.OutCubic
+                    ColorAnimation {
+                        duration: ShellTheme.transitionDuration
+                        easing.type: Easing.OutCubic
+                    }
                 }
             }
         }
@@ -258,8 +280,8 @@ Item {
             visible: root.shellDegraded
 
             anchors {
-                left: brandLabel.right
-                leftMargin: 8
+                left: brandSlot.right
+                leftMargin: screenSlot.shortFailureRail ? 0 : 8
                 verticalCenter: parent.verticalCenter
             }
 
@@ -319,10 +341,17 @@ Item {
             id: failureNotice
 
             objectName: "failureNotice"
-            anchors.centerIn: parent
+            readonly property real sideStart: background.leadingEdge + 6
+            readonly property real sideEnd: screenSlot.x - 6
+            readonly property real sideAvailable: Math.max(0, sideEnd - sideStart)
+            x: root.vertical ? Math.max(sideStart, Math.min((parent.width - width) / 2, sideEnd - width))
+                : (parent.width - width) / 2
+            y: (parent.height - height) / 2
             visible: root.failureNoticeVisible
-            width: Math.min(parent.width * 0.52, noticeLabel.implicitWidth + 28)
-            height: Math.min(28, Math.max(20, parent.height - 6))
+            width: root.vertical ? Math.min(sideAvailable, noticeMeasure.implicitHeight + 12)
+                : Math.min(parent.width * 0.52, noticeLabel.implicitWidth + 28)
+            height: root.vertical ? Math.max(0, parent.height - 2)
+                : Math.min(28, Math.max(20, parent.height - 6))
             radius: height / 2
             color: ShellTheme.errorContainer
             border.color: ShellTheme.errorOutline
@@ -330,7 +359,6 @@ Item {
 
             Behavior on color {
                 enabled: root.animationsEnabled
-
                 ColorAnimation {
                     duration: ShellTheme.transitionDuration
                     easing.type: Easing.OutCubic
@@ -339,7 +367,6 @@ Item {
 
             Behavior on border.color {
                 enabled: root.animationsEnabled
-
                 ColorAnimation {
                     duration: ShellTheme.transitionDuration
                     easing.type: Easing.OutCubic
@@ -351,18 +378,36 @@ Item {
             Accessible.ignored: !visible
 
             Text {
-                font.family: ShellTheme.fontFamily
-                id: noticeLabel
+                id: noticeMeasure
+                visible: false
+                text: noticeLabel.text
+                width: Math.max(0, failureNotice.height - 4)
+                wrapMode: Text.Wrap
+                font: noticeLabel.font
+            }
 
+            FontMetrics {
+                id: noticeMetrics
+                font: noticeLabel.font
+            }
+
+            Text {
+                id: noticeLabel
                 objectName: "failureNoticeLabel"
-                anchors {
-                    fill: parent
-                    leftMargin: 12
-                    rightMargin: 12
-                }
-                text: qsTr("!  %1").arg(root.failureNoticeText)
+                anchors.centerIn: parent
+                width: root.vertical ? Math.max(0, failureNotice.height - 4)
+                    : Math.max(0, failureNotice.width - 24)
+                height: root.vertical ? Math.max(0, failureNotice.width - 8)
+                    : failureNotice.height
+                rotation: root.vertical ? -90 : 0
+                text: screenSlot.shortFailureRail ? qsTr("! Error")
+                    : root.vertical && root.barHeight <= 56 ? qsTr("! Service error")
+                    : qsTr("!  %1").arg(root.failureNoticeText)
+                wrapMode: root.vertical ? Text.Wrap : Text.NoWrap
+                maximumLineCount: root.vertical ? Math.max(1, Math.floor(height / noticeMetrics.lineSpacing)) : 1
                 color: ShellTheme.errorContainerForeground
-                font.pixelSize: 12
+                font.family: ShellTheme.fontFamily
+                font.pixelSize: root.vertical && root.barHeight <= 28 ? 10 : 12
                 font.weight: Font.Medium
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
@@ -389,9 +434,16 @@ Item {
                 rightMargin: 18
                 verticalCenter: parent.verticalCenter
             }
-            width: root.screenName.length === 0 ? 0
-                : root.vertical ? screenLabel.implicitHeight : screenLabel.implicitWidth
+            readonly property real naturalLength: root.vertical ? screenLabel.implicitHeight : screenLabel.implicitWidth
+            // On a very short rail, reserve room for the alert and health marker.
+            // The monitor label returns as soon as the transient notice clears.
+            readonly property bool shortFailureRail: root.vertical && root.failureNoticeVisible
+                && parent.width < 18 + 9 + 10
+                    + (root.shellDegraded ? healthIndicator.width + 8 : 0)
+                    + 18 + naturalLength + 50
+            width: root.screenName.length === 0 || shortFailureRail ? 0 : naturalLength
             height: parent.height
+            visible: !shortFailureRail
 
             FontMetrics {
                 id: screenTextMetrics
