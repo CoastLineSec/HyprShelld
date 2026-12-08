@@ -127,17 +127,14 @@ Control {
         }
     }
 
-    Component {
-        id: previewTimeComponent
-        TimeWidget {
-            vertical: root.verticalBar
-            currentTime: new Date(1991, 8, 17, 15, 42, 8)
-            clockRunning: false
-            showSeconds: root.timeShowSeconds
-            interactive: false
-            keyboardNavigationEnabled: false
-            animationsEnabled: root.animationsEnabled
-        }
+    component PreviewClock: TimeWidget {
+        vertical: root.verticalBar
+        currentTime: new Date(1991, 8, 17, 15, 42, 8)
+        clockRunning: false
+        showSeconds: root.timeShowSeconds
+        interactive: false
+        keyboardNavigationEnabled: false
+        animationsEnabled: root.animationsEnabled
     }
 
     Component {
@@ -150,7 +147,7 @@ Control {
     }
     readonly property var previewFactories: ({
         "launcher": previewLauncher, "workspace-switcher": previewWorkspaceComponent,
-        "time": previewTimeComponent, "notifications": previewNotifications
+        "notifications": previewNotifications
     })
 
     component WidgetRegion: BarWidgetRegion {
@@ -159,18 +156,24 @@ Control {
         required property var factories
         widgetModel: entries.filter(entry => entry.enabled)
         verticalBar: root.verticalBar
-        canShrink: index => region.widgetModel[index]?.factory === "workspace-switcher"
+        canShrink: index => region.widgetModel[index]?.factory === (region.verticalBar ? "workspace-switcher" : "time")
         widgetDelegate: BarWidgetSlot {
             id: widget
             required property int index
             required property var modelData
             objectName: "barPreviewWidget-" + modelData.id
             height: region.height
-            readonly property Component builtin: region.factories[modelData.factory] || null
+            readonly property Component builtin: modelData.factory === "time" ? instanceClock
+                : region.factories[modelData.factory] || null
             uprightOnSide: region.verticalBar && builtin !== null
             sourceComponent: builtin || namedWidget
             onImplicitWidthChanged: region.scheduleLayout()
             onIndexChanged: region.scheduleLayout()
+
+            Component {
+                id: instanceClock
+                PreviewClock { widgetSettings: widget.modelData.settings || ({}) }
+            }
 
             Component {
                 id: namedWidget
@@ -197,7 +200,7 @@ Control {
     }
     Component {
         id: defaultTime
-        BarWidgetSlot { uprightOnSide: root.verticalBar; sourceComponent: previewTimeComponent }
+        BarWidgetSlot { uprightOnSide: root.verticalBar; sourceComponent: Component { PreviewClock {} } }
     }
     Component { id: previewStart; WidgetRegion { entries: root.widgetOrder?.start || []; factories: root.previewFactories } }
     Component { id: previewCenter; WidgetRegion { entries: root.widgetOrder?.center || []; factories: root.previewFactories } }

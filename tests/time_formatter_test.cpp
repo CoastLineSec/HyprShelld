@@ -81,6 +81,29 @@ private slots:
         QCOMPARE(formatter.formatTime(value, true), QStringLiteral("13.07.09"));
     }
 
+    void calendarDateAndLocaleOrder()
+    {
+        const auto instant = QDateTime(QDate(2028, 3, 1), QTime(0, 5), QTimeZone::UTC);
+        const auto evening = instant.toTimeZone(QTimeZone("America/New_York"));
+        QCOMPARE(evening.date(), QDate(2028, 2, 29));
+
+        TimeFormatter formatter;
+        formatter.setLocaleName(QStringLiteral("en_US"));
+        const QLocale american(QStringLiteral("en_US"));
+        QCOMPARE(formatter.formatDate(evening, QStringLiteral("long")), american.toString(evening.date(), QLocale::LongFormat));
+        QCOMPARE(formatter.formatDate(instant, QStringLiteral("short")), american.toString(instant.date(), QLocale::ShortFormat));
+        QCOMPARE(formatter.formatDate(evening, QStringLiteral("custom"), QStringLiteral("yyyy-MM-dd")), QStringLiteral("2028-02-29"));
+        QCOMPARE(formatter.stackedDate(evening), QStringLiteral("02\n29"));
+        QCOMPARE(formatter.stackedDate(instant), QStringLiteral("03\n01"));
+
+        formatter.setLocaleName(QStringLiteral("en_GB"));
+        QCOMPARE(formatter.stackedDate(evening), QStringLiteral("29\n02"));
+        formatter.setLocaleName(QStringLiteral("ar_EG"));
+        QCOMPARE(formatter.stackedDate(evening), QStringLiteral("٢٩\n٠٢"));
+        QVERIFY(formatter.formatDate({}, QStringLiteral("short")).isEmpty());
+        QVERIFY(formatter.stackedDate({}).isEmpty());
+    }
+
     void periodOrder()
     {
         TimeFormatter formatter;

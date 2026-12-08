@@ -17,6 +17,7 @@ inline constexpr auto defaultBarLayoutId = "main";
 
 [[nodiscard]] QJsonObject workspaceSwitcherDefaultSettings();
 [[nodiscard]] QJsonObject timeDefaultSettings();
+[[nodiscard]] QJsonObject legacyTimeSettings();
 [[nodiscard]] QJsonObject calendardDefaultSettings();
 [[nodiscard]] QJsonObject emaildDefaultSettings();
 [[nodiscard]] bool isValidCalendardSettings(const QJsonObject &settings);

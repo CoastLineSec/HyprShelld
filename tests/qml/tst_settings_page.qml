@@ -6467,6 +6467,104 @@ TestCase {
         verify(edges.barReservation > 0);
     }
 
+    function test_dateTimeWidgetEditorPreservesOtherInstancesAndRetries() {
+        verify(createTemporaryObject(previewClockPreferences, this));
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem);
+        enableWorkspaceSettings(page);
+        const definitions = [
+            {key: "displayMode", type: "enum", options: ["date-time", "time", "date"].map(value => ({value, label: value}))},
+            {key: "dateStyle", type: "enum", options: ["short", "long", "custom"].map(value => ({value, label: value}))},
+            {key: "customDateFormat", type: "string", minimumLength: 1, maximumLength: 64,
+             visibleWhen: {key: "dateStyle", equals: "custom"}}
+        ];
+        const clockId = "io.github.coastlinesec.hyprshelld.time";
+        page.widgetCatalog = [{id: clockId, name: "Date & Time", origin: "system", packageDigest: "aa",
+            runtime: {factory: "time"}, settingsDefinitions: definitions}];
+        const snapshot = {
+            components: {[clockId]: {enabled: true, packageDigest: "aa"}},
+            instances: {
+                first: {componentId: clockId, enabled: true, settings: {}},
+                second: {componentId: clockId, enabled: true,
+                    settings: {displayMode: "date", dateStyle: "long", customDateFormat: "yyyy"}},
+                dormant: {componentId: clockId, enabled: false, settings: {}}
+            },
+            layouts: {bars: {main: {regions: {start: ["first"], center: ["second"], end: ["dormant"]}}}}
+        };
+        page.widgetSnapshot = snapshot;
+        const slot = id => findChild(page, "barPreviewWidget-" + id);
+        tryVerify(() => slot("first")?.widget && slot("second")?.widget);
+        compare(slot("first").widget.faceSettings.displayMode, "time");
+        compare(slot("second").widget.faceSettings.dateStyle, "long");
+        compare(slot("dormant"), null);
+
+        page.connectedFrameEnabled = true;
+        page.connectedFrameOutput = "DP-2";
+        page.previewOutputName = "DP-1";
+        page.connectedFrameBarEdge = "top";
+        page.standaloneBarEdge = "left";
+        const open = () => findChild(page, "barConfigureTime-first").click();
+        open();
+        const dialog = findChild(page, "barTimeWidgetDialog");
+        tryCompare(dialog, "opened", true);
+        const save = findChild(dialog.footer, "saveBarTimeWidget");
+        const field = key => findChild(dialog.contentItem, "componentSetting" + key);
+        const draftPreview = findChild(dialog.contentItem, "barTimeDraftPreview");
+        verify(draftPreview.vertical && slot("first").widget.vertical);
+        page.previewOutputName = "DP-2";
+        tryCompare(draftPreview, "vertical", false);
+        compare(slot("first").widget.vertical, false);
+        compare(save.enabled, false);
+        field("Enum-displayMode").activated(0);
+        field("Enum-dateStyle").activated(2);
+        const format = field("String-customDateFormat");
+        verify(format.visible);
+        // QtTest delivers keyClick to the active native window when several exist.
+        const editorWindow = format.Window.window;
+        editorWindow.requestActivate();
+        tryCompare(editorWindow, "active", true);
+        format.forceActiveFocus();
+        tryCompare(editorWindow, "activeFocusItem", format);
+        format.selectAll();
+        compare(format.selectedText, "yyyy-MM-dd");
+        keyClick(Qt.Key_Backspace);
+        compare(format.text, "");
+        verify(!save.enabled);
+        keyClick(Qt.Key_Y);
+        keyClick(Qt.Key_Y);
+        verify(save.enabled);
+        compare(findChild(dialog.contentItem, "barTimeDraftPreview").widgetSettings.customDateFormat, "yy");
+
+        let submitted = null;
+        page.widgetOrderSaveRequested.connect(next => { submitted = next; });
+        save.click();
+        compare(submitted.instances.first.settings, {displayMode: "date-time", dateStyle: "custom", customDateFormat: "yy"});
+        compare(submitted.instances.second, snapshot.instances.second);
+        compare(submitted.instances.dormant, snapshot.instances.dormant);
+        compare(submitted.layouts, snapshot.layouts);
+        page.componentErrorText = "Could not save.";
+        verify(dialog.opened && save.enabled);
+        compare(slot("first").widget.faceSettings.displayMode, "time");
+        submitted = null;
+        save.click();
+        verify(submitted !== null);
+        page.widgetSnapshot = submitted;
+        tryCompare(dialog, "visible", false);
+        tryCompare(slot("first").widget, "dateText", "91");
+        compare(slot("second").widget.faceSettings.dateStyle, "long");
+
+        open();
+        tryCompare(dialog, "opened", true);
+        field("Enum-dateStyle").activated(1);
+        verify(save.enabled);
+        const changed = JSON.parse(JSON.stringify(submitted));
+        changed.instances.first.settings.displayMode = "date";
+        page.widgetSnapshot = changed;
+        tryCompare(dialog, "stale", true);
+        verify(!save.enabled);
+        dialog.close();
+    }
+
     function test_barPreviewKeepsClockAndWorkspacesUpright_data() {
         const rows = [];
         for (const edge of ["left", "right", "top", "bottom"]) {

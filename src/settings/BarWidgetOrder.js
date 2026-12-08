@@ -24,6 +24,7 @@ function describe(snapshot, catalog) {
                 id: id,
                 name: entry?.name || instance?.componentId || id,
                 factory: entry?.origin === "system" ? entry.runtime?.factory || "" : "",
+                settings: instance?.settings,
                 available: current && entry.activationSupported !== false,
                 enabled: current && entry.activationSupported !== false && desired.enabled && instance.enabled
             });

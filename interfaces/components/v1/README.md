@@ -22,7 +22,7 @@ Version 1 reserves these component and runtime names:
 Visual component types may use only visual runtime kinds. Applications and
 services may use only `process-v1`. `builtin-v1` is available only to protected
 system components. The host activates the protected workspace switcher,
-Launcher and Time widgets and a strict, data-only `declarative-v1` subset for
+Launcher and Date & Time widgets and a strict, data-only `declarative-v1` subset for
 third-party bar widgets.
 
 Two protected first-party shell applications use `process-v1`:

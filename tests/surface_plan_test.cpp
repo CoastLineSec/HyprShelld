@@ -58,7 +58,7 @@ class SurfacePlanTest final : public QObject {
     Q_OBJECT
 
 private slots:
-    void timeRejectsIndependentDisplaySettings()
+    void timeAcceptsFaceOptionsAndRejectsSharedClockSettings()
     {
         using namespace HyprShelld::Components;
         auto plan = defaultPlan();
@@ -72,8 +72,17 @@ private slots:
             .settings = timeDefaultSettings(),
         });
         plan.barLayouts[QStringLiteral("main")].center = {id};
-        QCOMPARE(timeDefaultSettings(), QJsonObject());
+        QCOMPARE(timeDefaultSettings().value(QStringLiteral("displayMode")).toString(), QStringLiteral("date-time"));
         QVERIFY(makeSurfacePlanArtifact(plan));
+        auto &settings = plan.instances[id].settings;
+        settings.insert(QStringLiteral("displayMode"), QStringLiteral("date"));
+        settings.insert(QStringLiteral("dateStyle"), QStringLiteral("custom"));
+        settings.insert(QStringLiteral("customDateFormat"), QStringLiteral("ddd, d MMM"));
+        QVERIFY(makeSurfacePlanArtifact(plan));
+        for (const auto &invalid : {QString(), QString(65, QLatin1Char('d')), QStringLiteral("d\nM")}) {
+            settings.insert(QStringLiteral("customDateFormat"), invalid);
+            QVERIFY(!makeSurfacePlanArtifact(plan));
+        }
         for (const auto seconds : {false, true}) {
             plan.instances[id].settings = {
                 {QStringLiteral("showSeconds"), seconds},

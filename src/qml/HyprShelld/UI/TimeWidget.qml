@@ -14,12 +14,23 @@ Item {
     property bool animationsEnabled: true
     property bool clockRunning: true
     property date currentTime: clock.now
-    readonly property string displayText: ShellTime.formatTime(
-        root.currentTime, root.showSeconds
-    )
+    property var widgetSettings: TimeWidgetSettings.legacyDefaults
+    readonly property var faceSettings: root.widgetSettings?.displayMode
+        ? root.widgetSettings : TimeWidgetSettings.legacyDefaults
+    readonly property bool showsTime: faceSettings.displayMode !== "date"
+    readonly property bool showsDate: faceSettings.displayMode !== "time"
+    readonly property string timeText: showsTime ? ShellTime.formatTime(currentTime, showSeconds) : ""
+    readonly property string dateText: showsDate ? ShellTime.formatDate(
+        currentTime, faceSettings.dateStyle, faceSettings.customDateFormat) : ""
+    readonly property string displayText: [timeText, dateText].filter(text => text.length).join(" • ")
+    readonly property string fullDateTime: {
+        const date = ShellTime.formatDate(currentTime, "long");
+        const time = ShellTime.formatAccessibleTime(currentTime, showSeconds);
+        return date && time ? qsTr("%1, %2").arg(date).arg(time) : "";
+    }
 
-    readonly property string stackedText: {
-        if (!vertical || !displayText)
+    readonly property string stackedTime: {
+        if (!vertical || !timeText)
             return "";
         const formatter = ShellTime.formatter;
         const hour = currentTime.getHours();
@@ -39,8 +50,16 @@ Item {
     signal requested()
 
     objectName: "timeWidget"
-    implicitWidth: vertical ? 40 : Math.max(44, timeLabel.implicitWidth + 20)
-    implicitHeight: vertical ? Math.max(44, timeLabel.implicitHeight + 8) : 40
+    implicitWidth: vertical ? 40 : Math.max(44, 20
+        + (showsTime ? timeLabel.implicitWidth : 0)
+        + (showsDate ? dateLabel.implicitWidth : 0)
+        + (showsTime && showsDate ? separator.width + 2 * face.columnSpacing : 0))
+    implicitHeight: vertical ? Math.max(44, 8
+        + (showsTime ? timeLabel.implicitHeight : 0)
+        + (showsDate ? dateLabel.implicitHeight : 0)
+        + (showsTime && showsDate ? separator.height : 0)) : 40
+
+    readonly property real horizontalSpace: Math.max(0, width - 20)
 
     TimeClock {
         id: clock
@@ -64,9 +83,7 @@ Item {
             ? Qt.StrongFocus : Qt.NoFocus
         padding: 0
         Accessible.role: Accessible.Button
-        Accessible.name: ShellTime.formatAccessibleTime(
-            root.currentTime, root.showSeconds
-        ) || qsTr("Time settings")
+        Accessible.name: root.fullDateTime || qsTr("Time settings")
         Accessible.description: qsTr("Open Time settings")
         onClicked: root.requested()
 
@@ -82,23 +99,67 @@ Item {
                 ColorAnimation { duration: ShellTheme.transitionDuration }
             }
         }
-        contentItem: Text {
-            font.family: ShellTheme.fontFamily
-            id: timeLabel
-            objectName: "timeWidgetLabel"
-            text: root.vertical ? root.stackedText : root.displayText
-            textFormat: Text.PlainText
-            wrapMode: root.vertical ? Text.Wrap : Text.NoWrap
-            color: ShellTheme.onSurface
-            font.pixelSize: 14
-            font.weight: Font.Medium
-            font.features: { "tnum": 1 }
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            Accessible.ignored: true
+        contentItem: Item {
+            clip: true
+            Grid {
+                id: face
+                anchors.centerIn: parent
+                columns: root.vertical ? 1 : 3
+                columnSpacing: root.vertical ? 0 : 5
+                horizontalItemAlignment: Grid.AlignHCenter
+                verticalItemAlignment: Grid.AlignVCenter
+
+                FaceLabel {
+                    id: timeLabel
+                    objectName: "timeWidgetLabel"
+                    visible: root.showsTime
+                    width: root.vertical ? root.width : Math.min(implicitWidth, root.horizontalSpace)
+                    text: root.vertical ? root.stackedTime : root.timeText
+                }
+                Item {
+                    id: separator
+                    visible: root.timeText.length > 0 && root.dateText.length > 0
+                        && (root.vertical || root.horizontalSpace > timeLabel.width + width + 2 * face.columnSpacing)
+                    width: root.vertical ? Math.max(0, Math.min(20, root.width * 0.6)) : 3
+                    height: root.vertical ? 7 : 3
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: parent.width
+                        height: root.vertical ? 1 : 3
+                        radius: height / 2
+                        color: ShellTheme.outline
+                    }
+                }
+                FaceLabel {
+                    id: dateLabel
+                    objectName: "timeWidgetDateLabel"
+                    visible: root.showsDate
+                    readonly property real timeSpace: root.showsTime ? timeLabel.width : 0
+                    readonly property real separatorSpace: separator.visible ? separator.width + 2 * face.columnSpacing : 0
+                    width: root.vertical ? root.width : Math.min(implicitWidth,
+                        Math.max(0, root.horizontalSpace - timeSpace - separatorSpace))
+                    text: root.showsDate && root.vertical ? ShellTime.stackedDate(root.currentTime) : root.dateText
+                    color: root.vertical ? ShellTheme.primary : ShellTheme.onSurface
+                }
+            }
         }
         ToolTip.visible: hovered && enabled
-        ToolTip.text: qsTr("Time settings")
+        ToolTip.text: root.fullDateTime.length
+            ? qsTr("%1\nOpen Time settings").arg(root.fullDateTime) : qsTr("Time settings")
         ToolTip.delay: 500
+    }
+
+    component FaceLabel: Text {
+        elide: root.vertical ? Text.ElideNone : Text.ElideRight
+        textFormat: Text.PlainText
+        wrapMode: root.vertical ? Text.Wrap : Text.NoWrap
+        color: ShellTheme.onSurface
+        font.family: ShellTheme.fontFamily
+        font.pixelSize: 14
+        font.weight: Font.Medium
+        font.features: { "tnum": 1 }
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+        Accessible.ignored: true
     }
 }

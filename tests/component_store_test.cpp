@@ -146,6 +146,40 @@ class ComponentStoreTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void existingTimeOnlyClocksKeepTheirInstancesAndPlacement()
+    {
+        QTemporaryDir directory;
+        const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
+        auto previous = protectedDefaultConfiguration();
+        previous.components[timeId].packageDigest = QStringLiteral(
+            "b65ea18ba90e590f632c1592e3a6d0666c63cd5eba6d1db5c61fe102e69fb2ad");
+        previous.instances[timeInstanceId].settings = {};
+        const auto extraId = QStringLiteral("6c20d7c6-3791-4bf1-87bf-46e66a554245");
+        previous.instances.insert(extraId, previous.instances[timeInstanceId]);
+        previous.instances[extraId].enabled = false;
+        auto bar = previous.bars.take(mainLayoutId);
+        bar.outputs = {.mode = QStringLiteral("named"), .names = {QStringLiteral("DP-4")}};
+        bar.center.clear();
+        bar.end.append(timeInstanceId);
+        bar.start.append(extraId);
+        previous.bars.insert(QStringLiteral("secondary"), bar);
+        previous.revision = 8;
+        QVERIFY(Tests::writeBytes(paths.activeFile, Components::serializeComponentConfiguration(previous)));
+
+        auto expected = previous;
+        ++expected.revision;
+        expected.components[timeId].packageDigest = catalog().entries.value(timeId).packageDigest;
+        for (const auto &id : {timeInstanceId, extraId})
+            expected.instances[id].settings = Components::legacyTimeSettings();
+        ComponentStore store(paths);
+        const auto loaded = store.load(catalog());
+        QVERIFY2(loaded.writable, qPrintable(loaded.error));
+        QCOMPARE(loaded.state, expected);
+        QCOMPARE(store.load(catalog()).state, expected);
+        QCOMPARE(Tests::readBytes(paths.activeFile), Components::serializeComponentConfiguration(expected));
+        QCOMPARE(Tests::readBytes(paths.recoveryFile), Tests::readBytes(paths.activeFile));
+    }
+
     void sharedSecondsReadPrecedesNarrowComponentRetirement()
     {
         QTemporaryDir directory;
@@ -169,7 +203,7 @@ private slots:
         QVERIFY2(migrated.available, qPrintable(migrated.error));
         auto expected = previous;
         expected.components[timeId].packageDigest = catalog().entries.value(timeId).packageDigest;
-        expected.instances[timeInstanceId].settings = {};
+        expected.instances[timeInstanceId].settings = Components::legacyTimeSettings();
         expected.revision = 42;
         QCOMPARE(migrated.state, expected);
         QCOMPARE(store.load(catalog()).state, expected);
@@ -437,7 +471,7 @@ private slots:
 
         auto disabled = expected;
         disabled.components[timeId].enabled = false;
-        disabled.instances[timeInstanceId].settings = {};
+        disabled.instances[timeInstanceId].settings = Components::legacyTimeSettings();
         ++disabled.revision;
         QString error;
         QVERIFY2(ComponentStore(paths).persist(expected, disabled, error), qPrintable(error));

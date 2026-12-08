@@ -12,6 +12,7 @@ ColumnLayout {
     required property var definition
     required property var settingValue
     property bool controlsEnabled: true
+    property bool liveTextEdits: false
     property bool showGroupHeading: false
     property string validationError: ""
 
@@ -243,6 +244,7 @@ ColumnLayout {
             Accessible.name: root.definition && root.definition.label
                 ? root.definition.label : root.settingKey
 
+            onTextEdited: { if (root.liveTextEdits) root.commitString(text); }
             onEditingFinished: root.commitString(text)
         }
 

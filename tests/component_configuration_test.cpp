@@ -75,11 +75,11 @@ class ComponentConfigurationTest final : public QObject {
     Q_OBJECT
 
 private slots:
-    void timeSchemaHasNoIndependentDisplayPreferences()
+    void timeSchemaKeepsGlobalClockPreferencesSeparate()
     {
         const auto timeId = QString::fromLatin1(Components::timeComponentId);
         const auto schema = catalog().entries.value(timeId).settingsSchema;
-        QVERIFY(schema.settings.isEmpty());
+        QCOMPARE(schema.settings.size(), 3);
 
         const auto defaults = Components::normalizeSettings(
             schema, Components::SettingScope::Instance, {}
@@ -107,8 +107,7 @@ private slots:
             {{QStringLiteral("showSeconds"), 1}}
         ));
         QVERIFY(Components::normalizeSettings(
-            schema, Components::SettingScope::Component,
-            Components::timeDefaultSettings()
+            schema, Components::SettingScope::Component, {}
         ));
     }
 

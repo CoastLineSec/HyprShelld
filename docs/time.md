@@ -2,8 +2,7 @@
 
 [User guide](index.md) · [Bar](bar.md)
 
-Use **Settings → Time** for all clock display controls, including **Show
-seconds**. The shared format applies to the bar, appearance and Night Light
+Use **Settings → Time** for shared clock formatting, including **Show seconds**. The shared format applies to the bar, appearance and Night Light
 schedules, wallpaper rotation, and human-readable status timestamps. The same
 format and seconds choice are used by the bar, your next lock screen, and the
 login appearance draft. If you enable
@@ -13,7 +12,7 @@ only when you publish again.
 
 ## Choose your time format
 
-1. Open **Time** in the Settings sidebar, or click the bar's Time widget.
+1. Open **Time** in the Settings sidebar, or click the bar’s **Date & Time** widget.
 2. Choose **12-hour** or **24-hour** under **Hour format**.
 3. In 12-hour time, choose **Leading zero** and **Show AM / PM**. These choices
    apply throughout HyprShelld, including the bar. In 24-hour time, hours always
@@ -36,14 +35,26 @@ clock, time zone, synchronization, system language, or other applications.
 Schedules still run at the same saved local times when you change the display
 format. Machine-readable timestamps and durations keep their existing formats.
 
-## Customize the Time widget
+## Customize the Date & Time widget
 
-The default widget appears in the center of each bar. To hide it, use
-**Components → Bar Widgets → Time**. Disabling it preserves its preferences
-and placement. All **Settings → Time** controls remain available when the bar
-widget is disabled. There is no separate Time settings card on the Bar page.
-An upgrade carries the former widget seconds choice into the shared preference.
-Hiding the widget does not hide or reformat the lock or login clock.
+1. Open **Settings → Bar → Widget order** and choose **Configure** beside **Date & Time**.
+2. Select **Date & time**, **Time only** or **Date only**. On a horizontal bar,
+   the combined face shows the time followed by the date. On a side bar, the
+   clock digits stay upright and the month and day follow your regional order.
+3. For a face with a date, choose **Short**, **Long** or **Custom**. A custom
+   Qt date pattern such as `yyyy-MM-dd` shows a year, month and day. The date
+   format applies on horizontal bars. Side bars always use the compact date.
+4. Check the preview and save. If you have more than one clock, configure each
+   instance separately.
+
+New installations start with the combined face in the center. Upgrades keep
+existing clocks time-only and preserve their positions, visibility and shared
+seconds choice. Clicking any face opens Time settings. Hovering over it shows
+the full date and time.
+
+To hide the widget, use **Settings → Components → Bar Widgets → Date & Time**.
+Your widget preferences and placement stay saved. Shared time formatting
+continues to apply to lock and login clocks.
 
 ## Select a scheduled time
 

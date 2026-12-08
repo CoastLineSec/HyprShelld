@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Window
+import QtQuick.Controls
 import QtTest
 import HyprShelld.UI
 
@@ -70,12 +71,13 @@ TestCase {
         compare(widget.displayText.replace(/\s/g, " "), "03:42:09 AM");
         preferences.timeShowPeriod = false;
         compare(widget.displayText, "03:42:09");
-        compare(findChild(widget, "timeWidgetControl").Accessible.name.replace(/\s/g, " "), "03:42:09 AM");
+        compare(findChild(widget, "timeWidgetControl").Accessible.name.replace(/\s/g, " "),
+            "Saturday, September 12, 2026, 03:42:09 AM");
         preferences.timeLeadingZero = false;
         compare(widget.displayText, "3:42:09");
         preferences.timeHourCycle = "24h";
         compare(widget.displayText, "03:42:09");
-        compare(findChild(widget, "timeWidgetControl").Accessible.name, "03:42:09");
+        compare(findChild(widget, "timeWidgetControl").Accessible.name, "Saturday, September 12, 2026, 03:42:09");
     }
     function test_stackedClock_data() {
         return [
@@ -110,7 +112,8 @@ TestCase {
         compare(label.lineCount, data.expected.length);
         verify(label.paintedWidth <= widget.width);
         verify(label.paintedHeight <= widget.height);
-        compare(button.Accessible.name, ShellTime.formatAccessibleTime(widget.currentTime, data.seconds));
+        compare(button.Accessible.name, ShellTime.formatDate(widget.currentTime, "long") + ", "
+            + ShellTime.formatAccessibleTime(widget.currentTime, data.seconds));
         verify(!button.Accessible.name.includes("\n"));
 
         preferences.available = false;
@@ -121,6 +124,84 @@ TestCase {
         widget.vertical = false;
         compare(label.text, widget.displayText);
         compare(widget.implicitHeight, 40);
+    }
+
+    function test_faces_data() {
+        return [
+            { tag: "time-only-US", mode: "time", style: "short", locale: "en_US", verticalDate: "" },
+            { tag: "date-only-US", mode: "date", style: "short", locale: "en_US", verticalDate: "09\n12" },
+            { tag: "combined-British-long", mode: "date-time", style: "long", locale: "en_GB", verticalDate: "12\n09" },
+            { tag: "combined-Japanese-custom", mode: "date-time", style: "custom", locale: "ja_JP", verticalDate: "09\n12" },
+            { tag: "Arabic-digits", mode: "date", style: "short", locale: "ar_EG", verticalDate: "١٢\n٠٩" }
+        ];
+    }
+
+    function test_faces(data) {
+        const window = createTemporaryObject(windowComponent, testCase);
+        const widget = window.widget;
+        preferences.timeLocale = data.locale;
+        widget.widgetSettings = { displayMode: data.mode, dateStyle: data.style, customDateFormat: "yyyy-MM-dd" };
+        const timeLabel = findChild(widget, "timeWidgetLabel");
+        const dateLabel = findChild(widget, "timeWidgetDateLabel");
+        const button = findChild(widget, "timeWidgetControl");
+        compare(timeLabel.visible, data.mode !== "date");
+        compare(dateLabel.visible, data.mode !== "time");
+        const l = Qt.locale(data.locale);
+        const dateFormat = data.style === "custom" ? "yyyy-MM-dd" : data.style === "long" ? Locale.LongFormat : Locale.ShortFormat;
+        const expectedDate = widget.currentTime.toLocaleDateString(l, dateFormat);
+        const expectedTime = ShellTime.formatTime(widget.currentTime, false);
+        compare(widget.displayText, data.mode === "date" ? expectedDate : data.mode === "time"
+            ? expectedTime : expectedTime + " • " + expectedDate);
+        compare(dateLabel.text, data.mode === "time" ? "" : expectedDate);
+        compare(button.Accessible.name, widget.currentTime.toLocaleDateString(l, Locale.LongFormat)
+            + ", " + ShellTime.formatAccessibleTime(widget.currentTime, false));
+        verify(button.ToolTip.text.includes(button.Accessible.name));
+        widget.vertical = true;
+        widget.width = 24;
+        if (dateLabel.visible) {
+            compare(dateLabel.text, data.verticalDate);
+            compare(dateLabel.lineCount, 2);
+            verify(dateLabel.paintedWidth <= widget.width);
+            if (timeLabel.visible) {
+                tryVerify(() => dateLabel.y >= timeLabel.y + timeLabel.height);
+            }
+            tryVerify(() => dateLabel.y + dateLabel.height <= widget.height);
+        }
+        compare(button.Accessible.name, widget.fullDateTime);
+        verify(!button.Accessible.name.includes("\n"));
+    }
+
+    function test_longCustomDateElidesWithoutConsumingTime() {
+        const widget = createTemporaryObject(windowComponent, testCase).widget;
+        const timeLabel = findChild(widget, "timeWidgetLabel");
+        const dateLabel = findChild(widget, "timeWidgetDateLabel");
+        widget.widgetSettings = { displayMode: "date-time", dateStyle: "custom",
+            customDateFormat: "'<b>Calendar</b>' dddd, d MMMM yyyy" };
+        compare(dateLabel.textFormat, Text.PlainText);
+        verify(dateLabel.text.startsWith("<b>Calendar</b>"));
+        widget.width = 152;
+        tryCompare(dateLabel, "truncated", true);
+        compare(timeLabel.truncated, false);
+        tryVerify(() => dateLabel.x + dateLabel.width <= widget.width);
+        verify(widget.fullDateTime.includes("September"));
+    }
+
+    function test_customDateRollsOverWithClockAndLocale() {
+        const widget = createTemporaryObject(windowComponent, testCase).widget;
+        preferences.timeHourCycle = "24h";
+        preferences.timeShowSeconds = true;
+        widget.widgetSettings = { displayMode: "date-time", dateStyle: "custom", customDateFormat: "dddd, d MMMM yyyy" };
+        widget.currentTime = new Date(2028, 1, 28, 23, 59, 59);
+        compare(widget.displayText, "23:59:59 • Monday, 28 February 2028");
+        widget.currentTime = new Date(2028, 1, 29, 0, 0, 0);
+        compare(widget.displayText, "00:00:00 • Tuesday, 29 February 2028");
+        preferences.timeLocale = "de_DE";
+        compare(widget.displayText, "00:00:00 • Dienstag, 29 Februar 2028");
+        widget.vertical = true;
+        compare(findChild(widget, "timeWidgetDateLabel").text, "29\n02");
+        widget.widgetSettings = {};
+        compare(widget.showsDate, false);
+        compare(widget.displayText, "00:00:00");
     }
 
     function test_unknownClockRetainsAccessibleSettingsControl() {
@@ -138,7 +219,7 @@ TestCase {
         preferences.timeHourCycle = "24h";
         preferences.timePreferencesReady = true;
         compare(widget.displayText, "03:42");
-        compare(button.Accessible.name, "03:42");
+        compare(button.Accessible.name, "Saturday, September 12, 2026, 03:42");
         compare(preferences.available, false);
     }
     function test_sharedPrecisionAndFormattingReachAllWidgets() {
@@ -203,7 +284,7 @@ TestCase {
         widget.vertical = data.vertical;
         const control = findChild(widget, "timeWidgetControl");
         verify(control !== null);
-        compare(control.Accessible.name, widget.displayText);
+        compare(control.Accessible.name, ShellTime.formatDate(widget.currentTime, "long") + ", " + widget.displayText);
         compare(control.Accessible.description, "Open Time settings");
         verify(data.vertical ? control.height >= 44 : control.width >= 44);
         requested.target = widget;

@@ -1,4 +1,48 @@
 {
   "schemaVersion": 1,
-  "settings": []
+  "settings": [
+    {
+      "key": "displayMode",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Display",
+      "description": "Choose what the bar clock shows.",
+      "group": "appearance",
+      "order": 10,
+      "default": "date-time",
+      "options": [
+        {"value": "date-time", "label": "Date & time"},
+        {"value": "time", "label": "Time only"},
+        {"value": "date", "label": "Date only"}
+      ]
+    },
+    {
+      "key": "dateStyle",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Date format",
+      "description": "Choose the date format for a horizontal bar. Side bars use a compact day and month.",
+      "group": "appearance",
+      "order": 20,
+      "default": "short",
+      "options": [
+        {"value": "short", "label": "Short"},
+        {"value": "long", "label": "Long"},
+        {"value": "custom", "label": "Custom"}
+      ]
+    },
+    {
+      "key": "customDateFormat",
+      "scope": "instance",
+      "type": "string",
+      "label": "Custom date format",
+      "description": "Use a Qt date pattern such as yyyy-MM-dd or d MMMM.",
+      "group": "appearance",
+      "order": 30,
+      "default": "yyyy-MM-dd",
+      "minimumLength": 1,
+      "maximumLength": 64,
+      "visibleWhen": {"key": "dateStyle", "equals": "custom"}
+    }
+  ]
 }
