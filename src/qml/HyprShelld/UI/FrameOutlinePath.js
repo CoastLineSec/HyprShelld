@@ -2,26 +2,35 @@
 
 // The popout and the opening must agree on the straight portion of the top
 // edge. A thick frame on a small output can leave only a slot above the dock.
-function openingMetrics(width, height, barHeight, rail, rounding, dockWidth, dockHeight, shoulderRadius) {
-    const left = rail;
-    const right = width - rail;
+function openingMetrics(width, height, barHeight, rail, rounding, dockEdge, attached, length, depth, shoulderRadius) {
+    const dockWidth = dockEdge === "bottom" && !attached ? length : 0;
+    const dockHeight = dockEdge === "bottom" && !attached ? depth : 0;
+    const attachedEdge = attached ? dockEdge : "";
+    const dockRail = Math.max(rail, depth);
+    const left = attachedEdge === "left" ? dockRail : rail;
+    const right = width - (attachedEdge === "right" ? dockRail : rail);
     const top = Math.min(height, Math.max(barHeight, rail));
-    const bottom = height - rail;
+    const bottom = height - (attachedEdge === "bottom" ? dockRail : rail);
     const dockLeft = (width - dockWidth) / 2;
     const dockTop = bottom - dockHeight;
     const compact = right - left < dockWidth || bottom - top < dockHeight;
     const halfHeight = Math.max(0, (bottom - top) / 2);
-    const sideRoom = Math.max(0, dockLeft - left);
+    const sideRoom = Math.max(0, dockWidth > 0 ? dockLeft - left : (right - left) / 2);
     const sideRadius = Math.min(shoulderRadius, dockHeight / 2, sideRoom / 2, halfHeight);
     const radius = Math.max(0, compact
         ? Math.min(rounding, (right - left) / 2, (dockTop - top) / 2)
         : Math.min(rounding, halfHeight, sideRoom - sideRadius));
 
-    return {left, right, top, bottom, dockLeft, dockTop, dockWidth, dockHeight, compact, sideRadius, radius};
+    // Dockd paints an attached band all the way to the screen edge. Trim the
+    // outer frame under it, leaving one shared pixel for fractional scaling.
+    const outerLeft = attachedEdge === "left" ? Math.max(0, depth - 1) : 0;
+    const outerRight = attachedEdge === "right" ? width - Math.max(0, depth - 1) : width;
+    const outerBottom = attachedEdge === "bottom" ? height - Math.max(0, depth - 1) : height;
+    return {left, right, top, bottom, dockLeft, dockTop, dockWidth, dockHeight, compact, sideRadius, radius,
+        outerLeft, outerRight, outerBottom};
 }
 
-function popoutArea(width, height, barHeight, rail, rounding, dockWidth, dockHeight, shoulderRadius) {
-    const m = openingMetrics(width, height, barHeight, rail, rounding, dockWidth, dockHeight, shoulderRadius);
+function popoutArea(m) {
     const start = Math.ceil(m.left + m.radius);
     return Qt.rect(start, m.top, Math.max(0, Math.floor(m.right - m.radius) - start),
         Math.max(0, Math.floor(m.dockTop - m.top) - 1));
@@ -29,11 +38,10 @@ function popoutArea(width, height, barHeight, rail, rounding, dockWidth, dockHei
 
 // A corner spans both rails. Its lower limit follows the actual dock
 // footprint and the bottom inner corner of this output.
-function cornerArea(width, height, barHeight, rail, rounding, dockWidth, dockHeight, shoulderRadius, preferredWidth) {
-    const m = openingMetrics(width, height, barHeight, rail, rounding, dockWidth, dockHeight, shoulderRadius);
+function cornerArea(m, preferredWidth, rounding) {
     const span = Math.max(0, m.right - m.left);
     const covered = cornerWidth(span, preferredWidth, rounding);
-    const besideDock = covered <= (span - dockWidth) / 2;
+    const besideDock = covered <= (span - m.dockWidth) / 2;
     const limit = m.compact ? m.dockTop - m.radius : besideDock
         ? m.bottom - Math.max(m.radius, m.sideRadius) : Math.min(m.dockTop, m.bottom - m.radius);
     return Qt.rect(m.left, m.top, span, Math.max(0, Math.floor(limit - m.top) - 1));
@@ -45,12 +53,12 @@ function cornerWidth(span, preferredWidth, radius) {
 
 // Use the final widget width to choose a row. The choice stays stable as
 // both objects animate. A narrow adjacent strip cannot fit a readable title.
-function needsSecondRow(width, rail, radius, anchor, widgetSide, bannerSide, preferredWidth) {
-    const span = Math.max(0, width - 2 * rail);
+function needsSecondRow(m, radius, anchor, widgetSide, bannerSide, preferredWidth) {
+    const span = Math.max(0, m.right - m.left);
     if (widgetSide === bannerSide)
         return true;
     const room = widgetSide === "center"
-        ? (bannerSide === "left" ? anchor - rail : width - rail - anchor) - preferredWidth / 2
+        ? (bannerSide === "left" ? anchor - m.left : m.right - anchor) - preferredWidth / 2
         : span - cornerWidth(span, preferredWidth, radius);
     return room < 144 + 32;
 }
@@ -92,16 +100,17 @@ function widgetContour(rect, side, shoulder, tip, corner, bannerBelow, lowerBann
 // Coordinates are in logical pixels. Both native control surfaces paint
 // slightly beyond their openings, so stacking order and fractional scaling
 // cannot reveal a seam or let this layer obscure the controls.
-function path(width, height, barHeight, rail, rounding, dockWidth, dockHeight, shoulderRadius, crestRadius, cutoutSize,
+function path(width, height, barHeight, m, rounding, crestRadius, cutoutSize,
               panel, shoulder, tip, leftPanel, rightPanel, upperWidget, lowerBanner) {
     if (width <= 0 || height <= 0)
         return "";
 
     const barBottom = Math.min(height, barHeight);
-    const m = openingMetrics(width, height, barHeight, rail, rounding, dockWidth, dockHeight, shoulderRadius);
-    const {top, bottom, left, right, dockTop, dockLeft, radius} = m;
+    const {top, bottom, left, right, dockTop, dockLeft, dockWidth, radius} = m;
+    if (m.outerLeft >= m.outerRight || m.outerBottom <= barBottom - 1)
+        return "";
     const dockRight = dockLeft + dockWidth;
-    const outer = ["M", 0, Math.max(0, barBottom - 1), "H", width, "V", height, "H", 0, "Z"];
+    const outer = ["M", m.outerLeft, Math.max(0, barBottom - 1), "H", m.outerRight, "V", m.outerBottom, "H", m.outerLeft, "Z"];
 
     if (lowerBanner && lowerBanner.height > 0 && upperWidget && upperWidget.height > 0) {
         addOffsetOpening(outer, m, upperWidget, lowerBanner, crestRadius);

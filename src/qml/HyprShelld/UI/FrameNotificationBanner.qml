@@ -8,13 +8,16 @@ Item {
 
     property string barEdge: "top"
     property string dockEdge: "bottom"
-    readonly property bool oppositeDock: hasDock && FrameGeometry.relativeEdge(barEdge, dockEdge) === "bottom"
+    property bool dockAttached: false
     required property int barHeight
     property int railThickness: FrameGeometry.railThickness
     property int innerRadius: FrameGeometry.innerRadius
     property bool hasDock: false
     property DockGeometry dockGeometry: FrameGeometry.defaultDock
     property int dockWidth: dockGeometry.bodySize
+    readonly property var opening: Outline.openingMetrics(width, height, barHeight, railThickness, innerRadius,
+        hasDock ? FrameGeometry.relativeEdge(barEdge, dockEdge) : "", dockAttached, dockWidth, dockGeometry.bodySize,
+        FrameGeometry.dockShoulderRadius)
     property BarWidgetPopout popout: null
     property string attachment: "right"
     property bool requestedOpen: false
@@ -27,7 +30,7 @@ Item {
     readonly property int preferredPanelHeight: FrameGeometry.vertical(barEdge) ? FrameGeometry.widgetPanelWidth : FrameGeometry.widgetPanelHeight
     readonly property real progress: motion.progress
     readonly property bool belowOtherSlot: motion.widgetVisible && root.popout.attachment !== attachment
-        && Outline.needsSecondRow(width, railThickness, innerRadius, root.popout.anchorX,
+        && Outline.needsSecondRow(opening, innerRadius, root.popout.anchorX,
             root.popout.attachment, attachment, root.popout.alongExtent)
     readonly property rect panelRect: Qt.rect(panel.x, panel.y, panel.width, panel.height)
 
@@ -35,8 +38,7 @@ Item {
         id: motion
         property real progress: 0
         property bool ready: false
-        readonly property rect area: Outline.cornerArea(root.width, root.height, root.barHeight, root.railThickness,
-            root.innerRadius, root.oppositeDock ? root.dockWidth : 0, root.oppositeDock ? root.dockGeometry.bodySize : 0, FrameGeometry.dockShoulderRadius, root.preferredPanelWidth)
+        readonly property rect area: Outline.cornerArea(root.opening, root.preferredPanelWidth, root.innerRadius)
         readonly property bool widgetVisible: !!root.popout?.connectedFrame && root.popout.panelRect.height > 0
         readonly property bool stacked: widgetVisible && root.popout.attachment === root.attachment
         readonly property int panelWidth: {

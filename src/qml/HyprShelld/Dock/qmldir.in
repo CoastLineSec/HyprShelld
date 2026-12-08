@@ -1,4 +1,7 @@
 module HyprShelld.Dock
 DockApplications 1.0 DockApplications.qml
+PanelRevealInput 1.0 BarRevealInput.qml
+PanelWorkspaceSource 1.0 HyprlandWorkspaceSource.qml
+internal HyprlandEventStream HyprlandEventStream.qml
 HyprlandSocketRequest 1.0 HyprlandSocketRequest.qml
 PanelWindowTracker 1.0 PanelWindowTracker.qml

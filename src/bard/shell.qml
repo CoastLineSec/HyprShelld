@@ -177,7 +177,7 @@ ShellRoot {
         requestSocketPath: Hyprland.requestSocketPath
         eventSocketPath: Hyprland.eventSocketPath
         onDispatchRequested: command => Hyprland.dispatch(command)
-        onDockLayersChanged: root.frameDocks?.refresh()
+        onDockLayersChanged: closing => root.frameDocks?.layersChanged(closing)
     }
 
     function containsDisplayableFailure(unitNames) {
@@ -392,7 +392,7 @@ ShellRoot {
                 active: barSurface.connectedFrameEnabled && !!barSurface.modelData
                 ConnectedFrame {
                     sourceBar: barSurface
-                    notificationPresentationAllowed: root.notificationPresentationAllowed
+                    notificationPresentationAllowed: root.notificationPresentationAllowed && !barSurface.fullscreen
                     notice: root.frameNotice?.output === barSurface.outputName ? root.frameNotice : null
                     railThickness: ConfigClient.frameRailThickness
                     innerRadius: ConfigClient.frameInnerRadius

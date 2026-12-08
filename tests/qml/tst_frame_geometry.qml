@@ -66,6 +66,41 @@ TestCase {
             FrameGeometry.vertical(data.bar) === FrameGeometry.vertical(data.dock) ? 16 : 40);
     }
 
+    function test_attachedDockReservations() {
+        for (const mode of ["always", "auto-hide", "dodge"]) {
+            compare(FrameGeometry.frameDockReservation(28, 58, true, true, mode), 58);
+            compare(FrameGeometry.frameDockReservation(64, 40, true, true, mode), 64);
+            compare(FrameGeometry.frameDockReservation(28, 58, false, true, mode), 28);
+            compare(FrameGeometry.frameDockReservation(28, 58, true, false, mode), mode === "always" ? 86 : 28);
+        }
+    }
+
+    function test_attachedDockFollowsEveryEdge_data() {
+        return test_frameEdgePairs_data();
+    }
+
+    function test_attachedDockFollowsEveryEdge(data) {
+        const shape = createTemporaryObject(sizedOutline, testCase, {width: 480, height: 360,
+            barEdge: data.bar, dockEdge: data.dock, dockAttached: true, railThickness: 28});
+        const relative = FrameGeometry.relativeEdge(data.bar, data.dock);
+        const depth = shape.dockGeometry.bodySize;
+        const span = shape.along, inward = shape.inward;
+        function pointOnDock(offset) {
+            let x = span / 2, y = inward / 2;
+            if (relative === "left") x = offset;
+            else if (relative === "right") x = span - offset;
+            else y = inward - offset;
+            const bounds = FrameGeometry.screenRect(data.bar, Qt.rect(x, y, 0, 0), shape.width, shape.height);
+            return Qt.point(bounds.x, bounds.y);
+        }
+        tryVerify(() => shape.contains(pointOnDock(depth - 0.5)), 1000, "one-pixel seam at the inner edge");
+        verify(!shape.contains(pointOnDock(depth / 2)), "dock controls remain uncovered");
+        verify(!shape.contains(pointOnDock(depth + 2)), "workspace begins behind the band");
+        shape.hasDock = false;
+        tryVerify(() => shape.contains(pointOnDock(4)), 1000, "bare frame rail returns");
+        verify(!shape.contains(pointOnDock(depth - 0.5)));
+    }
+
     Component {
         id: orientedContent
         EdgePlane {
@@ -215,6 +250,8 @@ TestCase {
                 id: outline
                 anchors.fill: parent
                 hasDock: popout.hasDock
+                dockEdge: popout.dockEdge
+                dockAttached: popout.dockAttached
                 barHeight: popout.barEdgeY
                 railThickness: popout.railThickness
                 innerRadius: popout.innerRadius
@@ -229,6 +266,8 @@ TestCase {
                 railThickness: popout.railThickness
                 innerRadius: popout.innerRadius
                 hasDock: popout.hasDock
+                dockEdge: popout.dockEdge
+                dockAttached: popout.dockAttached
                 reducedMotion: true
                 summary: "Delivery"
                 body: "First body"
@@ -322,6 +361,30 @@ TestCase {
 
     function test_sideStack_data() {
         return [{tag: "left", edge: "left"}, {tag: "right", edge: "right"}];
+    }
+
+    function test_stackedPanelsMeetAttachedDock_data() {
+        return test_sideStack_data();
+    }
+
+    function test_stackedPanelsMeetAttachedDock(data) {
+        const scene = createTemporaryObject(joinedFixture, testCase);
+        const panel = scene.panel, banner = scene.notification;
+        panel.dockEdge = panel.attachment = banner.attachment = data.edge;
+        panel.dockAttached = true;
+        panel.hasDock = true;
+        panel.requestedOpen = banner.requestedOpen = true;
+        const left = data.edge === "left";
+        const attached = left ? panel.dockGeometry.bodySize : scene.width - panel.dockGeometry.bodySize;
+        compare(left ? panel.panelRect.left : panel.panelRect.right, attached);
+        compare(left ? banner.panelRect.left : banner.panelRect.right, attached);
+        compare(banner.panelRect.top, panel.panelRect.bottom);
+        tryVerify(() => scene.outline.contains(Qt.point(attached + (left ? 3 : -3), banner.panelRect.top + 5)));
+        panel.hasDock = false;
+        const bareRail = left ? panel.railThickness : scene.width - panel.railThickness;
+        compare(left ? panel.panelRect.left : panel.panelRect.right, bareRail);
+        compare(left ? banner.panelRect.left : banner.panelRect.right, bareRail);
+        compare(banner.panelRect.top, panel.panelRect.bottom);
     }
 
     function test_sideStack(data) {
@@ -615,10 +678,12 @@ TestCase {
             let levels = rows => wrapped ? { levels: { "2": rows } } : { "2": rows };
             const snapshot = JSON.stringify({
                 "DP-1": levels([reserve, dock]),
-                "HDMI-A-1": levels([reserve])
+                "HDMI-A-1": levels([reserve, Object.assign({}, dock, {pid: -1}),
+                    Object.assign({}, dock, {mapped: false})]),
+                "DP-2": levels([Object.assign({}, dock, {pid: 123, alpha: 0})])
             });
             verify(Protocol.completeResponse("j/layers", snapshot));
-            compare(Protocol.dockOutputs(snapshot), ["DP-1"]);
+            compare(Protocol.dockOutputs(snapshot), ["DP-1", "DP-2"]);
         }
         compare(Protocol.dockOutputs("{}"), []);
         compare(Protocol.dockOutputs("{"), null);

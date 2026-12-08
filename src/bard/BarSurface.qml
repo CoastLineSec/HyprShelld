@@ -25,7 +25,7 @@ PanelWindow { // qmllint disable uncreatable-type
     property string popoutPlacement: "right"
     property string samplePlacement: "right"
     property bool sampleEnabled: false
-    readonly property bool widgetsAvailable: ConfigClient.available && visibleWorkspaceCoveringMode !== 2
+    readonly property bool widgetsAvailable: ConfigClient.available && !fullscreen
         && !(failureNoticeActive && outputName === failureNoticeScreenName)
     TransformWatcher {
         id: triggerWatcher
@@ -63,17 +63,30 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property int thickness: bar.implicitHeight
     required property string visibilityMode
     property PanelWindowTracker windowTracker
-    readonly property bool dynamicVisibility: visibilityMode !== "always"
-    readonly property bool wantsHidden: visibilityMode === "auto-hide"
+    readonly property bool maximized: visibleWorkspaceCoveringMode === 1
+    readonly property bool fullscreen: visibleWorkspaceCoveringMode === 2
+    readonly property bool dynamicVisibility: !maximized && visibilityMode !== "always"
+    readonly property bool wantsHidden: dynamicVisibility && (visibilityMode === "auto-hide"
         || (visibilityMode === "dodge" && !!windowTracker?.barOverlaps(outputName, edge,
-            thickness, outerMargin, modelData?.width ?? 0, modelData?.height ?? 0))
+            thickness, outerMargin, modelData?.width ?? 0, modelData?.height ?? 0)))
     readonly property bool showingFailureNotice: failureNoticeActive
         && outputName === failureNoticeScreenName
 
     // Keep a real bar frame visible until startup reporting resolves. This
     // covers login context discovery that completes after the first frame.
-    visible: !wantsHidden || startupReveal.active || revealLease.revealed
-        || touchReveal.running || showingFailureNotice
+    // Keep an always-visible bar mapped beneath true fullscreen so its original
+    // reservation survives. Dynamic bars release their overlay and input.
+    readonly property bool shouldShow: fullscreen ? !dynamicVisibility
+        : !wantsHidden || startupReveal.active || revealLease.revealed || touchReveal.running || showingFailureNotice
+    // Showing a PanelWindow creates its layer immediately. Apply margins, layer
+    // and exclusive-zone bindings before a hidden bar remaps on maximize.
+    visible: false
+    Binding {
+        target: root
+        property: "visible"
+        value: root.shouldShow
+        delayed: true
+    }
 
     BarStartupReveal {
         id: startupReveal
@@ -82,7 +95,7 @@ PanelWindow { // qmllint disable uncreatable-type
     }
     BarRevealLease {
         id: revealLease
-        autoHideEnabled: root.dynamicVisibility
+        autoHideEnabled: root.dynamicVisibility && !root.fullscreen
         bodyHovered: bodyHover.hovered
         popoutActive: root.popoutActive
         floatingGap: root.outerMargin
@@ -92,6 +105,7 @@ PanelWindow { // qmllint disable uncreatable-type
         touchReveal.stop();
     }
     onDynamicVisibilityChanged: { if (!dynamicVisibility) touchReveal.stop(); }
+    onFullscreenChanged: { if (fullscreen) touchReveal.stop(); }
 
     function setEdgeHovered(hovered: bool) { revealLease.edgeHovered = hovered; }
     function revealOnTap() { touchReveal.restart(); }
@@ -121,7 +135,7 @@ PanelWindow { // qmllint disable uncreatable-type
             ? root.workspaceSource.coveringModeForOutput(root.outputName) : 0
     readonly property bool attachedToTopEdge:
         root.connectedFrameEnabled || ConfigClient.barAttachmentMode === "always-attached"
-            || root.visibleWorkspaceCoveringMode === 1
+            || root.maximized
     // Quickshell initially assumes its committed Wayland margins are zero.
     // Map with those margins so a first Configd or workspace update to zero
     // cannot leave an earlier floating gap installed on the compositor.
@@ -194,7 +208,7 @@ PanelWindow { // qmllint disable uncreatable-type
     onPopoutActiveChanged: { popoutTookFocus = popoutActive && barWindowActive; }
 
     mask: Region {
-        item: bar
+        item: root.fullscreen ? null : bar
         topLeftRadius: bar.attachedToTopEdge && (root.edge === "top" || root.edge === "left") ? 0 : bar.renderedOuterCornerRadius
         topRightRadius: bar.attachedToTopEdge && (root.edge === "top" || root.edge === "right") ? 0 : bar.renderedOuterCornerRadius
         bottomLeftRadius: bar.attachedToTopEdge && (root.edge === "bottom" || root.edge === "left") ? 0 : bar.renderedOuterCornerRadius
@@ -203,6 +217,7 @@ PanelWindow { // qmllint disable uncreatable-type
 
     Bar {
         id: bar
+        visible: !root.fullscreen
         edge: root.edge
 
         focus: root.popoutActive

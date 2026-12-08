@@ -146,20 +146,32 @@ Page {
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: root.viewportHeight < 540 ? 8 : 14
 
-            Label {
+            RowLayout {
+                Layout.fillWidth: true
                 Layout.topMargin: root.viewportHeight < 540 ? Math.min(12, root.contentTopMargin) : root.contentTopMargin
                 Layout.leftMargin: 24
                 Layout.rightMargin: 24
-                Layout.maximumWidth: Math.max(0, headerContents.width - 48)
-                readonly property string title: root.framePage ? qsTr("Frame") : qsTr("Dock")
-                text: root.previewOutputName && ((root.connectedFrameEnabled && root.connectedFrameOutput)
-                    || (!root.frameOnPreview && (root.standaloneDockOutput || root.standaloneBarOutput)))
-                    ? qsTr("%1 · Preview on %2").arg(title).arg(root.previewOutputName) : title
-                elide: Text.ElideRight
-                color: ShellTheme.onSurface
-                font.pixelSize: 28
-                font.weight: Font.DemiBold
-                Accessible.role: Accessible.Heading
+
+                Label {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    readonly property string title: root.framePage ? qsTr("Frame") : qsTr("Dock")
+                    text: root.previewOutputName && ((root.connectedFrameEnabled && root.connectedFrameOutput)
+                        || (!root.frameOnPreview && (root.standaloneDockOutput || root.standaloneBarOutput)))
+                        ? qsTr("%1 · Preview on %2").arg(title).arg(root.previewOutputName) : title
+                    elide: Text.ElideRight
+                    color: ShellTheme.onSurface
+                    font.pixelSize: 28
+                    font.weight: Font.DemiBold
+                    Accessible.role: Accessible.Heading
+                }
+
+                CheckBox {
+                    id: maximizePreview
+                    objectName: "layoutPreviewMaximized"
+                    text: qsTr("Maximized")
+                    Accessible.name: qsTr("Preview a maximized window")
+                }
             }
 
             Rectangle {
@@ -190,6 +202,17 @@ Page {
                                                          : qsTr("Desktop preview with the bar only"))
                     : preview.showDock ? qsTr("Desktop preview with the dock only") : qsTr("Desktop preview")
 
+                Rectangle {
+                    objectName: "layoutPreviewMaximizedClient"
+                    visible: maximizePreview.checked
+                    x: previewEdges.leftInset
+                    y: previewEdges.topInset
+                    width: Math.max(0, parent.width - x - previewEdges.rightInset)
+                    height: Math.max(0, parent.height - y - previewEdges.bottomInset)
+                    color: ShellTheme.card
+                    border.color: ShellTheme.shellBorder
+                }
+
                 Bar {
                     id: previewBar
                     objectName: "layoutPreviewBar"
@@ -208,7 +231,7 @@ Page {
                     shellBorderWidth: root.borderWidth
                     shellBorderRadius: root.cornerRadius
                     connectedFrameEnabled: root.frameOnPreview
-                    attachedToTopEdge: connectedFrameEnabled || root.barAttached
+                    attachedToTopEdge: connectedFrameEnabled || root.barAttached || maximizePreview.checked
                     configurationAvailable: root.serviceAvailable
                     screenName: qsTr("Preview")
                     animationsEnabled: false
@@ -216,7 +239,10 @@ Page {
                 }
 
                 DesktopEdgesPreview {
+                    id: previewEdges
                     anchors.fill: parent
+                    maximized: maximizePreview.checked
+                    windowOverlaps: maximizePreview.checked
                     connectedFrame: root.frameOnPreview
                     railThickness: root.framePage ? railEditor.previewValue : root.railThickness
                     innerRadius: root.framePage ? radiusEditor.previewValue : root.innerRadius

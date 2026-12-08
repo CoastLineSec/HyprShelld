@@ -65,7 +65,7 @@ Open **Settings → Bar → Standalone bar visibility** to choose how each displ
 - **Auto-hide** reveals the bar when you move the pointer to its edge.
 - **Hide on overlap** keeps the bar visible until a window on that display's visible workspace reaches it. Moving the window clear or switching to a clear workspace brings the bar back. You can also reveal it at the edge while the window overlaps it.
 
-Both hiding modes let windows use the bar's space. An open widget panel keeps the bar visible. When you close the panel and move the pointer away, the selected visibility mode takes effect again. **Reset** restores **Always visible**. Connected-frame displays use their frame layout.
+Both hiding modes let ordinary windows use the bar's space. A maximized window keeps the bar attached and visible until you restore it or enter fullscreen. An open widget panel keeps the bar visible. When you close the panel and move the pointer away, the selected visibility mode takes effect again. **Reset** restores **Always visible**. Connected-frame displays use their frame layout.
 
 ## Reorder bar widgets
 
@@ -128,14 +128,14 @@ text is held in memory and disappears when the notification service stops.
 
 ## Choose when the bar attaches
 
-Under **Settings → Bar → Placement**, select how the bar sits along the top
-of your displays. The choice saves automatically and applies to every bar.
+Under **Settings → Bar → Placement**, select how the bar sits along its
+chosen edge. The choice saves automatically and applies to every bar.
 
 - **Automatic** uses the saved floating spacing. When a maximized window
   covers the current workspace, the bar on that display attaches to the edge.
-- **Always attached** keeps the bar flush with the top and sides on each selected
-  display, including empty workspaces. Its top corners are square and its
-  bottom corners follow the shared radius.
+- **Always attached** spans the chosen edge on each selected display, including
+  empty workspaces. The two corners against the screen edge are square and the
+  two facing the workspace follow the shared radius.
 
 Use **Reset** in Placement to return to **Automatic**. Your saved spacing is
 used again when the bar floats. Existing installations start in **Automatic**.
@@ -186,16 +186,9 @@ off, preserving prior window gaps until you opt in.
 
 ### When a window is maximized
 
-In **Automatic**, a covering maximized window attaches that display's bar to
-the top edge. The margins disappear, the top corners become square, and the bottom corners
-keep the shared radius. Restoring or moving the window restores floating
-spacing when no covering maximized window remains on that display.
+A maximized window keeps the bar visible from end to end on its selected edge. The bar releases its floating margins and reserves its thickness. The dock attaches to its own edge with the app icons centered. An auto-hidden dock appears when you move to the edge. The window shrinks to make room while the dock is visible and grows back when it hides.
 
-Automatic attachment follows the current workspace even when spacing synchronization is off.
-The matching gapless maximized-window geometry requires the managed maximize
-rule to have been applied. In either placement, a true fullscreen window
-covers the bar on its own display. When you leave fullscreen, the bar follows
-your placement choice again.
+Attachment follows the visible workspace on each display. Restoring the window returns that display to its saved placement and visibility settings. Hyprland's own window gaps still apply. In true fullscreen, the bar and dock yield the display, including their edge-reveal targets.
 
 ## Customize the shared border
 

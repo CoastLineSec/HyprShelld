@@ -7,6 +7,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import HyprShelld.Client
 import HyprShelld.Dock
 import HyprShelld.UI
@@ -29,8 +30,23 @@ ShellRoot {
     DockApplications { id: dockApps }
 
     LazyLoader {
+        id: workspaceLoader
+        active: root.dockScreens.length > 0
+        PanelWorkspaceSource {
+            requestSocketPath: Hyprland.requestSocketPath
+            eventSocketPath: Hyprland.eventSocketPath
+        }
+    }
+    readonly property PanelWorkspaceSource workspaces: workspaceLoader.item as PanelWorkspaceSource
+
+    function coveringMode(outputName: string): int {
+        return workspaces?.available ? workspaces.coveringModeForOutput(outputName) : 0;
+    }
+
+    LazyLoader {
         id: trackerLoader
-        active: ConfigClient.dockVisibilityMode === "dodge" && root.dockScreens.length > 0
+        active: ConfigClient.dockVisibilityMode === "dodge"
+            && root.dockScreens.some(screen => root.coveringMode(screen.name) === 0)
         PanelWindowTracker {}
     }
     readonly property PanelWindowTracker windowTracker: trackerLoader.item as PanelWindowTracker
@@ -49,6 +65,7 @@ ShellRoot {
                 applications: dockApps
                 pinMenu: menu
                 windowTracker: root.windowTracker
+                coveringMode: root.coveringMode(output.modelData.name)
             }
             DockRevealSurface { dock: body }
         }
