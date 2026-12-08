@@ -508,6 +508,113 @@ TestCase {
         compare(endItem.height, 40);
     }
 
+    function test_sideBrandAndFailureNotice_data() {
+        return [
+            {tag: "left-minimum", edge: "left", thickness: 24, frame: false},
+            {tag: "right-minimum", edge: "right", thickness: 24, frame: true},
+            {tag: "left-frame", edge: "left", thickness: 40, frame: true},
+            {tag: "right-standalone", edge: "right", thickness: 40, frame: false},
+            {tag: "left-wide", edge: "left", thickness: 64, frame: true},
+            {tag: "right-wide", edge: "right", thickness: 64, frame: false}
+        ];
+    }
+
+    function test_sideBrandAndFailureNotice(data) {
+        const testWindow = createTemporaryObject(barWindowComponent, this);
+        const bar = createTemporaryObject(barComponent, testWindow.contentItem);
+        bar.edge = data.edge;
+        bar.barHeight = data.thickness;
+        bar.width = data.thickness;
+        bar.height = 800;
+        bar.connectedFrameEnabled = data.frame;
+        bar.shellDegraded = true;
+        bar.startComponent = startSlotComponent;
+        bar.centerComponent = centerSlotComponent;
+        bar.endComponent = endSlotComponent;
+        const brand = findChild(bar, "barBrandLabel");
+        const brandSlot = findChild(bar, "barBrandSlot");
+        const health = findChild(bar, "shellHealthIndicator");
+        const screen = findChild(bar, "barScreenSlot");
+        const notice = findChild(bar, "failureNotice");
+        const label = findChild(bar, "failureNoticeLabel");
+        const start = findChild(bar, "barStartComponentSlot");
+        const center = findChild(bar, "barCenterComponentSlot");
+        const end = findChild(bar, "barEndComponentSlot");
+        verify(brand && brandSlot && health && screen && notice && label && start && center && end);
+        const message = "A HyprShelld component needs attention.";
+        bar.failureNoticeText = message;
+        for (const item of [brand, label]) {
+            const origin = item.mapToItem(bar, 0, 0);
+            const right = item.mapToItem(bar, 1, 0);
+            fuzzyCompare(right.x - origin.x, 1, 0.001);
+            fuzzyCompare(right.y - origin.y, 0, 0.001);
+        }
+        verify(brandSlot.width > 0);
+        compare(brand.text, "HyprShelld");
+        verify(brand.width <= data.thickness - 4);
+        verify(!brand.truncated);
+        bar.failureNoticeVisible = true;
+        compare(notice.Accessible.name, message);
+        compare(notice.Accessible.role, Accessible.AlertMessage);
+        compare(label.text, data.thickness <= 56 ? "! Service error" : "!  " + message);
+        compare(label.wrapMode, Text.Wrap);
+        verify(label.width <= notice.height - 4);
+        verify(label.lineCount > 1);
+        verify(!label.truncated);
+        verify(label.paintedHeight <= label.height);
+        verify(health.x + health.width <= notice.x);
+        verify(notice.x + notice.width <= screen.x);
+        verify(!start.visible && !center.visible && !end.visible);
+        bar.height = 128;
+        tryVerify(() => !screen.visible);
+        verify(notice.width > 0);
+        compare(label.text, "! Error");
+        compare(label.truncated, false);
+        verify(label.paintedHeight <= label.height);
+        if (brandSlot.width === 0)
+            verify(brand.Accessible.ignored);
+        verify(health.x + health.width <= notice.x);
+        verify(notice.x + notice.width <= bar.height);
+        compare(notice.Accessible.name, message);
+        bar.failureNoticeVisible = false;
+        verify(screen.visible);
+        verify(start.visible && center.visible && end.visible);
+        bar.height = 800;
+        verify(brandSlot.width > 0);
+        verify(!brand.Accessible.ignored);
+    }
+
+    function test_horizontalBrandAndFailureNotice_data() {
+        return [{tag: "top", edge: "top"}, {tag: "bottom", edge: "bottom"}];
+    }
+
+    function test_horizontalBrandAndFailureNotice(data) {
+        const testWindow = createTemporaryObject(barWindowComponent, this);
+        const bar = createTemporaryObject(barComponent, testWindow.contentItem);
+        bar.edge = data.edge;
+        bar.width = 800;
+        bar.height = 40;
+        bar.failureNoticeText = "A HyprShelld component needs attention.";
+        bar.failureNoticeVisible = true;
+        const brand = findChild(bar, "barBrandLabel");
+        const notice = findChild(bar, "failureNotice");
+        const label = findChild(bar, "failureNoticeLabel");
+        const background = findChild(bar, "barBackground");
+        verify(brand && notice && label && background);
+        for (const item of [brand, label]) {
+            const origin = item.mapToItem(bar, 0, 0);
+            const right = item.mapToItem(bar, 1, 0);
+            fuzzyCompare(right.x - origin.x, 1, 0.001);
+            fuzzyCompare(right.y - origin.y, 0, 0.001);
+        }
+        compare(brand.text, "HyprShelld");
+        compare(brand.font.pixelSize, 14);
+        compare(label.text, "!  " + bar.failureNoticeText);
+        compare(label.wrapMode, Text.NoWrap);
+        compare(notice.width, Math.min(background.width * 0.52, label.implicitWidth + 28));
+        compare(notice.x, (background.width - notice.width) / 2);
+    }
+
     function test_failureNoticeTemporarilyHidesWidgetRegions() {
         const testWindow = createTemporaryObject(barWindowComponent, this);
         verify(testWindow !== null);
