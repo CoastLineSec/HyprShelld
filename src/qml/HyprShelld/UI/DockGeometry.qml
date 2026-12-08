@@ -4,6 +4,7 @@ QtObject {
     required property int iconSize
     property int itemSpacing: 8
 
+    readonly property int standaloneMargin: 8
     readonly property int padding: 8
     readonly property int bodySize: iconSize + 2 * padding
     readonly property int itemStep: iconSize + itemSpacing

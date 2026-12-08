@@ -73,9 +73,12 @@ The sidebar's **Workspaces** page changes compositor workspace behavior.
 
 ## Try a bar widget popout
 
-In **Bar → Desktop preview**, choose **Bar only** or **Connected frame** from
-the layout menu, then click **Sample widget**. In the bar-only preview, the
-panel grows from the button and opens a gap. In the connected frame, the
+In **Bar → Desktop preview**, choose **Bar only**, **Bar and dock**, or
+**Connected frame**, then click **Sample widget**. On a standalone bar, the
+panel grows from the button and opens a gap. In **Bar and dock**, choose
+**Maximized** and move the pointer to an auto-hidden dock’s edge while the
+panel is open. If the dock reaches the panel, the panel makes room for it.
+In the connected frame, the
 center widget stays joined to the bar’s rail. A widget at either end also
 joins the adjacent rail.
 Click the button again to reverse the motion, or press Escape to close it.
@@ -88,8 +91,7 @@ select **Hide notification** to leave the widget open. With a center widget
 or an empty frame, the banner uses the end of the bar (top-right for a top bar).
 
 Choose **Current layout** to follow the desktop configuration again. The menu
-only changes the preview. In the current layout, the sample is available with
-the frame enabled or with the bar alone.
+only changes the preview. The sample is available on displays with a bar.
 
 ## Show the dock
 

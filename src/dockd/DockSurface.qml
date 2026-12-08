@@ -45,7 +45,7 @@ PanelWindow { // qmllint disable uncreatable-type
         interval: 260
         onTriggered: { if (!root.interacting) root.hoverLease = false; }
     }
-    readonly property int edgeMargin: maximized ? 0 : connectedFrameEnabled ? ConfigClient.frameRailThickness : 8
+    readonly property int edgeMargin: maximized ? 0 : connectedFrameEnabled ? ConfigClient.frameRailThickness : dockGeometry.standaloneMargin
     readonly property int barThickness: ConfigClient.barHeight
         + 2 * (ConfigClient.shellBorderEnabled ? ConfigClient.shellBorderWidth : 0)
     // In a frame Dockd ignores reservations because Bard owns all four edges.

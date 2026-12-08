@@ -89,8 +89,10 @@ an item to dismiss it, or press Escape to close the center and keep the item.
 Expired notifications and notifications closed by the sending application leave
 the list automatically.
 
-On a standalone bar, the center opens from the bell and detaches. Dismissing
-it closes the gap before the panel shrinks back to the bell. In a connected
+On a standalone bar, the center opens from the bell and detaches. If a dock
+on that display appears beside the open center, the panel makes room for the
+dock. Dismissing the center closes the gap before the panel shrinks back to
+the same bell. In a connected
 frame, the bell’s region determines where the panel joins and retracts. In
 **Center**, it joins the bar edge. In **Start** or **End**, it also joins the
 adjacent frame edge. On a side bar, Start is at the top and End is at the

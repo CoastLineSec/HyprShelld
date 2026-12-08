@@ -24,6 +24,8 @@ FocusScope {
     property int railThickness: FrameGeometry.railThickness
     property int innerRadius: FrameGeometry.innerRadius
     property bool hasDock: false
+    // The mapped standalone dock body in this item's along/inward coordinates.
+    property rect standaloneDockRect: Qt.rect(0, 0, 0, 0)
     property DockGeometry dockGeometry: FrameGeometry.defaultDock
     property int dockWidth: dockGeometry.bodySize
     readonly property var opening: Outline.openingMetrics(width, height, barEdgeY, railThickness, innerRadius,
@@ -53,17 +55,62 @@ FocusScope {
 
         property bool ready: false
         property real progress: 0
+        readonly property int detachedGap: 8
+
+        function fitX(area: rect, panelWidth: real): real {
+            return Math.max(area.x, Math.min(area.right - panelWidth, Math.round(root.anchorX - panelWidth / 2)));
+        }
+
+        function fittedHeight(available: real): real {
+            return Math.min(root.inwardExtent, available - Math.min(detachedGap, Math.floor(available / 4)));
+        }
+
+        function standaloneArea(): rect {
+            const width = Math.max(0, Math.floor(root.width));
+            const bottom = Math.max(0, Math.floor(root.height));
+            const top = Math.max(0, Math.min(bottom, Math.round(root.barEdgeY)));
+            const whole = Qt.rect(0, top, width, bottom - top);
+            const dock = root.standaloneDockRect;
+            const panelWidth = Math.min(width, root.alongExtent);
+            const panelX = fitX(whole, panelWidth);
+            if (dock.width <= 0 || dock.height <= 0 || dock.bottom <= top || dock.y >= bottom
+                    || panelX + panelWidth <= dock.x - detachedGap || panelX >= dock.right + detachedGap
+                    || top + Math.min(whole.height, root.inwardExtent + detachedGap) <= dock.y - detachedGap)
+                return whole;
+
+            // Every candidate starts at the same bar. Prefer a full-size panel;
+            // when several positions fit, stay closest to the invoking widget.
+            const beside = Math.min(width, Math.max(0, Math.ceil(dock.right + detachedGap)));
+            const candidates = [
+                Qt.rect(0, top, width, Math.max(0, Math.min(whole.height, Math.floor(dock.y - detachedGap) - top))),
+                Qt.rect(0, top, Math.max(0, Math.min(width, Math.floor(dock.x - detachedGap))), whole.height),
+                Qt.rect(beside, top, width - beside, whole.height)
+            ];
+            let best = whole;
+            let bestSize = -1;
+            let bestDistance = Infinity;
+            for (const candidate of candidates) {
+                const fittedWidth = Math.min(candidate.width, root.alongExtent);
+                const size = fittedWidth * fittedHeight(candidate.height);
+                const distance = Math.abs(fitX(candidate, fittedWidth) + fittedWidth / 2 - root.anchorX);
+                if (size > bestSize || (size === bestSize && distance < bestDistance)) {
+                    best = candidate;
+                    bestSize = size;
+                    bestDistance = distance;
+                }
+            }
+            return best;
+        }
         readonly property rect area: {
             if (root.cornerAttached)
                 return Outline.cornerArea(root.opening, root.alongExtent, root.innerRadius);
             if (root.connectedFrame)
                 return Outline.popoutArea(root.opening);
-            const top = Math.max(0, Math.min(Math.floor(root.height), Math.round(root.barEdgeY)));
-            return Qt.rect(0, top, Math.max(0, Math.floor(root.width)), Math.max(0, Math.floor(root.height) - top));
+            return standaloneArea();
         }
         readonly property int maxShoulder: root.connectedFrame
             ? Math.min(16, Math.floor(area.width / 4), Math.floor(area.height / 2)) : 0
-        readonly property real gap: root.connectedFrame ? 0 : Math.min(8, Math.floor(area.height / 4))
+        readonly property real gap: root.connectedFrame ? 0 : Math.min(detachedGap, Math.floor(area.height / 4))
         // When a second row is needed, share limited height as the banner opens.
         readonly property real bannerRoom: root.connectedFrame && (root.attachment === root.bannerSide
             || Outline.needsSecondRow(root.opening, root.innerRadius, root.anchorX,
@@ -77,6 +124,18 @@ FocusScope {
         readonly property real startWidth: Math.max(0, Math.min(fullWidth, root.anchorWidth))
         readonly property real growth: root.connectedFrame ? ease(progress) : ease(progress / 0.68)
         readonly property real separation: root.connectedFrame ? 0 : ease((progress - 0.68) / 0.32)
+
+        function standaloneX(panelWidth: real, depth: real): real {
+            const target = fitX(area, panelWidth);
+            const anchored = fitX(Qt.rect(0, 0, Math.floor(root.width), 0), panelWidth);
+            if (target === anchored)
+                return target;
+            // Approach the displaced position as the panel reaches the dock.
+            // At zero height the contour contracts onto the original widget.
+            const runway = Math.max(1, root.standaloneDockRect.y - detachedGap - area.y);
+            const approach = Math.min(1, depth / runway);
+            return Math.round(anchored + (target - anchored) * approach);
+        }
 
         function ease(value: real): real {
             const t = Math.max(0, Math.min(1, value));
@@ -127,7 +186,8 @@ FocusScope {
     Rectangle {
         id: panel
 
-        x: root.cornerAttached ? (root.attachment === "left" ? motion.area.x : motion.area.right - width)
+        x: !root.connectedFrame ? motion.standaloneX(width, height + y - motion.area.y)
+            : root.cornerAttached ? (root.attachment === "left" ? motion.area.x : motion.area.right - width)
             : Math.max(motion.area.x + root.shoulderRadius,
             Math.min(motion.area.x + motion.area.width - root.shoulderRadius - width, Math.round(root.anchorX - width / 2)))
         y: motion.area.y + Math.round(motion.gap * motion.separation)

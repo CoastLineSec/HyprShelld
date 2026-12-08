@@ -57,20 +57,23 @@ ShellRoot {
             || bars.instances.some(output => (output as BarOutput)?.hasNotificationsWidget))
     }
 
-    readonly property FrameDockOutputs frameDocks: frameDockLoader.item as FrameDockOutputs
+    readonly property FrameDockOutputs panelLayers: panelLayerLoader.item as FrameDockOutputs
     LazyLoader {
-        id: frameDockLoader
-        active: root.frameScreens.length > 0
+        id: panelLayerLoader
+        active: root.frameScreens.length > 0 || (!!root.popoutSource && !root.popoutSource.connectedFrameEnabled)
         FrameDockOutputs { socketPath: Hyprland.requestSocketPath }
     }
 
-    // Only a mapped dock needs a matching aperture in the frame.
+    // Both the frame aperture and the standalone popout use the painted dock length.
     LazyLoader {
-        id: frameAppsLoader
-        active: root.frameScreens.some(screen => root.frameDocks?.outputs.includes(screen.name))
+        id: dockAppsLoader
+        active: root.frameScreens.some(screen => root.panelLayers?.outputs.includes(screen.name))
+            || (!!root.popoutSource && !root.popoutSource.connectedFrameEnabled
+                && (!!root.panelLayers?.layers[root.popoutSource.outputName]?.["hyprshelld:dock"]
+                    || !!root.panelLayers?.layers[root.popoutSource.outputName]?.["hyprshelld:dock-reveal"]))
         DockApplications {}
     }
-    readonly property DockApplications frameApps: frameAppsLoader.item as DockApplications
+    readonly property DockApplications dockApps: dockAppsLoader.item as DockApplications
 
     readonly property string sampleMode: Quickshell.env("HYPRSHELLD_BAR_POPOUT_SAMPLE") ?? ""
     readonly property bool sampleEnabled: ["1", "left", "center", "right"].includes(sampleMode)
@@ -177,7 +180,7 @@ ShellRoot {
         requestSocketPath: Hyprland.requestSocketPath
         eventSocketPath: Hyprland.eventSocketPath
         onDispatchRequested: command => Hyprland.dispatch(command)
-        onDockLayersChanged: closing => root.frameDocks?.layersChanged(closing)
+        onDockLayersChanged: closing => root.panelLayers?.refreshAfterLayerEvent(closing)
     }
 
     function containsDisplayableFailure(unitNames) {
@@ -356,7 +359,7 @@ ShellRoot {
     Connections {
         target: Quickshell
         function onScreensChanged() {
-            root.frameDocks?.refresh();
+            root.panelLayers?.refresh();
         }
     }
 
@@ -396,13 +399,12 @@ ShellRoot {
                     notice: root.frameNotice?.output === barSurface.outputName ? root.frameNotice : null
                     railThickness: ConfigClient.frameRailThickness
                     innerRadius: ConfigClient.frameInnerRadius
-                    dockItemCount: root.frameApps?.items.length ?? 1
-                    hasDock: !!root.frameDocks && root.frameDocks.outputs.includes(barSurface.outputName)
+                    dockItemCount: root.dockApps?.items.length ?? 1
+                    hasDock: !!root.panelLayers && root.panelLayers.outputs.includes(barSurface.outputName)
                 }
             }
             samplePlacement: root.sampleMode === "left" || root.sampleMode === "center" ? root.sampleMode : "right"
-            sampleEnabled: root.sampleEnabled && widgetsAvailable && (connectedFrameEnabled || !ConfigClient.dockEnabled
-                || (ConfigClient.standaloneDockOutput !== "" && ConfigClient.standaloneDockOutput !== outputName))
+            sampleEnabled: root.sampleEnabled && widgetsAvailable
             // Reparenting during a layout update can briefly detach the control.
             // Withdraw the panel if layout settles without a visible anchor.
             function clearUnavailableTrigger() {
@@ -444,6 +446,8 @@ ShellRoot {
                 active: barSurface.popoutActive && !barSurface.connectedFrameEnabled
                 BarPopoutSurface {
                     sourceBar: barSurface
+                    layers: root.panelLayers
+                    dockItemCount: root.dockApps?.items.length ?? 1
                     requestedOpen: barSurface.popoutOpen
                     onDismissRequested: barSurface.popoutDismissRequested()
                     onClosedCompletely: barSurface.popoutClosedCompletely()

@@ -51,7 +51,7 @@ Control {
     property bool adjusting: false
     property bool animationsEnabled: true
 
-    required property bool sampleAvailable
+    readonly property bool sampleAvailable: barVisible
     property bool sampleOpen: false
     property string samplePlacement: "right"
     property bool notificationOpen: false
@@ -533,7 +533,7 @@ Control {
                     shellBorderEnabled: root.shellBorderEnabled
                     shellBorderWidth: root.shellBorderWidth
                     shellBorderRadius: root.shellBorderRadius
-                    auxiliaryPlacement: root.connectedFrameEnabled ? root.samplePlacement : "right"
+                    auxiliaryPlacement: root.samplePlacement
                     auxiliaryEndComponent: root.sampleAvailable ? sampleButtonComponent : null
                     centerComponent: root.widgetOrder ? previewCenter : root.timeComponentEnabled ? defaultTime : null
                     endComponent: root.widgetOrder ? previewEnd : null
@@ -675,6 +675,13 @@ Control {
                     dockWidth: edgePreview.dockLength
                     dockGeometry: edgePreview.dockGeometry
                     barEdgeY: previewBar.implicitHeight
+                    standaloneDockRect: {
+                        if (connectedFrame || !edgePreview.dockShown || scale <= 0)
+                            return Qt.rect(0, 0, 0, 0);
+                        const rect = FrameGeometry.barRect(barEdge, edgePreview.dockRect, edgePreview.width, edgePreview.height);
+                        return Qt.rect((rect.x - x) / scale, (rect.y - y) / scale,
+                            rect.width / scale, rect.height / scale);
+                    }
                     requestedOpen: root.sampleOpen && root.sampleAvailable
                     reducedMotion: !root.animationsEnabled
                     onDismissRequested: root.closeSample()
