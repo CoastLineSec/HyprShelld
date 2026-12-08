@@ -12,22 +12,114 @@ Frame {
     required property bool writable
     signal moveRequested(string region, string instanceId, int step)
     signal configureTimeRequested(string instanceId)
+    signal splitClockRequested(string instanceId)
+    signal combineClocksRequested(string anchorId, string peerId)
+    signal clockVisibilityRequested(string instanceId, bool visible)
     signal transferRequested(string source, string instanceId, string destination)
     readonly property var regions: ["start", "center", "end"]
     readonly property var regionLabels: [qsTr("Start"), qsTr("Center"), qsTr("End")]
     property string focusAfterMove: ""
     property int focusDirection: 0
+    property string clockActionFocus: ""
+
+    signal restoreClockFocus(string instanceId, string action)
+    function rememberClockFocus(id, action) {
+        focusAfterMove = id;
+        clockActionFocus = action;
+    }
 
     signal restoreRequested(string instanceId, int step)
     function restoreMoveFocus() {
         if (focusAfterMove && writable && visible) {
-            restoreRequested(focusAfterMove, focusDirection);
+            if (clockActionFocus)
+                restoreClockFocus(focusAfterMove, clockActionFocus);
+            else
+                restoreRequested(focusAfterMove, focusDirection);
+            clockActionFocus = "";
             focusAfterMove = "";
         }
     }
-    onOrderChanged: Qt.callLater(restoreMoveFocus)
+    onOrderChanged: {
+        if (chooser.visible && chooser.sourceOrder !== order)
+            chooser.close();
+        Qt.callLater(restoreMoveFocus);
+    }
     onWritableChanged: { if (writable) Qt.callLater(restoreMoveFocus); }
-    onVisibleChanged: { if (!visible) focusAfterMove = ""; }
+    onVisibleChanged: {
+        if (!visible) {
+            focusAfterMove = "";
+            clockActionFocus = "";
+            chooser.close();
+        }
+    }
+
+    Dialog {
+        id: chooser
+        objectName: "barCombineChooser"
+        property string anchorId
+        property var sourceOrder: null
+        property var candidates: []
+        function choose(id, peers) {
+            anchorId = id;
+            sourceOrder = root.order;
+            candidates = peers.map(peer => ({
+                id: peer.id,
+                label: qsTr("%1 — %2, position %3").arg(peer.name)
+                    .arg(root.regionLabels[root.regions.indexOf(peer.region)]).arg(peer.position)
+            }));
+            picker.currentIndex = -1;
+            open();
+        }
+
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(380, parent ? parent.width - 16 : 380)
+        modal: true
+        title: qsTr("Combine here")
+        closePolicy: Popup.CloseOnEscape
+        onOpened: picker.forceActiveFocus(Qt.TabFocusReason)
+
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Widget to combine")
+                wrapMode: Text.Wrap
+            }
+            ComboBox {
+                id: picker
+                objectName: "barCombinePeer"
+                Layout.fillWidth: true
+                Accessible.name: qsTr("Widget to combine")
+                model: chooser.candidates
+                textRole: "label"
+                valueRole: "id"
+                displayText: currentIndex < 0 ? qsTr("Choose a widget") : currentText
+            }
+        }
+        footer: DialogButtonBox {
+            Button {
+                text: qsTr("Cancel")
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            Button {
+                objectName: "barConfirmCombine"
+                text: qsTr("Combine")
+                enabled: root.writable && chooser.sourceOrder === root.order && picker.currentIndex >= 0
+                highlighted: true
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
+        onAccepted: {
+            if (root.writable && root.order === sourceOrder && picker.currentIndex >= 0) {
+                root.rememberClockFocus(anchorId, "placement");
+                root.combineClocksRequested(anchorId, picker.currentValue);
+            }
+        }
+        onClosed: {
+            sourceOrder = null;
+            candidates = [];
+        }
+    }
 
     objectName: "barWidgetOrderCard"
     padding: 22
@@ -81,6 +173,8 @@ Frame {
                         required property int index
                         Layout.fillWidth: true
                         readonly property bool compact: width < 360
+                        readonly property bool clockEditable: !!root.order && !root.order.protectedLayout
+                            && root.writable && modelData.available && modelData.packageEnabled === true
                         columns: compact ? 2 : 4
                         rowSpacing: 2
 
@@ -91,8 +185,9 @@ Frame {
                             Layout.minimumWidth: 0
                             textFormat: Text.PlainText
                             text: row.modelData.enabled ? row.modelData.name
-                                : row.modelData.available ? qsTr("%1 (disabled)").arg(row.modelData.name)
-                                : qsTr("%1 (unavailable)").arg(row.modelData.name)
+                                : !row.modelData.available ? qsTr("%1 (unavailable)").arg(row.modelData.name)
+                                : row.modelData.clockMode && row.modelData.packageEnabled ? qsTr("%1 (hidden)").arg(row.modelData.name)
+                                : qsTr("%1 (disabled)").arg(row.modelData.name)
                             elide: Text.ElideRight
                         }
                         Repeater {
@@ -127,16 +222,78 @@ Frame {
                                 }
                             }
                         }
-                        Button {
+                        Flow {
                             Layout.row: row.compact ? 2 : 1
                             Layout.column: 0
-                            Layout.alignment: Qt.AlignLeft
-                            objectName: "barConfigureTime-" + row.modelData.id
+                            Layout.columnSpan: row.columns
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            Layout.preferredWidth: 0
+                            Layout.preferredHeight: childrenRect.height
                             visible: row.modelData.factory === "time"
-                            enabled: root.writable && row.modelData.available && !root.order?.protectedLayout
-                            text: qsTr("Configure…")
-                            Accessible.name: qsTr("Configure %1").arg(row.modelData.name)
-                            onClicked: root.configureTimeRequested(row.modelData.id)
+                            spacing: 4
+
+                            Button {
+                                objectName: "barConfigureTime-" + row.modelData.id
+                                enabled: root.writable && row.modelData.available && !root.order?.protectedLayout
+                                text: qsTr("Configure…")
+                                Accessible.name: qsTr("Configure %1").arg(row.modelData.name)
+                                onClicked: root.configureTimeRequested(row.modelData.id)
+                            }
+                            Button {
+                                id: clockPlacement
+                                readonly property bool combined: row.modelData.clockMode === "date-time"
+                                readonly property var peers: !combined && row.modelData.clockMode
+                                    ? WidgetOrder.clockPeers(root.order, row.modelData.id) : []
+                                objectName: (combined ? "barSeparateClock-" : "barCombineClock-") + row.modelData.id
+                                visible: combined || peers.length > 0
+                                enabled: row.clockEditable
+                                text: combined ? qsTr("Separate widgets") : qsTr("Combine here")
+                                Accessible.name: combined ? qsTr("Separate date and time widgets")
+                                    : qsTr("Combine at %1").arg(row.modelData.name)
+                                onClicked: {
+                                    if (!combined && peers.length > 1) {
+                                        chooser.choose(row.modelData.id, peers);
+                                        return;
+                                    }
+                                    if (visualFocus)
+                                        root.rememberClockFocus(row.modelData.id, "placement");
+                                    if (combined)
+                                        root.splitClockRequested(row.modelData.id);
+                                    else if (peers.length === 1)
+                                        root.combineClocksRequested(row.modelData.id, peers[0].id);
+                                }
+                                Connections {
+                                    target: root
+                                    function onRestoreClockFocus(instanceId, action) {
+                                        if (action === "placement" && instanceId === row.modelData.id && clockPlacement.enabled && clockPlacement.visible)
+                                            clockPlacement.forceActiveFocus(Qt.TabFocusReason);
+                                    }
+                                }
+                            }
+                            Button {
+                                id: visibilityButton
+                                objectName: "barToggleClock-" + row.modelData.id
+                                visible: !!row.modelData.clockMode && (row.modelData.clockMode !== "date-time" || !row.modelData.instanceEnabled)
+                                enabled: row.clockEditable
+                                text: row.modelData.instanceEnabled ? qsTr("Hide") : qsTr("Show")
+                                Accessible.name: row.modelData.instanceEnabled ? qsTr("Hide %1").arg(row.modelData.name)
+                                    : qsTr("Show %1").arg(row.modelData.name)
+                                onClicked: {
+                                    if (visualFocus)
+                                        root.rememberClockFocus(row.modelData.id, "visibility");
+                                    root.clockVisibilityRequested(row.modelData.id, !row.modelData.instanceEnabled);
+                                }
+                                Connections {
+                                    target: root
+                                    function onRestoreClockFocus(instanceId, action) {
+                                        if (action === "visibility" && instanceId === row.modelData.id && visibilityButton.enabled) {
+                                            const target = visibilityButton.visible ? visibilityButton : clockPlacement;
+                                            target.forceActiveFocus(Qt.TabFocusReason);
+                                        }
+                                    }
+                                }
+                            }
                         }
                         ComboBox {
                             id: regionSelector

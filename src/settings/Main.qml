@@ -82,8 +82,7 @@ ApplicationWindow {
     readonly property string workspaceComponentId: "io.github.coastlinesec.hyprshelld.workspace-switcher"
     readonly property string timeComponentId: "io.github.coastlinesec.hyprshelld.time"
     readonly property string emaildComponentId: "io.github.coastlinesec.hyprshelld.emaild"
-    readonly property string timeInstanceId: "f7a734d1-310f-414f-9d6b-dc316f607534"
-    readonly property var timeInstanceState: timeStateFromSnapshot(ComponentConfigClient.snapshot,
+    readonly property bool clockPreviewEnabled: clockVisibleInSnapshot(ComponentConfigClient.snapshot,
         ComponentManagerClient.components, ComponentManagerClient.available,
         ComponentConfigClient.available && ComponentConfigClient.catalogAvailable,
         ComponentManagerClient.catalogDigest, ComponentConfigClient.catalogDigest)
@@ -632,22 +631,19 @@ ApplicationWindow {
         return null;
     }
 
-    function timeStateFromSnapshot(snapshot, components, managerAvailable, configAvailable, managerDigest, configDigest) {
-        const fallback = { available: false, enabled: false };
+    function clockVisibleInSnapshot(snapshot, components, managerAvailable, configAvailable, managerDigest, configDigest) {
+        if (!managerAvailable || !configAvailable || !/^[0-9a-f]{64}$/.test(managerDigest)
+                || managerDigest !== configDigest)
+            return false;
         const definition = root.catalogComponent(components, root.timeComponentId);
-        const instance = snapshot && snapshot.instances ? snapshot.instances[root.timeInstanceId] : null;
-        const desired = snapshot && snapshot.components ? snapshot.components[root.timeComponentId] : null;
+        const desired = snapshot?.components?.[root.timeComponentId];
         if (!definition || definition.type !== "bar-widget" || definition.origin !== "system"
                 || !/^[0-9a-f]{64}$/.test(definition.packageDigest || "")
-                || !instance || instance.componentId !== root.timeComponentId
-                || typeof instance.enabled !== "boolean" || !TimeWidgetSettings.valid(instance.settings)
-                || !desired || typeof desired.enabled !== "boolean" || desired.packageDigest !== definition.packageDigest)
-            return fallback;
-        return {
-            available: managerAvailable && configAvailable && /^[0-9a-f]{64}$/.test(managerDigest)
-                && managerDigest === configDigest && (!desired.enabled || instance.enabled),
-            enabled: desired.enabled
-        };
+                || desired?.enabled !== true || desired.packageDigest !== definition.packageDigest)
+            return false;
+        return Object.values(snapshot.instances || {}).some(instance =>
+            instance?.componentId === root.timeComponentId && instance.enabled === true
+            && TimeWidgetSettings.valid(instance.settings) && instance.settings.displayMode !== "date");
     }
 
     function workspaceComponentStateFromServices(managerAvailable, managerDigest, components, configAvailable, configCatalogAvailable, configDigest, snapshot) {
@@ -2621,8 +2617,7 @@ ApplicationWindow {
                     workspaceFeatureEnabled: root.workspaceComponentState.desiredEnabled
                     workspacePreviewEnabled: root.workspaceComponentState.previewEnabled
                     timeShowSeconds: ConfigClient.timeShowSeconds
-                    timeFeatureAvailable: root.timeInstanceState.available
-                    timeFeatureEnabled: root.timeInstanceState.enabled
+                    fallbackClockVisible: root.clockPreviewEnabled
                     coreServiceAvailable: ConfigClient.available
                     coreBusy: ConfigClient.busy
                     coreErrorText: ConfigClient.lastErrorMessage

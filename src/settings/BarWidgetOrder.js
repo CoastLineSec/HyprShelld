@@ -1,5 +1,8 @@
 .pragma library
 
+const clockId = "io.github.coastlinesec.hyprshelld.time";
+const regionNames = ["start", "center", "end"];
+
 // A dormant package protects the entire containing layout in ComponentConfig1.
 function describe(snapshot, catalog) {
     const regions = snapshot?.layouts?.bars?.main?.regions;
@@ -7,8 +10,8 @@ function describe(snapshot, catalog) {
         return null;
 
     const packages = new Map(Array.from(catalog || [], entry => [entry.id, entry]));
-    const result = { start: [], center: [], end: [], protectedLayout: false };
-    for (const region of ["start", "center", "end"]) {
+    const result = { start: [], center: [], end: [], protectedLayout: false, revision: snapshot.revision };
+    for (const region of regionNames) {
         // A QVariantList from Configd is an iterable Qt sequence.
         const ids = regions[region];
         if (!ids || typeof ids !== "object" || !Number.isInteger(ids.length))
@@ -20,17 +23,113 @@ function describe(snapshot, catalog) {
             const current = !!desired && !!entry && desired.packageDigest === entry.packageDigest;
             if (!current)
                 result.protectedLayout = true;
+            const factory = entry?.origin === "system" ? entry.runtime?.factory || "" : "";
+            const isClock = instance?.componentId === clockId && factory === "time";
+            let settings = instance?.settings;
+            if (isClock && settings && current) {
+                // Config1 normally returns normalized values. Also accept sparse
+                // instance settings using the defaults of the installed package.
+                const defaults = {};
+                for (const definition of Array.from(entry.settingsDefinitions || [])) {
+                    if (definition.scope === "instance" && definition.defaultValue !== undefined)
+                        defaults[definition.key] = definition.defaultValue;
+                }
+                settings = Object.assign(defaults, settings);
+            }
+            const mode = isClock && settings ? settings.displayMode || "time" : "";
+            const name = mode === "time" ? qsTranslate("BarWidgetOrder", "Time")
+                : mode === "date" ? qsTranslate("BarWidgetOrder", "Date") : entry?.name || instance?.componentId || id;
             result[region].push({
                 id: id,
-                name: entry?.name || instance?.componentId || id,
-                factory: entry?.origin === "system" ? entry.runtime?.factory || "" : "",
-                settings: instance?.settings,
+                name: name,
+                factory: factory,
+                settings: settings,
+                clockMode: mode,
+                region: region,
+                position: result[region].length + 1,
+                instanceEnabled: instance?.enabled === true,
+                packageEnabled: desired?.enabled === true,
                 available: current && entry.activationSupported !== false,
                 enabled: current && entry.activationSupported !== false && desired.enabled && instance.enabled
             });
         }
     }
     return result;
+}
+
+function clockRow(order, id) {
+    if (!order || order.protectedLayout)
+        return null;
+    for (const region of regionNames) {
+        const row = order[region].find(item => item.id === id);
+        if (row && row.available && row.packageEnabled && row.clockMode)
+            return row;
+    }
+    return null;
+}
+
+function clockPeers(order, id) {
+    const anchor = clockRow(order, id);
+    if (!anchor || !["time", "date"].includes(anchor.clockMode))
+        return [];
+    const otherMode = anchor.clockMode === "time" ? "date" : "time";
+    return order.start.concat(order.center, order.end).filter(row =>
+        row.available && row.packageEnabled && row.clockMode === otherMode);
+}
+
+function placedClock(snapshot, order, id) {
+    const row = clockRow(order, id);
+    if (!row || !snapshot || order.revision !== snapshot.revision
+            || snapshot.instances?.[id]?.componentId !== clockId
+            || snapshot.layouts?.bars?.main?.regions?.[row.region]?.[row.position - 1] !== id)
+        return null;
+    return row;
+}
+
+function splitClock(snapshot, order, id, newId) {
+    const row = placedClock(snapshot, order, id);
+    if (row?.clockMode !== "date-time" || typeof newId !== "string"
+            || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(newId)
+            || snapshot.instances[newId])
+        return null;
+    const next = JSON.parse(JSON.stringify(snapshot));
+    const time = next.instances[id];
+    next.instances[newId] = Object.assign({}, time, {
+        settings: Object.assign({}, row.settings, { displayMode: "date" })
+    });
+    time.settings = Object.assign({}, row.settings, { displayMode: "time" });
+    // Keep the original UUID on the time and insert the date on its saved side.
+    const index = row.position - (row.settings.order === "date-first" ? 1 : 0);
+    next.layouts.bars.main.regions[row.region].splice(index, 0, newId);
+    return next;
+}
+
+function combineClocks(snapshot, order, anchorId, peerId) {
+    const anchor = placedClock(snapshot, order, anchorId);
+    const peer = placedClock(snapshot, order, peerId);
+    if (!anchor || !peer || !((anchor.clockMode === "time" && peer.clockMode === "date")
+            || (anchor.clockMode === "date" && peer.clockMode === "time")))
+        return null;
+    const next = JSON.parse(JSON.stringify(snapshot));
+    const date = anchor.clockMode === "date" ? anchor.settings : peer.settings;
+    const combined = Object.assign({}, anchor.settings, { displayMode: "date-time" });
+    for (const key of ["dateStyle", "customDateFormat"]) {
+        if (date[key] !== undefined)
+            combined[key] = date[key];
+    }
+    next.instances[anchorId].settings = combined;
+    next.layouts.bars.main.regions[peer.region].splice(peer.position - 1, 1);
+    delete next.instances[peerId];
+    return next;
+}
+
+function setClockVisible(snapshot, order, id, visible) {
+    const row = placedClock(snapshot, order, id);
+    if (!row || typeof visible !== "boolean" || row.instanceEnabled === visible)
+        return null;
+    const next = JSON.parse(JSON.stringify(snapshot));
+    next.instances[id].enabled = visible;
+    return next;
 }
 
 function neighbor(rows, index, step) {

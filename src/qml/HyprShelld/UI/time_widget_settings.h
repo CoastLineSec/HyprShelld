@@ -4,6 +4,7 @@
 
 #include <QJsonValue>
 #include <QObject>
+#include <QUuid>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
@@ -26,6 +27,11 @@ public:
     Q_INVOKABLE bool valid(const QJsonValue &settings) const
     {
         return settings.isObject() && Components::isValidTimeSettings(settings.toObject());
+    }
+
+    Q_INVOKABLE QString newInstanceId() const
+    {
+        return QUuid::createUuid().toString(QUuid::WithoutBraces);
     }
 };
 
