@@ -23,6 +23,13 @@ QtObject {
         return rect;
     }
 
+    // Inverse of screenRect, from output coordinates to the bar's local plane.
+    function barRect(edge: string, rect: rect, width: real, height: real): rect {
+        if (edge === "right")
+            return Qt.rect(rect.y, width - rect.right, rect.height, rect.width);
+        return screenRect(edge, rect, width, height);
+    }
+
     // transformChange is the Quickshell TransformWatcher's binding dependency.
     // mapToItem accounts for the side widget's counter-rotation and its pivot.
     function barAnchor(layout: Item, trigger: Item, margin: point, transformChange: QtObject): rect {

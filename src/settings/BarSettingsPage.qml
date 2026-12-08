@@ -382,6 +382,7 @@ Page {
                             model: [
                                 { label: qsTr("Current layout"), layout: "current" },
                                 { label: qsTr("Bar only"), layout: "bar" },
+                                { label: qsTr("Bar and dock"), layout: "bar-dock" },
                                 { label: qsTr("Connected frame"), layout: "frame" }
                             ]
                         }
@@ -443,24 +444,27 @@ Page {
                     shellBorderRadius: root.borderDraftRadius
                     shellInnerSpacing: root.spacingDraftInner
                     shellOuterSpacing: root.spacingDraftOuter
+                    readonly property bool demoBarAndDock: previewLayout.currentValue === "bar-dock"
                     connectedFrameEnabled: previewLayout.currentValue === "frame"
-                        || (previewLayout.currentValue !== "bar"
+                        || (previewLayout.currentValue === "current"
                             && FrameGeometry.appliesToOutput(root.connectedFrameEnabled, root.connectedFrameOutput, root.previewOutputName))
-                    barVisible: connectedFrameEnabled || !root.standaloneBarOutput
+                    barVisible: demoBarAndDock || connectedFrameEnabled || !root.standaloneBarOutput
                         || root.standaloneBarOutput === root.previewOutputName
                     railThickness: root.railThickness
                     innerRadius: root.innerRadius
                     barEdge: connectedFrameEnabled ? root.connectedFrameBarEdge : root.standaloneBarEdge
-                    dockEdge: connectedFrameEnabled ? root.connectedFrameDockEdge : root.standaloneDockEdge
+                    // Assignments on different displays can share an edge. The demo has one display.
+                    dockEdge: connectedFrameEnabled ? root.connectedFrameDockEdge
+                        : demoBarAndDock && barEdge === root.standaloneDockEdge
+                            ? ({ top: "bottom", bottom: "top", left: "right", right: "left" })[barEdge]
+                            : root.standaloneDockEdge
                     visibilityMode: root.dockVisibilityMode
                     dockPins: root.dockPins
                     dockIconSize: root.dockIconSize
                     dockItemSpacing: root.dockItemSpacing
-                    dockVisible: previewLayout.currentValue !== "bar" && root.dockVisible
-                        && (connectedFrameEnabled || root.standaloneDockOnPreview)
+                    dockVisible: demoBarAndDock || (previewLayout.currentValue !== "bar" && root.dockEnabled
+                        && root.dockVisible && (connectedFrameEnabled || root.standaloneDockOnPreview))
                     samplePlacement: previewPosition.currentValue ?? "right"
-                    sampleAvailable: barVisible && (connectedFrameEnabled || previewLayout.currentValue === "bar"
-                        || !root.dockEnabled || !root.standaloneDockOnPreview)
                     attachmentMode: root.barAttachmentMode
                     maximizedWindow: root.previewMaximized
                     adjusting: heightControl.adjusting
@@ -567,7 +571,7 @@ Page {
 
                 GridLayout {
                     id: previewOptions
-                    visible: barPreview.connectedFrameEnabled
+                    visible: barPreview.barVisible
                     Layout.fillWidth: true
                     columns: width < 400 ? 2 : 3
                     columnSpacing: 10
@@ -584,13 +588,14 @@ Page {
                         valueRole: "side"
                         currentIndex: 2
                         model: [
-                            { label: qsTr("Left"), side: "left" },
+                            { label: qsTr("Start"), side: "left" },
                             { label: qsTr("Center"), side: "center" },
-                            { label: qsTr("Right"), side: "right" }
+                            { label: qsTr("End"), side: "right" }
                         ]
                     }
                     Button {
                         objectName: "previewFrameNotification"
+                        visible: barPreview.connectedFrameEnabled
                         Layout.columnSpan: previewOptions.columns === 2 ? 2 : 1
                         text: barPreview.notificationOpen ? qsTr("Hide notification") : qsTr("Preview notification")
                         onClicked: barPreview.toggleNotification()

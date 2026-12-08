@@ -8,11 +8,20 @@ Scope {
     id: root
 
     required property string socketPath
-    property list<string> outputs: []
+    property var layers: ({})
+    readonly property list<string> outputs: Protocol.dockOutputs(layers)
+
+    function bounds(screen: ShellScreen, namespaceName: string): rect {
+        const layer = layers[screen?.name]?.[namespaceName];
+        if (!layer || !Number.isFinite(layer.x) || !Number.isFinite(layer.y)
+                || !(layer.w > 0) || !(layer.h > 0))
+            return Qt.rect(0, 0, 0, 0);
+        return Qt.rect(layer.x - screen.x, layer.y - screen.y, layer.w, layer.h);
+    }
     property HyprlandSocketRequest activeRequest: null
     property bool refreshPending: false
 
-    function layersChanged(closing: bool) {
+    function refreshAfterLayerEvent(closing: bool) {
         root.refresh();
         if (closing) {
             // closelayer can precede removal from j/layers. Check again over
@@ -47,10 +56,10 @@ Scope {
             // A map/unmap or hotplug during this snapshot supersedes it.
             Qt.callLater(root.readLayers);
         } else if (result === null) {
-            root.outputs = [];
+            root.layers = ({});
             retry.restart();
         } else {
-            root.outputs = result;
+            root.layers = result;
         }
     }
 
@@ -76,11 +85,11 @@ Scope {
         HyprlandSocketRequest {
             socketPath: root.socketPath
             command: "j/layers"
-            onSucceeded: payload => root.finish(Protocol.dockOutputs(payload))
+            onSucceeded: payload => root.finish(Protocol.panelLayers(payload))
             onFailed: root.finish(null)
         }
     }
 
     onSocketPathChanged: root.refresh()
-    Component.onCompleted: root.layersChanged(true)
+    Component.onCompleted: root.refreshAfterLayerEvent(true)
 }

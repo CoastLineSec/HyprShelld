@@ -4678,7 +4678,7 @@ TestCase {
         compare(preview.sampleOpen, false);
         page.connectedFrameEnabled = false;
         page.dockEnabled = true;
-        compare(preview.sampleAvailable, false);
+        compare(preview.sampleAvailable, true);
         page.dockEnabled = false;
         const restored = findChild(page, "previewWidgetButton");
         verify(restored && restored.visible);
@@ -4690,7 +4690,7 @@ TestCase {
         compare(preview.sampleOpen, false);
     }
 
-    function test_widgetPreviewComparesBothLayoutsLocally() {
+    function test_widgetPreviewComparesLayoutsLocally() {
         const page = createTemporaryObject(pageComponent, this.Window.window.contentItem, {
             width: 700, height: 620, previewAnimationsEnabled: false,
             connectedFrameEnabled: true, dockEnabled: true, dockVisible: true, railThickness: 64
@@ -4741,10 +4741,53 @@ TestCase {
         compare(trigger.activeFocus, true);
 
         layout.currentIndex = layout.indexOfValue("current");
-        compare(preview.sampleAvailable, false);
+        compare(preview.sampleAvailable, true);
         compare(frame.visible, false);
         compare(dock.visible, true);
         compare(page.connectedFrameEnabled, false);
+    }
+
+    function test_standaloneWidgetClearsRevealedDock_data() {
+        return [
+            {tag: "top-right", bar: "top", dock: "right"},
+            {tag: "right-bottom", bar: "right", dock: "bottom"}
+        ];
+    }
+
+    function test_standaloneWidgetClearsRevealedDock(data) {
+        const window = createTemporaryObject(previewTestWindow, this, {width: 700, height: 680});
+        const page = createTemporaryObject(pageComponent, window.contentItem, {
+            width: 700, height: 680, standaloneBarEdge: data.bar, standaloneDockEdge: data.dock,
+            dockVisibilityMode: "auto-hide", dockIconSize: 96, previewMaximized: true,
+            previewAnimationsEnabled: false
+        });
+        const layout = findChild(page, "barPreviewLayout");
+        layout.currentIndex = layout.indexOfValue("bar-dock");
+        const dock = findChild(page, "dockPreviewSurface");
+        const edges = dock.parent;
+        const trigger = findChild(page, "previewWidgetButton");
+        const panel = findChild(page, "previewWidgetPopout");
+        verify(waitForPolish(window));
+        verify(!page.dockEnabled && !dock.visible);
+        mouseClick(trigger);
+        tryCompare(panel, "progress", 1);
+        const unimpeded = Qt.rect(panel.panelRect.x, panel.panelRect.y, panel.panelRect.width, panel.panelRect.height);
+        const anchor = trigger.mapToItem(panel, trigger.width / 2, trigger.height / 2).x;
+        verify(Math.abs(panel.anchorX - anchor) < 1);
+        mouseMove(edges, data.dock === "right" ? edges.width - 1 : edges.width / 2,
+            data.dock === "bottom" ? edges.height - 1 : edges.height / 2);
+        tryVerify(() => dock.visible);
+        const body = dock.mapToItem(panel, Qt.rect(0, 0, dock.width, dock.height));
+        verify(unimpeded.right > body.left && unimpeded.left < body.right
+            && unimpeded.bottom > body.top && unimpeded.top < body.bottom, "Open panel " + unimpeded + " and dock " + body);
+        tryVerify(() => panel.panelRect.right <= body.left + 0.01);
+        compare(panel.progress, 1);
+        mouseMove(edges, edges.width / 2, edges.height / 2);
+        tryVerify(() => !dock.visible);
+        tryCompare(panel, "panelRect", unimpeded);
+        mouseClick(trigger);
+        tryCompare(panel, "progress", 0);
+        verify(Math.abs(panel.panelRect.x + panel.panelRect.width / 2 - anchor) <= 1);
     }
 
     function test_cornerWidgetAndNotificationPreview() {
@@ -5111,10 +5154,11 @@ TestCase {
         verify(preview.sampleAvailable);
         preview.sampleOpen = true;
         page.standaloneDockOutput = "DP-1";
-        verify(dock.visible && !preview.sampleAvailable && !preview.sampleOpen);
+        verify(dock.visible && preview.sampleAvailable && preview.sampleOpen);
         page.standaloneDockOutput = "HDMI-A-1";
         page.previewOutputName = "HDMI-A-1";
         verify(dock.visible && !bar.visible);
+        verify(!preview.sampleOpen && !preview.sampleAvailable);
         layouts.currentIndex = layouts.indexOfValue("frame");
         verify(bar.visible && dock.visible);
     }

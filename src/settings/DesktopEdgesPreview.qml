@@ -16,6 +16,7 @@ Item {
     property bool maximized: false
     readonly property bool dockShown: dockVisible && (visibilityMode === "always" || reveal.hovered
         || (visibilityMode === "dodge" && !windowOverlaps))
+    readonly property rect dockRect: dockShown ? Qt.rect(dock.x, dock.y, dock.width, dock.height) : Qt.rect(0, 0, 0, 0)
     property var dockPins: []
     property int dockIconSize: FrameGeometry.dockIconSize
     property int dockItemSpacing: FrameGeometry.defaultDock.itemSpacing
@@ -39,9 +40,9 @@ Item {
     readonly property real startInset: barEdge === "top" || barEdge === "left" ? alongBar : 0
     readonly property int dockLength: dockGeometry.visibleLength(dockPins.length + 1,
         desktopScale > 0 ? availableLength / desktopScale : 0,
-        connectedFrame ? FrameGeometry.dockLengthInset(railThickness, renderedBarHeight, barEdge, dockEdge) : 8)
+        connectedFrame ? FrameGeometry.dockLengthInset(railThickness, renderedBarHeight, barEdge, dockEdge) : dockGeometry.standaloneMargin)
     readonly property real sideInset: connectedFrame ? railThickness * desktopScale : 0
-    readonly property real dockMargin: maximized ? 0 : (connectedFrame ? railThickness : 8) * desktopScale
+    readonly property real dockMargin: maximized ? 0 : (connectedFrame ? railThickness : dockGeometry.standaloneMargin) * desktopScale
     readonly property real dockReservation: connectedFrame
         ? FrameGeometry.frameDockReservation(railThickness, dockGeometry.bodySize, dockShown, maximized, visibilityMode) * desktopScale
         : dockShown && (maximized || visibilityMode === "always") ? dockGeometry.bodySize * desktopScale + dockMargin : 0

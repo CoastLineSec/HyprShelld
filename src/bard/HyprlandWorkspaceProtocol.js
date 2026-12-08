@@ -154,7 +154,8 @@ function parseStatus(payload) {
 
 // Both supported Hyprland formats identify layers by output. A hidden
 // fullscreen layer remains mapped, preserving its work-area reservation.
-function dockOutputs(payload) {
+// Hyprland reports layer geometry in global logical screen coordinates.
+function panelLayers(payload) {
     let outputs;
     try {
         outputs = JSON.parse(payload);
@@ -163,7 +164,7 @@ function dockOutputs(payload) {
     }
     if (!isObject(outputs))
         return null;
-    const present = [];
+    const result = Object.create(null);
     for (const name of Object.keys(outputs)) {
         const output = outputs[name];
         if (!isObject(output))
@@ -171,21 +172,33 @@ function dockOutputs(payload) {
         const levels = output.levels === undefined ? output : output.levels;
         if (!isObject(levels))
             return null;
-        // Hyprland may still list a destroyed surface until its next render.
-        // Its pid becomes -1 when the resource disappears. Alpha can also be
-        // zero on a live dock covered by fullscreen, so it cannot identify it.
-        if (Object.values(levels).some(rows => Array.isArray(rows)
-                && rows.some(layer => layer && layer.namespace === "hyprshelld:dock"
-                    && layer.pid !== -1 && layer.mapped !== false))) {
-            present.push(name);
+        const panels = Object.create(null);
+        for (const rows of Object.values(levels)) {
+            if (!Array.isArray(rows))
+                continue;
+            for (const layer of rows) {
+                // A destroyed layer can linger with pid -1. Alpha may also be
+                // zero on a live dock covered by fullscreen.
+                if (!layer || layer.pid === -1 || layer.mapped === false)
+                    continue;
+                if (layer.namespace === "hyprshelld:bar" || layer.namespace === "hyprshelld:dock"
+                        || layer.namespace === "hyprshelld:dock-reveal")
+                    panels[layer.namespace] = layer;
+            }
         }
+        result[name] = panels;
     }
-    return present;
+    return result;
+}
+
+function dockOutputs(snapshot) {
+    const layers = typeof snapshot === "string" ? panelLayers(snapshot) : snapshot;
+    return isObject(layers) ? Object.keys(layers).filter(name => layers[name]?.["hyprshelld:dock"]) : null;
 }
 
 function completeResponse(command, payload) {
     if (command === "j/layers")
-        return dockOutputs(payload) !== null;
+        return panelLayers(payload) !== null;
     if (command === "j/status")
         return parseStatus(payload).ok;
     return completeArrayPayload(payload);

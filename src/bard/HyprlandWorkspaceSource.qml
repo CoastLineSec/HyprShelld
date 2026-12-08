@@ -207,7 +207,7 @@ Scope {
     }
 
     function _handleEventLine(line) {
-        if (line === "openlayer>>hyprshelld:dock" || line === "closelayer>>hyprshelld:dock") {
+        if (/^(?:openlayer|closelayer)>>hyprshelld:(?:dock(?:-reveal)?|bar)$/.test(line)) {
             root.dockLayersChanged(line.startsWith("closelayer>>"));
             return;
         }

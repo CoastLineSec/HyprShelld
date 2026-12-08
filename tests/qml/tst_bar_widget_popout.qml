@@ -28,6 +28,11 @@ TestCase {
         return popout;
     }
 
+    function currentBounds(popout) {
+        const panel = popout.panelItem;
+        return Qt.rect(panel.x, panel.y, panel.width, panel.height);
+    }
+
     function test_contactBeforeGapAndBeforeCollapse() {
         const popout = makePopout();
         const panel = popout.panelItem;
@@ -147,6 +152,72 @@ TestCase {
         compare(panel.width, data.panelW);
         compare(panel.height, data.panelH);
         compare(panel.visible, panel.height > 0);
+    }
+
+    function test_dockRevealMovesOpenPanel_data() {
+        return ["top", "bottom", "left", "right"].map(edge => ({tag: edge, edge}));
+    }
+
+    function test_dockRevealMovesOpenPanel(data) {
+        const vertical = FrameGeometry.vertical(data.edge);
+        const span = vertical ? 480 : 760;
+        const depth = vertical ? 760 : 480;
+        const popout = makePopout({barEdge: data.edge, width: span, height: depth,
+            anchorX: span - 72, anchorWidth: 32, requestedOpen: true, reducedMotion: true});
+        const initial = currentBounds(popout);
+        const dock = vertical ? Qt.rect(0, 420, 760, 60) : Qt.rect(700, 0, 60, 480);
+        popout.standaloneDockRect = FrameGeometry.barRect(data.edge, dock, 760, 480);
+        compare(FrameGeometry.screenRect(data.edge, popout.standaloneDockRect, 760, 480), dock);
+        const shown = currentBounds(popout);
+        compare(shown.right, span - 60 - 8);
+        compare(shown.width, initial.width);
+        compare(shown.height, initial.height);
+        compare(shown.y, initial.y);
+        compare(popout.progress, 1);
+        verify(popout.requestedOpen);
+        popout.standaloneDockRect = Qt.rect(0, 0, 0, 0);
+        compare(popout.panelRect, initial);
+
+        popout.standaloneDockRect = FrameGeometry.barRect(data.edge, dock, 760, 480);
+        popout.reducedMotion = false;
+        popout.requestedOpen = false;
+        tryVerify(() => popout.panelRect.height > 0 && popout.panelRect.height < shown.height);
+        verify(popout.panelRect.right <= span - 60);
+        tryCompare(popout, "progress", 0);
+        compare(popout.panelRect.x + popout.panelRect.width / 2, popout.anchorX);
+        compare(popout.panelRect.y, popout.barEdgeY);
+    }
+
+    function test_compactDockOnlyLimitsIntersectingPanels() {
+        const popout = makePopout({anchorX: 40, requestedOpen: true, reducedMotion: true});
+        const initial = currentBounds(popout);
+        // A short side dock is far down the edge; the sample can use the space above it.
+        popout.standaloneDockRect = Qt.rect(8, 160, 58, 64);
+        compare(popout.panelRect, initial);
+        // A taller panel on the same trigger needs the full span beside that dock.
+        popout.preferredPanelHeight = 220;
+        compare(popout.panelRect.x, 74);
+        compare(popout.panelRect.height, 220);
+        // A full-length opposite dock limits height on a short output.
+        popout.standaloneDockRect = Qt.rect(0, 200, 640, 58);
+        compare(popout.panelRect.bottom, 192);
+        compare(popout.panelRect.x, initial.x);
+        // The small dock at the far end of that edge does not constrain this panel.
+        popout.standaloneDockRect = Qt.rect(450, 200, 112, 58);
+        compare(popout.panelRect.height, 220);
+        compare(popout.panelRect.x, initial.x);
+        popout.standaloneDockRect = Qt.rect(0, 0, 640, 320);
+        verify(!popout.hasPanelSpace);
+        verify(!popout.panelItem.visible);
+    }
+
+    function test_connectedFrameOwnsItsClearance() {
+        const popout = makePopout({connectedFrame: true, attachment: "right",
+            requestedOpen: true, reducedMotion: true});
+        const framed = currentBounds(popout);
+        popout.standaloneDockRect = Qt.rect(0, 0, 640, 320);
+        compare(popout.panelRect, framed);
+        compare(popout.topRadius, 0);
     }
 
     function test_keyboardAndSampleControlDismiss() {

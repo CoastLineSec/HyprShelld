@@ -728,21 +728,31 @@ TestCase {
     }
 
     function test_dockLayersArePerOutput() {
-        const dock = { namespace: "hyprshelld:dock" };
-        const reserve = { namespace: "hyprshelld:frame-reserve-bottom" };
+        const dock = {namespace: "hyprshelld:dock", x: 1580, y: -512, w: 42, h: 890};
+        const bar = {namespace: "hyprshelld:bar", x: 0, y: 0, w: 1500, h: 42};
+        const reveal = {namespace: "hyprshelld:dock-reveal", x: 0, y: 0, w: 3, h: 880};
+        const reserve = {namespace: "hyprshelld:frame-reserve-bottom"};
         for (const wrapped of [false, true]) {
             let levels = rows => wrapped ? { levels: { "2": rows } } : { "2": rows };
             const snapshot = JSON.stringify({
-                "DP-1": levels([reserve, dock]),
+                "DP-1": levels([reserve, dock, bar]),
                 "HDMI-A-1": levels([reserve, Object.assign({}, dock, {pid: -1}),
-                    Object.assign({}, dock, {mapped: false})]),
+                    Object.assign({}, dock, {mapped: false}), reveal]),
                 "DP-2": levels([Object.assign({}, dock, {pid: 123, alpha: 0})])
             });
             verify(Protocol.completeResponse("j/layers", snapshot));
-            compare(Protocol.dockOutputs(snapshot), ["DP-1", "DP-2"]);
+            const layers = Protocol.panelLayers(snapshot);
+            compare(Protocol.dockOutputs(layers), ["DP-1", "DP-2"]);
+            compare(layers["DP-1"][dock.namespace], dock);
+            compare(layers["DP-1"][bar.namespace], bar);
+            compare(Object.keys(layers["HDMI-A-1"]), [reveal.namespace]);
+            compare(layers["HDMI-A-1"][reveal.namespace], reveal);
         }
         compare(Protocol.dockOutputs("{}"), []);
         compare(Protocol.dockOutputs("{"), null);
-        compare(Protocol.dockOutputs("[]"), null);
+        compare(Protocol.dockOutputs(undefined), null);
+        compare(Protocol.dockOutputs([]), null);
+        compare(Protocol.panelLayers("{"), null);
+        compare(Protocol.panelLayers("[]"), null);
     }
 }
