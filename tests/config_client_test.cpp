@@ -58,6 +58,21 @@ public:
       ++reads;
       return connection.send(message.createReply(QVariantList{properties_}));
     }
+    if (properties_.contains(QStringLiteral("StandaloneBarAutoHide")) &&
+        !properties_.contains(QStringLiteral("StandaloneBarVisibilityMode")) &&
+        message.interface() == interfaceName && message.member() == QStringLiteral("SetStandaloneBarAutoHide") &&
+        message.signature() == QStringLiteral("b")) {
+      const auto enabled = message.arguments().constFirst().toBool();
+      const auto revision = properties_.value(QStringLiteral("Revision")).toULongLong() + 1;
+      properties_.insert(QStringLiteral("StandaloneBarAutoHide"), enabled);
+      properties_.insert(QStringLiteral("Revision"), revision);
+      auto changed = QDBusMessage::createSignal(objectPath, QStringLiteral("org.freedesktop.DBus.Properties"),
+                                                QStringLiteral("PropertiesChanged"));
+      changed << interfaceName << QVariantMap{{QStringLiteral("StandaloneBarAutoHide"), enabled},
+                                              {QStringLiteral("Revision"), revision}} << QStringList();
+      connection.send(changed);
+      return connection.send(message.createReply(QVariantList{revision}));
+    }
     ++unexpectedCalls;
     return connection.send(message.createErrorReply(
         QDBusError::UnknownMethod, QStringLiteral("Unsupported test operation")));
@@ -940,6 +955,68 @@ private slots:
     QTRY_VERIFY(peer.standaloneBarAutoHideSupported() && peer.standaloneBarAutoHide());
   }
 
+  void standaloneBarVisibilityTracksLegacyWritesAndSurvivesRestart() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    HyprShelld::ConfigClient peer(bus_, nullptr);
+    QTRY_VERIFY(client.standaloneBarVisibilityModeSupported() && peer.standaloneBarVisibilityModeSupported());
+    QSignalSpy changes(&peer, &HyprShelld::ConfigClient::panelPreferencesChanged);
+    QCOMPARE(peer.standaloneBarVisibilityMode(), QStringLiteral("always"));
+    client.setStandaloneBarVisibilityMode(QStringLiteral("dodge"));
+    QTRY_VERIFY(peer.standaloneBarVisibilityMode() == QStringLiteral("dodge") && !client.busy());
+    QVERIFY(peer.standaloneBarAutoHide());
+    QCOMPARE(peer.dockVisibilityMode(), QStringLiteral("always"));
+    client.setStandaloneBarVisibilityMode(QStringLiteral("dodge"));
+    QTRY_VERIFY(!client.busy());
+    client.setStandaloneBarVisibilityMode(QStringLiteral("invalid"));
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidStandaloneBarVisibilityMode"));
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("standalone-bar-visibility-mode"));
+    QCOMPARE(peer.revision(), 1ULL);
+    QCOMPARE(changes.count(), 1);
+    stopService();
+    QTRY_VERIFY(!peer.available() && !client.available());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(peer.standaloneBarVisibilityModeSupported() && client.standaloneBarAutoHideSupported());
+    QCOMPARE(peer.standaloneBarVisibilityMode(), QStringLiteral("dodge"));
+    client.setStandaloneBarAutoHide(true);
+    QTRY_VERIFY(peer.standaloneBarVisibilityMode() == QStringLiteral("auto-hide") && !client.busy());
+    QVERIFY(peer.standaloneBarAutoHide());
+    client.setStandaloneBarAutoHide(false);
+    QTRY_VERIFY(peer.standaloneBarVisibilityMode() == QStringLiteral("always") && !client.busy());
+    QVERIFY(!peer.standaloneBarAutoHide());
+    QCOMPARE(peer.revision(), 3ULL);
+  }
+
+  void previousAuthorityCanStillEditTwoBarVisibilityChoices() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QDBusInterface properties(busName, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"), bus_);
+    const QDBusReply<QVariantMap> snapshot = properties.call(QStringLiteral("GetAll"), interfaceName);
+    QVERIFY(snapshot.isValid());
+    auto previous = snapshot.value();
+    previous.remove(QStringLiteral("StandaloneBarVisibilityMode"));
+    previous.insert(QStringLiteral("StandaloneBarAutoHide"), true);
+    stopService();
+    LegacyTimePropertiesFixture fixture(bus_, previous);
+    QVERIFY(fixture.start());
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.standaloneBarAutoHideSupported());
+    QVERIFY(!client.standaloneBarVisibilityModeSupported());
+    QCOMPARE(client.standaloneBarVisibilityMode(), QStringLiteral("auto-hide"));
+    client.setStandaloneBarVisibilityMode(QStringLiteral("dodge"));
+    QVERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"));
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("standalone-bar-visibility-mode"));
+    for (const auto &mode : {QStringLiteral("always"), QStringLiteral("auto-hide")}) {
+      client.setStandaloneBarVisibilityMode(mode);
+      QTRY_VERIFY(!client.busy() && client.standaloneBarVisibilityMode() == mode);
+      QCOMPARE(client.standaloneBarAutoHide(), mode == QStringLiteral("auto-hide"));
+    }
+    QCOMPARE(fixture.unexpectedCalls, 0);
+  }
+
   void olderAuthorityClearsStandaloneBarAutoHide() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -952,6 +1029,7 @@ private slots:
     const QDBusReply<QVariantMap> snapshot = properties.call(QStringLiteral("GetAll"), interfaceName);
     QVERIFY(snapshot.isValid());
     auto previous = snapshot.value();
+    QCOMPARE(previous.remove(QStringLiteral("StandaloneBarVisibilityMode")), 1);
     QCOMPARE(previous.remove(QStringLiteral("StandaloneBarAutoHide")), 1);
     stopService();
     QTRY_VERIFY(!client.available());

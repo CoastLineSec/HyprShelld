@@ -59,14 +59,13 @@ the frame supplies the bar on the edge selected under **Frame → Bar edge in fr
 
 ## Hide the standalone bar automatically
 
-Open **Settings → Bar → Standalone bar visibility** and choose **Auto-hide**.
-Move the pointer to the bar's edge to reveal it. The bar stays visible while
-a widget panel opened from it remains open. When the pointer leaves and the panel
-closes, the bar hides after a short delay. Choose **Always visible** or use
-**Reset** to keep the bar on screen.
+Open **Settings → Bar → Standalone bar visibility** to choose how each display's bar uses its edge.
 
-Auto-hidden standalone bars let windows use the edge space. The setting is
-saved across restarts and applies on displays using the standalone layout.
+- **Always visible** reserves space for the bar. This is the default.
+- **Auto-hide** reveals the bar when you move the pointer to its edge.
+- **Hide on overlap** keeps the bar visible until a window on that display's visible workspace reaches it. Moving the window clear or switching to a clear workspace brings the bar back. You can also reveal it at the edge while the window overlaps it.
+
+Both hiding modes let windows use the bar's space. An open widget panel keeps the bar visible. When you close the panel and move the pointer away, the selected visibility mode takes effect again. **Reset** restores **Always visible**. Connected-frame displays use their frame layout.
 
 ## Reorder bar widgets
 

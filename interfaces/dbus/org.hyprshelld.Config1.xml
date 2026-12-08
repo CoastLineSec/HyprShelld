@@ -152,6 +152,9 @@
     <property name="StandaloneBarAutoHide" type="b" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
+    <property name="StandaloneBarVisibilityMode" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
     <property name="StandaloneDockOutput" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
@@ -567,6 +570,10 @@
     <!-- Hide standalone bars until the pointer reaches their edge. -->
     <method name="SetStandaloneBarAutoHide">
       <arg name="enabled" type="b" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="SetStandaloneBarVisibilityMode">
+      <arg name="mode" type="s" direction="in"/>
       <arg name="revision" type="t" direction="out"/>
     </method>
 

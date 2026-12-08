@@ -28,7 +28,7 @@ using HyprShelld::SearchFilesystemRoots;
 
 namespace {
 
-constexpr int currentConfigFormatVersion = 35;
+constexpr int currentConfigFormatVersion = 36;
 
 QByteArray futureSnapshot() {
   const QJsonObject snapshot{
@@ -421,13 +421,22 @@ private slots:
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
   }
 
-  void standaloneBarAutoHideMigratesAndRejectsDamagedValues() {
+  void standaloneBarVisibilityMigratesAndRecovers_data() {
+    QTest::addColumn<int>("version");
+    QTest::addColumn<bool>("autoHide");
+    QTest::newRow("before-auto-hide") << 34 << false;
+    QTest::newRow("bool-disabled") << 35 << false;
+    QTest::newRow("bool-enabled") << 35 << true;
+  }
+
+  void standaloneBarVisibilityMigratesAndRecovers() {
+    QFETCH(int, version);
+    QFETCH(bool, autoHide);
     QTemporaryDir directory;
     const auto paths = pathsFor(directory.path());
     const ConfigStore store(paths);
     const auto initial = store.load();
     QVERIFY(initial.success);
-    QVERIFY(!initial.state.standaloneBarAutoHide);
     auto saved = initial.state;
     saved.standaloneBarEdge = QStringLiteral("left");
     saved.dockVisibilityMode = QStringLiteral("auto-hide");
@@ -435,27 +444,46 @@ private slots:
     QString error;
     QVERIFY2(store.persist(initial.state, saved, std::nullopt, error), qPrintable(error));
     auto legacy = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
-    legacy.insert(QStringLiteral("formatVersion"), 34);
-    legacy.remove(QStringLiteral("standaloneBarAutoHide"));
+    legacy.insert(QStringLiteral("formatVersion"), version);
+    legacy.remove(QStringLiteral("standaloneBarVisibilityMode"));
+    if (version == 35)
+      legacy.insert(QStringLiteral("standaloneBarAutoHide"), autoHide);
     const auto bytes = QJsonDocument(legacy).toJson();
     QVERIFY(writeFile(paths.activeFile, bytes));
     QVERIFY(writeFile(paths.recoveryFile, bytes));
     const auto migrated = store.load();
     QVERIFY2(migrated.success, qPrintable(migrated.error));
+    saved.standaloneBarVisibilityMode = autoHide ? QStringLiteral("auto-hide") : QStringLiteral("always");
     QCOMPARE(migrated.state, saved);
-    auto enabled = migrated.state;
-    enabled.standaloneBarAutoHide = true;
-    enabled.revision++;
-    QVERIFY2(store.persist(migrated.state, enabled, std::nullopt, error), qPrintable(error));
-    QCOMPARE(store.load().state, enabled);
+    const auto canonical = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    QCOMPARE(canonical.value(QStringLiteral("formatVersion")).toInt(), currentConfigFormatVersion);
+    QVERIFY(!canonical.contains(QStringLiteral("standaloneBarAutoHide")));
+    QCOMPARE(canonical.value(QStringLiteral("standaloneBarVisibilityMode")).toString(), saved.standaloneBarVisibilityMode);
+    QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+
+    auto dodge = saved;
+    dodge.standaloneBarVisibilityMode = QStringLiteral("dodge");
+    ++dodge.revision;
+    QVERIFY2(store.persist(saved, dodge, std::nullopt, error), qPrintable(error));
+    QCOMPARE(store.load().state, dodge);
     const auto good = readFile(paths.recoveryFile);
-    auto invalid = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
-    invalid.insert(QStringLiteral("standaloneBarAutoHide"), QStringLiteral("true"));
-    QVERIFY(writeFile(paths.activeFile, QJsonDocument(invalid).toJson()));
-    const auto restored = store.load();
-    QVERIFY2(restored.success, qPrintable(restored.error));
-    QCOMPARE(restored.state, enabled);
-    QCOMPARE(readFile(paths.activeFile), good);
+    for (const auto &bad : {QJsonValue(true), QJsonValue("unknown"), QJsonValue(QJsonValue::Undefined)}) {
+      auto invalid = QJsonDocument::fromJson(good).object();
+      invalid.insert(QStringLiteral("standaloneBarVisibilityMode"), bad);
+      QVERIFY(writeFile(paths.activeFile, QJsonDocument(invalid).toJson()));
+      const auto restored = store.load();
+      QVERIFY2(restored.success, qPrintable(restored.error));
+      QCOMPARE(restored.recoveryState, ConfigRecoveryState::Recovered);
+      QCOMPARE(restored.state, dodge);
+      QCOMPARE(readFile(paths.activeFile), good);
+    }
+    if (version == 35) {
+      legacy.insert(QStringLiteral("standaloneBarAutoHide"), QStringLiteral("true"));
+      QVERIFY(writeFile(paths.activeFile, QJsonDocument(legacy).toJson()));
+      const auto restored = store.load();
+      QCOMPARE(restored.recoveryState, ConfigRecoveryState::Recovered);
+      QCOMPARE(restored.state, dodge);
+    }
   }
 
   void migrateVersion33AndRecoverOverlappingPlacement() {
@@ -2144,7 +2172,7 @@ private slots:
     const auto object =
         QJsonDocument::fromJson(readFile(paths.activeFile)).object();
     QCOMPARE(object.size(), 47);
-    QCOMPARE(object.value(QStringLiteral("standaloneBarAutoHide")), QJsonValue(false));
+    QCOMPARE(object.value(QStringLiteral("standaloneBarVisibilityMode")), QJsonValue("always"));
     QCOMPARE(object.value(QStringLiteral("standaloneDockOutput")), QJsonValue(QString()));
     QCOMPARE(object.value(QStringLiteral("standaloneDockEdge")).toString(), QStringLiteral("bottom"));
     QCOMPARE(object.value(QStringLiteral("connectedFrameOutput")), QJsonValue(QString()));

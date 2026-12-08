@@ -1,3 +1,4 @@
 module HyprShelld.Dock
 DockApplications 1.0 DockApplications.qml
 HyprlandSocketRequest 1.0 HyprlandSocketRequest.qml
+PanelWindowTracker 1.0 PanelWindowTracker.qml

@@ -6153,31 +6153,39 @@ TestCase {
         const reset = findChild(page, "resetStandaloneBarVisibility");
         verify(picker && reset);
         const requests = [];
-        page.standaloneBarAutoHideRequested.connect(value => requests.push(value));
+        page.standaloneBarVisibilityModeRequested.connect(mode => requests.push(mode));
         compare(picker.currentIndex, 0);
         verify(!picker.enabled && !reset.enabled);
         page.coreServiceAvailable = true;
         page.standaloneBarAutoHideSupported = true;
         verify(picker.enabled && !reset.enabled);
+        picker.activated(2);
+        compare(requests, []);
         picker.activated(1);
-        compare(requests, [true]);
-        // The displayed value changes only after the accepted snapshot arrives.
+        compare(requests, ["auto-hide"]);
+        // Only the accepted snapshot changes the saved choice.
         compare(picker.currentIndex, 0);
-        page.standaloneBarAutoHide = true;
+        page.standaloneBarVisibilityMode = "auto-hide";
         compare(picker.currentIndex, 1);
         verify(reset.enabled);
+        page.standaloneBarVisibilityModeSupported = true;
+        picker.activated(2);
+        compare(requests, ["auto-hide", "dodge"]);
+        page.standaloneBarVisibilityMode = "dodge";
+        compare(picker.currentText, "Hide on overlap");
         reset.clicked();
-        compare(requests, [true, false]);
+        compare(requests, ["auto-hide", "dodge", "always"]);
         page.coreBusy = true;
         verify(!picker.enabled && !reset.enabled);
         page.coreBusy = false;
         page.coreServiceAvailable = false;
         verify(!picker.enabled && !reset.enabled);
+        compare(picker.currentText, "Hide on overlap");
     }
 
     function test_autoHidePreviewTracksServiceAvailability() {
         const page = createTemporaryObject(pageComponent, this.Window.window.contentItem, {
-            standaloneBarAutoHide: true,
+            standaloneBarVisibilityMode: "auto-hide",
             standaloneBarAutoHideSupported: true,
             coreServiceAvailable: true
         });
@@ -6188,30 +6196,30 @@ TestCase {
         const edges = findChild(page, "barPreviewEdges");
         verify(preview && barFrame && reveal && picker && edges);
         compare(picker.currentIndex, 1);
-        verify(preview.autoHideBar && !barFrame.visible && reveal.visible);
+        verify(preview.barWouldHide && !barFrame.visible && reveal.visible);
         compare(edges.barReservation, 0);
 
         page.coreServiceAvailable = false;
-        verify(!preview.autoHideBar && barFrame.visible && !reveal.visible);
+        verify(!preview.barWouldHide && barFrame.visible && !reveal.visible);
         verify(edges.barReservation > 0);
         compare(picker.currentIndex, 1);
-        compare(page.standaloneBarAutoHide, true);
+        compare(page.standaloneBarVisibilityMode, "auto-hide");
 
         page.coreServiceAvailable = true;
-        verify(preview.autoHideBar && !barFrame.visible && reveal.visible);
+        verify(preview.barWouldHide && !barFrame.visible && reveal.visible);
         page.standaloneBarAutoHideSupported = false;
-        verify(!preview.autoHideBar && barFrame.visible && !reveal.visible);
+        verify(!preview.barWouldHide && barFrame.visible && !reveal.visible);
         verify(edges.barReservation > 0);
         compare(picker.currentIndex, 1);
-        compare(page.standaloneBarAutoHide, true);
+        compare(page.standaloneBarVisibilityMode, "auto-hide");
         page.standaloneBarAutoHideSupported = true;
-        verify(preview.autoHideBar && !barFrame.visible && reveal.visible);
+        verify(preview.barWouldHide && !barFrame.visible && reveal.visible);
     }
 
     function test_autoHidePreviewFollowsBarOutput() {
         const page = createTemporaryObject(pageComponent, this.Window.window.contentItem, {
             coreServiceAvailable: true, standaloneBarAutoHideSupported: true,
-            standaloneBarAutoHide: true, standaloneBarOutput: "DP-1", previewOutputName: "DP-2"
+            standaloneBarVisibilityMode: "auto-hide", standaloneBarOutput: "DP-1", previewOutputName: "DP-2"
         });
         const reveal = findChild(page, "previewRevealBar");
         const frame = findChild(page, "previewBarFrame");
@@ -6227,7 +6235,7 @@ TestCase {
 
     function test_autoHidePreviewControlsFitCompactWindow() {
         const page = createTemporaryObject(pageComponent, this.Window.window.contentItem,
-            {width: 360, height: 520, standaloneBarAutoHide: true,
+            {width: 360, height: 520, standaloneBarVisibilityMode: "auto-hide",
                 coreServiceAvailable: true, standaloneBarAutoHideSupported: true});
         const reveal = findChild(page, "previewRevealBar");
         const layout = findChild(page, "barPreviewLayout");
@@ -6265,8 +6273,8 @@ TestCase {
         page.standaloneBarEdge = data.edge;
         page.coreServiceAvailable = true;
         page.standaloneBarAutoHideSupported = true;
-        page.standaloneBarAutoHide = true;
-        compare(preview.autoHideBar, true);
+        page.standaloneBarVisibilityMode = "auto-hide";
+        compare(preview.barWouldHide, true);
         compare(preview.barShown, false);
         verify(!barFrame.visible && reveal.visible);
         compare(edges.barReservation, 0);
@@ -6297,9 +6305,57 @@ TestCase {
         tryCompare(preview, "barShown", false, 3000);
         page.connectedFrameEnabled = true;
         tryCompare(preview, "connectedFrameEnabled", true);
-        compare(preview.autoHideBar, false);
+        compare(preview.barWouldHide, false);
         compare(preview.barShown, true);
         verify(barFrame.visible && !reveal.visible);
+        verify(edges.barReservation > 0);
+    }
+
+    function test_overlapBarPreview_data() {
+        return ["top", "bottom", "left", "right"].map(edge => ({tag: edge, edge}));
+    }
+
+    function test_overlapBarPreview(data) {
+        const window = createTemporaryObject(previewTestWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem, {
+            coreServiceAvailable: true, standaloneBarVisibilityModeSupported: true,
+            standaloneBarVisibilityMode: "dodge", standaloneBarEdge: data.edge,
+            previewOutputName: "DP-1", standaloneBarOutput: "DP-1", previewAnimationsEnabled: false
+        });
+        const preview = findChild(page, "barPreview");
+        const barFrame = findChild(page, "previewBarFrame");
+        const application = findChild(page, "previewPrimaryWindow");
+        const reveal = findChild(page, "previewRevealBar");
+        const edges = findChild(page, "barPreviewEdges");
+        function overlaps() {
+            const bar = barFrame.mapToItem(preview, Qt.rect(0, 0, barFrame.width, barFrame.height));
+            const client = application.mapToItem(preview, Qt.rect(0, 0, application.width, application.height));
+            return bar.x < client.x + client.width && client.x < bar.x + bar.width
+                && bar.y < client.y + client.height && client.y < bar.y + bar.height;
+        }
+        tryVerify(() => barFrame.visible && application.width > 0 && !overlaps());
+        verify(!reveal.visible);
+        compare(edges.barReservation, 0);
+        page.previewMaximized = true;
+        tryVerify(() => overlaps() && !barFrame.visible && reveal.visible);
+        mouseClick(reveal);
+        verify(barFrame.visible);
+        compare(edges.barReservation, 0);
+        const sample = findChild(page, "previewWidgetButton");
+        mouseClick(sample);
+        verify(preview.sampleOpen);
+        mouseClick(reveal);
+        verify(barFrame.visible);
+        preview.closeSample();
+        tryVerify(() => !barFrame.visible);
+        page.previewMaximized = false;
+        tryVerify(() => barFrame.visible && !overlaps());
+        compare(edges.barReservation, 0);
+        page.previewOutputName = "DP-2";
+        page.previewMaximized = true;
+        verify(!barFrame.visible && !reveal.visible);
+        page.connectedFrameEnabled = true;
+        tryVerify(() => preview.connectedFrameEnabled && barFrame.visible && !reveal.visible);
         verify(edges.barReservation > 0);
     }
 

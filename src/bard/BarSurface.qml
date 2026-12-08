@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import HyprShelld.Client
+import HyprShelld.Dock
 import HyprShelld.UI
 import "components" as Components
 
@@ -60,16 +61,18 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property string edge: connectedFrameEnabled ? ConfigClient.connectedFrameBarEdge : ConfigClient.standaloneBarEdge
     readonly property bool vertical: FrameGeometry.vertical(edge)
     readonly property int thickness: bar.implicitHeight
-    // Auto-hide applies only to standalone bars. A missing or older Configd
-    // leaves the bar visible until it advertises the preference.
-    readonly property bool autoHide: !connectedFrameEnabled
-        && ConfigClient.standaloneBarAutoHideSupported && ConfigClient.standaloneBarAutoHide
+    required property string visibilityMode
+    property PanelWindowTracker windowTracker
+    readonly property bool dynamicVisibility: visibilityMode !== "always"
+    readonly property bool wantsHidden: visibilityMode === "auto-hide"
+        || (visibilityMode === "dodge" && !!windowTracker?.barOverlaps(outputName, edge,
+            thickness, outerMargin, modelData?.width ?? 0, modelData?.height ?? 0))
     readonly property bool showingFailureNotice: failureNoticeActive
         && outputName === failureNoticeScreenName
 
     // Keep a real bar frame visible until startup reporting resolves. This
     // covers login context discovery that completes after the first frame.
-    visible: !autoHide || startupReveal.active || revealLease.revealed
+    visible: !wantsHidden || startupReveal.active || revealLease.revealed
         || touchReveal.running || showingFailureNotice
 
     BarStartupReveal {
@@ -79,7 +82,7 @@ PanelWindow { // qmllint disable uncreatable-type
     }
     BarRevealLease {
         id: revealLease
-        autoHideEnabled: root.autoHide
+        autoHideEnabled: root.dynamicVisibility
         bodyHovered: bodyHover.hovered
         popoutActive: root.popoutActive
         floatingGap: root.outerMargin
@@ -88,7 +91,7 @@ PanelWindow { // qmllint disable uncreatable-type
         revealLease.reset();
         touchReveal.stop();
     }
-    onAutoHideChanged: { if (!autoHide) touchReveal.stop(); }
+    onDynamicVisibilityChanged: { if (!dynamicVisibility) touchReveal.stop(); }
 
     function setEdgeHovered(hovered: bool) { revealLease.edgeHovered = hovered; }
     function revealOnTap() { touchReveal.restart(); }
@@ -155,7 +158,7 @@ PanelWindow { // qmllint disable uncreatable-type
     implicitHeight: vertical ? 0 : thickness
     implicitWidth: vertical ? thickness : 0
     exclusionMode: root.connectedFrameEnabled ? ExclusionMode.Ignore
-        : root.autoHide ? ExclusionMode.Normal : ExclusionMode.Auto
+        : root.dynamicVisibility ? ExclusionMode.Normal : ExclusionMode.Auto
 
     anchors {
         top: root.edge !== "bottom"
@@ -177,7 +180,7 @@ PanelWindow { // qmllint disable uncreatable-type
 
     surfaceFormat.opaque: false
 
-    WlrLayershell.layer: root.autoHide ? WlrLayer.Overlay : WlrLayer.Top
+    WlrLayershell.layer: root.dynamicVisibility ? WlrLayer.Overlay : WlrLayer.Top
     WlrLayershell.namespace: "hyprshelld:bar"
     // Acquire the keyboard on the already-mapped window where the user clicked.
     // Once focused, on-demand mode lets the panel or application take focus.

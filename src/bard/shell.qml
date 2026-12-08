@@ -31,6 +31,16 @@ ShellRoot {
             || root.frameScreens.includes(screen));
     }
 
+    readonly property string standaloneVisibilityMode: ConfigClient.available
+        ? ConfigClient.standaloneBarVisibilityMode : "always"
+
+    LazyLoader {
+        id: overlapTracker
+        active: root.standaloneVisibilityMode === "dodge"
+            && root.barScreens.some(screen => !root.frameScreens.includes(screen))
+        PanelWindowTracker {}
+    }
+
     readonly property bool notificationPresentationAllowed: SessionLockState.desktopVisible
     onNotificationPresentationAllowedChanged: {
         if (!notificationPresentationAllowed) {
@@ -367,6 +377,8 @@ ShellRoot {
             id: barSurface
             modelData: output.modelData
             connectedFrameEnabled: root.frameScreens.includes(barSurface.modelData)
+            visibilityMode: connectedFrameEnabled ? "always" : root.standaloneVisibilityMode
+            windowTracker: overlapTracker.item as PanelWindowTracker
             onEdgeChanged: {
                 if (root.popoutSource === barSurface)
                     root.clearPopout();
