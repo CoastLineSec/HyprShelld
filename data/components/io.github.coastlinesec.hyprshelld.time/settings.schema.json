@@ -17,6 +17,52 @@
       ]
     },
     {
+      "key": "layout",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Layout",
+      "description": "Arrange the time and date on a horizontal bar. Side bars keep both parts upright.",
+      "group": "appearance",
+      "order": 12,
+      "default": "inline",
+      "options": [
+        {"value": "inline", "label": "Side by side"},
+        {"value": "stacked", "label": "Stacked"}
+      ],
+      "visibleWhen": {"key": "displayMode", "equals": "date-time"}
+    },
+    {
+      "key": "order",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Order",
+      "description": "Choose which part is shown first.",
+      "group": "appearance",
+      "order": 14,
+      "default": "time-first",
+      "options": [
+        {"value": "time-first", "label": "Time first"},
+        {"value": "date-first", "label": "Date first"}
+      ],
+      "visibleWhen": {"key": "displayMode", "equals": "date-time"}
+    },
+    {
+      "key": "emphasis",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Text emphasis",
+      "description": "Choose which part of the stacked clock uses larger text.",
+      "group": "appearance",
+      "order": 16,
+      "default": "equal",
+      "options": [
+        {"value": "equal", "label": "Equal size"},
+        {"value": "time", "label": "Larger time"},
+        {"value": "date", "label": "Larger date"}
+      ],
+      "visibleWhen": {"key": "layout", "equals": "stacked"}
+    },
+    {
       "key": "dateStyle",
       "scope": "instance",
       "type": "enum",

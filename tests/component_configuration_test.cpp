@@ -79,13 +79,25 @@ private slots:
     {
         const auto timeId = QString::fromLatin1(Components::timeComponentId);
         const auto schema = catalog().entries.value(timeId).settingsSchema;
-        QCOMPARE(schema.settings.size(), 4);
+        QCOMPARE(schema.settings.size(), 7);
 
         const auto defaults = Components::normalizeSettings(
             schema, Components::SettingScope::Instance, {}
         );
         QVERIFY(defaults);
         QCOMPARE(*defaults.value, Components::timeDefaultSettings());
+        QJsonObject instance = *defaults.value;
+        instance.insert(QStringLiteral("layout"), QStringLiteral("stacked"));
+        instance.insert(QStringLiteral("order"), QStringLiteral("date-first"));
+        instance.insert(QStringLiteral("emphasis"), QStringLiteral("time"));
+        const auto stacked = Components::normalizeSettings(schema, Components::SettingScope::Instance, instance);
+        QVERIFY(stacked);
+        QCOMPARE(*stacked.value, instance);
+        for (const auto &key : {QStringLiteral("layout"), QStringLiteral("order"), QStringLiteral("emphasis")}) {
+            auto invalid = instance;
+            invalid.insert(key, QStringLiteral("unknown"));
+            QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Instance, invalid));
+        }
         for (const auto seconds : {false, true}) {
             const QJsonObject values{{QStringLiteral("showSeconds"), seconds}};
             const auto normalized = Components::normalizeSettings(

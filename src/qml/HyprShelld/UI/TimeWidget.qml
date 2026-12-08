@@ -23,10 +23,14 @@ Item {
         ? (selected ? qsTr("Close calendar") : qsTr("Open calendar")) : qsTr("Open Time settings")
     readonly property bool showsTime: faceSettings.displayMode !== "date"
     readonly property bool showsDate: faceSettings.displayMode !== "time"
+    readonly property bool combined: showsTime && showsDate
+    readonly property bool dateFirst: combined && faceSettings.order === "date-first"
+    readonly property bool stackedFace: combined && faceSettings.layout === "stacked"
     readonly property string timeText: showsTime ? ShellTime.formatTime(currentTime, showSeconds) : ""
     readonly property string dateText: showsDate ? ShellTime.formatDate(
         currentTime, faceSettings.dateStyle, faceSettings.customDateFormat) : ""
-    readonly property string displayText: [timeText, dateText].filter(text => text.length).join(" • ")
+    readonly property string displayText: (dateFirst ? [dateText, timeText] : [timeText, dateText])
+        .filter(text => text.length).join(stackedFace ? "\n" : " • ")
     readonly property string fullDateTime: {
         const date = ShellTime.formatDate(currentTime, "long");
         const time = ShellTime.formatAccessibleTime(currentTime, showSeconds);
@@ -54,15 +58,10 @@ Item {
     signal requested()
 
     objectName: "timeWidget"
-    implicitWidth: vertical ? 40 : Math.max(44, 20
-        + (showsTime ? timeLabel.implicitWidth : 0)
-        + (showsDate ? dateLabel.implicitWidth : 0)
-        + (showsTime && showsDate ? separator.width + 2 * face.columnSpacing : 0))
-    implicitHeight: vertical ? Math.max(44, 8
-        + (showsTime ? timeLabel.implicitHeight : 0)
-        + (showsDate ? dateLabel.implicitHeight : 0)
-        + (showsTime && showsDate ? separator.height : 0)) : 40
-
+    implicitWidth: vertical ? 40 : Math.max(44, 20 + (stackedFace
+        ? Math.max(timeLabel.implicitWidth, dateLabel.implicitWidth)
+        : timeLabel.implicitWidth + dateLabel.implicitWidth + (combined ? face.inlineGap : 0)))
+    implicitHeight: vertical ? Math.max(44, 8 + face.height) : 40
     readonly property real horizontalSpace: Math.max(0, width - 20)
 
     TimeClock {
@@ -107,45 +106,53 @@ Item {
         }
         contentItem: Item {
             clip: true
-            Grid {
+            Item {
                 id: face
+                readonly property bool column: root.vertical || root.stackedFace
+                readonly property int inlineGap: 13
+                readonly property real gap: !root.timeText || !root.dateText ? 0
+                    : root.vertical ? 7 : root.stackedFace || dateLabel.width === 0 ? 0 : inlineGap
+                readonly property Item first: root.dateFirst ? dateLabel : timeLabel
                 anchors.centerIn: parent
-                columns: root.vertical ? 1 : 3
-                columnSpacing: root.vertical ? 0 : 5
-                horizontalItemAlignment: Grid.AlignHCenter
-                verticalItemAlignment: Grid.AlignVCenter
+                anchors.alignWhenCentered: false
+                width: column ? Math.max(timeLabel.width, dateLabel.width)
+                    : timeLabel.width + gap + dateLabel.width
+                height: column ? timeLabel.rowHeight + gap + dateLabel.rowHeight
+                    : Math.max(timeLabel.rowHeight, dateLabel.rowHeight)
+                // Both rows remain visible even at the minimum horizontal bar height.
+                scale: root.stackedFace && !root.vertical && height > 0
+                    ? Math.min(1, root.height / height) : 1
 
                 FaceLabel {
                     id: timeLabel
                     objectName: "timeWidgetLabel"
                     visible: root.showsTime
-                    width: root.vertical ? root.width : Math.min(implicitWidth, root.horizontalSpace)
+                    trailing: root.dateFirst
+                    part: "time"
+                    width: !root.showsTime ? 0 : root.vertical ? root.width
+                        : Math.min(implicitWidth, root.horizontalSpace)
                     text: root.vertical ? root.stackedTime : root.timeText
                 }
-                Item {
-                    id: separator
-                    visible: root.timeText.length > 0 && root.dateText.length > 0
-                        && (root.vertical || root.horizontalSpace > timeLabel.width + width + 2 * face.columnSpacing)
-                    width: root.vertical ? Math.max(0, Math.min(20, root.width * 0.6)) : 3
-                    height: root.vertical ? 7 : 3
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: parent.width
-                        height: root.vertical ? 1 : 3
-                        radius: height / 2
-                        color: ShellTheme.outline
-                    }
+                Rectangle {
+                    visible: face.gap > 0
+                    width: root.vertical ? Math.min(20, root.width * 0.6) : 3
+                    height: root.vertical ? 1 : 3
+                    x: root.vertical ? (face.width - width) / 2 : face.first.width + (face.gap - width) / 2
+                    y: root.vertical ? face.first.height + (face.gap - height) / 2 : (face.height - height) / 2
+                    radius: height / 2
+                    color: ShellTheme.outline
                 }
                 FaceLabel {
                     id: dateLabel
                     objectName: "timeWidgetDateLabel"
                     visible: root.showsDate
-                    readonly property real timeSpace: root.showsTime ? timeLabel.width : 0
-                    readonly property real separatorSpace: separator.visible ? separator.width + 2 * face.columnSpacing : 0
-                    width: root.vertical ? root.width : Math.min(implicitWidth,
-                        Math.max(0, root.horizontalSpace - timeSpace - separatorSpace))
+                    trailing: !root.dateFirst
+                    part: "date"
+                    readonly property real availableWidth: root.combined && !root.stackedFace
+                        ? Math.max(0, root.horizontalSpace - timeLabel.width - face.inlineGap) : root.horizontalSpace
+                    width: !root.showsDate ? 0 : root.vertical ? root.width
+                        : Math.min(implicitWidth, availableWidth)
                     text: root.showsDate && root.vertical ? ShellTime.stackedDate(root.currentTime) : root.dateText
-                    color: root.vertical ? ShellTheme.primary : ShellTheme.onSurface
                 }
             }
         }
@@ -156,13 +163,22 @@ Item {
     }
 
     component FaceLabel: Text {
+        required property bool trailing
+        required property string part
+        readonly property bool emphasized: root.stackedFace && root.faceSettings.emphasis === part
+        readonly property bool subdued: root.stackedFace && !emphasized
+            && (root.faceSettings.emphasis === "time" || root.faceSettings.emphasis === "date")
+        x: face.column ? (face.width - width) / 2 : trailing ? face.width - width : 0
+        y: face.column ? (trailing ? face.height - height : 0) : (face.height - height) / 2
+        readonly property real rowHeight: text.length > 0 ? implicitHeight : 0
         elide: root.vertical ? Text.ElideNone : Text.ElideRight
         textFormat: Text.PlainText
         wrapMode: root.vertical ? Text.Wrap : Text.NoWrap
-        color: ShellTheme.onSurface
+        color: subdued ? ShellTheme.onSurfaceMuted
+            : root.vertical && part === "date" && !emphasized ? ShellTheme.primary : ShellTheme.onSurface
         font.family: ShellTheme.fontFamily
-        font.pixelSize: 14
-        font.weight: Font.Medium
+        font.pixelSize: emphasized ? 16 : subdued ? 12 : 14
+        font.weight: emphasized ? Font.DemiBold : subdued ? Font.Normal : Font.Medium
         font.features: { "tnum": 1 }
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter

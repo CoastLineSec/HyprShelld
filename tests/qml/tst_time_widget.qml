@@ -171,12 +171,108 @@ TestCase {
         verify(!button.Accessible.name.includes("\n"));
     }
 
-    function test_longCustomDateElidesWithoutConsumingTime() {
+    function configuredFace(overrides) {
+        const settings = Object.assign({}, TimeWidgetSettings.legacyDefaults, overrides);
+        verify(TimeWidgetSettings.valid(settings));
+        return settings;
+    }
+
+    function test_combinedLayout_data() {
+        const rows = [];
+        for (const edge of ["horizontal", "side"]) {
+            for (const layout of ["inline", "stacked"]) {
+                for (const order of ["date-first", "time-first"]) {
+                    for (const emphasis of layout === "stacked" ? ["equal", "time", "date"] : ["date"]) {
+                        rows.push({tag: [edge, layout, order, emphasis].join("-"), edge, layout, order, emphasis});
+                    }
+                }
+            }
+        }
+        return rows;
+    }
+
+    function test_combinedLayout(data) {
+        const widget = createTemporaryObject(windowComponent, testCase).widget;
+        const side = data.edge === "side";
+        const stacked = data.layout === "stacked";
+        widget.vertical = side;
+        widget.widgetSettings = configuredFace({displayMode: "date-time", dateStyle: "long", clickAction: "calendar",
+            layout: data.layout, order: data.order, emphasis: data.emphasis});
+        const time = findChild(widget, "timeWidgetLabel");
+        const date = findChild(widget, "timeWidgetDateLabel");
+        const first = data.order === "time-first" ? time : date;
+        const last = first === time ? date : time;
+        if (side || stacked) {
+            verify(first.y + first.height <= last.y);
+            fuzzyCompare(first.x + first.width / 2, last.x + last.width / 2, 0.1);
+        } else {
+            verify(first.x + first.width < last.x);
+            fuzzyCompare(first.y + first.height / 2, last.y + last.height / 2, 0.1);
+        }
+        if (stacked && data.emphasis !== "equal") {
+            const large = data.emphasis === "time" ? time : date;
+            const small = large === time ? date : time;
+            verify(large.font.pixelSize > small.font.pixelSize);
+            verify(large.font.weight > small.font.weight);
+            compare(small.color, ShellTheme.onSurfaceMuted);
+        } else {
+            compare(time.font.pixelSize, date.font.pixelSize);
+            compare(time.font.weight, date.font.weight);
+        }
+        compare(findChild(widget, "timeWidgetControl").Accessible.name, widget.fullDateTime);
+        verify(!widget.fullDateTime.includes("\n"));
+        compare(time.truncated, false);
+        compare(date.truncated, false);
+    }
+
+    function test_stackedRowsFitSmallBars() {
+        const widget = createTemporaryObject(windowComponent, testCase).widget;
+        widget.widgetSettings = configuredFace({displayMode: "date-time", dateStyle: "long", layout: "stacked",
+            order: "date-first", emphasis: "time"});
+        preferences.timeLocale = "de_DE";
+        preferences.timeShowSeconds = true;
+        widget.width = 120;
+        const time = findChild(widget, "timeWidgetLabel");
+        const date = findChild(widget, "timeWidgetDateLabel");
+        for (const height of [24, 32, 40]) {
+            widget.height = height;
+            for (const row of [date, time]) {
+                const topLeft = row.mapToItem(widget, 0, 0);
+                const bottomRight = row.mapToItem(widget, row.width, row.height);
+                verify(topLeft.x >= -0.01 && topLeft.y >= -0.01);
+                verify(bottomRight.x <= widget.width + 0.01 && bottomRight.y <= height + 0.01);
+            }
+            verify(date.mapToItem(widget, 0, date.height).y <= time.mapToItem(widget, 0, 0).y + 0.01);
+            compare(time.truncated, false);
+            compare(date.truncated, true);
+        }
+    }
+
+    function test_singleFacesIgnoreCombinedPreferences() {
+        const widget = createTemporaryObject(windowComponent, testCase).widget;
+        for (const mode of ["time", "date"]) {
+            widget.widgetSettings = configuredFace({displayMode: mode, dateStyle: "short", layout: "stacked",
+                order: "date-first", emphasis: mode});
+            const label = findChild(widget, mode === "time" ? "timeWidgetLabel" : "timeWidgetDateLabel");
+            compare(widget.displayText, label.text);
+            compare(label.font.pixelSize, 14);
+            // A control's content item can round its geometry to the nearest pixel.
+            const center = label.mapToItem(widget, label.width / 2, label.height / 2);
+            fuzzyCompare(center.x, widget.width / 2, 0.5);
+            fuzzyCompare(center.y, widget.height / 2, 0.5);
+        }
+    }
+
+    function test_longCustomDateElidesWithoutConsumingTime_data() {
+        return [{tag: "time-first", order: "time-first"}, {tag: "date-first", order: "date-first"}];
+    }
+
+    function test_longCustomDateElidesWithoutConsumingTime(data) {
         const widget = createTemporaryObject(windowComponent, testCase).widget;
         const timeLabel = findChild(widget, "timeWidgetLabel");
         const dateLabel = findChild(widget, "timeWidgetDateLabel");
-        widget.widgetSettings = { displayMode: "date-time", dateStyle: "custom",
-            customDateFormat: "'<b>Calendar</b>' dddd, d MMMM yyyy" };
+        widget.widgetSettings = configuredFace({displayMode: "date-time", dateStyle: "custom", order: data.order,
+            customDateFormat: "'<b>Calendar</b>' dddd, d MMMM yyyy"});
         compare(dateLabel.textFormat, Text.PlainText);
         verify(dateLabel.text.startsWith("<b>Calendar</b>"));
         widget.width = 152;

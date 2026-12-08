@@ -35,9 +35,28 @@ Dialog {
     signal settingsRequested(var settings)
 
     function same(a, b) {
-        return !!a && !!b && a.displayMode === b.displayMode
-            && a.dateStyle === b.dateStyle && a.customDateFormat === b.customDateFormat
-            && a.clickAction === b.clickAction;
+        return !!a && !!b && Object.keys(a).length === Object.keys(b).length
+            && Object.keys(a).every(key => a[key] === b[key]);
+    }
+
+    function showSetting(definition) {
+        if (draft.displayMode === "time" && ["dateStyle", "customDateFormat"].includes(definition.key))
+            return false;
+        if (definition.key === "emphasis" && draft.displayMode !== "date-time")
+            return false;
+        const condition = definition.visibleWhen;
+        return !condition || draft[condition.key] === condition.equals;
+    }
+
+    function displayDefinition(definition) {
+        if (definition.key !== "order")
+            return definition;
+        const stacked = vertical || draft.layout === "stacked";
+        const labels = stacked
+            ? { "time-first": qsTr("Time above date"), "date-first": qsTr("Date above time") }
+            : { "time-first": qsTr("Time then date"), "date-first": qsTr("Date then time") };
+        const options = Array.from(definition.options, option => ({ value: option.value, label: labels[option.value] }));
+        return Object.assign({}, definition, { options });
     }
 
     function edit(id) {
@@ -66,46 +85,49 @@ Dialog {
 
     height: Math.min(implicitHeight, parent ? parent.height - 16 : implicitHeight)
 
-    contentItem: ScrollView {
-        id: scroll
-        clip: true
-        contentWidth: availableWidth
-        implicitHeight: form.implicitHeight
+    contentItem: ColumnLayout {
+        spacing: 12
 
-        ColumnLayout {
-            id: form
-            width: scroll.availableWidth
-            spacing: 12
+        TimeWidget {
+            objectName: "barTimeDraftPreview"
+            Layout.alignment: Qt.AlignHCenter
+            Layout.maximumWidth: root.vertical ? root.barHeight : Math.max(1, root.availableWidth)
+            Layout.preferredWidth: root.vertical ? root.barHeight : implicitWidth
+            Layout.preferredHeight: root.vertical ? implicitHeight : root.barHeight
+            vertical: root.vertical
+            widgetSettings: root.draft
+            currentTime: new Date(1991, 8, 17, 15, 42, 8)
+            clockRunning: false
+            showSeconds: root.showSeconds
+            interactive: false
+            keyboardNavigationEnabled: false
+        }
 
-            TimeWidget {
-                objectName: "barTimeDraftPreview"
-                Layout.alignment: Qt.AlignHCenter
-                Layout.maximumWidth: root.vertical ? root.barHeight : Math.max(1, root.availableWidth)
-                Layout.preferredWidth: root.vertical ? root.barHeight : implicitWidth
-                Layout.preferredHeight: implicitHeight
-                vertical: root.vertical
-                widgetSettings: root.draft
-                currentTime: new Date(1991, 8, 17, 15, 42, 8)
-                clockRunning: false
-                showSeconds: root.showSeconds
-                interactive: false
-                keyboardNavigationEnabled: false
-            }
+        ScrollView {
+            id: scroll
+            objectName: "barTimeFields"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: rows.implicitHeight
+            Layout.minimumHeight: 0
+            clip: true
+            contentWidth: availableWidth
+            contentHeight: rows.implicitHeight
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
             ColumnLayout {
                 id: rows
-                Layout.fillWidth: true
+                width: Math.max(0, scroll.availableWidth - scroll.effectiveScrollBarWidth)
                 Repeater {
                     model: root.visible ? root.definitions : []
                     delegate: SchemaSettingRow {
                         required property var modelData
                         Layout.fillWidth: true
-                        definition: modelData
+                        definition: root.displayDefinition(modelData)
                         settingValue: root.draft[settingKey]
                         liveTextEdits: true
                         controlsEnabled: root.editable
-                        visible: settingKey === "displayMode" || settingKey === "clickAction" || (root.draft.displayMode !== "time"
-                            && (!definition.visibleWhen || root.draft[definition.visibleWhen.key] === definition.visibleWhen.equals))
+                        visible: root.showSetting(modelData)
                         onValueEdited: value => {
                             const next = Object.assign({}, root.draft, { [settingKey]: value });
                             if (settingKey === "customDateFormat" && !TimeWidgetSettings.valid(next)) {
@@ -117,19 +139,19 @@ Dialog {
                     }
                 }
             }
+        }
 
-            Label {
-                Layout.fillWidth: true
-                visible: text.length > 0
-                text: !root.writable ? qsTr("This widget is unavailable for editing.")
-                    : root.stale ? qsTr("This widget changed. Reopen its settings to use the latest values.")
-                    : root.saveAttempted ? root.errorText : ""
-                wrapMode: Text.Wrap
-                textFormat: Text.PlainText
-                color: ShellTheme.errorContainerForeground
-                Accessible.role: Accessible.AlertMessage
-                Accessible.name: text
-            }
+        Label {
+            Layout.fillWidth: true
+            visible: text.length > 0
+            text: !root.writable ? qsTr("This widget is unavailable for editing.")
+                : root.stale ? qsTr("This widget changed. Reopen its settings to use the latest values.")
+                : root.saveAttempted ? root.errorText : ""
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            color: ShellTheme.errorContainerForeground
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
         }
     }
 

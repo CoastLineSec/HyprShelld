@@ -77,6 +77,24 @@ private slots:
         QCOMPARE(actionSettings.value(QStringLiteral("clickAction")).toString(), QStringLiteral("calendar"));
         actionSettings.insert(QStringLiteral("clickAction"), QStringLiteral("time-settings"));
         QVERIFY(makeSurfacePlanArtifact(plan));
+        actionSettings.insert(QStringLiteral("order"), QStringLiteral("date-first"));
+        actionSettings.insert(QStringLiteral("layout"), QStringLiteral("stacked"));
+        for (const auto &emphasis : {QStringLiteral("equal"), QStringLiteral("time"), QStringLiteral("date")}) {
+            actionSettings.insert(QStringLiteral("emphasis"), emphasis);
+            QVERIFY(makeSurfacePlanArtifact(plan));
+        }
+        const auto configured = actionSettings;
+        for (const auto &key : {QStringLiteral("layout"), QStringLiteral("order"),
+                                QStringLiteral("emphasis"), QStringLiteral("clickAction")}) {
+            actionSettings.remove(key);
+            QVERIFY(!makeSurfacePlanArtifact(plan));
+            actionSettings.insert(key, QStringLiteral("unsupported"));
+            QVERIFY(!makeSurfacePlanArtifact(plan));
+            actionSettings = configured;
+        }
+        for (const auto &key : {QStringLiteral("layout"), QStringLiteral("order"), QStringLiteral("emphasis")})
+            actionSettings.remove(key);
+        QVERIFY(makeSurfacePlanArtifact(plan));  // Historical face with a saved click action.
         actionSettings.insert(QStringLiteral("clickAction"), QStringLiteral("launch"));
         QVERIFY(!makeSurfacePlanArtifact(plan));
         actionSettings.remove(QStringLiteral("clickAction"));  // Previous three-field activation.
