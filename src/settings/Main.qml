@@ -2591,11 +2591,12 @@ ApplicationWindow {
                     standaloneDockOutput: ConfigClient.standaloneDockOutput
                     standaloneDockEdge: ConfigClient.standaloneDockEdge
                     standaloneBarEdge: ConfigClient.standaloneBarEdge
-                    standaloneBarAutoHide: ConfigClient.standaloneBarAutoHide
+                    standaloneBarVisibilityMode: ConfigClient.standaloneBarVisibilityMode
+                    standaloneBarVisibilityModeSupported: ConfigClient.standaloneBarVisibilityModeSupported
                     standaloneBarAutoHideSupported: ConfigClient.standaloneBarAutoHideSupported
-                    standaloneBarAutoHideError: ConfigClient.lastErrorOperation === "standalone-bar-auto-hide"
+                    standaloneBarVisibilityModeError: ConfigClient.lastErrorOperation === "standalone-bar-visibility-mode"
                         ? ConfigClient.lastErrorMessage : ""
-                    onStandaloneBarAutoHideRequested: enabled => ConfigClient.setStandaloneBarAutoHide(enabled)
+                    onStandaloneBarVisibilityModeRequested: mode => ConfigClient.setStandaloneBarVisibilityMode(mode)
                     connectedFrameBarEdge: ConfigClient.connectedFrameBarEdge
                     connectedFrameDockEdge: ConfigClient.connectedFrameDockEdge
                     dockVisibilityMode: ConfigClient.dockVisibilityMode

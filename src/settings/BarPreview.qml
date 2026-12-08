@@ -17,11 +17,12 @@ Control {
     required property bool maximizedWindow
     property bool connectedFrameEnabled: false
     property bool barVisible: true
-    property bool standaloneBarAutoHide: false
-    readonly property bool autoHideBar: barVisible && standaloneBarAutoHide && !connectedFrameEnabled
-    readonly property bool barReservesSpace: barVisible && !autoHideBar
+    property string standaloneBarVisibilityMode: "always"
+    readonly property bool barReservesSpace: barVisible && (connectedFrameEnabled || standaloneBarVisibilityMode === "always")
+    readonly property bool barWouldHide: barVisible && !connectedFrameEnabled
+        && (standaloneBarVisibilityMode === "auto-hide" || (standaloneBarVisibilityMode === "dodge" && maximizedWindow))
     property bool previewBarRevealed: false
-    readonly property bool barShown: barVisible && (!autoHideBar || previewBarRevealed
+    readonly property bool barShown: barVisible && (!barWouldHide || previewBarRevealed
         || sampleOpen || samplePopout.progress > 0)
     property int railThickness: FrameGeometry.railThickness
     property int innerRadius: FrameGeometry.innerRadius
@@ -387,95 +388,110 @@ Control {
                 opacity: 0.07
             }
 
-            Rectangle {
-                id: primaryWindow
-
-                x: root.maximizedWindow ? edgePreview.leftInset : Math.max(34, edgePreview.leftInset)
-                y: edgePreview.topInset + (root.maximizedWindow ? 1 : 26)
-                width: root.maximizedWindow
-                    ? Math.max(0, parent.width - edgePreview.leftInset - edgePreview.rightInset)
-                    : Math.max(120, parent.width * 0.55)
-                height: root.maximizedWindow
-                    ? Math.max(0, parent.height - y - edgePreview.bottomInset)
-                    : Math.max(54, parent.height - y - 22 - edgePreview.bottomInset)
-                radius: root.maximizedWindow ? 0 : 10
-                color: Qt.rgba(
-                    root.palette.base.r,
-                    root.palette.base.g,
-                    root.palette.base.b,
-                    0.88
-                )
-                border.color: root.palette.mid
+            Item {
+                anchors.fill: parent
+                // The floating example sits clear of the dodging bar. Maximizing it
+                // then demonstrates an overlap without changing the reserved work area.
+                readonly property real clearance: root.barVisible && !root.connectedFrameEnabled
+                    && root.standaloneBarVisibilityMode === "dodge" && !root.maximizedWindow
+                    ? barFrame.margin + previewBar.implicitHeight * barFrame.scale : 0
+                anchors.topMargin: root.barEdge === "top" ? clearance : 0
+                anchors.bottomMargin: root.barEdge === "bottom" ? clearance : 0
+                anchors.leftMargin: root.barEdge === "left" ? clearance : 0
+                anchors.rightMargin: root.barEdge === "right" ? clearance : 0
+                clip: clearance > 0
 
                 Rectangle {
-                    anchors {
-                        left: parent.left
-                        right: parent.right
-                        top: parent.top
-                    }
+                    id: primaryWindow
+                    objectName: "previewPrimaryWindow"
 
-                    height: 25
-                    radius: 10
+                    x: root.maximizedWindow ? edgePreview.leftInset : Math.max(34, edgePreview.leftInset)
+                    y: edgePreview.topInset + (root.maximizedWindow ? 1 : 26)
+                    width: root.maximizedWindow
+                        ? Math.max(0, parent.width - edgePreview.leftInset - edgePreview.rightInset)
+                        : Math.max(120, parent.width * 0.55)
+                    height: root.maximizedWindow
+                        ? Math.max(0, parent.height - y - edgePreview.bottomInset)
+                        : Math.max(54, parent.height - y - 22 - edgePreview.bottomInset)
+                    radius: root.maximizedWindow ? 0 : 10
                     color: Qt.rgba(
-                        root.palette.text.r,
-                        root.palette.text.g,
-                        root.palette.text.b,
-                        0.06
+                        root.palette.base.r,
+                        root.palette.base.g,
+                        root.palette.base.b,
+                        0.88
                     )
+                    border.color: root.palette.mid
 
                     Rectangle {
                         anchors {
                             left: parent.left
-                            leftMargin: 12
-                            verticalCenter: parent.verticalCenter
+                            right: parent.right
+                            top: parent.top
                         }
 
-                        width: 48
-                        height: 5
-                        radius: 3
-                        color: root.palette.placeholderText
-                        opacity: 0.45
-                    }
-                }
-            }
-
-            Rectangle {
-                visible: !root.maximizedWindow
-                x: primaryWindow.x + primaryWindow.width + 14
-                y: primaryWindow.y + 16
-                width: Math.max(70, parent.width - x - 34)
-                height: Math.max(42, primaryWindow.height - 32)
-                radius: 10
-                color: Qt.rgba(
-                    root.palette.base.r,
-                    root.palette.base.g,
-                    root.palette.base.b,
-                    0.72
-                )
-                border.color: root.palette.mid
-
-                Column {
-                    id: previewTextLines
-                    anchors {
-                        left: parent.left
-                        right: parent.right
-                        top: parent.top
-                        margins: 13
-                    }
-
-                    spacing: 9
-
-                    Repeater {
-                        model: 3
+                        height: 25
+                        radius: 10
+                        color: Qt.rgba(
+                            root.palette.text.r,
+                            root.palette.text.g,
+                            root.palette.text.b,
+                            0.06
+                        )
 
                         Rectangle {
-                            required property int index
+                            anchors {
+                                left: parent.left
+                                leftMargin: 12
+                                verticalCenter: parent.verticalCenter
+                            }
 
-                            width: previewTextLines.width * (0.9 - index * 0.12)
+                            width: 48
                             height: 5
                             radius: 3
                             color: root.palette.placeholderText
-                            opacity: 0.36
+                            opacity: 0.45
+                        }
+                    }
+                }
+
+                Rectangle {
+                    visible: !root.maximizedWindow
+                    x: primaryWindow.x + primaryWindow.width + 14
+                    y: primaryWindow.y + 16
+                    width: Math.max(70, parent.width - x - 34)
+                    height: Math.max(42, primaryWindow.height - 32)
+                    radius: 10
+                    color: Qt.rgba(
+                        root.palette.base.r,
+                        root.palette.base.g,
+                        root.palette.base.b,
+                        0.72
+                    )
+                    border.color: root.palette.mid
+
+                    Column {
+                        id: previewTextLines
+                        anchors {
+                            left: parent.left
+                            right: parent.right
+                            top: parent.top
+                            margins: 13
+                        }
+
+                        spacing: 9
+
+                        Repeater {
+                            model: 3
+
+                            Rectangle {
+                                required property int index
+
+                                width: previewTextLines.width * (0.9 - index * 0.12)
+                                height: 5
+                                radius: 3
+                                color: root.palette.placeholderText
+                                opacity: 0.36
+                            }
                         }
                     }
                 }

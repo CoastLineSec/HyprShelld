@@ -6,7 +6,6 @@ import Quickshell.Wayland
 import HyprShelld.Client
 import HyprShelld.Dock
 import HyprShelld.UI
-import "DockOverlap.js" as Overlap
 
 PanelWindow { // qmllint disable uncreatable-type
     id: root
@@ -18,9 +17,9 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property string barEdge: connectedFrameEnabled ? ConfigClient.connectedFrameBarEdge : ConfigClient.standaloneBarEdge
     readonly property bool vertical: edge === "left" || edge === "right"
     readonly property bool dynamicVisibility: ConfigClient.dockVisibilityMode !== "always"
-    property var overlapOutput
+    property PanelWindowTracker windowTracker
     readonly property bool wantsHidden: ConfigClient.dockVisibilityMode === "auto-hide"
-        || (ConfigClient.dockVisibilityMode === "dodge" && Overlap.overlaps(overlapOutput, edge,
+        || (ConfigClient.dockVisibilityMode === "dodge" && !!windowTracker?.dockOverlaps(modelData?.name ?? "", edge,
             dockGeometry.bodySize + edgeMargin, modelData?.width ?? 0, modelData?.height ?? 0))
     property bool edgeHovered: false
     property bool hoverLease: false

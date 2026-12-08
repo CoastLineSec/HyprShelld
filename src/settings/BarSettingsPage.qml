@@ -13,10 +13,13 @@ Page {
     property string standaloneDockOutput: ""
     property string standaloneBarEdge: "top"
     property bool standaloneBarEdgeSupported: false
-    property bool standaloneBarAutoHide: false
+    property string standaloneBarVisibilityMode: "always"
+    property bool standaloneBarVisibilityModeSupported: false
     property bool standaloneBarAutoHideSupported: false
-    property string standaloneBarAutoHideError: ""
-    signal standaloneBarAutoHideRequested(bool enabled)
+    readonly property bool barVisibilitySupported:
+        standaloneBarVisibilityModeSupported || standaloneBarAutoHideSupported
+    property string standaloneBarVisibilityModeError: ""
+    signal standaloneBarVisibilityModeRequested(string mode)
     property var standaloneBarConflicts: ({})
     property string connectedFrameBarEdge: "top"
     property string connectedFrameDockEdge: "bottom"
@@ -398,7 +401,7 @@ Page {
                 CheckBox {
                     id: revealBar
                     objectName: "previewRevealBar"
-                    visible: barPreview.autoHideBar
+                    visible: barPreview.barWouldHide
                     Layout.alignment: Qt.AlignRight
                     implicitHeight: Math.max(44, implicitBackgroundHeight,
                         implicitContentHeight + topPadding + bottomPadding)
@@ -415,8 +418,8 @@ Page {
                     Layout.preferredHeight: 286
                     Layout.minimumHeight: 286
                     barHeight: heightControl.previewValue
-                    standaloneBarAutoHide: root.coreServiceAvailable
-                        && root.standaloneBarAutoHideSupported && root.standaloneBarAutoHide
+                    standaloneBarVisibilityMode: root.coreServiceAvailable && root.barVisibilitySupported
+                        ? root.standaloneBarVisibilityMode : "always"
                     previewBarRevealed: revealBar.checked
                     shellBorderEnabled: root.borderDraftEnabled
                     shellBorderWidth: root.borderDraftWidth
@@ -802,18 +805,25 @@ Page {
                             pickerName: "standaloneBarVisibilityPicker"
                             resetName: "resetStandaloneBarVisibility"
                             resetLabel: qsTr("Reset standalone bar visibility")
-                            choices: ["always", "auto-hide"]
-                            labels: ({"always": qsTr("Always visible"), "auto-hide": qsTr("Auto-hide")})
+                            choices: ["always", "auto-hide", "dodge"]
+                            labels: ({"always": qsTr("Always visible"), "auto-hide": qsTr("Auto-hide"),
+                                "dodge": qsTr("Hide on overlap")})
+                            conflicts: root.standaloneBarVisibilityModeSupported ? ({})
+                                : ({"dodge": qsTr("Update the configuration service to use this mode.")})
                             defaultValue: "always"
-                            savedValue: root.standaloneBarAutoHide ? "auto-hide" : "always"
-                            writable: root.coreControlsEnabled && root.standaloneBarAutoHideSupported
-                            description: root.coreServiceAvailable && !root.standaloneBarAutoHideSupported
-                                ? qsTr("Update the configuration service to change bar visibility.")
-                                : root.standaloneBarAutoHide
-                                    ? qsTr("Move the pointer to the bar edge to reveal it. An open bar panel keeps it visible.")
-                                    : qsTr("Reserve space for the standalone bar.")
-                            errorText: root.standaloneBarAutoHideError
-                            onValueRequested: value => root.standaloneBarAutoHideRequested(value === "auto-hide")
+                            savedValue: root.standaloneBarVisibilityMode
+                            writable: root.coreControlsEnabled && root.barVisibilitySupported
+                            description: {
+                                if (root.coreServiceAvailable && !root.barVisibilitySupported)
+                                    return qsTr("Update the configuration service to change bar visibility.");
+                                if (savedValue === "dodge")
+                                    return qsTr("Hide when a window overlaps the bar on this display. Move the pointer to the edge to reveal it.");
+                                if (savedValue === "auto-hide")
+                                    return qsTr("Move the pointer to the bar edge to reveal it. An open bar panel keeps it visible.");
+                                return qsTr("Reserve space for the standalone bar.");
+                            }
+                            errorText: root.standaloneBarVisibilityModeError
+                            onValueRequested: value => root.standaloneBarVisibilityModeRequested(value)
                         }
                     }
                 }

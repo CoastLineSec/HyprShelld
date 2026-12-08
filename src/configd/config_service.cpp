@@ -133,7 +133,8 @@ QStringList ConfigService::dockPins() const { return state_.dockPinnedDesktopIds
 QStringList ConfigService::dockPinnedDesktopIds() const { return state_.dockPinnedDesktopIds.mid(0, 2); }
 QString ConfigService::dockPinnedDesktopId() const { return state_.dockPinnedDesktopIds.value(0); }
 QString ConfigService::standaloneBarOutput() const { return state_.standaloneBarOutput; }
-bool ConfigService::standaloneBarAutoHide() const { return state_.standaloneBarAutoHide; }
+bool ConfigService::standaloneBarAutoHide() const { return state_.standaloneBarVisibilityMode != ConfigValues::defaultPanelVisibilityMode; }
+QString ConfigService::standaloneBarVisibilityMode() const { return state_.standaloneBarVisibilityMode; }
 QString ConfigService::standaloneDockOutput() const { return state_.standaloneDockOutput; }
 QString ConfigService::standaloneDockEdge() const { return state_.standaloneDockEdge; }
 QString ConfigService::standaloneBarEdge() const { return state_.standaloneBarEdge; }
@@ -707,13 +708,22 @@ qulonglong ConfigService::setPanelEdge(const QString &edge, bool bar, bool frame
 }
 
 qulonglong ConfigService::SetStandaloneBarAutoHide(bool enabled) {
+  return SetStandaloneBarVisibilityMode(ConfigValues::panelVisibilityFromAutoHide(enabled));
+}
+
+qulonglong ConfigService::SetStandaloneBarVisibilityMode(const QString &mode) {
+  if (!ConfigValues::isValidPanelVisibilityMode(mode)) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidStandaloneBarVisibilityMode"),
+                QStringLiteral("Standalone bar visibility must be always, auto-hide or dodge"));
+    return state_.revision;
+  }
   auto next = state_;
-  next.standaloneBarAutoHide = enabled;
+  next.standaloneBarVisibilityMode = mode;
   return persistSharedPreferences(std::move(next));
 }
 
 qulonglong ConfigService::SetDockVisibilityMode(const QString &mode) {
-  if (!ConfigValues::isValidDockVisibilityMode(mode)) {
+  if (!ConfigValues::isValidPanelVisibilityMode(mode)) {
     reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidDockVisibilityMode"),
                 QStringLiteral("Dock visibility must be always, auto-hide or dodge"));
     return state_.revision;
@@ -1977,8 +1987,11 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   if (state_.standaloneBarOutput != previous.standaloneBarOutput) {
     changed.insert(QStringLiteral("StandaloneBarOutput"), state_.standaloneBarOutput);
   }
-  if (state_.standaloneBarAutoHide != previous.standaloneBarAutoHide)
-    changed.insert(QStringLiteral("StandaloneBarAutoHide"), state_.standaloneBarAutoHide);
+  if (state_.standaloneBarVisibilityMode != previous.standaloneBarVisibilityMode) {
+    changed.insert(QStringLiteral("StandaloneBarVisibilityMode"), state_.standaloneBarVisibilityMode);
+    if (standaloneBarAutoHide() != (previous.standaloneBarVisibilityMode != ConfigValues::defaultPanelVisibilityMode))
+      changed.insert(QStringLiteral("StandaloneBarAutoHide"), standaloneBarAutoHide());
+  }
   if (state_.standaloneDockOutput != previous.standaloneDockOutput) {
     changed.insert(QStringLiteral("StandaloneDockOutput"), state_.standaloneDockOutput);
   }

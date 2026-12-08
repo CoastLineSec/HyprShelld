@@ -4,6 +4,8 @@ set(dock_module_dir "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Dock")
 set(dock_qml_files
     DockApplications.qml
     DockApplicationModel.js
+    PanelWindowTracker.qml
+    PanelOverlap.js
     "${PROJECT_SOURCE_DIR}/src/bard/HyprlandSocketRequest.qml"
     "${PROJECT_SOURCE_DIR}/src/bard/HyprlandWorkspaceProtocol.js"
 )

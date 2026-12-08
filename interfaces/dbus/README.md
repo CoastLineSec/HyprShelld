@@ -370,10 +370,16 @@ the same edge on a shared monitor return `EdgeOccupied` and preserve the
 previous configuration and revision. A frame's bare rails permit placement.
 Configured outputs include disconnected connectors and monitors attached later.
 
-`StandaloneBarAutoHide` defaults to false. `SetStandaloneBarAutoHide(enabled)`
-stores the standalone bar preference and returns the committed revision.
-Connected-frame bars keep their frame behavior. A client connected to an older
-service without this property reports the preference as unsupported.
+`StandaloneBarVisibilityMode` accepts `always` (default), `auto-hide` or
+`dodge` (hide on overlap). `SetStandaloneBarVisibilityMode(mode)` returns
+the committed revision. The bar evaluates overlap independently on each
+standalone display. Connected-frame bars keep their frame behavior.
+
+The original `StandaloneBarAutoHide` property reads true for either hiding
+mode. `SetStandaloneBarAutoHide(true)` selects `auto-hide` and false selects
+`always`. A mode change publishes its new value, revision and any change to
+the boolean in one property notification. Clients using a boolean-only
+service can still read and edit its original two choices.
 
 `DockVisibilityMode` accepts `always` (default), `auto-hide` or `dodge`
 (hide when a window overlaps). `SetDockVisibilityMode(mode)` stores the choice
@@ -588,6 +594,7 @@ Configuration errors have these meanings:
 - `org.hyprshelld.Config1.Error.InvalidStandaloneBarOutput` indicates an invalid connector name.
 - `org.hyprshelld.Config1.Error.InvalidStandaloneDockEdge` and `InvalidPanelEdge` indicate an unknown edge.
 - `org.hyprshelld.Config1.Error.EdgeOccupied` identifies a bar or dock already claiming the requested edge.
+- `org.hyprshelld.Config1.Error.InvalidStandaloneBarVisibilityMode` indicates an unknown standalone bar visibility mode.
 - `org.hyprshelld.Config1.Error.InvalidDockVisibilityMode` indicates an unknown visibility mode.
 - `org.hyprshelld.Config1.Error.InvalidStandaloneDockOutput` indicates an invalid dock connector name.
 - `org.hyprshelld.Config1.Error.InvalidConnectedFrameOutput` indicates an invalid frame connector name.

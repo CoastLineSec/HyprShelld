@@ -31,9 +31,9 @@ ShellRoot {
     LazyLoader {
         id: trackerLoader
         active: ConfigClient.dockVisibilityMode === "dodge" && root.dockScreens.length > 0
-        DockWindowTracker {}
+        PanelWindowTracker {}
     }
-    readonly property DockWindowTracker windowTracker: trackerLoader.item as DockWindowTracker
+    readonly property PanelWindowTracker windowTracker: trackerLoader.item as PanelWindowTracker
 
     DockPinMenu { id: menu; applications: dockApps }
 
@@ -48,7 +48,7 @@ ShellRoot {
                 modelData: output.modelData
                 applications: dockApps
                 pinMenu: menu
-                overlapOutput: root.windowTracker?.outputs[output.modelData.name]
+                windowTracker: root.windowTracker
             }
             DockRevealSurface { dock: body }
         }

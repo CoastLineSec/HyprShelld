@@ -273,6 +273,9 @@ private slots:
             QStringLiteral("property=StandaloneBarAutoHide:b:read"),
             QStringLiteral("annotation=property:StandaloneBarAutoHide:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=StandaloneBarVisibilityMode:s:read"),
+            QStringLiteral("annotation=property:StandaloneBarVisibilityMode:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
             QStringLiteral("property=StandaloneDockOutput:s:read"),
             QStringLiteral("annotation=property:StandaloneDockOutput:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
@@ -605,6 +608,9 @@ private slots:
             QStringLiteral("method=SetStandaloneBarAutoHide"),
             QStringLiteral("arg=method:SetStandaloneBarAutoHide:enabled:b:in"),
             QStringLiteral("arg=method:SetStandaloneBarAutoHide:revision:t:out"),
+            QStringLiteral("method=SetStandaloneBarVisibilityMode"),
+            QStringLiteral("arg=method:SetStandaloneBarVisibilityMode:mode:s:in"),
+            QStringLiteral("arg=method:SetStandaloneBarVisibilityMode:revision:t:out"),
             QStringLiteral("method=SetStandaloneDockOutput"),
             QStringLiteral("arg=method:SetStandaloneDockOutput:output:s:in"),
             QStringLiteral("arg=method:SetStandaloneDockOutput:revision:t:out"),

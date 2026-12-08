@@ -35,7 +35,7 @@
 
 namespace {
 
-constexpr int expectedSnapshotVersion = 35;
+constexpr int expectedSnapshotVersion = 36;
 const QString busName = QStringLiteral("org.hyprshelld.Config1");
 const QString startupBusName = QStringLiteral("org.hyprshelld.Config1.Startup");
 const QString objectPath = QStringLiteral("/org/hyprshelld/Config1");
@@ -239,6 +239,28 @@ private slots:
     QCOMPARE(lastChanged_.value("DockPinnedDesktopIds").toStringList(), (QStringList{b, c}));
     QCOMPARE(lastChanged_.value("DockPinnedDesktopId").toString(), b);
     QCOMPARE(lastChanged_.value("Revision").toULongLong(), 6ULL);
+  }
+
+  void standaloneBarVisibilityPublishesItsLegacyProjectionAtomically() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QVERIFY(connectPropertiesSignal(true));
+    OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+    QCOMPARE(proxy.SetStandaloneBarVisibilityMode("dodge").value(), 1ULL);
+    QTRY_COMPARE(signalCount_, 1);
+    QCOMPARE(lastChanged_.value("StandaloneBarVisibilityMode").toString(), QStringLiteral("dodge"));
+    QCOMPARE(lastChanged_.value("StandaloneBarAutoHide"), QVariant(true));
+    QCOMPARE(lastChanged_.value("Revision").toULongLong(), 1ULL);
+    QCOMPARE(QJsonDocument::fromJson(bytesSeenAtSignal_).object().value("standaloneBarVisibilityMode"), QJsonValue("dodge"));
+    QCOMPARE(proxy.SetStandaloneBarAutoHide(true).value(), 2ULL);
+    QTRY_COMPARE(signalCount_, 2);
+    QCOMPARE(lastChanged_.value("StandaloneBarVisibilityMode").toString(), QStringLiteral("auto-hide"));
+    QVERIFY(!lastChanged_.contains("StandaloneBarAutoHide"));
+    QCOMPARE(proxy.SetStandaloneBarAutoHide(false).value(), 3ULL);
+    QTRY_COMPARE(signalCount_, 3);
+    QCOMPARE(lastChanged_.value("StandaloneBarVisibilityMode").toString(), QStringLiteral("always"));
+    QCOMPARE(lastChanged_.value("StandaloneBarAutoHide"), QVariant(false));
+    QCOMPARE(lastChanged_.value("Revision").toULongLong(), 3ULL);
   }
 
   void colorsAndRecentsHaveIndependentAtomicCasUpdates() {
@@ -740,7 +762,7 @@ private slots:
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
     QCOMPARE(persisted.size(), 47);
-    QCOMPARE(persisted.value(QStringLiteral("standaloneBarAutoHide")), QJsonValue(false));
+    QCOMPARE(persisted.value(QStringLiteral("standaloneBarVisibilityMode")), QJsonValue("always"));
     QCOMPARE(persisted.value(QStringLiteral("standaloneDockOutput")), QJsonValue(QString()));
     QCOMPARE(persisted.value(QStringLiteral("standaloneDockEdge")).toString(), QStringLiteral("bottom"));
     QCOMPARE(persisted.value(QStringLiteral("connectedFrameOutput")), QJsonValue(QString()));
