@@ -380,6 +380,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/AppearancePreview.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarWidgetOrder.js"
         "${PROJECT_SOURCE_DIR}/src/settings/BarWidgetOrderCard.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/BarTimeWidgetDialog.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarPreview.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarSettingsPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/DesktopLayoutSettingsPage.qml"

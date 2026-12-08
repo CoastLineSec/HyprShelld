@@ -21,7 +21,7 @@ BarWidgetRegion {
 
     objectName: "barComponentHost"
     widgetModel: instanceModel
-    canShrink: index => root.instances?.[index]?.factory === "workspace-switcher"
+    canShrink: index => root.instances?.[index]?.factory === (root.verticalBar ? "workspace-switcher" : "time")
     onInstancesChanged: scheduleLayout()
 
     ScriptModel {

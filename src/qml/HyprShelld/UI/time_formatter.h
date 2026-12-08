@@ -44,6 +44,9 @@ public:
                                   bool showSeconds = false) const;
     Q_INVOKABLE QString formatAccessibleTime(const QDateTime &value,
                                             bool showSeconds = false) const;
+    Q_INVOKABLE QString formatDate(const QDateTime &value, const QString &style,
+                                   const QString &customFormat = {}) const;
+    Q_INVOKABLE QString stackedDate(const QDateTime &value) const;
     Q_INVOKABLE QString formatMinutes(int minuteOfDay) const;
     Q_INVOKABLE QString formatDateTime(const QDateTime &value,
                                       bool showSeconds = true,

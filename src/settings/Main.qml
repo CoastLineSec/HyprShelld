@@ -632,11 +632,6 @@ ApplicationWindow {
         return null;
     }
 
-    function validTimeWidgetSettings(settings) {
-        return settings && typeof settings === "object" && !Array.isArray(settings)
-            && Object.keys(settings).length === 0;
-    }
-
     function timeStateFromSnapshot(snapshot, components, managerAvailable, configAvailable, managerDigest, configDigest) {
         const fallback = { available: false, enabled: false };
         const definition = root.catalogComponent(components, root.timeComponentId);
@@ -645,7 +640,7 @@ ApplicationWindow {
         if (!definition || definition.type !== "bar-widget" || definition.origin !== "system"
                 || !/^[0-9a-f]{64}$/.test(definition.packageDigest || "")
                 || !instance || instance.componentId !== root.timeComponentId
-                || typeof instance.enabled !== "boolean" || !root.validTimeWidgetSettings(instance.settings)
+                || typeof instance.enabled !== "boolean" || !TimeWidgetSettings.valid(instance.settings)
                 || !desired || typeof desired.enabled !== "boolean" || desired.packageDigest !== definition.packageDigest)
             return fallback;
         return {

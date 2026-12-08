@@ -7,5 +7,6 @@ TimeWidget {
     id: root
 
     required property var activation
+    widgetSettings: root.activation.settings
     objectName: "timeComponent"
 }

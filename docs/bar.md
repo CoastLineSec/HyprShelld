@@ -6,7 +6,7 @@ The bar shows the workspaces on its display and provides a quick way to open Sea
 and workspace indicators. You can save these shell preferences without letting
 HyprShelld manage your Hyprland configuration.
 
-Changes on this page save automatically; there is no page-wide Save button.
+Bar layout changes save automatically. The Date & Time editor has its own Save button.
 Each card's **Reset** saves only that card's defaults. The pinned **Desktop
 preview** uses sample workspaces and applications, not your live session.
 Its **Maximized** switch shows how the selected placement looks with a maximized window.
@@ -15,23 +15,25 @@ Its **Maximized** switch shows how the selected placement looks with a maximized
 
 By default, the bar appears at the top of every active display. It shows configuration
 availability, the enabled **Launcher** button and **Workspace Switcher**,
-the independent **Time** widget, the **Notifications** bell and the display name.
-By default, Time sits in the center and the bell sits on the right. The
+the **Date & Time** widget, the **Notifications** bell and the display name.
+By default, Date & Time sits in the center and the bell sits on the right. The
 Launcher button opens your preferred [Searchd mode](launcher.md) on that display.
 A **!** badge means a shell component needs attention.
 
 Use **Settings → Components → Bar Widgets** to enable or disable the Launcher
-button, Workspace Switcher, Time, or Notifications. Disabling one keeps its saved preferences and
+button, Workspace Switcher, Date & Time, or Notifications. Disabling one keeps its saved preferences and
 placement. The bar itself does not take keyboard focus: use the pointer or
 your configured [Hyprland shortcuts](keyboard-shortcuts.md) for desktop actions.
 
-Click the Time widget or open **Settings → Time** for every clock display
-control: 12/24-hour format, region, 12-hour leading zero and AM/PM, and
-**Show seconds**. These controls stay together on the Time page; the Bar preview
-reflects the saved choices. See the [Time guide](time.md).
+In **Widget order**, choose **Configure** beside Date & Time to show the time,
+date or both. Each instance has its own face and date format. New installations
+show time followed by date. Existing clocks keep their saved positions and show
+time only until you choose another face. Clicking any face opens **Settings → Time**
+for regional formatting, 12/24-hour time, AM/PM and seconds. [Time guide](time.md)
 
 On a left or right bar, the clock stacks the hour above the minutes. Seconds
-and AM/PM each get a line when enabled. Workspace indicators run from top to
+and AM/PM each get a line when enabled. The compact date stacks month and day in
+regional order. Hover over the widget for the full date and time. Workspace indicators run from top to
 bottom, with names and application icons upright beneath their indicator.
 Long names shorten to fit the bar. If the list outgrows its space, you can
 scroll through it, and switching workspaces brings the active one into view.

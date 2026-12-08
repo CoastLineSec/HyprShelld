@@ -43,6 +43,18 @@ QtObject {
         return root.formatter.formatTime(value, showSeconds)
     }
 
+    function formatDate(value, style, customFormat = "") {
+        if (!root.preferencesReady || root.formatter.revision < 0)
+            return ""
+        return root.formatter.formatDate(value, style, customFormat)
+    }
+
+    function stackedDate(value) {
+        if (!root.preferencesReady || root.formatter.revision < 0)
+            return ""
+        return root.formatter.stackedDate(value)
+    }
+
     function formatAccessibleTime(value, showSeconds = root.showSeconds) {
         if (!root.preferencesReady || root.formatter.revision < 0)
             return ""

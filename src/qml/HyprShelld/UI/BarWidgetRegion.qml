@@ -29,7 +29,7 @@ Item {
                 continue;
             total += item.implicitWidth;
             ++count;
-            if (verticalBar && canShrink(i))
+            if (canShrink(i))
                 flexible += item.implicitWidth;
         }
         total += Math.max(0, count - 1) * spacing;
@@ -40,7 +40,7 @@ Item {
             const item = widgets.itemAt(i);
             if (!item)
                 continue;
-            const length = item.implicitWidth * (verticalBar && canShrink(i) ? ratio : 1);
+            const length = item.implicitWidth * (canShrink(i) ? ratio : 1);
             item.x = end > 0 && length > 0 ? end + spacing : end;
             item.width = length;
             end = item.x + length;

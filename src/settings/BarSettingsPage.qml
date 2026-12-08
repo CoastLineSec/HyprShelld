@@ -319,6 +319,36 @@ Page {
         color: root.palette.window
     }
 
+    BarTimeWidgetDialog {
+        id: clockEditor
+        readonly property var clockRow: {
+            if (instanceId && root.widgetOrder) {
+                for (const region of ["start", "center", "end"]) {
+                    const row = root.widgetOrder[region].find(entry => entry.id === instanceId);
+                    if (row && row.factory === "time")
+                        return row;
+                }
+            }
+            return null;
+        }
+        readonly property var clockPackage: clockRow ? Array.from(root.widgetCatalog).find(
+            entry => entry.id === root.widgetSnapshot?.instances?.[instanceId]?.componentId) : null
+
+        definitions: clockPackage?.settingsDefinitions || []
+        savedSettings: clockRow?.settings ?? null
+        writable: !!clockRow?.available && !root.widgetOrder?.protectedLayout && root.componentWritable
+        busy: root.componentBusy
+        errorText: root.componentErrorText
+        vertical: barPreview.verticalBar
+        barHeight: barPreview.barHeight
+        showSeconds: root.timeShowSeconds
+        onSettingsRequested: settings => {
+            const next = JSON.parse(JSON.stringify(root.widgetSnapshot));
+            next.instances[instanceId].settings = settings;
+            root.widgetOrderSaveRequested(next);
+        }
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.topMargin: root.compactPreview
@@ -853,6 +883,7 @@ Page {
                 BarWidgetOrderCard {
                     Layout.fillWidth: true
                     order: root.widgetOrder
+                    onConfigureTimeRequested: instanceId => clockEditor.edit(instanceId)
                     writable: root.componentWritable && !root.componentBusy
                     onMoveRequested: (region, instanceId, step) => {
                         const next = WidgetOrder.moved(root.widgetSnapshot, root.widgetOrder, region, instanceId, step);

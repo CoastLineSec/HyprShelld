@@ -71,7 +71,7 @@ Item {
         && String(root.activation.runtimeKind || "") === "builtin-v1"
         && String(root.activation.factory || "") === "time"
         && root.authorityValid
-        && root.hasExactKeys(root.settings, [])
+        && TimeWidgetSettings.valid(root.activation.settings)
 
     function hasExactKeys(object, expectedKeys) {
         if (!object || typeof object !== "object" || Array.isArray(object))

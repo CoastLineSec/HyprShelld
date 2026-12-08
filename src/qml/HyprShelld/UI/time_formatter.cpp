@@ -305,6 +305,38 @@ QString TimeFormatter::formatAccessibleTime(const QDateTime &value,
     return value.isValid() ? timeText(value.time(), showSeconds, true) : QString();
 }
 
+QString TimeFormatter::formatDate(const QDateTime &value, const QString &style,
+                                  const QString &customFormat) const
+{
+    if (!value.isValid())
+        return {};
+    const auto current = locale();
+    if (style == QStringLiteral("custom"))
+        return current.toString(value.date(), customFormat);
+    return current.toString(value.date(), style == QStringLiteral("long")
+        ? QLocale::LongFormat : QLocale::ShortFormat);
+}
+
+QString TimeFormatter::stackedDate(const QDateTime &value) const
+{
+    if (!value.isValid())
+        return {};
+    const auto current = locale();
+    const auto day = number(current, value.date().day(), 2);
+    const auto month = number(current, value.date().month(), 2);
+    // Qt date formats quote literal letters, which must not determine field order.
+    bool quoted = false;
+    for (const auto token : current.dateFormat(QLocale::ShortFormat)) {
+        if (token == QLatin1Char('\''))
+            quoted = !quoted;
+        else if (!quoted && token == QLatin1Char('d'))
+            return day + QLatin1Char('\n') + month;
+        else if (!quoted && token == QLatin1Char('M'))
+            break;
+    }
+    return month + QLatin1Char('\n') + day;
+}
+
 QString TimeFormatter::formatMinutes(int minuteOfDay) const
 {
     if (minuteOfDay < 0 || minuteOfDay >= 24 * 60)

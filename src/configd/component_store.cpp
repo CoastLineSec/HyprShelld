@@ -28,6 +28,8 @@ constexpr auto workspaceSwitcherIdentifierFlagsPackageDigest =
     "4887e8c9e981ce892d39382e696de83d5b2dee4236e83db6da84780064aeaf54";
 constexpr auto launcherInitialPackageDigest =
     "4b1f3e577e3835271ca83c14aeb85a4a200eef3201f6b1a6a19ba7e5bce0128a";
+constexpr auto dateTimePackageDigest =
+    "3e1b5796578250455d37940577fef60e7761030d6a4114fff365aa225d4beea8";
 constexpr auto timeInitialPackageDigest =
     "b65ea18ba90e590f632c1592e3a6d0666c63cd5eba6d1db5c61fe102e69fb2ad";
 constexpr auto timeSecondsPackageDigest =
@@ -371,25 +373,28 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
     const auto instanceId = QString::fromLatin1(Components::timeDefaultInstanceId);
     const auto timeCatalog = catalog.entries.constFind(timeId);
     const auto oldTime = next.components.find(timeId);
+    const bool usesLegacySeconds = oldTime != next.components.end()
+        && oldTime->packageDigest == QLatin1StringView(timeSecondsPackageDigest);
     if (oldTime != next.components.end()
-        && oldTime->packageDigest == QLatin1StringView(timeSecondsPackageDigest)
+        && (usesLegacySeconds || oldTime->packageDigest == QLatin1StringView(timeInitialPackageDigest))
         && oldTime->settings.isEmpty() && oldTime->grantedCapabilities.isEmpty()
         && timeCatalog != catalog.entries.cend()
-        && timeCatalog->packageDigest == QLatin1StringView(timeInitialPackageDigest)
+        && timeCatalog->packageDigest == QLatin1StringView(dateTimePackageDigest)
         && timeCatalog->origin == Components::ComponentOrigin::System
         && timeCatalog->type == Components::ComponentType::BarWidget
         && current.revision < std::numeric_limits<quint64>::max()) {
-        bool recognized = true;
-        for (const auto &instance : std::as_const(next.instances)) {
-            if (instance.componentId != timeId) continue;
-            recognized = recognized && previousTimeSeconds(instance.settings).has_value();
-        }
+        const bool recognized = std::ranges::all_of(next.instances, [&](const auto &instance) {
+            return instance.componentId != timeId || (usesLegacySeconds
+                ? previousTimeSeconds(instance.settings).has_value() : instance.settings.isEmpty());
+        });
         if (recognized) {
-            // Config1 has already durably copied the selected legacy precision
-            // before the component catalog is activated by configd's entrypoint.
+            // Config1 has already imported legacy seconds. Retain the time-only face
+            // of each saved clock, including disabled instances and custom placements.
+            const auto previousFace = Components::legacyTimeSettings();
             oldTime->packageDigest = timeCatalog->packageDigest;
-            for (auto &instance : next.instances)
-                if (instance.componentId == timeId) instance.settings = {};
+            for (auto &instance : next.instances) {
+                if (instance.componentId == timeId) instance.settings = previousFace;
+            }
             next.revision = current.revision + 1;
         }
     }
@@ -403,7 +408,7 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
     if (main != next.bars.end()
         && !next.components.contains(timeId) && !next.instances.contains(instanceId)
         && timeCatalog != catalog.entries.cend()
-        && timeCatalog->packageDigest == QLatin1StringView(timeInitialPackageDigest)
+        && timeCatalog->packageDigest == QLatin1StringView(dateTimePackageDigest)
         && timeCatalog->origin == Components::ComponentOrigin::System
         && timeCatalog->type == Components::ComponentType::BarWidget
         && current.revision < std::numeric_limits<quint64>::max()) {

@@ -147,7 +147,7 @@ private slots:
         QVERIFY(restored);
         QCOMPARE(restored.value->barLayouts.value(QStringLiteral("main")).center,
             QStringList{timeInstanceId});
-        QVERIFY(restored.value->instances.value(timeInstanceId).settings.isEmpty());
+        QCOMPARE(restored.value->instances.value(timeInstanceId).settings, timeDefaultSettings());
         for (const auto &key : {QStringLiteral("showSeconds"), QStringLiteral("leadingZero"),
                                QStringLiteral("showPeriod")}) {
             configuration.instances[timeInstanceId].settings.insert(key, true);

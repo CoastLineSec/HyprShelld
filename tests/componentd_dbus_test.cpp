@@ -447,7 +447,7 @@ private slots:
         QCOMPARE(timeReply.type(), QDBusMessage::ReplyMessage);
         const auto timeFields = timeReply.arguments();
         QCOMPARE(timeFields.size(), 25);
-        QCOMPARE(timeFields.at(3).toString(), QStringLiteral("Time"));
+        QCOMPARE(timeFields.at(3).toString(), QStringLiteral("Date & Time"));
         QCOMPARE(timeFields.at(14).toString(), QStringLiteral("time"));
         QVERIFY(!timeFields.at(17).toByteArray().isEmpty());
         QVERIFY(timeFields.at(18).toStringList().isEmpty());

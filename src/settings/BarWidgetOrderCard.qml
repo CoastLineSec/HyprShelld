@@ -11,6 +11,7 @@ Frame {
     required property var order
     required property bool writable
     signal moveRequested(string region, string instanceId, int step)
+    signal configureTimeRequested(string instanceId)
     signal transferRequested(string source, string instanceId, string destination)
     readonly property var regions: ["start", "center", "end"]
     readonly property var regionLabels: [qsTr("Start"), qsTr("Center"), qsTr("End")]
@@ -125,6 +126,17 @@ Frame {
                                     root.moveRequested(group.modelData, row.modelData.id, modelData);
                                 }
                             }
+                        }
+                        Button {
+                            Layout.row: row.compact ? 2 : 1
+                            Layout.column: 0
+                            Layout.alignment: Qt.AlignLeft
+                            objectName: "barConfigureTime-" + row.modelData.id
+                            visible: row.modelData.factory === "time"
+                            enabled: root.writable && row.modelData.available && !root.order?.protectedLayout
+                            text: qsTr("Configure…")
+                            Accessible.name: qsTr("Configure %1").arg(row.modelData.name)
+                            onClicked: root.configureTimeRequested(row.modelData.id)
                         }
                         ComboBox {
                             id: regionSelector

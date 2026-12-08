@@ -4,6 +4,8 @@
 
 #include <QJsonValue>
 
+#include <algorithm>
+
 namespace HyprShelld::Components {
 namespace {
 
@@ -31,12 +33,39 @@ bool isExactInteger(const QJsonValue &value, const qint64 minimum, const qint64 
 
 QJsonObject timeDefaultSettings()
 {
-    return {};
+    return {
+        {QStringLiteral("displayMode"), QStringLiteral("date-time")},
+        {QStringLiteral("dateStyle"), QStringLiteral("short")},
+        {QStringLiteral("customDateFormat"), QStringLiteral("yyyy-MM-dd")},
+    };
+}
+
+QJsonObject legacyTimeSettings()
+{
+    auto settings = timeDefaultSettings();
+    settings.insert(QStringLiteral("displayMode"), QStringLiteral("time"));
+    return settings;
 }
 
 bool isValidTimeSettings(const QJsonObject &settings)
 {
-    return settings.isEmpty();
+    // Plans published by the original Time widget carry no per-instance options.
+    if (settings.isEmpty()) return true;
+    if (!hasExactKeys(settings, {QStringLiteral("displayMode"), QStringLiteral("dateStyle"),
+                                 QStringLiteral("customDateFormat")})) {
+        return false;
+    }
+    const auto mode = settings.value(QStringLiteral("displayMode")).toString();
+    const auto style = settings.value(QStringLiteral("dateStyle")).toString();
+    const auto format = settings.value(QStringLiteral("customDateFormat")).toString();
+    return (mode == QStringLiteral("date-time") || mode == QStringLiteral("date")
+            || mode == QStringLiteral("time"))
+        && (style == QStringLiteral("short") || style == QStringLiteral("long")
+            || style == QStringLiteral("custom"))
+        && !format.isEmpty() && format.size() <= 64
+        && std::ranges::none_of(format, [](const QChar ch) {
+            return ch.category() == QChar::Other_Control;
+        });
 }
 
 QJsonObject calendardDefaultSettings()
