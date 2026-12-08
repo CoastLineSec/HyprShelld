@@ -10,6 +10,7 @@ Item {
     property bool showSeconds: ShellTime.showSeconds
     property bool vertical: false
     property bool interactive: true
+    property bool selected: false
     property bool keyboardNavigationEnabled: true
     property bool animationsEnabled: true
     property bool clockRunning: true
@@ -17,6 +18,9 @@ Item {
     property var widgetSettings: TimeWidgetSettings.legacyDefaults
     readonly property var faceSettings: root.widgetSettings?.displayMode
         ? root.widgetSettings : TimeWidgetSettings.legacyDefaults
+    readonly property bool opensCalendar: faceSettings.clickAction === "calendar"
+    readonly property string actionText: opensCalendar
+        ? (selected ? qsTr("Close calendar") : qsTr("Open calendar")) : qsTr("Open Time settings")
     readonly property bool showsTime: faceSettings.displayMode !== "date"
     readonly property bool showsDate: faceSettings.displayMode !== "time"
     readonly property string timeText: showsTime ? ShellTime.formatTime(currentTime, showSeconds) : ""
@@ -83,17 +87,19 @@ Item {
             ? Qt.StrongFocus : Qt.NoFocus
         padding: 0
         Accessible.role: Accessible.Button
-        Accessible.name: root.fullDateTime || qsTr("Time settings")
-        Accessible.description: qsTr("Open Time settings")
+        Accessible.name: root.fullDateTime || (root.opensCalendar ? qsTr("Calendar") : qsTr("Time settings"))
+        Accessible.description: root.actionText
+        Accessible.checkable: root.opensCalendar
+        Accessible.checked: root.opensCalendar && root.selected
         onClicked: root.requested()
 
         background: Rectangle {
             radius: Math.min(12, height / 2)
             color: button.down ? ShellTheme.surfacePressed
-                : button.hovered || button.visualFocus
+                : root.selected || button.hovered || button.visualFocus
                     ? ShellTheme.surfaceHover : "transparent"
-            border.width: button.visualFocus ? 1 : 0
-            border.color: ShellTheme.primary
+            border.width: button.visualFocus || root.selected ? 1 : 0
+            border.color: button.visualFocus ? ShellTheme.primary : ShellTheme.outline
             Behavior on color {
                 enabled: root.animationsEnabled
                 ColorAnimation { duration: ShellTheme.transitionDuration }
@@ -143,9 +149,9 @@ Item {
                 }
             }
         }
-        ToolTip.visible: hovered && enabled
+        ToolTip.visible: hovered && enabled && !(root.opensCalendar && root.selected)
         ToolTip.text: root.fullDateTime.length
-            ? qsTr("%1\nOpen Time settings").arg(root.fullDateTime) : qsTr("Time settings")
+            ? qsTr("%1\n%2").arg(root.fullDateTime).arg(root.actionText) : root.actionText
         ToolTip.delay: 500
     }
 

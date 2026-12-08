@@ -74,13 +74,13 @@ PanelWindow { // qmllint disable uncreatable-type
     WlrLayershell.namespace: "hyprshelld:bar-popout"
     // Map without taking the pointer from the invoking bar. Once presented,
     // the user can focus this panel on demand for its entire visible lifetime.
-    property bool acquiredCenterFocus: false
-    readonly property bool needsCenterFocus: sourceBar.notificationsOpen && requestedOpen
+    property bool acquiredPanelFocus: false
+    readonly property bool needsPanelFocus: sourceBar.panelTakesKeyboard && requestedOpen
     readonly property bool windowActive: popout.Window.active
-    onNeedsCenterFocusChanged: acquiredCenterFocus = needsCenterFocus && windowActive
-    onWindowActiveChanged: { if (needsCenterFocus && windowActive) acquiredCenterFocus = true; }
+    onNeedsPanelFocusChanged: acquiredPanelFocus = needsPanelFocus && windowActive
+    onWindowActiveChanged: { if (needsPanelFocus && windowActive) acquiredPanelFocus = true; }
     WlrLayershell.keyboardFocus: !firstFramePresented ? WlrKeyboardFocus.None
-        : needsCenterFocus && !acquiredCenterFocus ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
+        : needsPanelFocus && !acquiredPanelFocus ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
 
     mask: Region {
         readonly property rect bounds: FrameGeometry.screenRect(root.sourceBar.edge, popout.panelRect, root.width, root.height)

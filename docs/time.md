@@ -12,7 +12,7 @@ only when you publish again.
 
 ## Choose your time format
 
-1. Open **Time** in the Settings sidebar, or click the bar’s **Date & Time** widget.
+1. Open **Time** in the Settings sidebar. You can also choose **Time settings** from the bar clock’s calendar.
 2. Choose **12-hour** or **24-hour** under **Hour format**.
 3. In 12-hour time, choose **Leading zero** and **Show AM / PM**. These choices
    apply throughout HyprShelld, including the bar. In 24-hour time, hours always
@@ -44,13 +44,28 @@ format. Machine-readable timestamps and durations keep their existing formats.
 3. For a face with a date, choose **Short**, **Long** or **Custom**. A custom
    Qt date pattern such as `yyyy-MM-dd` shows a year, month and day. The date
    format applies on horizontal bars. Side bars always use the compact date.
-4. Check the preview and save. If you have more than one clock, configure each
-   instance separately.
+4. Under **Click opens**, choose **Calendar** or **Time settings**. Each face
+   supports either action. Check the preview and save.
 
-New installations start with the combined face in the center. Upgrades keep
-existing clocks time-only and preserve their positions, visibility and shared
-seconds choice. Clicking any face opens Time settings. Hovering over it shows
-the full date and time.
+A new installation starts with a combined face in the center that opens the
+calendar. On upgrade, each existing clock keeps its face, date format, position,
+visibility and direct Time settings action. Hover over the clock for the full
+date and time.
+
+## Browse the month from the bar
+
+Click a clock set to **Calendar** to open the current month on that display.
+Today has an outline, and the selected date has a filled background. Select a
+day or move by one day with the left and right arrows, or one week with the up
+and down arrows. Use the month arrows or Page Up and Page Down to browse across
+months and years. Choose **Today** or press **T** to return to the current date.
+
+Press Escape or click the clock again to close the calendar. **Time settings**
+opens the shared clock preferences. The first weekday follows Calendard’s
+**First day of the week** preference, which defaults to your region. You can
+browse dates offline and with Calendard disabled. Opening the month leaves the
+full application closed. For scheduled events, open Calendard from the
+application menu. [Calendard guide](calendard.md)
 
 To hide the widget, use **Settings → Components → Bar Widgets → Date & Time**.
 Your widget preferences and placement stay saved. Shared time formatting

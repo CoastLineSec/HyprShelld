@@ -17,7 +17,7 @@ Item {
 
     signal launcherRequested(string outputName)
     signal timeSettingsRequested()
-    signal notificationsRequested(Item trigger)
+    signal panelRequested(Item trigger, int kind)
     property Item selectedTrigger
 
     readonly property var settings: root.activation
@@ -145,19 +145,26 @@ Item {
             focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
             selected: root.selectedTrigger === bell
             notificationCount: enabled ? NotificationBannerClient.activeCount : 0
-            onClicked: root.notificationsRequested(bell)
+            onClicked: root.panelRequested(bell, BarWidgetPopout.Notifications)
         }
     }
 
     Component {
         id: timeComponent
         TimeComponent {
+            id: clock
+            selected: root.selectedTrigger === clock
             vertical: root.verticalBar
             activation: root.activation
             interactive: root.interactive
             keyboardNavigationEnabled: root.keyboardNavigationEnabled
             animationsEnabled: root.animationsEnabled
-            onRequested: root.timeSettingsRequested()
+            onRequested: {
+                if (opensCalendar)
+                    root.panelRequested(clock, BarWidgetPopout.Calendar);
+                else
+                    root.timeSettingsRequested();
+            }
         }
     }
 

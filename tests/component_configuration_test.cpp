@@ -79,7 +79,7 @@ private slots:
     {
         const auto timeId = QString::fromLatin1(Components::timeComponentId);
         const auto schema = catalog().entries.value(timeId).settingsSchema;
-        QCOMPARE(schema.settings.size(), 3);
+        QCOMPARE(schema.settings.size(), 4);
 
         const auto defaults = Components::normalizeSettings(
             schema, Components::SettingScope::Instance, {}

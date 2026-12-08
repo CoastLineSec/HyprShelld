@@ -41,11 +41,10 @@ ShellRoot {
         PanelWindowTracker {}
     }
 
-    readonly property bool notificationPresentationAllowed: SessionLockState.desktopVisible
-    onNotificationPresentationAllowedChanged: {
-        if (!notificationPresentationAllowed) {
-            if (notificationsOpen)
-                clearPopout();
+    readonly property bool desktopVisible: SessionLockState.desktopVisible
+    onDesktopVisibleChanged: {
+        if (!desktopVisible) {
+            clearPopout();
             updateBanner();
         }
     }
@@ -53,7 +52,7 @@ ShellRoot {
     Binding {
         target: NotificationBannerClient
         property: "enabled"
-        value: root.notificationPresentationAllowed && ConfigClient.available && root.barScreens.length > 0 && (root.frameScreens.length > 0
+        value: root.desktopVisible && ConfigClient.available && root.barScreens.length > 0 && (root.frameScreens.length > 0
             || bars.instances.some(output => (output as BarOutput)?.hasNotificationsWidget))
     }
 
@@ -81,7 +80,7 @@ ShellRoot {
     property BarSurface popoutSource: null
     property Item popoutTrigger: null
     property string popoutPlacement: "right"
-    property bool notificationsOpen: false
+    property int popoutKind: BarWidgetPopout.NoPanel
     onPopoutTriggerChanged: { if (!popoutTrigger && popoutSource) clearPopout(); }
     property bool popoutOpen: false
 
@@ -92,7 +91,7 @@ ShellRoot {
 
     function updateBanner() {
         const id = NotificationBannerClient.notificationId;
-        if (!notificationPresentationAllowed || !id) {
+        if (!desktopVisible || !id) {
             bannerId = 0;
             bannerOutput = "";
             frameNotice = null;
@@ -122,14 +121,14 @@ ShellRoot {
         function onChanged() { root.updateBanner(); }
     }
 
-    function togglePopout(source: BarSurface, trigger: Item, placement: string, notifications: bool) {
-        if ((notifications && !notificationPresentationAllowed) || !source.widgetsAvailable || !trigger || trigger.width <= 0)
+    function togglePopout(source: BarSurface, trigger: Item, placement: string, kind: int) {
+        if ((!desktopVisible && kind !== BarWidgetPopout.Sample) || !source.widgetsAvailable || !trigger || trigger.width <= 0)
             return;
         const sameTrigger = popoutSource === source && popoutTrigger === trigger;
         popoutSource = source;
         popoutTrigger = trigger;
         popoutPlacement = placement;
-        notificationsOpen = notifications;
+        popoutKind = kind;
         popoutOpen = !sameTrigger || !popoutOpen;
     }
 
@@ -137,7 +136,7 @@ ShellRoot {
         popoutOpen = false;
         popoutSource = null;
         popoutTrigger = null;
-        notificationsOpen = false;
+        popoutKind = BarWidgetPopout.NoPanel;
     }
 
     onPopoutSourceChanged: { if (!popoutSource) popoutOpen = false; }
@@ -395,7 +394,7 @@ ShellRoot {
                 active: barSurface.connectedFrameEnabled && !!barSurface.modelData
                 ConnectedFrame {
                     sourceBar: barSurface
-                    notificationPresentationAllowed: root.notificationPresentationAllowed && !barSurface.fullscreen
+                    notificationPresentationAllowed: root.desktopVisible && !barSurface.fullscreen
                     notice: root.frameNotice?.output === barSurface.outputName ? root.frameNotice : null
                     railThickness: ConfigClient.frameRailThickness
                     innerRadius: ConfigClient.frameInnerRadius
@@ -420,7 +419,7 @@ ShellRoot {
                     root.clearPopout();
             }
             onSampleEnabledChanged: {
-                if (!sampleEnabled && root.popoutSource === barSurface && !root.notificationsOpen)
+                if (!sampleEnabled && root.popoutSource === barSurface && root.popoutKind === BarWidgetPopout.Sample)
                     root.clearPopout();
             }
             Component.onDestruction: {
@@ -431,13 +430,13 @@ ShellRoot {
             popoutOpen: root.popoutOpen && popoutActive
             popoutTrigger: popoutActive ? root.popoutTrigger : null
             popoutPlacement: root.popoutPlacement
-            notificationsOpen: popoutActive && root.notificationsOpen
+            popoutKind: popoutActive ? root.popoutKind : BarWidgetPopout.NoPanel
             onPopoutDismissRequested: { if (popoutActive) root.popoutOpen = false; }
             onPopoutClosedCompletely: {
                 if (popoutActive && !root.popoutOpen)
                     root.clearPopout();
             }
-            onPopoutRequested: (trigger, placement, notifications) => root.togglePopout(barSurface, trigger, placement, notifications)
+            onPopoutRequested: (trigger, placement, kind) => root.togglePopout(barSurface, trigger, placement, kind)
             onVisibleChanged: {
                 if (!visible && root.popoutSource === barSurface)
                     root.clearPopout();
@@ -464,9 +463,10 @@ ShellRoot {
 
             onLauncherRequested: outputName =>
                 launcherRequest.toggle(outputName)
-            onTimeSettingsRequested: Quickshell.execDetached([
-                "hyprshelld-settings", "--route", "settings.time"
-            ])
+            onTimeSettingsRequested: {
+                root.clearPopout();
+                Quickshell.execDetached(["hyprshelld-settings", "--route", "settings.time"]);
+            }
         }
         BarRevealSurface { bar: barSurface }
     }

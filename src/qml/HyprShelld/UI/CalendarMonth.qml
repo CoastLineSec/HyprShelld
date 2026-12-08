@@ -3,7 +3,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import HyprShelld.UI
 
 Item {
     id: root
@@ -13,6 +12,9 @@ Item {
     property int firstDayOfWeek: 1
     property var events: []
     property bool miniature: false
+    property bool singleTabStop: false
+    property int weekdayFontSize: miniature ? 10 : 11
+    property int dayFontSize: miniature ? 11 : 13
     readonly property var locale: Qt.locale(ShellTime.localeName)
     readonly property date firstCell: {
         const date = new Date(2000, 0, 1, 12);
@@ -51,15 +53,17 @@ Item {
             return;
         const key = dateKey(target);
         daySelected(key);
-        Qt.callLater(() => {
-            for (let item = 0; item < days.count; ++item) {
-                const control = days.itemAt(item);
-                if (control && control.key === key) {
-                    control.forceActiveFocus();
-                    break;
-                }
+        Qt.callLater(focusSelectedDay);
+    }
+    function focusSelectedDay() {
+        for (let index = 0; index < days.count; ++index) {
+            if (dateKey(cellDate(index)) === selectedDate) {
+                const control = days.itemAt(index);
+                if (control && control.enabled)
+                    control.forceActiveFocus(Qt.OtherFocusReason);
+                return;
             }
-        });
+        }
     }
 
     ColumnLayout {
@@ -67,7 +71,7 @@ Item {
         spacing: 4
         RowLayout {
             Layout.fillWidth: true
-            spacing: 4
+            spacing: root.miniature ? 2 : 4
             Repeater {
                 model: 7
                 Label {
@@ -76,7 +80,8 @@ Item {
                     Layout.preferredWidth: 1
                     horizontalAlignment: Text.AlignHCenter
                     text: root.locale.standaloneDayName((root.firstDayOfWeek + index) % 7, Locale.ShortFormat)
-                    font.pixelSize: root.miniature ? 10 : 11
+                    font.family: ShellTheme.fontFamily
+                    font.pixelSize: root.weekdayFontSize
                     color: ShellTheme.onSurfaceMuted
                 }
             }
@@ -105,11 +110,13 @@ Item {
                     Layout.preferredHeight: root.cellHeight
                     padding: root.miniature ? 2 : 6
                     hoverEnabled: true
+                    activeFocusOnTab: !root.singleTabStop || selected || activeFocus
                     enabled: cellDate.getFullYear() >= 1900 && cellDate.getFullYear() <= 9999
                     Accessible.name: cellDate.toLocaleDateString(root.locale, Locale.LongFormat)
                         + (key === root.today ? qsTr(" · Today") : "")
                         + (dayEvents.length ? qsTr(" · %1 events").arg(dayEvents.length) : "")
                     Accessible.role: Accessible.Button
+                    Accessible.selected: selected
                     background: Rectangle {
                         radius: root.miniature ? 8 : 12
                         color: dayCell.selected ? ShellTheme.primaryContainer
@@ -124,7 +131,8 @@ Item {
                             Layout.fillWidth: true
                             horizontalAlignment: root.miniature ? Text.AlignHCenter : Text.AlignLeft
                             text: Number(dayCell.cellDate.getDate()).toLocaleString(root.locale, "f", 0)
-                            font.pixelSize: root.miniature ? 11 : 13
+                            font.family: ShellTheme.fontFamily
+                            font.pixelSize: root.dayFontSize
                             font.weight: dayCell.selected || dayCell.key === root.today ? Font.DemiBold : Font.Normal
                             color: dayCell.selected ? ShellTheme.primaryContainerForeground
                                 : dayCell.currentMonth ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
@@ -132,6 +140,7 @@ Item {
                         Repeater {
                             model: root.miniature ? [] : dayCell.dayEvents.slice(0, root.width < 530 ? 1 : 2)
                             Rectangle {
+                                id: eventChip
                                 required property var modelData
                                 readonly property color sourceColor: modelData.color || ShellTheme.primary
                                 objectName: "calendarChip-" + modelData.key
@@ -143,7 +152,7 @@ Item {
                                     anchors.fill: parent
                                     anchors.leftMargin: 4
                                     anchors.rightMargin: 4
-                                    text: modelData.title
+                                    text: eventChip.modelData.title
                                     textFormat: Text.PlainText
                                     font.pixelSize: 10
                                     elide: Text.ElideRight

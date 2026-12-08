@@ -16,7 +16,7 @@ BarWidgetRegion {
 
     signal launcherRequested(string outputName)
     signal timeSettingsRequested()
-    signal notificationsRequested(Item trigger)
+    signal panelRequested(Item trigger, int kind)
     property Item selectedTrigger
 
     objectName: "barComponentHost"
@@ -53,6 +53,6 @@ BarWidgetRegion {
         }
         onTimeSettingsRequested: root.timeSettingsRequested()
         selectedTrigger: root.selectedTrigger
-        onNotificationsRequested: trigger => root.notificationsRequested(trigger)
+        onPanelRequested: (trigger, kind) => root.panelRequested(trigger, kind)
     }
 }

@@ -26,6 +26,8 @@ ShellRoot {
     property int launcherRequestCount: 0
     property string launcherRequestOutput: ""
     property int timeRequestCount: 0
+    property Item calendarTrigger
+    property int calendarKind: BarWidgetPopout.NoPanel
     readonly property var validSettings: ({
         showIdentifiers: true,
         showNames: false,
@@ -208,6 +210,16 @@ ShellRoot {
                     "Time click did not request Time settings through the host")) {
                 return;
             }
+            const calendarFactory = root.findNamed(timeHost, "builtinComponentFactory-" + root.secondInstanceId);
+            const calendarClock = root.findNamed(calendarFactory, "timeComponent");
+            const calendarButton = root.findNamed(calendarFactory, "timeWidgetControl");
+            if (!root.check(calendarButton && calendarButton.enabled, "calendar clock missing"))
+                return;
+            calendarButton.click();
+            if (!root.check(root.calendarTrigger === calendarClock
+                    && root.calendarKind === BarWidgetPopout.Calendar && root.timeRequestCount === 1,
+                    "calendar click did not preserve the invoking instance through the host"))
+                return;
             if (!root.check(root.launcherRequestCount === 1
                     && root.launcherRequestOutput === "DP-4",
                     "Launcher request did not retain its bar output")) {
@@ -451,7 +463,15 @@ ShellRoot {
         outputName: "DP-4"
         workspaceSource: workspaceSource
         animationsEnabled: false
-        instances: [root.timeActivation()]
+        instances: [
+            root.timeActivation(),
+            Object.assign({}, root.timeActivation(), {instanceId: root.secondInstanceId,
+                settings: {displayMode: "time", dateStyle: "short", customDateFormat: "yyyy-MM-dd", clickAction: "calendar"}})
+        ]
+        onPanelRequested: (trigger, kind) => {
+            root.calendarTrigger = trigger;
+            root.calendarKind = kind;
+        }
         onTimeSettingsRequested: ++root.timeRequestCount
     }
 

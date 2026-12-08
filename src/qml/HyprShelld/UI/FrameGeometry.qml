@@ -81,6 +81,9 @@ QtObject {
     readonly property int widgetPanelWidth: 224
     readonly property int widgetPanelHeight: 88
 
+    readonly property int calendarPanelWidth: 332
+    readonly property int calendarPanelHeight: 324
+
     readonly property int notificationCenterWidth: 352
     readonly property int notificationCenterHeight: 360
 

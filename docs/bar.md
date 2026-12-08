@@ -25,11 +25,16 @@ button, Workspace Switcher, Date & Time, or Notifications. Disabling one keeps i
 placement. The bar itself does not take keyboard focus: use the pointer or
 your configured [Hyprland shortcuts](keyboard-shortcuts.md) for desktop actions.
 
-In **Widget order**, choose **Configure** beside Date & Time to show the time,
-date or both. Each instance has its own face and date format. New installations
-show time followed by date. Existing clocks keep their saved positions and show
-time only until you choose another face. Clicking any face opens **Settings → Time**
-for regional formatting, 12/24-hour time, AM/PM and seconds. [Time guide](time.md)
+In **Widget order**, choose **Configure** beside Date & Time to set the face,
+date format and click action for that clock. New clocks on a fresh installation
+open a month calendar on the display you click. Existing clocks keep their
+direct Time settings action when upgraded. Choose **Calendar** under **Click
+opens** to use the month view on any face.
+
+The calendar detaches from a standalone bar and clears a revealed dock. In a
+connected frame, a centered clock opens against the bar. A clock in a corner
+opens against both rails, and an incoming banner stacks beneath the calendar.
+[Calendar controls](time.md#browse-the-month-from-the-bar)
 
 On a left or right bar, the clock stacks the hour above the minutes. Seconds
 and AM/PM each get a line when enabled. The compact date stacks month and day in

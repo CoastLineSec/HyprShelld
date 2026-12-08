@@ -222,6 +222,22 @@ TestCase {
         compare(button.Accessible.name, "Saturday, September 12, 2026, 03:42");
         compare(preferences.available, false);
     }
+    function test_calendarActionTracksTheOpenInstance() {
+        const widget = createTemporaryObject(windowComponent, testCase).widget;
+        const button = findChild(widget, "timeWidgetControl");
+        widget.widgetSettings = {displayMode: "time", dateStyle: "short", customDateFormat: "yyyy-MM-dd",
+            clickAction: "calendar"};
+        compare(button.Accessible.description, "Open calendar");
+        verify(button.Accessible.checkable && !button.Accessible.checked);
+        verify(button.ToolTip.text.includes("Open calendar"));
+        widget.selected = true;
+        compare(button.Accessible.description, "Close calendar");
+        verify(button.Accessible.checked);
+        verify(button.ToolTip.text.includes("Close calendar"));
+        widget.widgetSettings = {displayMode: "date", dateStyle: "short", customDateFormat: "yyyy-MM-dd"};
+        compare(button.Accessible.description, "Open Time settings");
+        verify(!button.Accessible.checkable && !button.Accessible.checked);
+    }
     function test_sharedPrecisionAndFormattingReachAllWidgets() {
         const first = createTemporaryObject(windowComponent, testCase).widget;
         const second = createTemporaryObject(windowComponent, testCase).widget;

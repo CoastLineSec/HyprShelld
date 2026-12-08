@@ -37,6 +37,7 @@ QJsonObject timeDefaultSettings()
         {QStringLiteral("displayMode"), QStringLiteral("date-time")},
         {QStringLiteral("dateStyle"), QStringLiteral("short")},
         {QStringLiteral("customDateFormat"), QStringLiteral("yyyy-MM-dd")},
+        {QStringLiteral("clickAction"), QStringLiteral("calendar")},
     };
 }
 
@@ -44,6 +45,7 @@ QJsonObject legacyTimeSettings()
 {
     auto settings = timeDefaultSettings();
     settings.insert(QStringLiteral("displayMode"), QStringLiteral("time"));
+    settings.insert(QStringLiteral("clickAction"), QStringLiteral("time-settings"));
     return settings;
 }
 
@@ -51,10 +53,17 @@ bool isValidTimeSettings(const QJsonObject &settings)
 {
     // Plans published by the original Time widget carry no per-instance options.
     if (settings.isEmpty()) return true;
-    if (!hasExactKeys(settings, {QStringLiteral("displayMode"), QStringLiteral("dateStyle"),
-                                 QStringLiteral("customDateFormat")})) {
-        return false;
+    QStringList keys{QStringLiteral("displayMode"), QStringLiteral("dateStyle"),
+                     QStringLiteral("customDateFormat")};
+    // The first Date & Time package always opened Time settings and had no action key.
+    if (settings.contains(QStringLiteral("clickAction"))) {
+        const auto action = settings.value(QStringLiteral("clickAction")).toString();
+        if (action != QStringLiteral("calendar") && action != QStringLiteral("time-settings"))
+            return false;
+        keys.append(QStringLiteral("clickAction"));
     }
+    if (!hasExactKeys(settings, keys))
+        return false;
     const auto mode = settings.value(QStringLiteral("displayMode")).toString();
     const auto style = settings.value(QStringLiteral("dateStyle")).toString();
     const auto format = settings.value(QStringLiteral("customDateFormat")).toString();
