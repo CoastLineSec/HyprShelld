@@ -133,6 +133,7 @@ QStringList ConfigService::dockPins() const { return state_.dockPinnedDesktopIds
 QStringList ConfigService::dockPinnedDesktopIds() const { return state_.dockPinnedDesktopIds.mid(0, 2); }
 QString ConfigService::dockPinnedDesktopId() const { return state_.dockPinnedDesktopIds.value(0); }
 QString ConfigService::standaloneBarOutput() const { return state_.standaloneBarOutput; }
+bool ConfigService::standaloneBarAutoHide() const { return state_.standaloneBarAutoHide; }
 QString ConfigService::standaloneDockOutput() const { return state_.standaloneDockOutput; }
 QString ConfigService::standaloneDockEdge() const { return state_.standaloneDockEdge; }
 QString ConfigService::standaloneBarEdge() const { return state_.standaloneBarEdge; }
@@ -702,6 +703,12 @@ qulonglong ConfigService::setPanelEdge(const QString &edge, bool bar, bool frame
     return state_.revision;
   }
   selected = edge;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::SetStandaloneBarAutoHide(bool enabled) {
+  auto next = state_;
+  next.standaloneBarAutoHide = enabled;
   return persistSharedPreferences(std::move(next));
 }
 
@@ -1970,6 +1977,8 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   if (state_.standaloneBarOutput != previous.standaloneBarOutput) {
     changed.insert(QStringLiteral("StandaloneBarOutput"), state_.standaloneBarOutput);
   }
+  if (state_.standaloneBarAutoHide != previous.standaloneBarAutoHide)
+    changed.insert(QStringLiteral("StandaloneBarAutoHide"), state_.standaloneBarAutoHide);
   if (state_.standaloneDockOutput != previous.standaloneDockOutput) {
     changed.insert(QStringLiteral("StandaloneDockOutput"), state_.standaloneDockOutput);
   }

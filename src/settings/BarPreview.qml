@@ -17,6 +17,11 @@ Control {
     required property bool maximizedWindow
     property bool connectedFrameEnabled: false
     property bool barVisible: true
+    property bool standaloneBarAutoHide: false
+    readonly property bool autoHideBar: standaloneBarAutoHide && !connectedFrameEnabled
+    property bool previewBarRevealed: false
+    readonly property bool barShown: barVisible && (!autoHideBar || previewBarRevealed
+        || sampleOpen || samplePopout.progress > 0)
     property int railThickness: FrameGeometry.railThickness
     property int innerRadius: FrameGeometry.innerRadius
     property var dockPins: []
@@ -385,7 +390,7 @@ Control {
                 id: barFrame
 
                 objectName: "previewBarFrame"
-                visible: root.barVisible
+                visible: root.barShown
                 readonly property real margin: root.attachedToTopEdge ? 0 : root.renderedOuterSpacing
                 x: root.barEdge === "right" ? parent.width - width * scale - margin : margin
                 y: root.barEdge === "bottom" ? parent.height - height * scale - margin : margin
@@ -447,7 +452,7 @@ Control {
                 readonly property real depth: edgePreview.inset(root.barEdge)
                 x: !root.verticalBar ? inset : root.barEdge === "left" ? depth : parent.width - depth
                 y: root.verticalBar ? inset : root.barEdge === "top" ? depth : parent.height - depth
-                visible: root.barVisible
+                visible: root.barVisible && !root.autoHideBar
                 width: root.verticalBar ? 1 : Math.max(0, parent.width - 2 * inset)
                 height: root.verticalBar ? Math.max(0, parent.height - 2 * inset) : 1
                 color: root.palette.highlight
@@ -566,6 +571,7 @@ Control {
 
             DesktopEdgesPreview {
                 id: edgePreview
+                objectName: "barPreviewEdges"
                 popout: root.connectedFrameEnabled ? samplePopout : null
                 banner: root.connectedFrameEnabled ? previewBanner : null
                 anchors.fill: parent
@@ -577,7 +583,7 @@ Control {
                 dockEdge: root.dockEdge
                 visibilityMode: root.visibilityMode
                 windowOverlaps: root.maximizedWindow
-                barReservation: root.barVisible ? barFrame.margin + previewBar.implicitHeight * barFrame.scale
+                barReservation: root.barVisible && !root.autoHideBar ? barFrame.margin + previewBar.implicitHeight * barFrame.scale
                     + (root.attachedToTopEdge ? 0 : root.renderedInnerSpacing) : 0
                 dockPins: root.dockPins
                 dockIconSize: root.dockIconSize

@@ -44,7 +44,7 @@ ShellRoot {
         target: NotificationBannerClient
         property: "enabled"
         value: root.notificationPresentationAllowed && ConfigClient.available && root.barScreens.length > 0 && (root.frameScreens.length > 0
-            || bars.instances.some(surface => (surface as BarSurface)?.hasNotificationsWidget))
+            || bars.instances.some(output => (output as BarOutput)?.hasNotificationsWidget))
     }
 
     readonly property FrameDockOutputs frameDocks: frameDockLoader.item as FrameDockOutputs
@@ -358,12 +358,14 @@ ShellRoot {
         onTriggered: root.dismissFailureNotice()
     }
 
-    Variants {
-        id: bars
-        model: root.barScreens
+    component BarOutput: Scope {
+        id: output
+        required property var modelData
+        readonly property bool hasNotificationsWidget: barSurface.hasNotificationsWidget
 
         BarSurface {
             id: barSurface
+            modelData: output.modelData
             connectedFrameEnabled: root.frameScreens.includes(barSurface.modelData)
             onEdgeChanged: {
                 if (root.popoutSource === barSurface)
@@ -450,5 +452,12 @@ ShellRoot {
                 "hyprshelld-settings", "--route", "settings.time"
             ])
         }
+        BarRevealSurface { bar: barSurface }
+    }
+
+    Variants {
+        id: bars
+        model: root.barScreens
+        BarOutput {}
     }
 }

@@ -5,6 +5,10 @@
 #include <QFile>
 #include <QPainter>
 #include <QQuickPaintedItem>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QSemaphore>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -235,6 +239,80 @@ private slots:
         QTest::qWait(30);
         QCOMPARE(finished.count(), 1);
         QVERIFY(fixture.receive().isEmpty());
+    }
+
+    void delayedDiscoveryKeepsSavedAutoHideVisibleUntilReport() {
+        Fixture fixture;
+        QVERIFY(fixture.prepare());
+
+        // Block the sole pool worker before reporter creation. This makes its
+        // real asynchronous context discovery finish after the old grace period.
+        auto *pool = QThreadPool::globalInstance();
+        const int previousMaximum = pool->maxThreadCount();
+        QSemaphore workerStarted;
+        QSemaphore releaseWorker;
+        bool workerBlocked = true;
+        pool->setMaxThreadCount(1);
+        pool->start([&workerStarted, &releaseWorker] {
+            workerStarted.release();
+            releaseWorker.acquire();
+        });
+        const auto restorePool = qScopeGuard([&] {
+            if (workerBlocked) releaseWorker.release();
+            pool->setMaxThreadCount(previousMaximum);
+            pool->waitForDone(2000);
+        });
+        QVERIFY(workerStarted.tryAcquire(1, 2000));
+
+        const auto source = QFINDTESTDATA("../src/bard/BarStartupReveal.qml");
+        QVERIFY(!source.isEmpty());
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        const auto base = QUrl::fromLocalFile(QFileInfo(source).dir().absoluteFilePath("StartupFixture.qml"));
+        const QByteArray qml =
+            "import QtQuick\n"
+            "import \".\" as Bard\n"
+            "Rectangle {\n"
+            "  property var reporter: null\n"
+            "  property bool savedAutoHide: true\n"
+            "  property alias firstFramePresented: startup.firstFramePresented\n"
+            "  visible: !savedAutoHide || startup.active\n"
+            "  width: 160; height: 30; color: \"#203040\"\n"
+            "  Bard.BarStartupReveal { id: startup; reporter: parent.reporter }\n"
+            "}\n";
+        component.setData(qml, base);
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object != nullptr, qPrintable(component.errorString()));
+        auto *bar = qobject_cast<QQuickItem *>(object.get());
+        QVERIFY(bar != nullptr);
+        QQuickWindow window;
+        window.resize(160, 30);
+        bar->setParentItem(window.contentItem());
+
+        LoginStartupReporter reporter(nullptr, fixture.runtime, signature);
+        QSignalSpy checked(&reporter, &LoginStartupReporter::contextChecked);
+        QSignalSpy finished(&reporter, &LoginStartupReporter::finished);
+        QSignalSpy frames(&window, &QQuickWindow::frameSwapped);
+        QVERIFY(bar->setProperty("reporter", QVariant::fromValue(&reporter)));
+        reporter.setSurface(bar);
+        reporter.setOutputName("fixture-output");
+        window.show();
+        QTRY_VERIFY(window.isExposed());
+        QTRY_VERIFY(frames.count() > 0);
+        QVERIFY(bar->setProperty("firstFramePresented", true));
+        QTest::qWait(350);
+        QCOMPARE(checked.count(), 0);
+        QVERIFY(bar->isVisible());
+
+        releaseWorker.release();
+        workerBlocked = false;
+        QTRY_COMPARE_WITH_TIMEOUT(checked.count(), 1, 2000);
+        QVERIFY(checked.first().first().toBool());
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 2000);
+        QVERIFY(finished.first().first().toBool());
+        QCOMPARE(fixture.receive(), expectedMessage);
+        QTRY_VERIFY(!bar->isVisible());
     }
 
     void noFrameNoReport() {

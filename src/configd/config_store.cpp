@@ -22,7 +22,8 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 34;
+constexpr auto formatVersion = 35;
+constexpr auto fourEdgePanelFormatVersion = 34;
 constexpr auto standaloneDockEdgeFormatVersion = 33;
 constexpr auto connectedFrameOutputFormatVersion = 32;
 constexpr auto standaloneDockOutputFormatVersion = 31;
@@ -201,6 +202,7 @@ QByteArray serialize(
   object.insert(QStringLiteral("barHeight"),
                 static_cast<qint64>(state.barHeight));
   object.insert(QStringLiteral("standaloneBarOutput"), state.standaloneBarOutput);
+  object.insert(QStringLiteral("standaloneBarAutoHide"), state.standaloneBarAutoHide);
   object.insert(QStringLiteral("standaloneDockOutput"), state.standaloneDockOutput);
   object.insert(QStringLiteral("standaloneDockEdge"), state.standaloneDockEdge);
   object.insert(QStringLiteral("standaloneBarEdge"), state.standaloneBarEdge);
@@ -664,7 +666,7 @@ ReadResult readSnapshot(const QString &path) {
       version != singleDockPinFormatVersion && version != orderedDockPinsFormatVersion &&
       version != dockIconSizeFormatVersion && version != dockItemSpacingFormatVersion &&
       version != standaloneDockOutputFormatVersion && version != connectedFrameOutputFormatVersion &&
-      version != standaloneDockEdgeFormatVersion && version != formatVersion) {
+      version != standaloneDockEdgeFormatVersion && version != fourEdgePanelFormatVersion && version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -853,7 +855,7 @@ ReadResult readSnapshot(const QString &path) {
     }
     state.standaloneDockEdge = edge;
   }
-  if (version >= formatVersion) {
+  if (version >= fourEdgePanelFormatVersion) {
     state.standaloneBarEdge = object.value(QStringLiteral("standaloneBarEdge")).toString();
     state.connectedFrameBarEdge = object.value(QStringLiteral("connectedFrameBarEdge")).toString();
     state.connectedFrameDockEdge = object.value(QStringLiteral("connectedFrameDockEdge")).toString();
@@ -861,6 +863,13 @@ ReadResult readSnapshot(const QString &path) {
     QString error;
     if (!validateDisplayLayout(state, error))
       return {.status = FileStatus::Damaged, .error = QStringLiteral("%1 in %2").arg(error, path)};
+  }
+  if (version >= formatVersion) {
+    const auto autoHide = object.value(QStringLiteral("standaloneBarAutoHide"));
+    if (!autoHide.isBool())
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid standalone bar auto-hide preference in %1").arg(path)};
+    state.standaloneBarAutoHide = autoHide.toBool();
   }
   if (version >= lockPrivacyFormatVersion) {
     const auto privacy = object.value(QStringLiteral("hideLockScreenNotifications"));

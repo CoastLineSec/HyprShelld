@@ -13,6 +13,10 @@ Page {
     property string standaloneDockOutput: ""
     property string standaloneBarEdge: "top"
     property bool standaloneBarEdgeSupported: false
+    property bool standaloneBarAutoHide: false
+    property bool standaloneBarAutoHideSupported: false
+    property string standaloneBarAutoHideError: ""
+    signal standaloneBarAutoHideRequested(bool enabled)
     property var standaloneBarConflicts: ({})
     property string connectedFrameBarEdge: "top"
     property string connectedFrameDockEdge: "bottom"
@@ -83,6 +87,7 @@ Page {
     property bool dockVisible: false
     property bool dockEnabled: dockVisible
     property bool previewMaximized: false
+    property bool previewBarRevealed: false
     readonly property bool compactPreview:
         root.width < 560 || root.height < 640
     readonly property bool defaultShellBorderEnabled: true
@@ -391,6 +396,18 @@ Page {
                     }
                 }
 
+                CheckBox {
+                    objectName: "previewRevealBar"
+                    visible: barPreview.autoHideBar
+                    Layout.alignment: Qt.AlignRight
+                    implicitHeight: Math.max(44, implicitBackgroundHeight,
+                        implicitContentHeight + topPadding + bottomPadding)
+                    checked: root.previewBarRevealed
+                    text: qsTr("Reveal bar")
+                    Accessible.name: qsTr("Reveal the bar in the preview")
+                    onClicked: root.previewBarRevealed = checked
+                }
+
                 BarPreview {
                     id: barPreview
 
@@ -400,6 +417,9 @@ Page {
                     Layout.preferredHeight: 286
                     Layout.minimumHeight: 286
                     barHeight: heightControl.previewValue
+                    standaloneBarAutoHide: root.coreServiceAvailable
+                        && root.standaloneBarAutoHideSupported && root.standaloneBarAutoHide
+                    previewBarRevealed: root.previewBarRevealed
                     shellBorderEnabled: root.borderDraftEnabled
                     shellBorderWidth: root.borderDraftWidth
                     shellBorderRadius: root.borderDraftRadius
@@ -777,6 +797,25 @@ Page {
                             description: root.coreServiceAvailable && !root.standaloneBarEdgeSupported
                                 ? qsTr("Update the configuration service to choose a bar edge.") : ""
                             onValueRequested: value => root.standaloneBarEdgeRequested(value)
+                        }
+                        PlacementChoice {
+                            Layout.fillWidth: true
+                            title: qsTr("Standalone bar visibility")
+                            pickerName: "standaloneBarVisibilityPicker"
+                            resetName: "resetStandaloneBarVisibility"
+                            resetLabel: qsTr("Reset standalone bar visibility")
+                            choices: ["always", "auto-hide"]
+                            labels: ({"always": qsTr("Always visible"), "auto-hide": qsTr("Auto-hide")})
+                            defaultValue: "always"
+                            savedValue: root.standaloneBarAutoHide ? "auto-hide" : "always"
+                            writable: root.coreControlsEnabled && root.standaloneBarAutoHideSupported
+                            description: root.coreServiceAvailable && !root.standaloneBarAutoHideSupported
+                                ? qsTr("Update the configuration service to change bar visibility.")
+                                : root.standaloneBarAutoHide
+                                    ? qsTr("Move the pointer to the bar edge to reveal it. An open bar panel keeps it visible.")
+                                    : qsTr("Reserve space for the standalone bar.")
+                            errorText: root.standaloneBarAutoHideError
+                            onValueRequested: value => root.standaloneBarAutoHideRequested(value === "auto-hide")
                         }
                     }
                 }

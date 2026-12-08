@@ -149,6 +149,9 @@
     <property name="StandaloneBarOutput" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
+    <property name="StandaloneBarAutoHide" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
     <property name="StandaloneDockOutput" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
@@ -558,6 +561,12 @@
     <!-- Empty selects all outputs. A connector name selects its standalone bar. -->
     <method name="SetStandaloneBarOutput">
       <arg name="output" type="s" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+
+    <!-- Hide standalone bars until the pointer reaches their edge. -->
+    <method name="SetStandaloneBarAutoHide">
+      <arg name="enabled" type="b" direction="in"/>
       <arg name="revision" type="t" direction="out"/>
     </method>
 
