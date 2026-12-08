@@ -62,6 +62,7 @@ struct NightLightConfig final {
 struct ConfigState final {
   quint32 barHeight = ConfigValues::defaultBarHeight;
   QString standaloneBarOutput;
+  bool standaloneBarAutoHide = false;
   QString standaloneDockOutput;
   QString standaloneDockEdge = ConfigValues::defaultStandaloneDockEdge;
   QString standaloneBarEdge = ConfigValues::defaultBarEdge;

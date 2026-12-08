@@ -2,6 +2,9 @@ install(
     FILES
         shell.qml
         BarSurface.qml
+        BarRevealSurface.qml
+        BarRevealLease.qml
+        BarStartupReveal.qml
         BarPopoutSurface.qml
         ConnectedFrame.qml
         FrameDockOutputs.qml

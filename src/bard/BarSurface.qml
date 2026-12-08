@@ -60,6 +60,42 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property string edge: connectedFrameEnabled ? ConfigClient.connectedFrameBarEdge : ConfigClient.standaloneBarEdge
     readonly property bool vertical: FrameGeometry.vertical(edge)
     readonly property int thickness: bar.implicitHeight
+    // Auto-hide applies only to standalone bars. A missing or older Configd
+    // leaves the bar visible until it advertises the preference.
+    readonly property bool autoHide: !connectedFrameEnabled
+        && ConfigClient.standaloneBarAutoHideSupported && ConfigClient.standaloneBarAutoHide
+    readonly property bool showingFailureNotice: failureNoticeActive
+        && outputName === failureNoticeScreenName
+
+    // Keep a real bar frame visible until startup reporting resolves. This
+    // covers login context discovery that completes after the first frame.
+    visible: !autoHide || startupReveal.active || revealLease.revealed
+        || touchReveal.running || showingFailureNotice
+
+    BarStartupReveal {
+        id: startupReveal
+        reporter: startupReporter
+        firstFramePresented: root.firstFramePresented
+    }
+    BarRevealLease {
+        id: revealLease
+        autoHideEnabled: root.autoHide
+        bodyHovered: bodyHover.hovered
+        popoutActive: root.popoutActive
+        floatingGap: root.outerMargin
+    }
+    onEdgeChanged: {
+        revealLease.reset();
+        touchReveal.stop();
+    }
+    onAutoHideChanged: { if (!autoHide) touchReveal.stop(); }
+
+    function setEdgeHovered(hovered: bool) { revealLease.setEdgeHovered(hovered); }
+    function revealOnTap() { touchReveal.restart(); }
+
+    // A touch user lifts the first finger before using a bar control.
+    Timer { id: touchReveal; interval: 1800 }
+    HoverHandler { id: bodyHover; parent: bar }
     required property bool shellDegraded
     required property string healthSummary
     required property bool failureNoticeActive
@@ -118,7 +154,8 @@ PanelWindow { // qmllint disable uncreatable-type
     aboveWindows: true
     implicitHeight: vertical ? 0 : thickness
     implicitWidth: vertical ? thickness : 0
-    exclusionMode: root.connectedFrameEnabled ? ExclusionMode.Ignore : ExclusionMode.Auto
+    exclusionMode: root.connectedFrameEnabled ? ExclusionMode.Ignore
+        : root.autoHide ? ExclusionMode.Normal : ExclusionMode.Auto
 
     anchors {
         top: root.edge !== "bottom"
@@ -140,7 +177,7 @@ PanelWindow { // qmllint disable uncreatable-type
 
     surfaceFormat.opaque: false
 
-    WlrLayershell.layer: WlrLayer.Top
+    WlrLayershell.layer: root.autoHide ? WlrLayer.Overlay : WlrLayer.Top
     WlrLayershell.namespace: "hyprshelld:bar"
     // Acquire the keyboard on the already-mapped window where the user clicked.
     // Once focused, on-demand mode lets the panel or application take focus.
@@ -261,6 +298,7 @@ PanelWindow { // qmllint disable uncreatable-type
     }
 
     LoginStartupReporter {
+        id: startupReporter
         surface: bar
         outputName: root.outputName
     }

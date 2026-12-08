@@ -75,6 +75,8 @@ class ConfigClient final : public QObject {
   Q_PROPERTY(bool connectedFrameBarEdgeSupported READ connectedFrameBarEdgeSupported NOTIFY panelPreferencesChanged)
   Q_PROPERTY(QString connectedFrameDockEdge READ connectedFrameDockEdge NOTIFY panelPreferencesChanged)
   Q_PROPERTY(bool connectedFrameDockEdgeSupported READ connectedFrameDockEdgeSupported NOTIFY panelPreferencesChanged)
+  Q_PROPERTY(bool standaloneBarAutoHide READ standaloneBarAutoHide NOTIFY panelPreferencesChanged)
+  Q_PROPERTY(bool standaloneBarAutoHideSupported READ standaloneBarAutoHideSupported NOTIFY panelPreferencesChanged)
   Q_PROPERTY(QString dockVisibilityMode READ dockVisibilityMode NOTIFY panelPreferencesChanged)
   Q_PROPERTY(bool dockVisibilityModeSupported READ dockVisibilityModeSupported NOTIFY panelPreferencesChanged)
   Q_PROPERTY(QString connectedFrameOutput READ connectedFrameOutput NOTIFY connectedFrameOutputChanged)
@@ -319,6 +321,8 @@ public:
   [[nodiscard]] bool connectedFrameBarEdgeSupported() const;
   [[nodiscard]] QString connectedFrameDockEdge() const;
   [[nodiscard]] bool connectedFrameDockEdgeSupported() const;
+  [[nodiscard]] bool standaloneBarAutoHide() const;
+  [[nodiscard]] bool standaloneBarAutoHideSupported() const;
   [[nodiscard]] QString dockVisibilityMode() const;
   [[nodiscard]] bool dockVisibilityModeSupported() const;
   [[nodiscard]] QString connectedFrameOutput() const;
@@ -464,6 +468,7 @@ public:
   Q_INVOKABLE void setStandaloneBarEdge(const QString &edge);
   Q_INVOKABLE void setConnectedFrameBarEdge(const QString &edge);
   Q_INVOKABLE void setConnectedFrameDockEdge(const QString &edge);
+  Q_INVOKABLE void setStandaloneBarAutoHide(bool enabled);
   Q_INVOKABLE void setDockVisibilityMode(const QString &mode);
   Q_INVOKABLE QString edgeConflict(const QString &component, bool framed, const QString &edge) const;
   Q_INVOKABLE void setConnectedFrameOutput(const QString &output);
@@ -673,6 +678,8 @@ private:
   bool connectedFrameBarEdgeSupported_ = false;
   QString connectedFrameDockEdge_;
   bool connectedFrameDockEdgeSupported_ = false;
+  bool standaloneBarAutoHide_ = false;
+  bool standaloneBarAutoHideSupported_ = false;
   QString dockVisibilityMode_;
   bool dockVisibilityModeSupported_ = false;
   QString connectedFrameOutput_;

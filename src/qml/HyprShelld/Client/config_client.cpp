@@ -239,6 +239,8 @@ QString ConfigClient::connectedFrameBarEdge() const { return connectedFrameBarEd
 bool ConfigClient::connectedFrameBarEdgeSupported() const { return available_ && connectedFrameBarEdgeSupported_; }
 QString ConfigClient::connectedFrameDockEdge() const { return connectedFrameDockEdge_; }
 bool ConfigClient::connectedFrameDockEdgeSupported() const { return available_ && connectedFrameDockEdgeSupported_; }
+bool ConfigClient::standaloneBarAutoHide() const { return standaloneBarAutoHide_; }
+bool ConfigClient::standaloneBarAutoHideSupported() const { return available_ && standaloneBarAutoHideSupported_; }
 QString ConfigClient::dockVisibilityMode() const { return dockVisibilityMode_; }
 bool ConfigClient::dockVisibilityModeSupported() const { return available_ && dockVisibilityModeSupported_; }
 QString ConfigClient::standaloneDockEdge() const { return standaloneDockEdge_; }
@@ -758,6 +760,15 @@ void ConfigClient::setConnectedFrameDockEdge(const QString &edge) {
     return;
   }
   beginMutation(interface_->SetConnectedFrameDockEdge(edge), QStringLiteral("connected-frame-dock-edge"));
+}
+
+void ConfigClient::setStandaloneBarAutoHide(bool enabled) {
+  if (!standaloneBarAutoHideSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Bar auto-hide is unavailable"), QStringLiteral("standalone-bar-auto-hide"));
+    return;
+  }
+  beginMutation(interface_->SetStandaloneBarAutoHide(enabled), QStringLiteral("standalone-bar-auto-hide"));
 }
 
 void ConfigClient::setDockVisibilityMode(const QString &mode) {
@@ -1694,6 +1705,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
        properties.contains(QStringLiteral("DockPinnedDesktopIds")) ||
        properties.contains(QStringLiteral("DockPinnedDesktopId")) ||
        properties.contains(QStringLiteral("StandaloneBarOutput")) ||
+       properties.contains(QStringLiteral("StandaloneBarAutoHide")) ||
        properties.contains(QStringLiteral("StandaloneDockOutput")) ||
        properties.contains(QStringLiteral("StandaloneDockEdge")) ||
        properties.contains(QStringLiteral("StandaloneBarEdge")) ||
@@ -1884,6 +1896,17 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
     }
     return true;
   };
+  bool nextStandaloneBarAutoHide = standaloneBarAutoHide_;
+  bool nextStandaloneBarAutoHideSupported = standaloneBarAutoHideSupported_;
+  const auto autoHide = properties.constFind(QStringLiteral("StandaloneBarAutoHide"));
+  if (autoHide != properties.cend()) {
+    if (autoHide->metaType().id() != QMetaType::Bool) return false;
+    nextStandaloneBarAutoHide = autoHide->toBool();
+    nextStandaloneBarAutoHideSupported = true;
+  } else if (requireComplete) {
+    nextStandaloneBarAutoHide = false;
+    nextStandaloneBarAutoHideSupported = false;
+  }
   auto nextStandaloneBarOutput = standaloneBarOutput_;
   auto nextStandaloneBarOutputSupported = standaloneBarOutputSupported_;
   auto nextStandaloneDockOutput = standaloneDockOutput_;
@@ -2570,11 +2593,13 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   const bool dockOutputSupportChanged = nextStandaloneDockOutputSupported != standaloneDockOutputSupported_;
   const bool dockEdgeChanged = nextStandaloneDockEdge != standaloneDockEdge_;
   const bool dockEdgeSupportChanged = nextStandaloneDockEdgeSupported != standaloneDockEdgeSupported_;
+  const bool standaloneBarAutoHideChanged = nextStandaloneBarAutoHide != standaloneBarAutoHide_;
   const bool standaloneBarEdgeChanged = nextStandaloneBarEdge != standaloneBarEdge_;
   const bool connectedFrameBarEdgeChanged = nextConnectedFrameBarEdge != connectedFrameBarEdge_;
   const bool connectedFrameDockEdgeChanged = nextConnectedFrameDockEdge != connectedFrameDockEdge_;
   const bool dockVisibilityModeChanged = nextDockVisibilityMode != dockVisibilityMode_;
   const bool panelSupportChanged =
+      nextStandaloneBarAutoHideSupported != standaloneBarAutoHideSupported_ ||
       nextStandaloneBarEdgeSupported != standaloneBarEdgeSupported_ ||
       nextConnectedFrameBarEdgeSupported != connectedFrameBarEdgeSupported_ ||
       nextConnectedFrameDockEdgeSupported != connectedFrameDockEdgeSupported_ ||
@@ -2705,6 +2730,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
          (standaloneBarOutputSupported_ && nextStandaloneBarOutputSupported && barOutputChanged) ||
          (standaloneDockOutputSupported_ && nextStandaloneDockOutputSupported && dockOutputChanged) ||
          (standaloneDockEdgeSupported_ && nextStandaloneDockEdgeSupported && dockEdgeChanged) ||
+         (standaloneBarAutoHideSupported_ && nextStandaloneBarAutoHideSupported && standaloneBarAutoHideChanged) ||
          (standaloneBarEdgeSupported_ && nextStandaloneBarEdgeSupported && standaloneBarEdgeChanged) ||
          (connectedFrameBarEdgeSupported_ && nextConnectedFrameBarEdgeSupported && connectedFrameBarEdgeChanged) ||
          (connectedFrameDockEdgeSupported_ && nextConnectedFrameDockEdgeSupported && connectedFrameDockEdgeChanged) ||
@@ -2752,6 +2778,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   standaloneDockOutputSupported_ = nextStandaloneDockOutputSupported;
   standaloneDockEdge_ = nextStandaloneDockEdge;
   standaloneDockEdgeSupported_ = nextStandaloneDockEdgeSupported;
+  standaloneBarAutoHide_ = nextStandaloneBarAutoHide;
+  standaloneBarAutoHideSupported_ = nextStandaloneBarAutoHideSupported;
   standaloneBarEdge_ = nextStandaloneBarEdge;
   standaloneBarEdgeSupported_ = nextStandaloneBarEdgeSupported;
   connectedFrameBarEdge_ = nextConnectedFrameBarEdge;
@@ -2887,7 +2915,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if (dockOutputSupportChanged && available_) emit standaloneDockOutputSupportChanged();
   if (dockEdgeChanged) emit standaloneDockEdgeChanged();
   if (dockEdgeSupportChanged && available_) emit standaloneDockEdgeSupportChanged();
-  if (standaloneBarEdgeChanged || connectedFrameBarEdgeChanged || connectedFrameDockEdgeChanged ||
+  if (standaloneBarAutoHideChanged || standaloneBarEdgeChanged || connectedFrameBarEdgeChanged || connectedFrameDockEdgeChanged ||
       dockVisibilityModeChanged || (panelSupportChanged && available_))
     emit panelPreferencesChanged();
   if (frameOutputChanged) emit connectedFrameOutputChanged();
@@ -3067,7 +3095,7 @@ void ConfigClient::setAvailable(bool available) {
   if (standaloneBarOutputSupported_) emit standaloneBarOutputSupportChanged();
   if (standaloneDockOutputSupported_) emit standaloneDockOutputSupportChanged();
   if (standaloneDockEdgeSupported_) emit standaloneDockEdgeSupportChanged();
-  if (standaloneBarEdgeSupported_ || connectedFrameBarEdgeSupported_ || connectedFrameDockEdgeSupported_ || dockVisibilityModeSupported_)
+  if (standaloneBarAutoHideSupported_ || standaloneBarEdgeSupported_ || connectedFrameBarEdgeSupported_ || connectedFrameDockEdgeSupported_ || dockVisibilityModeSupported_)
     emit panelPreferencesChanged();
   if (connectedFrameOutputSupported_) emit connectedFrameOutputSupportChanged();
   if (barAttachmentModeSupported_) emit barAttachmentModeSupportChanged();

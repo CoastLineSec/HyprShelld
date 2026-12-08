@@ -57,6 +57,17 @@ This setting also applies when the standalone dock is visible. The dock keeps
 its own placement. On displays selected in **Frame → Connected frame display**,
 the frame supplies the bar on the edge selected under **Frame → Bar edge in frame**. Other displays use your standalone selection.
 
+## Hide the standalone bar automatically
+
+Open **Settings → Bar → Standalone bar visibility** and choose **Auto-hide**.
+Move the pointer to the bar's edge to reveal it. The bar stays visible while
+a widget panel opened from it remains open. When the pointer leaves and the panel
+closes, the bar hides after a short delay. Choose **Always visible** or use
+**Reset** to keep the bar on screen.
+
+Auto-hidden standalone bars let windows use the edge space. The setting is
+saved across restarts and applies on displays using the standalone layout.
+
 ## Reorder bar widgets
 
 Open **Settings → Bar → Widget order**. Beside a widget, choose **Start**,

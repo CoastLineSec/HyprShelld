@@ -33,6 +33,7 @@ class ConfigService final : public QObject, protected QDBusContext {
   Q_PROPERTY(QStringList DockPinnedDesktopIds READ dockPinnedDesktopIds)
   Q_PROPERTY(QString DockPinnedDesktopId READ dockPinnedDesktopId)
   Q_PROPERTY(QString StandaloneBarOutput READ standaloneBarOutput)
+  Q_PROPERTY(bool StandaloneBarAutoHide READ standaloneBarAutoHide)
   Q_PROPERTY(QString StandaloneDockOutput READ standaloneDockOutput)
   Q_PROPERTY(QString StandaloneDockEdge READ standaloneDockEdge)
   Q_PROPERTY(QString StandaloneBarEdge READ standaloneBarEdge)
@@ -153,6 +154,7 @@ public:
   [[nodiscard]] QStringList dockPinnedDesktopIds() const;
   [[nodiscard]] QString dockPinnedDesktopId() const;
   [[nodiscard]] QString standaloneBarOutput() const;
+  [[nodiscard]] bool standaloneBarAutoHide() const;
   [[nodiscard]] QString standaloneDockOutput() const;
   [[nodiscard]] QString standaloneDockEdge() const;
   [[nodiscard]] QString standaloneBarEdge() const;
@@ -273,6 +275,7 @@ public slots:
   qulonglong ReplaceDockPin(const QString &oldId, const QString &newId);
   qulonglong SetDockPinnedDesktopId(const QString &desktopId);
   qulonglong SetStandaloneBarOutput(const QString &output);
+  qulonglong SetStandaloneBarAutoHide(bool enabled);
   qulonglong SetStandaloneDockOutput(const QString &output);
   qulonglong SetStandaloneDockEdge(const QString &edge);
   qulonglong SetStandaloneBarEdge(const QString &edge);

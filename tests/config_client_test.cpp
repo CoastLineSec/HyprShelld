@@ -920,6 +920,25 @@ private slots:
     QCOMPARE(peer.connectedFrameDockEdge(), QStringLiteral("right"));
   }
 
+  void standaloneBarAutoHidePersistsAndPropagates() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client;
+    HyprShelld::ConfigClient peer;
+    QTRY_VERIFY(client.standaloneBarAutoHideSupported() && peer.standaloneBarAutoHideSupported());
+    QVERIFY(!client.standaloneBarAutoHide());
+    QVERIFY(!peer.standaloneBarAutoHide());
+    client.setStandaloneBarAutoHide(true);
+    QTRY_VERIFY(peer.standaloneBarAutoHide() && !client.busy());
+    client.setStandaloneBarAutoHide(false);
+    QTRY_VERIFY(!peer.standaloneBarAutoHide() && !client.busy());
+    client.setStandaloneBarAutoHide(true);
+    QTRY_VERIFY(peer.standaloneBarAutoHide() && !client.busy());
+    stopService();
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(peer.standaloneBarAutoHideSupported() && peer.standaloneBarAutoHide());
+  }
+
   void connectedFrameOutputPersistsAndResetsIndependentlyFromStandaloneOutputs() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));

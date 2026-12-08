@@ -6147,6 +6147,122 @@ TestCase {
         }
     }
 
+    function test_standaloneBarVisibility() {
+        const page = createTemporaryObject(pageComponent, this.Window.window.contentItem);
+        const picker = findChild(page, "standaloneBarVisibilityPicker");
+        const reset = findChild(page, "resetStandaloneBarVisibility");
+        verify(picker && reset);
+        const requests = [];
+        page.standaloneBarAutoHideRequested.connect(value => requests.push(value));
+        compare(picker.currentIndex, 0);
+        verify(!picker.enabled && !reset.enabled);
+        page.coreServiceAvailable = true;
+        page.standaloneBarAutoHideSupported = true;
+        verify(picker.enabled && !reset.enabled);
+        picker.activated(1);
+        compare(requests, [true]);
+        // The displayed value changes only after the accepted snapshot arrives.
+        compare(picker.currentIndex, 0);
+        page.standaloneBarAutoHide = true;
+        compare(picker.currentIndex, 1);
+        verify(reset.enabled);
+        reset.clicked();
+        compare(requests, [true, false]);
+        page.coreBusy = true;
+        verify(!picker.enabled && !reset.enabled);
+        page.coreBusy = false;
+        page.coreServiceAvailable = false;
+        verify(!picker.enabled && !reset.enabled);
+    }
+
+    function test_autoHidePreviewTracksServiceAvailability() {
+        const page = createTemporaryObject(pageComponent, this.Window.window.contentItem, {
+            standaloneBarAutoHide: true,
+            standaloneBarAutoHideSupported: true,
+            coreServiceAvailable: true
+        });
+        const preview = findChild(page, "barPreview");
+        const barFrame = findChild(page, "previewBarFrame");
+        const reveal = findChild(page, "previewRevealBar");
+        const picker = findChild(page, "standaloneBarVisibilityPicker");
+        const edges = findChild(page, "barPreviewEdges");
+        verify(preview && barFrame && reveal && picker && edges);
+        compare(picker.currentIndex, 1);
+        verify(preview.autoHideBar && !barFrame.visible && reveal.visible);
+        compare(edges.barReservation, 0);
+
+        page.coreServiceAvailable = false;
+        verify(!preview.autoHideBar && barFrame.visible && !reveal.visible);
+        verify(edges.barReservation > 0);
+        compare(picker.currentIndex, 1);
+        compare(page.standaloneBarAutoHide, true);
+
+        page.coreServiceAvailable = true;
+        verify(preview.autoHideBar && !barFrame.visible && reveal.visible);
+        page.standaloneBarAutoHideSupported = false;
+        verify(!preview.autoHideBar && barFrame.visible && !reveal.visible);
+        verify(edges.barReservation > 0);
+        compare(picker.currentIndex, 1);
+        compare(page.standaloneBarAutoHide, true);
+        page.standaloneBarAutoHideSupported = true;
+        verify(preview.autoHideBar && !barFrame.visible && reveal.visible);
+    }
+
+    function test_autoHidePreviewControlsFitCompactWindow() {
+        const page = createTemporaryObject(pageComponent, this.Window.window.contentItem,
+            {width: 360, height: 520, standaloneBarAutoHide: true,
+                coreServiceAvailable: true, standaloneBarAutoHideSupported: true});
+        const reveal = findChild(page, "previewRevealBar");
+        const layout = findChild(page, "barPreviewLayout");
+        verify(reveal && layout && reveal.visible);
+        tryVerify(() => reveal.width > 0 && layout.width > 0);
+        for (const control of [reveal, layout]) {
+            const position = control.mapToItem(page, 0, 0);
+            verify(position.x >= 0);
+            verify(position.x + control.width <= page.width);
+        }
+    }
+
+    function test_autoHideBarPreview_data() {
+        return ["top", "bottom", "left", "right"].map(edge => ({tag: edge, edge}));
+    }
+
+    function test_autoHideBarPreview(data) {
+        const page = createTemporaryObject(pageComponent, this.Window.window.contentItem);
+        const preview = findChild(page, "barPreview");
+        const barFrame = findChild(page, "previewBarFrame");
+        const reveal = findChild(page, "previewRevealBar");
+        const edges = findChild(page, "barPreviewEdges");
+        verify(preview && barFrame && reveal && edges);
+        page.standaloneBarEdge = data.edge;
+        page.coreServiceAvailable = true;
+        page.standaloneBarAutoHideSupported = true;
+        page.standaloneBarAutoHide = true;
+        compare(preview.autoHideBar, true);
+        compare(preview.barShown, false);
+        verify(!barFrame.visible && reveal.visible);
+        compare(edges.barReservation, 0);
+        mouseClick(reveal);
+        tryCompare(preview, "barShown", true);
+        verify(barFrame.visible);
+        compare(edges.barReservation, 0);
+        const sample = findChild(page, "previewWidgetButton");
+        verify(sample && sample.visible && sample.enabled);
+        mouseClick(sample);
+        tryCompare(preview, "sampleOpen", true);
+        mouseClick(reveal);
+        verify(preview.barShown);
+        preview.closeSample();
+        tryCompare(preview, "sampleOpen", false);
+        tryCompare(preview, "barShown", false, 3000);
+        page.connectedFrameEnabled = true;
+        tryCompare(preview, "connectedFrameEnabled", true);
+        compare(preview.autoHideBar, false);
+        compare(preview.barShown, true);
+        verify(barFrame.visible && !reveal.visible);
+        verify(edges.barReservation > 0);
+    }
+
     function test_barPreviewKeepsClockAndWorkspacesUpright_data() {
         const rows = [];
         for (const edge of ["left", "right", "top", "bottom"]) {

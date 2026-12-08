@@ -349,7 +349,7 @@ Item {
             y: (parent.height - height) / 2
             visible: root.failureNoticeVisible
             width: root.vertical ? Math.min(sideAvailable, noticeMeasure.implicitHeight + 12)
-                : Math.min(parent.width * 0.52, noticeLabel.implicitWidth + 28)
+                : Math.min(parent.width * 0.52, noticeHorizontalMeasure.implicitWidth + 28)
             height: root.vertical ? Math.max(0, parent.height - 2)
                 : Math.min(28, Math.max(20, parent.height - 6))
             radius: height / 2
@@ -383,6 +383,15 @@ Item {
                 text: noticeLabel.text
                 width: Math.max(0, failureNotice.height - 4)
                 wrapMode: Text.Wrap
+                font: noticeLabel.font
+            }
+
+            // The horizontal alert width must not depend on the displayed
+            // label's width while an edge change switches its orientation.
+            Text {
+                id: noticeHorizontalMeasure
+                visible: false
+                text: qsTr("!  %1").arg(root.failureNoticeText)
                 font: noticeLabel.font
             }
 
@@ -474,9 +483,9 @@ Item {
                         return root.screenName;
                     let prefix = root.screenName.slice(0, 2);
                     let suffix = root.screenName.slice(-2);
-                    if (screenTextMetrics.advanceWidth(prefix) > width)
+                    if (screenTextMetrics.advanceWidth(prefix) > Math.max(0, screenSlot.height - 4))
                         prefix = root.screenName.slice(0, 1);
-                    if (screenTextMetrics.advanceWidth(suffix) > width)
+                    if (screenTextMetrics.advanceWidth(suffix) > Math.max(0, screenSlot.height - 4))
                         suffix = root.screenName.slice(-1);
                     return prefix + "\n…\n" + suffix;
                 }

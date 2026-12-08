@@ -370,6 +370,11 @@ the same edge on a shared monitor return `EdgeOccupied` and preserve the
 previous configuration and revision. A frame's bare rails permit placement.
 Configured outputs include disconnected connectors and monitors attached later.
 
+`StandaloneBarAutoHide` defaults to false. `SetStandaloneBarAutoHide(enabled)`
+stores the standalone bar preference and returns the committed revision.
+Connected-frame bars keep their frame behavior. A client connected to an older
+service without this property reports the preference as unsupported.
+
 `DockVisibilityMode` accepts `always` (default), `auto-hide` or `dodge`
 (hide when a window overlaps). `SetDockVisibilityMode(mode)` stores the choice
 for both layouts. A hidden enabled dock retains its assigned edge.

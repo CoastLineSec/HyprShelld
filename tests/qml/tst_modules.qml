@@ -453,6 +453,45 @@ TestCase {
         compare(indicator.visible, false);
     }
 
+    function test_barLiveEdgeTransitions() {
+        const testWindow = createTemporaryObject(barWindowComponent, this);
+        const bar = createTemporaryObject(barComponent, testWindow.contentItem);
+        const screen = findChild(bar, "barScreenLabel");
+        const notice = findChild(bar, "failureNotice");
+        const label = findChild(bar, "failureNoticeLabel");
+        const background = findChild(bar, "barBackground");
+        verify(screen && notice && label && background);
+        bar.failureNoticeText = "A HyprShelld component needs attention.";
+
+        for (const name of ["Virtual-1", "HDMI-A-1", "HDMI-A-2", "A very long display 12", ""]) {
+            bar.screenName = name;
+            for (const failed of [false, true]) {
+                bar.shellDegraded = failed;
+                bar.failureNoticeVisible = failed;
+                for (const size of [24, 40, 64]) {
+                    bar.barHeight = size;
+                    for (const edge of ["top", "left", "right", "bottom", "left", "top"]) {
+                        bar.edge = edge;
+                        bar.width = bar.vertical ? size : 800;
+                        bar.height = bar.vertical ? 800 : size;
+                        wait(0);
+                        compare(screen.Accessible.name, name);
+                        compare(notice.Accessible.name, bar.failureNoticeText);
+                        const origin = screen.mapToItem(bar, 0, 0);
+                        const right = screen.mapToItem(bar, 1, 0);
+                        fuzzyCompare(right.x - origin.x, 1, 0.001);
+                        fuzzyCompare(right.y - origin.y, 0, 0.001);
+                        if (!bar.vertical) {
+                            compare(screen.text, name);
+                            compare(notice.width, Math.min(background.width * 0.52,
+                                label.implicitWidth + 28));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     function test_barCentersGenericSlotsWithoutFixedClock() {
         const testWindow = createTemporaryObject(barWindowComponent, this);
         verify(testWindow !== null);
