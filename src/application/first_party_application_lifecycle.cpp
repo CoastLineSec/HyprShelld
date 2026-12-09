@@ -38,6 +38,7 @@ void FirstPartyApplicationLifecycle::reconcileWindow()
     }
     if (activate_) {
         activate_ = false;
+        emit activationReady(window_);
         if (auto *window = qobject_cast<QWindow *>(window_.data())) {
             window->show();
             window->raise();

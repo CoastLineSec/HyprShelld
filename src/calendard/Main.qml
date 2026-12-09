@@ -9,6 +9,7 @@ ApplicationWindow {
     id: root
     required property var calendar
     required property var preferences
+    property alias requestedDate: view.requestedDate
     property bool lifecycleBlocked: false
     property bool confirmedClose: false
     readonly property bool unsavedChanges: view.unsavedChanges

@@ -272,7 +272,7 @@ void CalendarController::initialize() {
 
 void CalendarController::refreshRange(QDate start, QDate exclusiveEnd) {
     if (!Calendar::validRange(start, exclusiveEnd)) {
-        setError(QStringLiteral("Choose a calendar range of at most 93 days, with its start and exclusive end between 1900 and 9999."));
+        setError(QStringLiteral("Choose a calendar range of at most 93 days within the years 1900 through 9999."));
         return;
     }
     m_start = start;

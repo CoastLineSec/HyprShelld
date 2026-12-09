@@ -47,6 +47,38 @@ TestCase {
         window.view.today();
         compare(window.view.selectedDate, "2026-09-24");
     }
+    function test_selectedDayOpensInContextAfterDraftCloses() {
+        const window = openWindow();
+        const view = window.view;
+        const editor = view.eventEditor;
+        const search = findChild(window, "calendarSearch");
+        search.text = "Design";
+        tryCompare(view, "searchQuery", "Design");
+        view.newEvent();
+        tryCompare(editor, "opened", true);
+        editor.setField("title", "Keep this draft");
+        const draft = JSON.stringify(editor.draft);
+
+        view.requestedDate = "2024-02-29";
+        compare(view.selectedDate, "2026-09-24");
+        compare(view.viewMode, "month");
+        compare(JSON.stringify(editor.draft), draft);
+        verify(editor.opened && editor.dirty);
+        view.requestedDate = "2026-11-01";
+        editor.close();
+        tryCompare(view, "selectedDate", "2026-11-01");
+        compare(view.viewMode, "day");
+        compare(view.requestedDate, "");
+        compare(search.text, "");
+        compare(view.searchQuery, "");
+        compare(window.calendar.saveCount, 0);
+        compare(window.preferences.defaultView, "month");
+
+        view.setView("week");
+        view.requestedDate = "2026-11-01";
+        compare(view.viewMode, "day");
+        compare(view.rangeDays, 1);
+    }
     function test_weekStartAndDefaultView() {
         const window = openWindow();
         window.preferences.defaultView = "week";

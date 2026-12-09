@@ -1,5 +1,6 @@
 #pragma once
 #include "application/first_party_application_lifecycle.h"
+#include <QTimer>
 
 namespace HyprShelld {
 class CalendarApplicationLifecycle final : public FirstPartyApplicationLifecycle {
@@ -7,5 +8,14 @@ class CalendarApplicationLifecycle final : public FirstPartyApplicationLifecycle
     Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.Calendard1")
 public:
     CalendarApplicationLifecycle(ApplicationAvailabilityObserver *availability, QObject *parent = nullptr);
+
+public slots:
+    bool OpenDate(const QString &date);
+
+private:
+    void finishDateRequest(bool accepted);
+    QString pendingDate_;
+    std::function<void(bool)> reply_;
+    QTimer requestDeadline_;
 };
 }

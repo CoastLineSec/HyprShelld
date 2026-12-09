@@ -8,6 +8,9 @@
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include <QDBusObjectPath>
+#include <QDate>
+#include <QEventLoop>
+#include <QTimer>
 #include <QJsonDocument>
 #include <array>
 #include <functional>
@@ -143,6 +146,17 @@ ApplicationAvailability unavailable(const FirstPartyApplication application)
 {
     return {.error = QStringLiteral("%1 is unavailable. Check that HyprShelld's configuration and component services are running.")
         .arg(QString::fromLatin1(firstPartyApplicationDescriptor(application).displayName))};
+}
+bool startApplicationUnit(const QDBusConnection &connection,
+    const FirstPartyApplicationDescriptor &descriptor, QString &error)
+{
+    auto call = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.systemd1"),
+        QStringLiteral("/org/freedesktop/systemd1"), QStringLiteral("org.freedesktop.systemd1.Manager"), QStringLiteral("StartUnit"));
+    call << QString::fromLatin1(descriptor.systemdUnit) << QStringLiteral("fail");
+    const QDBusReply<QDBusObjectPath> reply = connection.call(call, QDBus::Block, timeout);
+    if (!reply.isValid()) error = QStringLiteral("%1 could not start: %2")
+        .arg(QString::fromLatin1(descriptor.displayName), reply.error().message());
+    return reply.isValid();
 }
 bool sameProperties(const QVariantMap &a, const QVariantMap &b)
 {
@@ -291,18 +305,63 @@ bool launchFirstPartyApplication(const FirstPartyApplication application,
             .arg(QString::fromLatin1(descriptor.displayName), reply.errorMessage());
         return false;
     }
-    auto call = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.systemd1"),
-        QStringLiteral("/org/freedesktop/systemd1"), QStringLiteral("org.freedesktop.systemd1.Manager"), QStringLiteral("StartUnit"));
-    call << QString::fromLatin1(descriptor.systemdUnit) << QStringLiteral("fail");
-    const QDBusReply<QDBusObjectPath> reply = connection.call(call, QDBus::Block, timeout);
-    if (!reply.isValid()) error = QStringLiteral("%1 could not start: %2")
-        .arg(QString::fromLatin1(descriptor.displayName), reply.error().message());
-    return reply.isValid();
+    return startApplicationUnit(connection, descriptor, error);
 }
 
 bool launchCalendard(const QDBusConnection &connection, QString &error)
 {
     return launchFirstPartyApplication(FirstPartyApplication::Calendard, connection, error);
+}
+
+bool isCalendardDate(const QString &date)
+{
+    const auto parsed = QDate::fromString(date, Qt::ISODate);
+    return parsed.isValid() && parsed.year() >= 1900 && parsed.toString(Qt::ISODate) == date;
+}
+
+bool launchCalendardDate(const QDBusConnection &connection, const QString &date, QString &error)
+{
+    if (!isCalendardDate(date)) {
+        error = QStringLiteral("Choose a calendar date between 1900-01-01 and 9999-12-31.");
+        return false;
+    }
+    const auto state = readCalendardAvailability(connection);
+    if (!state.available || !state.enabled) {
+        error = state.error;
+        return false;
+    }
+    const auto bus = QString::fromLatin1(calendardBus);
+    // Subscribe before looking up the owner so a concurrent start cannot be missed.
+    QDBusServiceWatcher watcher(bus, connection, QDBusServiceWatcher::WatchForRegistration);
+    QEventLoop waiting;
+    QObject::connect(&watcher, &QDBusServiceWatcher::serviceRegistered, &waiting, &QEventLoop::quit);
+    auto owner = connection.interface()->serviceOwner(bus);
+    if (!owner.isValid()) {
+        if (owner.error().type() != QDBusError::ServiceUnknown
+            && owner.error().name() != QStringLiteral("org.freedesktop.DBus.Error.NameHasNoOwner")) {
+            error = QStringLiteral("Calendard's session service is unavailable.");
+            return false;
+        }
+        if (!startApplicationUnit(connection, firstPartyApplicationDescriptor(FirstPartyApplication::Calendard), error))
+            return false;
+        owner = connection.interface()->serviceOwner(bus);
+        if (!owner.isValid()) {
+            QTimer::singleShot(10000, &waiting, &QEventLoop::quit);
+            waiting.exec();
+            owner = connection.interface()->serviceOwner(bus);
+        }
+    }
+    if (!owner.isValid() || owner.value().isEmpty()) {
+        error = QStringLiteral("Calendard did not become available in time.");
+        return false;
+    }
+    auto call = QDBusMessage::createMethodCall(owner.value(), QString::fromLatin1(calendardPath), bus, QStringLiteral("OpenDate"));
+    call << date;
+    const QDBusReply<bool> reply = connection.call(call, QDBus::Block, 5000);
+    if (reply.isValid() && reply.value())
+        return true;
+    error = QStringLiteral("Calendard could not open the selected day.");
+    return false;
 }
 
 ApplicationAvailabilityObserver::ApplicationAvailabilityObserver(QDBusConnection connection, QObject *parent)

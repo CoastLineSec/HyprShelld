@@ -34,6 +34,9 @@ qt_add_dbus_interface(
     search1_interface
 )
 
+find_package(Qt6 REQUIRED COMPONENTS Concurrent)
+pkg_check_modules(CalendarAppGio REQUIRED IMPORTED_TARGET gio-unix-2.0>=2.80)
+
 pkg_check_modules(WaylandClient REQUIRED IMPORTED_TARGET wayland-client)
 find_program(WAYLAND_SCANNER_EXECUTABLE NAMES wayland-scanner REQUIRED)
 set(lock_protocol "${CMAKE_CURRENT_SOURCE_DIR}/protocols/hyprland-lock-notify-v1.xml")
@@ -62,6 +65,8 @@ qt_add_qml_module(
         accounts_client.h
         bar_agenda_reader.cpp
         bar_agenda_reader.h
+        calendar_app_handoff.cpp
+        calendar_app_handoff.h
         color_client.cpp
         color_client.h
         screen_color_picker.cpp
@@ -163,6 +168,9 @@ target_link_libraries(
         hyprshelld-wallpaper-media
     PRIVATE
         hyprshelld-lock-notify-protocol
+        hyprshelld-application-gate
+        Qt6::Concurrent
+        PkgConfig::CalendarAppGio
         Qt6::WaylandClient
         ${CMAKE_DL_LIBS}
 )

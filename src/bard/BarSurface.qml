@@ -69,9 +69,24 @@ PanelWindow { // qmllint disable uncreatable-type
                     ? (calendar.agendaDate ? [calendar.firstDate, calendar.lastDate, calendar.agendaDate]
                         : [calendar.firstDate, calendar.lastDate]) : []
             }
-            weekStart: ComponentConfigClient.available
-                ? (ComponentConfigClient.snapshot.components?.["io.github.coastlinesec.hyprshelld.calendard"]?.settings?.weekStart ?? "follow-region")
-                : "follow-region"
+            readonly property var calendardComponent: ComponentConfigClient.available
+                ? ComponentConfigClient.snapshot.components?.["io.github.coastlinesec.hyprshelld.calendard"] : null
+            weekStart: calendardComponent?.settings?.weekStart ?? "follow-region"
+            calendarAppRoute: handoff.route
+            calendarApps: handoff.choices
+            handoffBusy: handoff.busy
+            handoffError: handoff.errorText
+            onOpenDayRequested: date => handoff.openDay(date)
+            onAppChoicesRequested: handoff.refresh()
+            onDefaultAppRequested: desktopId => handoff.choose(desktopId)
+            CalendarAppHandoff {
+                id: handoff
+                active: calendar.active && calendar.visible && calendar.showingAgenda
+                selectedDay: calendar.agendaDate
+                calendardEnabled: calendar.calendardComponent?.enabled === true
+                onChoiceSaved: calendar.finishChoosingApp()
+                onOpened: { if (active) root.popoutDismissRequested(); }
+            }
             onTimeSettingsRequested: root.timeSettingsRequested()
             Connections {
                 target: root

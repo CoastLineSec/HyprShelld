@@ -80,6 +80,11 @@ target_link_libraries(hyprshelld-session-lock-state-test PRIVATE
 add_test(NAME session-lock-state COMMAND hyprshelld-session-lock-state-test)
 set_tests_properties(session-lock-state PROPERTIES TIMEOUT 15)
 
+qt_add_executable(hyprshelld-calendar-app-handoff-test calendar_app_handoff_test.cpp)
+target_link_libraries(hyprshelld-calendar-app-handoff-test PRIVATE hyprshelld-client Qt6::Test)
+add_test(NAME calendar-app-handoff COMMAND hyprshelld-calendar-app-handoff-test)
+set_tests_properties(calendar-app-handoff PROPERTIES TIMEOUT 20)
+
 qt_add_executable(hyprshelld-bar-agenda-reader-test bar_agenda_reader_test.cpp)
 target_link_libraries(hyprshelld-bar-agenda-reader-test PRIVATE hyprshelld-client Qt6::Test)
 add_test(NAME bar-agenda-reader COMMAND hyprshelld-bar-agenda-reader-test)

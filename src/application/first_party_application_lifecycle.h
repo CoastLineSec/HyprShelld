@@ -23,10 +23,16 @@ public:
     void setBusyProbe(std::function<bool()> probe) { busy_ = std::move(probe); }
     void reconcileWindow();
 
+signals:
+    void activationReady(QObject *window);
+
 public slots:
     bool PrepareDisable();
     void CancelDisable();
     void Activate();
+
+protected:
+    void cancelPendingActivation() { activate_ = false; }
 
 private:
     [[nodiscard]] bool configCaller() const;

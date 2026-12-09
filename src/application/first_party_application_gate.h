@@ -73,6 +73,9 @@ ApplicationAvailability decodeCalendardAvailability(const QVariantMap &propertie
     const QDBusMessage &snapshot, const QDBusMessage &component);
 ApplicationAvailability readCalendardAvailability(const QDBusConnection &connection);
 bool launchCalendard(const QDBusConnection &connection, QString &error);
+bool isCalendardDate(const QString &date);
+// May wait for the user unit to acquire its bus name. Call outside the UI thread.
+bool launchCalendardDate(const QDBusConnection &connection, const QString &date, QString &error);
 
 // Nonblocking projection for GUI/catalog consumers. Invalidate immediately on
 // authority changes; authorize launches using a fresh read, never this cache.

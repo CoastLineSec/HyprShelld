@@ -162,6 +162,64 @@ TestCase {
         tryVerify(() => !findChild(panel, "calendarDayEvents"));
     }
 
+    function test_handoffUsesExplicitAction_data() {
+        return [{tag: "native", route: "calendard", label: "More details"},
+            {tag: "external", route: "external", label: "Open in default calendar"}];
+    }
+
+    function test_handoffUsesExplicitAction(data) {
+        const panel = openMonth({calendarAppRoute: data.route});
+        const opened = [];
+        panel.openDayRequested.connect(date => opened.push(date));
+        const day = findChild(panel, "miniDay-2024-02-16");
+        mouseClick(day);
+        compare(panel.agendaDate, "2024-02-16");
+        compare(opened.length, 0);
+        const button = findChild(panel, "calendarOpenApp");
+        compare(button.text, data.label);
+        button.forceActiveFocus();
+        keyClick(Qt.Key_Return);
+        compare(opened, ["2024-02-16"]);
+        panel.handoffBusy = true;
+        verify(!button.enabled);
+        panel.handoffBusy = false;
+        panel.handoffError = "Could not open the calendar.";
+        verify(findChild(panel, "calendarAppError").visible);
+        compare(panel.agendaDate, "2024-02-16");
+    }
+
+    function test_chooseDefaultKeepsTheDay() {
+        const panel = openMonth({calendarAppRoute: "choose"});
+        let refreshes = 0;
+        const chosen = [];
+        panel.appChoicesRequested.connect(() => ++refreshes);
+        panel.defaultAppRequested.connect(id => chosen.push(id));
+        keyClick(Qt.Key_Return);
+        const action = findChild(panel, "calendarOpenApp");
+        compare(action.text, "Choose calendar app");
+        mouseClick(action);
+        compare(refreshes, 1);
+        verify(panel.choosingApp);
+        const list = findChild(panel, "calendarAppChoices");
+        compare(list.count, 0);
+        mouseClick(findChild(panel, "calendarAgendaBack"));
+        tryVerify(() => action.activeFocus && !panel.choosingApp);
+        compare(panel.agendaDate, "2024-02-29");
+        panel.calendarApps = [{id: "test-calendar.desktop", name: "Test Calendar"}];
+        mouseClick(action);
+        tryCompare(list, "count", 1);
+        list.forceActiveFocus();
+        keyClick(Qt.Key_Return);
+        compare(chosen, ["test-calendar.desktop"]);
+        panel.calendarAppRoute = "external";
+        panel.finishChoosingApp();
+        tryVerify(() => action.activeFocus);
+        compare(action.text, "Open in default calendar");
+        compare(panel.agendaDate, "2024-02-29");
+        mouseClick(findChild(panel, "calendarAgendaBack"));
+        tryVerify(() => findChild(panel, "miniDay-2024-02-29").activeFocus);
+    }
+
     function test_agendaReadStates() {
         const panel = openMonth();
         keyClick(Qt.Key_Space);

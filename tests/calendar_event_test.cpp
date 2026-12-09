@@ -213,6 +213,8 @@ private slots:
     }
     void boundedRange() {
         QVERIFY(validRange({2026, 9, 1}, {2026, 10, 15}));
+        QVERIFY(validRange({9999, 12, 31}, {10000, 1, 1}));
+        QVERIFY(!validRange({9999, 12, 31}, {10000, 1, 2}));
         QVERIFY(!validRange({2026, 9, 1}, {2027, 1, 1}));
         QVERIFY(!validRange({2026, 9, 1}, {2026, 9, 1}));
     }
