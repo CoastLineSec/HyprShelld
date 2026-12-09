@@ -16,6 +16,11 @@ FocusScope {
     property string agendaStatus: "idle"
     property var occupiedDays: []
     property var events: []
+    property string calendarAppRoute: ""
+    property var calendarApps: []
+    property bool handoffBusy: false
+    property string handoffError: ""
+    property bool choosingApp: false
     readonly property string selectedDate: grid.dateKey(selection)
     readonly property string today: grid.dateKey(currentTime)
     readonly property string firstDate: !active ? "" : grid.firstCell.getFullYear() < 1900
@@ -27,6 +32,9 @@ FocusScope {
     readonly property bool canGoBack: browsedMonth.getFullYear() > 1900 || browsedMonth.getMonth() > 0
     readonly property bool canGoForward: browsedMonth.getFullYear() < 9999 || browsedMonth.getMonth() < 11
     signal timeSettingsRequested()
+    signal openDayRequested(string date)
+    signal appChoicesRequested()
+    signal defaultAppRequested(string desktopId)
 
     objectName: "barCalendarMonth"
     implicitWidth: FrameGeometry.calendarPanelWidth
@@ -44,6 +52,12 @@ FocusScope {
         else
             grid.focusSelectedDay();
     }
+    function finishChoosingApp() {
+        if (choosingApp)
+            choosingApp = false;
+    }
+    onShowingAgendaChanged: { if (!showingAgenda) choosingApp = false; }
+    onCalendarAppRouteChanged: { if (calendarAppRoute !== "choose") finishChoosingApp(); }
     function resetToToday() {
         showingAgenda = false;
         browsedMonth = currentTime;
@@ -241,21 +255,37 @@ FocusScope {
         anchors.margins: 10
         active: root.active && root.showingAgenda
         sourceComponent: FocusScope {
+            Connections {
+                target: root
+                function onChoosingAppChanged() {
+                    if (root.choosingApp)
+                        agendaBack.forceActiveFocus(Qt.OtherFocusReason);
+                    else if (root.showingAgenda)
+                        openCalendar.forceActiveFocus(Qt.OtherFocusReason);
+                }
+            }
             ColumnLayout {
                 anchors.fill: parent
                 spacing: 6
                 RowLayout {
                     Layout.fillWidth: true
                     CalendarAction {
+                        id: agendaBack
                         objectName: "calendarAgendaBack"
                         text: qsTr("Back")
                         focus: true
-                        onClicked: root.backToMonth()
+                        onClicked: {
+                            if (root.choosingApp)
+                                root.finishChoosingApp();
+                            else
+                                root.backToMonth();
+                        }
                     }
                     Label {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        text: root.selection.toLocaleDateString(root.regionalLocale, Locale.LongFormat)
+                        text: root.choosingApp ? qsTr("Choose default calendar")
+                            : root.selection.toLocaleDateString(root.regionalLocale, Locale.LongFormat)
                         textFormat: Text.PlainText
                         font.family: ShellTheme.fontFamily
                         font.pixelSize: 16
@@ -268,7 +298,7 @@ FocusScope {
                 Label {
                     objectName: "calendarAgendaStatus"
                     Layout.fillWidth: true
-                    visible: text.length > 0
+                    visible: !root.choosingApp && text.length > 0
                     text: {
                         switch (root.agendaStatus) {
                         case "ready": return root.events.length ? "" : qsTr("No events on this day")
@@ -288,6 +318,7 @@ FocusScope {
                 ListView {
                     id: agendaList
                     objectName: "calendarDayEvents"
+                    visible: !root.choosingApp
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     model: root.agendaStatus === "ready" || root.agendaStatus === "partial" ? root.events : []
@@ -340,6 +371,87 @@ FocusScope {
                                 color: ShellTheme.onSurfaceMuted
                                 wrapMode: Text.Wrap
                             }
+                        }
+                    }
+                }
+                ListView {
+                    id: candidates
+                    objectName: "calendarAppChoices"
+                    visible: root.choosingApp
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    model: visible ? root.calendarApps : []
+                    activeFocusOnTab: true
+                    enabled: count > 0
+                    keyNavigationEnabled: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    Accessible.role: Accessible.List
+                    Accessible.name: qsTr("Calendar applications")
+                    ScrollBar.vertical: ScrollBar { id: choiceScroll }
+                    Keys.onReturnPressed: chooseCurrent()
+                    Keys.onEnterPressed: chooseCurrent()
+                    Keys.onSpacePressed: chooseCurrent()
+                    function chooseCurrent() {
+                        if (currentIndex >= 0 && currentIndex < count && !root.handoffBusy)
+                            root.defaultAppRequested(root.calendarApps[currentIndex].id);
+                    }
+                    delegate: CalendarAction {
+                        id: candidate
+                        required property var modelData
+                        required property int index
+                        width: Math.max(0, candidates.width - choiceScroll.implicitWidth)
+                        text: modelData.name
+                        actionName: qsTr("Use %1 as default calendar").arg(text)
+                        activeFocusOnTab: false
+                        enabled: !root.handoffBusy
+                        onClicked: root.defaultAppRequested(modelData.id)
+                        background: Rectangle {
+                            radius: 8
+                            color: candidate.hovered || candidate.down ? ShellTheme.surfaceHover : "transparent"
+                            border.color: ShellTheme.primary
+                            border.width: candidates.activeFocus && candidates.currentIndex === candidate.index ? 1 : 0
+                        }
+                    }
+                    Label {
+                        anchors.fill: parent
+                        visible: candidates.count === 0
+                        text: qsTr("No calendar apps are available to choose. Install an app that opens calendar files.")
+                        textFormat: Text.PlainText
+                        font.family: ShellTheme.fontFamily
+                        color: ShellTheme.onSurfaceMuted
+                        wrapMode: Text.Wrap
+                    }
+                }
+                Label {
+                    objectName: "calendarAppError"
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    text: root.handoffError
+                    textFormat: Text.PlainText
+                    font.family: ShellTheme.fontFamily
+                    font.pixelSize: 13
+                    color: ShellTheme.onSurface
+                    wrapMode: Text.Wrap
+                    Accessible.role: Accessible.AlertMessage
+                }
+                CalendarAction {
+                    id: openCalendar
+                    objectName: "calendarOpenApp"
+                    Layout.alignment: Qt.AlignRight
+                    Layout.maximumWidth: parent.width
+                    visible: !root.choosingApp && root.calendarAppRoute !== ""
+                    enabled: !root.handoffBusy
+                    text: root.handoffBusy ? qsTr("Opening calendar…")
+                        : root.calendarAppRoute === "calendard" ? qsTr("More details")
+                        : root.calendarAppRoute === "external" ? qsTr("Open in default calendar")
+                        : qsTr("Choose calendar app")
+                    onClicked: {
+                        if (root.calendarAppRoute === "choose") {
+                            root.appChoicesRequested();
+                            root.choosingApp = root.calendarAppRoute === "choose";
+                        } else {
+                            root.openDayRequested(root.agendaDate);
                         }
                     }
                 }

@@ -16,6 +16,7 @@ Item {
     property date displayedMonth: dateFromKey(selectedDate)
     property string viewMode: preferences.defaultView || "month"
     property string searchQuery: ""
+    property string requestedDate: ""
     readonly property bool compact: width < 900
     readonly property bool narrow: width < 660
     readonly property bool unsavedChanges: editor.dirty || preferencesDialog.dirty
@@ -89,6 +90,21 @@ Item {
         if (date.getMonth() !== displayedMonth.getMonth() || date.getFullYear() !== displayedMonth.getFullYear())
             displayedMonth = date;
     }
+    function applyRequestedDate() {
+        if (!requestedDate || lifecycleBlocked || editor.visible || preferencesDialog.visible || closeDialog.visible)
+            return;
+        const day = requestedDate;
+        requestedDate = "";
+        searchField.clear();
+        searchDelay.stop();
+        searchQuery = "";
+        drawer.close();
+        selectDay(day);
+        setView("day");
+    }
+    onRequestedDateChanged: applyRequestedDate()
+    onLifecycleBlockedChanged: if (!lifecycleBlocked) Qt.callLater(applyRequestedDate)
+
     function moveMonth(offset) {
         const date = new Date(displayedMonth);
         date.setDate(1);
@@ -576,6 +592,7 @@ Item {
     }
     CalendarEventEditor {
         id: editor
+        onClosed: Qt.callLater(root.applyRequestedDate)
         parent: Overlay.overlay
         calendar: root.calendar
         lifecycleBlocked: root.lifecycleBlocked
@@ -584,6 +601,7 @@ Item {
     }
     CalendarPreferences {
         id: preferencesDialog
+        onClosed: Qt.callLater(root.applyRequestedDate)
         parent: Overlay.overlay
         preferences: root.preferences
         lifecycleBlocked: root.lifecycleBlocked
@@ -591,6 +609,7 @@ Item {
     }
     Dialog {
         id: closeDialog
+        onClosed: Qt.callLater(root.applyRequestedDate)
         objectName: "calendarCloseDialog"
         parent: Overlay.overlay
         anchors.centerIn: parent

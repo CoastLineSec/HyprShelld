@@ -12,6 +12,17 @@ Open **Calendard** from Searchd, your application menu, or a terminal:
 hyprshelld-calendard
 ```
 
+To open a particular day, pass its local calendar date in ISO format.
+
+```sh
+hyprshelld-calendard --open-date 2028-02-29
+```
+
+A date request opens Day view in the existing Calendard window or starts the
+application. If you have an event or preferences editor open, finish or cancel
+your edit first. Closing the editor takes you to the most recently requested
+day and clears any previous search.
+
 The application starts independently; opening it does not start HyprShelld's bar,
 wallpaper management or automatic locking. The user session needs a working
 systemd user manager and the installed HyprShelld configuration/component services.

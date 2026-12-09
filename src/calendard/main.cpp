@@ -17,12 +17,20 @@ int main(int argc, char **argv)
     if (!run) {
         QCoreApplication app(argc, argv);
         if (argc == 2 && QByteArray(argv[1]) == "--help") {
-            QTextStream(stdout) << "Calendard — HyprShelld calendar\nUsage: hyprshelld-calendard\n";
+            QTextStream(stdout) << "Calendard — HyprShelld calendar\nUsage: hyprshelld-calendard [--open-date YYYY-MM-DD]\n";
             return 0;
         }
-        if (argc != 1) { QTextStream(stderr) << "Unknown Calendard argument.\n"; return 2; }
+        const bool openDate = argc == 3 && QByteArray(argv[1]) == "--open-date";
+        if (argc != 1 && !openDate) { QTextStream(stderr) << "Unknown Calendard argument.\n"; return 2; }
+        const auto date = openDate ? QString::fromLocal8Bit(argv[2]) : QString{};
+        if (openDate && !HyprShelld::isCalendardDate(date)) {
+            QTextStream(stderr) << "Expected a date in YYYY-MM-DD format between 1900 and 9999.\n";
+            return 2;
+        }
         QString error;
-        if (HyprShelld::launchCalendard(QDBusConnection::sessionBus(), error)) return 0;
+        const auto bus = QDBusConnection::sessionBus();
+        if (openDate ? HyprShelld::launchCalendardDate(bus, date, error) : HyprShelld::launchCalendard(bus, error))
+            return 0;
         QTextStream(stderr) << error << Qt::endl;
         return 1;
     }

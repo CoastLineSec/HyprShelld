@@ -481,8 +481,17 @@ execute_process(
     ERROR_VARIABLE error
     TIMEOUT 10
 )
-if(NOT result EQUAL 0 OR NOT output MATCHES "Usage: hyprshelld-calendard")
+if(NOT result EQUAL 0 OR NOT output MATCHES "Usage: hyprshelld-calendard" OR NOT output MATCHES "--open-date YYYY-MM-DD")
     message(FATAL_ERROR "The staged Calendard help command failed\n${output}\n${error}")
+endif()
+execute_process(
+    COMMAND "${bin_root}/hyprshelld-calendard" --open-date 2027-02-29
+    RESULT_VARIABLE result
+    ERROR_VARIABLE error
+    TIMEOUT 10
+)
+if(NOT result EQUAL 2 OR NOT error MATCHES "YYYY-MM-DD")
+    message(FATAL_ERROR "Staged Calendard did not reject an invalid date\n${error}")
 endif()
 
 set(email_desktop_file

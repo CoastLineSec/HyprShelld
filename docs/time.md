@@ -94,6 +94,20 @@ events appear first, followed by timed events in your desktop time format.
 Choose **Back** to return to the month you were browsing with the same day
 selected. Press Escape or click the clock again to close the popout.
 
+To manage the selected day, use the action at the bottom of its agenda.
+
+- **More details** opens the selected day in Calendard. If an event draft is
+  open, Calendard brings it forward. Finish or cancel the edit to see the
+  requested day.
+- **Open in default calendar** launches your chosen calendar application.
+  It opens in its usual view.
+- **Choose calendar app** appears when the preferred application is unavailable.
+  Selecting a listed application sets the desktop default for calendar files
+  and returns you to the agenda. Choose **Open in default calendar** to launch it.
+
+On a fresh HyprShelld desktop, the agenda uses Calendard when it is enabled.
+An existing desktop calendar preference takes precedence.
+
 The agenda can read the local HyprShelld calendar even with Calendard closed
 or disabled, and whichever calendar app you use by default. To hide local
 events for one clock, turn off **Show local calendar events** in that clock’s
@@ -103,8 +117,7 @@ hidden. **No local calendar yet** means the local calendar has not been created.
 **Calendar unavailable** means the read failed. Reopening the day refreshes its events.
 
 **Time settings** opens the shared clock preferences. The first weekday follows
-Calendard’s **First day of the week** preference, which defaults to your region.
-Open your calendar application to manage events. [Calendard guide](calendard.md)
+Calendard’s **First day of the week** preference, which defaults to your region. [Calendard guide](calendard.md)
 
 To turn off every Date & Time entry together, use **Settings → Components →
 Bar Widgets → Date & Time**. Their preferences, positions and individual

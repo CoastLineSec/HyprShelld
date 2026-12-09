@@ -185,6 +185,8 @@ public:
             lifecycle->reconcileWindow();
         } else if (message.member() == QStringLiteral("BusyAfterPrepare")) {
             busyAfterPrepare = true;
+        } else if (message.member() == QStringLiteral("RequestedDate")) {
+            return connection.send(message.createReply(QVariantList{window.property("requestedDate").toString()}));
         } else if (message.member() == QStringLiteral("Blocked")) {
             return connection.send(message.createReply(QVariantList{window.property("lifecycleBlocked").toBool()}));
         } else if (message.member() == QStringLiteral("Ready")) {
@@ -363,6 +365,44 @@ private slots:
         QVERIFY(!after.contains(QStringLiteral("hyprshelld.target:fail")));
     }
 
+    void selectedDayReachesColdAndRunningCalendar()
+    {
+        const auto bus = QDBusConnection::sessionBus();
+        const auto calendarBus = QString::fromLatin1(calendardBus);
+        const auto starts = [] { return qdbus_cast<QStringList>(control(QStringLiteral("Starts")).arguments().value(0)); };
+        const auto requested = [&] { return control(QStringLiteral("RequestedDate"), {}, calendarBus).arguments().value(0).toString(); };
+        const auto before = starts();
+        QString error;
+        for (const auto &invalid : {"2026-02-29", "1899-12-31", "2024-2-29", "2024-02-29T00:00:00Z", ""})
+            QVERIFY(!launchCalendardDate(bus, QString::fromLatin1(invalid), error));
+        QCOMPARE(starts(), before);
+
+        QProcess launcher;
+        launcher.start(QStringLiteral(CALENDARD_EXECUTABLE), {QStringLiteral("--open-date"), QStringLiteral("2024-02-29")});
+        QVERIFY(launcher.waitForStarted());
+        QTRY_COMPARE_WITH_TIMEOUT(starts().size(), before.size() + 1, 5000);
+        QCOMPARE(starts().last(), QStringLiteral("hyprshelld-calendard.service:fail"));
+        startApplication();
+        QTRY_COMPARE_WITH_TIMEOUT(launcher.state(), QProcess::NotRunning, 5000);
+        QVERIFY2(launcher.exitCode() == 0, launcher.readAllStandardError().constData());
+        QTRY_COMPARE(requested(), QStringLiteral("2024-02-29"));
+
+        QVERIFY2(launchCalendardDate(bus, QStringLiteral("2026-11-01"), error), qPrintable(error));
+        QTRY_COMPARE(requested(), QStringLiteral("2026-11-01"));
+        QCOMPARE(starts().size(), before.size() + 1);
+        QVERIFY(!affirmative(call(calendarBus, QString::fromLatin1(calendardPath), calendarBus,
+            QStringLiteral("OpenDate"), {QStringLiteral("2026-13-01")})));
+        QCOMPARE(requested(), QStringLiteral("2026-11-01"));
+        QCOMPARE(control(QStringLiteral("CatalogAvailable"), {false}).type(), QDBusMessage::ReplyMessage);
+        const QDBusReply<bool> unavailable = call(calendarBus, QString::fromLatin1(calendardPath), calendarBus,
+            QStringLiteral("OpenDate"), {QStringLiteral("2026-12-01")});
+        QVERIFY(unavailable.isValid());
+        QVERIFY(!unavailable.value());
+        QCOMPARE(control(QStringLiteral("CatalogAvailable"), {true}).type(), QDBusMessage::ReplyMessage);
+        QTRY_VERIFY(affirmative(control(QStringLiteral("Ready"), {}, calendarBus)));
+        QCOMPARE(requested(), QStringLiteral("2026-11-01"));
+    }
+
     void disabledAndUnavailableAuthorityNeverStartUnit()
     {
         const auto before = qdbus_cast<QStringList>(control(QStringLiteral("Starts")).arguments().value(0));
@@ -372,6 +412,7 @@ private slots:
         QString error;
         QVERIFY(!launchCalendard(QDBusConnection::sessionBus(), error));
         QVERIFY(error.contains(QStringLiteral("disabled")));
+        QVERIFY(!launchCalendardDate(QDBusConnection::sessionBus(), QStringLiteral("2026-09-10"), error));
         QCOMPARE(setEnabled(true).type(), QDBusMessage::ReplyMessage);
         QCOMPARE(control(QStringLiteral("CatalogAvailable"), {false}).type(), QDBusMessage::ReplyMessage);
         QVERIFY(!readCalendardAvailability(QDBusConnection::sessionBus()).available);

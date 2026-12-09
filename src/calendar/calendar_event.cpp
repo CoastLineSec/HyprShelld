@@ -364,7 +364,7 @@ QVariantList mergeEventProjection(const QVariantList &fresh, const QVariantList 
 }
 
 bool validRange(QDate start, QDate end) {
-    return start.isValid() && end.isValid() && start.year() >= 1900 && end.year() <= 9999
+    return start.isValid() && end.isValid() && start.year() >= 1900 && end <= QDate(10000, 1, 1)
         && start < end && start.daysTo(end) <= 93;
 }
 
