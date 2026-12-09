@@ -135,6 +135,7 @@ set(required_files
     "${bin_root}/hyprshelld-colord"
     "${libexec_root}/hyprshelld/hyprshelld-notificationd"
     "${bin_root}/hyprshelld-accountsd"
+    "${libexec_root}/hyprshelld/hyprshelld-agenda-read"
     "${bin_root}/hyprshelld-calendard"
     "${bin_root}/hyprshelld-email"
     "${bin_root}/hyprshelld-emaild"

@@ -57,7 +57,18 @@ PanelWindow { // qmllint disable uncreatable-type
         id: calendarContent
         BarCalendarMonth {
             id: calendar
-            active: root.popoutOpen
+            active: root.popoutOpen && SessionLockState.desktopVisible
+            readonly property bool localEventsVisible: !!root.calendarTrigger
+                && root.calendarTrigger.faceSettings.showLocalEvents !== false
+            agendaStatus: localEventsVisible ? reader.status : "no-calendars"
+            occupiedDays: reader.occupiedDays
+            events: reader.events
+            BarAgendaReader {
+                id: reader
+                query: calendar.active && calendar.visible && calendar.localEventsVisible && calendar.firstDate && calendar.lastDate
+                    ? (calendar.agendaDate ? [calendar.firstDate, calendar.lastDate, calendar.agendaDate]
+                        : [calendar.firstDate, calendar.lastDate]) : []
+            }
             weekStart: ComponentConfigClient.available
                 ? (ComponentConfigClient.snapshot.components?.["io.github.coastlinesec.hyprshelld.calendard"]?.settings?.weekStart ?? "follow-region")
                 : "follow-region"

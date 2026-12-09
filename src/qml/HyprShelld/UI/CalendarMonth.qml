@@ -11,8 +11,10 @@ Item {
     property string today: dateKey(new Date())
     property int firstDayOfWeek: 1
     property var events: []
+    property var occupiedDays: []
     property bool miniature: false
     property bool singleTabStop: false
+    property bool singleClickActivates: false
     property int weekdayFontSize: miniature ? 10 : 11
     property int dayFontSize: miniature ? 11 : 13
     readonly property var locale: Qt.locale(ShellTime.localeName)
@@ -56,6 +58,8 @@ Item {
         Qt.callLater(focusSelectedDay);
     }
     function focusSelectedDay() {
+        if (!visible)
+            return;
         for (let index = 0; index < days.count; ++index) {
             if (dateKey(cellDate(index)) === selectedDate) {
                 const control = days.itemAt(index);
@@ -103,6 +107,7 @@ Item {
                     readonly property bool currentMonth: cellDate.getMonth() === root.month.getMonth()
                     readonly property bool selected: key === root.selectedDate
                     readonly property var dayEvents: root.miniature ? [] : root.eventsForDay(key)
+                    readonly property bool marked: root.occupiedDays.includes(key)
                     objectName: (root.miniature ? "miniDay-" : "calendarDay-") + key
                     Layout.fillWidth: true
                     Layout.fillHeight: true
@@ -115,6 +120,7 @@ Item {
                     Accessible.name: cellDate.toLocaleDateString(root.locale, Locale.LongFormat)
                         + (key === root.today ? qsTr(" · Today") : "")
                         + (dayEvents.length ? qsTr(" · %1 events").arg(dayEvents.length) : "")
+                        + (marked ? qsTr(" · Has events") : "")
                     Accessible.role: Accessible.Button
                     Accessible.selected: selected
                     background: Rectangle {
@@ -124,6 +130,16 @@ Item {
                         border.width: dayCell.activeFocus || dayCell.key === root.today ? 1 : 0
                         border.color: ShellTheme.primary
                         opacity: dayCell.currentMonth ? 1 : 0.55
+                        Rectangle {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 2
+                            width: 4
+                            height: 4
+                            radius: 2
+                            visible: dayCell.marked
+                            color: dayCell.selected ? ShellTheme.primaryContainerForeground : ShellTheme.primary
+                        }
                     }
                     contentItem: ColumnLayout {
                         spacing: 3
@@ -171,8 +187,15 @@ Item {
                         }
                         Item { Layout.fillHeight: true; visible: !root.miniature }
                     }
-                    onClicked: root.daySelected(key)
+                    onClicked: root.singleClickActivates ? root.dayActivated(key) : root.daySelected(key)
                     onDoubleClicked: if (!root.miniature) root.dayActivated(key)
+                    Keys.onPressed: event => {
+                        if (root.singleClickActivates && event.modifiers === Qt.NoModifier &&
+                            (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+                            root.dayActivated(key);
+                            event.accepted = true;
+                        }
+                    }
                     Keys.onLeftPressed: root.moveSelection(index, root.LayoutMirroring.enabled ? 1 : -1)
                     Keys.onRightPressed: root.moveSelection(index, root.LayoutMirroring.enabled ? -1 : 1)
                     Keys.onUpPressed: root.moveSelection(index, -7)

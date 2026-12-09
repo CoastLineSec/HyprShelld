@@ -2,6 +2,7 @@
 
 #include "calendar_controller.h"
 #include "calendar_event.h"
+#include "calendar_read.h"
 
 #include <QSet>
 #include <QTimeZone>
@@ -124,9 +125,7 @@ bool sourceMatches(ESource *source, const QVariantMap &descriptor) {
     const auto *backend = e_source_backend_get_backend_name(E_SOURCE_BACKEND(
         e_source_get_extension(source, E_SOURCE_EXTENSION_CALENDAR)));
     if (descriptor.value(QStringLiteral("local")).toBool())
-        return g_strcmp0(e_source_get_parent(source), "local-stub") == 0 && g_strcmp0(backend, "local") == 0
-            && !e_source_has_extension(source, E_SOURCE_EXTENSION_AUTHENTICATION)
-            && !e_source_has_extension(source, E_SOURCE_EXTENSION_WEBDAV_BACKEND);
+        return Calendar::matchesLocalSource(source);
     if (g_strcmp0(backend, "caldav") != 0
         || !e_source_has_extension(source, E_SOURCE_EXTENSION_AUTHENTICATION)
         || !e_source_has_extension(source, E_SOURCE_EXTENSION_WEBDAV_BACKEND)) return false;
@@ -716,43 +715,10 @@ CalendarController::Result CalendarController::execute(const Request &request, C
             result.mutated = true;
             if (!local) result.notice = QStringLiteral("The calendar service accepted the change. Upload to the provider is not confirmed; offline changes remain cached until sharing resumes.");
         }
-        const auto from = request.start.addDays(-1).startOfDay(request.zone).toUTC().toString(QStringLiteral("yyyyMMdd'T'HHmmss'Z'"));
-        const auto until = request.end.addDays(1).startOfDay(request.zone).toUTC().toString(QStringLiteral("yyyyMMdd'T'HHmmss'Z'"));
-        const auto query = QStringLiteral("(occur-in-time-range? (make-time \"%1\") (make-time \"%2\"))").arg(from, until).toUtf8();
-        GSList *objects = nullptr;
-        if (!e_cal_client_get_object_list_sync(client.get(), query.constData(), &objects, cancellation->value, &error)) {
-            row.insert(QStringLiteral("available"), false);
-            row.insert(QStringLiteral("writable"), false);
-            row.insert(QStringLiteral("online"), false);
-            row.insert(QStringLiteral("status"), QStringLiteral("unavailable"));
-            fail(operationError(error, false)); continue;
-        }
-        int unsupported = 0;
-        bool limited = false;
-        bool readFailed = false;
-        QStringList identifiers;
-        for (auto *object = objects; object; object = object->next) {
-            auto *component = I_CAL_COMPONENT(object->data);
-            const auto uid = QString::fromUtf8(i_cal_component_get_uid(component));
-            if (!uid.isEmpty() && !identifiers.contains(uid)) identifiers.append(uid);
-        }
-        g_slist_free_full(objects, g_object_unref);
         QVariantList sourceEvents;
-        for (const auto &uid : identifiers) {
-            if (sourceEvents.size() + result.events.size() >= Calendar::EventDisplayLimit) { limited = true; break; }
-            GSList *seriesObjects = nullptr;
-            if (!e_cal_client_get_objects_for_uid_sync(client.get(), uid.toUtf8().constData(), &seriesObjects, cancellation->value, &error)) {
-                readFailed = true; break;
-            }
-            QList<ICalComponent *> series;
-            for (auto *item = seriesObjects; item; item = item->next)
-                series.append(e_cal_component_get_icalcomponent(E_CAL_COMPONENT(item->data)));
-            const auto expanded = Calendar::expandSeries(series, request.start, request.end, request.zone, client.get(), cancellation->value,
-                Calendar::EventDisplayLimit - sourceEvents.size() - result.events.size());
-            if (!expanded.error.isEmpty()) ++unsupported;
-            limited = limited || expanded.limited;
-            for (const auto &value : expanded.events) {
-                auto event = value.toMap();
+        const auto read = Calendar::readOccurrences(client.get(), request.start, request.end, request.zone,
+            Calendar::EventDisplayLimit - result.events.size(), cancellation->value, &error,
+            [&](const QString &uid, QVariantMap event) {
                 const auto qualify = [&](QVariantMap *candidate) {
                     candidate->insert(QStringLiteral("sourceId"), sourceId);
                     candidate->insert(QStringLiteral("sourceName"), descriptor.value(QStringLiteral("name")));
@@ -771,21 +737,23 @@ CalendarController::Result CalendarController::execute(const Request &request, C
                     event[QStringLiteral("seriesDraft")] = master;
                 }
                 sourceEvents.append(event);
-            }
-            g_slist_free_full(seriesObjects, g_object_unref);
-            if (g_cancellable_is_cancelled(cancellation->value)) { readFailed = true; break; }
-        }
-        if (readFailed) {
+            });
+        if (read.failure != Calendar::ReadFailure::None) {
             row.insert(QStringLiteral("writable"), false);
+            if (read.failure == Calendar::ReadFailure::Query) {
+                row.insert(QStringLiteral("available"), false);
+                row.insert(QStringLiteral("online"), false);
+                row.insert(QStringLiteral("status"), QStringLiteral("unavailable"));
+            }
             fail(operationError(error, false)); continue;
         }
         result.events.append(sourceEvents);
         result.readSources.insert(sourceId);
         QString warning;
-        if (limited) warning = QStringLiteral("The calendar view reached its 10,000-occurrence display limit. Choose a shorter range; saved data is unchanged.");
-        if (unsupported) {
+        if (read.limited) warning = QStringLiteral("The calendar view reached its 10,000-occurrence display limit. Choose a shorter range; saved data is unchanged.");
+        if (read.unsupported) {
             if (!warning.isEmpty()) warning += QLatin1Char(' ');
-            warning += QStringLiteral("%1 event(s) exceeded the supported display limits or could not be read. Their saved data has not been changed.").arg(unsupported);
+            warning += QStringLiteral("%1 event(s) exceeded the supported display limits or could not be read. Their saved data has not been changed.").arg(read.unsupported);
         }
         if (!warning.isEmpty()) {
             row.insert(QStringLiteral("error"), warning);

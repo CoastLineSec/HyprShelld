@@ -60,6 +60,8 @@ qt_add_qml_module(
     SOURCES
         accounts_client.cpp
         accounts_client.h
+        bar_agenda_reader.cpp
+        bar_agenda_reader.h
         color_client.cpp
         color_client.h
         screen_color_picker.cpp
@@ -136,6 +138,7 @@ file(RELATIVE_PATH builtin_wallpaper_relative_directory
 target_compile_definitions(
     hyprshelld-client
     PRIVATE
+        HYPRSHELLD_AGENDA_READER="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-agenda-read"
         HYPRCTL_EXECUTABLE="${HYPRCTL_EXECUTABLE}"
         HYPRSHELLD_SETTINGS_DESKTOP_ID="${HYPRSHELLD_SETTINGS_DESKTOP_ID}"
         HYPRSHELLD_HYPRPICKER_EXECUTABLE="${HYPRPICKER_EXECUTABLE}"

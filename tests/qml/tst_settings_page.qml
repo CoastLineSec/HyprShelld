@@ -6498,7 +6498,8 @@ TestCase {
             choice("dateStyle", ["short", "long", "custom"]),
             {key: "customDateFormat", type: "string", minimumLength: 1, maximumLength: 64,
              visibleWhen: {key: "dateStyle", equals: "custom"}},
-            choice("clickAction", ["calendar", "time-settings"])
+            choice("clickAction", ["calendar", "time-settings"]),
+            {key: "showLocalEvents", type: "boolean", visibleWhen: {key: "clickAction", equals: "calendar"}}
         ];
     }
 
@@ -6656,6 +6657,10 @@ TestCase {
         clickAction.activated(0);
         verify(save.enabled);
         compare(draftPreview.widgetSettings.clickAction, "calendar");
+        const localEvents = field("Boolean-showLocalEvents");
+        verify(localEvents.visible && localEvents.checked);
+        localEvents.click();
+        compare(draftPreview.widgetSettings.showLocalEvents, false);
         field("Enum-displayMode").activated(0);
         field("Enum-dateStyle").activated(2);
         const format = field("String-customDateFormat");
@@ -6680,7 +6685,7 @@ TestCase {
         page.widgetOrderSaveRequested.connect(next => { submitted = next; });
         save.click();
         compare(submitted.instances.first.settings, {displayMode: "date-time", dateStyle: "custom",
-            customDateFormat: "yy", clickAction: "calendar", layout: "inline", order: "time-first", emphasis: "equal"});
+            customDateFormat: "yy", clickAction: "calendar", showLocalEvents: false, layout: "inline", order: "time-first", emphasis: "equal"});
         compare(submitted.instances.second, snapshot.instances.second);
         compare(submitted.instances.dormant, snapshot.instances.dormant);
         compare(submitted.layouts, snapshot.layouts);
