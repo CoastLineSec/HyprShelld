@@ -166,6 +166,11 @@ private slots:
         QTest::newRow("month-calendar-click") << monthDigest << monthFace;
         monthFace.insert(QStringLiteral("clickAction"), QStringLiteral("time-settings"));
         QTest::newRow("month-time-settings-click") << monthDigest << monthFace;
+        monthFace.insert(QStringLiteral("layout"), QStringLiteral("stacked"));
+        monthFace.insert(QStringLiteral("order"), QStringLiteral("date-first"));
+        monthFace.insert(QStringLiteral("emphasis"), QStringLiteral("date"));
+        QTest::newRow("stacked-custom-clock") << QStringLiteral(
+            "f1ebd7e9014d338b6fdb6f9727f41a5106ec152cf369c1b6165d7fde0bd7b12d") << monthFace;
     }
 
     void existingClocksKeepTheirClickActionAndPlacement()
@@ -201,9 +206,12 @@ private slots:
                 auto &settings = expected.instances[id].settings;
                 if (!settings.contains(QStringLiteral("clickAction")))
                     settings.insert(QStringLiteral("clickAction"), QStringLiteral("time-settings"));
-                settings.insert(QStringLiteral("layout"), QStringLiteral("inline"));
-                settings.insert(QStringLiteral("order"), QStringLiteral("time-first"));
-                settings.insert(QStringLiteral("emphasis"), QStringLiteral("equal"));
+                if (!settings.contains(QStringLiteral("layout"))) {
+                    settings.insert(QStringLiteral("layout"), QStringLiteral("inline"));
+                    settings.insert(QStringLiteral("order"), QStringLiteral("time-first"));
+                    settings.insert(QStringLiteral("emphasis"), QStringLiteral("equal"));
+                }
+                settings.insert(QStringLiteral("showLocalEvents"), true);
             }
         }
         ComponentStore store(paths);

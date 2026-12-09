@@ -1,0 +1,129 @@
+#include <libecal/libecal.h>
+
+#include "calendar/calendar_event.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QTest>
+
+using namespace HyprShelld::Calendar;
+
+namespace {
+QStringList range(const QString &day = {}) {
+    QStringList args{QStringLiteral("2026-03-01"), QStringLiteral("2026-04-11")};
+    if (!day.isEmpty()) args.append(day);
+    return args;
+}
+
+QJsonObject readAgenda(const QStringList &args, int expectedExit = 0, bool unavailable = false) {
+    QProcess process;
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("TZ"), QStringLiteral("America/New_York"));
+    if (unavailable) env.insert(QStringLiteral("DBUS_SESSION_BUS_ADDRESS"), QStringLiteral("unix:path=/nonexistent-hsd-session"));
+    process.setProcessEnvironment(env);
+    process.start(QStringLiteral(AGENDA_EXECUTABLE), args);
+    if (!process.waitForFinished(15000) || process.exitStatus() != QProcess::NormalExit
+        || process.exitCode() != expectedExit) {
+        QTest::qFail("Agenda process timed out or exited unexpectedly", __FILE__, __LINE__);
+        return {};
+    }
+    return QJsonDocument::fromJson(process.readAllStandardOutput()).object();
+}
+
+bool insert(ECalClient *client, const QByteArray &fields) {
+    const auto text = QByteArray("BEGIN:VEVENT\r\n") + fields + "END:VEVENT\r\n";
+    g_autoptr(ICalComponent) component = i_cal_component_new_from_string(text.constData());
+    g_autofree gchar *uid = nullptr;
+    return component && e_cal_client_create_object_sync(client, component, E_CAL_OPERATION_FLAG_NONE, &uid, nullptr, nullptr);
+}
+}
+
+class CalendarAgendaTest final : public QObject {
+    Q_OBJECT
+private slots:
+    void visibleLocalSource() {
+        if (qEnvironmentVariable("HYPRSHELLD_CALENDAR_ISOLATED_TEST") != QStringLiteral("1"))
+            QSKIP("Use the disposable EDS fixture.");
+        const auto day = QStringLiteral("2026-03-08");
+        QVERIFY(readAgenda({day, QStringLiteral("2026-04-19")}, 2).isEmpty());
+        QVERIFY(readAgenda(range(QStringLiteral("2026-04-12")), 2).isEmpty());
+        const auto failed = readAgenda(range(day), 0, true);
+        QCOMPARE(failed["status"].toString(), QStringLiteral("unavailable"));
+        QVERIFY(failed["events"].toArray().isEmpty());
+        QCOMPARE(readAgenda(range(day))["status"].toString(), QStringLiteral("no-source"));
+
+        g_autoptr(ESourceRegistry) registry = e_source_registry_new_sync(nullptr, nullptr);
+        QVERIFY(registry);
+        g_autoptr(ESource) existing = e_source_registry_ref_source(registry, LocalSourceUid);
+        QVERIFY(!existing);
+        g_autoptr(ESource) scratch = e_source_new_with_uid(LocalSourceUid, nullptr, nullptr);
+        QVERIFY(scratch);
+        e_source_set_parent(scratch, "local-stub");
+        e_source_set_display_name(scratch, "Calendard");
+        auto *scratchCalendar = E_SOURCE_SELECTABLE(e_source_get_extension(scratch, E_SOURCE_EXTENSION_CALENDAR));
+        e_source_backend_set_backend_name(E_SOURCE_BACKEND(scratchCalendar), "local");
+        QVERIFY(e_source_selectable_get_selected(scratchCalendar));
+        QVERIFY(e_source_registry_commit_source_sync(registry, scratch, nullptr, nullptr));
+        g_autoptr(ESource) source = e_source_registry_ref_source(registry, LocalSourceUid);
+        QVERIFY(source);
+        auto *extension = E_SOURCE_SELECTABLE(e_source_get_extension(source, E_SOURCE_EXTENSION_CALENDAR));
+        g_autoptr(EClient) client = e_cal_client_connect_sync(source, E_CAL_CLIENT_SOURCE_TYPE_EVENTS, 10, nullptr, nullptr);
+        QVERIFY(client);
+        auto *cal = E_CAL_CLIENT(client);
+        QVERIFY(insert(cal, "UID:overnight\r\nDTSTART:20260308T043000Z\r\nDTEND:20260308T073000Z\r\nSUMMARY:Late shift\r\n"));
+        QVERIFY(insert(cal, "UID:allday\r\nDTSTART;VALUE=DATE:20260308\r\nDTEND;VALUE=DATE:20260310\r\nSUMMARY:Away\r\n"));
+        QVERIFY(insert(cal, "UID:midnight\r\nDTSTART:20260307T230000Z\r\nDTEND:20260308T050000Z\r\nSUMMARY:Prior only\r\n"));
+        QVERIFY(insert(cal, "UID:repeat\r\nDTSTART:20260311T180000Z\r\nDTEND:20260311T183000Z\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEXDATE:20260312T180000Z\r\nSUMMARY:Another day\r\nDESCRIPTION:Private notes\r\n"));
+
+        const QJsonArray expectedDays{"2026-03-07", "2026-03-08", "2026-03-09", "2026-03-11", "2026-03-13"};
+        const auto month = readAgenda(range());
+        QCOMPARE(month["status"].toString(), QStringLiteral("ready"));
+        QCOMPARE(month["occupiedDays"].toArray(), expectedDays);
+        QVERIFY(month["events"].toArray().isEmpty());
+        auto agenda = readAgenda(range(day));
+        QCOMPARE(agenda["status"].toString(), QStringLiteral("ready"));
+        QCOMPARE(agenda["occupiedDays"].toArray(), QJsonArray{day});
+        const auto rows = agenda["events"].toArray();
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows.first().toObject(), (QJsonObject{{"title", "Away"}, {"allDay", true},
+            {"start", "2026-03-08"}, {"end", "2026-03-10"}}));
+        QCOMPARE(rows.last().toObject(), (QJsonObject{{"title", "Late shift"}, {"allDay", false},
+            {"start", "2026-03-08T04:30:00Z"}, {"end", "2026-03-08T07:30:00Z"}}));
+        const auto empty = readAgenda(range(QStringLiteral("2026-03-10")));
+        QCOMPARE(empty["status"].toString(), QStringLiteral("ready"));
+        QVERIFY(empty["events"].toArray().isEmpty());
+        const auto recurring = readAgenda(range(QStringLiteral("2026-03-13")));
+        QCOMPARE(recurring["events"].toArray().size(), 1);
+        QCOMPARE(recurring["events"].toArray().first().toObject()["title"].toString(), QStringLiteral("Another day"));
+
+        QVERIFY(insert(cal, "UID:frequent\r\nDTSTART:20260314T140000Z\r\nDTEND:20260314T140030Z\r\nRRULE:FREQ=MINUTELY;COUNT=130\r\nSUMMARY:Samples\r\n"));
+        const auto crowded = readAgenda(range(QStringLiteral("2026-03-14")));
+        QCOMPARE(crowded["status"].toString(), QStringLiteral("partial"));
+        QCOMPARE(crowded["events"].toArray().size(), 128);
+        QCOMPARE(crowded["events"].toArray().first().toObject()["start"].toString(), QStringLiteral("2026-03-14T14:00:00Z"));
+        QCOMPARE(crowded["events"].toArray().last().toObject()["start"].toString(), QStringLiteral("2026-03-14T16:07:00Z"));
+        QCOMPARE(readAgenda(range(day))["status"].toString(), QStringLiteral("ready"));
+
+        // The helper must never infer permission from the UID alone.
+        e_source_selectable_set_selected(extension, false);
+        QVERIFY(e_source_write_sync(source, nullptr, nullptr));
+        const auto hidden = readAgenda(range(day));
+        QCOMPARE(hidden["status"].toString(), QStringLiteral("no-calendars"));
+        QVERIFY(hidden["occupiedDays"].toArray().isEmpty());
+        e_source_selectable_set_selected(extension, true);
+        e_source_set_enabled(source, false);
+        QVERIFY(e_source_write_sync(source, nullptr, nullptr));
+        QCOMPARE(readAgenda(range(day))["status"].toString(), QStringLiteral("no-calendars"));
+        e_source_set_enabled(source, true);
+        e_source_backend_set_backend_name(E_SOURCE_BACKEND(extension), "caldav");
+        QVERIFY(e_source_write_sync(source, nullptr, nullptr));
+        const auto replaced = readAgenda(range(day));
+        QCOMPARE(replaced["status"].toString(), QStringLiteral("unavailable"));
+        QVERIFY(replaced["events"].toArray().isEmpty());
+    }
+};
+
+QTEST_GUILESS_MAIN(CalendarAgendaTest)
+#include "calendar_agenda_test.moc"

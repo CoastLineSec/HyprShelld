@@ -11,6 +11,8 @@ TestCase {
     visible: true
     width: 400
     height: 400
+    property int escapes: 0
+    Keys.onEscapePressed: ++escapes
 
     Component {
         id: fixture
@@ -48,8 +50,14 @@ TestCase {
         compare(panel.selectedDate, "2024-03-01");
         keyClick(Qt.Key_Up);
         tryVerify(() => day("2024-02-23")?.activeFocus);
+        compare(panel.agendaDate, "");
         mouseClick(day("2024-02-16"));
-        compare(panel.selectedDate, "2024-02-16");
+        compare(panel.agendaDate, "2024-02-16");
+        const back = findChild(panel, "calendarAgendaBack");
+        tryVerify(() => back.activeFocus);
+        keyClick(Qt.Key_Return);
+        tryVerify(() => day("2024-02-16")?.activeFocus);
+        compare(panel.agendaDate, "");
         verify(day("2024-02-29").Accessible.name.includes("Today") && !day("2024-02-29").Accessible.selected);
         keyClick(Qt.Key_PageDown);
         tryCompare(panel, "selectedDate", "2024-03-16");
@@ -88,6 +96,7 @@ TestCase {
         panel.currentTime = new Date(1900, 0, 1, 12);
         panel.resetToToday();
         compare(previous.enabled, false);
+        compare(panel.firstDate, "1900-01-01");
         const first = findChild(panel, "miniDay-1900-01-01");
         tryVerify(() => first.activeFocus);
         keyClick(Qt.Key_Left);
@@ -95,8 +104,89 @@ TestCase {
         panel.currentTime = new Date(9999, 11, 31, 12);
         panel.resetToToday();
         compare(next.enabled, false);
+        compare(panel.lastDate, "9999-12-31");
         keyClick(Qt.Key_PageDown);
         compare(panel.selectedDate, "9999-12-31");
+    }
+
+    function test_agendaAndReturnFromAdjacentMonthDay() {
+        const panel = openMonth({weekStart: "monday", occupiedDays: ["2024-03-01"], agendaStatus: "ready"});
+        const first = panel.firstDate;
+        const last = panel.lastDate;
+        const day = findChild(panel, "miniDay-2024-03-01");
+        verify(day.Accessible.name.includes("Has events"));
+        verify(!findChild(panel, "miniDay-2024-02-29").Accessible.name.includes("Has events"));
+        mouseClick(day);
+        compare(panel.agendaDate, "2024-03-01");
+        compare(panel.firstDate, first);
+        compare(panel.lastDate, last);
+        const list = findChild(panel, "calendarDayEvents");
+        const status = findChild(panel, "calendarAgendaStatus");
+        compare(status.text, "No events on this day");
+        const start = new Date(2024, 1, 29, 23, 30);
+        const end = new Date(2024, 2, 1, 1, 0);
+        panel.events = [
+            {title: "Holiday", allDay: true, start: "2024-03-01", end: "2024-03-02"},
+            {title: "<b>Late shift</b>", allDay: false, start: start.toISOString(), end: end.toISOString()}
+        ];
+        tryCompare(list, "count", 2);
+        tryVerify(() => !!list.itemAtIndex(1));
+        compare(list.itemAtIndex(0).Accessible.name, "All day · Holiday");
+        const entry = list.itemAtIndex(1).Accessible.name;
+        verify(entry.includes("<b>Late shift</b>"));
+        verify(entry.includes(start.toLocaleDateString(panel.regionalLocale, Locale.ShortFormat)));
+        verify(entry.includes(ShellTime.formatTime(end, false)));
+        verify(!status.visible);
+        panel.agendaStatus = "partial";
+        compare(list.count, 2);
+        verify(status.visible);
+        compare(status.text, "Some events may be missing");
+        mouseClick(findChild(panel, "calendarAgendaBack"));
+        tryVerify(() => day.activeFocus);
+        compare(panel.agendaDate, "");
+        compare(panel.browsedMonth.getMonth(), 1);
+        compare(panel.selectedDate, "2024-03-01");
+
+        keyClick(Qt.Key_Return);
+        tryCompare(panel, "agendaDate", "2024-03-01");
+        tryVerify(() => findChild(panel, "calendarAgendaBack").activeFocus);
+        keyClick(Qt.Key_Tab);
+        tryVerify(() => findChild(panel, "calendarDayEvents").activeFocus);
+        const before = escapes;
+        keyClick(Qt.Key_Escape);
+        compare(escapes, before + 1);
+        panel.active = false;
+        compare(panel.agendaDate, "");
+        compare(panel.firstDate, "");
+        compare(panel.lastDate, "");
+        tryVerify(() => !findChild(panel, "calendarDayEvents"));
+    }
+
+    function test_agendaReadStates() {
+        const panel = openMonth();
+        keyClick(Qt.Key_Space);
+        tryCompare(panel, "agendaDate", "2024-02-29");
+        const status = findChild(panel, "calendarAgendaStatus");
+        const list = findChild(panel, "calendarDayEvents");
+        panel.events = [{title: "Old event", allDay: true, start: "2024-02-29", end: "2024-03-01"}];
+        for (const [state, expected] of [["loading", "Loading events…"], ["no-calendars", "No calendars selected"],
+                                          ["no-source", "No local calendar yet"],
+                                          ["unavailable", "Calendar unavailable"]]) {
+            panel.agendaStatus = state;
+            compare(status.text, expected);
+            compare(list.count, 0);
+        }
+        const before = escapes;
+        keyClick(Qt.Key_Escape);
+        compare(escapes, before + 1);
+        mouseClick(findChild(panel, "calendarAgendaBack"));
+        const monthStatus = findChild(panel, "calendarMonthStatus");
+        tryVerify(() => monthStatus.visible);
+        compare(monthStatus.text, "Calendar unavailable");
+        panel.agendaStatus = "partial";
+        compare(monthStatus.text, "Some event dots may be missing");
+        panel.agendaStatus = "ready";
+        verify(!monthStatus.visible);
     }
 
     function test_weekStartAndFocusThroughAnimation() {

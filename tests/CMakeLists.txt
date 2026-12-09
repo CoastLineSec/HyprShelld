@@ -80,6 +80,11 @@ target_link_libraries(hyprshelld-session-lock-state-test PRIVATE
 add_test(NAME session-lock-state COMMAND hyprshelld-session-lock-state-test)
 set_tests_properties(session-lock-state PROPERTIES TIMEOUT 15)
 
+qt_add_executable(hyprshelld-bar-agenda-reader-test bar_agenda_reader_test.cpp)
+target_link_libraries(hyprshelld-bar-agenda-reader-test PRIVATE hyprshelld-client Qt6::Test)
+add_test(NAME bar-agenda-reader COMMAND hyprshelld-bar-agenda-reader-test)
+set_tests_properties(bar-agenda-reader PROPERTIES TIMEOUT 20)
+
 qt_add_executable(hyprshelld-lock-presentation-test lock_presentation_test.cpp)
 pkg_check_modules(Fontconfig REQUIRED IMPORTED_TARGET fontconfig)
 qt_add_executable(hyprshelld-appearance-identity-test
@@ -876,6 +881,15 @@ add_test(NAME calendar-eds-isolated COMMAND "$<TARGET_FILE:Python3::Interpreter>
     "${CMAKE_CURRENT_SOURCE_DIR}/calendar_isolated_test.py"
     "$<TARGET_FILE:hyprshelld-calendar-event-test>")
 set_tests_properties(calendar-eds-isolated PROPERTIES TIMEOUT 180 LABELS "calendar;integration")
+qt_add_executable(hyprshelld-calendar-agenda-test calendar_agenda_test.cpp)
+target_compile_definitions(hyprshelld-calendar-agenda-test PRIVATE
+    AGENDA_EXECUTABLE="$<TARGET_FILE:hyprshelld-agenda-read>")
+target_link_libraries(hyprshelld-calendar-agenda-test PRIVATE hyprshelld-calendar Qt6::Test PkgConfig::CALENDAR_EDS)
+add_dependencies(hyprshelld-calendar-agenda-test hyprshelld-agenda-read)
+add_test(NAME calendar-agenda-isolated COMMAND "$<TARGET_FILE:Python3::Interpreter>"
+    "${CMAKE_CURRENT_SOURCE_DIR}/calendar_isolated_test.py"
+    "$<TARGET_FILE:hyprshelld-calendar-agenda-test>" visibleLocalSource)
+set_tests_properties(calendar-agenda-isolated PROPERTIES TIMEOUT 90 LABELS "calendar;integration")
 add_test(NAME calendard-manifest-schema COMMAND "$<TARGET_FILE:Python3::Interpreter>"
     "${CMAKE_CURRENT_SOURCE_DIR}/calendard_manifest_schema_test.py")
 

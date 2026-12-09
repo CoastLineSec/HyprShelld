@@ -84,17 +84,27 @@ apply to every clock.
 ## Browse the month from the bar
 
 Click a clock set to **Calendar** to open the current month on that display.
-Today has an outline, and the selected date has a filled background. Select a
-day or move by one day with the left and right arrows, or one week with the up
-and down arrows. Use the month arrows or Page Up and Page Down to browse across
-months and years. Choose **Today** or press **T** to return to the current date.
+Today has an outline, the selected date has a filled background, and a dot
+under a date marks a local event. Use the arrow keys to move between dates.
+Use the month arrows or Page Up and Page Down to browse across months and years.
+Choose **Today** or press **T** to return to the current date.
 
-Press Escape or click the clock again to close the calendar. **Time settings**
-opens the shared clock preferences. The first weekday follows Calendard’s
-**First day of the week** preference, which defaults to your region. You can
-browse dates offline and with Calendard disabled. Opening the month leaves the
-full application closed. For scheduled events, open Calendard from the
-application menu. [Calendard guide](calendard.md)
+Click a day or press Enter on it to read its agenda in the popout. All-day
+events appear first, followed by timed events in your desktop time format.
+Choose **Back** to return to the month you were browsing with the same day
+selected. Press Escape or click the clock again to close the popout.
+
+The agenda can read the local HyprShelld calendar even with Calendard closed
+or disabled, and whichever calendar app you use by default. To hide local
+events for one clock, turn off **Show local calendar events** in that clock’s
+**Configure** dialog. Month navigation still works. **No events on this day**
+means the day was checked. **No calendars selected** means local events are
+hidden. **No local calendar yet** means the local calendar has not been created.
+**Calendar unavailable** means the read failed. Reopening the day refreshes its events.
+
+**Time settings** opens the shared clock preferences. The first weekday follows
+Calendard’s **First day of the week** preference, which defaults to your region.
+Open your calendar application to manage events. [Calendard guide](calendard.md)
 
 To turn off every Date & Time entry together, use **Settings → Components →
 Bar Widgets → Date & Time**. Their preferences, positions and individual

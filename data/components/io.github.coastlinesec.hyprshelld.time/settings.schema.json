@@ -103,6 +103,17 @@
         {"value": "calendar", "label": "Calendar"},
         {"value": "time-settings", "label": "Time settings"}
       ]
+    },
+    {
+      "key": "showLocalEvents",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Show local calendar events",
+      "description": "Mark days and show events from your local HyprShelld calendar.",
+      "group": "behavior",
+      "order": 50,
+      "default": true,
+      "visibleWhen": {"key": "clickAction", "equals": "calendar"}
     }
   ]
 }

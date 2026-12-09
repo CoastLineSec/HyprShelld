@@ -83,6 +83,12 @@ private slots:
             actionSettings.insert(QStringLiteral("emphasis"), emphasis);
             QVERIFY(makeSurfacePlanArtifact(plan));
         }
+        actionSettings.insert(QStringLiteral("showLocalEvents"), false);
+        QVERIFY(makeSurfacePlanArtifact(plan));
+        actionSettings.insert(QStringLiteral("showLocalEvents"), QStringLiteral("true"));
+        QVERIFY(!makeSurfacePlanArtifact(plan));
+        actionSettings.remove(QStringLiteral("showLocalEvents"));
+        QVERIFY(makeSurfacePlanArtifact(plan));  // Clock layout before local agendas.
         const auto configured = actionSettings;
         for (const auto &key : {QStringLiteral("layout"), QStringLiteral("order"),
                                 QStringLiteral("emphasis"), QStringLiteral("clickAction")}) {

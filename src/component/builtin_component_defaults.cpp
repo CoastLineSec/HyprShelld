@@ -41,6 +41,7 @@ QJsonObject timeDefaultSettings()
         {QStringLiteral("dateStyle"), QStringLiteral("short")},
         {QStringLiteral("customDateFormat"), QStringLiteral("yyyy-MM-dd")},
         {QStringLiteral("clickAction"), QStringLiteral("calendar")},
+        {QStringLiteral("showLocalEvents"), true},
     };
 }
 
@@ -77,6 +78,11 @@ bool isValidTimeSettings(const QJsonObject &settings)
             return false;
         }
         keys.append({QStringLiteral("layout"), QStringLiteral("order"), QStringLiteral("emphasis")});
+    }
+    if (settings.contains(QStringLiteral("showLocalEvents"))) {
+        if (!settings.value(QStringLiteral("showLocalEvents")).isBool() || !settings.contains(QStringLiteral("layout")))
+            return false;
+        keys.append(QStringLiteral("showLocalEvents"));
     }
     if (!hasExactKeys(settings, keys))
         return false;
