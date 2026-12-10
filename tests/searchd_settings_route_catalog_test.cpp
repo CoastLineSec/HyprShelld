@@ -456,7 +456,8 @@ private slots:
 
     for (const auto *keyword : {"clock", "12 hour", "24 hour", "AM PM",
                                "leading zero", "regional time", "hour format",
-                               "seconds", "show seconds"}) {
+                               "seconds", "show seconds", "time zone", "timezone",
+                               "automatic time zone", "daylight saving", "world map"}) {
       const auto result = catalog.query(QString::fromLatin1(keyword), 10);
       QCOMPARE(result.status, SettingsRouteQueryStatus::Ready);
       QVERIFY2(!result.matches.isEmpty(), keyword);

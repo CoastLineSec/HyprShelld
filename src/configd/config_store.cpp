@@ -22,7 +22,8 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 36;
+constexpr auto formatVersion = 37;
+constexpr auto standaloneBarVisibilityFormatVersion = 36;
 constexpr auto standaloneBarAutoHideFormatVersion = 35;
 constexpr auto fourEdgePanelFormatVersion = 34;
 constexpr auto standaloneDockEdgeFormatVersion = 33;
@@ -242,6 +243,7 @@ QByteArray serialize(
   object.insert(QStringLiteral("timeLeadingZero"), state.timeLeadingZero);
   object.insert(QStringLiteral("timeShowPeriod"), state.timeShowPeriod);
   object.insert(QStringLiteral("timeShowSeconds"), state.timeShowSeconds);
+  object.insert(QStringLiteral("automaticTimeZone"), state.automaticTimeZone);
   object.insert(QStringLiteral("fontFamily"), state.fontFamily);
   object.insert(QStringLiteral("iconTheme"), state.iconTheme);
   object.insert(QStringLiteral("lockLogin"), lockLoginConfigToObject(state.lockLogin));
@@ -670,7 +672,8 @@ ReadResult readSnapshot(const QString &path) {
       version != dockIconSizeFormatVersion && version != dockItemSpacingFormatVersion &&
       version != standaloneDockOutputFormatVersion && version != connectedFrameOutputFormatVersion &&
       version != standaloneDockEdgeFormatVersion && version != fourEdgePanelFormatVersion &&
-      version != standaloneBarAutoHideFormatVersion && version != formatVersion) {
+      version != standaloneBarAutoHideFormatVersion &&
+      version != standaloneBarVisibilityFormatVersion && version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -738,6 +741,13 @@ ReadResult readSnapshot(const QString &path) {
     state.fontFamily = font.toString();
     state.iconTheme = icons.toString();
     state.lockLogin = *parsedLayout;
+  }
+  if (version >= formatVersion) {
+    const auto automatic = object.value(QStringLiteral("automaticTimeZone"));
+    if (!automatic.isBool())
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid automatic time zone preference in %1").arg(path)};
+    state.automaticTimeZone = automatic.toBool();
   }
   if (version >= idleLockFormatVersion) {
     const auto idle = object.value(QStringLiteral("idleLock"));
@@ -865,7 +875,7 @@ ReadResult readSnapshot(const QString &path) {
     state.connectedFrameDockEdge = object.value(QStringLiteral("connectedFrameDockEdge")).toString();
     state.dockVisibilityMode = object.value(QStringLiteral("dockVisibilityMode")).toString();
   }
-  if (version >= formatVersion) {
+  if (version >= standaloneBarVisibilityFormatVersion) {
     state.standaloneBarVisibilityMode = object.value(QStringLiteral("standaloneBarVisibilityMode")).toString();
   } else if (version == standaloneBarAutoHideFormatVersion) {
     const auto autoHide = object.value(QStringLiteral("standaloneBarAutoHide"));

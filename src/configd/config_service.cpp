@@ -3,6 +3,7 @@
 #include "lock_login/presentation.h"
 
 #include "appearance_schedule.h"
+#include "automatic_time_zone.h"
 #include "config/appearance_mode.h"
 #include "config/config_values.h"
 #include "config/dock_pin.h"
@@ -407,11 +408,18 @@ void ConfigService::authorizeLegacyWorkspaceRetirement() {
 }
 
 void ConfigService::attachAppearanceRuntime(GeoClueClient *geoClue,
-                                            HyprsunsetController *hyprsunset) {
+                                            HyprsunsetController *hyprsunset,
+                                            AutomaticTimeZone *timeZone) {
   if (geoClue_ || hyprsunset_) {
     return;
   }
   geoClue_ = geoClue;
+  automaticTimeZone_ = timeZone;
+  if (automaticTimeZone_) {
+    connect(automaticTimeZone_, &AutomaticTimeZone::changed,
+            this, &ConfigService::TimeZoneStatusChanged);
+    automaticTimeZone_->setEnabled(state_.automaticTimeZone);
+  }
   hyprsunset_ = hyprsunset;
   if (geoClue_) {
     connect(geoClue_, &GeoClueClient::changed, this,
@@ -840,6 +848,46 @@ qulonglong ConfigService::setTimePreferences(const QString &hourCycle, const QSt
   const auto previous = state_;
   state_ = std::move(next);
   publishChange(previous);
+  return state_.revision;
+}
+
+QVariantMap ConfigService::GetTimeZoneStatus() {
+  if (automaticTimeZone_)
+    return automaticTimeZone_->snapshot();
+  return {{"enabled", state_.automaticTimeZone},
+          {"status", state_.automaticTimeZone ? "unavailable" : "off"},
+          {"zone", QString{}}, {"hasLocation", false}};
+}
+
+qulonglong ConfigService::SetAutomaticTimeZone(bool enabled) {
+  if (enabled == state_.automaticTimeZone)
+    return state_.revision;
+  if (automaticTimeZone_ && automaticTimeZone_->applying()) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.TimeZoneBusy"),
+                QStringLiteral("A system time zone change is still in progress"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.automaticTimeZone = enabled;
+  persistSharedPreferences(std::move(next));
+  // A failed preference write must never start location tracking.
+  if (state_.automaticTimeZone == enabled) {
+    if (automaticTimeZone_)
+      automaticTimeZone_->setEnabled(enabled);
+    else
+      emit TimeZoneStatusChanged();
+    reconcileRuntime();
+  }
+  return state_.revision;
+}
+
+qulonglong ConfigService::RetryAutomaticTimeZone() {
+  if (!state_.automaticTimeZone || !automaticTimeZone_) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.LocationUnavailable"),
+                QStringLiteral("Automatic time zones are not enabled"));
+    return state_.revision;
+  }
+  automaticTimeZone_->retry();
   return state_.revision;
 }
 
@@ -1609,7 +1657,7 @@ void ConfigService::reconcileRuntime() {
   // immediately without first enabling the filter.
   const auto nightLightScheduleActive = state_.nightLight.automatic;
 
-  const auto locationNeeded = geoClueNeeded();
+  const auto locationNeeded = geoClueNeeded() || state_.automaticTimeZone;
   if (geoClue_) {
     if (locationNeeded) {
       geoClue_->start();

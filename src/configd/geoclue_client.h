@@ -32,10 +32,13 @@ public:
   [[nodiscard]] bool available() const;
   [[nodiscard]] double latitude() const;
   [[nodiscard]] double longitude() const;
+  [[nodiscard]] double accuracyMeters() const { return accuracyMeters_; }
+  [[nodiscard]] qint64 timestampMs() const { return timestampMs_; }
   [[nodiscard]] QString status() const;
 
   void start();
   void retry();
+  void refreshLocation();
   void stop();
 
 signals:
@@ -72,6 +75,7 @@ private:
   QDBusObjectPath clientPath_;
   quint64 generation_ = 0;
   quint64 serviceEpoch_ = 0;
+  quint64 reading_ = 0;
   int attempts_ = 0;
   bool requested_ = false;
   bool attemptInFlight_ = false;
@@ -81,6 +85,8 @@ private:
   bool available_ = false;
   double latitude_ = 0.0;
   double longitude_ = 0.0;
+  double accuracyMeters_ = -1;
+  qint64 timestampMs_ = 0;
   QString status_ = QStringLiteral("idle");
 };
 

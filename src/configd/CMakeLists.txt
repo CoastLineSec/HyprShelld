@@ -1,8 +1,18 @@
+qt_add_library(hyprshelld-time-zones STATIC time_zone_resolver.cpp time_zone_resolver.h)
+target_include_directories(hyprshelld-time-zones PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-time-zones PUBLIC Qt6::Core)
+qt_add_resources(hyprshelld-time-zones time_zone_boundaries
+    PREFIX "/timezones"
+    BASE "${PROJECT_SOURCE_DIR}/data/timezones"
+    FILES "${PROJECT_SOURCE_DIR}/data/timezones/land.bin")
+
 qt_add_library(
     hyprshelld-configd-core
     STATIC
         appearance_schedule.cpp
         appearance_schedule.h
+        automatic_time_zone.cpp
+        automatic_time_zone.h
         component_catalog_client.cpp
         component_catalog_client.h
         component_config_service.cpp
@@ -39,6 +49,7 @@ target_link_libraries(
     PUBLIC
         Qt6::Core
         Qt6::DBus
+        hyprshelld-time-zones
         hyprshelld-application-gate
         hyprshelld-component-core
         hyprshelld-color-core

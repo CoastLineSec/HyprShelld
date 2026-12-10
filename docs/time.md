@@ -2,13 +2,54 @@
 
 [User guide](index.md) · [Bar](bar.md)
 
-Use **Settings → Time** for shared clock formatting, including **Show seconds**. The shared format applies to the bar, appearance and Night Light
+Open **Settings → Time** to choose the computer's time zone and how HyprShelld
+displays time. The shared format applies to the bar, appearance and Night Light
 schedules, wallpaper rotation, and human-readable status timestamps. The same
 format and seconds choice are used by the bar, your next lock screen, and the
 login appearance draft. If you enable
 [login appearance sharing](lock-login.md#share-a-saved-appearance), the public
 login copy receives those saved choices too; manually shared copies change
 only when you publish again.
+
+## Choose a time zone
+
+The map shows a representative city for the current zone when one is available.
+The card shows its local time, date, UTC offset and daylight-saving status.
+The installed time-zone rules take care of seasonal changes.
+
+1. Select a place on the map or search for a city, country, zone name,
+   identifier such as `America/Detroit`, or offset such as `UTC+05:45`.
+   Use the arrow keys and Enter to preview a search result.
+2. Check the **Time zone preview**. A point near a border or at sea may
+   suggest the nearest city. Check the identifier before accepting it.
+   Browsing and **Cancel** leave the computer's time zone alone.
+3. Choose **Apply time zone** to change local time for everyone on this
+   computer. Authenticate if prompted. Applying a manual choice turns off
+   automatic selection first. If authorization is canceled or denied,
+   automatic selection stays off.
+
+Manual selection works offline without location permission. A zone change
+leaves clock synchronization, the underlying UTC time and regional formatting
+alone. **Reset time preferences** only resets display choices.
+
+## Use your location
+
+**Set time zone automatically** starts off. Turn it on and allow GeoClue
+to use your location. GeoClue may use network services. HyprShelld looks up
+the zone [offline](../data/timezones/README.md) and saves only the on/off
+choice for this feature. The pin marks the approximate location, rounded to
+a tenth of a degree. It stays in place while you preview another zone.
+
+HyprShelld checks the location even when Settings is closed. It keeps the
+existing zone if the reading is 15 minutes old, has an accuracy radius over
+20 km, or could cover more than one zone. If location permission was denied,
+allow access and choose **Try again**.
+
+Automatic changes use the system's existing permissions. When authorization
+is needed, review the proposed zone and choose **Approve detected zone**.
+HyprShelld never opens an authentication prompt in the background. Turn off
+automatic selection to stop using location for time zones. Appearance and
+Night Light keep their own location choices.
 
 ## Choose your time format
 

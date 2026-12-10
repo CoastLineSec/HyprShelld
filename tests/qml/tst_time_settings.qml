@@ -312,6 +312,12 @@ TestCase {
         verify(findChild(page, "timePreferencesPreview").text.length > 0);
     }
 
+    function showDisplayPreferences(page) {
+        const view = findChild(page, "timeSettingsScroll").contentItem;
+        view.contentY = Math.max(0, view.contentHeight - view.height);
+        waitForRendering(page);
+    }
+
     function test_allTimeSettingsHaveOneDestination() {
         const window = createTemporaryObject(pageComponent, testCase);
         const page = window.page;
@@ -359,6 +365,7 @@ TestCase {
         waitForRendering(page);
         verify(leading.visible && leading.enabled);
         verify(period.visible && period.enabled);
+        showDisplayPreferences(page);
         mouseClick(leading);
         compare(preferences.timeLeadingZero, true);
         compare(Array.from(requestSpy.signalArguments[0]), ["12h", "en-US", true, true]);
@@ -399,6 +406,7 @@ TestCase {
             preferences.timeShowSeconds = false;
         });
         waitForRendering(card);
+        showDisplayPreferences(card);
         mouseClick(findChild(card, "timePreferencesReset"));
         compare(resetSpy.count, 1);
         compare(card.showSeconds, false);
@@ -450,6 +458,7 @@ TestCase {
         requestSpy.target = page;
         page.preferencesRequested.connect(() => { page.busy = true; });
         waitForRendering(page);
+        showDisplayPreferences(page);
         mouseClick(leading);
         compare(requestSpy.count, 1);
         compare(leading.checked, false);
@@ -535,6 +544,7 @@ TestCase {
         page.secondsRequested.connect(seconds => { preferences.timeShowSeconds = seconds; });
         waitForRendering(page);
         compare(preview.text, ShellTime.formatTime(clock.now, false));
+        showDisplayPreferences(page);
         mouseClick(findChild(page, "timeWidgetShowSeconds"));
         compare(page.showSeconds, true);
         compare(clock.seconds, true);
@@ -587,6 +597,7 @@ TestCase {
         });
         resetSpy.target = page;
         waitForRendering(page);
+        showDisplayPreferences(page);
         mouseClick(findChild(page, "timePreferencesReset"));
         compare(resetSpy.count, 1);
         compare(page.showSeconds, true);

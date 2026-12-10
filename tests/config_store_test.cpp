@@ -28,7 +28,7 @@ using HyprShelld::SearchFilesystemRoots;
 
 namespace {
 
-constexpr int currentConfigFormatVersion = 36;
+constexpr int currentConfigFormatVersion = 37;
 
 QByteArray futureSnapshot() {
   const QJsonObject snapshot{
@@ -148,6 +148,28 @@ private slots:
     const auto canonical = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
     QCOMPARE(canonical.value(QStringLiteral("formatVersion")).toInt(), currentConfigFormatVersion);
     QCOMPARE(canonical.value(QStringLiteral("frameInnerRadius")), QJsonValue(23));
+    QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+  }
+
+  void oldProfilesNeverEnableAutomaticTimeZones() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    const auto fresh = store.load();
+    QVERIFY(fresh.success);
+    QVERIFY(!fresh.state.automaticTimeZone);
+    auto old = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    old.insert("formatVersion", 36);
+    old.insert("automaticTimeZone", true);
+    old.insert("standaloneBarVisibilityMode", "auto-hide");
+    QVERIFY(writeFile(paths.activeFile, QJsonDocument(old).toJson()));
+    const auto migrated = store.load();
+    QVERIFY2(migrated.success, qPrintable(migrated.error));
+    QVERIFY(!migrated.state.automaticTimeZone);
+    QCOMPARE(migrated.state.standaloneBarVisibilityMode, QStringLiteral("auto-hide"));
+    const auto current = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    QCOMPARE(current.value("automaticTimeZone"), QJsonValue(false));
+    QCOMPARE(current.value("formatVersion").toInt(), currentConfigFormatVersion);
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
   }
 
@@ -2171,7 +2193,8 @@ private slots:
 
     const auto object =
         QJsonDocument::fromJson(readFile(paths.activeFile)).object();
-    QCOMPARE(object.size(), 47);
+    QCOMPARE(object.size(), 48);
+    QCOMPARE(object.value(QStringLiteral("automaticTimeZone")), QJsonValue(false));
     QCOMPARE(object.value(QStringLiteral("standaloneBarVisibilityMode")), QJsonValue("always"));
     QCOMPARE(object.value(QStringLiteral("standaloneDockOutput")), QJsonValue(QString()));
     QCOMPARE(object.value(QStringLiteral("standaloneDockEdge")).toString(), QStringLiteral("bottom"));

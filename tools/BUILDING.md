@@ -57,8 +57,11 @@ The build and checks require:
   schemas, independent number-serialization checks, generated Lua, and desktop
   entry validation.
 
-GeoClue (`geoclue`) is optional for permission-aware current-location schedules.
-Fixed-time schedules and manually entered coordinates do not require it.
+System time zones use `tzdata`, systemd's `org.freedesktop.timedate1` service
+and Polkit. A graphical authentication agent such as `hyprpolkitagent` can
+handle interactive authorization. GeoClue (`geoclue`) is optional for automatic
+time zones and location-based schedules. The [offline boundary data](../data/timezones/README.md)
+is included in the source tree. Normal builds need no map download.
 WirePlumber (`wireplumber`, including `wpctl`) is optional for lock-screen
 volume controls in an existing PipeWire user session.
 Proton Email and Files use optional official companions at runtime. Arch's

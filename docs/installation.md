@@ -40,8 +40,11 @@ Native search libraries are required even when file indexing is
 off. Build and check dependencies are listed in the recipe and
 [source build guide](../tools/BUILDING.md#requirements).
 
-GeoClue is optional for permission-aware current-location schedules. Fixed-time
-schedules and manually entered coordinates do not need it.
+The [time zone picker](time.md#choose-a-time-zone) uses the installed
+`tzdata` rules and systemd's time service. Run a desktop Polkit agent such
+as `hyprpolkitagent` if a change requires authentication. GeoClue is optional
+for automatic time zones and location-based schedules. Manual zone selection,
+fixed-time schedules and manually entered coordinates work without GeoClue.
 
 Online Accounts requires `libsecret`, OpenSSL and Evolution Data Server's Camel
 library for its bounded IMAP/SMTP authentication checks. When connecting an

@@ -123,6 +123,10 @@ qt_add_qml_module(
         wallpaper_library.h
         shell_runtime_status.cpp
         shell_runtime_status.h
+        system_time_zone.cpp
+        system_time_zone.h
+        time_zone_catalog.cpp
+        time_zone_catalog.h
         ${HYPRSHELLD_COORDINATOR_CLIENT_PROXY_SOURCES}
         ${HYPRSHELLD_CONFIG_CLIENT_PROXY_SOURCES}
         ${HYPRSHELLD_SEARCH_CLIENT_PROXY_SOURCES}
@@ -171,6 +175,7 @@ target_link_libraries(
     PRIVATE
         hyprshelld-lock-notify-protocol
         hyprshelld-calendar-app-preference
+        hyprshelld-time-zones
         Qt6::Concurrent
         PkgConfig::CalendarAppGio
         Qt6::WaylandClient

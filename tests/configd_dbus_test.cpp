@@ -35,7 +35,7 @@
 
 namespace {
 
-constexpr int expectedSnapshotVersion = 36;
+constexpr int expectedSnapshotVersion = 37;
 const QString busName = QStringLiteral("org.hyprshelld.Config1");
 const QString startupBusName = QStringLiteral("org.hyprshelld.Config1.Startup");
 const QString objectPath = QStringLiteral("/org/hyprshelld/Config1");
@@ -761,7 +761,8 @@ private slots:
     QVERIFY(!bytesSeenAtSignal_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.size(), 47);
+    QCOMPARE(persisted.size(), 48);
+    QCOMPARE(persisted.value(QStringLiteral("automaticTimeZone")), QJsonValue(false));
     QCOMPARE(persisted.value(QStringLiteral("standaloneBarVisibilityMode")), QJsonValue("always"));
     QCOMPARE(persisted.value(QStringLiteral("standaloneDockOutput")), QJsonValue(QString()));
     QCOMPARE(persisted.value(QStringLiteral("standaloneDockEdge")).toString(), QStringLiteral("bottom"));
@@ -1791,6 +1792,47 @@ private slots:
     QCOMPARE(proxy.shellInnerSpacing(), 32U);
     QCOMPARE(proxy.shellOuterSpacing(), 0U);
     QCOMPARE(proxy.syncHyprlandWindowSpacing(), true);
+  }
+
+  void automaticTimeZoneHasIndependentConsentAndNoBroadcastLocation() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+    QSignalSpy changed(&proxy, &OrgHyprshelldConfig1Interface::TimeZoneStatusChanged);
+    auto initial = proxy.GetTimeZoneStatus();
+    initial.waitForFinished();
+    QVERIFY2(!initial.isError(), qPrintable(initial.error().message()));
+    QCOMPARE(initial.value().value("status").toString(), "off");
+    QVERIFY(!initial.value().value("enabled").toBool());
+    QVERIFY(!initial.value().contains("latitude"));
+    const auto original = proxy.revision();
+    auto retry = proxy.RetryAutomaticTimeZone();
+    retry.waitForFinished();
+    QVERIFY(retry.isError());
+    QCOMPARE(proxy.revision(), original);
+    auto enable = proxy.SetAutomaticTimeZone(true);
+    enable.waitForFinished();
+    QVERIFY2(!enable.isError(), qPrintable(enable.error().message()));
+    QCOMPARE(enable.value(), original + 1);
+    QTRY_VERIFY(!changed.isEmpty());
+    QVERIFY(changed.first().isEmpty());
+    auto reset = proxy.ResetTimePreferences();
+    reset.waitForFinished();
+    QVERIFY(!reset.isError());
+    auto enabled = proxy.GetTimeZoneStatus();
+    enabled.waitForFinished();
+    QVERIFY(enabled.value().value("enabled").toBool());
+    const auto saved = QJsonDocument::fromJson(readFile(activeFile_)).object();
+    QCOMPARE(saved.value("automaticTimeZone"), QJsonValue(true));
+    QVERIFY(!saved.contains("detectedTimeZone"));
+    auto disable = proxy.SetAutomaticTimeZone(false);
+    disable.waitForFinished();
+    QVERIFY2(!disable.isError(), qPrintable(disable.error().message()));
+    auto finalState = proxy.GetTimeZoneStatus();
+    finalState.waitForFinished();
+    QCOMPARE(finalState.value().value("status").toString(), "off");
+    QVERIFY(!finalState.value().contains("longitude"));
   }
 
   void timePreferencesAreAtomicDurableAndIndependent() {

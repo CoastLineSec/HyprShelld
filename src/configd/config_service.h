@@ -9,9 +9,11 @@
 #include <QString>
 #include <QStringList>
 #include <QTimer>
+#include <QVariantMap>
 
 namespace HyprShelld {
 
+class AutomaticTimeZone;
 class GeoClueClient;
 class HyprsunsetController;
 class DesktopAppearanceObserver;
@@ -244,11 +246,13 @@ public:
 
   void authorizeLegacyWorkspaceRetirement();
   void attachAppearanceRuntime(GeoClueClient *geoClue,
-                               HyprsunsetController *hyprsunset);
+                               HyprsunsetController *hyprsunset,
+                               AutomaticTimeZone *timeZone = nullptr);
   void attachDesktopAppearance(DesktopAppearanceObserver *observer);
 
 signals:
   void publicationInputsChanged() const;
+  void TimeZoneStatusChanged();
 
 public slots:
   qulonglong SetBarHeight(uint height);
@@ -298,6 +302,9 @@ public slots:
   qulonglong ResetAppearanceMode();
   qulonglong SetTimePreferences(const QString &hourCycle, const QString &localeName,
                                bool leadingZero, bool showPeriod);
+  QVariantMap GetTimeZoneStatus();
+  qulonglong SetAutomaticTimeZone(bool enabled);
+  qulonglong RetryAutomaticTimeZone();
   qulonglong ResetTimePreferences();
   qulonglong SetTimeShowSeconds(bool showSeconds);
   qulonglong SetSharedTypography(const QString &fontFamily, const QString &iconTheme,
@@ -398,6 +405,7 @@ private:
   QTimer legacyWorkspaceRetirementTimer_;
   QTimer automationTimer_;
   QPointer<GeoClueClient> geoClue_;
+  QPointer<AutomaticTimeZone> automaticTimeZone_;
   QPointer<HyprsunsetController> hyprsunset_;
   QPointer<DesktopAppearanceObserver> desktopAppearance_;
   QString effectiveAppearanceMode_ = QStringLiteral("dark");
