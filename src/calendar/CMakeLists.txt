@@ -12,3 +12,8 @@ target_link_libraries(hyprshelld-calendar PUBLIC Qt6::Core PRIVATE PkgConfig::CA
 qt_add_executable(hyprshelld-agenda-read agenda_read_main.cpp)
 target_link_libraries(hyprshelld-agenda-read PRIVATE hyprshelld-calendar PkgConfig::CALENDAR_EDS)
 install(TARGETS hyprshelld-agenda-read RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/hyprshelld")
+
+qt_add_executable(hyprshelld-agenda-edit agenda_edit_main.cpp)
+target_link_libraries(hyprshelld-agenda-edit PRIVATE hyprshelld-calendar hyprshelld-application-gate
+    hyprshelld-calendar-app-preference)
+install(TARGETS hyprshelld-agenda-edit RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/hyprshelld")

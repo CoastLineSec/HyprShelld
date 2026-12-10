@@ -1,6 +1,9 @@
 #include "calendar_read.h"
 #include "calendar_event.h"
 
+#include <QCryptographicHash>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QSet>
 
 namespace HyprShelld::Calendar {
@@ -14,6 +17,33 @@ bool matchesLocalSource(ESource *source) {
         && g_strcmp0(e_source_backend_get_backend_name(calendar), "local") == 0
         && !e_source_has_extension(source, E_SOURCE_EXTENSION_AUTHENTICATION)
         && !e_source_has_extension(source, E_SOURCE_EXTENSION_WEBDAV_BACKEND);
+}
+
+bool isPrivateLocalCalendar(ESource *source) {
+    if (!matchesLocalSource(source)) return false;
+    if (!e_source_has_extension(source, E_SOURCE_EXTENSION_LOCAL_BACKEND)) return true;
+    auto *local = E_SOURCE_LOCAL(e_source_get_extension(source, E_SOURCE_EXTENSION_LOCAL_BACKEND));
+    return !e_source_local_get_custom_file(local);
+}
+
+bool canCreateLocalCalendar(ESourceRegistry *registry) {
+    g_autoptr(ESource) parent = e_source_registry_ref_source(registry, "local-stub");
+    return parent && e_source_registry_check_enabled(registry, parent);
+}
+
+bool isSelectedLocalCalendar(ESourceRegistry *registry, ESource *source) {
+    return isPrivateLocalCalendar(source) && e_source_registry_check_enabled(registry, source)
+        && e_source_selectable_get_selected(E_SOURCE_SELECTABLE(e_source_get_extension(source, E_SOURCE_EXTENSION_CALENDAR)));
+}
+
+QString agendaDeleteToken(QDate day, const QVariantMap &event) {
+    if (!event.value(QStringLiteral("editable")).toBool()) return {};
+    const auto uid = event.value(QStringLiteral("uid")).toString();
+    const auto revision = event.value(QStringLiteral("revision")).toString();
+    if (uid.isEmpty() || uid.size() > 1024 || uid.contains(QChar::Null) || revision.size() != 64) return {};
+    const QJsonArray identity{day.toString(Qt::ISODate), uid, event.value(QStringLiteral("recurrenceId")).toString(), revision};
+    return QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(identity).toJson(QJsonDocument::Compact),
+                                                        QCryptographicHash::Sha256).toHex());
 }
 
 RangeRead readOccurrences(ECalClient *client, QDate start, QDate end, const QTimeZone &zone,

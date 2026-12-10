@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <QVariantList>
 
+#include <functional>
 #include <memory>
 
 namespace HyprShelld {
@@ -42,6 +43,9 @@ public:
     Q_INVOKABLE QVariantMap draftForTimes(const QVariantMap &event, QDateTime start, QDateTime end) const;
     Q_INVOKABLE void clearError();
     void setMutationsAllowed(bool allowed);
+    // Synchronous entry point for the private agenda helper. The callback
+    // verifies current desktop and component authority immediately before a write.
+    static QString applyLocalAgendaAction(const QVariantMap &action, const std::function<bool()> &authorized);
     // The application supplies only the Accounts client's validated, nonsecret
     // snapshot. Neither account credentials nor source selection come from QML.
     void setAccountSources(const QVariantList &sources);

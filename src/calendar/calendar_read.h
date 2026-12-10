@@ -11,6 +11,10 @@
 namespace HyprShelld::Calendar {
 
 bool matchesLocalSource(ESource *source);
+bool isPrivateLocalCalendar(ESource *source);
+bool canCreateLocalCalendar(ESourceRegistry *registry);
+bool isSelectedLocalCalendar(ESourceRegistry *registry, ESource *source);
+QString agendaDeleteToken(QDate day, const QVariantMap &event);
 
 enum class ReadFailure { None, Query, Series };
 struct RangeRead {

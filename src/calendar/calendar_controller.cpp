@@ -194,6 +194,8 @@ struct CalendarController::Request {
     QVariantList sources;
     quint64 sourcesGeneration;
     bool accountsAvailable;
+    std::function<bool()> agendaAuthority = {};
+    QString agendaCreateUid = {};
 };
 struct CalendarController::Result {
     int operation = Read;
@@ -251,6 +253,63 @@ CalendarController::~CalendarController() {
     m_thread.quit();
     m_thread.wait();
     if (!m_initialized) delete m_worker;
+}
+
+QString CalendarController::applyLocalAgendaAction(const QVariantMap &action, const std::function<bool()> &authorized) {
+    const auto dayText = action.value(QStringLiteral("day")).toString();
+    const auto day = QDate::fromString(dayText, Qt::ISODate);
+    if (!day.isValid() || day.year() < 1900 || day.toString(Qt::ISODate) != dayText)
+        return QStringLiteral("Select a valid calendar day.");
+
+    WorkerState state;
+    Cancellation cancellation;
+    Request request{Read, {}, day, day.addDays(1), QTimeZone::systemTimeZone(), {localDescriptor()}, 0, false, authorized, {}};
+    const auto operation = action.value(QStringLiteral("operation")).toString();
+    const auto denied = QStringLiteral("Calendard must be enabled and selected as your default calendar to change events here.");
+    if (!authorized || !authorized()) return denied;
+
+    if (operation == QStringLiteral("add")) {
+        const auto id = action.value(QStringLiteral("requestId")).toString();
+        const auto uuid = QUuid(id);
+        if (uuid.isNull() || uuid.toString(QUuid::WithoutBraces) != id)
+            return QStringLiteral("Open a new event draft before saving.");
+        const auto allDay = action.value(QStringLiteral("allDay"));
+        if (allDay.toBool() && day == QDate(9999, 12, 31))
+            return QStringLiteral("An all-day event must end by December 31, 9999. Choose an earlier day or enter start and end times.");
+        request.operation = Save;
+        request.agendaCreateUid = QStringLiteral("hyprshelld-agenda-") + id;
+        request.draft = {{"sourceId", QString::fromLatin1(Calendar::LocalSourceUid)}, {"title", action.value("title")},
+            {"location", QString()}, {"notes", QString()}, {"allDay", allDay}, {"startDate", dayText},
+            {"endDate", allDay.toBool() ? day.addDays(1).toString(Qt::ISODate) : dayText},
+            {"startTime", action.value("startTime")}, {"endTime", action.value("endTime")},
+            {"timeZone", QString::fromUtf8(request.zone.id())}};
+        QString error;
+        // An invalid draft should never provision a first-use source.
+        auto validation = owned(Calendar::buildEvent(request.draft, nullptr, request.zone, &error));
+        if (!validation) return error;
+    } else if (operation == QStringLiteral("delete")) {
+        const auto token = action.value(QStringLiteral("token")).toString();
+        const auto scope = action.value(QStringLiteral("scope")).toString();
+        if (token.size() != 64 || (scope != QStringLiteral("occurrence") && scope != QStringLiteral("series")))
+            return QStringLiteral("Choose the event and confirm which occurrences to delete.");
+        const auto snapshot = execute(request, &cancellation, &state);
+        if (!snapshot.readSources.contains(QString::fromLatin1(Calendar::LocalSourceUid)))
+            return snapshot.error.isEmpty() ? QStringLiteral("Refresh the day before deleting.") : snapshot.error;
+        for (const auto &row : snapshot.events) {
+            const auto event = row.toMap();
+            if (Calendar::agendaDeleteToken(day, event) == token) {
+                if (!event.value(QStringLiteral("recurring")).toBool() && scope != QStringLiteral("series"))
+                    return QStringLiteral("Select the event again before deleting.");
+                request.draft = event;
+                break;
+            }
+        }
+        if (request.draft.isEmpty()) return QStringLiteral("This event changed or is no longer editable. Refresh the day and select it again.");
+        request.draft.insert(QStringLiteral("editScope"), scope);
+        request.operation = Remove;
+    } else return QStringLiteral("Unknown calendar action.");
+    const auto result = execute(request, &cancellation, &state);
+    return result.mutated ? QString{} : (result.error.isEmpty() ? QStringLiteral("The calendar change could not be confirmed.") : result.error);
 }
 
 void CalendarController::initialize() {
@@ -534,7 +593,17 @@ CalendarController::Result CalendarController::execute(const Request &request, C
         };
         state->dispatch();
         auto source = owned(e_source_registry_ref_source(state->registry.get(), sourceId.toUtf8().constData()));
-        if (!source && local) {
+        if (!source && local && request.agendaAuthority && request.operation == Save) {
+            if (!request.agendaAuthority()) {
+                fail(QStringLiteral("The default calendar changed. Refresh before adding the event.")); continue;
+            }
+            state->dispatch();
+            source = owned(e_source_registry_ref_source(state->registry.get(), Calendar::LocalSourceUid));
+            if (!source && !Calendar::canCreateLocalCalendar(state->registry.get())) {
+                fail(QStringLiteral("The local calendar is unavailable. Refresh before adding the event.")); continue;
+            }
+        }
+        if (!source && local && (!request.agendaAuthority || request.operation == Save)) {
             source = owned(e_source_new_with_uid(Calendar::LocalSourceUid, state->context, &error));
             if (!source) { fail(operationError(error, mutation)); continue; }
             e_source_set_parent(source.get(), "local-stub");
@@ -549,6 +618,10 @@ CalendarController::Result CalendarController::execute(const Request &request, C
             }
         }
         if (!source) { fail(QStringLiteral("This calendar is unavailable. Its downloaded events have been kept.")); continue; }
+        if (request.agendaAuthority && !Calendar::isSelectedLocalCalendar(state->registry.get(), source.get())) {
+            fail(QStringLiteral("The local calendar is hidden, disabled or unavailable. Refresh before changing events."));
+            continue;
+        }
         if (!sourceMatches(source.get(), descriptor)) {
             row.insert(QStringLiteral("status"), QStringLiteral("source-changed"));
             fail(QStringLiteral("This calendar no longer matches its saved source or the managed backend is unavailable. It was not changed."));
@@ -655,10 +728,38 @@ CalendarController::Result CalendarController::execute(const Request &request, C
                 fail(QStringLiteral("The calendar changed while saving. Your draft has been kept; refresh before trying again."));
                 continue;
             }
+            const auto agendaWriteAllowed = [&] {
+                if (!request.agendaAuthority) return true;
+                // The user can change the default or hide this source while we are
+                // reading the series. Use the current registry object for the write.
+                if (!request.agendaAuthority()) return false;
+                state->dispatch();
+                auto current = owned(e_source_registry_ref_source(state->registry.get(), Calendar::LocalSourceUid));
+                return Calendar::isSelectedLocalCalendar(state->registry.get(), current.get())
+                    && !e_client_is_readonly(E_CLIENT(client.get()));
+            };
             if (request.operation == Remove) {
                 const auto projected = Calendar::projectEvent(original.get(), request.zone);
                 if (!projected.error.isEmpty() || !projected.event.value(QStringLiteral("editable")).toBool()) {
                     fail(QStringLiteral("This event cannot be deleted in this version.")); continue;
+                }
+                if (!agendaWriteAllowed()) {
+                    fail(QStringLiteral("The local calendar or default application changed. Refresh before deleting.")); continue;
+                }
+                if (request.agendaAuthority) {
+                    // Checking the current application preference can require several
+                    // bus round trips. Re-read the complete series after that check.
+                    GSList *latest = nullptr;
+                    if (!e_cal_client_get_objects_for_uid_sync(client.get(), uid.toUtf8().constData(), &latest, cancellation->value, &error)) {
+                        fail(operationError(error, true)); continue;
+                    }
+                    std::unique_ptr<GSList, decltype(freeSeries)> latestGuard(latest, freeSeries);
+                    QList<ICalComponent *> components;
+                    for (auto *item = latest; item; item = item->next)
+                        components.append(e_cal_component_get_icalcomponent(E_CAL_COMPONENT(item->data)));
+                    if (Calendar::seriesRevision(components) != request.draft.value(QStringLiteral("revision")).toString()) {
+                        fail(QStringLiteral("This event changed. Refresh the day and confirm deletion again.")); continue;
+                    }
                 }
                 const auto occurrence = recurring && scope == QStringLiteral("occurrence");
                 if (!e_cal_client_remove_object_sync(client.get(), uid.toUtf8().constData(), occurrence ? rid.toUtf8().constData() : nullptr,
@@ -695,7 +796,7 @@ CalendarController::Result CalendarController::execute(const Request &request, C
                     }
                 }
                 state->dispatch();
-                if (deny() || g_cancellable_is_cancelled(cancellation->value)) {
+                if (deny() || g_cancellable_is_cancelled(cancellation->value) || !agendaWriteAllowed()) {
                     row.insert(QStringLiteral("writable"), false);
                     fail(QStringLiteral("The calendar changed while preparing the event. Your draft has been kept; refresh before trying again.")); continue;
                 }
@@ -705,14 +806,38 @@ CalendarController::Result CalendarController::execute(const Request &request, C
                                                          cancellation->value, &error)) { fail(operationError(error, true)); continue; }
                     result.uid = uid;
                 } else {
+                    if (!request.agendaCreateUid.isEmpty())
+                        i_cal_component_set_uid(component.get(), request.agendaCreateUid.toUtf8().constData());
                     gchar *createdUid = nullptr;
                     if (!e_cal_client_create_object_sync(client.get(), component.get(), WriteFlags, &createdUid,
-                                                         cancellation->value, &error)) { fail(operationError(error, true)); continue; }
-                    result.uid = QString::fromUtf8(createdUid);
+                                                         cancellation->value, &error)) {
+                        if (request.agendaCreateUid.isEmpty()
+                            || !g_error_matches(error, E_CAL_CLIENT_ERROR, E_CAL_CLIENT_ERROR_OBJECT_ID_ALREADY_EXISTS)) {
+                            fail(operationError(error, true)); continue;
+                        }
+                        // A timeout may have hidden a successful earlier create. The
+                        // same draft reuses its UID; a changed event is never overwritten.
+                        g_clear_error(&error);
+                        g_autoptr(ICalComponent) saved = nullptr;
+                        if (!e_cal_client_get_object_sync(client.get(), request.agendaCreateUid.toUtf8().constData(), nullptr,
+                                                          &saved, cancellation->value, &error)) {
+                            fail(operationError(error, true)); continue;
+                        }
+                        const auto prior = Calendar::projectEvent(saved, request.zone).event;
+                        const auto intended = Calendar::projectEvent(component.get(), request.zone).event;
+                        bool same = !prior.isEmpty() && !intended.isEmpty();
+                        for (const auto *key : {"title", "allDay", "start", "end"})
+                            same = same && prior.value(QLatin1String(key)) == intended.value(QLatin1String(key));
+                        if (!same) {
+                            fail(QStringLiteral("This draft was already saved with different details. Refresh the day before continuing.")); continue;
+                        }
+                    }
+                    result.uid = createdUid ? QString::fromUtf8(createdUid) : request.agendaCreateUid;
                     g_free(createdUid);
                 }
             }
             result.mutated = true;
+            if (request.agendaAuthority) return result; // Bard refreshes its own range after success.
             if (!local) result.notice = QStringLiteral("The calendar service accepted the change. Upload to the provider is not confirmed; offline changes remain cached until sharing resumes.");
         }
         QVariantList sourceEvents;

@@ -29,26 +29,28 @@ struct DayEvent {
     QString start;
     QString end;
     QString title;
+    QString deleteToken;
+    bool recurring;
 };
 
-QJsonObject readAgenda(QDate first, QDate last, QDate selected) {
+QJsonObject readAgenda(QDate first, QDate last, QDate selected, bool editable) {
     g_autoptr(GCancellable) cancellation = g_cancellable_new();
     g_autoptr(ESourceRegistry) registry = e_source_registry_new_sync(cancellation, nullptr);
     if (!registry) return emptyResult(QStringLiteral("unavailable"));
     g_autoptr(ESource) source = e_source_registry_ref_source(registry, LocalSourceUid);
-    if (!source) return emptyResult(QStringLiteral("no-source"));
-    if (!matchesLocalSource(source)) return emptyResult(QStringLiteral("unavailable"));
-    if (e_source_has_extension(source, E_SOURCE_EXTENSION_LOCAL_BACKEND)) {
-        auto *local = E_SOURCE_LOCAL(e_source_get_extension(source, E_SOURCE_EXTENSION_LOCAL_BACKEND));
-        if (e_source_local_get_custom_file(local)) return emptyResult(QStringLiteral("unavailable"));
+    if (!source) {
+        auto result = emptyResult(QStringLiteral("no-source"));
+        if (editable) result.insert("writable", canCreateLocalCalendar(registry));
+        return result;
     }
-    auto *calendar = E_SOURCE_SELECTABLE(e_source_get_extension(source, E_SOURCE_EXTENSION_CALENDAR));
-    if (!e_source_registry_check_enabled(registry, source) || !e_source_selectable_get_selected(calendar))
+    if (!isPrivateLocalCalendar(source)) return emptyResult(QStringLiteral("unavailable"));
+    if (!isSelectedLocalCalendar(registry, source))
         return emptyResult(QStringLiteral("no-calendars"));
     g_autoptr(EClient) client = e_cal_client_connect_sync(source, E_CAL_CLIENT_SOURCE_TYPE_EVENTS,
                                                           static_cast<guint32>(-1), cancellation, nullptr);
     if (!client) return emptyResult(QStringLiteral("unavailable"));
 
+    const bool writable = editable && !e_client_is_readonly(client);
     // Reading the day on its own keeps unrelated events in a busy month from
     // consuming the occurrence budget before the selected day is reached.
     if (selected.isValid()) {
@@ -73,7 +75,9 @@ QJsonObject readAgenda(QDate first, QDate last, QDate selected) {
             if (selected.isValid() && selected >= from && selected <= through)
                 rows.append({allDay, allDay ? startDate : start.toUTC().toString(Qt::ISODate),
                              allDay ? endDate : end.toUTC().toString(Qt::ISODate),
-                             event.value(QStringLiteral("title")).toString()});
+                             event.value(QStringLiteral("title")).toString(),
+                             writable ? agendaDeleteToken(selected, event) : QString{},
+                             event.value(QStringLiteral("recurring")).toBool()});
         });
     if (read.failure != ReadFailure::None) return emptyResult(QStringLiteral("unavailable"));
 
@@ -88,16 +92,25 @@ QJsonObject readAgenda(QDate first, QDate last, QDate selected) {
     QJsonArray events;
     for (qsizetype i = 0; i < count; ++i) {
         const auto &row = rows.at(i);
-        events.append(QJsonObject{{"title", row.title}, {"allDay", row.allDay}, {"start", row.start}, {"end", row.end}});
+        QJsonObject entry{{"title", row.title}, {"allDay", row.allDay}, {"start", row.start}, {"end", row.end}};
+        if (!row.deleteToken.isEmpty()) {
+            entry.insert("deleteToken", row.deleteToken);
+            entry.insert("recurring", row.recurring);
+        }
+        events.append(entry);
     }
     const bool partial = read.limited || read.unsupported || rows.size() > count;
-    return {{"status", partial ? QStringLiteral("partial") : QStringLiteral("ready")}, {"occupiedDays", days}, {"events", events}};
+    QJsonObject result{{"status", partial ? QStringLiteral("partial") : QStringLiteral("ready")}, {"occupiedDays", days}, {"events", events}};
+    if (editable) result.insert("writable", writable);
+    return result;
 }
 }
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
-    const auto args = app.arguments();
+    auto args = app.arguments();
+    const bool editable = args.size() == 5 && args.last() == QStringLiteral("--editable");
+    if (editable) args.removeLast();
     if (args.size() != 3 && args.size() != 4) return 2;
     const auto first = parseDay(args.at(1));
     const auto last = parseDay(args.at(2));
@@ -105,6 +118,7 @@ int main(int argc, char **argv) {
     if (!first.isValid() || !last.isValid() || last < first || first.daysTo(last) >= 42
         || (args.size() == 4 && (!selected.isValid() || selected < first || selected > last))) return 2;
 
-    const auto result = QJsonDocument(readAgenda(first, last, selected)).toJson(QJsonDocument::Compact);
-    return std::puts(result.constData()) == EOF ? 1 : 0;
+    auto result = readAgenda(first, last, selected, editable);
+    if (editable && !result.contains("writable")) result.insert("writable", false);
+    return std::puts(QJsonDocument(result).toJson(QJsonDocument::Compact).constData()) == EOF ? 1 : 0;
 }
