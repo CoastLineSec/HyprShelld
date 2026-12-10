@@ -96,6 +96,7 @@ struct ConfigState final {
   bool timeLeadingZero = false;
   bool timeShowPeriod = true;
   bool timeShowSeconds = false;
+  bool automaticTimeZone = false;
   QString fontFamily;
   QString iconTheme;
   LockLoginConfig lockLogin;

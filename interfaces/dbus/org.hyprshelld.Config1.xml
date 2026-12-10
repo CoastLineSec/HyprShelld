@@ -264,6 +264,24 @@
       <arg name="revision" type="t" direction="out"/>
     </method>
 
+    <!-- Independent opt-in for machine-wide automatic time zone changes.
+         A snapshot contains enabled (b), status (s), zone (s), hasLocation (b).
+         Only fresh, usable fixes include rounded latitude and longitude (d).
+         The invalidation signal carries no location. Set while applying can
+         return Error.TimeZoneBusy. Retry requires opt-in. -->
+    <method name="GetTimeZoneStatus">
+      <arg name="status" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="SetAutomaticTimeZone">
+      <arg name="enabled" type="b" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="RetryAutomaticTimeZone">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <signal name="TimeZoneStatusChanged"/>
+
     <!-- One of automatic, light, or dark. -->
     <property name="AppearanceMode" type="s" access="read">
       <annotation

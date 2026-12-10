@@ -2326,6 +2326,17 @@ add_test(
     COMMAND hyprshelld-hyprsunset-controller-test
 )
 
+qt_add_executable(hyprshelld-time-zone-resolver-test time_zone_resolver_test.cpp)
+target_link_libraries(hyprshelld-time-zone-resolver-test PRIVATE hyprshelld-time-zones Qt6::Test)
+add_test(NAME time-zone-resolver COMMAND hyprshelld-time-zone-resolver-test)
+
+qt_add_executable(hyprshelld-system-time-zone-test system_time_zone_test.cpp)
+target_link_libraries(hyprshelld-system-time-zone-test PRIVATE hyprshelld-client Qt6::DBus Qt6::Test)
+add_test(NAME system-time-zone COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-system-time-zone-test>")
+set_tests_properties(system-time-zone PROPERTIES TIMEOUT 60)
+
 qt_add_executable(
     hyprshelld-geoclue-client-test
     geoclue_client_test.cpp

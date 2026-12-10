@@ -1,3 +1,4 @@
+#include "configd/automatic_time_zone.h"
 #include "configd/geoclue_client.h"
 #include "configd/config_service.h"
 
@@ -6,6 +7,8 @@
 #include <QDBusContext>
 #include <QDBusError>
 #include <QDBusMessage>
+#include <QDBusMetaType>
+#include <QDateTime>
 #include <QDBusObjectPath>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -14,6 +17,9 @@
 
 namespace {
 
+using GeoTimestamp = std::pair<quint64, quint64>;
+const QString timeService = QStringLiteral("org.freedesktop.timedate1");
+const QString timePath = QStringLiteral("/org/freedesktop/timedate1");
 const QString service = QStringLiteral("org.freedesktop.GeoClue2");
 const QString managerPath = QStringLiteral("/org/freedesktop/GeoClue2/Manager");
 const QString clientPath = QStringLiteral("/org/freedesktop/GeoClue2/Client/1");
@@ -62,6 +68,7 @@ class FakeGeoClueClient final : public QObject, protected QDBusContext {
   Q_PROPERTY(quint32 RequestedAccuracyLevel READ requestedAccuracyLevel WRITE
                  setRequestedAccuracyLevel)
   Q_PROPERTY(bool Active READ active)
+  Q_PROPERTY(QDBusObjectPath Location READ location)
 
 public:
   explicit FakeGeoClueClient(QDBusConnection connection)
@@ -76,6 +83,7 @@ public:
     requestedAccuracyLevel_ = accuracyLevel;
   }
   [[nodiscard]] bool active() const { return active_; }
+  [[nodiscard]] QDBusObjectPath location() const { return QDBusObjectPath(validLocationPath); }
 
   int startCalls = 0;
   int stopCalls = 0;
@@ -142,6 +150,36 @@ private:
   bool active_ = false;
 };
 
+class FakeTimedate final : public QObject, protected QDBusContext {
+  Q_OBJECT
+  Q_CLASSINFO("D-Bus Interface", "org.freedesktop.timedate1")
+  Q_PROPERTY(QString Timezone MEMBER zone)
+
+public:
+  QString zone = QStringLiteral("Etc/UTC");
+  bool deny = false;
+  bool interactive = false;
+  bool delay = false;
+  int writes = 0;
+
+public slots:
+  void SetTimezone(const QString &target, bool prompt) {
+    ++writes;
+    interactive |= prompt || message().isInteractiveAuthorizationAllowed();
+    if (deny) {
+      sendErrorReply(QDBusError::AccessDenied, QStringLiteral("Permission required"));
+      return;
+    }
+    zone = target;
+    if (delay) {
+      setDelayedReply(true);
+      QTimer::singleShot(250, this, [bus = connection(), reply = message().createReply()] {
+        bus.send(reply);
+      });
+    }
+  }
+};
+
 class ValidLocation final : public QObject {
   Q_OBJECT
   Q_CLASSINFO("D-Bus Interface", "org.freedesktop.GeoClue2.Location")
@@ -149,6 +187,11 @@ class ValidLocation final : public QObject {
   Q_PROPERTY(double Longitude READ longitude CONSTANT)
 
 public:
+  Q_PROPERTY(double Accuracy MEMBER accuracy)
+  Q_PROPERTY(GeoTimestamp Timestamp READ timestamp)
+  double accuracy = 1500;
+  qint64 seconds = 0;
+  [[nodiscard]] GeoTimestamp timestamp() const { return {quint64(seconds), 0}; }
   [[nodiscard]] double latitude() const { return 40.7128; }
   [[nodiscard]] double longitude() const { return -74.0060; }
 };
@@ -184,6 +227,9 @@ private slots:
 
   void retriesToBoundAndLatchesUntilRetried();
   void configuresCityAccuracyBeforeStarting();
+  void automaticZoneRequiresFreshConsentedLocation();
+  void automaticZoneNeverPromptsOrOverridesExternalChanges();
+  void expiredMeasurementRefreshesWithoutRestartingLocation();
   void permissionDenialRequiresDeliberateRetryWithSameOwner();
   void missingServiceIsUnavailableAndRetryable();
   void configServicePreservesLocationFailureAndManualSchedules();
@@ -195,12 +241,17 @@ private:
   QDBusConnection bus_ = QDBusConnection::sessionBus();
   FakeGeoClueManager manager_;
   FakeGeoClueClient client_{bus_};
+  FakeTimedate timedate_;
   ValidLocation validLocation_;
   InvalidLocation invalidLocation_;
 };
 
 void GeoClueClientTest::initTestCase() {
   QVERIFY2(bus_.isConnected(), qPrintable(bus_.lastError().message()));
+  qDBusRegisterMetaType<GeoTimestamp>();
+  QVERIFY(bus_.registerObject(timePath, &timedate_, QDBusConnection::ExportAllSlots |
+                                                   QDBusConnection::ExportAllProperties));
+  QVERIFY(bus_.registerService(timeService));
   QVERIFY(bus_.registerObject(managerPath, &manager_,
                               QDBusConnection::ExportAllSlots));
   QVERIFY(bus_.registerObject(clientPath, &client_,
@@ -214,6 +265,13 @@ void GeoClueClientTest::initTestCase() {
 }
 
 void GeoClueClientTest::init() {
+  validLocation_.seconds = QDateTime::currentSecsSinceEpoch();
+  validLocation_.accuracy = 1500;
+  timedate_.zone = QStringLiteral("Etc/UTC");
+  timedate_.writes = 0;
+  timedate_.interactive = false;
+  timedate_.delay = false;
+  timedate_.deny = false;
   manager_.getClientCalls = 0;
   manager_.deleteClientCalls = 0;
   manager_.failingGetClientCalls = 0;
@@ -380,6 +438,136 @@ void GeoClueClientTest::configServicePreservesLocationFailureAndManualSchedules(
   QCOMPARE(geoclue.status(), QStringLiteral("idle"));
   QTest::qWait(50);
   QCOMPARE(client_.startCalls, 3);
+}
+
+void GeoClueClientTest::automaticZoneRequiresFreshConsentedLocation() {
+  QTemporaryDir directory;
+  HyprShelld::ConfigStore store({directory.filePath("settings.json"),
+                                directory.filePath("recovery.json")});
+  const auto loaded = store.load();
+  QVERIFY(loaded.success);
+  const auto clientBus = QDBusConnection::connectToBus(QDBusConnection::SessionBus,
+                                                       QStringLiteral("zone-client"));
+  QVERIFY(clientBus.isConnected());
+  HyprShelld::GeoClueClient location(clientBus, fastOptions());
+  HyprShelld::AutomaticTimeZone zone(location, clientBus);
+  HyprShelld::ConfigService config(store, loaded, bus_);
+  config.attachAppearanceRuntime(&location, nullptr, &zone);
+  const auto status = [&] { return config.GetTimeZoneStatus().value("status").toString(); };
+  QCOMPARE(status(), "off");
+  QCOMPARE(manager_.getClientCalls, 0);
+  const auto enabled = config.SetAutomaticTimeZone(true);
+  QCOMPARE(enabled, loaded.state.revision + 1);
+  QVERIFY(store.load().state.automaticTimeZone);
+  QTRY_VERIFY(location.active());
+  validLocation_.seconds -= 3600;
+  client_.publishLocation(validLocationPath);
+  QTRY_COMPARE(status(), "stale");
+  QVERIFY(location.available());
+  QVERIFY(!config.GetTimeZoneStatus().contains("latitude"));
+  validLocation_.seconds = QDateTime::currentSecsSinceEpoch() + 120;
+  client_.publishLocation(validLocationPath);
+  QTRY_COMPARE(location.timestampMs(), validLocation_.seconds * 1000);
+  QCOMPARE(status(), "stale");
+  validLocation_.seconds = QDateTime::currentSecsSinceEpoch();
+  validLocation_.accuracy = 25000;
+  // The provider can update the measurement at the same path without sending
+  // LocationUpdated. A deliberate retry must reread it without restarting.
+  QCOMPARE(config.RetryAutomaticTimeZone(), enabled);
+  QTRY_COMPARE(status(), "inaccurate");
+  QCOMPARE(timedate_.writes, 0);
+  timedate_.delay = true;
+  validLocation_.accuracy = 500;
+  client_.publishLocation(validLocationPath);
+  QTRY_COMPARE(status(), "applying");
+  QCOMPARE(config.SetAutomaticTimeZone(false), enabled);
+  QVERIFY(config.GetTimeZoneStatus().value("enabled").toBool());
+  QTRY_COMPARE(status(), "current");
+  QCOMPARE(timedate_.writes, 1);
+  QCOMPARE(timedate_.zone, "America/New_York");
+  QVERIFY(!timedate_.interactive);
+  QCOMPARE(config.GetTimeZoneStatus().value("latitude").toDouble(), 40.7);
+  QCOMPARE(config.GetTimeZoneStatus().value("longitude").toDouble(), -74.0);
+  QCOMPARE(config.revision(), enabled);
+  config.SetNightLightSettings(false, true, QStringLiteral("location"), 1080,
+                               360, QStringLiteral("geoclue"), false, 0, 0,
+                               4000, 6500, true);
+  config.SetAutomaticTimeZone(false);
+  QCOMPARE(status(), "off");
+  QVERIFY(!config.GetTimeZoneStatus().contains("latitude"));
+  QVERIFY(!store.load().state.automaticTimeZone);
+  QVERIFY(location.active());
+  QCOMPARE(client_.stopCalls, 0);
+  QCOMPARE(client_.startCalls, 1);
+}
+
+void GeoClueClientTest::expiredMeasurementRefreshesWithoutRestartingLocation() {
+  const auto clientBus = QDBusConnection::connectToBus(QDBusConnection::SessionBus,
+                                                       QStringLiteral("zone-expiry"));
+  HyprShelld::GeoClueClient location(clientBus, fastOptions());
+  HyprShelld::AutomaticTimeZone zone(location, clientBus);
+  timedate_.zone = QStringLiteral("America/New_York");
+  zone.setEnabled(true);
+  location.start();
+  QTRY_VERIFY(location.active());
+  validLocation_.seconds = QDateTime::currentSecsSinceEpoch() - 898;
+  client_.publishLocation(validLocationPath);
+  QTRY_COMPARE(zone.snapshot().value("status").toString(), "current");
+  // Change the object without emitting a signal. The old measurement must
+  // expire, and the timer must fetch the new timestamp without a restart.
+  validLocation_.seconds = QDateTime::currentSecsSinceEpoch();
+  QTRY_COMPARE_WITH_TIMEOUT(location.timestampMs(), validLocation_.seconds * 1000, 4000);
+  QTRY_COMPARE(zone.snapshot().value("status").toString(), "current");
+  QCOMPARE(client_.startCalls, 1);
+  QCOMPARE(client_.stopCalls, 0);
+  QCOMPARE(timedate_.writes, 0);
+}
+
+void GeoClueClientTest::automaticZoneNeverPromptsOrOverridesExternalChanges() {
+  const auto clientBus = QDBusConnection::connectToBus(QDBusConnection::SessionBus,
+                                                       QStringLiteral("zone-denied"));
+  HyprShelld::GeoClueClient location(clientBus, fastOptions());
+  HyprShelld::AutomaticTimeZone zone(location, clientBus);
+  const auto status = [&] { return zone.snapshot().value("status").toString(); };
+  timedate_.deny = true;
+  client_.permissionDenied = true;
+  zone.setEnabled(true);
+  location.start();
+  QTRY_COMPARE(status(), "denied");
+  QCOMPARE(timedate_.writes, 0);
+  client_.permissionDenied = false;
+  zone.retry();
+  QTRY_VERIFY(location.active());
+  client_.publishLocation(validLocationPath);
+  QTRY_COMPARE(status(), "confirmation-required");
+  QCOMPARE(zone.snapshot().value("zone").toString(), "America/New_York");
+  QCOMPARE(timedate_.writes, 1);
+  QVERIFY(!timedate_.interactive);
+  auto external = [&](const QString &value) {
+    timedate_.zone = value;
+    auto signal = QDBusMessage::createSignal(timePath, propertiesInterface, "PropertiesChanged");
+    signal.setArguments({timeService, QVariantMap{{"Timezone", value}}, QStringList{}});
+    QVERIFY(bus_.send(signal));
+  };
+  external(QStringLiteral("America/New_York"));
+  QTRY_COMPARE(status(), "current");
+  external(QStringLiteral("Europe/London"));
+  QTRY_COMPARE(status(), "confirmation-required");
+  ++validLocation_.seconds;
+  client_.publishLocation(validLocationPath);
+  QTRY_COMPARE(location.timestampMs(), validLocation_.seconds * 1000);
+  QCOMPARE(timedate_.writes, 1);
+  client_.publishLocation(QStringLiteral("/"));
+  QTRY_COMPARE(status(), "locating");
+  QVERIFY(!zone.snapshot().value("hasLocation").toBool());
+  client_.publishLocation(validLocationPath);
+  QTRY_COMPARE(status(), "confirmation-required");
+  QCOMPARE(timedate_.writes, 1);
+  client_.publishActive(false);
+  QTRY_COMPARE(status(), "unavailable");
+  QVERIFY(!zone.snapshot().contains("longitude"));
+  QVERIFY(zone.snapshot().value("zone").toString().isEmpty());
+  QCOMPARE(timedate_.writes, 1);
 }
 
 void GeoClueClientTest::configuresCityAccuracyBeforeStarting() {

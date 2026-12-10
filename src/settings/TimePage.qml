@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Window
+import HyprShelld.Client
 import HyprShelld.UI
 
 Page {
@@ -19,6 +20,7 @@ Page {
     property string recoveryState: "normal"
     property bool showSeconds: false
     property bool secondsSupported: false
+    property var timeZoneService: systemZone
     property real contentTopMargin: 28
     readonly property bool controlsEnabled: serviceAvailable && preferencesSupported && !busy
     readonly property bool secondsEnabled: controlsEnabled && secondsSupported
@@ -41,6 +43,12 @@ Page {
         running: root.visible && root.Window.window !== null
             && root.Window.window.visible && root.Window.window.visibility !== Window.Minimized
         seconds: root.showSeconds
+    }
+    SystemTimeZone {
+        id: systemZone
+        active: root.timeZoneService === systemZone && clock.running
+        localeName: root.localeName
+        onApplied: clock.refresh()
     }
 
     function savedLocaleIndex() {
@@ -76,7 +84,7 @@ Page {
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("One time format for HyprShelld, the bar clock, your next lock screen and the login appearance draft. These preferences include whether to show seconds.")
+                    text: qsTr("Choose your computer’s time zone and how HyprShelld displays the time.")
                     color: ShellTheme.onSurfaceMuted
                     wrapMode: Text.Wrap
                 }
@@ -104,6 +112,15 @@ Page {
                     wrapMode: Text.Wrap
                     Accessible.role: Accessible.AlertMessage
                 }
+            }
+            TimeZoneCard {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.leftMargin: 28
+                Layout.rightMargin: 28
+                zones: root.timeZoneService
+                displayFormatter: formatter
+                now: clock.now
             }
             Frame {
                 Layout.fillWidth: true

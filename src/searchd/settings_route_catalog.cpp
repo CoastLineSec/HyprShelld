@@ -363,10 +363,11 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
       {"theme", "dark mode", "light mode", "night light", "animations", "font", "typography", "icon theme"},
       D::Appearance);
   add("settings.time", "", "Time",
-      "Choose shared hour format, leading zero, AM/PM, regional formatting, and seconds.",
+      "Set the system time zone, hour format, region, AM/PM and seconds.",
       "preferences-system-time",
       {"clock", "time", "12 hour", "24 hour", "AM PM", "leading zero",
-       "regional time", "hour format", "seconds", "show seconds"},
+       "regional time", "hour format", "seconds", "show seconds",
+       "time zone", "timezone", "automatic time zone", "daylight saving", "world map"},
       D::Time);
   add("settings.lock-login", "", "Lock & Login",
       "Arrange lock/login, choose automatic locking, and manage public login appearance and startup.",

@@ -82,6 +82,8 @@ class ManualInstall(unittest.TestCase):
                     self.assertTrue(target.is_file(), source)
                     self.assertEqual(source.read_bytes(), target.read_bytes(), source)
             for relative in ("README.md", "data/branding/hyprshelld-logo.png",
+                             "data/timezones/README.md", "data/timezones/land.bin",
+                             "tools/build-time-zone-index.py",
                              "data/branding/OFL-Manrope.txt",
                              "data/wallpaper/backgrounds/quiet-peaks-light.png",
                              "data/wallpaper/backgrounds/quiet-peaks-dark.png",

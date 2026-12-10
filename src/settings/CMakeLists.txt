@@ -105,6 +105,9 @@ qt_add_qml_module(
         ThemeAutomationCard.qml
         ThemeModeSelector.qml
         TimePage.qml
+        TimeZoneCard.qml
+        TimeZoneMap.qml
+        TimeZoneLand.js
         WallpaperPage.qml
         WallpaperBuiltInCard.qml
         WallpaperRotationCard.qml

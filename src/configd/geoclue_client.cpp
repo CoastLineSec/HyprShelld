@@ -1,5 +1,6 @@
 #include "geoclue_client.h"
 
+#include <QDBusArgument>
 #include <QDBusError>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
@@ -11,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace HyprShelld {
@@ -28,6 +30,22 @@ const QString propertiesInterface =
     QStringLiteral("org.freedesktop.DBus.Properties");
 const QString activeProperty = QStringLiteral("Active");
 constexpr quint32 cityAccuracyLevel = 4;
+
+qint64 measurementTime(const QVariant &value) {
+  if (value.metaType() != QMetaType::fromType<QDBusArgument>())
+    return 0;
+  const auto stamp = value.value<QDBusArgument>();
+  if (stamp.currentSignature() != QStringLiteral("(tt)"))
+    return 0;
+  quint64 seconds = 0;
+  quint64 micros = 0;
+  stamp.beginStructure();
+  stamp >> seconds >> micros;
+  stamp.endStructure();
+  if (seconds > (std::numeric_limits<qint64>::max() - 999) / 1000 || micros >= 1000000)
+    return 0;
+  return static_cast<qint64>(seconds * 1000 + micros / 1000);
+}
 
 QString failureStatus(const QDBusError &error) {
   if (error.name() == QStringLiteral("org.freedesktop.DBus.Error.AuthFailed")) {
@@ -136,6 +154,29 @@ void GeoClueClient::retry() {
   attempts_ = 0;
   failureLatched_ = false;
   beginAttempt();
+}
+
+void GeoClueClient::refreshLocation() {
+  if (failureLatched_) {
+    retry();
+    return;
+  }
+  // A fresh read must not stop a client shared with solar schedules.
+  if (!active_ || clientPath_.path().isEmpty())
+    return;
+  auto message = methodCall(clientPath_.path(), propertiesInterface, QStringLiteral("Get"));
+  message.setArguments({clientInterface, QStringLiteral("Location")});
+  auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(message), this);
+  connect(watcher, &QDBusPendingCallWatcher::finished, this,
+          [this, watcher, generation = generation_, reading = reading_] {
+            const QDBusPendingReply<QDBusVariant> reply = *watcher;
+            watcher->deleteLater();
+            if (generation != generation_ || reading != reading_ || reply.isError())
+              return;
+            const auto path = reply.value().variant().value<QDBusObjectPath>();
+            if (!path.path().isEmpty() && path.path() != QStringLiteral("/"))
+              readLocation(path, generation);
+          });
 }
 
 void GeoClueClient::beginAttempt() {
@@ -281,9 +322,11 @@ void GeoClueClient::configureClient(const QDBusObjectPath &path,
 void GeoClueClient::locationUpdated(const QDBusObjectPath &oldLocation,
                                     const QDBusObjectPath &newLocation) {
   Q_UNUSED(oldLocation)
-  if (!requested_ || failureLatched_ || clientPath_.path().isEmpty() ||
-      newLocation.path().isEmpty() ||
-      newLocation.path() == QStringLiteral("/")) {
+  if (!requested_ || failureLatched_ || clientPath_.path().isEmpty())
+    return;
+  if (newLocation.path().isEmpty() || newLocation.path() == QStringLiteral("/")) {
+    ++reading_;
+    setState(active_, false, 0.0, 0.0, QStringLiteral("locating"));
     return;
   }
   readLocation(newLocation, generation_);
@@ -297,10 +340,10 @@ void GeoClueClient::readLocation(const QDBusObjectPath &path,
   auto *watcher =
       new QDBusPendingCallWatcher(connection_.asyncCall(message), this);
   connect(watcher, &QDBusPendingCallWatcher::finished, this,
-          [this, watcher, generation] {
+          [this, watcher, generation, reading = ++reading_] {
             const QDBusPendingReply<QVariantMap> reply = *watcher;
             watcher->deleteLater();
-            if (generation != generation_) {
+            if (generation != generation_ || reading != reading_) {
               return;
             }
             if (reply.isError()) {
@@ -335,7 +378,18 @@ void GeoClueClient::readLocation(const QDBusObjectPath &path,
             attempts_ = 0;
             failureLatched_ = false;
             retryTimer_->stop();
+            // Solar schedules can use a coarse or cached position. Changing the
+            // system zone requires independently validated accuracy and age.
+            const auto accuracy = properties.value(QStringLiteral("Accuracy"));
+            const double meters = accuracy.metaType().id() == QMetaType::Double &&
+                                  std::isfinite(accuracy.toDouble()) ? accuracy.toDouble() : -1;
+            const auto timestamp = measurementTime(properties.value(QStringLiteral("Timestamp")));
+            const bool onlyMetadataChanged = available_ && latitude == latitude_ &&
+                longitude == longitude_ && (timestamp != timestampMs_ || accuracyMeters_ != meters);
+            timestampMs_ = timestamp;
+            accuracyMeters_ = meters;
             setState(true, true, latitude, longitude, QStringLiteral("ready"));
+            if (onlyMetadataChanged) emit changed();
           });
 }
 
@@ -506,6 +560,10 @@ void GeoClueClient::setState(const bool active, const bool available,
   }
   active_ = active;
   available_ = available;
+  if (!available) {
+    timestampMs_ = 0;
+    accuracyMeters_ = -1;
+  }
   latitude_ = latitude;
   longitude_ = longitude;
   status_ = status;

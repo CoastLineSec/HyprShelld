@@ -1,3 +1,4 @@
+#include "automatic_time_zone.h"
 #include "component_catalog_client.h"
 #include "component_config1_adaptor.h"
 #include "component_config_service.h"
@@ -86,6 +87,7 @@ int main(int argc, char *argv[]) {
   // Runtime helpers must outlive ConfigService because the service keeps
   // non-owning pointers to them and reacts to their signals during shutdown.
   HyprShelld::GeoClueClient geoClue;
+  HyprShelld::AutomaticTimeZone automaticTimeZone(geoClue, QDBusConnection::systemBus());
   HyprShelld::DesktopAppearanceObserver desktopAppearance(
       connection, HyprShelld::DesktopAppearanceObserver::sourceForEnvironment(
           qEnvironmentVariable("QT_QPA_PLATFORMTHEME"),
@@ -140,7 +142,7 @@ int main(int argc, char *argv[]) {
   }
 
   // Only the public owner can start location and compositor companions.
-  service.attachAppearanceRuntime(&geoClue, &hyprsunset);
+  service.attachAppearanceRuntime(&geoClue, &hyprsunset, &automaticTimeZone);
   service.attachDesktopAppearance(&desktopAppearance);
   loginPublication.start();
 
