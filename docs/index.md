@@ -23,8 +23,8 @@ already installed, open [Settings basics](settings.md) or choose a topic below.
 - [Settings basics](settings.md) — find a page, understand previews, save
   changes, and handle a conflicting draft.
 - [Bar](bar.md) — size, borders, spacing, and workspace-switcher presentation.
-- [Time](time.md) — check network clock synchronization, choose a time zone
-  on a map or by location and set the shared clock format.
+- [Time](time.md) — synchronize the clock or set it manually, choose a time
+  zone on a map or by location and set the shared clock format.
 - [Online Accounts](online-accounts.md) — connect provider accounts and manage
   independent Calendar, Email and WebDAV Files access securely.
 - [Lock & Login](lock-login.md) — a coordinated layout, background treatment,

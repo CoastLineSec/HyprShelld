@@ -2,8 +2,8 @@
 
 [User guide](index.md) · [Bar](bar.md)
 
-Open **Settings → Time** to manage clock synchronization, choose the computer's
-time zone and set how HyprShelld displays time. The shared format applies to
+Open **Settings → Time** to synchronize or correct the clock, choose the
+computer's time zone and set how HyprShelld displays time. The shared format applies to
 the bar, appearance and Night Light
 schedules, wallpaper rotation, and human-readable status timestamps. The same
 format and seconds choice are used by the bar, your next lock screen, and the
@@ -36,6 +36,30 @@ registered or HyprShelld can't verify which one the system would use,
 the status stays visible and switching is disabled. An administrator can
 review the computer's network time configuration. HyprShelld leaves server
 addresses and provider configuration files alone.
+
+## Set the date and time manually
+
+If the clock is off by a whole hour, check the [time zone](#choose-a-time-zone)
+first. Changing the clock affects everyone on this computer and can affect
+scheduled tasks and certificate checks.
+
+1. Turn off **Set time automatically** if it's on. Wait for the system to
+   confirm that network time is off, then select **Set time manually…**.
+2. Check the displayed time zone. Choose the local date, hour, minute and
+   second. In 12-hour mode, choose **AM** or **PM** even if the bar hides it.
+   The selected time stays still while you edit.
+3. Select **Apply** and authenticate if prompted. **Cancel** discards the edit.
+   Neither action changes the time zone or turns network time back on.
+
+When the clocks move forward, some local times don't exist. Choose another
+time if Settings flags a skipped time. When the clocks move back, select the
+first or second occurrence using the UTC offsets shown.
+
+An edit expires after five minutes. If the date, time zone or synchronization
+state changes while you're editing, reopen the editor and check the current
+time. The system may reject dates outside its supported range. If Settings
+can't confirm a change, check the clock before trying again. It won't retry
+automatically.
 
 ## Choose a time zone
 

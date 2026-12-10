@@ -2344,6 +2344,13 @@ add_test(NAME clock-sync COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     -- "$<TARGET_FILE:hyprshelld-clock-sync-test>")
 set_tests_properties(clock-sync PROPERTIES TIMEOUT 60)
 
+qt_add_executable(hyprshelld-manual-clock-test manual_clock_test.cpp)
+target_link_libraries(hyprshelld-manual-clock-test PRIVATE hyprshelld-client Qt6::DBus Qt6::Test)
+add_test(NAME manual-clock COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-manual-clock-test>")
+set_tests_properties(manual-clock PROPERTIES TIMEOUT 60)
+
 qt_add_executable(
     hyprshelld-geoclue-client-test
     geoclue_client_test.cpp

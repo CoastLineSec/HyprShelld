@@ -125,6 +125,8 @@ qt_add_qml_module(
         shell_runtime_status.h
         clock_sync.cpp
         clock_sync.h
+        manual_clock.cpp
+        manual_clock.h
         system_time_zone.cpp
         system_time_zone.h
         time_zone_catalog.cpp
