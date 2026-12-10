@@ -369,6 +369,20 @@ bool validRange(QDate start, QDate end) {
 }
 
 QString eventRevision(ICalComponent *component) {
+    // EDS can cache a computed end date on recurrence rules after a read.
+    // Omit that derived parameter from the revision without changing the stored event.
+    g_autoptr(ICalComponent) copy = nullptr;
+    if (i_cal_component_count_properties(component, I_CAL_RRULE_PROPERTY)
+        || i_cal_component_count_properties(component, I_CAL_EXRULE_PROPERTY)) {
+        copy = i_cal_component_clone(component);
+        for (auto kind : {I_CAL_RRULE_PROPERTY, I_CAL_EXRULE_PROPERTY}) {
+            for (auto rule = owned(i_cal_component_get_first_property(copy, kind)); rule;
+                 rule = owned(i_cal_component_get_next_property(copy, kind))) {
+                i_cal_property_remove_parameter_by_name(rule.get(), E_CAL_EVOLUTION_ENDDATE_PARAMETER);
+            }
+        }
+        component = copy;
+    }
     gchar *serialized = i_cal_component_as_ical_string(component);
     const QByteArray bytes(serialized ? serialized : "");
     g_free(serialized);

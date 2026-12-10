@@ -35,7 +35,6 @@ qt_add_dbus_interface(
 )
 
 find_package(Qt6 REQUIRED COMPONENTS Concurrent)
-pkg_check_modules(CalendarAppGio REQUIRED IMPORTED_TARGET gio-unix-2.0>=2.80)
 
 pkg_check_modules(WaylandClient REQUIRED IMPORTED_TARGET wayland-client)
 find_program(WAYLAND_SCANNER_EXECUTABLE NAMES wayland-scanner REQUIRED)
@@ -144,6 +143,7 @@ target_compile_definitions(
     hyprshelld-client
     PRIVATE
         HYPRSHELLD_AGENDA_READER="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-agenda-read"
+        HYPRSHELLD_AGENDA_EDITOR="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-agenda-edit"
         HYPRCTL_EXECUTABLE="${HYPRCTL_EXECUTABLE}"
         HYPRSHELLD_SETTINGS_DESKTOP_ID="${HYPRSHELLD_SETTINGS_DESKTOP_ID}"
         HYPRSHELLD_HYPRPICKER_EXECUTABLE="${HYPRPICKER_EXECUTABLE}"
@@ -168,7 +168,7 @@ target_link_libraries(
         hyprshelld-wallpaper-media
     PRIVATE
         hyprshelld-lock-notify-protocol
-        hyprshelld-application-gate
+        hyprshelld-calendar-app-preference
         Qt6::Concurrent
         PkgConfig::CalendarAppGio
         Qt6::WaylandClient

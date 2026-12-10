@@ -298,6 +298,23 @@ private slots:
         QVERIFY2(expanded.error.isEmpty(), qPrintable(expanded.error));
         QCOMPARE(expanded.events.size(), expected);
     }
+    void cachedRecurrenceEndDoesNotChangeRevision() {
+        const QByteArray original = "BEGIN:VEVENT\r\nUID:standup\r\nDTSTART:20261207T090000Z\r\n"
+            "DTEND:20261207T093000Z\r\nRRULE:FREQ=DAILY;COUNT=4\r\nSUMMARY:Standup\r\nEND:VEVENT\r\n";
+        auto cachedText = original;
+        cachedText.replace("RRULE:", "RRULE;X-EVOLUTION-ENDDATE=20261210T090000Z:");
+        g_autoptr(ICalComponent) plain = i_cal_component_new_from_string(original.constData());
+        g_autoptr(ICalComponent) cached = i_cal_component_new_from_string(cachedText.constData());
+        QVERIFY(plain && cached);
+        QCOMPARE(seriesRevision({plain}), seriesRevision({cached}));
+        g_autofree gchar *stored = i_cal_component_as_ical_string(cached);
+        QVERIFY(QByteArray(stored).contains("X-EVOLUTION-ENDDATE"));
+
+        cachedText.replace("COUNT=4", "COUNT=5");
+        g_autoptr(ICalComponent) edited = i_cal_component_new_from_string(cachedText.constData());
+        QVERIFY(edited);
+        QVERIFY(seriesRevision({plain}) != seriesRevision({edited}));
+    }
     void complexSeriesDisplayIsReadOnly() {
         g_autoptr(ICalComponent) master = i_cal_component_new_from_string(
             "BEGIN:VEVENT\r\nUID:custom\r\nDTSTART:20260914T100000Z\r\nDTEND:20260914T110000Z\r\n"

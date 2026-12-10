@@ -35,7 +35,9 @@ qt_add_qml_module(
         TimeInput.qml
         TimeWidget.qml
         CalendarMonth.qml
+        BarCalendarAction.qml
         BarCalendarMonth.qml
+        BarCalendarQuickEvent.qml
         ColorPicker.qml
         Bar.qml
         BarWidgetRegion.qml

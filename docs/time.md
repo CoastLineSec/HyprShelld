@@ -108,6 +108,23 @@ To manage the selected day, use the action at the bottom of its agenda.
 On a fresh HyprShelld desktop, the agenda uses Calendard when it is enabled.
 An existing desktop calendar preference takes precedence.
 
+When Calendard is the enabled default and local events are visible, choose
+**Add event** to enter a title for the selected day. Leave **All day** checked
+or enter a local start and end time. **Save event** adds it to the HyprShelld
+local calendar and returns you to that day. On first use, saving the first
+event creates the local calendar. Use **More details** for events that span
+several days or need other calendar options.
+
+If you change your default app or the calendar becomes read-only while you
+are typing, the draft stays in the open form. You can save when Calendard is
+the default again and the local calendar is writable.
+
+Select an editable event in the agenda to see its details. Choose **Delete
+event** and confirm to remove it. For a repeating event, choose **Only this
+occurrence** or **Entire series** before confirming. You can go back from the
+confirmation and keep the event. When another calendar is the default, use
+**Open in default calendar** to manage its events.
+
 The agenda can read the local HyprShelld calendar even with Calendard closed
 or disabled, and whichever calendar app you use by default. To hide local
 events for one clock, turn off **Show local calendar events** in that clock’s

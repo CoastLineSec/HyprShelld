@@ -363,6 +363,8 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarWidgetSlot.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/CalendarMonth.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarCalendarMonth.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarCalendarAction.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarCalendarQuickEvent.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarWidgetPopout.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarSampleButton.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/WidgetPopoutSample.qml"
@@ -894,7 +896,11 @@ add_dependencies(hyprshelld-calendar-agenda-test hyprshelld-agenda-read)
 add_test(NAME calendar-agenda-isolated COMMAND "$<TARGET_FILE:Python3::Interpreter>"
     "${CMAKE_CURRENT_SOURCE_DIR}/calendar_isolated_test.py"
     "$<TARGET_FILE:hyprshelld-calendar-agenda-test>" visibleLocalSource)
-set_tests_properties(calendar-agenda-isolated PROPERTIES TIMEOUT 90 LABELS "calendar;integration")
+add_test(NAME calendar-agenda-quick-isolated COMMAND "$<TARGET_FILE:Python3::Interpreter>"
+    "${CMAKE_CURRENT_SOURCE_DIR}/calendar_isolated_test.py"
+    "$<TARGET_FILE:hyprshelld-calendar-agenda-test>" quickActions)
+set_tests_properties(calendar-agenda-isolated calendar-agenda-quick-isolated
+    PROPERTIES TIMEOUT 90 LABELS "calendar;integration")
 add_test(NAME calendard-manifest-schema COMMAND "$<TARGET_FILE:Python3::Interpreter>"
     "${CMAKE_CURRENT_SOURCE_DIR}/calendard_manifest_schema_test.py")
 

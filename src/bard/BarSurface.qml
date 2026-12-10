@@ -63,8 +63,17 @@ PanelWindow { // qmllint disable uncreatable-type
             agendaStatus: localEventsVisible ? reader.status : "no-calendars"
             occupiedDays: reader.occupiedDays
             events: reader.events
+            quickWritable: reader.writable && reader.nativeDefault && calendar.localEventsVisible
+            mutationBusy: reader.mutationBusy
+            mutationError: reader.mutationError
+            onAddEventRequested: (day, title, allDay, startTime, endTime) =>
+                reader.addEvent(day, title, allDay, startTime, endTime)
+            onDeleteEventRequested: (day, event, scope) => reader.deleteEvent(day, event, scope)
+            onResetMutationErrorRequested: reader.clearMutationError()
             BarAgendaReader {
                 id: reader
+                nativeDefault: handoff.active && handoff.route === "calendard"
+                onMutationSucceeded: calendar.finishMutation()
                 query: calendar.active && calendar.visible && calendar.localEventsVisible && calendar.firstDate && calendar.lastDate
                     ? (calendar.agendaDate ? [calendar.firstDate, calendar.lastDate, calendar.agendaDate]
                         : [calendar.firstDate, calendar.lastDate]) : []

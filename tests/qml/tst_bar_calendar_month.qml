@@ -220,6 +220,155 @@ TestCase {
         tryVerify(() => findChild(panel, "miniDay-2024-02-29").activeFocus);
     }
 
+    function editableDay(events = [], properties = {}) {
+        const panel = openMonth(Object.assign({calendarAppRoute: "calendard", agendaStatus: "ready", quickWritable: true, events}, properties));
+        keyClick(Qt.Key_Return);
+        tryCompare(panel, "agendaDate", "2024-02-29");
+        return panel;
+    }
+
+    function test_quickAddPreservesDayAndDraft() {
+        const panel = editableDay();
+        const writes = [];
+        panel.addEventRequested.connect((...args) => writes.push(args));
+        const add = findChild(panel, "calendarAddEvent");
+        mouseClick(add);
+        const title = findChild(panel, "calendarQuickTitle");
+        const commit = findChild(panel, "calendarQuickCommit");
+        tryVerify(() => title.activeFocus);
+        verify(!commit.enabled);
+        title.text = "  Meeting  ";
+        mouseClick(commit);
+        compare(writes, [["2024-02-29", "Meeting", true, "", ""]]);
+        panel.mutationBusy = true;
+        verify(!commit.enabled);
+        keyClick(Qt.Key_Escape);
+        verify(panel.quickOpen);
+        panel.mutationBusy = false;
+        panel.mutationError = "Could not save the event.";
+        compare(title.text, "  Meeting  ");
+        verify(findChild(panel, "calendarQuickError").visible);
+        panel.mutationError = "";
+        mouseClick(findChild(panel, "calendarQuickAllDay"));
+        const start = findChild(panel, "calendarQuickStart");
+        const end = findChild(panel, "calendarQuickEnd");
+        compare(start.draftText, "09:00");
+        end.text = "08:00";
+        verify(!commit.enabled);
+        end.text = "16:30";
+        mouseClick(commit);
+        compare(writes[1], ["2024-02-29", "Meeting", false, "09:00", "16:30"]);
+        panel.finishMutation();
+        tryVerify(() => add.activeFocus);
+        compare(panel.agendaDate, "2024-02-29");
+    }
+
+    function test_quickEditorRevealsErrorsWhenShort() {
+        const panel = editableDay([], {height: 220});
+        mouseClick(findChild(panel, "calendarAddEvent"));
+        const title = findChild(panel, "calendarQuickTitle");
+        tryVerify(() => title.activeFocus);
+        title.text = "Meeting";
+        mouseClick(findChild(panel, "calendarQuickAllDay"));
+        panel.mutationError = "This event could not be saved. Check the calendar and try again.";
+        const error = findChild(panel, "calendarQuickError");
+        const scroll = findChild(panel, "calendarQuickScroll");
+        tryVerify(() => {
+            const y = error.mapToItem(scroll, 0, 0).y;
+            return y >= -1 && y + error.height <= scroll.height + 1;
+        });
+        verify(title.text === "Meeting");
+        panel.agendaStatus = "no-calendars";
+        verify(panel.quickOpen);
+        compare(title.text, "Meeting");
+        verify(!findChild(panel, "calendarQuickCommit").enabled);
+        panel.agendaStatus = "ready";
+        verify(findChild(panel, "calendarQuickCommit").enabled);
+    }
+
+    function test_quickDeleteScope_data() {
+        return [{tag: "ordinary", recurring: false, scope: "series"},
+            {tag: "occurrence", recurring: true, scope: "occurrence"},
+            {tag: "series", recurring: true, scope: "series"}];
+    }
+
+    function test_quickDeleteScope(data) {
+        const entry = {title: "Shift", start: "2024-02-29", end: "2024-03-01", allDay: true,
+            deleteToken: "a".repeat(64), recurring: data.recurring};
+        const panel = editableDay([entry]);
+        const writes = [];
+        panel.deleteEventRequested.connect((day, event, scope) => writes.push([day, event.deleteToken, scope]));
+        const list = findChild(panel, "calendarDayEvents");
+        list.forceActiveFocus();
+        keyClick(Qt.Key_Return);
+        tryVerify(() => panel.quickOpen);
+        const commit = findChild(panel, "calendarQuickCommit");
+        compare(commit.text, "Delete event");
+        mouseClick(commit);
+        compare(writes.length, 0);
+        const scope = findChild(panel, data.scope === "occurrence" ? "calendarDeleteOccurrence" : "calendarDeleteSeries");
+        compare(scope.visible, data.recurring);
+        if (data.recurring) {
+            verify(!commit.enabled);
+            waitForPolish(scope.parent);
+            mouseClick(scope);
+            compare(scope.checked, true);
+        }
+        keyClick(Qt.Key_Escape);
+        compare(commit.text, "Delete event");
+        compare(writes.length, 0);
+        mouseClick(commit);
+        if (data.recurring) {
+            verify(!commit.enabled);
+            waitForPolish(scope.parent);
+            mouseClick(scope);
+            compare(scope.checked, true);
+        }
+        mouseClick(commit);
+        compare(writes, [["2024-02-29", entry.deleteToken, data.scope]]);
+        panel.finishMutation();
+        tryVerify(() => list.activeFocus);
+    }
+
+    function test_editAvailabilityAndDefaultChange() {
+        const row = {title: "Meeting", allDay: true, start: "2024-02-29", end: "2024-03-01"};
+        const panel = editableDay([row]);
+        const list = findChild(panel, "calendarDayEvents");
+        tryVerify(() => !!list.itemAtIndex(0));
+        mouseClick(list.itemAtIndex(0));
+        verify(!panel.quickOpen);
+        const add = findChild(panel, "calendarAddEvent");
+        mouseClick(add);
+        const title = findChild(panel, "calendarQuickTitle");
+        title.text = "My draft";
+        panel.quickWritable = false;
+        verify(panel.quickOpen);
+        verify(!findChild(panel, "calendarQuickCommit").enabled);
+        panel.calendarAppRoute = "external";
+        panel.quickWritable = true;
+        verify(panel.quickOpen);
+        verify(!findChild(panel, "calendarQuickCommit").enabled);
+        verify(findChild(panel, "calendarQuickError").text.includes("Calendard"));
+        panel.calendarAppRoute = "calendard";
+        verify(findChild(panel, "calendarQuickCommit").enabled);
+        compare(title.text, "My draft");
+        panel.calendarAppRoute = "external";
+        mouseClick(findChild(panel, "calendarQuickBack"));
+        tryVerify(() => !panel.quickOpen);
+        verify(!add.visible);
+        panel.events = [Object.assign({}, row, {deleteToken: "a".repeat(64)})];
+        panel.quickWritable = true;
+        tryVerify(() => !!list.itemAtIndex(0));
+        mouseClick(list.itemAtIndex(0));
+        verify(!panel.quickOpen);
+        panel.calendarAppRoute = "calendard";
+        mouseClick(list.itemAtIndex(0));
+        verify(panel.quickOpen);
+        panel.active = false;
+        verify(!panel.quickOpen);
+        tryVerify(() => !findChild(panel, "calendarQuickTitle"));
+    }
+
     function test_agendaReadStates() {
         const panel = openMonth();
         keyClick(Qt.Key_Space);

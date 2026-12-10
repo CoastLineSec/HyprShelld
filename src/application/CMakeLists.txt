@@ -9,3 +9,9 @@ qt_add_library(hyprshelld-application-lifecycle STATIC
 target_include_directories(hyprshelld-application-lifecycle PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-application-lifecycle PUBLIC
     hyprshelld-application-gate Qt6::Core Qt6::DBus Qt6::Gui)
+
+pkg_check_modules(CalendarAppGio REQUIRED IMPORTED_TARGET GLOBAL gio-unix-2.0>=2.80)
+qt_add_library(hyprshelld-calendar-app-preference STATIC
+    calendar_app_preference.cpp calendar_app_preference.h)
+set_target_properties(hyprshelld-calendar-app-preference PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(hyprshelld-calendar-app-preference PUBLIC hyprshelld-application-gate PRIVATE PkgConfig::CalendarAppGio)

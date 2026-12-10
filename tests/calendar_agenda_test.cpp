@@ -1,12 +1,15 @@
 #include <libecal/libecal.h>
 
 #include "calendar/calendar_event.h"
+#include "calendar/calendar_controller.h"
+#include "calendar/calendar_read.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
 #include <QTest>
+#include <QUuid>
 
 using namespace HyprShelld::Calendar;
 
@@ -43,6 +46,130 @@ bool insert(ECalClient *client, const QByteArray &fields) {
 class CalendarAgendaTest final : public QObject {
     Q_OBJECT
 private slots:
+    void quickActions() {
+        if (qEnvironmentVariable("HYPRSHELLD_CALENDAR_ISOLATED_TEST") != QStringLiteral("1"))
+            QSKIP("Use the disposable EDS fixture.");
+        qputenv("TZ", QByteArrayLiteral("America/New_York"));
+        const auto day = QStringLiteral("2026-03-08");
+        const auto read = [](const QString &day) { return readAgenda(range(day) << QStringLiteral("--editable")); };
+        const auto add = [&](const QString &title, bool allDay) -> QVariantMap {
+            return {{"operation", "add"}, {"day", day}, {"requestId", QUuid::createUuid().toString(QUuid::WithoutBraces)},
+                    {"allDay", allDay}, {"title", title}, {"startTime", "13:00"}, {"endTime", "14:00"}};
+        };
+        const auto remove = [](const QString &day, const QString &token, const QString &scope) -> QVariantMap {
+            return {{"operation", "delete"}, {"day", day}, {"token", token}, {"scope", scope}};
+        };
+        const auto allow = [] { return true; };
+        const auto write = &HyprShelld::CalendarController::applyLocalAgendaAction;
+        const auto empty = read(day);
+        QCOMPARE(empty["status"].toString(), "no-source");
+        QVERIFY(empty["writable"].toBool());
+        auto timed = add("Time change", false);
+        g_autoptr(ESourceRegistry) parentRegistry = e_source_registry_new_sync(nullptr, nullptr);
+        QVERIFY(parentRegistry);
+        g_autoptr(ESource) parent = e_source_registry_ref_source(parentRegistry, "local-stub");
+        QVERIFY(parent);
+        // A distribution may install a read-only local-stub. Apply a disabled
+        // parent to this registry and persist it only when the fixture permits it.
+        const bool writableParent = e_source_get_writable(parent);
+        e_source_set_enabled(parent, false);
+        QVERIFY(!canCreateLocalCalendar(parentRegistry));
+        if (writableParent) {
+            QVERIFY(e_source_write_sync(parent, nullptr, nullptr));
+            QVERIFY(!read(day)["writable"].toBool());
+            QVERIFY(!write(timed, allow).isEmpty());
+            QCOMPARE(read(day)["status"].toString(), "no-source");
+        }
+        e_source_set_enabled(parent, true);
+        if (writableParent) QVERIFY(e_source_write_sync(parent, nullptr, nullptr));
+        QVERIFY(canCreateLocalCalendar(parentRegistry));
+        QVERIFY(read(day)["writable"].toBool());
+        auto lastDay = add("Last day", true);
+        lastDay["day"] = "9999-12-31";
+        QVERIFY(write(lastDay, allow).contains("earlier day"));
+        QVERIFY(!write(timed, [] { return false; }).isEmpty());
+        auto invalid = timed;
+        invalid["startTime"] = "02:30"; // skipped local hour
+        QVERIFY(!write(invalid, allow).isEmpty());
+        QCOMPARE(read(day)["status"].toString(), "no-source");
+        QCOMPARE(write(timed, allow), QString{});
+        QCOMPARE(write(timed, allow), QString{}); // lost confirmation and retry of the same draft
+        auto changed = timed;
+        changed["title"] = "Changed retry";
+        QVERIFY(!write(changed, allow).isEmpty());
+        const auto allDay = add("Day off", true);
+        QCOMPARE(write(allDay, allow), QString{});
+        auto rows = read(day)["events"].toArray();
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows.first().toObject()["title"].toString(), "Day off");
+        QCOMPARE(rows.last().toObject()["start"].toString(), "2026-03-08T17:00:00Z");
+        const auto token = rows.last().toObject()["deleteToken"].toString();
+        QCOMPARE(token.size(), 64);
+        QVERIFY(!rows.last().toObject()["recurring"].toBool());
+        QVERIFY(!rows.last().toObject().contains("uid"));
+        auto erase = remove(day, token, "series");
+        int checks = 0;
+        QVERIFY(!write(erase, [&] { return ++checks == 1; }).isEmpty()); // default changed during lookup
+        QCOMPARE(read(day)["events"].toArray().size(), 2);
+        QCOMPARE(write(erase, allow), QString{});
+        QCOMPARE(read(day)["events"].toArray().size(), 1);
+        QVERIFY(!write(erase, allow).isEmpty());
+
+        g_autoptr(ESourceRegistry) registry = e_source_registry_new_sync(nullptr, nullptr);
+        QVERIFY(registry);
+        g_autoptr(ESource) source = e_source_registry_ref_source(registry, LocalSourceUid);
+        QVERIFY(source);
+        g_autoptr(EClient) client = e_cal_client_connect_sync(source, E_CAL_CLIENT_SOURCE_TYPE_EVENTS, 10, nullptr, nullptr);
+        QVERIFY(client);
+        auto *cal = E_CAL_CLIENT(client);
+        QVERIFY(insert(cal, "UID:quick-r\r\nDTSTART:20260311T180000Z\r\nDTEND:20260311T183000Z\r\nRRULE:FREQ=DAILY;COUNT=3\r\nSUMMARY:Lunch\r\n"));
+        const auto first = QStringLiteral("2026-03-11");
+        const auto second = QStringLiteral("2026-03-12");
+        const auto third = QStringLiteral("2026-03-13");
+        const auto row = [&](const QString &day) { return read(day)["events"].toArray().at(0).toObject(); };
+        QVERIFY(row(second)["recurring"].toBool());
+        auto secondToken = row(second)["deleteToken"].toString();
+        auto firstToken = row(first)["deleteToken"].toString();
+        bool changedDuringAuthorization = false;
+        int authorizations = 0;
+        const auto concurrentChange = [&] {
+            if (++authorizations == 2) {
+                g_autoptr(ICalComponent) master = nullptr;
+                if (e_cal_client_get_object_sync(cal, "quick-r", nullptr, &master, nullptr, nullptr)) {
+                    i_cal_component_set_summary(master, "Rescheduled lunch");
+                    changedDuringAuthorization = e_cal_client_modify_object_sync(cal, master, E_CAL_OBJ_MOD_ALL,
+                                                                                  E_CAL_OPERATION_FLAG_NONE, nullptr, nullptr);
+                }
+            }
+            return true;
+        };
+        QVERIFY(!write(remove(second, secondToken, "series"), concurrentChange).isEmpty());
+        QVERIFY(changedDuringAuthorization);
+        QCOMPARE(row(second)["title"].toString(), "Rescheduled lunch");
+        secondToken = row(second)["deleteToken"].toString();
+        firstToken = row(first)["deleteToken"].toString();
+        QVERIFY(!write(remove(third, secondToken, "series"), allow).isEmpty());
+        QVERIFY(!write(remove(second, secondToken, ""), allow).isEmpty());
+        QCOMPARE(write(remove(second, secondToken, "occurrence"), allow), QString{});
+        QVERIFY(read(second)["events"].toArray().isEmpty());
+        QCOMPARE(read(third)["events"].toArray().size(), 1);
+        // Any change to the series requires the user to confirm a fresh revision.
+        QVERIFY(!write(remove(first, firstToken, "series"), allow).isEmpty());
+        QCOMPARE(write(remove(first, row(first)["deleteToken"].toString(), "series"), allow), QString{});
+        QVERIFY(read(first)["events"].toArray().isEmpty());
+        QVERIFY(read(third)["events"].toArray().isEmpty());
+        QVERIFY(insert(cal, "UID:invitation\r\nDTSTART:20260312T100000Z\r\nDTEND:20260312T110000Z\r\nORGANIZER:mailto:owner@invalid.example\r\nATTENDEE:mailto:guest@invalid.example\r\nSUMMARY:Read-only invite\r\n"));
+        QVERIFY(!row(second).contains("deleteToken"));
+
+        auto *extension = E_SOURCE_SELECTABLE(e_source_get_extension(source, E_SOURCE_EXTENSION_CALENDAR));
+        e_source_selectable_set_selected(extension, false);
+        QVERIFY(e_source_write_sync(source, nullptr, nullptr));
+        QVERIFY(!read(day)["writable"].toBool());
+        QVERIFY(!write(add("Hidden", true), allow).isEmpty());
+        e_source_selectable_set_selected(extension, true);
+        QVERIFY(e_source_write_sync(source, nullptr, nullptr));
+        QCOMPARE(read(day)["events"].toArray().size(), 1);
+    }
     void visibleLocalSource() {
         if (qEnvironmentVariable("HYPRSHELLD_CALENDAR_ISOLATED_TEST") != QStringLiteral("1"))
             QSKIP("Use the disposable EDS fixture.");

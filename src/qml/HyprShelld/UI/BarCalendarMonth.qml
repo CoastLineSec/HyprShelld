@@ -21,6 +21,13 @@ FocusScope {
     property bool handoffBusy: false
     property string handoffError: ""
     property bool choosingApp: false
+    property bool quickWritable: false
+    property bool mutationBusy: false
+    property string mutationError: ""
+    property bool quickOpen: false
+    property var quickEntry: null
+    readonly property bool canEditDay: active && showingAgenda && quickWritable
+        && agendaStatus !== "no-calendars" && calendarAppRoute === "calendard"
     readonly property string selectedDate: grid.dateKey(selection)
     readonly property string today: grid.dateKey(currentTime)
     readonly property string firstDate: !active ? "" : grid.firstCell.getFullYear() < 1900
@@ -35,6 +42,9 @@ FocusScope {
     signal openDayRequested(string date)
     signal appChoicesRequested()
     signal defaultAppRequested(string desktopId)
+    signal addEventRequested(string day, string title, bool allDay, string startTime, string endTime)
+    signal deleteEventRequested(string day, var event, string scope)
+    signal resetMutationErrorRequested()
 
     objectName: "barCalendarMonth"
     implicitWidth: FrameGeometry.calendarPanelWidth
@@ -52,12 +62,28 @@ FocusScope {
         else
             grid.focusSelectedDay();
     }
+    function editEvent(entry) {
+        if (!canEditDay || mutationBusy || (entry && !entry.deleteToken))
+            return;
+        resetMutationErrorRequested();
+        quickEntry = entry;
+        quickOpen = true;
+    }
+    function finishMutation() {
+        quickOpen = false;
+        quickEntry = null;
+    }
+    onAgendaDateChanged: finishMutation()
+    onAgendaStatusChanged: { if (quickEntry && agendaStatus === "no-calendars") finishMutation(); }
     function finishChoosingApp() {
         if (choosingApp)
             choosingApp = false;
     }
     onShowingAgendaChanged: { if (!showingAgenda) choosingApp = false; }
-    onCalendarAppRouteChanged: { if (calendarAppRoute !== "choose") finishChoosingApp(); }
+    onCalendarAppRouteChanged: {
+        if (calendarAppRoute !== "choose") finishChoosingApp();
+        if (quickEntry && calendarAppRoute !== "calendard") finishMutation();
+    }
     function resetToToday() {
         showingAgenda = false;
         browsedMonth = currentTime;
@@ -114,35 +140,6 @@ FocusScope {
         event.accepted = true;
     }
 
-    component CalendarAction: AbstractButton {
-        id: action
-        property string actionName: text
-        property bool arrow: false
-        implicitWidth: Math.max(34, actionLabel.implicitWidth + 16)
-        implicitHeight: 34
-        hoverEnabled: true
-        Accessible.name: actionName
-        Keys.onReturnPressed: click()
-        Keys.onEnterPressed: click()
-        contentItem: Text {
-            id: actionLabel
-            text: action.text
-            textFormat: Text.PlainText
-            elide: Text.ElideRight
-            font.family: ShellTheme.fontFamily
-            font.pixelSize: action.arrow ? 22 : 13
-            color: !action.enabled ? ShellTheme.onSurfaceDisabled : ShellTheme.primary
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-        }
-        background: Rectangle {
-            radius: 8
-            color: action.down ? ShellTheme.surfacePressed : action.hovered ? ShellTheme.surfaceHover : "transparent"
-            border.width: action.visualFocus ? 1 : 0
-            border.color: ShellTheme.primary
-        }
-    }
-
     ScrollView {
         id: viewport
         visible: !root.showingAgenda
@@ -165,7 +162,7 @@ FocusScope {
                 id: header
                 Layout.fillWidth: true
                 spacing: 4
-                CalendarAction {
+                BarCalendarAction {
                     objectName: "calendarPreviousMonth"
                     text: root.LayoutMirroring.enabled ? "›" : "‹"
                     arrow: true
@@ -187,7 +184,7 @@ FocusScope {
                     elide: Text.ElideRight
                     Accessible.role: Accessible.Heading
                 }
-                CalendarAction {
+                BarCalendarAction {
                     objectName: "calendarNextMonth"
                     text: root.LayoutMirroring.enabled ? "‹" : "›"
                     arrow: true
@@ -233,14 +230,14 @@ FocusScope {
             RowLayout {
                 id: footer
                 Layout.fillWidth: true
-                CalendarAction {
+                BarCalendarAction {
                     objectName: "calendarToday"
                     text: qsTr("Today")
                     enabled: root.selectedDate !== root.today
                     onClicked: root.resetToToday()
                 }
                 Item { Layout.fillWidth: true }
-                CalendarAction {
+                BarCalendarAction {
                     objectName: "calendarTimeSettings"
                     text: qsTr("Time settings")
                     onClicked: root.timeSettingsRequested()
@@ -254,7 +251,26 @@ FocusScope {
         anchors.fill: parent
         anchors.margins: 10
         active: root.active && root.showingAgenda
+        visible: !root.quickOpen
         sourceComponent: FocusScope {
+            id: dayPage
+            property bool returnToEntries: false
+            Connections {
+                target: root
+                function onQuickOpenChanged() {
+                    if (root.quickOpen)
+                        dayPage.returnToEntries = !!root.quickEntry;
+                    else if (root.showingAgenda)
+                        Qt.callLater(dayPage.restoreFocus);
+                }
+            }
+            function restoreFocus() {
+                if (!root.active || !root.showingAgenda || root.quickOpen)
+                    return;
+                const target = returnToEntries && agendaList.count && agendaList.currentIndex >= 0 ? agendaList
+                    : addEvent.visible ? addEvent : agendaBack;
+                target.forceActiveFocus(Qt.OtherFocusReason);
+            }
             Connections {
                 target: root
                 function onChoosingAppChanged() {
@@ -269,7 +285,7 @@ FocusScope {
                 spacing: 6
                 RowLayout {
                     Layout.fillWidth: true
-                    CalendarAction {
+                    BarCalendarAction {
                         id: agendaBack
                         objectName: "calendarAgendaBack"
                         text: qsTr("Back")
@@ -325,22 +341,46 @@ FocusScope {
                     spacing: 4
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
-                    activeFocusOnTab: count > 0
+                    activeFocusOnTab: true
+                    enabled: count > 0
                     keyNavigationEnabled: true
                     highlightMoveDuration: 0
                     Accessible.role: Accessible.List
                     Accessible.name: qsTr("Day’s events")
                     ScrollBar.vertical: ScrollBar { id: scrollbar; policy: ScrollBar.AsNeeded }
+                    Keys.onReturnPressed: openCurrent()
+                    Keys.onEnterPressed: openCurrent()
+                    Keys.onSpacePressed: openCurrent()
+                    function openCurrent() {
+                        if (currentIndex >= 0 && currentIndex < count)
+                            root.editEvent(root.events[currentIndex]);
+                    }
                     delegate: Rectangle {
                         id: row
+                        required property int index
                         required property var modelData
                         width: Math.max(0, agendaList.width - scrollbar.implicitWidth - 4)
                         height: details.implicitHeight + 12
                         radius: 8
-                        color: ShellTheme.card
+                        color: eventMouse.containsMouse ? ShellTheme.surfaceHover : ShellTheme.card
                         border.color: ShellTheme.primary
                         border.width: agendaList.activeFocus && ListView.isCurrentItem ? 1 : 0
-                        Accessible.role: Accessible.ListItem
+                        readonly property bool editable: root.canEditDay && !!modelData.deleteToken
+                        Accessible.role: editable ? Accessible.Button : Accessible.ListItem
+                        Accessible.onPressAction: openEntry()
+                        function openEntry() {
+                            if (editable) {
+                                agendaList.currentIndex = index;
+                                root.editEvent(modelData);
+                            }
+                        }
+                        MouseArea {
+                            id: eventMouse
+                            anchors.fill: parent
+                            enabled: row.editable
+                            hoverEnabled: true
+                            onClicked: row.openEntry()
+                        }
                         Accessible.name: eventTime.text + " · " + eventTitle.text
                         Column {
                             id: details
@@ -363,8 +403,7 @@ FocusScope {
                             Label {
                                 id: eventTime
                                 width: parent.width
-                                text: row.modelData.allDay ? qsTr("All day") :
-                                    qsTr("%1 – %2").arg(root.timeLabel(row.modelData.start)).arg(root.timeLabel(row.modelData.end))
+                                text: root.eventTimeLabel(row.modelData)
                                 textFormat: Text.PlainText
                                 font.family: ShellTheme.fontFamily
                                 font.pixelSize: 12
@@ -396,7 +435,7 @@ FocusScope {
                         if (currentIndex >= 0 && currentIndex < count && !root.handoffBusy)
                             root.defaultAppRequested(root.calendarApps[currentIndex].id);
                     }
-                    delegate: CalendarAction {
+                    delegate: BarCalendarAction {
                         id: candidate
                         required property var modelData
                         required property int index
@@ -435,23 +474,35 @@ FocusScope {
                     wrapMode: Text.Wrap
                     Accessible.role: Accessible.AlertMessage
                 }
-                CalendarAction {
-                    id: openCalendar
-                    objectName: "calendarOpenApp"
-                    Layout.alignment: Qt.AlignRight
-                    Layout.maximumWidth: parent.width
-                    visible: !root.choosingApp && root.calendarAppRoute !== ""
-                    enabled: !root.handoffBusy
-                    text: root.handoffBusy ? qsTr("Opening calendar…")
-                        : root.calendarAppRoute === "calendard" ? qsTr("More details")
-                        : root.calendarAppRoute === "external" ? qsTr("Open in default calendar")
-                        : qsTr("Choose calendar app")
-                    onClicked: {
-                        if (root.calendarAppRoute === "choose") {
-                            root.appChoicesRequested();
-                            root.choosingApp = root.calendarAppRoute === "choose";
-                        } else {
-                            root.openDayRequested(root.agendaDate);
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: !root.choosingApp
+                    spacing: 4
+                    BarCalendarAction {
+                        id: addEvent
+                        objectName: "calendarAddEvent"
+                        visible: root.canEditDay
+                        enabled: !root.mutationBusy && !root.handoffBusy
+                        text: qsTr("Add event")
+                        onClicked: root.editEvent(null)
+                    }
+                    Item { Layout.fillWidth: true }
+                    BarCalendarAction {
+                        id: openCalendar
+                        objectName: "calendarOpenApp"
+                        visible: !root.choosingApp && root.calendarAppRoute !== ""
+                        enabled: !root.handoffBusy
+                        text: root.handoffBusy ? qsTr("Opening calendar…")
+                            : root.calendarAppRoute === "calendard" ? qsTr("More details")
+                            : root.calendarAppRoute === "external" ? qsTr("Open in default calendar")
+                            : qsTr("Choose calendar app")
+                        onClicked: {
+                            if (root.calendarAppRoute === "choose") {
+                                root.appChoicesRequested();
+                                root.choosingApp = root.calendarAppRoute === "choose";
+                            } else {
+                                root.openDayRequested(root.agendaDate);
+                            }
                         }
                     }
                 }
@@ -459,6 +510,34 @@ FocusScope {
         }
     }
 
+    Loader {
+        anchors.fill: parent
+        anchors.margins: 10
+        active: root.active && root.showingAgenda && root.quickOpen
+        sourceComponent: BarCalendarQuickEvent {
+            dayLabel: root.selection.toLocaleDateString(root.regionalLocale, Locale.LongFormat)
+            entry: root.quickEntry
+            entryTime: entry ? root.eventTimeLabel(entry) : ""
+            writable: root.canEditDay
+            busy: root.mutationBusy
+            errorText: root.calendarAppRoute !== "calendard" ? qsTr("Choose Calendard as your default calendar to save here.")
+                : root.agendaStatus === "no-calendars" ? qsTr("Show local calendar events to save here.")
+                : root.mutationError
+            onBackRequested: root.finishMutation()
+            onAddRequested: (title, allDay, start, end) => {
+                if (root.canEditDay && !busy)
+                    root.addEventRequested(root.agendaDate, title, allDay, start, end);
+            }
+            onRemoveRequested: scope => {
+                if (root.canEditDay && !busy && root.quickEntry?.deleteToken)
+                    root.deleteEventRequested(root.agendaDate, root.quickEntry, scope);
+            }
+        }
+    }
+
+    function eventTimeLabel(entry) {
+        return entry.allDay ? qsTr("All day") : qsTr("%1 – %2").arg(timeLabel(entry.start)).arg(timeLabel(entry.end));
+    }
     function timeLabel(instant) {
         const value = new Date(instant);
         const time = ShellTime.formatTime(value, false);
