@@ -20,6 +20,7 @@ Page {
     property string recoveryState: "normal"
     property bool showSeconds: false
     property bool secondsSupported: false
+    property var clockSyncService: systemClockSync
     property var timeZoneService: systemZone
     property real contentTopMargin: 28
     readonly property bool controlsEnabled: serviceAvailable && preferencesSupported && !busy
@@ -43,6 +44,10 @@ Page {
         running: root.visible && root.Window.window !== null
             && root.Window.window.visible && root.Window.window.visibility !== Window.Minimized
         seconds: root.showSeconds
+    }
+    ClockSync {
+        id: systemClockSync
+        active: root.clockSyncService === systemClockSync && clock.running
     }
     SystemTimeZone {
         id: systemZone
@@ -84,7 +89,7 @@ Page {
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Choose your computer’s time zone and how HyprShelld displays the time.")
+                    text: qsTr("Manage network time, your computer’s time zone and how HyprShelld displays the time.")
                     color: ShellTheme.onSurfaceMuted
                     wrapMode: Text.Wrap
                 }
@@ -112,6 +117,13 @@ Page {
                     wrapMode: Text.Wrap
                     Accessible.role: Accessible.AlertMessage
                 }
+            }
+            ClockSyncCard {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.leftMargin: 28
+                Layout.rightMargin: 28
+                service: root.clockSyncService
             }
             TimeZoneCard {
                 Layout.fillWidth: true

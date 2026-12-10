@@ -2,14 +2,40 @@
 
 [User guide](index.md) · [Bar](bar.md)
 
-Open **Settings → Time** to choose the computer's time zone and how HyprShelld
-displays time. The shared format applies to the bar, appearance and Night Light
+Open **Settings → Time** to manage clock synchronization, choose the computer's
+time zone and set how HyprShelld displays time. The shared format applies to
+the bar, appearance and Night Light
 schedules, wallpaper rotation, and human-readable status timestamps. The same
 format and seconds choice are used by the bar, your next lock screen, and the
 login appearance draft. If you enable
 [login appearance sharing](lock-login.md#share-a-saved-appearance), the public
 login copy receives those saved choices too; manually shared copies change
 only when you publish again.
+
+## Keep the clock synchronized
+
+Turn on **Set time automatically** to use the computer's network time
+service. Authenticate if prompted. This affects everyone on the computer.
+You can keep a manually selected time zone while using network time.
+
+| Status | Meaning |
+| --- | --- |
+| Off | The system's network time service is off. |
+| Waiting for synchronization | The service is on. The system hasn't confirmed synchronization yet. Check your network connection if this persists. |
+| Synchronized | The service is on and the system reports a synchronized clock. |
+| Unavailable | The system time service is unreachable or has no available provider. |
+| Couldn’t read status | The system returned incomplete or invalid clock information. |
+
+Settings checks periodically while the page is open. Choose **Refresh status**
+to check immediately. This reads the current state without restarting the
+service or forcing a sync. If a change was interrupted, check the status
+before trying again. HyprShelld never repeats the request automatically.
+
+The switch uses the existing system provider. If several providers are
+registered or HyprShelld can't verify which one the system would use,
+the status stays visible and switching is disabled. An administrator can
+review the computer's network time configuration. HyprShelld leaves server
+addresses and provider configuration files alone.
 
 ## Choose a time zone
 

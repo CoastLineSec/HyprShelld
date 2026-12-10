@@ -104,6 +104,7 @@ qt_add_qml_module(
         ShellServicesDialog.qml
         ThemeAutomationCard.qml
         ThemeModeSelector.qml
+        ClockSyncCard.qml
         TimePage.qml
         TimeZoneCard.qml
         TimeZoneMap.qml

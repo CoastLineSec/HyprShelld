@@ -123,6 +123,8 @@ qt_add_qml_module(
         wallpaper_library.h
         shell_runtime_status.cpp
         shell_runtime_status.h
+        clock_sync.cpp
+        clock_sync.h
         system_time_zone.cpp
         system_time_zone.h
         time_zone_catalog.cpp

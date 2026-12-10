@@ -40,9 +40,11 @@ Native search libraries are required even when file indexing is
 off. Build and check dependencies are listed in the recipe and
 [source build guide](../tools/BUILDING.md#requirements).
 
-The [time zone picker](time.md#choose-a-time-zone) uses the installed
-`tzdata` rules and systemd's time service. Run a desktop Polkit agent such
-as `hyprpolkitagent` if a change requires authentication. GeoClue is optional
+The [network time switch](time.md#keep-the-clock-synchronized) uses the
+computer's existing systemd-recognized clock service. The
+[time zone picker](time.md#choose-a-time-zone) uses the installed `tzdata`
+rules. Run a desktop Polkit agent such as `hyprpolkitagent` if either change
+requires authentication. GeoClue is optional
 for automatic time zones and location-based schedules. Manual zone selection,
 fixed-time schedules and manually entered coordinates work without GeoClue.
 
