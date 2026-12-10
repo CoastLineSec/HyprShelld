@@ -129,6 +129,7 @@ void ClockSync::setActive(bool active)
     error_.clear();
     status_ = QStringLiteral("loading");
     automatic_ = false;
+    confirmedOff_ = false;
     emit activeChanged();
     emit changed();
     if (active_ && !busy()) read();
@@ -194,11 +195,14 @@ void ClockSync::read()
         const auto canNtp = state.value("CanNTP");
         const auto ntp = state.value("NTP");
         const auto synced = state.value("NTPSynchronized");
+        const bool complete = canNtp.metaType().id() == QMetaType::Bool && ntp.metaType().id() == QMetaType::Bool
+            && synced.metaType().id() == QMetaType::Bool;
+        // A system with no installed provider can still report NTP off.
+        confirmedOff_ = complete && !ntp.toBool();
         if (reply.isError()) {
             status_ = QStringLiteral("unavailable");
             restriction_ = tr("The system time service is unavailable. Refresh to check again.");
-        } else if (canNtp.metaType().id() != QMetaType::Bool || ntp.metaType().id() != QMetaType::Bool
-                   || synced.metaType().id() != QMetaType::Bool) {
+        } else if (!complete) {
             status_ = QStringLiteral("error");
             restriction_ = tr("The system returned incomplete clock information. Refresh to check again.");
         } else if (!canNtp.toBool()) {

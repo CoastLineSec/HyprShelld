@@ -27,6 +27,7 @@ TestCase {
                 property bool automatic: false
                 property bool busy: false
                 property bool canChange: true
+                readonly property bool manualAllowed: status === "off" && !busy
                 property string status: "off"
                 property string restrictionText: ""
                 property string errorText: ""
@@ -57,6 +58,22 @@ TestCase {
     }
 
     function cleanup() { ShellTheme.previewMode = ""; }
+
+    function test_manualEntryNeedsConfirmedOff() {
+        const window = openPage();
+        const open = findChild(window.page, "manualClockOpen");
+        verify(open.visible && open.enabled);
+        for (const status of ["loading", "waiting", "synchronized", "unavailable", "error"]) {
+            window.sync.status = status;
+            verify(!open.enabled, status);
+        }
+        window.sync.busy = true;
+        window.sync.status = "off";
+        verify(!open.enabled);
+        window.sync.busy = false;
+        verify(open.enabled);
+        compare(window.sync.calls, []);
+    }
 
     function test_switchWaitsForSystemAndRefreshOnlyReads() {
         const window = openPage();

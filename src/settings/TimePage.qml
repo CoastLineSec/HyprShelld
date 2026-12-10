@@ -21,6 +21,7 @@ Page {
     property bool showSeconds: false
     property bool secondsSupported: false
     property var clockSyncService: systemClockSync
+    property var manualClockService: manualClock
     property var timeZoneService: systemZone
     property real contentTopMargin: 28
     readonly property bool controlsEnabled: serviceAvailable && preferencesSupported && !busy
@@ -48,6 +49,14 @@ Page {
     ClockSync {
         id: systemClockSync
         active: root.clockSyncService === systemClockSync && clock.running
+    }
+    ManualClock {
+        id: manualClock
+        active: root.manualClockService === manualClock && clock.running
+        onApplied: {
+            clock.refresh();
+            systemClockSync.refresh();
+        }
     }
     SystemTimeZone {
         id: systemZone
@@ -124,8 +133,12 @@ Page {
                 Layout.leftMargin: 28
                 Layout.rightMargin: 28
                 service: root.clockSyncService
+                manual: root.manualClockService
+                displayFormatter: formatter
+                zoneBusy: root.timeZoneService.busy || root.timeZoneService.automaticStatus === "applying"
             }
             TimeZoneCard {
+                enabled: !root.manualClockService.busy
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.leftMargin: 28

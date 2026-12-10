@@ -57,10 +57,14 @@ The build and checks require:
   schemas, independent number-serialization checks, generated Lua, and desktop
   entry validation.
 
-Clock synchronization and system time zones use systemd's
+Clock synchronization, manual correction and system time zones use systemd's
 `org.freedesktop.timedate1` service and Polkit. The clock switch checks
 systemd's `ntp-units.d` provider lists and the time service's unit settings
 before requesting a change. No separate NTP implementation is bundled.
+Manual correction requests Polkit authorization for the caller's system bus
+connection, rechecks the clock, time zone and NTP state, then calls
+`SetTime` without a second interactive prompt. The `manual-clock` test
+uses private D-Bus services. Test real clock writes only in a disposable VM.
 Time-zone rules come from `tzdata`. A graphical agent such as `hyprpolkitagent` can
 handle interactive authorization. GeoClue (`geoclue`) is optional for automatic
 time zones and location-based schedules. The [offline boundary data](../data/timezones/README.md)

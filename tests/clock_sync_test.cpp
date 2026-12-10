@@ -146,6 +146,7 @@ private slots:
         activate();
         QCOMPARE(client_->status(), "off");
         QVERIFY(!client_->automatic());
+        QVERIFY(client_->manualAllowed());
         time_->state["NTPSynchronized"] = false;
         time_->state["NTP"] = true;
         auto signal = QDBusMessage::createSignal(path, properties, "PropertiesChanged");
@@ -153,6 +154,7 @@ private slots:
         QVERIFY(server_.send(signal));
         QTRY_COMPARE(client_->status(), "waiting");
         QVERIFY(client_->automatic());
+        QVERIFY(!client_->manualAllowed());
         time_->state["NTPSynchronized"] = true;
         client_->refresh();
         QTRY_COMPARE(client_->status(), "synchronized");
@@ -186,6 +188,7 @@ private slots:
         activate();
         client_->setAutomatic(false);
         client_->setAutomatic(true);
+        QVERIFY(!client_->manualAllowed());
         client_->setAutomatic(true);
         QTRY_VERIFY(!client_->busy() && client_->automatic());
         QCOMPARE(time_->writes, QList<bool>{true});
@@ -241,6 +244,7 @@ private slots:
         client_->setAutomatic(false);
         QTRY_COMPARE(client_->status(), "unavailable");
         QVERIFY(!client_->canChange());
+        QVERIFY(client_->manualAllowed());
         QVERIFY(time_->writes.isEmpty());
     }
 
@@ -277,6 +281,7 @@ private slots:
         client_->setActive(true);
         QTRY_COMPARE(client_->status(), "error");
         QVERIFY(!client_->canChange());
+        QVERIFY(!client_->manualAllowed());
         client_->setAutomatic(true);
         time_->state[key] = false;
         client_->refresh();

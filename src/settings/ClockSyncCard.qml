@@ -9,6 +9,9 @@ Frame {
     id: root
 
     required property var service
+    required property var manual
+    required property TimeFormatter displayFormatter
+    required property bool zoneBusy
     readonly property string status: service.status
     readonly property bool compact: width < 420
 
@@ -49,7 +52,7 @@ Frame {
                 objectName: "clockSyncSwitch"
                 implicitHeight: 44
                 checked: root.service.automatic
-                enabled: root.service.canChange && !root.service.busy
+                enabled: root.service.canChange && !root.service.busy && !root.manual.editing && !root.manual.busy
                 Accessible.name: title.text
                 Accessible.description: statusLabel.text
                 onClicked: {
@@ -104,7 +107,7 @@ Frame {
                 text: qsTr("Refresh status")
                 implicitHeight: 38
                 horizontalPadding: 14
-                enabled: !root.service.busy && root.status !== "loading"
+                enabled: !root.service.busy && !root.manual.busy && root.status !== "loading"
                 Accessible.description: qsTr("Check whether the system clock is synchronized.")
                 onClicked: root.service.refresh()
                 contentItem: Label {
@@ -143,6 +146,13 @@ Frame {
             wrapMode: Text.Wrap
             color: ShellTheme.error
             Accessible.role: Accessible.AlertMessage
+        }
+        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: ShellTheme.outline }
+        ManualClockEditor {
+            controller: root.manual
+            formatter: root.displayFormatter
+            available: root.service.manualAllowed
+            enabled: !root.zoneBusy
         }
     }
 }
