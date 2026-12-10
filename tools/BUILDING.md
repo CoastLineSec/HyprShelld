@@ -65,6 +65,13 @@ Manual correction requests Polkit authorization for the caller's system bus
 connection, rechecks the clock, time zone and NTP state, then calls
 `SetTime` without a second interactive prompt. The `manual-clock` test
 uses private D-Bus services. Test real clock writes only in a disposable VM.
+The system date and time format picker reads installed UTF-8 locales using
+`/usr/bin/locale -a` from glibc. Settings sends only `LC_TIME` to
+`org.freedesktop.locale1.SetLocale` and reads the effective default back,
+including when systemd-localed omits an override that matches `LANG`.
+The `system-time-locale` test uses a private bus and a temporary locale
+inventory. Use a disposable VM to verify changes to a real system default.
+
 Time-zone rules come from `tzdata`. A graphical agent such as `hyprpolkitagent` can
 handle interactive authorization. GeoClue (`geoclue`) is optional for automatic
 time zones and location-based schedules. The [offline boundary data](../data/timezones/README.md)

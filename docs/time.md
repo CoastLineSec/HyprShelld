@@ -3,7 +3,9 @@
 [User guide](index.md) · [Bar](bar.md)
 
 Open **Settings → Time** to synchronize or correct the clock, choose the
-computer's time zone and set how HyprShelld displays time. The shared format applies to
+computer's time zone and set how HyprShelld displays time. You can also
+[set the system date and time format](#set-the-system-date-and-time-format)
+for all users. The shared HyprShelld format applies to
 the bar, appearance and Night Light
 schedules, wallpaper rotation, and human-readable status timestamps. The same
 format and seconds choice are used by the bar, your next lock screen, and the
@@ -121,10 +123,35 @@ Switching to 24-hour time remembers your 12-hour choices for when you switch bac
 Upgrading an older HyprShelld configuration preserves its previous 12-hour
 display; a new configuration starts with the system region's hour format.
 
-These are HyprShelld display preferences. They do not change the machine's
-clock, time zone, synchronization, system language, or other applications.
+These preferences affect HyprShelld only. Changing or resetting them leaves
+the system defaults alone.
 Schedules still run at the same saved local times when you change the display
 format. Machine-readable timestamps and durations keep their existing formats.
+
+## Set the system date and time format
+
+Use **System date and time format** below **Display & region** to set the
+default for everyone on the computer. Applications that follow the system
+use the region's date and time conventions. Your personal 12-hour or
+24-hour choice, seconds and leading zero stay in HyprShelld.
+
+1. Check the current default. **Follows system language** means the computer
+   uses its language setting for dates and times.
+2. Choose an installed region and review the example. Settings suggests
+   your personal region when it's installed. Selecting a region here only
+   previews it. Choose **Refresh** to check for newly installed formats.
+3. Select **Use as system default** and authenticate if prompted. The button
+   is disabled when the selection already matches the current format.
+
+The change affects the system's `LC_TIME` setting. It leaves the clock,
+time zone, language, keyboard and other regional settings alone. Some apps
+use the new default after you sign out and back in. Others use their own
+preferences. To switch back, select the previous format and apply it again.
+
+If you can't find a region, check that its UTF-8 locale is installed.
+HyprShelld lists supported installed formats and does not install missing
+ones. If Settings can't confirm a change, use **Refresh** to check the
+default before trying again.
 
 ## Customize the Date & Time widget
 

@@ -44,7 +44,9 @@ The [network time switch](time.md#keep-the-clock-synchronized) uses the
 computer's existing systemd-recognized clock service. The
 [time zone picker](time.md#choose-a-time-zone) uses the installed `tzdata`
 rules. [Manual clock correction](time.md#set-the-date-and-time-manually)
-is available when the system confirms network time is off. Run a desktop
+is available when the system confirms network time is off. The
+[system date and time format](time.md#set-the-system-date-and-time-format)
+uses installed UTF-8 locales and systemd-localed. Run a desktop
 Polkit agent such as `hyprpolkitagent` for changes that require authentication.
 GeoClue is optional
 for automatic time zones and location-based schedules. Manual zone selection,

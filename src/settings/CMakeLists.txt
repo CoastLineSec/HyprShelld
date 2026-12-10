@@ -106,6 +106,7 @@ qt_add_qml_module(
         ThemeModeSelector.qml
         ClockSyncCard.qml
         ManualClockEditor.qml
+        SystemTimeLocaleCard.qml
         TimePage.qml
         TimeZoneCard.qml
         TimeZoneMap.qml

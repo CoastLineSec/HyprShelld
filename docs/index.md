@@ -24,7 +24,7 @@ already installed, open [Settings basics](settings.md) or choose a topic below.
   changes, and handle a conflicting draft.
 - [Bar](bar.md) — size, borders, spacing, and workspace-switcher presentation.
 - [Time](time.md) — synchronize the clock or set it manually, choose a time
-  zone on a map or by location and set the shared clock format.
+  zone on a map or by location, and set personal and system date and time formats.
 - [Online Accounts](online-accounts.md) — connect provider accounts and manage
   independent Calendar, Email and WebDAV Files access securely.
 - [Lock & Login](lock-login.md) — a coordinated layout, background treatment,
