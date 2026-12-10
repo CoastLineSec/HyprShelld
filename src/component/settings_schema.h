@@ -28,7 +28,11 @@ enum class SettingType {
     Keybinding,
     File,
     Directory,
+    UuidList,
 };
+
+inline constexpr qsizetype maximumUuidListSize = 256;
+[[nodiscard]] bool isValidUuidList(const QJsonValue &value);
 
 struct EnumOption final {
     QString value;

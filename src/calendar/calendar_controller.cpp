@@ -6,7 +6,6 @@
 
 #include <QSet>
 #include <QTimeZone>
-#include <QUrl>
 #include <QUuid>
 
 #include <algorithm>
@@ -18,8 +17,6 @@ namespace {
 enum Operation { Read, Save, Remove };
 template<typename T> using Object = std::unique_ptr<T, decltype(&g_object_unref)>;
 template<typename T> Object<T> owned(T *value) { return {value, g_object_unref}; }
-constexpr auto StateProperty = "hyprshelld-sync-state";
-constexpr auto PolicyCapability = "hsd-calendar-policy-v1";
 constexpr ECalOperationFlags WriteFlags = static_cast<ECalOperationFlags>(
     E_CAL_OPERATION_FLAG_CONFLICT_FAIL | E_CAL_OPERATION_FLAG_DISABLE_ITIP_MESSAGE);
 
@@ -33,69 +30,6 @@ QString operationError(GError *error, bool mutation) {
     return mutation
         ? QStringLiteral("The calendar service could not confirm the change. Your draft has been kept. The provider may already have accepted it; refresh before trying again.")
         : QStringLiteral("The calendar service is unavailable. Downloaded events have been kept. Check that Evolution Data Server is available, then refresh.");
-}
-
-bool boundedText(const QVariantMap &value, const QString &key, int maximum, bool required = true) {
-    const auto field = value.value(key);
-    if (field.metaType().id() != QMetaType::QString) return false;
-    const auto text = field.toString();
-    return (!required || !text.isEmpty()) && text.size() <= maximum && !text.contains(QChar::Null);
-}
-
-QByteArray canonicalUri(const QString &text) {
-    QUrl uri(text, QUrl::StrictMode);
-    if (!uri.isValid() || uri.scheme() != QStringLiteral("https") || uri.host().isEmpty()
-        || !uri.userInfo().isEmpty() || uri.hasFragment() || uri.hasQuery() || uri.port() == 0) return {};
-    if (uri.port() == 443) uri.setPort(-1);
-    return uri.toEncoded(QUrl::FullyEncoded);
-}
-
-QString receiptForState(const QString &state) {
-    const auto colon = state.indexOf(QLatin1Char(':'));
-    if (colon < 0) return {};
-    const auto action = state.left(colon);
-    const auto uuid = state.mid(colon + 1);
-    if ((action != QStringLiteral("active") && action != QStringLiteral("paused"))
-        || uuid.size() != 36 || QUuid(uuid).isNull()
-        || QUuid(uuid).toString(QUuid::WithoutBraces) != uuid) return {};
-    return QStringLiteral("hsd-%1-%2").arg(action, uuid);
-}
-
-bool validDescriptors(const QVariantList &sources) {
-    if (sources.size() > 256) return false;
-    const QSet<QString> statuses {QStringLiteral("online"), QStringLiteral("offline"),
-        QStringLiteral("paused"), QStringLiteral("locked"), QStringLiteral("reconnect-required"),
-        QStringLiteral("unavailable"), QStringLiteral("source-changed"), QStringLiteral("pause-unconfirmed")};
-    QSet<QString> identifiers;
-    for (const auto &entry : sources) {
-        if (entry.metaType().id() != QMetaType::QVariantMap) return false;
-        const auto source = entry.toMap();
-        if (!boundedText(source, QStringLiteral("sourceId"), 256)
-            || !boundedText(source, QStringLiteral("name"), 1024)
-            || !boundedText(source, QStringLiteral("accountId"), 256)
-            || !boundedText(source, QStringLiteral("accountName"), 1024)
-            || !boundedText(source, QStringLiteral("uri"), 8192)
-            || !boundedText(source, QStringLiteral("loginName"), 1024)
-            || !boundedText(source, QStringLiteral("syncState"), 43)
-            || !boundedText(source, QStringLiteral("error"), 2048, false)
-            || !statuses.contains(source.value(QStringLiteral("status")).toString())
-            || canonicalUri(source.value(QStringLiteral("uri")).toString()).isEmpty()
-            || receiptForState(source.value(QStringLiteral("syncState")).toString()).isEmpty()) return false;
-        const auto uid = source.value(QStringLiteral("sourceId")).toString();
-        const auto account = source.value(QStringLiteral("accountId")).toString();
-        const auto canonicalId = [](const QString &id) {
-            return id.size() == 36 && !QUuid(id).isNull() && QUuid(id).toString(QUuid::WithoutBraces) == id;
-        };
-        if (!canonicalId(uid) || !canonicalId(account) || identifiers.contains(uid)
-            || source.value(QStringLiteral("local")).toBool()) return false;
-        identifiers.insert(uid);
-        const auto color = source.value(QStringLiteral("color")).toString();
-        if (color.size() != 7 || color.front() != QLatin1Char('#')) return false;
-        for (const auto digit : QStringView(color).mid(1))
-            if (!(digit >= QLatin1Char('0') && digit <= QLatin1Char('9'))
-                && !(digit.toLower() >= QLatin1Char('a') && digit.toLower() <= QLatin1Char('f'))) return false;
-    }
-    return true;
 }
 
 QVariantMap localDescriptor() {
@@ -119,46 +53,11 @@ QVariantMap calendarRow(const QVariantMap &descriptor) {
             {QStringLiteral("error"), QString()}};
 }
 
-bool sourceMatches(ESource *source, const QVariantMap &descriptor) {
-    if (!source || QString::fromUtf8(e_source_get_uid(source)) != descriptor.value(QStringLiteral("sourceId")).toString()
-        || !e_source_has_extension(source, E_SOURCE_EXTENSION_CALENDAR)) return false;
-    const auto *backend = e_source_backend_get_backend_name(E_SOURCE_BACKEND(
-        e_source_get_extension(source, E_SOURCE_EXTENSION_CALENDAR)));
-    if (descriptor.value(QStringLiteral("local")).toBool())
-        return Calendar::matchesLocalSource(source);
-    if (g_strcmp0(backend, "caldav") != 0
-        || !e_source_has_extension(source, E_SOURCE_EXTENSION_AUTHENTICATION)
-        || !e_source_has_extension(source, E_SOURCE_EXTENSION_WEBDAV_BACKEND)) return false;
-    auto *auth = E_SOURCE_AUTHENTICATION(e_source_get_extension(source, E_SOURCE_EXTENSION_AUTHENTICATION));
-    if (g_strcmp0(e_source_authentication_get_method(auth), "HyprShelld") != 0
-        || QString::fromUtf8(e_source_authentication_get_user(auth)) != descriptor.value(QStringLiteral("loginName")).toString()) return false;
-    auto *webdav = E_SOURCE_WEBDAV(e_source_get_extension(source, E_SOURCE_EXTENSION_WEBDAV_BACKEND));
-    if (!g_object_class_find_property(G_OBJECT_GET_CLASS(webdav), StateProperty)) return false;
-    gchar *state = nullptr;
-    g_object_get(webdav, StateProperty, &state, nullptr);
-    const bool stateMatches = QString::fromUtf8(state) == descriptor.value(QStringLiteral("syncState")).toString();
-    g_free(state);
-    GUri *uri = e_source_webdav_dup_uri(webdav);
-    gchar *serialized = uri ? g_uri_to_string_partial(uri, G_URI_HIDE_USERINFO) : nullptr;
-    const auto actualUri = canonicalUri(QString::fromUtf8(serialized));
-    g_free(serialized);
-    if (uri) g_uri_unref(uri);
-    return stateMatches && !actualUri.isEmpty()
-        && actualUri == canonicalUri(descriptor.value(QStringLiteral("uri")).toString());
-}
-
-bool backendAdmitted(ECalClient *client, const QVariantMap &descriptor) {
-    if (descriptor.value(QStringLiteral("local")).toBool()) return true;
-    const auto receipt = receiptForState(descriptor.value(QStringLiteral("syncState")).toString()).toUtf8();
-    return e_client_check_capability(E_CLIENT(client), PolicyCapability)
-        && !receipt.isEmpty() && e_client_check_capability(E_CLIENT(client), receipt.constData());
-}
-
 bool mayWrite(const QVariantMap &descriptor, bool authorityAvailable, ECalClient *client) {
     if (e_client_is_readonly(E_CLIENT(client))) return false;
     if (descriptor.value(QStringLiteral("local")).toBool()) return true;
     const auto status = descriptor.value(QStringLiteral("status")).toString();
-    return authorityAvailable && backendAdmitted(client, descriptor)
+    return authorityAvailable && Calendar::backendAdmitted(client, descriptor)
         && status != QStringLiteral("unavailable") && status != QStringLiteral("source-changed")
         && status != QStringLiteral("pause-unconfirmed");
 }
@@ -432,7 +331,7 @@ QVariantMap CalendarController::draftForTimes(const QVariantMap &event, QDateTim
 }
 
 void CalendarController::setAccountSources(const QVariantList &sources) {
-    if (!validDescriptors(sources)) {
+    if (!Calendar::validAccountSources(sources)) {
         setAccountSourcesAvailable(false);
         setError(QStringLiteral("The account calendar list could not be verified. Downloaded events have been kept."));
         return;
@@ -622,26 +521,18 @@ CalendarController::Result CalendarController::execute(const Request &request, C
             fail(QStringLiteral("The local calendar is hidden, disabled or unavailable. Refresh before changing events."));
             continue;
         }
-        if (!sourceMatches(source.get(), descriptor)) {
+        if (!Calendar::sourceMatches(source.get(), descriptor)) {
             row.insert(QStringLiteral("status"), QStringLiteral("source-changed"));
             fail(QStringLiteral("This calendar no longer matches its saved source or the managed backend is unavailable. It was not changed."));
             continue;
         }
-        const QString sourceColor = QString::fromUtf8(e_source_selectable_get_color(E_SOURCE_SELECTABLE(
-            e_source_get_extension(source.get(), E_SOURCE_EXTENSION_CALENDAR))));
-        if (!local && sourceColor.size() == 7 && sourceColor.startsWith(QLatin1Char('#'))) {
-            bool valid = true;
-            for (const auto digit : QStringView(sourceColor).mid(1))
-                valid = valid && ((digit >= QLatin1Char('0') && digit <= QLatin1Char('9'))
-                    || (digit.toLower() >= QLatin1Char('a') && digit.toLower() <= QLatin1Char('f')));
-            if (valid) row.insert(QStringLiteral("color"), sourceColor);
-        }
+        if (!local) row.insert(QStringLiteral("color"), Calendar::sourceColor(source.get(), descriptor));
         // A cache client must not wait for remote connectivity or credentials.
         auto client = owned(E_CAL_CLIENT(e_cal_client_connect_sync(source.get(), E_CAL_CLIENT_SOURCE_TYPE_EVENTS,
                                                                   static_cast<guint32>(-1), cancellation->value, &error)));
         if (!client) { fail(operationError(error, mutation)); continue; }
         state->dispatch();
-        const bool admitted = backendAdmitted(client.get(), descriptor);
+        const bool admitted = Calendar::backendAdmitted(client.get(), descriptor);
         const auto accountStatus = descriptor.value(QStringLiteral("status")).toString();
         row.insert(QStringLiteral("available"), true);
         row.insert(QStringLiteral("readOnly"), static_cast<bool>(e_client_is_readonly(E_CLIENT(client.get()))));
@@ -659,7 +550,7 @@ CalendarController::Result CalendarController::execute(const Request &request, C
         result.connected = true;
         if (mutation) {
             const auto deny = [&] {
-                return !sourceMatches(source.get(), descriptor) || !backendAdmitted(client.get(), descriptor)
+                return !Calendar::sourceMatches(source.get(), descriptor) || !Calendar::backendAdmitted(client.get(), descriptor)
                     || !mayWrite(descriptor, request.accountsAvailable, client.get())
                     || (!local && !cancellation->accountAuthorityValid.load());
             };

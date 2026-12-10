@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "id": "io.github.coastlinesec.hyprshelld.time",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "type": "bar-widget",
   "name": "Date & Time",
   "description": "Shows the local date and time using shared desktop time preferences.",

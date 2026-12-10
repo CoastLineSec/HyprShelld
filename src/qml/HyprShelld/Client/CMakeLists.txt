@@ -62,6 +62,8 @@ qt_add_qml_module(
     SOURCES
         accounts_client.cpp
         accounts_client.h
+        shared_calendar_choices.cpp
+        shared_calendar_choices.h
         bar_agenda_reader.cpp
         bar_agenda_reader.h
         calendar_app_handoff.cpp

@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QRegularExpression>
 #include <QSet>
+#include <QUuid>
 
 #include <algorithm>
 #include <cmath>
@@ -608,6 +609,7 @@ void rejectUnknownFields(
                 errors
             );
             break;
+        case SettingType::UuidList:
         case SettingType::Boolean:
         case SettingType::Color:
         case SettingType::Keybinding:
@@ -714,6 +716,7 @@ QString toString(const SettingType type)
     case SettingType::Keybinding: return QStringLiteral("keybinding");
     case SettingType::File: return QStringLiteral("file");
     case SettingType::Directory: return QStringLiteral("directory");
+    case SettingType::UuidList: return QStringLiteral("uuid-list");
     }
     return {};
 }
@@ -758,7 +761,26 @@ std::optional<SettingType> settingTypeFromString(const QString &value)
     if (value == QStringLiteral("directory")) {
         return SettingType::Directory;
     }
+    if (value == QStringLiteral("uuid-list")) {
+        return SettingType::UuidList;
+    }
     return std::nullopt;
+}
+
+bool isValidUuidList(const QJsonValue &value)
+{
+    if (!value.isArray() || value.toArray().size() > maximumUuidListSize)
+        return false;
+
+    QSet<QString> seen;
+    for (const auto &entry : value.toArray()) {
+        const auto id = entry.toString();
+        const QUuid uuid(id);
+        if (uuid.isNull() || uuid.toString(QUuid::WithoutBraces) != id || seen.contains(id))
+            return false;
+        seen.insert(id);
+    }
+    return true;
 }
 
 ValidationResult<QJsonValue> normalizeSettingValue(
@@ -887,6 +909,15 @@ ValidationResult<QJsonValue> normalizeSettingValue(
         };
     case SettingType::Keybinding:
         return normalizeKeybinding(value, path);
+    case SettingType::UuidList:
+        if (!isValidUuidList(value)) {
+            return invalidValue(
+                path,
+                QStringLiteral("settings-value.invalid-uuid-list"),
+                QStringLiteral("Choose up to %1 distinct, canonical UUIDs.").arg(maximumUuidListSize)
+            );
+        }
+        return {.value = value, .errors = {}};
     case SettingType::File:
     case SettingType::Directory:
         if (value.isNull()) {
@@ -989,6 +1020,7 @@ ValidationResult<SettingsSchema> parseSettingsSchema(const QByteArrayView bytes)
                     QStringLiteral("visibleWhen must reference an earlier setting in the same scope.")
                 );
             } else if (previous->type == SettingType::Keybinding
+                       || previous->type == SettingType::UuidList
                        || previous->type == SettingType::File
                        || previous->type == SettingType::Directory) {
                 addError(

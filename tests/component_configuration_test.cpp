@@ -75,11 +75,43 @@ class ComponentConfigurationTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void sharedCalendarSelectionsAreBoundedCanonicalAndUnique()
+    {
+        const auto timeId = QString::fromLatin1(Components::timeComponentId);
+        const auto schema = catalog().entries.value(timeId).settingsSchema;
+        const auto selected = schema.find(QStringLiteral("sharedCalendars"));
+        QVERIFY(selected);
+        QCOMPARE(selected->defaultValue, QJsonValue(QJsonArray{}));
+        const auto id = QStringLiteral("bccb07d3-c379-42e1-b082-cb7770aa968e");
+        const QJsonArray rejected{
+            id, QJsonArray{id, id}, QJsonArray{id.toUpper()}, QJsonArray{QStringLiteral("{") + id + QStringLiteral("}")},
+            QJsonArray{QStringLiteral("00000000-0000-0000-0000-000000000000")},
+            QJsonArray{false}, QJsonArray{QStringLiteral("https://example.test/calendar")},
+        };
+        for (const auto &value : rejected)
+            QVERIFY(!Components::normalizeSettingValue(*selected, value));
+        QJsonArray sources;
+        for (int index = 1; index <= 256; ++index)
+            sources.append(QStringLiteral("00000000-0000-4000-8000-%1").arg(index, 12, 16, QLatin1Char('0')));
+        QVERIFY(Components::normalizeSettingValue(*selected, sources));
+        auto defaults = Components::parseComponentConfiguration(defaultsBytes(), catalog());
+        QVERIFY(defaults);
+        const auto clock = QString::fromLatin1(Components::timeDefaultInstanceId);
+        defaults.value->instances[clock].settings.insert(QStringLiteral("sharedCalendars"), sources);
+        const auto roundTrip = Components::parseComponentConfiguration(
+            Components::serializeComponentConfiguration(*defaults.value), catalog()
+        );
+        QVERIFY(roundTrip);
+        QCOMPARE(*roundTrip.value, *defaults.value);
+        sources.append(id);
+        QVERIFY(!Components::normalizeSettingValue(*selected, sources));
+    }
+
     void timeSchemaKeepsGlobalClockPreferencesSeparate()
     {
         const auto timeId = QString::fromLatin1(Components::timeComponentId);
         const auto schema = catalog().entries.value(timeId).settingsSchema;
-        QCOMPARE(schema.settings.size(), 8);
+        QCOMPARE(schema.settings.size(), 9);
 
         const auto defaults = Components::normalizeSettings(
             schema, Components::SettingScope::Instance, {}
@@ -88,6 +120,10 @@ private slots:
         QCOMPARE(*defaults.value, Components::timeDefaultSettings());
         QJsonObject instance = *defaults.value;
         instance.insert(QStringLiteral("showLocalEvents"), false);
+        instance.insert(QStringLiteral("sharedCalendars"), QJsonArray{
+            QStringLiteral("bccb07d3-c379-42e1-b082-cb7770aa968e"),
+            QStringLiteral("659a6149-c4ad-4397-8348-944359540a95"),
+        });
         instance.insert(QStringLiteral("layout"), QStringLiteral("stacked"));
         instance.insert(QStringLiteral("order"), QStringLiteral("date-first"));
         instance.insert(QStringLiteral("emphasis"), QStringLiteral("time"));

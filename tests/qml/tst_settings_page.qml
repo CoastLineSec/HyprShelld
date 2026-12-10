@@ -6499,7 +6499,9 @@ TestCase {
             {key: "customDateFormat", type: "string", minimumLength: 1, maximumLength: 64,
              visibleWhen: {key: "dateStyle", equals: "custom"}},
             choice("clickAction", ["calendar", "time-settings"]),
-            {key: "showLocalEvents", type: "boolean", visibleWhen: {key: "clickAction", equals: "calendar"}}
+            {key: "showLocalEvents", type: "boolean", visibleWhen: {key: "clickAction", equals: "calendar"}},
+            {key: "sharedCalendars", type: "uuid-list", label: "Shared calendars",
+                visibleWhen: {key: "clickAction", equals: "calendar"}}
         ];
     }
 
@@ -6685,7 +6687,8 @@ TestCase {
         page.widgetOrderSaveRequested.connect(next => { submitted = next; });
         save.click();
         compare(submitted.instances.first.settings, {displayMode: "date-time", dateStyle: "custom",
-            customDateFormat: "yy", clickAction: "calendar", showLocalEvents: false, layout: "inline", order: "time-first", emphasis: "equal"});
+            customDateFormat: "yy", clickAction: "calendar", showLocalEvents: false, sharedCalendars: [],
+            layout: "inline", order: "time-first", emphasis: "equal"});
         compare(submitted.instances.second, snapshot.instances.second);
         compare(submitted.instances.dormant, snapshot.instances.dormant);
         compare(submitted.layouts, snapshot.layouts);
@@ -6722,6 +6725,67 @@ TestCase {
             barHeight: 24
             vertical: false
         }
+    }
+
+    function test_clockCalendarChoicesKeepMissingSourcesUntilExplicitRemoval() {
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const work = "bccb07d3-c379-42e1-b082-cb7770aa968e";
+        const home = "659a6149-c4ad-4397-8348-944359540a95";
+        const choices = [
+            {sourceId: work, name: "Meetings", accountName: "Work", color: "#556688", cached: true},
+            {sourceId: home, name: "Meetings", accountName: "Family", color: "#9911cc", cached: false}
+        ];
+        const original = Object.assign({}, ShellUI.TimeWidgetSettings.legacyDefaults,
+            {clickAction: "calendar", showLocalEvents: false, sharedCalendars: [work]});
+        const dialog = createTemporaryObject(clockLayoutEditor, window.contentItem, {
+            definitions: clockEditorDefinitions(), savedSettings: original,
+            calendarSources: {available: true, choices}
+        });
+        dialog.edit("clock");
+        tryCompare(dialog, "opened", true);
+        const field = name => findChild(dialog.contentItem, name);
+        const save = findChild(dialog.footer, "saveBarTimeWidget");
+        const clear = field("clockClearMissingCalendars");
+        const picker = field("clockSharedCalendars");
+        const first = field("clockSharedCalendar-0");
+        const second = field("clockSharedCalendar-1");
+        verify(picker.visible && first.checked && !second.checked && !save.enabled && !clear.visible);
+        verify(first.Accessible.name.includes("Work") && first.Accessible.name.includes("Cached"));
+        verify(second.Accessible.name.includes("Family") && !second.Accessible.name.includes("Cached"));
+        second.click();
+        compare(dialog.draft.sharedCalendars, [work, home]);
+        compare(dialog.draft.showLocalEvents, false);
+        verify(save.enabled);
+        compare(original.sharedCalendars, [work]);
+        dialog.savedSettings = JSON.parse(JSON.stringify(original));
+        verify(!dialog.stale);
+        field("componentSettingEnum-clickAction").activated(1);
+        verify(!picker.visible);
+        field("componentSettingEnum-clickAction").activated(0);
+        verify(picker.visible);
+        dialog.calendarSources = {available: false, choices};
+        tryCompare(picker, "missing", 2);
+        verify(clear.visible && !field("clockSharedCalendar-0"));
+        compare(dialog.draft.sharedCalendars, [work, home]);
+        dialog.calendarSources = {available: true, choices: [choices[1]]};
+        tryCompare(picker, "missing", 1);
+        verify(field("clockSharedCalendar-0").checked);
+        clear.click();
+        compare(dialog.draft.sharedCalendars, [home]);
+        verify(!clear.visible);
+        let sent = null;
+        dialog.settingsRequested.connect(settings => { sent = settings; });
+        save.click();
+        compare(sent.sharedCalendars, [home]);
+        dialog.savedSettings = JSON.parse(JSON.stringify(sent));
+        tryCompare(dialog, "visible", false);
+        dialog.edit("clock");
+        tryCompare(dialog, "opened", true);
+        verify(field("clockSharedCalendar-0").checked && !save.enabled);
+        dialog.savedSettings = original;
+        tryCompare(dialog, "stale", true);
+        verify(!field("clockSharedCalendar-0").enabled && !save.enabled);
+        dialog.close();
     }
 
     function test_dateTimeWidgetLayoutPreview_data() {

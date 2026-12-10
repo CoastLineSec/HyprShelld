@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import HyprShelld.Client
 import HyprShelld.UI
 
 Dialog {
@@ -21,6 +22,9 @@ Dialog {
     property var initial: ({})
     property var draft: ({})
     property bool saveAttempted: false
+    property var calendarSources: sharedChoices
+    readonly property var calendarDefinition: Array.from(definitions || []).find(
+        definition => definition.key === "sharedCalendars")
     readonly property var current: TimeWidgetSettings.valid(savedSettings)
         ? Object.assign({}, TimeWidgetSettings.legacyDefaults, savedSettings) : null
     readonly property bool stale: !same(current, initial)
@@ -34,9 +38,19 @@ Dialog {
     }
     signal settingsRequested(var settings)
 
+    SharedCalendarChoices {
+        id: sharedChoices
+        active: root.calendarSources === sharedChoices && calendarPicker.visible && root.visible
+    }
+
     function same(a, b) {
         return !!a && !!b && Object.keys(a).length === Object.keys(b).length
-            && Object.keys(a).every(key => a[key] === b[key]);
+            && Object.keys(a).every(key => {
+                if (key !== "sharedCalendars")
+                    return a[key] === b[key];
+                const ids = new Set(Array.from(b[key] || []));
+                return a[key].length === ids.size && Array.from(a[key]).every(id => ids.has(id));
+            });
     }
 
     function showSetting(definition) {
@@ -119,7 +133,8 @@ Dialog {
                 id: rows
                 width: Math.max(0, scroll.availableWidth - scroll.effectiveScrollBarWidth)
                 Repeater {
-                    model: root.visible ? root.definitions : []
+                    model: root.visible ? Array.from(root.definitions).filter(
+                        definition => definition.key !== "sharedCalendars") : []
                     delegate: SchemaSettingRow {
                         required property var modelData
                         Layout.fillWidth: true
@@ -135,6 +150,90 @@ Dialog {
                                 return;
                             }
                             root.draft = next;
+                        }
+                    }
+                }
+
+                ColumnLayout {
+                    id: calendarPicker
+                    objectName: "clockSharedCalendars"
+                    Layout.fillWidth: true
+                    visible: !!root.calendarDefinition && root.showSetting(root.calendarDefinition)
+                    readonly property var choices: visible && root.visible && root.calendarSources.available
+                        ? Array.from(root.calendarSources.choices) : []
+                    readonly property var selected: Array.from(root.draft.sharedCalendars || [])
+                    readonly property var retained: {
+                        const known = new Set(choices.map(choice => choice.sourceId));
+                        return selected.filter(id => known.has(id));
+                    }
+                    readonly property int missing: selected.length - retained.length
+
+                    function select(ids) {
+                        root.draft = Object.assign({}, root.draft, {sharedCalendars: ids});
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: root.calendarDefinition?.label || ""
+                        font.pixelSize: 14
+                        font.weight: Font.Medium
+                        textFormat: Text.PlainText
+                        Accessible.role: Accessible.Heading
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: !root.calendarSources.available ? qsTr("Shared calendars are unavailable.")
+                            : calendarPicker.choices.length === 0 ? qsTr("Share calendars in Online Accounts to see them here.")
+                            : root.calendarDefinition?.description || ""
+                        color: palette.placeholderText
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                    }
+                    Button {
+                        objectName: "clockClearMissingCalendars"
+                        visible: calendarPicker.missing > 0
+                        enabled: root.editable
+                        text: root.calendarSources.available
+                            ? qsTr("Remove unavailable calendars (%1)").arg(calendarPicker.missing)
+                            : qsTr("Clear selection (%1)").arg(calendarPicker.missing)
+                        onClicked: calendarPicker.select(calendarPicker.retained)
+                    }
+                    Repeater {
+                        model: calendarPicker.choices
+                        delegate: RowLayout {
+                            id: choiceRow
+                            required property var modelData
+                            required property int index
+                            Layout.fillWidth: true
+
+                            Rectangle {
+                                implicitWidth: 10
+                                implicitHeight: 10
+                                radius: width / 2
+                                color: choiceRow.modelData.color
+                            }
+                            Label {
+                                id: choiceLabel
+                                Layout.fillWidth: true
+                                text: choiceRow.modelData.cached
+                                    ? qsTr("%1 · %2 · Cached").arg(choiceRow.modelData.name).arg(choiceRow.modelData.accountName)
+                                    : qsTr("%1 · %2").arg(choiceRow.modelData.name).arg(choiceRow.modelData.accountName)
+                                wrapMode: Text.Wrap
+                                textFormat: Text.PlainText
+                            }
+                            Switch {
+                                objectName: "clockSharedCalendar-" + choiceRow.index
+                                Accessible.name: choiceLabel.text
+                                checked: calendarPicker.selected.includes(choiceRow.modelData.sourceId)
+                                enabled: root.editable && (checked ||
+                                    calendarPicker.selected.length < TimeWidgetSettings.maximumSharedCalendars)
+                                onClicked: {
+                                    const id = choiceRow.modelData.sourceId;
+                                    const ids = calendarPicker.selected;
+                                    calendarPicker.select(checked ? ids.concat(id) : ids.filter(value => value !== id));
+                                }
+                            }
                         }
                     }
                 }

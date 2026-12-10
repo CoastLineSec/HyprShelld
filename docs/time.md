@@ -85,7 +85,7 @@ apply to every clock.
 
 Click a clock set to **Calendar** to open the current month on that display.
 Today has an outline, the selected date has a filled background, and a dot
-under a date marks a local event. Use the arrow keys to move between dates.
+under a date marks an event from a selected calendar. Use the arrow keys to move between dates.
 Use the month arrows or Page Up and Page Down to browse across months and years.
 Choose **Today** or press **T** to return to the current date.
 
@@ -125,13 +125,30 @@ occurrence** or **Entire series** before confirming. You can go back from the
 confirmation and keep the event. When another calendar is the default, use
 **Open in default calendar** to manage its events.
 
-The agenda can read the local HyprShelld calendar even with Calendard closed
-or disabled, and whichever calendar app you use by default. To hide local
-events for one clock, turn off **Show local calendar events** in that clock’s
-**Configure** dialog. Month navigation still works. **No events on this day**
-means the day was checked. **No calendars selected** means local events are
-hidden. **No local calendar yet** means the local calendar has not been created.
-**Calendar unavailable** means the read failed. Reopening the day refreshes its events.
+### Choose calendars for a clock
+
+In **Widget order**, choose **Configure** beside the clock and set **Click opens**
+to **Calendar**. Each clock starts with local events visible and no shared
+calendars selected. You can turn off **Show local calendar events** independently.
+The agenda works with Calendard closed or disabled and with another default app.
+
+To include a CalDAV calendar, first [enable calendar sharing in Online
+Accounts](online-accounts.md#share-calendars-with-applications). Then select it
+under **Shared calendars** for the clocks where you want to see it. Splitting
+a clock copies its selection to both widgets. Combining them keeps the
+selection of the widget you combine them into.
+
+Shared entries show the calendar name and color. They are read-only in the
+widget. **Add event** always saves to the local calendar. **Cached** marks
+previously downloaded events that may be out of date. Pausing sharing hides
+that account’s events from the clock. If a selected calendar is unavailable,
+you can leave it selected for when it returns or remove it in **Configure**.
+Changing a clock’s selection leaves account sharing and downloaded data intact.
+
+With **No calendars selected**, you can still browse the month. **No local
+calendar yet** means the local calendar has not been created. **Calendar
+unavailable** means the read failed. If only some calendars respond, the
+agenda shows available events with a warning. Reopen a day to refresh it.
 
 **Time settings** opens the shared clock preferences. The first weekday follows
 Calendard’s **First day of the week** preference, which defaults to your region. [Calendard guide](calendard.md)

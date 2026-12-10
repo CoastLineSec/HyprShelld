@@ -31,7 +31,9 @@ time and date in either order, side by side or stacked. A stacked clock can
 emphasize either part. New clocks on a fresh installation open a month calendar
 on the display you click. Existing clocks keep their saved click action on
 upgrade. Choose **Calendar** under **Click
-opens** to use the month view on any face. Days with local events have a dot.
+opens** to use the month view on any face. A dot marks days with events
+from the calendars you selected for that clock. Local events are on by
+default. Choose **Shared calendars** to include read-only CalDAV events.
 Select a day to read its agenda and choose **Back** to return to the month.
 
 The calendar detaches from a standalone bar and clears a revealed dock. In a

@@ -143,11 +143,15 @@ void validateDormantSettingValue(
     if (value.isArray()) {
         const auto array = value.toArray();
         if (array.size() > 64) {
+            // The pre-schema pass also runs on current packages. Only a flat,
+            // fully validated UUID list has a larger limit than generic arrays.
+            if (depth == 0 && isValidUuidList(value))
+                return;
             addError(
                 errors,
                 path,
                 QStringLiteral("component-config.settings-array-limit"),
-                QStringLiteral("A setting array may contain at most 64 values.")
+                QStringLiteral("A generic setting array may contain at most 64 values.")
             );
             return;
         }

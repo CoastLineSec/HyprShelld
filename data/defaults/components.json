@@ -25,7 +25,7 @@
       "settings": {}
     },
     "io.github.coastlinesec.hyprshelld.time": {
-      "packageDigest": "eb9a9b5b2ebdc48af7f3d418f95624257b30f5544677db2ae18aa8b43000a839",
+      "packageDigest": "e11b83d6c2d7c3f6f88f12325269fc871c301917ee5903044cf1c6a362fa83cf",
       "enabled": true,
       "grantedCapabilities": [],
       "settings": {}
@@ -60,7 +60,8 @@
         "dateStyle": "short",
         "customDateFormat": "yyyy-MM-dd",
         "clickAction": "calendar",
-        "showLocalEvents": true
+        "showLocalEvents": true,
+        "sharedCalendars": []
       }
     },
     "e4e9c694-3f36-4a4d-9f66-62cb6d7649d5": {

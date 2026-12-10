@@ -10,6 +10,15 @@
 
 namespace HyprShelld::Calendar {
 
+// Calendard and the agenda must agree on source identity and the current
+// managed backend receipt. The agenda admits only actively shared sources.
+bool validAccountSources(const QVariantList &sources);
+bool validSharedAgendaSource(const QVariantMap &descriptor);
+bool sourceMatches(ESource *source, const QVariantMap &descriptor);
+bool backendAdmitted(ECalClient *client, const QVariantMap &descriptor);
+QString sourceColor(ESource *source, const QVariantMap &descriptor);
+bool isSelectedCalendar(ESourceRegistry *registry, ESource *source);
+
 bool matchesLocalSource(ESource *source);
 bool isPrivateLocalCalendar(ESource *source);
 bool canCreateLocalCalendar(ESourceRegistry *registry);

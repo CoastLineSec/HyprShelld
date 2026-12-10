@@ -114,6 +114,17 @@
       "order": 50,
       "default": true,
       "visibleWhen": {"key": "clickAction", "equals": "calendar"}
+    },
+    {
+      "key": "sharedCalendars",
+      "scope": "instance",
+      "type": "uuid-list",
+      "label": "Shared calendars",
+      "description": "Choose which calendars shared in Online Accounts appear in this widget. Shared events are read-only.",
+      "group": "behavior",
+      "order": 60,
+      "default": [],
+      "visibleWhen": {"key": "clickAction", "equals": "calendar"}
     }
   ]
 }

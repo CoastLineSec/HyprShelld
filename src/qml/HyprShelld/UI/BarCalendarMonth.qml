@@ -14,6 +14,8 @@ FocusScope {
     property date browsedMonth: currentTime
     property bool showingAgenda: false
     property string agendaStatus: "idle"
+    property bool agendaCached: false
+    property bool localEventsVisible: true
     property var occupiedDays: []
     property var events: []
     property string calendarAppRoute: ""
@@ -26,7 +28,7 @@ FocusScope {
     property string mutationError: ""
     property bool quickOpen: false
     property var quickEntry: null
-    readonly property bool canEditDay: active && showingAgenda && quickWritable
+    readonly property bool canEditDay: active && showingAgenda && localEventsVisible && quickWritable
         && agendaStatus !== "no-calendars" && calendarAppRoute === "calendard"
     readonly property string selectedDate: grid.dateKey(selection)
     readonly property string today: grid.dateKey(currentTime)
@@ -62,8 +64,11 @@ FocusScope {
         else
             grid.focusSelectedDay();
     }
+    function canDelete(entry) {
+        return canEditDay && !!entry?.deleteToken && !entry.sourceId;
+    }
     function editEvent(entry) {
-        if (!canEditDay || mutationBusy || (entry && !entry.deleteToken))
+        if (!canEditDay || mutationBusy || (entry && !canDelete(entry)))
             return;
         resetMutationErrorRequested();
         quickEntry = entry;
@@ -74,6 +79,7 @@ FocusScope {
         quickEntry = null;
     }
     onAgendaDateChanged: finishMutation()
+    onLocalEventsVisibleChanged: { if (quickEntry && !localEventsVisible) finishMutation(); }
     onAgendaStatusChanged: { if (quickEntry && agendaStatus === "no-calendars") finishMutation(); }
     function finishChoosingApp() {
         if (choosingApp)
@@ -220,7 +226,8 @@ FocusScope {
                 Layout.fillWidth: true
                 visible: text.length > 0
                 text: root.agendaStatus === "partial" ? qsTr("Some event dots may be missing")
-                    : root.agendaStatus === "unavailable" ? qsTr("Calendar unavailable") : ""
+                    : root.agendaStatus === "unavailable" ? qsTr("Calendar unavailable")
+                    : root.agendaCached ? qsTr("Includes cached calendar data") : ""
                 font.family: ShellTheme.fontFamily
                 font.pixelSize: 12
                 color: ShellTheme.onSurfaceMuted
@@ -317,7 +324,9 @@ FocusScope {
                     visible: !root.choosingApp && text.length > 0
                     text: {
                         switch (root.agendaStatus) {
-                        case "ready": return root.events.length ? "" : qsTr("No events on this day")
+                        case "ready":
+                            if (root.events.length) return ""
+                            return root.agendaCached ? qsTr("No events found in saved data") : qsTr("No events on this day")
                         case "no-calendars": return qsTr("No calendars selected")
                         case "no-source": return qsTr("No local calendar yet")
                         case "unavailable": return qsTr("Calendar unavailable")
@@ -365,7 +374,8 @@ FocusScope {
                         color: eventMouse.containsMouse ? ShellTheme.surfaceHover : ShellTheme.card
                         border.color: ShellTheme.primary
                         border.width: agendaList.activeFocus && ListView.isCurrentItem ? 1 : 0
-                        readonly property bool editable: root.canEditDay && !!modelData.deleteToken
+                        readonly property bool editable: root.canDelete(modelData)
+                        readonly property bool shared: !!modelData.sourceId
                         Accessible.role: editable ? Accessible.Button : Accessible.ListItem
                         Accessible.onPressAction: openEntry()
                         function openEntry() {
@@ -382,6 +392,7 @@ FocusScope {
                             onClicked: row.openEntry()
                         }
                         Accessible.name: eventTime.text + " · " + eventTitle.text
+                            + (shared ? " · " + eventSource.text + (cachedLabel.visible ? " · " + cachedLabel.text : "") : "")
                         Column {
                             id: details
                             anchors.left: parent.left
@@ -400,15 +411,48 @@ FocusScope {
                                 color: ShellTheme.onSurface
                                 wrapMode: Text.Wrap
                             }
-                            Label {
-                                id: eventTime
+                            RowLayout {
                                 width: parent.width
-                                text: root.eventTimeLabel(row.modelData)
-                                textFormat: Text.PlainText
-                                font.family: ShellTheme.fontFamily
-                                font.pixelSize: 12
-                                color: ShellTheme.onSurfaceMuted
-                                wrapMode: Text.Wrap
+                                spacing: 5
+                                Label {
+                                    id: eventTime
+                                    text: root.eventTimeLabel(row.modelData)
+                                    textFormat: Text.PlainText
+                                    font.family: ShellTheme.fontFamily
+                                    font.pixelSize: 12
+                                    color: ShellTheme.onSurfaceMuted
+                                    wrapMode: Text.Wrap
+                                    Layout.maximumWidth: row.shared ? parent.width * 0.55 : parent.width
+                                }
+                                Rectangle {
+                                    visible: row.shared
+                                    implicitWidth: 7
+                                    implicitHeight: 7
+                                    radius: 4
+                                    color: row.modelData.color || ShellTheme.primary
+                                }
+                                Label {
+                                    id: eventSource
+                                    objectName: "calendarEventSource"
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    visible: row.shared
+                                    text: row.modelData.sourceName ?? ""
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideRight
+                                    font.family: ShellTheme.fontFamily
+                                    font.pixelSize: 12
+                                    color: ShellTheme.onSurfaceMuted
+                                }
+                                Label {
+                                    id: cachedLabel
+                                    objectName: "calendarEventCached"
+                                    visible: row.shared && row.modelData.cached === true
+                                    text: qsTr("Cached")
+                                    font.family: ShellTheme.fontFamily
+                                    font.pixelSize: 12
+                                    color: ShellTheme.onSurfaceMuted
+                                }
                             }
                         }
                     }
@@ -521,7 +565,7 @@ FocusScope {
             writable: root.canEditDay
             busy: root.mutationBusy
             errorText: root.calendarAppRoute !== "calendard" ? qsTr("Choose Calendard as your default calendar to save here.")
-                : root.agendaStatus === "no-calendars" ? qsTr("Show local calendar events to save here.")
+                : !root.localEventsVisible || root.agendaStatus === "no-calendars" ? qsTr("Show local calendar events to save here.")
                 : root.mutationError
             onBackRequested: root.finishMutation()
             onAddRequested: (title, allDay, start, end) => {
@@ -529,7 +573,7 @@ FocusScope {
                     root.addEventRequested(root.agendaDate, title, allDay, start, end);
             }
             onRemoveRequested: scope => {
-                if (root.canEditDay && !busy && root.quickEntry?.deleteToken)
+                if (!busy && root.canDelete(root.quickEntry))
                     root.deleteEventRequested(root.agendaDate, root.quickEntry, scope);
             }
         }

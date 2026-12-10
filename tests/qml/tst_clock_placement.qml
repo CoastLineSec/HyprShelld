@@ -9,7 +9,8 @@ TestCase {
     readonly property string dateId: "fc226093-d3dd-44e1-a480-4ace393013fc"
     readonly property var defaults: ({
         displayMode: "date-time", layout: "inline", order: "time-first", emphasis: "equal",
-        dateStyle: "short", customDateFormat: "yyyy-MM-dd", clickAction: "calendar"
+        dateStyle: "short", customDateFormat: "yyyy-MM-dd", clickAction: "calendar",
+        showLocalEvents: true, sharedCalendars: []
     })
 
     function catalog() {
@@ -50,7 +51,8 @@ TestCase {
 
     function test_splitAndRecombine(data) {
         const saved = Object.assign({}, defaults, {layout: "stacked", order: data.order, emphasis: "time",
-            dateStyle: "custom", customDateFormat: "dddd, d MMMM", clickAction: "time-settings"});
+            dateStyle: "custom", customDateFormat: "dddd, d MMMM", clickAction: "time-settings",
+            sharedCalendars: ["bccb07d3-c379-42e1-b082-cb7770aa968e"]});
         const original = fixture(saved, data.visible);
         const split = WidgetOrder.splitClock(original, describe(original), timeId, dateId);
         compare(original.layouts.bars.main.regions.center, ["other", timeId]);
@@ -87,6 +89,7 @@ TestCase {
         hidden.instances[dateId].settings.customDateFormat = "yyyy/dd";
         hidden.instances[dateId].settings.dateStyle = "custom";
         hidden.instances[dateId].settings.clickAction = "time-settings";
+        hidden.instances[dateId].settings.sharedCalendars = ["659a6149-c4ad-4397-8348-944359540a95"];
         const order = describe(hidden);
         const peers = WidgetOrder.clockPeers(order, timeId);
         compare(peers.map(row => row.id), ["otherDate", dateId]);
@@ -97,9 +100,11 @@ TestCase {
         compare(byTime.instances[timeId].settings.dateStyle, "custom");
         compare(byTime.instances[timeId].settings.customDateFormat, "yyyy/dd");
         compare(byTime.instances[timeId].settings.clickAction, "calendar");
+        compare(byTime.instances[timeId].settings.sharedCalendars, []);
         const byDate = WidgetOrder.combineClocks(hidden, order, dateId, timeId);
         compare(byDate.layouts.bars.main.regions, {start: ["otherDate"], center: ["other"], end: [dateId]});
         compare(byDate.instances[dateId].settings.clickAction, "time-settings");
+        compare(byDate.instances[dateId].settings.sharedCalendars, hidden.instances[dateId].settings.sharedCalendars);
         verify(!byDate.instances[dateId].enabled);
         verify(!byDate.instances[timeId]);
         for (const result of [byTime, byDate]) {

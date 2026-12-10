@@ -58,9 +58,10 @@ PanelWindow { // qmllint disable uncreatable-type
         BarCalendarMonth {
             id: calendar
             active: root.popoutOpen && SessionLockState.desktopVisible
-            readonly property bool localEventsVisible: !!root.calendarTrigger
+            localEventsVisible: !!root.calendarTrigger
                 && root.calendarTrigger.faceSettings.showLocalEvents !== false
-            agendaStatus: localEventsVisible ? reader.status : "no-calendars"
+            agendaStatus: reader.status
+            agendaCached: reader.cached
             occupiedDays: reader.occupiedDays
             events: reader.events
             quickWritable: reader.writable && reader.nativeDefault && calendar.localEventsVisible
@@ -72,9 +73,11 @@ PanelWindow { // qmllint disable uncreatable-type
             onResetMutationErrorRequested: reader.clearMutationError()
             BarAgendaReader {
                 id: reader
+                localVisible: calendar.localEventsVisible
+                sharedCalendars: root.calendarTrigger?.faceSettings?.sharedCalendars ?? []
                 nativeDefault: handoff.active && handoff.route === "calendard"
                 onMutationSucceeded: calendar.finishMutation()
-                query: calendar.active && calendar.visible && calendar.localEventsVisible && calendar.firstDate && calendar.lastDate
+                query: calendar.active && calendar.visible && root.calendarTrigger && calendar.firstDate && calendar.lastDate
                     ? (calendar.agendaDate ? [calendar.firstDate, calendar.lastDate, calendar.agendaDate]
                         : [calendar.firstDate, calendar.lastDate]) : []
             }

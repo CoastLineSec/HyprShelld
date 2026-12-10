@@ -5,8 +5,10 @@
 
 #include <QElapsedTimer>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
 #include <QSignalSpy>
 #include <QTest>
 #include <QTimer>
@@ -22,6 +24,25 @@ namespace {
 template<typename T> using Object = std::unique_ptr<T, decltype(&g_object_unref)>;
 template<typename T> Object<T> owned(T *value) { return {value, g_object_unref}; }
 constexpr auto StateProperty = "hyprshelld-sync-state";
+
+QJsonObject sharedAgenda(const QVariantMap &descriptor, const QString &day = QStringLiteral("2026-09-26"),
+                         const QString &zone = QStringLiteral("UTC")) {
+    QStringList args{"2026-09-01", "2026-09-30"};
+    if (!day.isEmpty()) args.append(day);
+    args.append("--shared");
+    QProcess process;
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert("TZ", zone);
+    process.setProcessEnvironment(env);
+    process.start(QStringLiteral(AGENDA_EXECUTABLE), args);
+    process.write(QJsonDocument::fromVariant(descriptor).toJson(QJsonDocument::Compact));
+    process.closeWriteChannel();
+    if (!process.waitForFinished(15000) || process.exitStatus() != QProcess::NormalExit || process.exitCode()) {
+        QTest::qFail("Shared agenda process timed out or exited unexpectedly", __FILE__, __LINE__);
+        return {};
+    }
+    return QJsonDocument::fromJson(process.readAllStandardOutput()).object();
+}
 
 bool waitFor(const std::function<bool()> &condition, int deadline = 15000) {
     QElapsedTimer timer; timer.start();
@@ -169,6 +190,60 @@ private slots:
         QVERIFY(createSource(true, &m_readonly, &m_readonlyClient, &m_readonlyDescriptor));
     }
 
+    void sharedAgendaReadsOneAdmittedSource() {
+        const QJsonArray days{"2026-09-26"};
+        const auto month = sharedAgenda(m_readonlyDescriptor, {});
+        QCOMPARE(month, (QJsonObject{{"status", "ready"}, {"cached", false},
+                                     {"occupiedDays", days}, {"events", QJsonArray{}}}));
+        const auto shifted = sharedAgenda(m_readonlyDescriptor, {}, "Pacific/Kiritimati");
+        QCOMPARE(shifted["occupiedDays"].toArray(), QJsonArray{"2026-09-27"});
+        const auto day = sharedAgenda(m_readonlyDescriptor);
+        // The exact projection excludes notes, provider identity, login, event
+        // UID, mutation tokens and the other account calendar's event.
+        const QJsonObject row{{"title", "Read-only appointment"}, {"allDay", false},
+            {"start", "2026-09-26T14:00:00Z"}, {"end", "2026-09-26T15:00:00Z"},
+            {"sourceId", m_readonlyDescriptor.value("sourceId").toString()},
+            {"sourceName", "Read-only"}, {"color", "#9162b0"}, {"cached", false}};
+        QCOMPARE(day, (QJsonObject{{"status", "ready"}, {"cached", false},
+                                   {"occupiedDays", days}, {"events", QJsonArray{row}}}));
+
+        auto offline = m_readonlyDescriptor;
+        offline["status"] = "offline";
+        const auto cached = sharedAgenda(offline);
+        QCOMPARE(cached["status"].toString(), "ready");
+        QVERIFY(cached["cached"].toBool());
+        auto cachedRow = row;
+        cachedRow["cached"] = true;
+        QCOMPARE(cached["events"].toArray(), QJsonArray{cachedRow});
+
+        const QJsonObject denied{{"status", "unavailable"}, {"cached", false},
+                                  {"occupiedDays", QJsonArray{}}, {"events", QJsonArray{}}};
+        auto invalid = m_readonlyDescriptor;
+        invalid["retained"] = true;
+        QCOMPARE(sharedAgenda(invalid), denied);
+        invalid = m_readonlyDescriptor;
+        invalid["status"] = "pause-unconfirmed";
+        QCOMPARE(sharedAgenda(invalid), denied);
+        invalid = m_readonlyDescriptor;
+        invalid["syncState"] = token(true);
+        QCOMPARE(sharedAgenda(invalid), denied);
+        invalid = m_readonlyDescriptor;
+        invalid["uri"] = m_personalDescriptor.value("uri");
+        QCOMPARE(sharedAgenda(invalid), denied);
+        invalid = m_readonlyDescriptor;
+        invalid["loginName"] = "another-login";
+        QCOMPARE(sharedAgenda(invalid), denied);
+
+        auto *calendar = E_SOURCE_SELECTABLE(e_source_get_extension(m_readonly.get(), E_SOURCE_EXTENSION_CALENDAR));
+        e_source_selectable_set_selected(calendar, false);
+        QVERIFY(e_source_write_sync(m_readonly.get(), nullptr, nullptr));
+        const auto hidden = sharedAgenda(m_readonlyDescriptor);
+        e_source_selectable_set_selected(calendar, true);
+        QVERIFY(e_source_write_sync(m_readonly.get(), nullptr, nullptr));
+        QCOMPARE(hidden, (QJsonObject{{"status", "no-calendars"}, {"cached", false},
+                                      {"occupiedDays", QJsonArray{}}, {"events", QJsonArray{}}}));
+    }
+
     void recurringPeerRoundTrip() {
         QVERIFY(!qEnvironmentVariable("HSD_CALENDAR_PEER_RECEIPT").isEmpty());
         const auto sourceId = m_personalDescriptor.value("sourceId").toString();
@@ -210,6 +285,12 @@ private slots:
             return rule.value("frequency").toString() == "daily" && rule.value("count").toInt() == 4;
         }));
 
+        const auto generated = sharedAgenda(m_personalDescriptor)["events"].toArray();
+        QCOMPARE(generated.size(), 2);
+        QCOMPARE(generated.last().toObject()["title"].toString(), "Connected planning");
+        QCOMPARE(generated.last().toObject()["start"].toString(), "2026-09-26T20:00:00Z");
+        QVERIFY(!generated.last().toObject().contains("deleteToken"));
+
         // A moved single occurrence must reach the peer as a detached component
         // with its original recurrence identity, not as a replacement master.
         auto occurrence = rows().at(1).toMap();
@@ -244,6 +325,13 @@ private slots:
             auto excluded = owned(master ? i_cal_component_get_first_property(master.get(), I_CAL_EXDATE_PROPERTY) : nullptr);
             return bool(master && detached && excluded);
         }));
+
+        const auto movedDay = sharedAgenda(m_personalDescriptor, "2026-09-29")["events"].toArray();
+        QCOMPARE(movedDay.size(), 1);
+        QCOMPARE(movedDay.first().toObject()["title"].toString(), "Peer occurrence override");
+        const auto excludedDay = sharedAgenda(m_personalDescriptor)["events"].toArray();
+        QCOMPARE(excludedDay.size(), 1);
+        QCOMPARE(excludedDay.first().toObject()["title"].toString(), "Shared planning");
 
         auto masterDraft = rows().first().toMap().value("seriesDraft").toMap();
         QVERIFY(masterDraft.value("hasExceptions").toBool());
@@ -335,6 +423,11 @@ private slots:
         QVERIFY(waitFor([&] { return e_client_check_capability(E_CLIENT(m_personalClient.get()), receipt(paused).toUtf8().constData()); }));
         auto descriptor = m_personalDescriptor;
         descriptor["syncState"] = paused; descriptor["status"] = QStringLiteral("paused");
+        QCOMPARE(sharedAgenda(m_personalDescriptor)["status"].toString(), "unavailable");
+        // The app retains this cache, but a confirmed pause withdraws access
+        // from the clock, even with a matching receipt.
+        QCOMPARE(sharedAgenda(descriptor), (QJsonObject{{"status", "unavailable"}, {"cached", false},
+            {"occupiedDays", QJsonArray{}}, {"events", QJsonArray{}}}));
         controller.setAccountSources({descriptor, m_readonlyDescriptor});
         QVERIFY(waitFor([&] { return !controller.busy(); }, 25000));
         QVERIFY(findRow(controller.calendars(), personalId).value("writable").toBool());

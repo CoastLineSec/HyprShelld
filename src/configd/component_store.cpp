@@ -28,6 +28,8 @@ constexpr auto workspaceSwitcherIdentifierFlagsPackageDigest =
     "4887e8c9e981ce892d39382e696de83d5b2dee4236e83db6da84780064aeaf54";
 constexpr auto launcherInitialPackageDigest =
     "4b1f3e577e3835271ca83c14aeb85a4a200eef3201f6b1a6a19ba7e5bce0128a";
+constexpr auto sharedCalendarsPackageDigest =
+    "e11b83d6c2d7c3f6f88f12325269fc871c301917ee5903044cf1c6a362fa83cf";
 constexpr auto calendarAgendaPackageDigest =
     "eb9a9b5b2ebdc48af7f3d418f95624257b30f5544677db2ae18aa8b43000a839";
 constexpr auto clockLayoutPackageDigest =
@@ -159,9 +161,10 @@ std::optional<QJsonObject> migratedTimeSettings(
         return Components::legacyTimeSettings();
     }
 
-    const bool hadLayout = digest == QLatin1StringView(clockLayoutPackageDigest);
+    const bool hadLocalAgenda = digest == QLatin1StringView(calendarAgendaPackageDigest);
+    const bool hadLayout = hadLocalAgenda || digest == QLatin1StringView(clockLayoutPackageDigest);
     const bool hadClickAction = hadLayout || digest == QLatin1StringView(calendarPopoutPackageDigest);
-    // Both date-bearing packages filled omitted instance keys from their schema.
+    // Date-bearing packages filled omitted instance keys from their schema.
     auto result = Components::timeDefaultSettings();
     if (!hadClickAction)
         result.insert(QStringLiteral("clickAction"), QStringLiteral("time-settings"));
@@ -170,6 +173,7 @@ std::optional<QJsonObject> migratedTimeSettings(
         if (key != QStringLiteral("displayMode") && key != QStringLiteral("dateStyle")
             && key != QStringLiteral("customDateFormat")
             && !(hadClickAction && key == QStringLiteral("clickAction"))
+            && !(hadLocalAgenda && key == QStringLiteral("showLocalEvents"))
             && !(hadLayout && (key == QStringLiteral("layout") || key == QStringLiteral("order")
                                || key == QStringLiteral("emphasis")))) {
             return std::nullopt;
@@ -417,14 +421,15 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
     const auto timeCatalog = catalog.entries.constFind(timeId);
     const auto oldTime = next.components.find(timeId);
     if (oldTime != next.components.end()
-        && (oldTime->packageDigest == QLatin1StringView(clockLayoutPackageDigest)
+        && (oldTime->packageDigest == QLatin1StringView(calendarAgendaPackageDigest)
+            || oldTime->packageDigest == QLatin1StringView(clockLayoutPackageDigest)
             || oldTime->packageDigest == QLatin1StringView(calendarPopoutPackageDigest)
             || oldTime->packageDigest == QLatin1StringView(dateTimeFacePackageDigest)
             || oldTime->packageDigest == QLatin1StringView(timeSecondsPackageDigest)
             || oldTime->packageDigest == QLatin1StringView(timeInitialPackageDigest))
         && oldTime->settings.isEmpty() && oldTime->grantedCapabilities.isEmpty()
         && timeCatalog != catalog.entries.cend()
-        && timeCatalog->packageDigest == QLatin1StringView(calendarAgendaPackageDigest)
+        && timeCatalog->packageDigest == QLatin1StringView(sharedCalendarsPackageDigest)
         && timeCatalog->origin == Components::ComponentOrigin::System
         && timeCatalog->type == Components::ComponentType::BarWidget
         && current.revision < std::numeric_limits<quint64>::max()) {
@@ -456,7 +461,7 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
     if (main != next.bars.end()
         && !next.components.contains(timeId) && !next.instances.contains(instanceId)
         && timeCatalog != catalog.entries.cend()
-        && timeCatalog->packageDigest == QLatin1StringView(calendarAgendaPackageDigest)
+        && timeCatalog->packageDigest == QLatin1StringView(sharedCalendarsPackageDigest)
         && timeCatalog->origin == Components::ComponentOrigin::System
         && timeCatalog->type == Components::ComponentType::BarWidget
         && current.revision < std::numeric_limits<quint64>::max()) {

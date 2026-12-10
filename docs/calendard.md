@@ -59,6 +59,10 @@ for identity only. Their separately authorized provider-API Calendar connections
 are retained, but are not currently published as EDS sources and do not appear
 in Calendard.
 
+To see events in the bar, [choose shared calendars for each clock](time.md#choose-calendars-for-a-clock).
+The clock can display shared events while Calendard is closed. Use Calendard
+or your preferred calendar app to manage those events.
+
 ## Add and edit events
 
 1. Select a day and choose **New event**, or press Ctrl+N.

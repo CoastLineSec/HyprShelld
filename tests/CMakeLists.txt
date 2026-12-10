@@ -6,6 +6,7 @@ qt_add_executable(
 qt_add_executable(hyprshelld-color-config-test color_config_test.cpp)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 find_program(HYPRSHELLD_TEST_OPENSSL NAMES openssl REQUIRED)
+find_program(HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE NAMES dbus-run-session REQUIRED)
 foreach(accounts_test IN ITEMS account_store accounts_provider accounts_service google_crypto google_callback google_provider microsoft_crypto microsoft_provider fastmail_provider dropbox_provider caldav_provider mail_probe webdav_provider proton_bridge_companion proton_drive_companion icloud_drive_adapter)
     string(REPLACE "_" "-" accounts_test_name "${accounts_test}")
     qt_add_executable(hyprshelld-${accounts_test_name}-test ${accounts_test}_test.cpp)
@@ -87,7 +88,9 @@ set_tests_properties(calendar-app-handoff PROPERTIES TIMEOUT 20)
 
 qt_add_executable(hyprshelld-bar-agenda-reader-test bar_agenda_reader_test.cpp)
 target_link_libraries(hyprshelld-bar-agenda-reader-test PRIVATE hyprshelld-client Qt6::Test)
-add_test(NAME bar-agenda-reader COMMAND hyprshelld-bar-agenda-reader-test)
+add_test(NAME bar-agenda-reader COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-bar-agenda-reader-test>")
 set_tests_properties(bar-agenda-reader PROPERTIES TIMEOUT 20)
 
 qt_add_executable(hyprshelld-lock-presentation-test lock_presentation_test.cpp)
@@ -1703,12 +1706,6 @@ add_test(
     COMMAND hyprshelld-compositor-service-test
 )
 
-find_program(
-    HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE
-    NAMES dbus-run-session
-    REQUIRED
-)
-
 qt_add_executable(hyprshelld-notification-dbus-test notification_dbus_test.cpp
     ../src/qml/HyprShelld/Client/notification_banner_client.cpp
     ../src/qml/HyprShelld/Client/notification_banner_client.h)
@@ -1821,6 +1818,8 @@ target_link_libraries(hyprshelld-accounts-calendar-test PRIVATE hyprshelld-accou
     Qt6::Test PkgConfig::CALENDAR_EDS)
 qt_add_executable(hyprshelld-calendar-connected-test calendar_connected_test.cpp)
 target_link_libraries(hyprshelld-calendar-connected-test PRIVATE hyprshelld-calendar Qt6::Test PkgConfig::CALENDAR_EDS)
+target_compile_definitions(hyprshelld-calendar-connected-test PRIVATE AGENDA_EXECUTABLE="$<TARGET_FILE:hyprshelld-agenda-read>")
+add_dependencies(hyprshelld-calendar-connected-test hyprshelld-agenda-read)
 set(HYPRSHELLD_TEST_EDS_BUILD "" CACHE PATH "Explicit qualified private EDS build for connected-calendar tests")
 if(NOT HYPRSHELLD_TEST_EDS_BUILD STREQUAL "")
     add_test(NAME accounts-calendar-isolated COMMAND "$<TARGET_FILE:Python3::Interpreter>"

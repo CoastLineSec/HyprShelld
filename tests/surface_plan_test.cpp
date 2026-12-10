@@ -2,6 +2,7 @@
 #include "component/component_contract.h"
 #include "component/surface_plan.h"
 
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QTest>
 
@@ -84,7 +85,13 @@ private slots:
             QVERIFY(makeSurfacePlanArtifact(plan));
         }
         actionSettings.insert(QStringLiteral("showLocalEvents"), false);
+        const auto source = QStringLiteral("bccb07d3-c379-42e1-b082-cb7770aa968e");
+        actionSettings.insert(QStringLiteral("sharedCalendars"), QJsonArray{source});
         QVERIFY(makeSurfacePlanArtifact(plan));
+        actionSettings.insert(QStringLiteral("sharedCalendars"), QJsonArray{source, source});
+        QVERIFY(!makeSurfacePlanArtifact(plan));
+        actionSettings.remove(QStringLiteral("sharedCalendars"));
+        QVERIFY(makeSurfacePlanArtifact(plan)); // Clock before online selections.
         actionSettings.insert(QStringLiteral("showLocalEvents"), QStringLiteral("true"));
         QVERIFY(!makeSurfacePlanArtifact(plan));
         actionSettings.remove(QStringLiteral("showLocalEvents"));
