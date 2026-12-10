@@ -7,12 +7,18 @@
 #include <QJsonObject>
 #include <QPointer>
 #include <QProcess>
+#include <QSignalBlocker>
 #include <QUuid>
 #include <QtConcurrentRun>
+#include <algorithm>
+#include <tuple>
 #include <utility>
 
 namespace HyprShelld {
 namespace {
+constexpr qsizetype DayEventLimit = 128;
+constexpr qsizetype SharedReadConcurrency = 2;
+
 class AgendaChanges : public QObject {
     Q_OBJECT
 signals:
@@ -55,27 +61,53 @@ BarAgendaReader::BarAgendaReader(QObject *parent)
       editProgram_(QStringLiteral(HYPRSHELLD_AGENDA_EDITOR))
 {
     connect(agendaChanges, &AgendaChanges::committed, this, &BarAgendaReader::refresh);
-    debounce_.setSingleShot(true);
-    debounce_.setInterval(45);
-    connect(&debounce_, &QTimer::timeout, this, &BarAgendaReader::start);
-    deadline_.setSingleShot(true);
-    deadline_.setInterval(10000);
-    connect(&deadline_, &QTimer::timeout, this, [this] { finish(QStringLiteral("unavailable")); });
+    for (auto *timer : {&debounce_, &sharedDebounce_}) {
+        timer->setSingleShot(true);
+        timer->setInterval(45);
+    }
+    for (auto *timer : {&deadline_, &sharedDeadline_}) {
+        timer->setSingleShot(true);
+        timer->setInterval(10000);
+    }
+    connect(&debounce_, &QTimer::timeout, this, [this] { startRead(); });
+    connect(&deadline_, &QTimer::timeout, this, [this] { complete(process_, {}, false); });
+    connect(&choices_, &SharedCalendarChoices::changed, this, [this] { syncShared(); });
+    connect(&sharedDebounce_, &QTimer::timeout, this, [this] {
+        sharedDeadline_.start();
+        readNextSources();
+    });
+    connect(&sharedDeadline_, &QTimer::timeout, this, [this] {
+        cancelShared();
+        shared_.merge(Result{.status = QStringLiteral("unavailable")});
+        publish();
+    });
 }
 
 BarAgendaReader::~BarAgendaReader()
 {
-    cancel();
+    cancelLocal();
+    cancelShared();
 }
 
-void BarAgendaReader::cancel()
+void BarAgendaReader::cancelLocal()
 {
     debounce_.stop();
     deadline_.stop();
-    output_.clear();
-    auto *process = std::exchange(process_, nullptr);
-    if (!process)
-        return;
+    if (process_)
+        stopProcess(std::exchange(process_, nullptr));
+}
+
+void BarAgendaReader::cancelShared()
+{
+    sharedDebounce_.stop();
+    sharedDeadline_.stop();
+    for (auto *process : std::as_const(sharedProcesses_))
+        stopProcess(process);
+    sharedProcesses_.clear();
+}
+
+void BarAgendaReader::stopProcess(QProcess *process)
+{
     process->disconnect(this);
     if (process->state() == QProcess::NotRunning) {
         process->deleteLater();
@@ -91,26 +123,86 @@ void BarAgendaReader::cancel()
     process->kill();
 }
 
-void BarAgendaReader::finish(const QString &status, QStringList days, QVariantList events, bool writable)
+void BarAgendaReader::resetLocal()
 {
-    cancel();
-    writable_ = writable && nativeDefault_ && query_.size() == 3;
-    status_ = status;
-    occupiedDays_ = std::move(days);
-    events_ = std::move(events);
-    emit resultChanged();
+    cancelLocal();
+    resetEditContext();
+    local_ = {};
+    if (localVisible_ && !query_.isEmpty()) {
+        local_.status = QStringLiteral("loading");
+        debounce_.start();
+    }
+}
+
+void BarAgendaReader::syncShared(bool reset)
+{
+    {
+        const QSignalBlocker blocker(&choices_);
+        choices_.setActive(!query_.isEmpty() && !sharedCalendars_.isEmpty());
+    }
+    QList<QVariantMap> sources;
+    for (const auto &source : choices_.sources())
+        if (sharedCalendars_.contains(source.value("sourceId").toString()))
+            sources.append(source);
+
+    // An unrelated account update must not restart the clock's active reads.
+    if (!reset && !sources.isEmpty() && sources == sources_)
+        return;
+    cancelShared();
+    sources_ = std::move(sources);
+    nextSource_ = 0;
+    shared_ = {};
+    if (choices_.active() && !choices_.loading() && sources_.size() < sharedCalendars_.size())
+        shared_.status = QStringLiteral("unavailable");
+    if (!sources_.isEmpty())
+        sharedDebounce_.start();
+    publish();
+}
+
+void BarAgendaReader::readNextSources()
+{
+    // The deadline covers the entire selection, including queued calendars.
+    while (sharedProcesses_.size() < SharedReadConcurrency && nextSource_ < sources_.size())
+        startRead(sources_.at(nextSource_++));
+    if (sharedProcesses_.isEmpty())
+        sharedDeadline_.stop();
 }
 
 void BarAgendaReader::setQuery(const QStringList &query)
 {
     if (query == query_)
         return;
-    resetEditContext();
     query_ = query;
-    finish(query.isEmpty() ? QStringLiteral("idle") : QStringLiteral("loading"));
-    if (!query.isEmpty())
-        debounce_.start();
+    resetLocal();
+    syncShared(true);
     emit queryChanged();
+}
+
+void BarAgendaReader::setLocalVisible(bool visible)
+{
+    if (localVisible_ == visible)
+        return;
+    localVisible_ = visible;
+    resetLocal();
+    publish();
+    emit localVisibleChanged();
+}
+
+void BarAgendaReader::setSharedCalendars(const QStringList &ids)
+{
+    QStringList selected;
+    if (ids.size() <= 256) {
+        for (const auto &id : ids) {
+            const QUuid uuid(id);
+            if (!uuid.isNull() && uuid.toString(QUuid::WithoutBraces) == id && !selected.contains(id))
+                selected.append(id);
+        }
+    }
+    if (sharedCalendars_ == selected)
+        return;
+    sharedCalendars_ = std::move(selected);
+    syncShared(true);
+    emit sharedCalendarsChanged();
 }
 
 void BarAgendaReader::setNativeDefault(bool enabled)
@@ -118,19 +210,19 @@ void BarAgendaReader::setNativeDefault(bool enabled)
     if (nativeDefault_ == enabled)
         return;
     nativeDefault_ = enabled;
-    resetEditContext();
-    if (query_.size() == 3) {
-        finish(QStringLiteral("loading"));
-        debounce_.start();
+    if (query_.size() == 3 && localVisible_) {
+        resetLocal();
+        publish();
     }
     emit nativeDefaultChanged();
 }
 
 void BarAgendaReader::refresh()
 {
-    if (query_.isEmpty())
+    // Confirmed quick edits only change the local calendar.
+    if (query_.isEmpty() || !localVisible_)
         return;
-    cancel();
+    cancelLocal();
     debounce_.start();
 }
 
@@ -172,7 +264,7 @@ void BarAgendaReader::addEvent(const QString &day, const QString &title, bool al
 
 void BarAgendaReader::deleteEvent(const QString &day, const QVariantMap &event, const QString &scope)
 {
-    if (!canEditDay(day))
+    if (!canEditDay(day) || event.contains(QStringLiteral("sourceId")))
         return;
     const auto token = event.value(QStringLiteral("deleteToken")).toString();
     if (token.isEmpty() || (scope != QStringLiteral("occurrence") && scope != QStringLiteral("series")))
@@ -218,46 +310,156 @@ void BarAgendaReader::submit(QJsonObject request)
     emit mutationChanged();
 }
 
-void BarAgendaReader::start()
+void BarAgendaReader::startRead(const QVariantMap &source)
 {
-    process_ = new QProcess(this);
-    process_->setProgram(program_);
+    auto *process = new QProcess(this);
     auto arguments = query_;
-    if (nativeDefault_ && query_.size() == 3)
-        arguments.append(QStringLiteral("--editable"));
-    process_->setArguments(arguments);
-    process_->setStandardErrorFile(QProcess::nullDevice());
-    connect(process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart)
-            finish(QStringLiteral("unavailable"));
+    if (source.isEmpty()) {
+        process_ = process;
+        deadline_.start();
+        if (nativeDefault_ && query_.size() == 3)
+            arguments.append(QStringLiteral("--editable"));
+    } else {
+        sharedProcesses_.insert(process);
+        arguments.append(QStringLiteral("--shared"));
+    }
+    process->setStandardErrorFile(QProcess::nullDevice());
+    connect(process, &QProcess::errorOccurred, this, [this, process, source](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart || error == QProcess::WriteError)
+            complete(process, source, false);
     });
-    connect(process_, &QProcess::readyReadStandardOutput, this, [this] {
-        output_.append(process_->readAllStandardOutput());
-        if (output_.size() > 1024 * 1024)
-            finish(QStringLiteral("unavailable"));
+    connect(process, &QProcess::readyReadStandardOutput, this, [this, process, source] {
+        if (process->bytesAvailable() > 1024 * 1024)
+            complete(process, source, false);
     });
-    connect(process_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus exit) {
-        const auto result = QJsonDocument::fromJson(output_).object();
-        const QString status = result.value(QStringLiteral("status")).toString();
-        const auto days = result.value(QStringLiteral("occupiedDays"));
-        const auto events = result.value(QStringLiteral("events"));
-        if (exit != QProcess::NormalExit || code != 0 || !days.isArray() || !events.isArray()) {
-            finish(QStringLiteral("unavailable"));
+    connect(process, &QProcess::finished, this, [this, process, source](int code, QProcess::ExitStatus exit) {
+        complete(process, source, exit == QProcess::NormalExit && code == 0);
+    });
+    process->start(program_, arguments, source.isEmpty() ? QIODevice::ReadOnly : QIODevice::ReadWrite);
+    if (!source.isEmpty()) {
+        const auto descriptor = QJsonDocument::fromVariant(source).toJson(QJsonDocument::Compact);
+        if (descriptor.size() > 65536 || process->write(descriptor) != descriptor.size()) {
+            complete(process, source, false);
             return;
         }
-        const bool writable = result.value(QStringLiteral("writable")).toBool();
-        if (status != QStringLiteral("ready") && status != QStringLiteral("partial")) {
-            finish(status == QStringLiteral("no-source") || status == QStringLiteral("no-calendars")
-                ? status : QStringLiteral("unavailable"), {}, {}, status == QStringLiteral("no-source") && writable);
-            return;
+        process->closeWriteChannel();
+    }
+}
+
+void BarAgendaReader::complete(QProcess *process, const QVariantMap &source, bool ok)
+{
+    const auto result = ok ? parseResult(process->readAllStandardOutput(), source)
+                           : Result{.status = QStringLiteral("unavailable")};
+    if (source.isEmpty()) {
+        cancelLocal();
+        local_ = result;
+    } else {
+        sharedProcesses_.remove(process);
+        stopProcess(process);
+        shared_.merge(result);
+        readNextSources();
+    }
+    publish();
+}
+
+BarAgendaReader::Result BarAgendaReader::parseResult(const QByteArray &output, const QVariantMap &source) const
+{
+    const Result failed{.status = QStringLiteral("unavailable")};
+    const auto object = QJsonDocument::fromJson(output).object();
+    const auto status = object.value("status").toString();
+    const auto days = object.value("occupiedDays");
+    const auto events = object.value("events");
+    if (!days.isArray() || !events.isArray() || days.toArray().size() > 42 || events.toArray().size() > DayEventLimit)
+        return failed;
+    Result result{.status = status};
+    result.writable = source.isEmpty() && nativeDefault_ && query_.size() == 3 && object.value("writable").toBool();
+    if (status == "no-source" && source.isEmpty())
+        return result;
+    if (status == "no-calendars")
+        return Result{.status = status};
+    if (status != "ready" && status != "partial")
+        return failed;
+    if (!source.isEmpty()) {
+        if (!object.value("cached").isBool())
+            return failed;
+        result.cached = object.value("cached").toBool();
+    }
+    for (const auto &day : days.toArray())
+        result.days.append(day.toString());
+    if (query_.size() != 3)
+        return result;
+    for (const auto &entry : events.toArray()) {
+        const auto event = entry.toObject();
+        if (source.isEmpty()) {
+            result.events.append(event.toVariantMap());
+            continue;
         }
-        QStringList occupied;
-        for (const auto &day : days.toArray())
-            occupied.append(day.toString());
-        finish(status, std::move(occupied), query_.size() == 3 ? events.toArray().toVariantList() : QVariantList{}, writable);
-    });
-    deadline_.start();
-    process_->start(QIODevice::ReadOnly);
+        if (event.value("sourceId").toString() != source.value("sourceId").toString()
+            || event.value("sourceName").toString() != source.value("name").toString()
+            || !event.value("cached").isBool() || event.value("cached").toBool() != result.cached)
+            return failed;
+        // Even a malformed shared result cannot supply a local mutation token.
+        QVariantMap row;
+        for (const auto &key : {"title", "start", "end", "allDay", "sourceId", "sourceName", "color", "cached"})
+            row.insert(QString::fromLatin1(key), event.value(QLatin1String(key)).toVariant());
+        result.events.append(row);
+    }
+    return result;
+}
+
+void BarAgendaReader::Result::merge(const Result &other)
+{
+    if (other.status.isEmpty())
+        return;
+    if (status.isEmpty()) {
+        *this = other;
+        return;
+    }
+    cached |= other.cached;
+    days.append(other.days);
+    days.removeDuplicates();
+    days.sort();
+    events.append(other.events);
+    if (!other.events.isEmpty()) {
+        std::stable_sort(events.begin(), events.end(), [](const QVariant &left, const QVariant &right) {
+            const auto key = [](const QVariantMap &row) {
+                return std::tuple{!row.value("allDay").toBool(), row.value("start").toString(),
+                                  row.value("title").toString(), row.value("end").toString(),
+                                  row.value("sourceId").toString()};
+            };
+            return key(left.toMap()) < key(right.toMap());
+        });
+    }
+    const bool overflow = events.size() > DayEventLimit;
+    if (overflow)
+        events.resize(DayEventLimit);
+    const bool pending = status == "loading" || other.status == "loading";
+    const bool failed = status == "unavailable" || other.status == "unavailable";
+    if (status == "partial" || other.status == "partial" || overflow)
+        status = QStringLiteral("partial");
+    else if (status == "ready" || other.status == "ready")
+        status = pending || failed ? QStringLiteral("partial") : QStringLiteral("ready");
+    else if (pending)
+        status = QStringLiteral("loading");
+    else if (failed)
+        status = QStringLiteral("unavailable");
+    else if (other.status == "no-source")
+        status = other.status;
+}
+
+void BarAgendaReader::publish()
+{
+    Result current = local_;
+    current.merge(shared_);
+    if (choices_.loading() || sharedDebounce_.isActive() || !sharedProcesses_.isEmpty())
+        current.merge(Result{.status = QStringLiteral("loading")});
+    status_ = query_.isEmpty() ? QStringLiteral("idle")
+        : current.status.isEmpty() ? QStringLiteral("no-calendars") : current.status;
+    writable_ = local_.writable;
+    cached_ = current.cached;
+    occupiedDays_ = std::move(current.days);
+    events_ = std::move(current.events);
+    emit resultChanged();
 }
 
 } // namespace HyprShelld

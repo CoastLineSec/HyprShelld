@@ -3,6 +3,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QElapsedTimer>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
@@ -171,6 +172,9 @@ private slots:
         monthFace.insert(QStringLiteral("emphasis"), QStringLiteral("date"));
         QTest::newRow("stacked-custom-clock") << QStringLiteral(
             "f1ebd7e9014d338b6fdb6f9727f41a5106ec152cf369c1b6165d7fde0bd7b12d") << monthFace;
+        monthFace.insert(QStringLiteral("showLocalEvents"), false);
+        QTest::newRow("hidden-local-agenda") << QStringLiteral(
+            "eb9a9b5b2ebdc48af7f3d418f95624257b30f5544677db2ae18aa8b43000a839") << monthFace;
     }
 
     void existingClocksKeepTheirClickActionAndPlacement()
@@ -211,7 +215,9 @@ private slots:
                     settings.insert(QStringLiteral("order"), QStringLiteral("time-first"));
                     settings.insert(QStringLiteral("emphasis"), QStringLiteral("equal"));
                 }
-                settings.insert(QStringLiteral("showLocalEvents"), true);
+                if (!settings.contains(QStringLiteral("showLocalEvents")))
+                    settings.insert(QStringLiteral("showLocalEvents"), true);
+                settings.insert(QStringLiteral("sharedCalendars"), QJsonArray{});
             }
         }
         ComponentStore store(paths);
@@ -231,6 +237,8 @@ private slots:
             "3e1b5796578250455d37940577fef60e7761030d6a4114fff365aa225d4beea8") << QStringLiteral("time-settings");
         QTest::newRow("month-popout") << QStringLiteral(
             "08ad7603de4cdbe47582db71c3fd7546e16c2c6366e2f8f53d8bd311c1e3df21") << QStringLiteral("calendar");
+        QTest::newRow("local-agenda") << QStringLiteral(
+            "eb9a9b5b2ebdc48af7f3d418f95624257b30f5544677db2ae18aa8b43000a839") << QStringLiteral("calendar");
     }
 
     void sparseClocksKeepTheirHistoricalSchemaDefaults()

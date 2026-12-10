@@ -20,13 +20,16 @@ QStringList range(const QString &day = {}) {
     return args;
 }
 
-QJsonObject readAgenda(const QStringList &args, int expectedExit = 0, bool unavailable = false) {
+QJsonObject readAgenda(const QStringList &args, int expectedExit = 0, bool unavailable = false,
+                       const QByteArray &input = {}) {
     QProcess process;
     auto env = QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("TZ"), QStringLiteral("America/New_York"));
     if (unavailable) env.insert(QStringLiteral("DBUS_SESSION_BUS_ADDRESS"), QStringLiteral("unix:path=/nonexistent-hsd-session"));
     process.setProcessEnvironment(env);
     process.start(QStringLiteral(AGENDA_EXECUTABLE), args);
+    if (!input.isEmpty()) process.write(input);
+    process.closeWriteChannel();
     if (!process.waitForFinished(15000) || process.exitStatus() != QProcess::NormalExit
         || process.exitCode() != expectedExit) {
         QTest::qFail("Agenda process timed out or exited unexpectedly", __FILE__, __LINE__);
@@ -203,6 +206,52 @@ private slots:
         QVERIFY(insert(cal, "UID:allday\r\nDTSTART;VALUE=DATE:20260308\r\nDTEND;VALUE=DATE:20260310\r\nSUMMARY:Away\r\n"));
         QVERIFY(insert(cal, "UID:midnight\r\nDTSTART:20260307T230000Z\r\nDTEND:20260308T050000Z\r\nSUMMARY:Prior only\r\n"));
         QVERIFY(insert(cal, "UID:repeat\r\nDTSTART:20260311T180000Z\r\nDTEND:20260311T183000Z\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEXDATE:20260312T180000Z\r\nSUMMARY:Another day\r\nDESCRIPTION:Private notes\r\n"));
+
+        // A bad shared request must never fall back to the populated local
+        // calendar, or accept an editable flag in either argument order.
+        const auto shared = range(day) << QStringLiteral("--shared");
+        QVERIFY(readAgenda(shared, 2).isEmpty());
+        QVERIFY(readAgenda(shared, 2, false, "[]").isEmpty());
+        QVERIFY(readAgenda(shared, 2, false, QByteArray(65537, ' ')).isEmpty());
+        QVERIFY(readAgenda(shared + QStringList{"--editable"}, 2).isEmpty());
+        QVERIFY(readAgenda(range() << "--editable" << "--shared", 2).isEmpty());
+        const QJsonObject denied{{"status", "unavailable"}, {"events", QJsonArray{}},
+            {"occupiedDays", QJsonArray{}}, {"cached", false}};
+        QCOMPARE(readAgenda(shared, 0, false, "{}"), denied);
+        QVariantMap descriptor{{"sourceId", QStringLiteral("fb71b530-0736-449f-b370-e254515f5d14")},
+            {"accountId", QStringLiteral("21c217fb-e578-4c32-9b20-d5d74027eaac")},
+            {"name", "Personal"}, {"accountName", "Synthetic"}, {"color", "#1234ab"},
+            {"uri", "https://calendar.invalid/personal/"}, {"loginName", "synthetic"},
+            {"syncState", "active:24720ade-3436-49b3-8c60-d71de26ae338"},
+            {"status", "online"}, {"error", ""}, {"retained", false}};
+        const auto request = [&] {
+            return readAgenda(shared, 0, false, QJsonDocument::fromVariant(descriptor).toJson(QJsonDocument::Compact));
+        };
+        QVERIFY(validSharedAgendaSource(descriptor));
+        QCOMPARE(request(), denied); // No source in the isolated registry.
+        for (const auto &status : {"locked", "reconnect-required", "source-changed", "unavailable", "pause-unconfirmed", "paused"}) {
+            descriptor["status"] = status;
+            QVERIFY(!validSharedAgendaSource(descriptor));
+        }
+        descriptor["status"] = "offline";
+        QVERIFY(validSharedAgendaSource(descriptor));
+        descriptor["syncState"] = "paused:24720ade-3436-49b3-8c60-d71de26ae338";
+        QVERIFY(!validSharedAgendaSource(descriptor));
+        descriptor["status"] = "paused";
+        QVERIFY(!validSharedAgendaSource(descriptor));
+        descriptor["status"] = "online";
+        descriptor["syncState"] = "active:24720ade-3436-49b3-8c60-d71de26ae338";
+        QVERIFY(validSharedAgendaSource(descriptor));
+        descriptor["retained"] = true;
+        QVERIFY(!validSharedAgendaSource(descriptor));
+        descriptor["retained"] = "false";
+        QVERIFY(!validSharedAgendaSource(descriptor));
+        descriptor.remove("retained");
+        QVERIFY(!validSharedAgendaSource(descriptor));
+        descriptor["retained"] = false;
+        descriptor["sourceId"] = QString::fromLatin1(LocalSourceUid);
+        QVERIFY(!validSharedAgendaSource(descriptor));
+        QCOMPARE(request(), denied);
 
         const QJsonArray expectedDays{"2026-03-07", "2026-03-08", "2026-03-09", "2026-03-11", "2026-03-13"};
         const auto month = readAgenda(range());

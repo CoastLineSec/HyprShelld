@@ -1,5 +1,7 @@
 #include "builtin_component_defaults.h"
+#include "settings_schema.h"
 
+#include <QJsonArray>
 #include <QStringList>
 
 #include <QJsonValue>
@@ -42,6 +44,7 @@ QJsonObject timeDefaultSettings()
         {QStringLiteral("customDateFormat"), QStringLiteral("yyyy-MM-dd")},
         {QStringLiteral("clickAction"), QStringLiteral("calendar")},
         {QStringLiteral("showLocalEvents"), true},
+        {QStringLiteral("sharedCalendars"), QJsonArray{}},
     };
 }
 
@@ -83,6 +86,12 @@ bool isValidTimeSettings(const QJsonObject &settings)
         if (!settings.value(QStringLiteral("showLocalEvents")).isBool() || !settings.contains(QStringLiteral("layout")))
             return false;
         keys.append(QStringLiteral("showLocalEvents"));
+    }
+    if (settings.contains(QStringLiteral("sharedCalendars"))) {
+        if (!settings.contains(QStringLiteral("showLocalEvents"))
+            || !isValidUuidList(settings.value(QStringLiteral("sharedCalendars"))))
+            return false;
+        keys.append(QStringLiteral("sharedCalendars"));
     }
     if (!hasExactKeys(settings, keys))
         return false;

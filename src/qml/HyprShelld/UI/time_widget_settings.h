@@ -1,6 +1,7 @@
 #pragma once
 
 #include "component/builtin_component_defaults.h"
+#include "component/settings_schema.h"
 
 #include <QJsonValue>
 #include <QObject>
@@ -15,9 +16,15 @@ class TimeWidgetSettings final : public QObject {
     QML_ELEMENT
     QML_SINGLETON
     Q_PROPERTY(QVariantMap legacyDefaults READ legacyDefaults CONSTANT)
+    Q_PROPERTY(int maximumSharedCalendars READ maximumSharedCalendars CONSTANT)
 
 public:
     using QObject::QObject;
+
+    int maximumSharedCalendars() const
+    {
+        return Components::maximumUuidListSize;
+    }
 
     QVariantMap legacyDefaults() const
     {

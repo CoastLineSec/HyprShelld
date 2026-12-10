@@ -17,7 +17,7 @@ control-plane preparation for a later consumer, not a dormant content engine.
 
 | Service | Current consumer handoff | Consumer state |
 | --- | --- | --- |
-| CalDAV Calendar | Accountsd publishes exact managed Evolution Data Server (EDS) source descriptors after explicit sharing. Calendard reads those sources through EDS. | Implemented when the qualified managed-calendar backend is present. |
+| CalDAV Calendar | Accountsd publishes exact managed Evolution Data Server (EDS) source descriptors after explicit sharing. Calendard reads those sources through EDS. The bar agenda can read an explicitly selected subset. | Implemented when the qualified managed-calendar backend is present. |
 | Google or Microsoft provider-API Calendar | The authorization and bounded calendar-root metadata are retained. No EDS source or event engine is published. | Off; unavailable to Calendard. |
 | Email | After an explicit user action, Accountsd publishes an exact non-secret profile binding to Emaild and records foreground-only or background policy. | Implemented lifecycle handoff; off by default. No mailbox discovery, message download or sending is claimed. |
 | Files | Accountsd can validate and retain supported WebDAV, provider-API, official-companion or experimental connections. | Off; no listing, transfer, mount, offline copy or indexer. |
@@ -95,6 +95,24 @@ cache or revoke provider-side access.
 Disabling or closing Calendard is application lifecycle, not account lifecycle.
 It does not pause sharing or remove an account because another compatible
 same-user EDS application may still use the shared calendars.
+
+### Bar agenda
+
+Each clock stores only the selected source UUIDs in `sharedCalendars`. An empty
+selection skips account discovery in Bard. Settings exposes a separate picker
+with the source ID, calendar and account names, color and cache state. The
+native client intersects the selection with the current Accountsd snapshot.
+The account must still share calendars and have no pending removal. Each source
+must have an active policy receipt, online or offline status and no retained flag.
+
+The reader sends one descriptor per child through standard input. The helper
+checks the exact EDS binding, visibility, backend capability and policy receipt
+before and after reading occurrences. Month queries return dates only. Day
+queries add display fields and source identity without mutation tokens.
+At most two shared reads run at once per reader with a ten-second total
+deadline. Local events and their edit permissions are evaluated independently.
+Closing or locking the popout, losing account authority or revoking sharing
+clears the affected online results, including cached entries.
 
 ## Emaild contract
 

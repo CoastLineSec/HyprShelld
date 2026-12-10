@@ -369,6 +369,61 @@ TestCase {
         tryVerify(() => !findChild(panel, "calendarQuickTitle"));
     }
 
+    function test_sharedEventsStayReadOnly() {
+        const local = {title: "Local", allDay: true, start: "2024-02-29", end: "2024-03-01",
+            deleteToken: "a".repeat(64)};
+        // Even a stale local token must not make a shared row actionable.
+        const shared = Object.assign({}, local, {title: "Workshop", sourceId: "shared",
+            sourceName: "<b>Work</b> " + "Long calendar name ".repeat(6), color: "#007799", cached: true});
+        const panel = editableDay([shared, local], {agendaCached: true, agendaStatus: "partial"});
+        const list = findChild(panel, "calendarDayEvents");
+        tryVerify(() => !!list.itemAtIndex(1));
+        const row = list.itemAtIndex(0);
+        const label = findChild(row, "calendarEventSource");
+        compare(label.textFormat, Text.PlainText);
+        compare(label.text, shared.sourceName);
+        tryVerify(() => label.truncated);
+        const cached = findChild(row, "calendarEventCached");
+        verify(cached.visible);
+        verify(cached.mapToItem(row, cached.width, 0).x <= row.width);
+        compare(findChild(panel, "calendarAgendaStatus").text, "Some events may be missing");
+        verify(!findChild(list.itemAtIndex(1), "calendarEventSource").visible);
+        list.currentIndex = 0;
+        list.forceActiveFocus();
+        keyClick(Qt.Key_Return);
+        mouseClick(row);
+        verify(!panel.quickOpen);
+        mouseClick(list.itemAtIndex(1));
+        tryVerify(() => panel.quickOpen);
+        panel.localEventsVisible = false;
+        panel.events = [shared];
+        verify(!panel.quickOpen);
+        compare(panel.quickEntry, null);
+        verify(!findChild(panel, "calendarAddEvent").visible);
+        compare(list.count, 1);
+        panel.agendaStatus = "ready";
+        panel.events = [];
+        compare(findChild(panel, "calendarAgendaStatus").text, "No events found in saved data");
+        mouseClick(findChild(panel, "calendarAgendaBack"));
+        compare(findChild(panel, "calendarMonthStatus").text, "Includes cached calendar data");
+        panel.agendaCached = false;
+        verify(!findChild(panel, "calendarMonthStatus").visible);
+    }
+
+    function test_localDraftSurvivesOnlineOnlyView() {
+        const panel = editableDay();
+        mouseClick(findChild(panel, "calendarAddEvent"));
+        const title = findChild(panel, "calendarQuickTitle");
+        title.text = "Local draft";
+        panel.localEventsVisible = false;
+        compare(panel.agendaStatus, "ready");
+        verify(!findChild(panel, "calendarQuickCommit").enabled);
+        verify(findChild(panel, "calendarQuickError").text.includes("local calendar"));
+        panel.localEventsVisible = true;
+        verify(findChild(panel, "calendarQuickCommit").enabled);
+        compare(title.text, "Local draft");
+    }
+
     function test_agendaReadStates() {
         const panel = openMonth();
         keyClick(Qt.Key_Space);

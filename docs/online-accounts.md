@@ -873,6 +873,11 @@ writable calendars may accept offline edits. Enabling sharing again can upload
 those retained changes. Credentials are protected by the system keyring; event
 caches are **not** encrypted by that keyring.
 
+To show a shared calendar in a bar clock, select it in that clock’s
+[Shared calendars settings](time.md#choose-calendars-for-a-clock).
+Each clock starts with no shared calendars selected. Pausing sharing hides
+that account’s events from the clock, including downloaded entries.
+
 Closing or disabling Calendard does not change account sharing. This allows
 another compatible calendar application to use the same connections without
 requiring Calendard to run.
