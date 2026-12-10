@@ -39,6 +39,8 @@ class ArchPackageContract(unittest.TestCase):
                     "src/settings/TimeZoneMap.qml",
                     "src/settings/ClockSyncCard.qml",
                     "src/settings/ManualClockEditor.qml",
+                    "src/settings/SystemTimeLocaleCard.qml",
+                    "src/qml/HyprShelld/Client/system_time_locale.cpp",
                     "src/qml/HyprShelld/Client/manual_clock.cpp",
                     "src/qml/HyprShelld/Client/clock_sync.cpp",
                     "src/settings/TimeZoneLand.js",
@@ -101,7 +103,7 @@ class ArchPackageContract(unittest.TestCase):
         self.assertIn("optdepends=('geoclue:", recipe)
         for dependency in ("tzdata", "polkit"):
             self.assertIn(f"'{dependency}'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
-        self.assertIn("'hyprpolkitagent: graphical authentication for clock and time-zone changes'", recipe)
+        self.assertIn("'hyprpolkitagent: graphical authentication for clock, time-zone and regional format changes'", recipe)
         # CMake converts an untyped relative -D value to a build-host absolute
         # path when it first encounters this CACHE PATH option.
         self.assertIn("-DHYPRSHELLD_SYSTEMD_USER_UNIT_DIR=/usr/lib/systemd/user", recipe)
@@ -114,7 +116,8 @@ class ArchPackageContract(unittest.TestCase):
 
     def test_package_runs_shell_protocol_regressions(self):
         recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
-        for check in ("geoclue-client", "time-zone-resolver", "system-time-zone", "clock-sync", "manual-clock"):
+        for check in ("geoclue-client", "time-zone-resolver", "system-time-zone", "clock-sync", "manual-clock",
+                      "system-time-locale"):
             self.assertIn(f"|{check}|", recipe)
         self.assertIn("|quickshell-launcher-ipc|", recipe)
         self.assertIn("|session-lock-state|", recipe)

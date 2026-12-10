@@ -108,9 +108,27 @@ TestCase {
         Window {
             width: 423; height: 480; visible: true
             property alias page: page
+            QtObject {
+                id: systemLocale
+                property bool ready: true
+                property bool busy: false
+                property bool inherited: true
+                property string currentLocale: "en_US.UTF-8"
+                property string errorText: ""
+                property var calls: []
+                property var choices: [
+                    {value: "en_US.UTF-8", label: "English (US)", region: "en", example: "09/23/28 04:05 PM"},
+                    {value: "de_DE.UTF-8", label: "Deutsch", region: "de", example: "23.09.2028 16:05"}
+                ]
+                signal applied()
+                function isCurrent(value) { return value === currentLocale; }
+                function apply(value) { calls.push(value); }
+                function refresh() { calls.push("refresh"); }
+            }
             Settings.TimePage {
                 id: page
                 anchors.fill: parent
+                systemLocaleService: systemLocale
                 serviceAvailable: true
                 preferencesSupported: true
                 secondsSupported: true
@@ -314,8 +332,38 @@ TestCase {
 
     function showDisplayPreferences(page) {
         const view = findChild(page, "timeSettingsScroll").contentItem;
-        view.contentY = Math.max(0, view.contentHeight - view.height);
+        const preview = findChild(page, "timePreferencesPreview");
+        view.contentY = Math.min(preview.mapToItem(view.contentItem, 0, 0).y, view.contentHeight - view.height);
         waitForRendering(page);
+    }
+
+    function test_systemDefaultIsIndependentOfPersonalSettings() {
+        const window = createTemporaryObject(pageComponent, testCase, {width: 720, height: 1000});
+        const page = window.page;
+        const service = page.systemLocaleService;
+        const button = findChild(page, "systemTimeLocaleApply");
+        requestSpy.target = page;
+        resetSpy.target = page;
+        waitForRendering(page);
+        verify(!button.enabled);
+        preferences.timeLocale = "de-DE";
+        preferences.timeHourCycle = "24h";
+        showDisplayPreferences(page);
+        mouseClick(findChild(page, "timePreferencesReset"));
+        compare(resetSpy.count, 1);
+        compare(service.calls, []);
+        page.serviceAvailable = false;
+        verify(!findChild(page, "timeLocaleSelector").enabled);
+        verify(button.enabled);
+        const view = findChild(page, "timeSettingsScroll").contentItem;
+        waitForPolish(page);
+        view.contentY = view.contentHeight - view.height;
+        waitForRendering(page);
+        mouseClick(button);
+        compare(service.calls, ["de_DE.UTF-8"]);
+        compare(requestSpy.count, 0);
+        compare(page.hourCycle, "24h");
+        compare(page.localeName, "de-DE");
     }
 
     function test_allTimeSettingsHaveOneDestination() {

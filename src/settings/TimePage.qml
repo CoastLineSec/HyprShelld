@@ -22,6 +22,7 @@ Page {
     property bool secondsSupported: false
     property var clockSyncService: systemClockSync
     property var manualClockService: manualClock
+    property var systemLocaleService: systemLocale
     property var timeZoneService: systemZone
     property real contentTopMargin: 28
     readonly property bool controlsEnabled: serviceAvailable && preferencesSupported && !busy
@@ -57,6 +58,10 @@ Page {
             clock.refresh();
             systemClockSync.refresh();
         }
+    }
+    SystemTimeLocale {
+        id: systemLocale
+        active: root.systemLocaleService === systemLocale && clock.running
     }
     SystemTimeZone {
         id: systemZone
@@ -98,7 +103,7 @@ Page {
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Manage network time, your computer’s time zone and how HyprShelld displays the time.")
+                    text: qsTr("Manage the clock, time zone and regional formats for HyprShelld and this computer.")
                     color: ShellTheme.onSurfaceMuted
                     wrapMode: Text.Wrap
                 }
@@ -376,6 +381,14 @@ Page {
                         }
                     }
                 }
+            }
+            SystemTimeLocaleCard {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.leftMargin: 28
+                Layout.rightMargin: 28
+                service: root.systemLocaleService
+                personalLocale: formatter.canonicalLocaleName
             }
             Item { Layout.preferredHeight: 12 }
         }

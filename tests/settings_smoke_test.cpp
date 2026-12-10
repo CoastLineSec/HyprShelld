@@ -67,6 +67,7 @@ void SettingsSmokeTest::startsAtValidatedRouteWithoutConfigService_data()
     QTest::addColumn<QString>("anchor");
     QTest::newRow("search-files") << QString("settings.searchd.files-and-folders") << QString("files-and-folders");
     QTest::newRow("colors") << QString("settings.appearance.colors") << QString("colors");
+    QTest::newRow("time") << QString("settings.time") << QString();
 }
 
 void SettingsSmokeTest::startsAtValidatedRouteWithoutConfigService()
@@ -82,10 +83,10 @@ void SettingsSmokeTest::startsAtValidatedRouteWithoutConfigService()
     QProcess process;
     process.setProcessChannelMode(QProcess::MergedChannels);
     process.setProcessEnvironment(isolatedEnvironment(directory.path()));
-    process.start(
-        executable,
-        {QStringLiteral("--route"),
-         route, QStringLiteral("--anchor"), anchor});
+    QStringList arguments{QStringLiteral("--route"), route};
+    if (!anchor.isEmpty())
+        arguments << QStringLiteral("--anchor") << anchor;
+    process.start(executable, arguments);
 
     QVERIFY2(process.waitForStarted(), qPrintable(process.errorString()));
     QTest::qWait(750);
