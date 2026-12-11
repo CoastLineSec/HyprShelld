@@ -130,6 +130,22 @@ the warning color. Press **Escape** or return to an application to close
 the panel. Hiding the widget keeps [volume shortcuts](keyboard-shortcuts.md)
 available. If no output appears, [check the audio service](troubleshooting.md#volume-keys-or-the-volume-indicator-do-nothing).
 
+### Show a number beside the speaker or microphone
+
+In **Settings → Bar → Widget order**, choose **Configure…** beside the
+Audio or Microphone instance you want to change. Each starts with an icon.
+Turn on **Show level** to add a number. Choose **Side by side** or **Stacked**,
+place either part first, and choose equal emphasis, a larger icon or a larger
+value. The preview follows your choices before you save. On a narrow side
+bar the pair stacks when it needs more room, keeping the selected order.
+
+**Percentage** shows the same level as the slider. **Decibels** shows the
+gain setting of the loudest channel. Normal gain (100%) is 0 dB, 50% is
+about −18.1 dB and zero gain is −∞ dB. Muting preserves the gain and changes
+the icon. An unavailable device shows a dash. Devices without a decibel
+scale show a percentage while the preference remains saved.
+[PulseAudio volume reference](https://www.freedesktop.org/software/pulseaudio/doxygen/volume.html)
+
 ## Adjust microphone gain and choose an input
 
 The **Microphone** widget has its own position in **Settings → Bar → Widget order**.

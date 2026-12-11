@@ -113,22 +113,21 @@ inline Components::ConfigurationCatalog configurationCatalog(
         .componentApiVersion = QString::fromLatin1(Components::currentComponentApiVersion),
         .activationSupported = true,
     });
-    catalog.entries.insert(QString::fromLatin1(Components::audioComponentId), {
-        .packageDigest = desired.value(QString::fromLatin1(Components::audioComponentId))
-            .toObject().value(QStringLiteral("packageDigest")).toString(),
-        .type = Components::ComponentType::BarWidget,
-        .origin = Components::ComponentOrigin::System,
-        .componentApiVersion = QString::fromLatin1(Components::currentComponentApiVersion),
-        .activationSupported = true,
-    });
-    catalog.entries.insert(QString::fromLatin1(Components::microphoneComponentId), {
-        .packageDigest = desired.value(QString::fromLatin1(Components::microphoneComponentId))
-            .toObject().value(QStringLiteral("packageDigest")).toString(),
-        .type = Components::ComponentType::BarWidget,
-        .origin = Components::ComponentOrigin::System,
-        .componentApiVersion = QString::fromLatin1(Components::currentComponentApiVersion),
-        .activationSupported = true,
-    });
+    for (const auto *widget : {Components::audioComponentId, Components::microphoneComponentId}) {
+        const auto id = QString::fromLatin1(widget);
+        const auto path = QDir(QFileInfo(schemaFile).absolutePath())
+            .filePath(QStringLiteral("../%1/settings.schema.json").arg(id));
+        const auto schema = Components::parseSettingsSchema(QByteArrayView(readBytes(path)));
+        Q_ASSERT(schema);
+        catalog.entries.insert(id, {
+            .packageDigest = desired.value(id).toObject().value(QStringLiteral("packageDigest")).toString(),
+            .type = Components::ComponentType::BarWidget,
+            .origin = Components::ComponentOrigin::System,
+            .settingsSchema = *schema.value,
+            .componentApiVersion = QString::fromLatin1(Components::currentComponentApiVersion),
+            .activationSupported = true,
+        });
+    }
     catalog.entries.insert(QString::fromLatin1(Components::timeComponentId), {
         .packageDigest = desired.value(QString::fromLatin1(Components::timeComponentId))
             .toObject().value(QStringLiteral("packageDigest")).toString(),

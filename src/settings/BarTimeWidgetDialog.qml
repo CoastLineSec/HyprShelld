@@ -6,51 +6,30 @@ import QtQuick.Layouts
 import HyprShelld.Client
 import HyprShelld.UI
 
-ShellDialog {
+BarWidgetSettingsDialog {
     id: root
 
-    required property var definitions
-    required property var savedSettings
-    required property bool writable
-    required property bool busy
-    required property string errorText
     required property int barHeight
     required property bool vertical
     required property bool showSeconds
 
-    property string instanceId: ""
-    property var initial: ({})
-    property var draft: ({})
-    property bool saveAttempted: false
     property var calendarSources: sharedChoices
     readonly property var calendarDefinition: Array.from(definitions || []).find(
         definition => definition.key === "sharedCalendars")
-    readonly property var current: TimeWidgetSettings.valid(savedSettings)
+    current: TimeWidgetSettings.valid(savedSettings)
         ? Object.assign({}, TimeWidgetSettings.legacyDefaults, savedSettings) : null
-    readonly property bool stale: !same(current, initial)
-    readonly property bool editable: writable && !busy && !stale
-    readonly property bool validDraft: {
+    validDraft: {
         for (const row of rows.children) {
             if (row.visible && row.validationError)
                 return false;
         }
         return TimeWidgetSettings.valid(draft);
     }
-    signal settingsRequested(var settings)
+    saveButtonName: "saveBarTimeWidget"
 
     SharedCalendarChoices {
         id: sharedChoices
         active: root.calendarSources === sharedChoices && calendarPicker.visible && root.visible
-    }
-
-    function same(a, b) {
-        return !!a && !!b && Object.keys(a).length === Object.keys(b).length
-            && Object.keys(a).every(key => {
-                if (key !== "sharedCalendars")
-                    return a[key] === b[key];
-                const ids = new Set(Array.from(b[key] || []));
-                return a[key].length === ids.size && Array.from(a[key]).every(id => ids.has(id));
-            });
     }
 
     function showSetting(definition) {
@@ -73,32 +52,8 @@ ShellDialog {
         return Object.assign({}, definition, { options });
     }
 
-    function edit(id) {
-        instanceId = id;
-        if (!current || !writable || busy || definitions.length === 0)
-            return;
-        initial = current;
-        draft = Object.assign({}, current);
-        saveAttempted = false;
-        open();
-    }
-
-    function finishSave() {
-        if (opened && saveAttempted && same(current, draft))
-            close();
-    }
-    onCurrentChanged: { if (saveAttempted) Qt.callLater(finishSave); }
-    onClosed: instanceId = ""
     objectName: "barTimeWidgetDialog"
     title: qsTr("Date & Time")
-    modal: true
-    parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min(540, parent ? parent.width - 16 : 540)
-    closePolicy: Popup.CloseOnEscape
-
-    height: Math.min(implicitHeight, parent ? parent.height - 16 : implicitHeight)
-
     contentItem: ColumnLayout {
         spacing: 12
 
@@ -243,33 +198,12 @@ ShellDialog {
         Label {
             Layout.fillWidth: true
             visible: text.length > 0
-            text: !root.writable ? qsTr("This widget is unavailable for editing.")
-                : root.stale ? qsTr("This widget changed. Reopen its settings to use the latest values.")
-                : root.saveAttempted ? root.errorText : ""
+            text: root.feedback
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
             color: ShellTheme.errorContainerForeground
             Accessible.role: Accessible.AlertMessage
             Accessible.name: text
-        }
-    }
-
-    footer: DialogButtonBox {
-        ShellButton {
-            text: qsTr("Cancel")
-            DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-            onClicked: root.close()
-        }
-        ShellButton {
-            objectName: "saveBarTimeWidget"
-            text: root.busy && root.saveAttempted ? qsTr("Saving…") : qsTr("Save")
-            DialogButtonBox.buttonRole: DialogButtonBox.ApplyRole
-            highlighted: true
-            enabled: root.editable && root.validDraft && !root.same(root.current, root.draft)
-            onClicked: {
-                root.saveAttempted = true;
-                root.settingsRequested(root.draft);
-            }
         }
     }
 }

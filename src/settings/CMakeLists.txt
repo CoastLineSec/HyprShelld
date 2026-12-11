@@ -43,6 +43,9 @@ qt_add_qml_module(
         AppearancePreview.qml
         BarWidgetOrder.js
         BarWidgetOrderCard.qml
+        BarWidgetSettingsDialog.qml
+        BarAudioSample.qml
+        BarAudioWidgetDialog.qml
         BarTimeWidgetDialog.qml
         BarPreview.qml
         BarSettingsPage.qml

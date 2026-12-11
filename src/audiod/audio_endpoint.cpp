@@ -4,6 +4,7 @@
 #include <QUuid>
 
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 namespace HyprShelld {
@@ -38,6 +39,14 @@ uint AudioEndpoint::DefaultDevice::percent() const
     if (!available())
         return 0;
     return (quint64(pa_cvolume_max(&levels)) * 100 + PA_VOLUME_NORM / 2) / PA_VOLUME_NORM;
+}
+
+double AudioEndpoint::DefaultDevice::decibels() const
+{
+    if (!supportsDecibels)
+        return 0.0;
+    const auto volume = pa_cvolume_max(&levels);
+    return volume == PA_VOLUME_MUTED ? -std::numeric_limits<double>::infinity() : pa_sw_volume_to_dB(volume);
 }
 
 AudioEndpoint::AudioEndpoint(const QDBusConnection &bus, Direction direction)
@@ -203,7 +212,7 @@ void AudioEndpoint::receivedServer(pa_context *context, const pa_server_info *in
 }
 
 void AudioEndpoint::collectDevice(uint32_t index, const char *name, const char *description,
-                                  const pa_cvolume &volume, bool muted)
+                                  const pa_cvolume &volume, bool muted, bool supportsDecibels)
 {
     if (!name || !*name || index == PA_INVALID_INDEX || !pa_cvolume_valid(&volume))
         return;
@@ -227,7 +236,7 @@ void AudioEndpoint::collectDevice(uint32_t index, const char *name, const char *
     if (input_ && muted)
         mutedInputs_.insert(index);
     if (selected)
-        snapshot_ = {index, token, volume, muted};
+        snapshot_ = {index, token, volume, muted, supportsDecibels};
 }
 
 void AudioEndpoint::receivedOutput(pa_context *context, const pa_sink_info *info, int end, void *data)
@@ -238,7 +247,8 @@ void AudioEndpoint::receivedOutput(pa_context *context, const pa_sink_info *info
     if (end)
         self.finishScan(end);
     else if (info && !self.dirty_)
-        self.collectDevice(info->index, info->name, info->description, info->volume, info->mute != 0);
+        self.collectDevice(info->index, info->name, info->description, info->volume, info->mute != 0,
+                           info->flags & PA_SINK_DECIBEL_VOLUME);
 }
 
 void AudioEndpoint::receivedInput(pa_context *context, const pa_source_info *info, int end, void *data)
@@ -249,7 +259,8 @@ void AudioEndpoint::receivedInput(pa_context *context, const pa_source_info *inf
     if (end)
         self.finishScan(end);
     else if (info && !self.dirty_ && info->monitor_of_sink == PA_INVALID_INDEX)
-        self.collectDevice(info->index, info->name, info->description, info->volume, info->mute != 0);
+        self.collectDevice(info->index, info->name, info->description, info->volume, info->mute != 0,
+                           info->flags & PA_SOURCE_DECIBEL_VOLUME);
 }
 
 void AudioEndpoint::finishScan(int end)
@@ -272,6 +283,8 @@ void AudioEndpoint::publish(const DefaultDevice &device, QList<Device> devices)
     const bool sameDevice = current_.token == device.token;
     const bool listChanged = !sameDevice || devices_ != devices;
     const bool changed = !sameDevice || current_.percent() != device.percent() || current_.muted != device.muted;
+    const double gain = device.decibels();
+    const bool gainChanged = current_.supportsDecibels != device.supportsDecibels || current_.decibels() != gain;
     // A zero-volume frame has no proportions. Retain the most recent
     // balance only while the same device and channel count are present.
     if (!sameDevice || device.levels.channels != current_.levels.channels
@@ -281,6 +294,8 @@ void AudioEndpoint::publish(const DefaultDevice &device, QList<Device> devices)
     devices_ = std::move(devices);
     if (listChanged)
         emit devicesChanged();
+    if (gainChanged)
+        emit decibelsChanged(device.supportsDecibels, gain);
     if (changed)
         emit stateChanged(device.available(), device.percent(), device.muted, sameDevice && device.available());
 }
@@ -290,6 +305,12 @@ void AudioEndpoint::state(bool &available, uint &level, bool &muted) const
     available = current_.available();
     level = current_.percent();
     muted = current_.muted;
+}
+
+void AudioEndpoint::decibels(bool &supported, double &gain) const
+{
+    supported = current_.supportsDecibels;
+    gain = current_.decibels();
 }
 
 void AudioEndpoint::devices(QStringList &tokens, QStringList &labels, QString &selected) const

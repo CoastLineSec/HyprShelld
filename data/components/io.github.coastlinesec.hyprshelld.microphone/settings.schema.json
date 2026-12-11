@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "settings": [
+    {
+      "key": "showLevel",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Show level",
+      "description": "Show the device level alongside the icon.",
+      "group": "appearance",
+      "order": 10,
+      "default": false
+    },
+    {
+      "key": "unit",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Level unit",
+      "description": "Show a percentage or gain in decibels relative to the normal device level.",
+      "group": "appearance",
+      "order": 20,
+      "default": "percent",
+      "options": [
+        {"value": "percent", "label": "Percentage"},
+        {"value": "decibels", "label": "Decibels"}
+      ],
+      "visibleWhen": {"key": "showLevel", "equals": true}
+    },
+    {
+      "key": "layout",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Layout",
+      "description": "Arrange the icon and level side by side or on separate lines.",
+      "group": "appearance",
+      "order": 30,
+      "default": "inline",
+      "options": [
+        {"value": "inline", "label": "Side by side"},
+        {"value": "stacked", "label": "Stacked"}
+      ],
+      "visibleWhen": {"key": "showLevel", "equals": true}
+    },
+    {
+      "key": "order",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Order",
+      "description": "Choose which part appears first.",
+      "group": "appearance",
+      "order": 40,
+      "default": "icon-first",
+      "options": [
+        {"value": "icon-first", "label": "Icon first"},
+        {"value": "value-first", "label": "Level first"}
+      ],
+      "visibleWhen": {"key": "showLevel", "equals": true}
+    },
+    {
+      "key": "emphasis",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Emphasis",
+      "description": "Choose the relative sizes of the icon and level.",
+      "group": "appearance",
+      "order": 50,
+      "default": "equal",
+      "options": [
+        {"value": "equal", "label": "Equal size"},
+        {"value": "icon", "label": "Larger icon"},
+        {"value": "value", "label": "Larger level"}
+      ],
+      "visibleWhen": {"key": "showLevel", "equals": true}
+    }
+  ]
+}

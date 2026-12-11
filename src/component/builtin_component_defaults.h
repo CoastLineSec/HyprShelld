@@ -22,6 +22,8 @@ inline constexpr auto timeDefaultInstanceId =
 inline constexpr auto defaultBarLayoutId = "main";
 
 [[nodiscard]] QJsonObject workspaceSwitcherDefaultSettings();
+[[nodiscard]] QJsonObject audioWidgetDefaults();
+[[nodiscard]] bool isValidAudioWidgetSettings(const QJsonObject &settings);
 [[nodiscard]] QJsonObject timeDefaultSettings();
 [[nodiscard]] QJsonObject legacyTimeSettings();
 [[nodiscard]] QJsonObject calendardDefaultSettings();

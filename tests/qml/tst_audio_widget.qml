@@ -15,6 +15,7 @@ TestCase {
     QtObject {
         id: client
         property bool available: true
+        property real decibels: NaN
         property int volume: 45
         property bool muted: false
         property bool devicePending: false
@@ -32,6 +33,7 @@ TestCase {
     function init() {
         client.available = true;
         client.volume = 45;
+        client.decibels = NaN;
         client.muted = false;
         client.devicePending = false;
         client.deviceError = "";
@@ -80,6 +82,93 @@ TestCase {
         mouseWheel(control, 20, 20, 0, 120);
         compare(control.openings, 2);
         compare(client.requests.length, 3);
+    }
+
+    function test_percentageStaysTogetherOnANarrowSideBar() {
+        const buttonFace = createTemporaryObject(button, testCase, {edge: "right", width: 32,
+            displaySettings: {showLevel: true, layout: "stacked", emphasis: "value", unit: "percent"}});
+        client.volume = 79;
+        const label = findChild(buttonFace, "audioFaceValue");
+        compare(label.text, "79%");
+        verify(label.contentWidth <= label.width + 1 && !label.truncated);
+    }
+
+    function test_readoutTracksConfiguredGain() {
+        const b = createTemporaryObject(button, testCase);
+        const label = findChild(b, "audioFaceValue");
+        verify(!label.visible);
+        compare(b.implicitWidth, 40);
+        b.displaySettings = {showLevel: true, unit: "decibels"};
+        compare(label.text, "45%");
+        client.decibels = -20.83;
+        compare(label.text, (-20.8).toLocaleString(Qt.locale(), "f", 1) + " dB");
+        client.muted = true;
+        verify(b.Accessible.description.includes(label.text));
+        verify(b.Accessible.description.includes("Muted"));
+        b.microphone = true;
+        verify(b.Accessible.description.includes("Microphone muted"));
+        client.volume = 0;
+        client.decibels = -144.4;
+        compare(label.text, (-144.4).toLocaleString(Qt.locale(), "f", 1) + " dB");
+        client.decibels = -Infinity;
+        compare(label.text, "−∞ dB");
+        client.decibels = -0.01;
+        compare(label.text, (0).toLocaleString(Qt.locale(), "f", 1) + " dB");
+        client.decibels = 6.05;
+        compare(label.text, "+" + (6.1).toLocaleString(Qt.locale(), "f", 1) + " dB");
+        client.available = false;
+        compare(label.text, "—");
+        b.muteControl = true;
+        verify(!label.visible);
+        compare(client.requests.length, 0);
+    }
+
+    function test_faceGeometry_data() {
+        return [
+            {tag: "top-inline", edge: "top", thickness: 40, layout: "inline", column: false, order: "icon-first"},
+            {tag: "bottom-inline-reversed", edge: "bottom", thickness: 24, layout: "inline", column: false, order: "value-first"},
+            {tag: "bottom-stacked", edge: "bottom", thickness: 24, layout: "stacked", column: true, order: "icon-first"},
+            {tag: "top-stacked-reversed", edge: "top", thickness: 40, layout: "stacked", column: true, order: "value-first"},
+            {tag: "left-wide", edge: "left", thickness: 96, layout: "inline", column: false, order: "value-first"},
+            {tag: "right-stack", edge: "right", thickness: 40, layout: "stacked", column: true, order: "icon-first"},
+            {tag: "left-narrow", edge: "left", thickness: 24, layout: "inline", column: true, order: "icon-first"},
+            {tag: "right-narrow", edge: "right", thickness: 24, layout: "inline", column: true, order: "value-first"}
+        ];
+    }
+    function test_faceGeometry(data) {
+        const b = createTemporaryObject(button, testCase, {edge: data.edge});
+        client.decibels = -146.2;
+        const icon = findChild(b, "audioFaceIcon");
+        const label = findChild(b, "audioFaceValue");
+        if (b.vertical)
+            b.width = data.thickness;
+        else
+            b.height = data.thickness;
+        const widths = [];
+        const sizes = [];
+        for (const emphasis of ["icon", "equal", "value"]) {
+            b.displaySettings = {showLevel: true, unit: "decibels", order: data.order, layout: data.layout, emphasis: emphasis};
+            wait(0);
+            const first = data.order === "icon-first" ? icon : label;
+            const second = data.order === "icon-first" ? label : icon;
+            verify(data.column ? first.y + first.height <= second.y + 0.01
+                               : first.x + first.width <= second.x + 0.01);
+            for (const item of [icon, label]) {
+                const a = item.mapToItem(b, 0, 0);
+                const z = item.mapToItem(b, item.width, item.height);
+                verify(a.x >= -1 && a.y >= -1 && z.x <= b.width + 1 && z.y <= b.height + 1);
+            }
+            verify(label.contentWidth <= label.width + 1);
+            verify(label.contentHeight <= label.height + 1);
+            verify(!label.truncated && label.rotation === 0);
+            widths.push(icon.width);
+            sizes.push(label.font.pixelSize);
+        }
+        verify(widths[0] > widths[1] && widths[1] > widths[2]);
+        verify(sizes[0] < sizes[1] && sizes[1] < sizes[2]);
+        mouseClick(b, b.width / 2, b.height / 2, Qt.MiddleButton);
+        mouseWheel(b, b.width / 2, b.height / 2, 0, 120);
+        compare(client.requests, ["mute", "adjust 5"]);
     }
 
     function test_levelAndMuteFollowObservedState() {

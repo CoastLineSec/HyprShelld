@@ -256,9 +256,11 @@ install(FILES "components/io.github.coastlinesec.hyprshelld.system-tray/manifest
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.system-tray")
 
 install(FILES "components/io.github.coastlinesec.hyprshelld.audio/manifest.json"
+              "components/io.github.coastlinesec.hyprshelld.audio/settings.schema.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.audio")
 
 install(FILES "components/io.github.coastlinesec.hyprshelld.microphone/manifest.json"
+              "components/io.github.coastlinesec.hyprshelld.microphone/settings.schema.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.microphone")
 
 set(hyprshelld_applications_binary_dir "${CMAKE_CURRENT_BINARY_DIR}/applications")

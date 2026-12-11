@@ -70,6 +70,14 @@ output. Requests fail on output loss or replacement and are never replayed
 after reconnect. Invalid arguments return `InvalidArgs`, a full pending
 queue returns `LimitsExceeded` and unavailable outputs return `Failed`.
 
+Both device interfaces provide `GetDecibels() → (bd)` and
+`DecibelsChanged(bd)`. The boolean identifies a device with a known dB
+scale. The double gives its loudest channel's gain relative to normal,
+including negative infinity at zero. Mute is independent. Disregard the
+double when the boolean is false. Changes below a whole percentage point
+can update this reading. Clients can display the existing percentage when
+an older service or a device lacks this information.
+
 ## Microphone
 
 The supervised audio service also hosts `org.hyprshelld.Microphone1`.

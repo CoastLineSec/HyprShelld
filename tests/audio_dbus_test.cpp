@@ -40,10 +40,12 @@ class Observer final : public QObject {
     Q_OBJECT
 public:
     QList<QVariantList> states;
+    QVariantList lastGain;
     int outputChanges = 0;
     QVariantList last() const { return states.isEmpty() ? QVariantList{} : states.last(); }
 
 public slots:
+    void gainChanged(bool supported, double gain) { lastGain = {supported, gain}; }
     void outputsChanged() { ++outputChanges; }
 
     void changed(bool available, uint level, bool muted, bool feedback)
@@ -159,6 +161,7 @@ private slots:
             QVERIFY(name == "org.freedesktop.DBus" || name == bus_.baseService());
         QVERIFY(bus_.connect(service, path, service, "StateChanged", &observer_,
                              SLOT(changed(bool,uint,bool,bool))));
+        QVERIFY(bus_.connect(service, path, service, "DecibelsChanged", &observer_, SLOT(gainChanged(bool,double))));
         QVERIFY(bus_.connect(service, path, service, "OutputsChanged", &observer_, SLOT(outputsChanged())));
         QVERIFY(bus_.connect(service, microphonePath, microphone, "StateChanged", &microphoneObserver_,
                              SLOT(changed(bool,uint,bool,bool))));
@@ -169,6 +172,7 @@ private slots:
     void init()
     {
         observer_.states.clear();
+        observer_.lastGain.clear();
         observer_.outputChanges = 0;
         microphoneObserver_.states.clear();
         microphoneObserver_.outputChanges = 0;
@@ -230,6 +234,37 @@ private slots:
         QCOMPARE(micCall("SetMuted", {false}).errorName(), "org.freedesktop.DBus.Error.Failed");
         QCOMPARE(micCall("ToggleMute").errorName(), "org.freedesktop.DBus.Error.Failed");
         QVERIFY(!bus_.interface()->isServiceRegistered(microphone).value());
+    }
+
+    void preciseGainUsesTheLoudestChannelBeforeMute()
+    {
+        QCOMPARE(call("GetDecibels").arguments(), QVariantList({false, 0.0}));
+        startGraph();
+        addSink("speakers");
+        addInput("desk", "Desk microphone");
+        QCOMPARE(pactl({"set-source-volume", "desk", "50%"}), "");
+        QTRY_COMPARE(micState().at(1).toUInt(), 50U);
+        const auto microphoneGain = micCall("GetDecibels").arguments();
+        QCOMPARE(microphoneGain.at(0).toBool(), true);
+        QVERIFY(qAbs(microphoneGain.at(1).toDouble() + 18.0618) < 0.02);
+        QCOMPARE(pactl({"set-source-mute", "desk", "1"}), "");
+        QTRY_COMPARE(micState().at(2).toBool(), true);
+        QCOMPARE(micCall("GetDecibels").arguments(), microphoneGain);
+        QCOMPARE(pactl({"set-sink-volume", "speakers", "26214", "32896"}), "");
+        QTRY_COMPARE(state().at(1).toUInt(), 50U);
+        const auto gain = call("GetDecibels").arguments();
+        QCOMPARE(gain.at(0).toBool(), true);
+        QVERIFY(qAbs(gain.at(1).toDouble() + 17.9602) < 0.02);
+        QTRY_COMPARE(observer_.lastGain, gain);
+        QCOMPARE(pactl({"set-sink-volume", "speakers", "32768"}), "");
+        QTRY_VERIFY(qAbs(call("GetDecibels").arguments().at(1).toDouble() + 18.0618) < 0.02);
+        QTRY_COMPARE(observer_.lastGain, call("GetDecibels").arguments());
+        QCOMPARE(state().at(1).toUInt(), 50U);
+        QCOMPARE(pactl({"set-sink-volume", "speakers", "120%"}), "");
+        QTRY_VERIFY(call("GetDecibels").arguments().at(1).toDouble() > 4.7);
+        QCOMPARE(pactl({"set-source-volume", "desk", "0%"}), "");
+        QTRY_COMPARE(micCall("GetDecibels").arguments(), QVariantList({true, -qInf()}));
+        QVERIFY(pactl({"list", "short", "source-outputs"}).isEmpty());
     }
 
     void filtersMonitorsAndIsolatesInputControls()

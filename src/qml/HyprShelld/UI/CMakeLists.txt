@@ -21,6 +21,7 @@ qt_add_qml_module(
         color_palette.h
         time_formatter.cpp
         time_formatter.h
+        audio_widget_settings.h
         time_widget_settings.h
         time_clock.cpp
         time_clock.h

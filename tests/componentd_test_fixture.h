@@ -126,9 +126,17 @@ inline bool createValidCatalog(
                    + QStringLiteral("/manifest.json")),
                audioDestination + QStringLiteral("/manifest.json"), error)
         && copyFile(
+               QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::audioComponentId)
+                   + QStringLiteral("/settings.schema.json")),
+               audioDestination + QStringLiteral("/settings.schema.json"), error)
+        && copyFile(
                QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::microphoneComponentId)
                    + QStringLiteral("/manifest.json")),
                microphoneDestination + QStringLiteral("/manifest.json"), error)
+        && copyFile(
+               QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::microphoneComponentId)
+                   + QStringLiteral("/settings.schema.json")),
+               microphoneDestination + QStringLiteral("/settings.schema.json"), error)
         && copyFile(
                sourceComponentDirectory + QStringLiteral("/manifest.json"),
                workspaceDestination + QStringLiteral("/manifest.json"),

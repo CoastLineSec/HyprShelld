@@ -17,6 +17,7 @@ class AudioDeviceClient : public QObject {
 
     Q_PROPERTY(bool available READ available NOTIFY stateChanged FINAL)
     Q_PROPERTY(uint volume READ volume NOTIFY stateChanged FINAL)
+    Q_PROPERTY(double decibels READ decibels NOTIFY decibelsChanged FINAL)
     Q_PROPERTY(bool muted READ muted NOTIFY stateChanged FINAL)
     Q_PROPERTY(QVariantList devices READ devices NOTIFY devicesChanged FINAL)
     Q_PROPERTY(QString selectedDevice READ selectedDevice NOTIFY selectedDeviceChanged FINAL)
@@ -26,6 +27,7 @@ class AudioDeviceClient : public QObject {
 public:
     bool available() const { return available_; }
     uint volume() const { return volume_; }
+    double decibels() const { return decibels_; }
     bool muted() const { return muted_; }
     QVariantList devices() const { return devices_; }
     QString selectedDevice() const { return selectedDevice_; }
@@ -41,6 +43,7 @@ public:
 
 signals:
     void stateChanged();
+    void decibelsChanged();
     void devicesChanged();
     void selectedDeviceChanged();
     void deviceStatusChanged();
@@ -52,6 +55,7 @@ protected:
     explicit AudioDeviceClient(Direction direction, QObject *parent);
 
 private slots:
+    void receiveDecibels(const QDBusMessage &message);
     void receiveState(const QDBusMessage &message);
     void receiveDevicesChanged(const QDBusMessage &message);
 
@@ -61,6 +65,8 @@ private:
     QDBusMessage request(const QString &method, const QVariantList &arguments = {}) const;
     void changeOwner(const QString &owner);
     void fetchState();
+    void fetchDecibels();
+    void publishDecibels(bool supported, double gain);
     void publish(bool available, uint volume, bool muted, bool feedback);
     bool send(const QString &method, const QVariantList &arguments);
     void fetchDevices();
@@ -77,6 +83,8 @@ private:
     quint64 observation_ = 0;
     bool available_ = false;
     uint volume_ = 0;
+    double decibels_ = qQNaN();
+    quint64 decibelObservation_ = 0;
     bool muted_ = false;
 
     QVariantList devices_;

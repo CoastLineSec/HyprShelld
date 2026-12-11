@@ -143,21 +143,6 @@ Control {
         LauncherButton { interactive: false }
     }
     Component {
-        id: previewAudio
-        AudioButton {
-            audio: ({available: true, volume: 60, muted: false, devicePending: false})
-            enabled: false
-        }
-    }
-    Component {
-        id: previewMicrophone
-        AudioButton {
-            microphone: true
-            audio: ({available: true, volume: 45, muted: true, devicePending: false})
-            enabled: false
-        }
-    }
-    Component {
         id: previewNotifications
         NotificationButton { enabled: false }
     }
@@ -176,7 +161,7 @@ Control {
     }
     readonly property var previewFactories: ({
         "launcher": previewLauncher, "workspace-switcher": previewWorkspaceComponent,
-        "notifications": previewNotifications, "system-tray": previewTray, "audio": previewAudio, "microphone": previewMicrophone
+        "notifications": previewNotifications, "system-tray": previewTray
     })
 
     component WidgetRegion: BarWidgetRegion {
@@ -194,6 +179,7 @@ Control {
             objectName: "barPreviewWidget-" + modelData.id
             height: region.height
             readonly property Component builtin: modelData.factory === "time" ? instanceClock
+                : modelData.factory === "audio" || modelData.factory === "microphone" ? instanceDevice
                 : region.factories[modelData.factory] || null
             uprightOnSide: region.verticalBar && builtin !== null
             sourceComponent: builtin || namedWidget
@@ -203,6 +189,15 @@ Control {
             Component {
                 id: instanceClock
                 PreviewClock { widgetSettings: widget.modelData.settings || ({}) }
+            }
+
+            Component {
+                id: instanceDevice
+                BarAudioSample {
+                    microphone: widget.modelData.factory === "microphone"
+                    displaySettings: widget.modelData.settings || ({})
+                    edge: root.barEdge
+                }
             }
 
             Component {

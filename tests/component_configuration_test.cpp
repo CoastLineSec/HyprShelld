@@ -107,6 +107,39 @@ private slots:
         QVERIFY(!Components::normalizeSettingValue(*selected, sources));
     }
 
+    void audioWidgetSchemaMatchesProtectedPlanSettings()
+    {
+        const auto live = catalog();
+        for (const auto *id : {Components::audioComponentId, Components::microphoneComponentId}) {
+            const auto schema = live.entries.value(QString::fromLatin1(id)).settingsSchema;
+            const auto defaults = Components::normalizeSettings(schema, Components::SettingScope::Instance, {});
+            QVERIFY(defaults);
+            QCOMPARE(*defaults.value, Components::audioWidgetDefaults());
+            const auto component = Components::normalizeSettings(schema, Components::SettingScope::Component, {});
+            QVERIFY(component && component.value->isEmpty());
+            QVERIFY(Components::isValidAudioWidgetSettings({}));
+            auto settings = *defaults.value;
+            settings[QStringLiteral("showLevel")] = true;
+            settings[QStringLiteral("layout")] = QStringLiteral("stacked");
+            settings[QStringLiteral("order")] = QStringLiteral("value-first");
+            settings[QStringLiteral("emphasis")] = QStringLiteral("icon");
+            settings[QStringLiteral("unit")] = QStringLiteral("decibels");
+            QVERIFY(Components::isValidAudioWidgetSettings(settings));
+            const auto normalized = Components::normalizeSettings(schema, Components::SettingScope::Instance, settings);
+            QVERIFY(normalized);
+            QCOMPARE(*normalized.value, settings);
+            QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Component, settings));
+            for (auto it = settings.constBegin(); it != settings.constEnd(); ++it) {
+                auto malformed = settings;
+                malformed[it.key()] = QStringLiteral("unknown");
+                QVERIFY(!Components::isValidAudioWidgetSettings(malformed));
+                QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Instance, malformed));
+                malformed.remove(it.key());
+                QVERIFY(!Components::isValidAudioWidgetSettings(malformed));
+            }
+        }
+    }
+
     void timeSchemaKeepsGlobalClockPreferencesSeparate()
     {
         const auto timeId = QString::fromLatin1(Components::timeComponentId);
@@ -182,13 +215,13 @@ private slots:
         QVERIFY(parsed.value->components.value(audioId).enabled);
         QCOMPARE(parsed.value->instances.value(audio).componentId, audioId);
         QVERIFY(parsed.value->instances.value(audio).enabled);
-        QVERIFY(parsed.value->instances.value(audio).settings.isEmpty());
+        QCOMPARE(parsed.value->instances.value(audio).settings, Components::audioWidgetDefaults());
         const auto microphone = QString::fromLatin1(Components::microphoneDefaultInstanceId);
         const auto microphoneId = QString::fromLatin1(Components::microphoneComponentId);
         QVERIFY(parsed.value->components.value(microphoneId).enabled);
         QCOMPARE(parsed.value->instances.value(microphone).componentId, microphoneId);
         QVERIFY(parsed.value->instances.value(microphone).enabled);
-        QVERIFY(parsed.value->instances.value(microphone).settings.isEmpty());
+        QCOMPARE(parsed.value->instances.value(microphone).settings, Components::audioWidgetDefaults());
         QCOMPARE(parsed.value->bars.first().end, QStringList({
             tray, audio, microphone, QString::fromLatin1(Components::notificationsDefaultInstanceId)
         }));

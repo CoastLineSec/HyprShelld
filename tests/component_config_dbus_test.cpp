@@ -1213,6 +1213,22 @@ private slots:
         expected.components[widgetId].enabled = true;
         ++expected.revision;
         QCOMPARE(ComponentStore(paths).load(live).state, expected);
+        if (Components::isAudioWidget(widgetId)) {
+            auto snapshot = client.snapshot();
+            auto instances = snapshot.value(QStringLiteral("instances")).toMap();
+            auto instance = instances.value(instanceId).toMap();
+            auto settings = instance.value(QStringLiteral("settings")).toMap();
+            settings[QStringLiteral("showLevel")] = true;
+            settings[QStringLiteral("unit")] = QStringLiteral("decibels");
+            instance[QStringLiteral("settings")] = settings;
+            instances[instanceId] = instance;
+            snapshot[QStringLiteral("instances")] = instances;
+            client.replaceSnapshot(snapshot);
+            QTRY_COMPARE_WITH_TIMEOUT(client.revision(), 3ULL, 3000);
+            expected.instances[instanceId].settings = QJsonObject::fromVariantMap(settings);
+            ++expected.revision;
+            QCOMPARE(ComponentStore(paths).load(live).state, expected);
+        }
         bus.unregisterService(serviceName);
         bus.unregisterObject(objectPath);
     }

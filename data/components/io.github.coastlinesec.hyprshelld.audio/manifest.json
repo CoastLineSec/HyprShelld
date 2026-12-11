@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "id": "io.github.coastlinesec.hyprshelld.audio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "bar-widget",
   "name": "Audio",
   "description": "Controls output volume, mute and the default audio device.",
@@ -20,5 +20,6 @@
     "kind": "builtin-v1",
     "factory": "audio"
   },
+  "settingsSchema": "settings.schema.json",
   "requestedCapabilities": []
 }

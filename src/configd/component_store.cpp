@@ -33,8 +33,12 @@ constexpr auto systemTrayInitialPackageDigest =
     "9db4b318c70a214d9dee13c4e3a09c121c142ce8a0065a63dc8123ac4f5a5d77";
 constexpr auto audioInitialPackageDigest =
     "71b2f358fa2a26e0cbf95c7605236a6095204c85a6af2f32858b6f80bc16921e";
+constexpr auto audioDisplayPackageDigest =
+    "9125de8f5e7fb1a91fbf867699069bf856168f3f6879cca92aa1c0e8b07e8369";
 constexpr auto microphoneInitialPackageDigest =
     "d026d70e10d3f49e6d2b8eba9a75d04fe916b809743e4eaad67bac5dc0c98c32";
+constexpr auto microphoneDisplayPackageDigest =
+    "b647c3de31bd1e25593ce74a051db68a12ab6bc19e4cadfdd7c90a8e7728e17d";
 constexpr auto sharedCalendarsPackageDigest =
     "e11b83d6c2d7c3f6f88f12325269fc871c301917ee5903044cf1c6a362fa83cf";
 constexpr auto calendarAgendaPackageDigest =
@@ -458,6 +462,32 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
             next.revision = current.revision + 1;
         }
     }
+    // Only the two known icon-only packages can upgrade without a review.
+    // All instances keep their ID and placement, including disabled instances.
+    const auto upgradeAudioWidget = [&](const char *id, const char *previousDigest, const char *newDigest) {
+        auto desired = next.components.find(QString::fromLatin1(id));
+        const auto entry = catalog.entries.constFind(QString::fromLatin1(id));
+        if (current.revision == std::numeric_limits<quint64>::max()
+            || desired == next.components.end() || desired->packageDigest != QLatin1StringView(previousDigest)
+            || !desired->settings.isEmpty() || !desired->grantedCapabilities.isEmpty()
+            || entry == catalog.entries.cend() || entry->packageDigest != QLatin1StringView(newDigest)
+            || entry->origin != Components::ComponentOrigin::System || entry->type != Components::ComponentType::BarWidget
+            || entry->runtimeKind != Components::RuntimeKind::BuiltinV1 || !entry->activationSupported)
+            return;
+        for (const auto &instance : std::as_const(next.instances)) {
+            if (instance.componentId == QLatin1StringView(id) && !instance.settings.isEmpty())
+                return;
+        }
+        for (auto &instance : next.instances) {
+            if (instance.componentId == QLatin1StringView(id))
+                instance.settings = Components::audioWidgetDefaults();
+        }
+        desired->packageDigest = entry->packageDigest;
+        next.revision = current.revision + 1;
+    };
+    upgradeAudioWidget(Components::audioComponentId, audioInitialPackageDigest, audioDisplayPackageDigest);
+    upgradeAudioWidget(Components::microphoneComponentId, microphoneInitialPackageDigest, microphoneDisplayPackageDigest);
+
     const auto main = next.bars.find(QString::fromLatin1(
         Components::defaultBarLayoutId
     ));
@@ -535,7 +565,8 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
                 || !entry->activationSupported)
                 return;
             next.components.insert(id, {.packageDigest = entry->packageDigest, .enabled = stock});
-            next.instances.insert(widgetId, {.componentId = id, .enabled = true});
+            next.instances.insert(widgetId, {.componentId = id, .enabled = true,
+                .settings = Components::isAudioWidget(id) ? Components::audioWidgetDefaults() : QJsonObject{}});
             if (stock)
                 main->end.insert(main->end.size() - 1, widgetId);
             else
@@ -556,12 +587,12 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
         const auto audioId = QString::fromLatin1(Components::audioComponentId);
         const auto audioInstanceId = QString::fromLatin1(Components::audioDefaultInstanceId);
         const bool stockTray = stock && stockWidget(trayId, trayInstanceId, {});
-        introduceWidget(audioId, audioInstanceId, QLatin1StringView(audioInitialPackageDigest),
+        introduceWidget(audioId, audioInstanceId, QLatin1StringView(audioDisplayPackageDigest),
                         stockTray && main->end == QStringList{trayInstanceId, bellId});
         introduceWidget(QString::fromLatin1(Components::microphoneComponentId),
                         QString::fromLatin1(Components::microphoneDefaultInstanceId),
-                        QLatin1StringView(microphoneInitialPackageDigest),
-                        stockTray && stockWidget(audioId, audioInstanceId, {})
+                        QLatin1StringView(microphoneDisplayPackageDigest),
+                        stockTray && stockWidget(audioId, audioInstanceId, Components::audioWidgetDefaults())
                             && main->end == QStringList{trayInstanceId, audioInstanceId, bellId});
     }
     const auto calendardId = QString::fromLatin1(Components::calendardComponentId);
@@ -810,6 +841,7 @@ bool protectedDefaultMatchesCatalog(
             }
             && state.instances.value(QString::fromLatin1(instanceId)) == Components::ComponentInstance{
                 .componentId = id, .enabled = true,
+                .settings = Components::isAudioWidget(id) ? Components::audioWidgetDefaults() : QJsonObject{},
             };
     };
     if (!validStatusWidget(Components::notificationsComponentId, Components::notificationsDefaultInstanceId)

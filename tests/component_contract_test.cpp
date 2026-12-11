@@ -102,7 +102,7 @@ private slots:
         QVERIFY(parsed);
         QCOMPARE(parsed.value->id, id);
         QCOMPARE(parsed.value->runtime.factory, factory);
-        QVERIFY(!parsed.value->settingsSchema);
+        QCOMPARE(parsed.value->settingsSchema.has_value(), isAudioWidget(id));
         QVERIFY(parsed.value->requestedCapabilities.isEmpty());
         QVERIFY(validateCurrentHostSupport(*parsed.value).isEmpty());
         QVERIFY(!parseComponentManifest(bytes, ComponentOrigin::User));
@@ -111,7 +111,7 @@ private slots:
         QVERIFY(!validateCurrentHostSupport(changed).isEmpty());
         changed = *parsed.value;
         changed.settingsSchema = QStringLiteral("settings.schema.json");
-        QVERIFY(!validateCurrentHostSupport(changed).isEmpty());
+        QCOMPARE(validateCurrentHostSupport(changed).isEmpty(), isAudioWidget(id));
         changed = *parsed.value;
         changed.requestedCapabilities.append({
             .id = QString::fromLatin1(launcherOpenCapability),

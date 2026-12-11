@@ -13,6 +13,7 @@ Frame {
     required property bool writable
     signal moveRequested(string region, string instanceId, int step)
     signal configureTimeRequested(string instanceId)
+    signal configureDeviceRequested(string instanceId, string factory)
     signal configureTrayRequested()
     signal splitClockRequested(string instanceId)
     signal combineClocksRequested(string anchorId, string peerId)
@@ -175,6 +176,7 @@ Frame {
                         required property int index
                         Layout.fillWidth: true
                         readonly property bool compact: width < 360
+                        readonly property bool device: modelData.deviceOptions === true
                         readonly property bool clockEditable: !!root.order && !root.order.protectedLayout
                             && root.writable && modelData.available && modelData.packageEnabled === true
                         columns: compact ? 2 : 4
@@ -232,12 +234,12 @@ Frame {
                             Layout.minimumWidth: 0
                             Layout.preferredWidth: 0
                             Layout.preferredHeight: childrenRect.height
-                            visible: row.modelData.factory === "time" || row.modelData.factory === "system-tray"
+                            visible: row.device || row.modelData.factory === "time" || row.modelData.factory === "system-tray"
                             spacing: 4
 
                             ShellButton {
                                 readonly property bool tray: row.modelData.factory === "system-tray"
-                                objectName: (tray ? "barConfigureTray-" : "barConfigureTime-") + row.modelData.id
+                                objectName: (tray ? "barConfigureTray-" : row.device ? "barConfigureDevice-" : "barConfigureTime-") + row.modelData.id
                                 enabled: tray ? row.modelData.available
                                     : root.writable && row.modelData.available && !root.order?.protectedLayout
                                 text: qsTr("Configure…")
@@ -245,6 +247,8 @@ Frame {
                                 onClicked: {
                                     if (tray)
                                         root.configureTrayRequested();
+                                    else if (row.device)
+                                        root.configureDeviceRequested(row.modelData.id, row.modelData.factory);
                                     else
                                         root.configureTimeRequested(row.modelData.id);
                                 }

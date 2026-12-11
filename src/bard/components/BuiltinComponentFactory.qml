@@ -65,7 +65,7 @@ Item {
         return !!root.activation && root.activation.componentId === "io.github.coastlinesec.hyprshelld." + factory
             && root.activation.factory === factory && root.activation.componentType === "bar-widget"
             && root.activation.runtimeKind === "builtin-v1" && root.activation.compiledFallback === false
-            && root.authorityValid && root.hasExactKeys(root.settings, [])
+            && root.authorityValid && AudioWidgetSettings.valid(root.settings)
     }
     readonly property bool trayFactorySupported: root.activation
         && root.activation.componentId === "io.github.coastlinesec.hyprshelld.system-tray"
@@ -164,6 +164,7 @@ Item {
             id: deviceButton
             microphone: root.microphoneFactorySupported
             audio: microphone ? MicrophoneClient : AudioClient
+            displaySettings: root.settings
             edge: root.barEdge
             enabled: root.interactive && SessionLockState.desktopVisible
             focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
