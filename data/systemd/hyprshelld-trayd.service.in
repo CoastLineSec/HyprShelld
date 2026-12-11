@@ -1,0 +1,21 @@
+[Unit]
+Description=HyprShelld system tray host
+PartOf=hyprshelld.target graphical-session.target
+Requisite=graphical-session.target hyprshelld.service
+After=graphical-session.target hyprshelld.service
+StartLimitIntervalSec=30s
+StartLimitBurst=5
+
+[Service]
+Type=dbus
+BusName=org.hyprshelld.Tray1
+ExecStart="@CMAKE_INSTALL_FULL_LIBEXECDIR@/hyprshelld/hyprshelld-trayd"
+Slice=session-hyprshelld.slice
+NoNewPrivileges=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX
+UMask=0077
+Restart=on-failure
+RestartMode=direct
+RestartSec=1s
+TimeoutStopSec=5s

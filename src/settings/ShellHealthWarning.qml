@@ -31,6 +31,7 @@ Frame {
     property string colorState: "unknown"
     property string barState: "unknown"
     property string dockState: "unknown"
+    property string trayState: "unknown"
     property bool dockEnabled: false
     property string launcherState: "unknown"
     property string surfaceState: "unknown"
@@ -38,6 +39,7 @@ Frame {
     readonly property var managedUnits: [
         "hyprshelld-bard.service",
         "hyprshelld-dockd.service",
+        "hyprshelld-trayd.service",
         "hyprshelld-launcherd.service",
         "hyprshelld-surfaced.service",
         "hyprshelld-configd.service",
@@ -55,6 +57,7 @@ Frame {
             "hyprshelld-colord.service": colorState,
             "hyprshelld-bard.service": barState,
             "hyprshelld-dockd.service": dockState,
+            "hyprshelld-trayd.service": trayState,
             "hyprshelld-launcherd.service": launcherState,
             "hyprshelld-surfaced.service": surfaceState
         };
@@ -64,7 +67,8 @@ Frame {
             name: root.friendlyName(unit),
             state: (coordinatorAvailable && !root.targetQuiescing ? coordinatorComponentStates[unit] : "")
                 || (fallbackAvailable ? fallbackStates[unit] : "unknown")
-        }));
+        })).filter(row => row.unit !== "hyprshelld-trayd.service"
+            || ["active", "activating", "deactivating", "reloading", "failed"].includes(row.state));
     }
     readonly property bool targetQuiescing: fallbackAvailable
         && (targetState === "inactive" || targetState === "deactivating")
@@ -98,6 +102,8 @@ Frame {
             units.push("hyprshelld-colord.service");
         if (dockState === "failed")
             units.push("hyprshelld-dockd.service");
+        if (trayState === "failed")
+            units.push("hyprshelld-trayd.service");
         if (barState === "failed")
             units.push("hyprshelld-bard.service");
         if (launcherState === "failed")
@@ -157,6 +163,8 @@ Frame {
             return qsTr("Bar");
         if (unitName === "hyprshelld-dockd.service")
             return qsTr("Dock");
+        if (unitName === "hyprshelld-trayd.service")
+            return qsTr("System Tray");
         if (unitName === "hyprshelld-launcherd.service")
             return qsTr("Launcher");
         if (unitName === "hyprshelld-surfaced.service")
@@ -181,6 +189,8 @@ Frame {
             return qsTr("Displays the bar and its widgets on each screen.");
         if (unitName === "hyprshelld-dockd.service")
             return qsTr("Displays the dock on the selected monitors.");
+        if (unitName === "hyprshelld-trayd.service")
+            return qsTr("Tracks application status icons for the system tray.");
         if (unitName === "hyprshelld-launcherd.service")
             return qsTr("Displays the Full launcher and Search bar.");
         if (unitName === "hyprshelld-surfaced.service")

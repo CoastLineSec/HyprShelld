@@ -10,6 +10,8 @@ probe should accept a monitors query for the lifecycle instance.
 
 Pass --product-coordinator to test the real ControlComponent D-Bus API. The
 Color1 probe must refuse startup while /run/fixture-user/deny-Color1 exists.
+Pass --product-trayd with --product-coordinator to test the real tray daemon
+using /fixture/dbus-probe TrayRenderer1 as the on-demand renderer.
 """
 
 from contextlib import ExitStack, contextmanager
@@ -28,6 +30,7 @@ TARGET = "hyprshelld.target"
 SURFACED = "hyprshelld-surfaced.service"
 BARD = "hyprshelld-bard.service"
 DOCK = "hyprshelld-dockd.service"
+TRAY = "hyprshelld-trayd.service"
 LAUNCHERD = "hyprshelld-launcherd.service"
 LOCK = "hyprshelld-lock.service"
 ACCOUNTS = "hyprshelld-accountsd.service"
@@ -42,7 +45,7 @@ BACKENDS = {
     "hyprshelld-colord.service": "Color1",
 }
 CHILDREN = (SURFACED, BARD, LAUNCHERD, *BACKENDS)
-SHELL = (COORDINATOR, TARGET, *CHILDREN, *COMPANIONS, DOCK)
+SHELL = (COORDINATOR, TARGET, *CHILDREN, *COMPANIONS, DOCK, TRAY)
 RUNTIME = Path("/run/fixture-user")
 DISPLAY = "wayland-8"
 INSTANCE = "lifecycle"
@@ -152,6 +155,7 @@ def wait_for_shell():
     )
     call_peer("Coordinator1")
     call_peer("Color1")
+    check("the tray started without a renderer", show(TRAY, "ActiveState") == "inactive")
 
 
 def enable_companions():
@@ -170,7 +174,7 @@ def assert_stays_stopped(extra_units=()):
     while time.monotonic() < end:
         check(
             "shell services unexpectedly resurrected",
-            inactive(COORDINATOR, TARGET, SURFACED, BARD, LAUNCHERD, DOCK, *COMPANIONS, *extra_units),
+            inactive(COORDINATOR, TARGET, SURFACED, BARD, LAUNCHERD, DOCK, TRAY, *COMPANIONS, *extra_units),
         )
         time.sleep(0.15)
 
@@ -185,7 +189,7 @@ def assert_legacy_activation_denied():
         check("the D-Bus daemon did not announce its address", bool(ready))
         address = bus.stdout.readline().strip()
         check("the legacy test bus did not return a private address", address.startswith("unix:"))
-        for name in BACKENDS.values():
+        for name in (*BACKENDS.values(), "Tray1"):
             failed = activate(name, DBUS_SESSION_BUS_ADDRESS=address)
             check(f"{name} direct D-Bus activation unexpectedly succeeded", failed.returncode != 0)
             check(f"{name} still has a legacy D-Bus activation handler: {failed.stderr}",
@@ -214,7 +218,56 @@ def verified_compositor():
         compositor.wait(timeout=3)
 
 
-def exercise(product_coordinator, product_config):
+@contextmanager
+def tray_renderer():
+    process = subprocess.Popen(
+        (*USER, "/fixture/dbus-probe", "TrayRenderer1"), env={**os.environ, **USER_ENV},
+    )
+    try:
+        wait_for("the renderer did not start the tray",
+                 lambda: reported_state(TRAY) == "active" and main_pid(TRAY) > 0)
+        call_peer("Tray1")
+        yield
+    finally:
+        process.terminate()
+        process.wait(timeout=3)
+
+
+def exercise_tray_session():
+    ctl("start", COORDINATOR)
+    wait_for_shell()
+    check("the coordinator allowed a tray start without a renderer",
+          control_component(TRAY, "start", check=False).returncode != 0)
+    peers = (COORDINATOR, *CHILDREN, LOCK, ACCOUNTS)
+    previous = pids(peers)
+
+    def watcher_present():
+        return run_as_user("busctl", "--user", "call", "org.freedesktop.DBus",
+                           "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                           "NameHasOwner", "s", "org.kde.StatusNotifierWatcher").stdout.strip() == "b true"
+
+    check("idle shell claimed the tray watcher", not watcher_present())
+    with tray_renderer():
+        wait_for("tray did not advertise a watcher", watcher_present)
+        old_pid = main_pid(TRAY)
+        ctl("kill", "--kill-whom=main", "--signal=SIGKILL", TRAY)
+        wait_for("tray did not recover after SIGKILL",
+                 lambda: main_pid(TRAY) not in {0, old_pid} and watcher_present())
+        call_peer("Tray1")
+        check("tray crash disturbed a peer", pids(peers) == previous)
+    wait_for("tray remained active without a renderer",
+             lambda: show(TRAY, "ActiveState") == "inactive" and not watcher_present())
+    check("tray shutdown disturbed a peer", pids(peers) == previous)
+    announce("tray demand, isolated crash recovery and host withdrawal")
+
+    with tray_renderer():
+        wait_for("tray did not return on new demand", watcher_present)
+        stop_and_wait(COORDINATOR)
+        wait_for("shell stop left a tray watcher", lambda: inactive(*SHELL) and not watcher_present())
+    announce("coordinator shutdown releases the tray even with a live renderer")
+
+
+def exercise(product_coordinator, product_config, product_tray):
     ctl("start", "dbus.socket")
     ctl("start", TARGET, check=False)
     wait_for("shell started without a graphical session", lambda: inactive(*SHELL))
@@ -234,7 +287,9 @@ def exercise(product_coordinator, product_config):
     ctl("reset-failed")
     ctl("set-environment", f"WAYLAND_DISPLAY={DISPLAY}", f"HYPRLAND_INSTANCE_SIGNATURE={INSTANCE}")
     with verified_compositor():
-        if product_config:
+        if product_tray:
+            exercise_tray_session()
+        elif product_config:
             exercise_dock_session(lock_pid, accounts_pid)
         else:
             exercise_verified_session(lock_pid, accounts_pid, product_coordinator)
@@ -311,8 +366,8 @@ def exercise_verified_session(lock_pid, accounts_pid, product_coordinator):
     announce("a coordinator crash stops shell units and enabled companions without restarting the shell")
 
     check("D-Bus unexpectedly activated the coordinator", call_peer("Coordinator1", check=False).returncode != 0)
-    ctl("start", SURFACED, BARD, LAUNCHERD, DOCK, check=False)
-    for name in BACKENDS.values():
+    ctl("start", SURFACED, BARD, LAUNCHERD, DOCK, TRAY, check=False)
+    for name in (*BACKENDS.values(), "Tray1"):
         check(f"D-Bus unexpectedly activated the {name} backend",
               activate(name).returncode != 0 and call_peer(name, check=False).returncode != 0)
     assert_legacy_activation_denied()
@@ -458,10 +513,12 @@ def qualify_ui_isolation(unit, product_coordinator):
 if __name__ == "__main__":
     if os.getuid() != 0 or not Path("/run/hsd-lifecycle-vm").is_file():
         sys.exit("This test requires the disposable HyprShelld lifecycle guest.")
-    if sys.argv[1:] not in ([], ["--product-coordinator"], ["--product-coordinator", "--product-configd"]):
-        sys.exit("Usage: session_lifecycle_vm_test.py [--product-coordinator [--product-configd]]")
+    if sys.argv[1:] not in ([], ["--product-coordinator"], ["--product-coordinator", "--product-configd"],
+                            ["--product-coordinator", "--product-trayd"]):
+        sys.exit("Usage: session_lifecycle_vm_test.py [--product-coordinator [--product-configd | --product-trayd]]")
     try:
-        exercise("--product-coordinator" in sys.argv, "--product-configd" in sys.argv)
+        exercise("--product-coordinator" in sys.argv, "--product-configd" in sys.argv,
+                 "--product-trayd" in sys.argv)
     except (AssertionError, subprocess.SubprocessError) as error:
         print(f"FAIL {error}", file=sys.stderr, flush=True)
         if isinstance(error, subprocess.CalledProcessError):

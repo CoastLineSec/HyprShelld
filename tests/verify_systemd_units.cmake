@@ -7,6 +7,7 @@ foreach(required IN ITEMS
     COMPONENTD_EXECUTABLE
     COMPOSITORD_EXECUTABLE
     SEARCHD_EXECUTABLE
+    TRAYD_EXECUTABLE
     COLORD_EXECUTABLE
     ACCOUNTSD_EXECUTABLE
     CALENDARD_EXECUTABLE
@@ -43,6 +44,7 @@ set(units
     hyprshelld-bard.service
     hyprshelld-launcherd.service
     hyprshelld-dockd.service
+    hyprshelld-trayd.service
     hyprshelld-surfaced.service
     hyprshelld-hyprpaper.service
     hyprshelld-lock.service
@@ -71,6 +73,7 @@ quoted_systemd_argument(configd "${CONFIGD_EXECUTABLE}")
 quoted_systemd_argument(componentd "${COMPONENTD_EXECUTABLE}")
 quoted_systemd_argument(compositord "${COMPOSITORD_EXECUTABLE}")
 quoted_systemd_argument(searchd "${SEARCHD_EXECUTABLE}")
+quoted_systemd_argument(trayd "${TRAYD_EXECUTABLE}")
 quoted_systemd_argument(colord "${COLORD_EXECUTABLE}")
 quoted_systemd_argument(accountsd "${ACCOUNTSD_EXECUTABLE}")
 quoted_systemd_argument(calendard "${CALENDARD_EXECUTABLE}")
@@ -100,6 +103,7 @@ foreach(service IN ITEMS
     hyprshelld-bard
     hyprshelld-launcherd
     hyprshelld-dockd
+    hyprshelld-trayd
     hyprshelld-surfaced
     hyprshelld-hyprpaper
     hyprshelld-lock
@@ -122,6 +126,9 @@ file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-compositord.service.d/verify.conf"
 )
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-searchd.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${searchd}\n"
+)
+file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-trayd.service.d/verify.conf"
+    "[Service]\nExecStart=\nExecStart=${trayd}\n"
 )
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-colord.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${colord}\n"

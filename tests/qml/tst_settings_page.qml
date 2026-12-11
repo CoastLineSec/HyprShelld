@@ -8254,6 +8254,22 @@ TestCase {
         tryCompare(dialog, "visible", false);
     }
 
+    function test_dormantTrayDoesNotCountAsAStoppedDesktopService() {
+        const testWindow = createTemporaryObject(healthWarningComponent, this);
+        verify(testWindow !== null);
+        const warning = testWindow.warning;
+        const tray = "hyprshelld-trayd.service";
+        warning.coordinatorComponentStates = ({ [tray]: "inactive" });
+        verify(!warning.serviceDetails.some(row => row.unit === tray));
+        warning.coordinatorComponentStates = ({ [tray]: "active" });
+        compare(warning.serviceDetails.find(row => row.unit === tray).state, "active");
+        warning.coordinatorAvailable = false;
+        warning.fallbackAvailable = true;
+        warning.trayState = "failed";
+        compare(warning.failedComponentUnits, [tray]);
+        compare(warning.serviceDetails.find(row => row.unit === tray).state, "failed");
+    }
+
     function test_desktopServicesActionsFollowModuleState() {
         const window = createTemporaryObject(mainComponent, this, { visible: true });
         verify(window !== null);
@@ -8301,6 +8317,7 @@ TestCase {
             { tag: "search", unit: "hyprshelld-searchd.service", label: "Searchd" },
             { tag: "colors", unit: "hyprshelld-colord.service", label: "Colors" },
             { tag: "bar", unit: "hyprshelld-bard.service", label: "Bar" },
+            { tag: "tray", unit: "hyprshelld-trayd.service", label: "System Tray" },
             { tag: "launcher", unit: "hyprshelld-launcherd.service", label: "Launcher" },
             { tag: "surface", unit: "hyprshelld-surfaced.service", label: "Desktop overlays" }
         ];

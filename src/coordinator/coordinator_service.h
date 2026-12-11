@@ -49,9 +49,10 @@ signals:
 private:
     void watchDockPreference();
     void readDockPreference();
-    void applyDockPreference(bool enabled);
-    void submitDockPreference(quint64 generation, int retries);
-    [[nodiscard]] bool mayStart(const QString &unitName) const;
+    void watchTrayRenderer();
+    void applyDemand(const QString &unitName, bool requested);
+    void submitDemand(const QString &unitName, quint64 generation, int retries);
+    [[nodiscard]] bool checkStartAllowed(const QString &unitName) const;
     void applySnapshot(const QHash<QString, QString> &activeStates);
     void requestUnitJob(const QString &unitName, const QString &method, const QString &errorName);
     void reportError(const QString &name, const QString &message) const;
@@ -62,9 +63,12 @@ private:
     QVariantMap componentStates_;
     QDBusConnection connection_;
     bool initialized_ = false;
-    std::optional<bool> dockEnabled_;
     quint64 dockReadGeneration_ = 0;
-    quint64 dockJobGeneration_ = 0;
+    struct Demand {
+        std::optional<bool> requested;
+        quint64 generation = 0;
+    };
+    QHash<QString, Demand> onDemandUnits_;
 };
 
 } // namespace HyprShelld

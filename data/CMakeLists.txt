@@ -36,6 +36,7 @@ set(
     hyprshelld-bard.service.in
     hyprshelld-launcherd.service.in
     hyprshelld-dockd.service.in
+    hyprshelld-trayd.service.in
     hyprshelld-surfaced.service.in
     hyprshelld-hyprpaper.service.in
     hyprshelld-lock.service.in
@@ -197,6 +198,7 @@ install(
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ComponentRuntime1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Search1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Color1.xml"
+        "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Tray1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Accounts1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.LoginPublication1.xml"
         "${PROJECT_SOURCE_DIR}/src/emaild/org.hyprshelld.Email1.xml"

@@ -2299,6 +2299,7 @@ ApplicationWindow {
                     colorState: shellRuntimeStatus.colorState
                     barState: shellRuntimeStatus.barState
                     dockState: shellRuntimeStatus.dockState
+                    trayState: shellRuntimeStatus.trayState
                     dockEnabled: ConfigClient.dockSupported && ConfigClient.dockEnabled
                     launcherState: shellRuntimeStatus.launcherState
                     surfaceState: shellRuntimeStatus.surfaceState

@@ -658,6 +658,7 @@ target_compile_definitions(
     hyprshelld-dbus-contract-test
     PRIVATE
         HYPRSHELLD_COORDINATOR_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Coordinator1.xml"
+        HYPRSHELLD_TRAY_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Tray1.xml"
         HYPRSHELLD_CONFIG_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Config1.xml"
         HYPRSHELLD_WALLPAPER_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Wallpaper1.xml"
         HYPRSHELLD_COMPONENT_MANAGER_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ComponentManager1.xml"
@@ -3159,6 +3160,7 @@ target_compile_definitions(
         HYPRSHELLD_INSTALL_EMAILD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-emaild"
         HYPRSHELLD_INSTALL_BARD="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/bard"
         HYPRSHELLD_INSTALL_DOCKD="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/dockd"
+        HYPRSHELLD_INSTALL_TRAYD="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-trayd"
         HYPRSHELLD_INSTALL_LAUNCHERD="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/launcherd"
         HYPRSHELLD_INSTALL_SURFACED="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/surfaced"
         HYPRSHELLD_INSTALL_QML="${HYPRSHELLD_INSTALL_QML_DIRECTORY}"
@@ -3203,6 +3205,7 @@ add_test(
         "-DCOMPONENTD_EXECUTABLE=$<TARGET_FILE:hyprshelld-componentd>"
         "-DCOMPOSITORD_EXECUTABLE=$<TARGET_FILE:hyprshelld-compositord>"
         "-DSEARCHD_EXECUTABLE=$<TARGET_FILE:hyprshelld-searchd>"
+        "-DTRAYD_EXECUTABLE=$<TARGET_FILE:hyprshelld-trayd>"
         "-DCOLORD_EXECUTABLE=$<TARGET_FILE:hyprshelld-colord>"
         "-DACCOUNTSD_EXECUTABLE=$<TARGET_FILE:hyprshelld-accountsd>"
         "-DCALENDARD_EXECUTABLE=$<TARGET_FILE:hyprshelld-calendard>"
@@ -4035,3 +4038,13 @@ foreach(extraction_test IN ITEMS
     target_compile_definitions(${extraction_test} PRIVATE
         HYPRSHELLD_TEST_EXTRACT_EXECUTABLE="$<TARGET_FILE:hyprshelld-extract>")
 endforeach()
+
+qt_add_executable(hyprshelld-tray-dbus-test tray_dbus_test.cpp)
+target_link_libraries(hyprshelld-tray-dbus-test PRIVATE Qt6::Core Qt6::DBus Qt6::Test)
+target_compile_definitions(hyprshelld-tray-dbus-test PRIVATE
+    HYPRSHELLD_TRAYD_EXECUTABLE="$<TARGET_FILE:hyprshelld-trayd>")
+add_dependencies(hyprshelld-tray-dbus-test hyprshelld-trayd)
+add_test(NAME tray-dbus COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
+    "$<TARGET_FILE:hyprshelld-tray-dbus-test>")
+set_tests_properties(tray-dbus PROPERTIES TIMEOUT 45)

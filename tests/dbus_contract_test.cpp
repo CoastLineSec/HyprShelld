@@ -137,6 +137,23 @@ class DbusContractTest final : public QObject {
   Q_OBJECT
 
 private slots:
+  void trayContract() {
+    compareContract(
+        QStringLiteral(HYPRSHELLD_TRAY_XML),
+        {
+            QStringLiteral("node=/org/hyprshelld/Tray1"),
+            QStringLiteral("interface=org.hyprshelld.Tray1"),
+            QStringLiteral("method=GetItems"),
+            QStringLiteral("arg=method:GetItems:items:a{sv}:out"),
+            QStringLiteral("annotation=method:GetItems:org.qtproject.QtDBus.QtTypeName.Out0:QVariantMap"),
+            QStringLiteral("method=Activate"),
+            QStringLiteral("arg=method:Activate:token:s:in"),
+            QStringLiteral("arg=method:Activate:x:i:in"),
+            QStringLiteral("arg=method:Activate:y:i:in"),
+            QStringLiteral("signal=ItemsChanged"),
+        });
+  }
+
   void coordinatorContract() {
     compareContract(
         QStringLiteral(HYPRSHELLD_COORDINATOR_XML),

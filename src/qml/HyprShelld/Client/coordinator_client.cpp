@@ -29,6 +29,7 @@ const QString searchUnit = QStringLiteral("hyprshelld-searchd.service");
 const QString colorUnit = QStringLiteral("hyprshelld-colord.service");
 const QString barUnit = QStringLiteral("hyprshelld-bard.service");
 const QString dockUnit = QStringLiteral("hyprshelld-dockd.service");
+const QString trayUnit = QStringLiteral("hyprshelld-trayd.service");
 const QString launcherUnit = QStringLiteral("hyprshelld-launcherd.service");
 const QString surfacedUnit = QStringLiteral("hyprshelld-surfaced.service");
 
@@ -44,6 +45,7 @@ const QStringList &allowedUnits()
         barUnit,
         launcherUnit,
         dockUnit,
+        trayUnit,
     };
     return units;
 }
