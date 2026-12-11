@@ -116,8 +116,7 @@ ConfigService::ConfigService(ConfigStore store, const ConfigLoadResult &loaded,
   legacyWorkspaceRetirementTimer_.setInterval(1000);
   connect(&legacyWorkspaceRetirementTimer_, &QTimer::timeout, this,
           &ConfigService::attemptLegacyWorkspaceRetirement);
-  automationTimer_.setSingleShot(true);
-  connect(&automationTimer_, &QTimer::timeout, this,
+  connect(&automationTimer_, &WallClockTimer::timeout, this,
           &ConfigService::reconcileRuntime);
   reconcileRuntime();
 }
@@ -1681,7 +1680,7 @@ void ConfigService::reconcileRuntime() {
   const auto previousNightLightSunset = nightLightSunset_;
   const auto previousNightLightStatus = nightLightStatus_;
 
-  const auto now = QDateTime::currentDateTime();
+  const auto now = WallClockTimer::now();
   const auto automaticAppearanceActive =
       state_.appearanceMode == ConfigValues::automaticAppearanceMode;
   const auto appearanceOwnScheduleActive =
@@ -1890,7 +1889,6 @@ void ConfigService::reconcileRuntime() {
     }
   }
 
-  automationTimer_.stop();
   const auto scheduleWatchdogNeeded =
       appearanceOwnScheduleActive || nightLightScheduleActive || locationNeeded;
   if (scheduleWatchdogNeeded) {
@@ -1908,7 +1906,9 @@ void ConfigService::reconcileRuntime() {
     if (nightLightScheduleActive) {
       considerRefresh(nightLightSchedule.evaluation.nextRefresh);
     }
-    automationTimer_.start(static_cast<int>(interval));
+    automationTimer_.startAt(now.toMSecsSinceEpoch() + interval);
+  } else {
+    automationTimer_.stop();
   }
 
   effectiveAppearanceMode_ = resolveAppearanceMode(

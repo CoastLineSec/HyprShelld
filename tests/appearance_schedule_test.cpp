@@ -6,6 +6,7 @@
 #include <QTime>
 #include <QTimeZone>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -31,6 +32,11 @@ private slots:
   void timeScheduleHonorsBothBoundaries();
   void timeScheduleRejectsInvalidInputs();
   void timeScheduleUsesCalendarDaysAcrossDst();
+  void coincidentSpringBoundaries_data();
+  void coincidentSpringBoundaries();
+  void repeatedHourKeepsFirstTransition();
+  void timeScheduleReevaluatesAfterTravelAndClockSteps();
+  void solarScheduleKeepsTheSameInstantAcrossZones();
   void locationScheduleMatchesKnownSolarTimes();
   void locationScheduleFollowsSolarIntervalsAcrossMidnight_data();
   void locationScheduleFollowsSolarIntervalsAcrossMidnight();
@@ -106,6 +112,99 @@ void AppearanceScheduleTest::timeScheduleUsesCalendarDaysAcrossDst() {
   // retains the intended wall-clock offset at 03:30 instead of adding 24h.
   QCOMPARE(result.nextTransition.time(), QTime(3, 30));
   QCOMPARE(now.secsTo(result.nextTransition), 6 * 60 * 60 + 30 * 60);
+}
+
+void AppearanceScheduleTest::coincidentSpringBoundaries_data() {
+  QTest::addColumn<QDateTime>("collision");
+  QTest::addColumn<quint32>("dark");
+  QTest::addColumn<quint32>("light");
+  const auto newYork = localDateTime(QDate(2026, 3, 8), QTime(3, 30),
+                                     QTimeZone("America/New_York"));
+  QTest::newRow("skipped-light") << newYork << 210U << 150U;
+  QTest::newRow("skipped-dark") << newYork << 150U << 210U;
+  QTest::newRow("half-hour-gap")
+      << localDateTime(QDate(2026, 10, 4), QTime(2, 45),
+                       QTimeZone("Australia/Lord_Howe"))
+      << 165U << 135U;
+}
+
+void AppearanceScheduleTest::coincidentSpringBoundaries() {
+  QFETCH(QDateTime, collision);
+  QFETCH(quint32, dark);
+  QFETCH(quint32, light);
+  using HyprShelld::AppearanceSchedule;
+  // The shifted start and the end of the interval are the same instant.
+  // There is no visible switch until the following day's first boundary.
+  const auto first = std::min(dark, light);
+  const auto next = localDateTime(collision.date().addDays(1),
+                                  QTime(first / 60, first % 60),
+                                  collision.timeZone());
+  for (const auto delta : {-1, 0, 1}) {
+    const auto result = AppearanceSchedule::evaluateTime(
+        collision.addMSecs(delta), dark, light);
+    QVERIFY(result.valid);
+    QCOMPARE(result.isDark, dark > light);
+    QCOMPARE(result.nextTransition, next);
+    QCOMPARE(result.nextRefresh, next);
+    QCOMPARE(AppearanceSchedule::targetTemperature(result, 4000, 6500, false),
+             dark > light ? 4000U : 6500U);
+  }
+  QCOMPARE(AppearanceSchedule::evaluateTime(next, dark, light).isDark,
+           dark < light);
+}
+
+void AppearanceScheduleTest::repeatedHourKeepsFirstTransition() {
+  using HyprShelld::AppearanceSchedule;
+  const QTimeZone zone("America/New_York");
+  const auto first = localDateTime(QDate(2026, 11, 1), QTime(1, 30), zone);
+  const auto repeated = first.addSecs(3600);
+  QCOMPARE(first.time(), repeated.time());
+  QVERIFY(first.offsetFromUtc() != repeated.offsetFromUtc());
+  const auto before = AppearanceSchedule::evaluateTime(first.addMSecs(-1), 90, 360);
+  QVERIFY(!before.isDark);
+  QCOMPARE(before.nextTransition, first);
+  for (const auto &now : {first, repeated.addSecs(-900), repeated}) {
+    const auto result = AppearanceSchedule::evaluateTime(now, 90, 360);
+    QVERIFY(result.isDark);
+    QCOMPARE(result.nextTransition, localDateTime(now.date(), QTime(6, 0), zone));
+  }
+}
+
+void AppearanceScheduleTest::timeScheduleReevaluatesAfterTravelAndClockSteps() {
+  using HyprShelld::AppearanceSchedule;
+  const auto instant = localDateTime(QDate(2026, 1, 2), QTime(13, 0),
+                                     QTimeZone::utc());
+  const auto newYork = instant.toTimeZone(QTimeZone("America/New_York"));
+  const auto kathmandu = instant.toTimeZone(QTimeZone("Asia/Kathmandu"));
+  const auto evaluate = [](const QDateTime &now) {
+    return AppearanceSchedule::evaluateTime(now, 18U * 60, 6U * 60);
+  };
+  QVERIFY(!evaluate(newYork).isDark);
+  const auto evening = evaluate(kathmandu);
+  QVERIFY(evening.isDark);
+  QCOMPARE(evening.nextTransition,
+           localDateTime(QDate(2026, 1, 3), QTime(6, 0), kathmandu.timeZone()));
+  const auto resumed = evaluate(kathmandu.addSecs(36 * 3600));
+  QVERIFY(!resumed.isDark);
+  QCOMPARE(resumed.nextTransition.date(), QDate(2026, 1, 4));
+  QCOMPARE(resumed.nextTransition.time(), QTime(18, 0));
+  QCOMPARE(evaluate(kathmandu).nextTransition, evening.nextTransition);
+}
+
+void AppearanceScheduleTest::solarScheduleKeepsTheSameInstantAcrossZones() {
+  using HyprShelld::AppearanceSchedule;
+  const auto now = localDateTime(QDate(2026, 3, 8), QTime(7, 0),
+                                 QTimeZone("America/New_York"));
+  const auto other = now.toTimeZone(QTimeZone("Pacific/Kiritimati"));
+  QVERIFY(now.date() != other.date());
+  const auto home = AppearanceSchedule::evaluateLocation(now, 40.7128, -74.0060);
+  const auto away = AppearanceSchedule::evaluateLocation(other, 40.7128, -74.0060);
+  QVERIFY(home.valid && away.valid);
+  QCOMPARE(away.isDark, home.isDark);
+  QCOMPARE(away.nextTransition.toUTC(), home.nextTransition.toUTC());
+  QCOMPARE(away.nextTransition.timeZone(), other.timeZone());
+  QCOMPARE(AppearanceSchedule::targetTemperature(home, 4000, 6500, true),
+           AppearanceSchedule::targetTemperature(away, 4000, 6500, true));
 }
 
 void AppearanceScheduleTest::locationScheduleMatchesKnownSolarTimes() {

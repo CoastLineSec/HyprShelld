@@ -5,11 +5,10 @@
 
 namespace HyprShelld {
 WallpaperRotationController::WallpaperRotationController(QObject *parent, const QString &imageHelper, Clock clock)
-    : QObject(parent), clock_(clock ? std::move(clock) : Clock{[] { return QDateTime::currentDateTime(); }}),
+    : QObject(parent), clock_(clock ? std::move(clock) : Clock{WallClockTimer::now}),
       folder_(this, imageHelper), media_(this, imageHelper) {
-    timer_.setSingleShot(true);
     deadline_.setSingleShot(true);
-    connect(&timer_, &QTimer::timeout, this, &WallpaperRotationController::checkSchedule);
+    connect(&timer_, &WallClockTimer::timeout, this, &WallpaperRotationController::checkSchedule);
     connect(&deadline_, &QTimer::timeout, this, [this] {
         finish(QStringLiteral("failed"), QStringLiteral("Rotation preparation exceeded 15 seconds. The existing wallpaper is retained; Retry or choose a smaller folder."));
     });
@@ -153,8 +152,8 @@ void WallpaperRotationController::checkSchedule() {
     emit changed();
 }
 void WallpaperRotationController::armTimer() {
-    timer_.stop();
     const auto now = clock_();
+    // Keep a bounded recheck if the system zone watch is unavailable.
     qint64 delay = 30000;
     bool needed = false;
     for (const auto &state : states_) {
@@ -163,9 +162,8 @@ void WallpaperRotationController::armTimer() {
         needed = true;
         delay = qMin(delay, qMax<qint64>(1, now.msecsTo(next)));
     }
-    // A low-frequency clock check while rotation is active detects timezone
-    // and wall-clock changes; image/folder IO happens only for a requested step.
     if (needed) timer_.start(int(delay));
+    else timer_.stop();
 }
 void WallpaperRotationController::startNext() {
     if (working_ || applying_ || queue_.isEmpty()) return;

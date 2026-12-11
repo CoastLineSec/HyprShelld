@@ -75,8 +75,17 @@ private slots:
         QCOMPARE(modeFor(p, QDateTime(QDate(2026, 9, 14), QTime(6, 59), utc)), QStringLiteral("dark"));
         QCOMPARE(modeFor(p, QDateTime(QDate(2026, 9, 14), QTime(7, 0), utc)), QStringLiteral("light"));
         QCOMPARE(modeFor(p, QDateTime(QDate(2026, 9, 14), QTime(18, 0), utc)), QStringLiteral("dark"));
+        // A published schedule keeps its local hours when the machine changes zones.
+        const QDateTime instant(QDate(2026, 11, 1), QTime(6, 30), utc);
+        const auto newYork = instant.toTimeZone(QTimeZone("America/New_York"));
+        const auto kathmandu = instant.toTimeZone(QTimeZone("Asia/Kathmandu"));
+        QCOMPARE(newYork.time(), QTime(1, 30));
+        QCOMPARE(kathmandu.time(), QTime(12, 15));
+        QCOMPARE(modeFor(p, newYork), QStringLiteral("dark"));
+        QCOMPARE(modeFor(p, kathmandu), QStringLiteral("light"));
         p.modePolicy = QStringLiteral("last-published"); p.lastPublishedMode = QStringLiteral("light");
         QCOMPARE(modeFor(p, QDateTime(QDate(2026, 9, 14), QTime(23, 59), utc)), QStringLiteral("light"));
+        QCOMPARE(modeFor(p, newYork), QStringLiteral("light"));
     }
     void sharedPropertiesReachBothNativeRenderers_data() {
         QTest::addColumn<QString>("mode"); QTest::addColumn<QString>("locale");

@@ -5,10 +5,12 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimeZone>
+#include <ctime>
 
 using namespace HyprShelld;
 
@@ -101,6 +103,60 @@ private slots:
         QVERIFY(!schedule.evaluate(changed));
         QCOMPARE(schedule.nextChange(), QDateTime(changed.date().addDays(1), QTime(9, 0), changed.timeZone()));
         QVERIFY(!schedule.evaluate(changed));
+    }
+    void productionClockKeepsTheZoneOfEarlierSamples() {
+        const auto previous = qgetenv("TZ");
+        const auto restore = qScopeGuard([previous] {
+            if (previous.isNull()) qunsetenv("TZ");
+            else qputenv("TZ", previous);
+            tzset();
+        });
+        QVERIFY(qputenv("TZ", "Etc/UTC"));
+        tzset();
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        auto configured = assignment(directory.path());
+        configured.rotation.schedule = "daily";
+        configured.rotation.dailyTime = "09:00";
+        WallpaperRotationController controller(nullptr, QStringLiteral(WALLPAPER_IMAGE_HELPER));
+        controller.setApplying(true);
+        controller.configure({{QString{}, configured}}, {QString{}});
+        const auto nextUtc = [&] {
+            const auto value = controller.snapshot().first().toObject().value("nextChange").toString();
+            return QDateTime::fromString(value, Qt::ISODate).toUTC().time();
+        };
+        QCOMPARE(nextUtc(), QTime(9, 0));
+        QVERIFY(qputenv("TZ", "Asia/Kathmandu"));
+        tzset();
+        controller.checkSchedule();
+        QCOMPARE(nextUtc(), QTime(3, 15));
+    }
+    void halfHourGapAndSleepKeepTheSavedLocalTime() {
+        const QTimeZone zone("Australia/Lord_Howe");
+        QVERIFY(zone.isValid());
+        WallpaperRotationSchedule schedule;
+        const QDateTime midnight(QDate(2026, 10, 4), QTime(0, 0), zone);
+        schedule.configure("daily", 5, QTime(2, 15), false, midnight);
+        QCOMPARE(schedule.nextChange().time(), QTime(2, 45));
+        const auto wake = midnight.addDays(2).addSecs(3600);
+        QVERIFY(schedule.evaluate(wake));
+        QVERIFY(!schedule.evaluate(wake));
+        QCOMPARE(schedule.nextChange(), QDateTime(wake.date(), QTime(2, 15), zone));
+    }
+    void intervalKeepsElapsedDeadlineAcrossFoldAndTravel() {
+        const QTimeZone zone("America/New_York");
+        const QDateTime first(QDate(2026, 11, 1), QTime(1, 58), zone,
+            QDateTime::TransitionResolution::RelativeToBefore);
+        WallpaperRotationSchedule schedule;
+        schedule.configure("interval", 5, QTime(9, 0), false, first);
+        const auto deadline = first.addSecs(300);
+        QCOMPARE(deadline.time(), QTime(1, 3));
+        QVERIFY(!schedule.evaluate(first.addSecs(180)));
+        const auto arrival = deadline.toTimeZone(QTimeZone("Asia/Kathmandu"));
+        QVERIFY(!schedule.evaluate(arrival.addSecs(-1)));
+        QVERIFY(schedule.evaluate(arrival));
+        QVERIFY(!schedule.evaluate(arrival));
+        QCOMPARE(schedule.nextChange(), arrival.addSecs(300));
     }
     void sortedSelectionWrapsAndSkipsDamagedHiddenAndSymlinkEntries() {
         QTemporaryDir directory;

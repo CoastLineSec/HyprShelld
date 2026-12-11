@@ -9,6 +9,7 @@ TestCase {
     name: "LoginSettings"
     when: windowShown
     Component { id: harness; LockLoginHarness {} }
+    Component { id: barClock; TimeWidget { clockRunning: false } }
     function fixture(properties = {}) {
         const window = createTemporaryObject(harness, testCase, properties);
         verify(window !== null);
@@ -158,6 +159,36 @@ TestCase {
         w.loginRuntime.available = false;
         verify(!preview.visible);
         verify(findChild(w.page, "publishedLoginPreviewUnavailable").visible);
+    }
+    function test_barAndDraftFollowPreferencesWhilePublishedClockStaysIndependent() {
+        const w = fixture();
+        enroll(w);
+        const snapshot = publicAppearance();
+        w.loginRuntime.publishedAppearance = snapshot;
+        w.loginRuntime.published = true;
+        const preview = findChild(w.page, "lockLoginPreview");
+        const sample = new Date(2026, 11, 10, 15, 7, 9);
+        const bar = createTemporaryObject(barClock, w.contentItem, {currentTime: sample});
+        compare(bar.timeText, "15:07");
+        compare(preview.formatClock(sample, false), bar.timeText);
+
+        w.page.previewMode = "published";
+        compare(preview.formatClock(sample, snapshot.time.showSeconds).replace(/\s/g, " "), "03:07:09 PM");
+        w.configuration.timeLocale = "fi_FI";
+        w.configuration.timeHourCycle = "12h";
+        w.configuration.timeShowPeriod = false;
+        w.configuration.timeShowSeconds = true;
+        compare(bar.timeText, "3.07.09");
+        compare(preview.formatClock(sample, snapshot.time.showSeconds).replace(/\s/g, " "), "03:07:09 PM");
+
+        w.page.previewMode = "login";
+        compare(preview.formatClock(sample, true), bar.timeText);
+        w.configuration.timeShowSeconds = false;
+        w.configuration.timeLeadingZero = true;
+        w.page.previewMode = "lock";
+        compare(bar.timeText, "03.07");
+        compare(preview.formatClock(sample, false), bar.timeText);
+        compare(w.loginRuntime.publishCount, 0);
     }
     function test_narrowRtlTargets_data() { return [{tag: "ltr", rtl: false}, {tag: "rtl", rtl: true}]; }
     function test_publicWallpaperVisibleWithoutShaderEffects() {

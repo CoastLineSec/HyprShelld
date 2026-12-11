@@ -54,7 +54,7 @@ Frame {
         }
         Label {
             Layout.fillWidth: true
-            text: qsTr("Set the default for all users. Apps can choose their own format. Your 12-hour or 24-hour preference stays in HyprShelld.")
+            text: qsTr("Set the default for all users. This leaves your 12-hour or 24-hour choice unchanged. Apps can use their own format.")
             color: ShellTheme.onSurfaceMuted
             font.pixelSize: 13
             wrapMode: Text.Wrap

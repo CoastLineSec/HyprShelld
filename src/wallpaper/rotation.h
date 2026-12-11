@@ -3,8 +3,10 @@
 #include "folder_probe.h"
 #include "media_probe.h"
 #include "rotation_schedule.h"
+#include "time/wall_clock_timer.h"
 #include <QJsonArray>
 #include <QSet>
+#include <QTimer>
 #include <functional>
 
 namespace HyprShelld {
@@ -56,7 +58,7 @@ private:
     QMap<QString, Request> queue_;
     WallpaperFolderProbe folder_;
     WallpaperMediaProbe media_;
-    QTimer timer_;
+    WallClockTimer timer_;
     QTimer deadline_;
     bool working_ = false;
     bool applying_ = false;

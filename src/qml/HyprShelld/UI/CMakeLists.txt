@@ -80,6 +80,8 @@ target_link_libraries(
         hyprshelld-component-core
         hyprshelld-lock-presentation
         PkgConfig::Fontconfig
+    PRIVATE
+        hyprshelld-wall-clock
 )
 target_include_directories(hyprshelld-ui PRIVATE "${PROJECT_SOURCE_DIR}/src")
 

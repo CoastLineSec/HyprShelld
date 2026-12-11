@@ -43,6 +43,8 @@ class ArchPackageContract(unittest.TestCase):
                     "src/settings/TimeFormatSharingRow.qml",
                     "src/qml/HyprShelld/Client/time_format_sharing.cpp",
                     "src/configd/hour_cycle_publisher.cpp",
+                    "src/time/wall_clock_timer.cpp",
+                    "src/time/wall_clock_timer.h",
                     "src/qml/HyprShelld/Client/system_time_locale.cpp",
                     "src/qml/HyprShelld/Client/manual_clock.cpp",
                     "src/qml/HyprShelld/Client/clock_sync.cpp",
@@ -124,7 +126,9 @@ class ArchPackageContract(unittest.TestCase):
     def test_package_runs_shell_protocol_regressions(self):
         recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
         for check in ("geoclue-client", "time-zone-resolver", "system-time-zone", "clock-sync", "manual-clock",
-                      "system-time-locale", "config-client", "configd-dbus"):
+                      "system-time-locale", "config-client", "configd-dbus", "time-clock",
+                      "time-formatter", "appearance-schedule", "hyprsunset-controller",
+                      "wallpaper-rotation", "lock-prepare"):
             self.assertIn(f"|{check}|", recipe)
         self.assertIn("|quickshell-launcher-ipc|", recipe)
         self.assertIn("|session-lock-state|", recipe)

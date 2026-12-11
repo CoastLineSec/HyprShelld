@@ -1,9 +1,11 @@
+#include "configd/appearance_schedule.h"
 #include "configd/hyprsunset_controller.h"
 
 #include <QFile>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimeZone>
 
 #include <memory>
 #include <unistd.h>
@@ -41,6 +43,7 @@ private slots:
   void init();
   void cleanup();
   void ownsAppliesAndRestoresIdentity();
+  void followsCurrentScheduleAfterSleepAndTravel();
   void disablingDuringStartupStillRestoresIdentity();
   void respectsAnExternalDaemon();
   void takesOwnershipAfterExternalDaemonExits();
@@ -177,6 +180,40 @@ void HyprsunsetControllerTest::ownsAppliesAndRestoresIdentity() {
   QCOMPARE(commands.last(), QStringLiteral("hyprsunset identity"));
   QVERIFY(stateSpy.count() > 0);
   QVERIFY(temperatureSpy.count() >= 2);
+}
+
+void HyprsunsetControllerTest::followsCurrentScheduleAfterSleepAndTravel() {
+  using HyprShelld::AppearanceSchedule;
+  using HyprShelld::HyprsunsetController;
+  HyprsunsetController controller(options());
+  const auto apply = [&controller](const QDateTime &now) {
+    const auto schedule = AppearanceSchedule::evaluateTime(now, 18 * 60, 6 * 60);
+    QVERIFY(schedule.valid);
+    controller.setTemperature(static_cast<int>(
+        AppearanceSchedule::targetTemperature(schedule, 4000, 6500, false)));
+    controller.setEnabled(true);
+    QTRY_COMPARE_WITH_TIMEOUT(controller.state(),
+                              HyprsunsetController::State::Ready, 3000);
+  };
+  const QDateTime evening(QDate(2026, 3, 7), QTime(19, 0),
+                          QTimeZone("America/New_York"));
+  apply(evening);
+  QCOMPARE(controller.currentTemperature(), 4000);
+
+  // Cross three schedule boundaries and the spring clock change in one step.
+  const auto morning = evening.addSecs(36 * 3600);
+  apply(morning);
+  QCOMPARE(controller.currentTemperature(), 6500);
+  apply(morning.toTimeZone(QTimeZone("Pacific/Honolulu")));
+  QCOMPARE(controller.currentTemperature(), 4000);
+  QCOMPARE(readLines(daemonLogPath_).size(), 1);
+  QCOMPARE(readLines(commandLogPath_),
+           QStringList({QStringLiteral("hyprsunset temperature 4000"),
+                        QStringLiteral("hyprsunset temperature 6500"),
+                        QStringLiteral("hyprsunset temperature 4000")}));
+  controller.setEnabled(false);
+  QTRY_COMPARE_WITH_TIMEOUT(controller.state(),
+                            HyprsunsetController::State::Disabled, 3000);
 }
 
 void HyprsunsetControllerTest::respectsAnExternalDaemon() {
