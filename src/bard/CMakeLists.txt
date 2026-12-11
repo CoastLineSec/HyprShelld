@@ -6,6 +6,7 @@ install(
         BarRevealSurface.qml
         BarRevealLease.qml
         BarStartupReveal.qml
+        BarPopoutFocus.qml
         BarPopoutSurface.qml
         ConnectedFrame.qml
         FrameDockOutputs.qml
