@@ -137,6 +137,31 @@ class DbusContractTest final : public QObject {
   Q_OBJECT
 
 private slots:
+  void audioContract() {
+    compareContract(
+        QStringLiteral(HYPRSHELLD_AUDIO_XML),
+        {
+            QStringLiteral("node=/org/hyprshelld/Audio1"),
+            QStringLiteral("interface=org.hyprshelld.Audio1"),
+            QStringLiteral("method=GetState"),
+            QStringLiteral("arg=method:GetState:available:b:out"),
+            QStringLiteral("arg=method:GetState:volume:u:out"),
+            QStringLiteral("arg=method:GetState:muted:b:out"),
+            QStringLiteral("method=SetVolume"),
+            QStringLiteral("arg=method:SetVolume:volume:u:in"),
+            QStringLiteral("method=AdjustVolume"),
+            QStringLiteral("arg=method:AdjustVolume:delta:i:in"),
+            QStringLiteral("method=SetMuted"),
+            QStringLiteral("arg=method:SetMuted:muted:b:in"),
+            QStringLiteral("method=ToggleMute"),
+            QStringLiteral("signal=StateChanged"),
+            QStringLiteral("arg=signal:StateChanged:available:b:out"),
+            QStringLiteral("arg=signal:StateChanged:volume:u:out"),
+            QStringLiteral("arg=signal:StateChanged:muted:b:out"),
+            QStringLiteral("arg=signal:StateChanged:feedback:b:out"),
+        });
+  }
+
   void trayContract() {
     compareContract(
         QStringLiteral(HYPRSHELLD_TRAY_XML),

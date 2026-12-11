@@ -29,6 +29,7 @@ Frame {
     property string compositorState: "unknown"
     property string searchState: "unknown"
     property string colorState: "unknown"
+    property string audioState: "unknown"
     property string barState: "unknown"
     property string dockState: "unknown"
     property string trayState: "unknown"
@@ -40,6 +41,7 @@ Frame {
         "hyprshelld-bard.service",
         "hyprshelld-dockd.service",
         "hyprshelld-trayd.service",
+        "hyprshelld-audiod.service",
         "hyprshelld-launcherd.service",
         "hyprshelld-surfaced.service",
         "hyprshelld-configd.service",
@@ -55,6 +57,7 @@ Frame {
             "hyprshelld-compositord.service": compositorState,
             "hyprshelld-searchd.service": searchState,
             "hyprshelld-colord.service": colorState,
+            "hyprshelld-audiod.service": audioState,
             "hyprshelld-bard.service": barState,
             "hyprshelld-dockd.service": dockState,
             "hyprshelld-trayd.service": trayState,
@@ -98,6 +101,8 @@ Frame {
             units.push("hyprshelld-compositord.service");
         if (searchState === "failed")
             units.push("hyprshelld-searchd.service");
+        if (audioState === "failed")
+            units.push("hyprshelld-audiod.service");
         if (colorState === "failed")
             units.push("hyprshelld-colord.service");
         if (dockState === "failed")
@@ -159,6 +164,8 @@ Frame {
             return qsTr("Searchd");
         if (unitName === "hyprshelld-colord.service")
             return qsTr("Colors");
+        if (unitName === "hyprshelld-audiod.service")
+            return qsTr("Audio");
         if (unitName === "hyprshelld-bard.service")
             return qsTr("Bar");
         if (unitName === "hyprshelld-dockd.service")
@@ -185,6 +192,8 @@ Frame {
             return qsTr("Provides application launching and local search results.");
         if (unitName === "hyprshelld-colord.service")
             return qsTr("Generates shared palettes from colors and wallpaper images.");
+        if (unitName === "hyprshelld-audiod.service")
+            return qsTr("Controls volume and mute for the default audio output.");
         if (unitName === "hyprshelld-bard.service")
             return qsTr("Displays the bar and its widgets on each screen.");
         if (unitName === "hyprshelld-dockd.service")
@@ -194,7 +203,7 @@ Frame {
         if (unitName === "hyprshelld-launcherd.service")
             return qsTr("Displays the Full launcher and Search bar.");
         if (unitName === "hyprshelld-surfaced.service")
-            return qsTr("Displays the color picker and wallpaper transitions.");
+            return qsTr("Displays volume changes, the color picker and wallpaper transitions.");
         return qsTr("Provides part of the HyprShelld desktop.");
     }
 

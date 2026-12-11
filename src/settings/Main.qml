@@ -2300,6 +2300,7 @@ ApplicationWindow {
                     barState: shellRuntimeStatus.barState
                     dockState: shellRuntimeStatus.dockState
                     trayState: shellRuntimeStatus.trayState
+                    audioState: shellRuntimeStatus.audioState
                     dockEnabled: ConfigClient.dockSupported && ConfigClient.dockEnabled
                     launcherState: shellRuntimeStatus.launcherState
                     surfaceState: shellRuntimeStatus.surfaceState

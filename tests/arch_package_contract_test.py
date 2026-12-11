@@ -54,6 +54,11 @@ class ArchPackageContract(unittest.TestCase):
                     "tools/build-time-zone-index.py",
                     "src/searchd/main.cpp",
                     "src/notificationd/main.cpp",
+                    "src/audiod/main.cpp",
+                    "interfaces/dbus/org.hyprshelld.Audio1.xml",
+                    "data/systemd/hyprshelld-audiod.service.in",
+                    "src/surfaced/AudioOsd.qml",
+                    "src/qml/HyprShelld/UI/VolumeIndicator.qml",
                     "src/trayd/main.cpp",
                     "interfaces/dbus/org.hyprshelld.Tray1.xml",
                     "data/systemd/hyprshelld-trayd.service.in",
@@ -112,10 +117,13 @@ class ArchPackageContract(unittest.TestCase):
         self.assertIn("'pango'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
         self.assertIn("optdepends=('geoclue:", recipe)
         optional = recipe.split("optdepends=(", 1)[1].split(")", 1)[0]
-        for dependency in ("gsettings-desktop-schemas", "dconf"):
+        for dependency in ("gsettings-desktop-schemas", "dconf", "pipewire-pulse"):
             self.assertIn(f"'{dependency}:", optional)
             self.assertNotIn(f"'{dependency}'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
-        for dependency in ("tzdata", "polkit"):
+        checks = recipe.split("checkdepends=(", 1)[1].split(")", 1)[0]
+        for dependency in ("pipewire", "pipewire-pulse", "wireplumber"):
+            self.assertIn(f"'{dependency}'", checks)
+        for dependency in ("tzdata", "polkit", "libpulse"):
             self.assertIn(f"'{dependency}'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
         self.assertIn("'hyprpolkitagent: graphical authentication for clock, time-zone and regional format changes'", recipe)
         # CMake converts an untyped relative -D value to a build-host absolute
@@ -133,7 +141,8 @@ class ArchPackageContract(unittest.TestCase):
         for check in ("geoclue-client", "time-zone-resolver", "system-time-zone", "clock-sync", "manual-clock",
                       "system-time-locale", "config-client", "configd-dbus", "time-clock",
                       "time-formatter", "appearance-schedule", "hyprsunset-controller",
-                      "wallpaper-rotation", "lock-prepare", "tray-dbus", "tray-client", "qml-system-tray-basic"):
+                      "wallpaper-rotation", "lock-prepare", "audio-dbus", "audio-client",
+                      "qml-audio-osd-basic", "tray-dbus", "tray-client", "qml-system-tray-basic"):
             self.assertIn(f"|{check}|", recipe)
         self.assertIn("|quickshell-launcher-ipc|", recipe)
         self.assertIn("|session-lock-state|", recipe)

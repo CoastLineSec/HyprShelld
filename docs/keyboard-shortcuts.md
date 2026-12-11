@@ -72,8 +72,26 @@ Searchd using its configured default surface through the shell's existing
 global shortcut. The **Global** action below lets you choose either surface
 explicitly. The shell must be running to handle these shortcuts.
 
-Default-application actions and other HyprShelld actions are marked
-**unavailable** because they do not have shortcut handlers. They cannot be
+For output sound, select **HyprShelld action** and choose **Media Volume Up**,
+**Media Volume Down** or **Media Toggle Mute**. You can use the keys
+`XF86AudioRaiseVolume`, `XF86AudioLowerVolume` and `XF86AudioMute` if
+your keyboard provides them. Check for existing bindings first. The default
+map leaves these keys free. The corresponding **Global** targets are
+`hyprshelld:volume-up`, `hyprshelld:volume-down` and `hyprshelld:toggle-mute`.
+
+Volume keys change the default output by five percentage points. Adjusting
+the level keeps mute in its current state. The shell sets levels up to 100%.
+If another mixer boosts the output above 100%, the indicator shows the actual
+percentage in the warning color. Volume Up leaves that boost unchanged.
+Volume Down brings the level back within the normal range.
+
+Volume and mute changes, including changes from other mixers, appear for
+three seconds near the bottom of the focused display. The indicator lets
+clicks through. It closes when you change displays, switch audio outputs or
+lock the session. Desktop volume shortcuts are inactive while locked.
+
+Default-application actions and HyprShelld actions without shortcut handlers
+are marked **unavailable**. They cannot be
 enabled and saved. You can preserve an existing disabled record, disable an
 unavailable enabled record, or choose a supported action. This does not change
 your saved shortcuts automatically.

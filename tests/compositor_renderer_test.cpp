@@ -4498,13 +4498,26 @@ assert(merged.persistent == true and merged.default == true)
                     .contents.contains("hl.env(\"XDG_CURRENT_DESKTOP\", \"Hyprland\")"));
     }
 
-    void semanticLauncherUsesExistingGlobalShortcut()
+    void semanticActionsUseRegisteredGlobalShortcuts_data()
     {
+        QTest::addColumn<QString>("action");
+        QTest::addColumn<QByteArray>("shortcut");
+        QTest::newRow("launcher") << QStringLiteral("hyprshelld.launcher") << QByteArray("launcher");
+        QTest::newRow("lock") << QStringLiteral("hyprshelld.lock") << QByteArray("lock");
+        QTest::newRow("raise") << QStringLiteral("hyprshelld.media.volumeUp") << QByteArray("volume-up");
+        QTest::newRow("lower") << QStringLiteral("hyprshelld.media.volumeDown") << QByteArray("volume-down");
+        QTest::newRow("mute") << QStringLiteral("hyprshelld.media.toggleMute") << QByteArray("toggle-mute");
+    }
+
+    void semanticActionsUseRegisteredGlobalShortcuts()
+    {
+        QFETCH(QString, action);
+        QFETCH(QByteArray, shortcut);
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
         auto binding = brokerBinding(true);
         binding.insert(QStringLiteral("actionType"), QStringLiteral("hyprshelld"));
-        binding.insert(QStringLiteral("action"), QStringLiteral("hyprshelld.launcher"));
+        binding.insert(QStringLiteral("action"), action);
         binding.insert(QStringLiteral("key"), QStringLiteral("F35"));
         auto options = bindingOptions();
         options.insert(QStringLiteral("release"), true);
@@ -4519,23 +4532,10 @@ assert(merged.persistent == true and merged.default == true)
         QVERIFY2(rendered, qPrintable(describeErrors(rendered.errors)));
         const auto keybinds = rendered.value->files
             .value(QStringLiteral("modules/70-keybinds.lua")).contents;
-        QVERIFY(keybinds.contains("hl.dsp.global(\"hyprshelld:launcher\")"));
+        QVERIFY(keybinds.contains("hl.dsp.global(\"hyprshelld:" + shortcut + "\")"));
         QVERIFY(keybinds.contains("F35"));
         QVERIFY(keybinds.contains("release = true"));
         QVERIFY(!keybinds.contains("hl.dsp.exec("));
-
-        binding.insert(QStringLiteral("action"), QStringLiteral("hyprshelld.lock"));
-        stateObject.insert(QStringLiteral("bindings"), QJsonArray{binding});
-        parsed = parseState(stateObject);
-        QVERIFY2(parsed, qPrintable(describeErrors(parsed.errors)));
-        rendered = render(*parsed.value,
-            QDir(temporary.path()).filePath(QString::fromLatin1(nonceA)),
-            QDir(temporary.path()).filePath(QStringLiteral("user-custom.lua")));
-        QVERIFY2(rendered, qPrintable(describeErrors(rendered.errors)));
-        const auto lockBindings = rendered.value->files
-            .value(QStringLiteral("modules/70-keybinds.lua")).contents;
-        QVERIFY(lockBindings.contains("hl.dsp.global(\"hyprshelld:lock\")"));
-        QVERIFY(!lockBindings.contains("hl.dsp.exec("));
 
         binding.insert(QStringLiteral("action"), QStringLiteral("hyprshelld.settings"));
         stateObject.insert(QStringLiteral("bindings"), QJsonArray{binding});

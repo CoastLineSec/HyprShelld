@@ -27,6 +27,7 @@ const QString colorUnit = QStringLiteral("hyprshelld-colord.service");
 const QString barUnit = QStringLiteral("hyprshelld-bard.service");
 const QString dockUnit = QStringLiteral("hyprshelld-dockd.service");
 const QString trayUnit = QStringLiteral("hyprshelld-trayd.service");
+const QString audioUnit = QStringLiteral("hyprshelld-audiod.service");
 const QString launcherUnit = QStringLiteral("hyprshelld-launcherd.service");
 const QString surfaceUnit = QStringLiteral("hyprshelld-surfaced.service");
 
@@ -43,6 +44,7 @@ const QStringList expectedUnits {
     launcherUnit,
     dockUnit,
     trayUnit,
+    audioUnit,
 };
 
 struct TestSystemdUnitRecord {
@@ -139,6 +141,7 @@ TestSystemdUnitRecords completeSnapshot()
         unitRecord(launcherUnit, QStringLiteral("inactive")),
         unitRecord(dockUnit, QStringLiteral("inactive")),
         unitRecord(trayUnit, QStringLiteral("inactive")),
+        unitRecord(audioUnit, QStringLiteral("active")),
     };
 }
 
@@ -276,6 +279,7 @@ private slots:
         QCOMPARE(status.launcherState(), QStringLiteral("unknown"));
         QCOMPARE(status.dockState(), QStringLiteral("unknown"));
         QCOMPARE(status.trayState(), QStringLiteral("unknown"));
+        QCOMPARE(status.audioState(), QStringLiteral("unknown"));
         QCOMPARE(status.surfaceState(), QStringLiteral("unknown"));
         QVERIFY(status.lastErrorName().isEmpty());
         QCOMPARE(manager_.requests().size(), 0);
@@ -298,6 +302,7 @@ private slots:
         QCOMPARE(status.barState(), QStringLiteral("active"));
         QCOMPARE(status.launcherState(), QStringLiteral("inactive"));
         QCOMPARE(status.trayState(), QStringLiteral("inactive"));
+        QCOMPARE(status.audioState(), QStringLiteral("active"));
         QCOMPARE(status.surfaceState(), QStringLiteral("failed"));
         QVERIFY(status.lastErrorName().isEmpty());
         QVERIFY(status.lastErrorMessage().isEmpty());
@@ -322,6 +327,7 @@ private slots:
         updated[8].activeState = QStringLiteral("failed");
         updated[9].activeState = QStringLiteral("activating");
         updated[11].activeState = QStringLiteral("failed");
+        updated[12].activeState = QStringLiteral("failed");
         manager_.setRecords(std::move(updated));
         QTRY_VERIFY_WITH_TIMEOUT(
             manager_.requests().size() > initialRequests,
@@ -339,6 +345,7 @@ private slots:
         QCOMPARE(status.surfaceState(), QStringLiteral("active"));
         QCOMPARE(status.launcherState(), QStringLiteral("activating"));
         QCOMPARE(status.trayState(), QStringLiteral("failed"));
+        QCOMPARE(status.audioState(), QStringLiteral("failed"));
         QTRY_VERIFY_WITH_TIMEOUT(!status.busy(), 1000);
 
         status.setActive(false);
@@ -351,6 +358,7 @@ private slots:
         QCOMPARE(status.surfaceState(), QStringLiteral("active"));
         QCOMPARE(status.launcherState(), QStringLiteral("activating"));
         QCOMPARE(status.trayState(), QStringLiteral("failed"));
+        QCOMPARE(status.audioState(), QStringLiteral("failed"));
 
         manager_.setRecords(completeSnapshot());
         status.setActive(true);
@@ -362,6 +370,7 @@ private slots:
         QCOMPARE(status.surfaceState(), QStringLiteral("failed"));
         QCOMPARE(status.launcherState(), QStringLiteral("inactive"));
         QCOMPARE(status.trayState(), QStringLiteral("inactive"));
+        QCOMPARE(status.audioState(), QStringLiteral("active"));
 
         status.setActive(false);
         const auto stoppedRequestCount = manager_.requests().size();

@@ -11,11 +11,23 @@ namespace HyprShelld::Hyprland {
     const QStringView actionType, const QStringView actionId
 )
 {
-    if (actionType == u"hyprshelld" && actionId == u"hyprshelld.launcher") {
+    if (actionType != u"hyprshelld") {
+        return {};
+    }
+    if (actionId == u"hyprshelld.launcher") {
         return QStringLiteral("hyprshelld:launcher");
     }
-    if (actionType == u"hyprshelld" && actionId == u"hyprshelld.lock") {
+    if (actionId == u"hyprshelld.lock") {
         return QStringLiteral("hyprshelld:lock");
+    }
+    if (actionId == u"hyprshelld.media.volumeUp") {
+        return QStringLiteral("hyprshelld:volume-up");
+    }
+    if (actionId == u"hyprshelld.media.volumeDown") {
+        return QStringLiteral("hyprshelld:volume-down");
+    }
+    if (actionId == u"hyprshelld.media.toggleMute") {
+        return QStringLiteral("hyprshelld:toggle-mute");
     }
     return {};
 }

@@ -55,6 +55,31 @@ ShellRoot {
             ? String(Hyprland.focusedMonitor.name || "")
             : ""
 
+    Variants {
+        model: Quickshell.screens
+        AudioOsd {
+            focusedOutputName: root.focusedOutputName
+        }
+    }
+
+    GlobalShortcut {
+        appid: "hyprshelld"
+        name: "volume-up"
+        description: qsTr("Raise output volume")
+        onPressed: { if (SessionLockState.desktopVisible) AudioClient.adjustVolume(5); }
+    }
+    GlobalShortcut {
+        appid: "hyprshelld"
+        name: "volume-down"
+        description: qsTr("Lower output volume")
+        onPressed: { if (SessionLockState.desktopVisible) AudioClient.adjustVolume(-5); }
+    }
+    GlobalShortcut {
+        appid: "hyprshelld"
+        name: "toggle-mute"
+        description: qsTr("Mute or unmute audio output")
+        onPressed: { if (SessionLockState.desktopVisible) AudioClient.toggleMute(); }
+    }
     GlobalShortcut {
         appid: "hyprshelld"
         name: "lock"

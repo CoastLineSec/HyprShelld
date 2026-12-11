@@ -250,6 +250,7 @@ private slots:
         );
         dockd_ = std::make_unique<IniFile>(unitDirectory + QStringLiteral("/hyprshelld-dockd.service"));
         trayd_ = std::make_unique<IniFile>(unitDirectory + QStringLiteral("/hyprshelld-trayd.service"));
+        audiod_ = std::make_unique<IniFile>(unitDirectory + QStringLiteral("/hyprshelld-audiod.service"));
         launcherd_ = std::make_unique<IniFile>(
             unitDirectory + QStringLiteral("/hyprshelld-launcherd.service")
         );
@@ -271,6 +272,7 @@ private slots:
                  launcherd_.get(),
                  dockd_.get(),
                  trayd_.get(),
+                 audiod_.get(),
                  surfaced_.get(),
              }) {
             QVERIFY2(file->error().isEmpty(), qPrintable(file->error()));
@@ -287,6 +289,7 @@ private slots:
                 QStringLiteral("hyprshelld-compositord.service"),
                 QStringLiteral("hyprshelld-searchd.service"),
                 QStringLiteral("hyprshelld-colord.service"),
+                QStringLiteral("hyprshelld-audiod.service"),
                 QStringLiteral("hyprshelld-bard.service"),
                 QStringLiteral("hyprshelld-launcherd.service"),
                 QStringLiteral("hyprshelld-surfaced.service"),
@@ -392,6 +395,7 @@ private slots:
                  launcherd_.get(),
                  dockd_.get(),
                  trayd_.get(),
+                 audiod_.get(),
                  surfaced_.get(),
              }) {
             const bool quickshellService = service == bard_.get() || service == launcherd_.get()
@@ -627,9 +631,18 @@ private slots:
         QCOMPARE(trayd_->words("Service", "UMask"), QStringList{"0077"});
     }
 
-    void colorAndTrayServicesOnlyUseUnixSockets()
+    void audioFollowsShellLifetime()
     {
-        for (const auto *service : {colord_.get(), trayd_.get()}) {
+        QVERIFY(target_->words("Unit", "Wants").contains("hyprshelld-audiod.service"));
+        QCOMPARE(audiod_->words("Service", "Type"), QStringList{"dbus"});
+        QCOMPARE(audiod_->words("Service", "BusName"), QStringList{"org.hyprshelld.Audio1"});
+        QCOMPARE(audiod_->words("Service", "ExecStart"), QStringList{QStringLiteral(HYPRSHELLD_INSTALL_AUDIOD)});
+        QCOMPARE(audiod_->words("Service", "UMask"), QStringList{"0077"});
+    }
+
+    void restrictedBackendsOnlyUseUnixSockets()
+    {
+        for (const auto *service : {colord_.get(), trayd_.get(), audiod_.get()}) {
             QCOMPARE(service->values("Service", "NoNewPrivileges"), QStringList{"yes"});
             QCOMPARE(service->values("Service", "SystemCallArchitectures"), QStringList{"native"});
             QCOMPARE(service->words("Service", "RestrictAddressFamilies"), QStringList{"AF_UNIX"});
@@ -649,6 +662,7 @@ private:
     std::unique_ptr<IniFile> bard_;
     std::unique_ptr<IniFile> dockd_;
     std::unique_ptr<IniFile> trayd_;
+    std::unique_ptr<IniFile> audiod_;
     std::unique_ptr<IniFile> launcherd_;
     std::unique_ptr<IniFile> surfaced_;
 };

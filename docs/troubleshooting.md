@@ -67,14 +67,27 @@ Use the unit matching the failing part: `hyprshelld.service` for coordination,
 `hyprshelld-searchd.service` for search, `hyprshelld-colord.service` for
 colors, `hyprshelld-bard.service` for the bar and workspace widgets,
 `hyprshelld-dockd.service` for the optional dock,
+`hyprshelld-audiod.service` for default output volume and mute,
 `hyprshelld-trayd.service` for the [on-demand tray host](managing.md),
 `hyprshelld-launcherd.service` for the launcher windows and their shortcuts,
-or `hyprshelld-surfaced.service` for the picker, wallpaper transitions and
-the lock shortcut.
+or `hyprshelld-surfaced.service` for the picker, wallpaper transitions,
+volume indicator and lock shortcut.
 
 For a single third-party widget's **Try Again** or safe-mode message, use the
 [Components guide](components.md#if-a-component-cannot-run), not a repeated
 whole-shell restart.
+
+### Volume keys or the volume indicator do nothing
+
+1. Check **Desktop services** in Settings. **Audio** and **Desktop overlays**
+   must both be running.
+2. Run `pactl get-default-sink` as the desktop user. If it fails, check
+   your audio server and output selection. PipeWire users need the
+   `pipewire-pulse` compatibility service. Audio can be running while it
+   waits for an output.
+3. Change the level in your mixer. If the indicator appears on the focused
+   screen, check your [volume key assignments](keyboard-shortcuts.md).
+   The shell leaves existing key assignments alone.
 
 ### Searchd or Colors fails but Restart is unavailable
 
