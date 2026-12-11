@@ -83,7 +83,7 @@ FocusScope {
         anchors.verticalCenter: mute.verticalCenter
         height: 40
         from: 0
-        to: 100
+        to: root.microphone ? 100 : (root.audio.maximumVolume ?? 100)
         stepSize: 1
         snapMode: Slider.SnapAlways
         enabled: root.adjustable
@@ -125,7 +125,7 @@ FocusScope {
         Binding {
             target: slider
             property: "value"
-            value: Math.min(100, root.audio.volume)
+            value: Math.min(slider.to, root.audio.volume)
             when: !slider.pressed
             restoreMode: Binding.RestoreNone
         }

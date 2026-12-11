@@ -50,6 +50,7 @@ enum class SettingsRouteDestination : std::uint8_t {
   Dock,
   Frame,
   Notifications,
+  Audio,
 };
 
 // Anchors are closed navigation states, not arbitrary scroll identifiers.

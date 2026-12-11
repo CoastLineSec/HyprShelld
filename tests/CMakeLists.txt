@@ -494,6 +494,8 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/SettingsSliderRow.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/SettingsSpinBoxRow.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/SettingsToggleRow.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/AudioSettingsPage.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/AudioSettingsDevices.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/ShellHealthWarning.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/ThemeAutomationCard.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/ThemeModeSelector.qml"
@@ -2952,7 +2954,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS bar_popout_focus audio_osd audio_widget playback_mixer microphone_widget system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
+foreach(page IN ITEMS bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -4088,8 +4090,9 @@ set_tests_properties(tray-client PROPERTIES TIMEOUT 40)
 qt_add_executable(hyprshelld-audio-dbus-test audio_dbus_test.cpp)
 target_link_libraries(hyprshelld-audio-dbus-test PRIVATE Qt6::Core Qt6::DBus Qt6::Test)
 target_compile_definitions(hyprshelld-audio-dbus-test PRIVATE
-    HYPRSHELLD_AUDIOD_EXECUTABLE="$<TARGET_FILE:hyprshelld-audiod>")
-add_dependencies(hyprshelld-audio-dbus-test hyprshelld-audiod)
+    HYPRSHELLD_AUDIOD_EXECUTABLE="$<TARGET_FILE:hyprshelld-audiod>"
+    HYPRSHELLD_LOCK_CONTROL_EXECUTABLE="$<TARGET_FILE:hyprshelld-lock-control>")
+add_dependencies(hyprshelld-audio-dbus-test hyprshelld-audiod hyprshelld-lock-control)
 add_test(NAME audio-dbus COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
     "$<TARGET_FILE:hyprshelld-audio-dbus-test>")

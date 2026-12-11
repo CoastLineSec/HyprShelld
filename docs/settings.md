@@ -28,6 +28,7 @@ hyprshelld-settings --route settings.searchd
 hyprshelld-settings --route settings.appearance.colors --anchor colors
 hyprshelld-settings --route settings.wallpaper
 hyprshelld-settings --route settings.frame
+hyprshelld-settings --route settings.audio
 hyprshelld-settings --route settings.notifications
 hyprshelld-settings --route settings.time
 hyprshelld-settings --route settings.online-accounts
@@ -47,6 +48,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | What you want to change | Where to go |
 | --- | --- |
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
+| Device names, hidden microphones or outputs, output limits, mono playback and sound cards | **[Audio](#customize-audio-devices)** |
 | Show the dock and pin installed applications | **Dock** |
 | Join the bar and optional dock around selected displays | **Frame** |
 | Hide or show the latest active notification on the managed lock screen | **Lock & Login → Hide notifications on the lock screen** |
@@ -367,3 +369,36 @@ See [Unavailable and read-only settings](troubleshooting.md#when-settings-cannot
 ## Configuration recovery messages
 
 See [Recovery messages and saved files](troubleshooting.md#configuration-recovery-messages).
+
+## Customize audio devices
+
+Open **Settings → Audio**, or search for **Audio** in the launcher. The page
+identifies the connected sound server and separates outputs from microphones.
+
+![Audio settings showing a renamed speaker, separate output limits, the default microphone and a duplex sound card](assets/guides/audio-settings.png)
+
+- **Rename** a device to use a familiar name such as *Desk speakers*. The
+  editor shows its original name. Clear the custom name to restore it. The new
+  label appears in HyprShelld's device menus.
+- **Hide** removes a device from the shell's pickers. Its audio keeps working.
+  Expand **Hidden** in Settings to restore it. **Show virtual devices** controls
+  the visibility of software endpoints, including bridges. It starts enabled.
+- Each output has its own **Maximum volume**, from 100% to 200% in five-point
+  steps. The bar slider and desktop volume keys follow the selected output’s
+  limit. Other mixers can still set levels independently. Microphone gain and
+  per-application playback controls have their own ranges.
+- **Mono audio** mixes the left and right channels on supported ALSA and
+  Bluetooth outputs. The control shows its availability for the connected
+  server. Virtual outputs, encoded passthrough and direct JACK playback may
+  bypass the hardware mix.
+- **Disable** switches an entire sound card to its off profile, including
+  its inputs. Confirm the change in the dialog. Use **Enable** to restore
+  the previous output profile when available. These controls appear for
+  cards that offer suitable profiles.
+
+The desktop controls use the PulseAudio protocol. They work with native
+PulseAudio and with PipeWire running `pipewire-pulse`. A standalone JACK
+server can expose a desktop output and input using a PulseAudio JACK bridge
+or a PipeWire JACK tunnel. HyprShelld can control the endpoints and playback
+streams that the connected server exposes. Use a JACK patchbay for direct
+JACK client routing. [JACK bridge documentation](https://jackaudio.org/faq/pulseaudio_and_jack.html) · [PipeWire JACK tunnel](https://docs.pipewire.org/page_module_jack_tunnel.html)

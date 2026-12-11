@@ -28,7 +28,8 @@ bool decodeDevices(const QStringList &tokens, const QStringList &labels, const Q
         seen.insert(token);
         devices.append(QVariantMap{{"token", token}, {"label", label}});
     }
-    return selected.isEmpty() || seen.contains(selected);
+    // A hidden default remains the active target of master controls.
+    return selected.isEmpty() || (!selected.trimmed().isEmpty() && !selected.contains(unsafe));
 }
 
 bool hasToken(const QVariantList &devices, const QString &token)
@@ -96,6 +97,8 @@ void AudioDeviceClient::changeOwner(const QString &owner)
     ++observation_;
     retry_.stop();
     owner_ = owner;
+    ++maximumObservation_;
+    publishMaximum(100);
     ++decibelObservation_;
     publishDecibels(false, 0.0);
     deviceRead_ = nullptr;
@@ -211,7 +214,7 @@ bool AudioDeviceClient::send(const QString &method, const QVariantList &argument
 
 bool AudioDeviceClient::setVolume(int percent)
 {
-    return percent >= 0 && percent <= 100 && send(input_ ? "SetGain" : "SetVolume", {uint(percent)});
+    return percent >= 0 && uint(percent) <= maximumVolume_ && send(input_ ? "SetGain" : "SetVolume", {uint(percent)});
 }
 
 bool AudioDeviceClient::adjustVolume(int delta)
@@ -263,6 +266,8 @@ void AudioDeviceClient::fetchDevices()
         deviceDirty_ = true;
         return;
     }
+    if (!input_)
+        fetchMaximum();
     auto *read = new QDBusPendingCallWatcher(bus_.asyncCall(request(input_ ? "GetInputs" : "GetOutputs"), 2000), this);
     deviceRead_ = read;
     connect(read, &QDBusPendingCallWatcher::finished, this, [this, read] {
@@ -290,6 +295,27 @@ void AudioDeviceClient::fetchDevices()
                  || (devicePending() && selectedDevice_ == requestedDevice_))
             finishSelection(DeviceFailure::None);
     });
+}
+
+void AudioDeviceClient::fetchMaximum()
+{
+    auto *read = new QDBusPendingCallWatcher(bus_.asyncCall(request("GetOutputMaximum"), 2000), this);
+    connect(read, &QDBusPendingCallWatcher::finished, this, [this, read, serial = ++maximumObservation_] {
+        read->deleteLater();
+        if (serial != maximumObservation_)
+            return;
+        const QDBusPendingReply<uint> reply = *read;
+        const uint maximum = reply.isError() ? 100U : reply.value();
+        publishMaximum(maximum >= 100 && maximum <= 200 && maximum % 5 == 0 ? maximum : 100);
+    });
+}
+
+void AudioDeviceClient::publishMaximum(uint maximum)
+{
+    if (maximumVolume_ == maximum)
+        return;
+    maximumVolume_ = maximum;
+    emit maximumVolumeChanged();
 }
 
 void AudioDeviceClient::publishDevices(QVariantList devices, const QString &selected)

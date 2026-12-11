@@ -1,5 +1,6 @@
 #include "audio_endpoint.h"
 
+#include <QDBusMetaType>
 #include <QRegularExpression>
 #include <QUuid>
 
@@ -49,9 +50,14 @@ double AudioEndpoint::DefaultDevice::decibels() const
     return volume == PA_VOLUME_MUTED ? -std::numeric_limits<double>::infinity() : pa_sw_volume_to_dB(volume);
 }
 
-AudioEndpoint::AudioEndpoint(const QDBusConnection &bus, Direction direction)
-    : input_(direction == Direction::Input), playback_(input_ ? nullptr : std::make_unique<PlaybackMixer>(bus)), bus_(bus)
+AudioEndpoint::AudioEndpoint(const QDBusConnection &bus, Direction direction, AudioPreferences &preferences)
+    : input_(direction == Direction::Input), preferences_(preferences),
+      cards_(input_ ? nullptr : std::make_unique<AudioCards>(bus, preferences)),
+      mono_(input_ ? nullptr : std::make_unique<AudioMono>(bus, preferences)),
+      playback_(input_ ? nullptr : std::make_unique<PlaybackMixer>(bus)), bus_(bus)
 {
+    qDBusRegisterMetaType<QList<QVariantMap>>();
+    connect(&preferences_, &AudioPreferences::changed, this, &AudioEndpoint::devicesChanged);
     reconnect_.setSingleShot(true);
     connect(&reconnect_, &QTimer::timeout, this, &AudioEndpoint::connectBackend);
     deadline_.setSingleShot(true);
@@ -104,8 +110,11 @@ void AudioEndpoint::connectBackend()
 
 void AudioEndpoint::disconnectBackend()
 {
-    if (playback_)
+    if (playback_) {
         playback_->setContext(nullptr);
+        cards_->setContext(nullptr);
+        mono_->setContext(nullptr);
+    }
     deadline_.stop();
     if (context_) {
         pa_context_set_state_callback(context_, nullptr, nullptr);
@@ -115,6 +124,10 @@ void AudioEndpoint::disconnectBackend()
         context_ = nullptr;
     }
     dirty_ = false;
+    if (!serverName_.isEmpty()) {
+        serverName_.clear();
+        emit devicesChanged();
+    }
 }
 
 void AudioEndpoint::retry()
@@ -146,7 +159,7 @@ void AudioEndpoint::contextChanged(pa_context *context, void *data)
     if (state == PA_CONTEXT_READY) {
         pa_context_set_subscribe_callback(context, backendChanged, data);
         const auto mask = pa_subscription_mask_t(PA_SUBSCRIPTION_MASK_SERVER
-            | (self.input_ ? PA_SUBSCRIPTION_MASK_SOURCE : PA_SUBSCRIPTION_MASK_SINK | PA_SUBSCRIPTION_MASK_SINK_INPUT));
+            | (self.input_ ? PA_SUBSCRIPTION_MASK_SOURCE : PA_SUBSCRIPTION_MASK_SINK | PA_SUBSCRIPTION_MASK_SINK_INPUT | PA_SUBSCRIPTION_MASK_CARD));
         self.track(pa_context_subscribe(context, mask, subscribed, data));
     } else if (!PA_CONTEXT_IS_GOOD(state)) {
         self.retry();
@@ -164,8 +177,11 @@ void AudioEndpoint::subscribed(pa_context *context, int success, void *data)
     }
     self.deadline_.stop();
     self.reconnect_.setInterval(0);
-    if (self.playback_)
+    if (self.playback_) {
         self.playback_->setContext(context);
+        self.cards_->setContext(context);
+        self.mono_->setContext(context);
+    }
     self.refresh();
 }
 
@@ -177,6 +193,10 @@ void AudioEndpoint::backendChanged(pa_context *context, pa_subscription_event_ty
         return;
     if ((event & PA_SUBSCRIPTION_EVENT_FACILITY_MASK) == PA_SUBSCRIPTION_EVENT_SINK_INPUT && self.playback_) {
         self.playback_->streamChanged(pa_subscription_event_type_t(event & PA_SUBSCRIPTION_EVENT_TYPE_MASK), index);
+        return;
+    }
+    if ((event & PA_SUBSCRIPTION_EVENT_FACILITY_MASK) == PA_SUBSCRIPTION_EVENT_CARD && self.cards_) {
+        self.cards_->invalidate(pa_subscription_event_type_t(event & PA_SUBSCRIPTION_EVENT_TYPE_MASK), index);
         return;
     }
     const auto facility = self.input_ ? PA_SUBSCRIPTION_EVENT_SOURCE : PA_SUBSCRIPTION_EVENT_SINK;
@@ -215,13 +235,24 @@ void AudioEndpoint::receivedServer(pa_context *context, const pa_server_info *in
         self.retry();
         return;
     }
+    if (!self.input_) {
+        static const QRegularExpression unsafe(QStringLiteral(R"([\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>])"));
+        auto name = shortenedLabel(QString::fromUtf8(info->server_name).replace(unsafe, QStringLiteral(" ")).simplified());
+        if (name.isEmpty())
+            name = tr("Pulse-compatible server");
+        if (self.serverName_ != name) {
+            self.serverName_ = name;
+            emit self.devicesChanged();
+        }
+    }
     self.defaultName_ = self.input_ ? info->default_source_name : info->default_sink_name;
     self.track(self.input_ ? pa_context_get_source_info_list(context, receivedInput, data)
                            : pa_context_get_sink_info_list(context, receivedOutput, data));
 }
 
 void AudioEndpoint::collectDevice(uint32_t index, const char *name, const char *description,
-                                  const pa_cvolume &volume, bool muted, bool supportsDecibels)
+                                  const pa_cvolume &volume, bool muted, bool supportsDecibels,
+                                  const pa_proplist *properties, const char *driver)
 {
     if (!name || !*name || index == PA_INVALID_INDEX || !pa_cvolume_valid(&volume))
         return;
@@ -241,7 +272,17 @@ void AudioEndpoint::collectDevice(uint32_t index, const char *name, const char *
     auto label = shortenedLabel(displayName);
     for (int n = 2; std::ranges::contains(discovered_, label, &Device::label); ++n)
         label = shortenedLabel(displayName, QStringLiteral(" (%1)").arg(n));
-    discovered_.append({index, name, token, label});
+    const auto property = [properties](const char *key) {
+        return QByteArrayView(pa_proplist_gets(properties, key));
+    };
+    const auto deviceClass = property(PA_PROP_DEVICE_CLASS);
+    const QByteArrayView module(driver);
+    const bool softwareDevice = property("node.virtual") == "true" || deviceClass == "filter"
+        || deviceClass == "abstract" || property("factory.name") == "support.null-audio-sink"
+        || property("device.api") == "jack" || module.startsWith("module-null-")
+        || module.startsWith("module-jack-") || module.startsWith("module-remap-")
+        || module.startsWith("module-combine-") || module.startsWith("module-virtual-");
+    discovered_.append({index, name, token, label, AudioPreferences::key(input_ ? "source" : "sink", name), softwareDevice});
     if (input_ && muted)
         mutedInputs_.insert(index);
     if (selected)
@@ -257,7 +298,7 @@ void AudioEndpoint::receivedOutput(pa_context *context, const pa_sink_info *info
         self.finishScan(end);
     else if (info && !self.dirty_)
         self.collectDevice(info->index, info->name, info->description, info->volume, info->mute != 0,
-                           info->flags & PA_SINK_DECIBEL_VOLUME);
+                           info->flags & PA_SINK_DECIBEL_VOLUME, info->proplist, info->driver);
 }
 
 void AudioEndpoint::receivedInput(pa_context *context, const pa_source_info *info, int end, void *data)
@@ -269,7 +310,7 @@ void AudioEndpoint::receivedInput(pa_context *context, const pa_source_info *inf
         self.finishScan(end);
     else if (info && !self.dirty_ && info->monitor_of_sink == PA_INVALID_INDEX)
         self.collectDevice(info->index, info->name, info->description, info->volume, info->mute != 0,
-                           info->flags & PA_SOURCE_DECIBEL_VOLUME);
+                           info->flags & PA_SOURCE_DECIBEL_VOLUME, info->proplist, info->driver);
 }
 
 void AudioEndpoint::finishScan(int end)
@@ -334,18 +375,113 @@ void AudioEndpoint::decibels(bool &supported, double &gain) const
     gain = current_.decibels();
 }
 
+const AudioEndpoint::Device *AudioEndpoint::findDevice(const QString &token) const
+{
+    const auto device = std::ranges::find(devices_, token, &Device::token);
+    return device != devices_.cend() ? &*device : nullptr;
+}
+
+bool AudioEndpoint::visible(const Device &device) const
+{
+    return (preferences_.showVirtual() || !device.virtualDevice)
+        && !preferences_.device(device.key).value(QStringLiteral("hidden")).toBool();
+}
+
 void AudioEndpoint::devices(QStringList &tokens, QStringList &labels, QString &selected) const
 {
     for (const auto &device : devices_) {
+        if (!visible(device))
+            continue;
         tokens.append(device.token);
-        labels.append(device.label);
+        const auto alias = preferences_.device(device.key).value(QStringLiteral("alias")).toString();
+        const auto base = alias.isEmpty() ? device.label : alias;
+        auto label = base;
+        for (int n = 2; labels.contains(label); ++n)
+            label = shortenedLabel(base, QStringLiteral(" (%1)").arg(n));
+        labels.append(label);
     }
+    // Hiding a row never reroutes the device or changes the slider's identity.
     selected = current_.token;
+}
+
+QList<QVariantMap> AudioEndpoint::deviceSettings() const
+{
+    QList<QVariantMap> rows;
+    for (const auto &device : devices_) {
+        const auto settings = preferences_.device(device.key);
+        rows.append({{QStringLiteral("token"), device.token}, {QStringLiteral("originalName"), device.label},
+                     {QStringLiteral("selected"), device.token == current_.token},
+                     {QStringLiteral("alias"), settings.value(QStringLiteral("alias")).toString()},
+                     {QStringLiteral("hidden"), settings.value(QStringLiteral("hidden")).toBool()},
+                     {QStringLiteral("maximum"), uint(settings.value(QStringLiteral("maximum")).toInt(100))},
+                     {QStringLiteral("virtualDevice"), device.virtualDevice}});
+    }
+    return rows;
+}
+
+bool AudioEndpoint::setPreference(const QString &token, const QString &field, const QJsonValue &value)
+{
+    const auto *device = findDevice(token);
+    if (!device) {
+        sendErrorReply(QDBusError::InvalidArgs, tr("Unknown audio device."));
+        return false;
+    }
+    if (!preferences_.setDeviceValue(device->key, field, value)) {
+        sendErrorReply(QDBusError::Failed, tr("Could not save audio device preferences."));
+        return false;
+    }
+    return true;
+}
+
+void AudioEndpoint::setDeviceAlias(const QString &token, const QString &alias)
+{
+    const auto name = alias.trimmed();
+    if (!AudioPreferences::validAlias(alias)) {
+        sendErrorReply(QDBusError::InvalidArgs, tr("Use a plain device name of up to 96 characters."));
+        return;
+    }
+    setPreference(token, QStringLiteral("alias"), name.isEmpty() ? QJsonValue(QJsonValue::Undefined) : QJsonValue(name));
+}
+
+void AudioEndpoint::setDeviceHidden(const QString &token, bool hidden)
+{
+    setPreference(token, QStringLiteral("hidden"), hidden ? QJsonValue(true) : QJsonValue(QJsonValue::Undefined));
+}
+
+void AudioEndpoint::setShowVirtual(bool show)
+{
+    if (!preferences_.setShowVirtual(show))
+        sendErrorReply(QDBusError::Failed, tr("Could not save audio device preferences."));
+}
+
+uint AudioEndpoint::outputMaximum() const
+{
+    const auto *device = findDevice(current_.token);
+    return !input_ && device ? preferences_.device(device->key).value(QStringLiteral("maximum")).toInt(100) : 100;
+}
+
+void AudioEndpoint::setOutputMaximum(const QString &token, uint maximum)
+{
+    if (maximum < 100 || maximum > 200 || maximum % 5 != 0) {
+        sendErrorReply(QDBusError::InvalidArgs, tr("Choose a maximum between 100 and 200 in five-point steps."));
+        return;
+    }
+    const bool lowerLevel = !token.isEmpty() && current_.token == token && current_.percent() > maximum;
+    if (lowerLevel && pending_.size() >= maximumRequests) {
+        sendErrorReply(QDBusError::LimitsExceeded, tr("Too many pending audio changes."));
+        return;
+    }
+    if (!setPreference(token, QStringLiteral("maximum"), maximum == 100
+            ? QJsonValue(QJsonValue::Undefined) : QJsonValue(int(maximum))))
+        return;
+    if (lowerLevel)
+        enqueue(Change::Limit, int(maximum));
 }
 
 void AudioEndpoint::selectDevice(const QString &token)
 {
-    if (!std::ranges::contains(devices_, token, &Device::token)) {
+    const auto *device = findDevice(token);
+    if (!device) {
         sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Unknown audio device."));
         return;
     }
@@ -354,8 +490,8 @@ void AudioEndpoint::selectDevice(const QString &token)
 
 void AudioEndpoint::setLevel(uint level)
 {
-    if (level > 100) {
-        sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Level must be between 0 and 100."));
+    if (level > outputMaximum()) {
+        sendErrorReply(QDBusError::InvalidArgs, tr("Level exceeds the current device maximum."));
         return;
     }
     enqueue(Change::Level, int(level));
@@ -445,13 +581,23 @@ void AudioEndpoint::applyNext()
                          : pa_context_set_sink_mute_by_index(context_, current_.index, muted, writeFinished, this));
         } else {
             int target = request.value;
-            if (request.change == Change::Adjust) {
-                const int level = int(current_.percent());
-                if (target > 0 && level >= 100) {
+            const auto maximum = int(outputMaximum());
+            if (request.change == Change::Limit) {
+                if (current_.percent() <= uint(maximum)) {
                     complete(true);
                     continue;
                 }
-                target = std::clamp(level + target, 0, 100);
+                target = maximum;
+            } else if (request.change == Change::Level && target > maximum) {
+                complete(false);
+                continue;
+            } else if (request.change == Change::Adjust) {
+                const int level = int(current_.percent());
+                if (target > 0 && level >= maximum) {
+                    complete(true);
+                    continue;
+                }
+                target = std::clamp(level + target, 0, maximum);
             }
             auto channels = balance_;
             pa_cvolume_scale(&channels, (unsigned(target) * PA_VOLUME_NORM + 50) / 100);

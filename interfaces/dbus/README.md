@@ -61,10 +61,10 @@ returns `InvalidArgs` and a failed switch returns `Failed`. Do not retry a
 switch automatically. Volume and mute requests that refer to an old
 output are discarded when the route changes.
 
-`SetVolume(u)` accepts 0 through 100. `AdjustVolume(i)` takes a nonzero delta
+`SetVolume(u)` accepts 0 through the current output maximum (initially 100%). `AdjustVolume(i)` takes a nonzero delta
 from −100 through 100. Both preserve channel proportions and mute state.
 Readings can exceed 100 when another mixer applies gain. A positive step
-at or above 100 leaves the output unchanged. `SetMuted(b)` and `ToggleMute()`
+at or above the configured maximum leaves the output unchanged. `SetMuted(b)` and `ToggleMute()`
 leave the saved level alone. Writes are serialized against the selected
 output. Requests fail on output loss or replacement and are never replayed
 after reconnect. Invalid arguments return `InvalidArgs`, a full pending
@@ -90,6 +90,24 @@ including negative infinity at zero. Mute is independent. Disregard the
 double when the boolean is false. Changes below a whole percentage point
 can update this reading. Clients can display the existing percentage when
 an older service or a device lacks this information.
+
+### Audio device settings
+
+Both device interfaces expose `GetDeviceSettings() → aa{sv}` with token,
+originalName, alias, hidden, selected, virtualDevice and maximum. These
+rows include hidden devices. The ordinary pickers omit filtered rows but
+continue to return the active token even when its row is hidden.
+`SetDeviceAlias(ss)` and `SetDeviceHidden(sb)` accept a live token from
+the same interface. Refresh on `DeviceSettingsChanged()`.
+
+Audio1 also exposes `GetServerName() → s` (empty when disconnected),
+`GetOutputMaximum() → u`, `SetOutputMaximum(su)`, `GetShowVirtualDevices() → b`
+and `SetShowVirtualDevices(b)`. Output limits range from 100 to 200 in
+increments of five. `GetCards() → aa{sv}` reports reversible card profiles
+as token, label and disabled. Use `SetCardEnabled(sb)` after confirming a
+whole-card change and refresh on `CardsChanged()`. `GetMono() → (bb)` reports
+support and observed state. `SetMono(b)` requests a change and
+`MonoChanged()` invalidates cached readings.
 
 ## Microphone
 

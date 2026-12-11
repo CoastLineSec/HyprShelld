@@ -80,10 +80,11 @@ map leaves these keys free. The corresponding **Global** targets are
 `hyprshelld:volume-up`, `hyprshelld:volume-down` and `hyprshelld:toggle-mute`.
 
 Volume keys change the default output by five percentage points. Adjusting
-the level keeps mute in its current state. The shell sets levels up to 100%.
-If another mixer boosts the output above 100%, the indicator shows the actual
-percentage in the warning color. Volume Up leaves that boost unchanged.
-Volume Down brings the level back within the normal range.
+the level keeps mute in its current state. The default limit is 100%. You can
+raise it separately for each output in [Audio settings](settings.md#customize-audio-devices).
+The indicator shows levels above 100% in the warning color. If another mixer
+raises volume above the chosen limit, Volume Up preserves the current level
+and Volume Down returns it to the allowed range.
 
 Volume and mute changes, including changes from other mixers, appear for
 three seconds near the bottom of the focused display. The indicator lets

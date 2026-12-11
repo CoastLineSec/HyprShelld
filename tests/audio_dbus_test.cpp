@@ -14,6 +14,7 @@
 
 #include <csignal>
 #include <memory>
+#include <unistd.h>
 
 namespace {
 const QString service = QStringLiteral("org.hyprshelld.Audio1");
@@ -98,6 +99,12 @@ class AudioDbusTest final : public QObject {
 
     Devices outputs() { return devices(call("GetOutputs")); }
     Devices inputs() { return devices(micCall("GetInputs")); }
+
+    QList<QVariantMap> settings(bool input = false)
+    {
+        const QDBusPendingReply<QList<QVariantMap>> reply = input ? micCall("GetDeviceSettings") : call("GetDeviceSettings");
+        return reply.isError() ? QList<QVariantMap>{} : reply.value();
+    }
 
     struct Playback {
         QStringList tokens, labels;
@@ -208,6 +215,7 @@ class AudioDbusTest final : public QObject {
 private slots:
     void initTestCase()
     {
+        qDBusRegisterMetaType<QList<QVariantMap>>();
         qDBusRegisterMetaType<QList<uint>>();
         qDBusRegisterMetaType<QList<bool>>();
         QVERIFY(bus_.isConnected());
@@ -424,6 +432,133 @@ private slots:
         QTRY_VERIFY(!playback().tokens.isEmpty());
         for (const auto &token : oldTokens)
             QCOMPARE(call("SetApplicationVolume", {token, 25U}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+    }
+
+    void deviceSettingsSurviveServiceRestartAndNeverRerouteHiddenDevices()
+    {
+        QCOMPARE(call("GetServerName").arguments(), QVariantList({QString()}));
+        startGraph();
+        QTRY_VERIFY(call("GetServerName").arguments().value(0).toString().contains("PipeWire"));
+        QVERIFY(settings().isEmpty());
+        addSink("studio-output", "Speakers");
+        addInput("studio-input", "Studio microphone");
+        const auto out = outputs().tokenFor("Speakers");
+        const auto in = inputs().tokenFor("Studio microphone");
+        QVERIFY2(!out.isEmpty(), qPrintable(outputs().labels.join(", ")));
+        QVERIFY2(!in.isEmpty(), qPrintable(inputs().labels.join(", ")));
+        QTRY_COMPARE(inputs().selected, in);
+        QCOMPARE(call("SetDeviceAlias", {out, "Living room"}).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(micCall("SetDeviceAlias", {in, "Desk"}).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(call("SetDeviceAlias", {in, "Other"}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+        QCOMPARE(call("SetDeviceAlias", {out, "bad\nname"}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+        QCOMPARE(outputs().labels, QStringList{"Living room"});
+        QCOMPARE(inputs().labels, QStringList{"Desk"});
+        QCOMPARE(call("SetDeviceHidden", {out, true}).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(micCall("SetDeviceHidden", {in, true}).type(), QDBusMessage::ReplyMessage);
+        QVERIFY(outputs().tokens.isEmpty());
+        QCOMPARE(outputs().selected, out);
+        QCOMPARE(inputs().selected, in);
+        QCOMPARE(pactl({"get-default-sink"}), "studio-output");
+        QCOMPARE(settings().value(0).value("originalName").toString(), "Speakers");
+        QCOMPARE(settings(true).value(0).value("hidden").toBool(), true);
+        QCOMPARE(call("SetMuted", {true}).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(call("SetOutputMaximum", {out, 160U}).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(call("SetVolume", {140U}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(state(), QVariantList({true, 140U, true}));
+        QCOMPARE(call("SetOutputMaximum", {out, 120U}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(state(), QVariantList({true, 120U, true}));
+        QCOMPARE(call("SetVolume", {121U}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+        QCOMPARE(call("SetOutputMaximum", {out, 136U}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+        QCOMPARE(micCall("SetGain", {120U}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+
+        stop(audio_);
+        QTRY_VERIFY(!bus_.interface()->isServiceRegistered(service).value());
+        QVERIFY(start(audio_, HYPRSHELLD_AUDIOD_EXECUTABLE));
+        QTRY_VERIFY(bus_.interface()->isServiceRegistered(service).value());
+        QTRY_COMPARE(settings().size(), 1);
+        QTRY_COMPARE(settings(true).size(), 1);
+        const auto newOut = settings().at(0).value("token").toString();
+        const auto newIn = settings(true).at(0).value("token").toString();
+        QVERIFY(out != newOut && in != newIn);
+        QCOMPARE(call("GetOutputMaximum").arguments().value(0).toUInt(), 120U);
+        QCOMPARE(outputs().selected, newOut);
+        QVERIFY(outputs().tokens.isEmpty() && inputs().tokens.isEmpty());
+        QCOMPARE(call("SetDeviceHidden", {out, false}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+        QCOMPARE(call("SetDeviceHidden", {newOut, false}).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(micCall("SetDeviceHidden", {newIn, false}).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(outputs().labels, QStringList{"Living room"});
+        QCOMPARE(inputs().labels, QStringList{"Desk"});
+        QCOMPARE(call("SetDeviceAlias", {newOut, QString()}).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(outputs().labels, QStringList{"Speakers"});
+        QVERIFY(pactl({"list", "short", "source-outputs"}).isEmpty());
+    }
+
+    void virtualVisibilityFiltersPickersAndRetainsTheRealSelection()
+    {
+        startGraph();
+        addSink("test-bus", "Mix bus");
+        const auto token = outputs().selected;
+        QCOMPARE(settings().value(0).value("virtualDevice").toBool(), true);
+        QCOMPARE(call("GetShowVirtualDevices").arguments(), QVariantList({true}));
+        QCOMPARE(call("SetShowVirtualDevices", {false}).type(), QDBusMessage::ReplyMessage);
+        QVERIFY(outputs().tokens.isEmpty());
+        QCOMPARE(outputs().selected, token);
+        QCOMPARE(settings().value(0).value("selected").toBool(), true);
+        QCOMPARE(call("SetShowVirtualDevices", {true}).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(outputs().tokens, QStringList{token});
+        QCOMPARE(call("GetCards").signature(), "aa{sv}");
+        QCOMPARE(call("SetCardEnabled", {token, false}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+        stop(pulse_);
+        QTRY_VERIFY(call("GetServerName").arguments().value(0).toString().isEmpty());
+        QTRY_VERIFY(settings().isEmpty());
+    }
+
+    void lockControlsUseTheLiveAudioOwnerAndRespectTheGreeterBoundary()
+    {
+        if (getuid() == 0)
+            QSKIP("The lock helper requires an unprivileged login user.");
+        startGraph();
+        addSink("speakers");
+        QCOMPARE(pactl({"set-sink-volume", "speakers", "98%"}), "");
+        QTRY_COMPARE(state().value(1).toUInt(), 98U);
+        // The helper must reach the private audiod owner even when it has no
+        // direct WirePlumber connection. Only its subprocess gets this remote.
+        const auto lockControl = [this](const QString &mode, const QString &action) {
+            const auto original = env_;
+            env_.insert("PIPEWIRE_REMOTE", "nonexistent-control-graph");
+            const auto reply = run(HYPRSHELLD_LOCK_CONTROL_EXECUTABLE, {mode, action});
+            env_ = original;
+            return reply;
+        };
+        QCOMPARE(lockControl("lock", "status"), "HSD1 000 1 98 0 0");
+        QCOMPARE(lockControl("lock", "volume-up"), "HSD1 000 1 100 0 1");
+        QVERIFY(pactl({"get-sink-volume", "speakers"}).contains("100%"));
+        QCOMPARE(lockControl("lock", "mute"), "HSD1 000 1 100 1 1");
+        QCOMPARE(lockControl("login", "status"), "HSD1 000 0 0 0 0");
+        QCOMPARE(lockControl("login", "mute"), "HSD1 000 0 0 0 2");
+        QVERIFY(pactl({"get-sink-mute", "speakers"}).contains("yes"));
+    }
+
+    void confirmsMonoAndRestoresTheSavedChoice()
+    {
+        const QStringList query{"send-message", "/core", "pipewire-pulse:force-mono-output", ""};
+        QCOMPARE(call("GetMono").arguments(), QVariantList({false, false}));
+        startGraph();
+        QTRY_COMPARE(call("GetMono").arguments(), QVariantList({true, false}));
+        QCOMPARE(call("SetMono", {true}).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(pactl(query), "true");
+        stop(audio_);
+        QCOMPARE(pactl({"send-message", "/core", "pipewire-pulse:force-mono-output", "false"}), "false");
+        QVERIFY(start(audio_, HYPRSHELLD_AUDIOD_EXECUTABLE));
+        QTRY_COMPARE(pactl(query), "true");
+        QCOMPARE(call("SetMono", {false}).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(pactl(query), "false");
+        // The default off preference leaves an external choice intact.
+        stop(audio_);
+        QCOMPARE(pactl({"send-message", "/core", "pipewire-pulse:force-mono-output", "true"}), "true");
+        QVERIFY(start(audio_, HYPRSHELLD_AUDIOD_EXECUTABLE));
+        QTRY_COMPARE(call("GetMono").arguments(), QVariantList({true, true}));
+        QCOMPARE(pactl(query), "true");
     }
 
     void observesDefaultsWhenPolicyStartsAfterTheAudioClients()

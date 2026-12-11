@@ -39,6 +39,8 @@ qt_add_qml_module(
         AnimationCollectionsSummary.qml
         AnimationCurveEditor.qml
         AnimationRuleEditor.qml
+        AudioSettingsPage.qml
+        AudioSettingsDevices.qml
         AppearancePage.qml
         AppearancePreview.qml
         BarWidgetOrder.js

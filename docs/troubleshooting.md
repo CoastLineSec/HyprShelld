@@ -81,7 +81,10 @@ whole-shell restart.
 
 1. Check **Desktop services** in Settings. **Audio** and **Desktop overlays**
    must both be running.
-2. Run `pactl get-default-sink` as the desktop user. If it fails, check
+2. Check the server name and device list in **Settings → Audio**. A hidden
+   output can still be playing. Restore it under **Hidden** or turn on
+   **Show virtual devices** for a bridge. Run `pactl get-default-sink` as the
+   desktop user. If it fails, check
    your audio server and output selection. PipeWire users need the
    `pipewire-pulse` compatibility service. Audio can be running while it
    waits for an output.

@@ -5,6 +5,7 @@
 #include <QDBusVariant>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <algorithm>
 #include <cstdio>
 #include <unistd.h>
 
@@ -14,6 +15,15 @@
 using namespace HyprShelld::LockLogin;
 namespace {
 class NativeBackend final : public ControlBackend {
+    QString audioOwner;
+    QDBusMessage audioCall(const QString &destination, const QString &method, const QVariantList &args = {}) const
+    {
+        auto call = QDBusMessage::createMethodCall(destination, QStringLiteral("/org/hyprshelld/Audio1"),
+                                                   QStringLiteral("org.hyprshelld.Audio1"), method);
+        call.setAutoStartService(false);
+        call.setArguments(args);
+        return QDBusConnection::sessionBus().call(call, QDBus::Block, 750);
+    }
     QDBusConnection bus = QDBusConnection::systemBus();
     QDBusMessage call(const QString &method, const QList<QVariant> &arguments = {})
     {
@@ -45,6 +55,52 @@ public:
     {
         const auto reply = call(method, {interactive});
         return reply.type() == QDBusMessage::ReplyMessage && reply.arguments().isEmpty();
+    }
+    bool readAudio(ControlState &state) override
+    {
+        audioOwner.clear();
+        if (!qEnvironmentVariableIsEmpty("DBUS_SESSION_BUS_ADDRESS")) {
+            auto lookup = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"),
+                QStringLiteral("/org/freedesktop/DBus"), QStringLiteral("org.freedesktop.DBus"),
+                QStringLiteral("GetNameOwner"));
+            lookup.setArguments({QStringLiteral("org.hyprshelld.Audio1")});
+            const auto result = QDBusConnection::sessionBus().call(lookup, QDBus::Block, 750);
+            const auto owner = result.arguments().value(0).toString();
+            if (result.type() == QDBusMessage::ReplyMessage && result.signature() == "s" && owner.startsWith(u':')) {
+                const auto reply = audioCall(owner, QStringLiteral("GetState"));
+                const auto args = reply.arguments();
+                if (reply.type() != QDBusMessage::ReplyMessage || reply.signature() != "bub")
+                    return false;
+                if (args[0].toBool()) {
+                    audioOwner = owner;
+                    state.audio = true;
+                    state.volume = int(std::min(args[1].toUInt(), 2000U));
+                    state.muted = args[2].toBool();
+                    return true;
+                }
+                // With a connected Pulse server, an empty default is a valid
+                // state. A separate WirePlumber graph may have its own sink.
+                const auto server = audioCall(owner, QStringLiteral("GetServerName"));
+                if (server.type() != QDBusMessage::ReplyMessage || server.signature() != "s"
+                        || !server.arguments().first().toString().isEmpty())
+                    return false;
+            }
+        }
+        return ControlBackend::readAudio(state);
+    }
+    bool changeAudio(ControlAction action, int volume) override
+    {
+        if (audioOwner.isEmpty())
+            return ControlBackend::changeAudio(action, volume);
+        // Use the owner that supplied the state. Never replay a timed-out write.
+        QDBusMessage reply;
+        if (action == ControlAction::Mute)
+            reply = audioCall(audioOwner, QStringLiteral("ToggleMute"));
+        else if (action == ControlAction::VolumeDown)
+            reply = audioCall(audioOwner, QStringLiteral("AdjustVolume"), {-5});
+        else
+            reply = audioCall(audioOwner, QStringLiteral("SetVolume"), {uint(std::min(100, volume + 5))});
+        return reply.type() == QDBusMessage::ReplyMessage && reply.signature().isEmpty();
     }
     bool audio(const QStringList &arguments, QByteArray *output) override
     {

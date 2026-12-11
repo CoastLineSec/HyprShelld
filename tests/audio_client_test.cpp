@@ -1,4 +1,5 @@
 #include "audio_client.h"
+#include "audio_settings_client.h"
 #include "playback_client.h"
 
 #include <QDBusMetaType>
@@ -9,6 +10,7 @@
 #include <QTest>
 
 using HyprShelld::AudioClient;
+using HyprShelld::AudioSettingsClient;
 using HyprShelld::MicrophoneClient;
 using HyprShelld::PlaybackClient;
 
@@ -38,6 +40,9 @@ public:
     QStringList appLabels{"Browser", "Music"};
     QList<uint> appVolumes{45, 70};
     QList<bool> appMuted{true, false};
+    uint maximum = 100;
+    int settingsReads = 0;
+    bool hideVirtual = false;
     int playbackReads = 0;
     bool holdPlayback = false;
     QDBusMessage heldPlayback;
@@ -56,6 +61,25 @@ public:
     QDBusMessage heldSelection;
 
 public slots:
+    uint GetOutputMaximum() const { return maximum; }
+    QList<QVariantMap> GetDeviceSettings()
+    {
+        ++settingsReads;
+        return {{{"token", selected}, {"originalName", "Speakers"}, {"alias", "Desk"}, {"hidden", false},
+                 {"virtualDevice", true}, {"maximum", maximum}, {"selected", true}}};
+    }
+    QList<QVariantMap> GetCards() const { return {}; }
+    QString GetServerName() const { return QStringLiteral("PulseAudio"); }
+    bool GetMono(bool &enabled) const { enabled = false; return false; }
+    bool GetShowVirtualDevices() const { return !hideVirtual; }
+    void SetShowVirtualDevices(bool show) {
+        if (rejectWrites) {
+            sendErrorReply(QDBusError::Failed, "private diagnostic");
+            return;
+        }
+        hideVirtual = !show;
+        emit DeviceSettingsChanged();
+    }
     QStringList GetPlaybackApplications(QStringList &labels, QList<uint> &volumes, QList<bool> &muted)
     {
         ++playbackReads;
@@ -145,6 +169,7 @@ public slots:
     }
 
 signals:
+    void DeviceSettingsChanged();
     void DecibelsChanged(bool supported, double gain);
     void PlaybackApplicationsChanged();
     void OutputsChanged();
@@ -176,6 +201,7 @@ public slots:
         return true;
     }
 
+    QList<QVariantMap> GetDeviceSettings() const { return {}; }
     QStringList GetInputs(QStringList &descriptions, QString &current)
     {
         ++reads;
@@ -223,6 +249,7 @@ class AudioClientTest final : public QObject {
 private slots:
     void initTestCase()
     {
+        qDBusRegisterMetaType<QList<QVariantMap>>();
         qDBusRegisterMetaType<QList<uint>>();
         qDBusRegisterMetaType<QList<bool>>();
         QVERIFY(first_.isConnected());
@@ -239,6 +266,45 @@ private slots:
             bus->unregisterService(service);
         }
         QTRY_VERIFY(first_.interface()->serviceOwner(service).value().isEmpty());
+    }
+
+    void audioSettingsOnlyReadWhileOpenAndReportConfirmedChanges()
+    {
+        AudioHost speaker;
+        MicrophoneHost microphone;
+        QVERIFY(first_.registerObject(microphonePath, &microphone, QDBusConnection::ExportAllContents));
+        QVERIFY(publish(first_, speaker));
+        AudioSettingsClient settings;
+        AudioClient volume;
+        QTRY_VERIFY(volume.available());
+        QCOMPARE(speaker.settingsReads, 0);
+        settings.setActive(true);
+        QTRY_VERIFY(settings.available());
+        QCOMPARE(settings.serverName(), QStringLiteral("PulseAudio"));
+        QCOMPARE(settings.outputs().first().toMap().value("alias").toString(), QStringLiteral("Desk"));
+        QVERIFY(!settings.monoAvailable());
+        QVERIFY(!settings.setMonoEnabled(true));
+        QVERIFY(settings.setShowVirtualDevices(false));
+        QTRY_VERIFY(!settings.showVirtualDevices());
+        speaker.rejectWrites = true;
+        QVERIFY(settings.setShowVirtualDevices(true));
+        QTRY_VERIFY(!settings.error().isEmpty());
+        QVERIFY(!settings.error().contains("private diagnostic"));
+        QVERIFY(!settings.showVirtualDevices());
+        settings.setActive(false);
+        const int reads = speaker.settingsReads;
+        emit speaker.DeviceSettingsChanged();
+        speaker.maximum = 145;
+        speaker.tokens.clear();
+        speaker.labels.clear();
+        emit speaker.OutputsChanged();
+        QTRY_COMPARE(volume.maximumVolume(), 145U);
+        QTRY_VERIFY(volume.devices().isEmpty());
+        QCOMPARE(volume.selectedDevice(), speaker.selected);
+        QVERIFY(volume.setVolume(140));
+        QVERIFY(!volume.setVolume(150));
+        QTRY_COMPARE(speaker.actions, QStringList{"set 140"});
+        QCOMPARE(speaker.settingsReads, reads);
     }
 
     void preciseGainTracksTheOwnerWithoutTriggeringOutputFeedback()
@@ -801,7 +867,7 @@ private slots:
         QTest::newRow("duplicate") << QStringList{"a", "a"} << QStringList{"A", "B"} << QString{};
         QTest::newRow("empty token") << QStringList{""} << label << QString{};
         QTest::newRow("long token") << QStringList{QString(129, 'x')} << label << QString{};
-        QTest::newRow("bad selection") << one << label << QString("another");
+        QTest::newRow("bad selection") << one << label << QString("<invalid>");
         QTest::newRow("long label") << one << QStringList{QString(97, 'x')} << QString{};
         QTest::newRow("blank label") << one << QStringList{"  "} << QString{};
         QTest::newRow("bidirectional override") << one << QStringList{QStringLiteral("USB\u202eD")} << QString{};
