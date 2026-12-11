@@ -363,7 +363,7 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
       {"theme", "dark mode", "light mode", "night light", "animations", "font", "typography", "icon theme"},
       D::Appearance);
   add("settings.time", "", "Time",
-      "Set the clock, synchronization, time zone, hour format, seconds and regional defaults.",
+      "Set the clock, time zone, seconds and regional defaults, or share time format with compatible apps.",
       "preferences-system-time",
       {"clock", "12 hour", "24 hour", "AM PM", "leading zero",
        "hour format", "show seconds",

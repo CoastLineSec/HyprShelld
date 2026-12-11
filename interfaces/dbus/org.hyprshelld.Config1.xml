@@ -282,6 +282,22 @@
     </method>
     <signal name="TimeZoneStatusChanged"/>
 
+    <!-- Independent per-user opt-in. Only the hour cycle is published.
+         Get returns enabled (b) and status (s). A revision confirms the
+         saved preference, not the result of the external application write. -->
+    <method name="GetTimeFormatSharingStatus">
+      <arg name="status" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="SetTimeFormatSharing">
+      <arg name="enabled" type="b" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="RetryTimeFormatSharing">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <signal name="TimeFormatSharingStatusChanged"/>
+
     <!-- One of automatic, light, or dark. -->
     <property name="AppearanceMode" type="s" access="read">
       <annotation

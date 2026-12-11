@@ -40,6 +40,9 @@ class ArchPackageContract(unittest.TestCase):
                     "src/settings/ClockSyncCard.qml",
                     "src/settings/ManualClockEditor.qml",
                     "src/settings/SystemTimeLocaleCard.qml",
+                    "src/settings/TimeFormatSharingRow.qml",
+                    "src/qml/HyprShelld/Client/time_format_sharing.cpp",
+                    "src/configd/hour_cycle_publisher.cpp",
                     "src/qml/HyprShelld/Client/system_time_locale.cpp",
                     "src/qml/HyprShelld/Client/manual_clock.cpp",
                     "src/qml/HyprShelld/Client/clock_sync.cpp",
@@ -101,6 +104,10 @@ class ArchPackageContract(unittest.TestCase):
             self.assertIn(f"'{dependency}'", recipe)
         self.assertIn("'pango'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
         self.assertIn("optdepends=('geoclue:", recipe)
+        optional = recipe.split("optdepends=(", 1)[1].split(")", 1)[0]
+        for dependency in ("gsettings-desktop-schemas", "dconf"):
+            self.assertIn(f"'{dependency}:", optional)
+            self.assertNotIn(f"'{dependency}'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
         for dependency in ("tzdata", "polkit"):
             self.assertIn(f"'{dependency}'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
         self.assertIn("'hyprpolkitagent: graphical authentication for clock, time-zone and regional format changes'", recipe)
@@ -117,7 +124,7 @@ class ArchPackageContract(unittest.TestCase):
     def test_package_runs_shell_protocol_regressions(self):
         recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
         for check in ("geoclue-client", "time-zone-resolver", "system-time-zone", "clock-sync", "manual-clock",
-                      "system-time-locale"):
+                      "system-time-locale", "config-client", "configd-dbus"):
             self.assertIn(f"|{check}|", recipe)
         self.assertIn("|quickshell-launcher-ipc|", recipe)
         self.assertIn("|session-lock-state|", recipe)

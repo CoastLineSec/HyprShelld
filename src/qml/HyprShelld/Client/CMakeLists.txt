@@ -129,6 +129,8 @@ qt_add_qml_module(
         manual_clock.h
         system_time_locale.cpp
         system_time_locale.h
+        time_format_sharing.cpp
+        time_format_sharing.h
         system_time_zone.cpp
         system_time_zone.h
         time_zone_catalog.cpp

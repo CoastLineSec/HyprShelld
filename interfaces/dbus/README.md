@@ -466,8 +466,29 @@ leadingZero, showPeriod)` saves all four values atomically
 and publishes them together with the resulting revision. An unchanged tuple
 performs no write or notification. `ResetTimePreferences` clears the formatting
 locale override and derives the hour cycle from the current system regional
-time locale and restores the boolean defaults. Neither method changes the operating-system clock, time zone,
-synchronization, locale, other applications, or saved schedule values.
+time locale and restores the boolean defaults. Neither method changes the
+operating-system clock, time zone, synchronization, locale or saved schedules.
+
+Hour format sharing is a separate per-user opt-in. Snapshot format 38 stores
+`timeFormatSharing` as a boolean. It defaults to false for new and upgraded
+profiles. `SetTimeFormatSharing(bool)` saves the choice and returns the
+revision. Enabling requires a writable `org.gnome.desktop.interface`
+`clock-format` key. Disabling remains available if support disappears and
+discards queued changes without restoring a previous external value.
+
+After a successful opt-in, configd publishes the saved `12h` or `24h` value.
+While enabled, a successful preference change or reset publishes only if
+the hour cycle changed. Reset preserves the opt-in. Startup, status reads
+and external changes never trigger a write. `RetryTimeFormatSharing()`
+explicitly republishes the saved choice without advancing the revision.
+
+`GetTimeFormatSharingStatus()` returns an `a{sv}` containing `enabled` (b)
+and `status` (s). Read it again on `TimeFormatSharingStatusChanged()`.
+`unavailable` and `read-only` describe support regardless of the saved
+opt-in. Otherwise the status is `off`, `sharing`, `shared` (confirmed match),
+`different` (mismatch) or `failed` (the requested update was not confirmed).
+The returned revision confirms only the local save. An external failure
+leaves the saved choice intact.
 
 ConfigClient exposes `timeHourCycle`, `timeLocale`, `timeLeadingZero`,
 `timeShowPeriod`, `timePreferencesSupported`,
@@ -609,6 +630,8 @@ Configuration errors have these meanings:
   not `automatic`, `light`, or `dark`;
 - `org.hyprshelld.Config1.Error.InvalidTimePreferences`: the hour cycle or
   regional formatting locale is unsupported;
+- `org.hyprshelld.Config1.Error.TimeFormatSharingUnavailable`: enabling or
+  retrying requires a writable app setting, and retrying requires opt-in;
 - `org.hyprshelld.Config1.Error.InvalidLauncherFavorites`: the ordered desktop
   ID list violates its count, uniqueness, text-length, well-formed UTF-16, or
   control-character constraint;

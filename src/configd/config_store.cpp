@@ -22,7 +22,8 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 37;
+constexpr auto formatVersion = 38;
+constexpr auto automaticTimeZoneFormatVersion = 37;
 constexpr auto standaloneBarVisibilityFormatVersion = 36;
 constexpr auto standaloneBarAutoHideFormatVersion = 35;
 constexpr auto fourEdgePanelFormatVersion = 34;
@@ -244,6 +245,7 @@ QByteArray serialize(
   object.insert(QStringLiteral("timeShowPeriod"), state.timeShowPeriod);
   object.insert(QStringLiteral("timeShowSeconds"), state.timeShowSeconds);
   object.insert(QStringLiteral("automaticTimeZone"), state.automaticTimeZone);
+  object.insert(QStringLiteral("timeFormatSharing"), state.timeFormatSharing);
   object.insert(QStringLiteral("fontFamily"), state.fontFamily);
   object.insert(QStringLiteral("iconTheme"), state.iconTheme);
   object.insert(QStringLiteral("lockLogin"), lockLoginConfigToObject(state.lockLogin));
@@ -673,7 +675,8 @@ ReadResult readSnapshot(const QString &path) {
       version != standaloneDockOutputFormatVersion && version != connectedFrameOutputFormatVersion &&
       version != standaloneDockEdgeFormatVersion && version != fourEdgePanelFormatVersion &&
       version != standaloneBarAutoHideFormatVersion &&
-      version != standaloneBarVisibilityFormatVersion && version != formatVersion) {
+      version != standaloneBarVisibilityFormatVersion &&
+      version != automaticTimeZoneFormatVersion && version != formatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -742,12 +745,19 @@ ReadResult readSnapshot(const QString &path) {
     state.iconTheme = icons.toString();
     state.lockLogin = *parsedLayout;
   }
-  if (version >= formatVersion) {
+  if (version >= automaticTimeZoneFormatVersion) {
     const auto automatic = object.value(QStringLiteral("automaticTimeZone"));
     if (!automatic.isBool())
       return {.status = FileStatus::Damaged,
               .error = QStringLiteral("Invalid automatic time zone preference in %1").arg(path)};
     state.automaticTimeZone = automatic.toBool();
+  }
+  if (version >= formatVersion) {
+    const auto sharing = object.value(QStringLiteral("timeFormatSharing"));
+    if (!sharing.isBool())
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid time format sharing preference in %1").arg(path)};
+    state.timeFormatSharing = sharing.toBool();
   }
   if (version >= idleLockFormatVersion) {
     const auto idle = object.value(QStringLiteral("idleLock"));

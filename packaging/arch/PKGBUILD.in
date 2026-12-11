@@ -25,6 +25,8 @@ makedepends=('cmake>=3.27' 'ninja' 'gcc' 'pkgconf' 'qt6-shadertools>=6.8'
   'hyprgraphics>=0.1.6' 'pam')
 checkdepends=('python-jsonschema' 'nodejs' 'lua' 'desktop-file-utils' 'libnotify')
 optdepends=('geoclue: automatic time zones and solar schedules with location permission'
+  'gsettings-desktop-schemas: 12/24-hour sharing with compatible apps'
+  'dconf: persistent settings backend for 12/24-hour sharing'
   'hyprpolkitagent: graphical authentication for clock, time-zone and regional format changes'
   'gnome-keyring: persistent Secret Service vault for Online Accounts (or a compatible provider)'
   'protonmail-bridge: optional official Proton Mail companion for Proton Email connections'
@@ -82,7 +84,7 @@ check() {
   ctest --test-dir "$srcdir/native-login-build" --output-on-failure
   QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
     ctest --test-dir "$srcdir/build" --output-on-failure \
-    -R '^(account-store|accounts-provider|accounts-service|accounts-client|accounts-handoff|accounts-dbus|accounts-eds-module|credential-vault|google-crypto|google-callback|google-provider|microsoft-crypto|microsoft-provider|fastmail-provider|dropbox-provider|caldav-provider|mail-probe|webdav-provider|proton-bridge-companion|proton-drive-companion|icloud-drive-adapter|email-credential-lease|email-consumer-bridge-activation|email-consumer-bridge-activation-failure|emaild-component|emaild-storage|emaild-authorization|email-client|emaild-disable-lifecycle|qml-online-accounts-basic|qml-email-basic|calendar-event|config-store|geoclue-client|time-zone-resolver|system-time-zone|clock-sync|manual-clock|system-time-locale|session-lock-state|lock-presentation|lock-controls|lock-process|lock-request|idle-lock|login-.*|color-core|color-config|color-picker|color-service|color-client|colord-dbus|notification-dbus|colord-wallpaper|colors-cli|searchd-core|searchd-extraction-process|dbus-contract|session-start|quickshell-hyprland-source|quickshell-launcher-ipc|systemd-unit-contract|systemd-unit-syntax|hyprland-contract-schema|hyprland-settings-coverage|online-accounts-coverage|arch-package-contract|manual-install|staged-install)$'
+    -R '^(account-store|accounts-provider|accounts-service|accounts-client|accounts-handoff|accounts-dbus|accounts-eds-module|credential-vault|google-crypto|google-callback|google-provider|microsoft-crypto|microsoft-provider|fastmail-provider|dropbox-provider|caldav-provider|mail-probe|webdav-provider|proton-bridge-companion|proton-drive-companion|icloud-drive-adapter|email-credential-lease|email-consumer-bridge-activation|email-consumer-bridge-activation-failure|emaild-component|emaild-storage|emaild-authorization|email-client|emaild-disable-lifecycle|qml-online-accounts-basic|qml-email-basic|calendar-event|config-store|config-client|configd-dbus|geoclue-client|time-zone-resolver|system-time-zone|clock-sync|manual-clock|system-time-locale|session-lock-state|lock-presentation|lock-controls|lock-process|lock-request|idle-lock|login-.*|color-core|color-config|color-picker|color-service|color-client|colord-dbus|notification-dbus|colord-wallpaper|colors-cli|searchd-core|searchd-extraction-process|dbus-contract|session-start|quickshell-hyprland-source|quickshell-launcher-ipc|systemd-unit-contract|systemd-unit-syntax|hyprland-contract-schema|hyprland-settings-coverage|online-accounts-coverage|arch-package-contract|manual-install|staged-install)$'
 }
 
 package_hyprshelld() {
