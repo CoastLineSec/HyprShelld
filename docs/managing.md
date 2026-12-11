@@ -59,9 +59,11 @@ handles the color picker, wallpaper transitions and the lock shortcut. A screen
 that is already locked has its own service.
 
 The optional **System Tray** service (`hyprshelld-trayd.service`) runs only
-while a tray renderer requests it. This release includes the host service.
-The bar has no tray widget yet, so the service normally stays inactive and
-does not appear in **Desktop services**. There is no need to enable it manually.
+while a bar needs the [System Tray widget](bar.md#use-the-system-tray).
+All displays share one host. Locking the session, hiding the bar or opening
+a fullscreen window keeps the host running. Disabling the last tray widget
+releases the host and removes the inactive service from **Desktop services**.
+There is no need to start it manually.
 
 A service that repeatedly crashes appears as failed. Its peers keep running.
 Individual controls apply to the current run. The next shell start requests

@@ -105,6 +105,14 @@ inline Components::ConfigurationCatalog configurationCatalog(
         .type = Components::ComponentType::BarWidget,
         .origin = Components::ComponentOrigin::System,
     });
+    catalog.entries.insert(QString::fromLatin1(Components::systemTrayComponentId), {
+        .packageDigest = desired.value(QString::fromLatin1(Components::systemTrayComponentId))
+            .toObject().value(QStringLiteral("packageDigest")).toString(),
+        .type = Components::ComponentType::BarWidget,
+        .origin = Components::ComponentOrigin::System,
+        .componentApiVersion = QString::fromLatin1(Components::currentComponentApiVersion),
+        .activationSupported = true,
+    });
     catalog.entries.insert(QString::fromLatin1(Components::timeComponentId), {
         .packageDigest = desired.value(QString::fromLatin1(Components::timeComponentId))
             .toObject().value(QStringLiteral("packageDigest")).toString(),

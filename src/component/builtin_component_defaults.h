@@ -11,6 +11,8 @@ inline constexpr auto launcherDefaultInstanceId =
     "e4e9c694-3f36-4a4d-9f66-62cb6d7649d5";
 inline constexpr auto notificationsDefaultInstanceId =
     "a4f2826e-57e5-46da-b5f8-76f91a88e7fa";
+inline constexpr auto systemTrayDefaultInstanceId =
+    "80bdbdaf-83a6-4cc6-ac5e-3a145cc311f5";
 inline constexpr auto timeDefaultInstanceId =
     "f7a734d1-310f-414f-9d6b-dc316f607534";
 inline constexpr auto defaultBarLayoutId = "main";

@@ -131,7 +131,7 @@ class ArchPackageContract(unittest.TestCase):
         for check in ("geoclue-client", "time-zone-resolver", "system-time-zone", "clock-sync", "manual-clock",
                       "system-time-locale", "config-client", "configd-dbus", "time-clock",
                       "time-formatter", "appearance-schedule", "hyprsunset-controller",
-                      "wallpaper-rotation", "lock-prepare", "tray-dbus"):
+                      "wallpaper-rotation", "lock-prepare", "tray-dbus", "tray-client", "qml-system-tray-basic"):
             self.assertIn(f"|{check}|", recipe)
         self.assertIn("|quickshell-launcher-ipc|", recipe)
         self.assertIn("|session-lock-state|", recipe)

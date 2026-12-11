@@ -190,6 +190,10 @@ ShellRoot {
             }
             // On a thick side bar, both upright buttons span the bar width
             // and keep their original target length along the bar.
+            const tray = root.findNamed(launcherHost, "systemTrayWidget");
+            if (!root.check(tray && tray.vertical && tray.implicitHeight === 0 && launcherHost.implicitWidth === 88,
+                    "empty tray did not collapse between launcher and bell"))
+                return;
             const bell = root.findNamed(launcherHost, "notificationButton");
             if (!root.check(bell && bell.width === 64 && bell.height === 40
                     && launcherButton.width === 64 && launcherButton.height === 40,
@@ -430,6 +434,15 @@ ShellRoot {
         interactive: true
         animationsEnabled: false
         instances: [root.launcherActivation(), {
+            instanceId: "test-tray",
+            componentId: "io.github.coastlinesec.hyprshelld.system-tray",
+            componentType: "bar-widget",
+            packageDigest: "a".repeat(64),
+            runtimeKind: "builtin-v1",
+            factory: "system-tray",
+            compiledFallback: false,
+            settings: {}
+        }, {
             instanceId: "test-bell",
             componentId: "io.github.coastlinesec.hyprshelld.notifications",
             componentType: "bar-widget",

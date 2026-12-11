@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tray_menu.h"
+
 #include <QDBusConnection>
 #include <QDBusServiceWatcher>
 #include <QObject>
@@ -17,7 +19,9 @@ public:
     void start();
     void reregister();
     [[nodiscard]] bool current() const;
-    [[nodiscard]] bool activate(int x, int y) const;
+    [[nodiscard]] bool usable() const { return validatedVersion_ == registrationVersion_ && current(); }
+    [[nodiscard]] bool activate(int x, int y, bool context = false) const;
+    [[nodiscard]] TrayMenu &menu() { return menu_; }
 
     const QString service;
     const QString path;
@@ -33,12 +37,14 @@ signals:
 
 private slots:
     void invalidate();
-    void propertiesChanged(const QString &interface);
+    void invalidateMenu();
+    void propertiesChanged(const QString &interface, const QVariantMap &changed, const QStringList &invalidated);
 
 private:
     void refresh();
     QDBusConnection bus_;
     QDBusServiceWatcher ownerWatch_;
+    TrayMenu menu_;
     QTimer debounce_;
     QVariantMap data_;
     quint64 registrationVersion_ = 1;

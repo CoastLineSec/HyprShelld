@@ -10,6 +10,7 @@ BarWidgetRegion {
     required property var instances
     required property string outputName
     required property var workspaceSource
+    property string barEdge: verticalBar ? "left" : "top"
     property bool interactive: true
     property bool keyboardNavigationEnabled: false
     property bool animationsEnabled: true
@@ -21,6 +22,7 @@ BarWidgetRegion {
 
     objectName: "barComponentHost"
     widgetModel: instanceModel
+    isTray: index => root.instances?.[index]?.factory === "system-tray"
     canShrink: index => root.instances?.[index]?.factory === (root.verticalBar ? "workspace-switcher" : "time")
     onInstancesChanged: scheduleLayout()
 
@@ -44,6 +46,7 @@ BarWidgetRegion {
             root.keyboardNavigationEnabled
         animationsEnabled: root.animationsEnabled
         verticalBar: root.verticalBar
+        barEdge: root.barEdge
         height: root.height
 
         onImplicitWidthChanged: root.scheduleLayout()

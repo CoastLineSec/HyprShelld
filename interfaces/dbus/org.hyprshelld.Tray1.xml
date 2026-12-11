@@ -13,6 +13,25 @@
       <arg name="x" type="i" direction="in"/>
       <arg name="y" type="i" direction="in"/>
     </method>
+    <method name="ContextMenu">
+      <arg name="token" type="s" direction="in"/>
+      <arg name="x" type="i" direction="in"/>
+      <arg name="y" type="i" direction="in"/>
+    </method>
+    <method name="GetMenu">
+      <arg name="token" type="s" direction="in"/>
+      <arg name="parentId" type="i" direction="in"/>
+      <arg name="page" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="ActivateMenuItem">
+      <arg name="token" type="s" direction="in"/>
+      <arg name="revision" type="s" direction="in"/>
+      <arg name="id" type="i" direction="in"/>
+    </method>
     <signal name="ItemsChanged"/>
+    <signal name="MenuChanged">
+      <arg name="token" type="s" direction="out"/>
+    </signal>
   </interface>
 </node>

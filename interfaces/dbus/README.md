@@ -41,7 +41,7 @@ process in that session when unowned. There is no D-Bus activation file.
 Releasing the role stops the host. An atomic transfer keeps the host running
 and transfers access to the new owner.
 
-Only the current renderer connection can call `GetItems` and `Activate`.
+Only the current renderer connection can call the methods on this interface.
 `ItemsChanged` carries no data. Subscribe before reading, then refresh the
 snapshot on changes and discard it when the service owner changes.
 `GetItems` returns an `a{sv}` keyed by opaque registration token. Each value
@@ -52,6 +52,9 @@ is another `a{sv}` with these fields.
 | `Id` | `s` | Application identifier, at most 256 UTF-16 units. Different registrations can share it. |
 | `Title` | `s` | Plain text, at most 512 UTF-16 units |
 | `IconName` | `s` | Theme icon name, empty for unsupported names, paths and URLs |
+| `IconPng` | `ay` | Optional icon pixels re-encoded as PNG, at most 96 × 96 pixels and 65,536 bytes |
+| `ToolTip` | `s` | Plain text, at most 1,024 UTF-16 units |
+| `HasMenu` | `b` | The item exports a DBusMenu |
 | `ItemIsMenu` | `b` | The item requests a menu on primary activation |
 | `Status` | `s` | `Active`, `Passive` or `NeedsAttention` |
 | `Position` | `i` | Zero-based order among ready items |
@@ -62,6 +65,25 @@ in screen coordinates to the original unique owner and object path. Success
 means the call was queued. Missing, obsolete and menu-only targets return
 `org.freedesktop.DBus.Error.InvalidArgs`. Other callers get
 `org.freedesktop.DBus.Error.AccessDenied`.
+
+Attention artwork takes precedence when available. For a menu-only click
+or a context click, request `GetMenu(token, 0)` if `HasMenu` is true.
+Otherwise `ContextMenu(token, x, y)` asks the application to show its own
+menu at the screen coordinates.
+
+`GetMenu(token, parentId)` fetches one level asynchronously. The returned
+map contains an opaque `Revision` string and `Entries` (`av`), up to 128
+visible rows. Each row is an `a{sv}` with `Id` (`i`), `Label` (`s`, up to
+512 UTF-16 units), `Enabled`, `Separator` and `HasChildren` (`b`), `ToggleType`
+(`s`, empty, `radio` or `checkmark`) and `ToggleState` (`i`, −1, 0 or 1).
+Use an enabled submenu's `Id` as the next `parentId` or request a parent
+from the current path to go back. The path can contain up to 16 levels.
+
+`ActivateMenuItem(token, revision, id)` accepts only an enabled leaf in
+the current page and consumes the revision. A new page request, an
+application menu change or re-registration invalidates the old revision.
+`MenuChanged(token)` goes to the renderer. Refresh or close the affected
+page and discard menu state when the item or service disappears.
 
 The host joins the existing `org.kde.StatusNotifierWatcher` or provides it
 at `/StatusNotifierWatcher` if unowned. Local registration accepts a sender's

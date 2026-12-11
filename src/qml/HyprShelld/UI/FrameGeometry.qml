@@ -3,6 +3,8 @@ pragma Singleton
 import QtQuick
 
 QtObject {
+    readonly property int trayCellSize: 32
+
     function appliesToOutput(enabled: bool, selectedOutput: string, outputName: string): bool {
         return enabled && (!selectedOutput || selectedOutput === outputName);
     }

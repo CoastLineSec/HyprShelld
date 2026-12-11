@@ -1153,6 +1153,57 @@ private slots:
         bus.unregisterObject(objectPath);
     }
 
+    void customBarCanEnableTrayWithoutChangingAnyPlacement()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        auto bus = QDBusConnection::sessionBus();
+        QVERIFY(bus.isConnected());
+        const auto paths = Tests::componentPathsFor(
+            directory.path(), QStringLiteral(HYPRSHELLD_COMPONENT_DEFAULTS_FILE)
+        );
+        const auto live = catalog();
+        const auto parsed = Components::parseComponentConfiguration(
+            QByteArrayView(Tests::readBytes(paths.defaultsFile)), live
+        );
+        QVERIFY(parsed);
+        const auto trayId = QString::fromLatin1(Components::systemTrayComponentId);
+        const auto trayInstanceId = QString::fromLatin1(Components::systemTrayDefaultInstanceId);
+        auto previous = *parsed.value;
+        previous.components.remove(trayId);
+        previous.instances.remove(trayInstanceId);
+        previous.bars.first().end.removeAll(trayInstanceId);
+        previous.bars.first().start.swapItemsAt(0, 1);
+        const auto bytes = Components::serializeComponentConfiguration(previous);
+        QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
+        QVERIFY(Tests::writeBytes(paths.recoveryFile, bytes));
+
+        ComponentConfigService service(ComponentStore(paths), bus);
+        const ComponentConfig1Adaptor adaptor(&service);
+        QVERIFY(bus.registerObject(objectPath, &service, QDBusConnection::ExportAdaptors));
+        QVERIFY(bus.registerService(serviceName));
+        service.applyCatalog(live);
+        ComponentConfigClient client(bus, nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+        const auto dormant = ComponentStore(paths).load(live);
+        QVERIFY(dormant.available && dormant.writable);
+        QCOMPARE(dormant.state.revision, 1ULL);
+        QVERIFY(!dormant.state.components.value(trayId).enabled);
+        QVERIFY(dormant.state.instances.value(trayInstanceId).enabled);
+        QCOMPARE(dormant.state.bars.first().end.last(), trayInstanceId);
+
+        client.setComponentEnabled(trayId, live.entries.value(trayId).packageDigest, true);
+        QTRY_COMPARE_WITH_TIMEOUT(client.revision(), 2ULL, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+        QVERIFY(client.lastErrorName().isEmpty());
+        auto expected = dormant.state;
+        expected.components[trayId].enabled = true;
+        ++expected.revision;
+        QCOMPARE(ComponentStore(paths).load(live).state, expected);
+        bus.unregisterService(serviceName);
+        bus.unregisterObject(objectPath);
+    }
+
     void addToBarBuildsOneDigestBoundAtomicPlacement()
     {
         auto clientBus = QDBusConnection::sessionBus();

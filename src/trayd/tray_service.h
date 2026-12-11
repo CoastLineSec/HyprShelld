@@ -14,12 +14,17 @@ public:
 public slots:
     Q_SCRIPTABLE QVariantMap GetItems();
     Q_SCRIPTABLE void Activate(const QString &token, int x, int y);
+    Q_SCRIPTABLE void ContextMenu(const QString &token, int x, int y);
+    Q_SCRIPTABLE QVariantMap GetMenu(const QString &token, int parentId);
+    Q_SCRIPTABLE void ActivateMenuItem(const QString &token, const QString &revision, int id);
 
 signals:
     Q_SCRIPTABLE void ItemsChanged();
+    Q_SCRIPTABLE void MenuChanged(const QString &token);
 
 private:
     bool authorized();
+    TrayItem *target(const QString &token);
     QDBusConnection bus_;
     QDBusServiceWatcher rendererWatch_;
     StatusNotifierWatcher watcher_;

@@ -26,6 +26,8 @@ const QString launcherId = QString::fromLatin1(
 );
 const QString notificationsId = QString::fromLatin1(Components::notificationsComponentId);
 const QString bellInstanceId = QString::fromLatin1(Components::notificationsDefaultInstanceId);
+const QString trayId = QString::fromLatin1(Components::systemTrayComponentId);
+const QString trayInstanceId = QString::fromLatin1(Components::systemTrayDefaultInstanceId);
 const QString timeId = QString::fromLatin1(Components::timeComponentId);
 const QString timeInstanceId = QString::fromLatin1(Components::timeDefaultInstanceId);
 const QString workspaceInstanceId = QString::fromLatin1(
@@ -63,9 +65,27 @@ Components::ComponentConfiguration protectedDefaultConfiguration()
     return *parsed.value;
 }
 
-Components::ComponentConfiguration preLauncherProtectedDefaultConfiguration()
+Components::ComponentConfiguration preTrayConfiguration()
 {
     auto state = protectedDefaultConfiguration();
+    state.components.remove(trayId);
+    state.instances.remove(trayInstanceId);
+    state.bars[mainLayoutId].end.removeAll(trayInstanceId);
+    return state;
+}
+
+void addDormantTray(Components::ComponentConfiguration &state)
+{
+    const auto defaults = protectedDefaultConfiguration();
+    state.components.insert(trayId, defaults.components.value(trayId));
+    state.components[trayId].enabled = false;
+    state.instances.insert(trayInstanceId, defaults.instances.value(trayInstanceId));
+    state.bars[mainLayoutId].end.append(trayInstanceId);
+}
+
+Components::ComponentConfiguration preLauncherProtectedDefaultConfiguration()
+{
+    auto state = preTrayConfiguration();
     state.components.remove(QString::fromLatin1(Components::calendardComponentId));
     state.components.remove(QString::fromLatin1(Components::emaildComponentId));
     state.components.remove(notificationsId);
@@ -360,10 +380,10 @@ private slots:
         verifyPrivate(paths.activeFile);
         verifyPrivate(paths.recoveryFile);
         QCOMPARE(loaded.state.revision, quint64(0));
-        QCOMPARE(loaded.state.components.size(), 6);
-        QCOMPARE(loaded.state.instances.size(), 4);
+        QCOMPARE(loaded.state.components.size(), 7);
+        QCOMPARE(loaded.state.instances.size(), 5);
         QCOMPARE(loaded.state.bars.first().center, QStringList{timeInstanceId});
-        QCOMPARE(loaded.state.bars.first().end, QStringList{bellInstanceId});
+        QCOMPARE(loaded.state.bars.first().end, QStringList({trayInstanceId, bellInstanceId}));
         QCOMPARE(loaded.state.bars.first().outputs.mode, QStringLiteral("all"));
         QCOMPARE(
             loaded.state.bars.first().start,
@@ -484,6 +504,7 @@ private slots:
         expected.components.insert(timeId, defaults.components.value(timeId));
         expected.instances.insert(timeInstanceId, defaults.instances.value(timeInstanceId));
         expected.bars[mainLayoutId].center.append(timeInstanceId);
+        addDormantTray(expected);
         expected.revision = 1;
         QCOMPARE(reloaded.state, expected);
         QCOMPARE(Tests::readBytes(paths.activeFile),
@@ -512,7 +533,7 @@ private slots:
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
-        auto previous = protectedDefaultConfiguration();
+        auto previous = preTrayConfiguration();
         previous.revision = 12;
         if (layout == QStringLiteral("disabled")) {
             previous.instances[bellInstanceId].enabled = false;
@@ -537,9 +558,94 @@ private slots:
         if (layout == QStringLiteral("previous-stock")) {
             expected = protectedDefaultConfiguration();
             expected.revision = previous.revision + 1;
+        } else if (expected.bars.contains(mainLayoutId)) {
+            addDormantTray(expected);
+            ++expected.revision;
         }
         QCOMPARE(loaded.state, expected);
         QCOMPARE(ComponentStore(paths).load(catalog()).state, expected);
+        const auto expectedBytes = Components::serializeComponentConfiguration(expected);
+        QCOMPARE(Tests::readBytes(paths.activeFile), expectedBytes);
+        QCOMPARE(Tests::readBytes(paths.recoveryFile), expectedBytes);
+    }
+
+    void trayUpgradeRespectsExistingChoices_data()
+    {
+        QTest::addColumn<QString>("scenario");
+        for (const auto *name : {"stock", "reordered", "custom-settings", "disabled-bell",
+                                 "disabled-widget", "named-output", "different-bar", "removed-tray",
+                                 "disabled-tray", "disabled-instance", "moved-tray", "occupied-id",
+                                 "exhausted-revision", "unknown-digest", "unsupported-tray"})
+            QTest::newRow(name) << QString::fromLatin1(name);
+    }
+
+    void trayUpgradeRespectsExistingChoices()
+    {
+        QFETCH(QString, scenario);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
+        auto previous = preTrayConfiguration();
+        previous.revision = 23;
+        auto live = catalog();
+        if (scenario == QStringLiteral("reordered")) {
+            previous.bars[mainLayoutId].start.swapItemsAt(0, 1);
+        } else if (scenario == QStringLiteral("custom-settings")) {
+            previous.instances[workspaceInstanceId].settings.insert(QStringLiteral("occupiedOnly"), true);
+        } else if (scenario == QStringLiteral("disabled-bell")) {
+            previous.instances[bellInstanceId].enabled = false;
+        } else if (scenario == QStringLiteral("disabled-widget")) {
+            previous.components[timeId].enabled = false;
+        } else if (scenario == QStringLiteral("named-output")) {
+            previous.bars[mainLayoutId].outputs = {
+                .mode = QStringLiteral("named"), .names = {QStringLiteral("DP-1")},
+            };
+        } else if (scenario == QStringLiteral("different-bar")) {
+            previous.bars.insert(QStringLiteral("custom"), previous.bars.take(mainLayoutId));
+        } else if (scenario == QStringLiteral("removed-tray")) {
+            previous.components.insert(trayId, protectedDefaultConfiguration().components.value(trayId));
+        } else if (scenario == QStringLiteral("disabled-tray")) {
+            addDormantTray(previous);
+        } else if (scenario == QStringLiteral("disabled-instance")) {
+            addDormantTray(previous);
+            previous.components[trayId].enabled = true;
+            previous.instances[trayInstanceId].enabled = false;
+        } else if (scenario == QStringLiteral("moved-tray")) {
+            addDormantTray(previous);
+            previous.components[trayId].enabled = true;
+            previous.bars[mainLayoutId].end.removeAll(trayInstanceId);
+            previous.bars[mainLayoutId].start.prepend(trayInstanceId);
+        } else if (scenario == QStringLiteral("occupied-id")) {
+            previous.instances.insert(trayInstanceId, previous.instances.take(bellInstanceId));
+            previous.bars[mainLayoutId].end = {trayInstanceId};
+        } else if (scenario == QStringLiteral("exhausted-revision")) {
+            previous.revision = std::numeric_limits<quint64>::max();
+        } else if (scenario == QStringLiteral("unknown-digest")) {
+            live.entries[trayId].packageDigest = QString(64, QLatin1Char('e'));
+        } else if (scenario == QStringLiteral("unsupported-tray")) {
+            live.entries[trayId].activationSupported = false;
+        }
+
+        auto expected = previous;
+        if (scenario == QStringLiteral("stock")) {
+            expected = protectedDefaultConfiguration();
+            expected.revision = previous.revision + 1;
+        } else if (scenario == QStringLiteral("reordered") || scenario == QStringLiteral("custom-settings")
+                   || scenario == QStringLiteral("disabled-bell") || scenario == QStringLiteral("disabled-widget")
+                   || scenario == QStringLiteral("named-output")) {
+            addDormantTray(expected);
+            ++expected.revision;
+        }
+        const auto bytes = Components::serializeComponentConfiguration(previous);
+        QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
+        QVERIFY(Tests::writeBytes(paths.recoveryFile, bytes));
+        const ComponentStore store(paths);
+        const auto loaded = store.load(live);
+        QVERIFY2(loaded.available && loaded.writable, qPrintable(loaded.error));
+        QCOMPARE(loaded.loadState, ComponentLoadState::Normal);
+        QCOMPARE(loaded.state, expected);
+        QCOMPARE(store.recognizesMigration(previous, expected, live), expected != previous);
+        QCOMPARE(store.load(live).state, expected);
         const auto expectedBytes = Components::serializeComponentConfiguration(expected);
         QCOMPARE(Tests::readBytes(paths.activeFile), expectedBytes);
         QCOMPARE(Tests::readBytes(paths.recoveryFile), expectedBytes);
@@ -945,7 +1051,7 @@ private slots:
         previous.bars[QStringLiteral("main")].start = {numbersId};
         previous.bars[QStringLiteral("main")].center = {compactId, timeInstanceId};
         previous.bars[QStringLiteral("main")].end = {
-            namesId, dormantInstanceId,
+            namesId, dormantInstanceId, trayInstanceId,
         };
 
         const auto bytes = Components::serializeComponentConfiguration(

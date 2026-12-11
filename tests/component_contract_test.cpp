@@ -79,6 +79,34 @@ private slots:
         QVERIFY(!validateCurrentHostSupport(changed).isEmpty());
         QVERIFY(!parseComponentManifest(bytes, ComponentOrigin::User));
     }
+
+    void validatesProtectedSystemTrayIdentityAndCapabilities()
+    {
+        const auto bytes = readTestData(
+            "../data/components/io.github.coastlinesec.hyprshelld.system-tray/manifest.json"
+        );
+        const auto parsed = parseComponentManifest(bytes, ComponentOrigin::System);
+        QVERIFY(parsed);
+        QCOMPARE(parsed.value->id, QLatin1StringView(systemTrayComponentId));
+        QCOMPARE(parsed.value->runtime.factory, QLatin1StringView(systemTrayComponentFactory));
+        QVERIFY(!parsed.value->settingsSchema);
+        QVERIFY(parsed.value->requestedCapabilities.isEmpty());
+        QVERIFY(validateCurrentHostSupport(*parsed.value).isEmpty());
+        QVERIFY(!parseComponentManifest(bytes, ComponentOrigin::User));
+        auto changed = *parsed.value;
+        changed.runtime.factory = QString::fromLatin1(notificationsComponentFactory);
+        QVERIFY(!validateCurrentHostSupport(changed).isEmpty());
+        changed = *parsed.value;
+        changed.settingsSchema = QStringLiteral("settings.schema.json");
+        QVERIFY(!validateCurrentHostSupport(changed).isEmpty());
+        changed = *parsed.value;
+        changed.requestedCapabilities.append({
+            .id = QString::fromLatin1(launcherOpenCapability),
+            .reason = QStringLiteral("Open an application"),
+        });
+        QVERIFY(!validateCurrentHostSupport(changed).isEmpty());
+    }
+
     void parsesProtectedWorkspaceManifest()
     {
         const auto bytes = workspaceManifest();

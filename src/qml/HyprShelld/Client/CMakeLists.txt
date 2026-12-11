@@ -101,6 +101,8 @@ qt_add_qml_module(
         login_startup_reporter.h
         notification_banner_client.cpp
         notification_banner_client.h
+        tray_client.cpp
+        tray_client.h
         search_result_model.cpp
         search_result_model.h
         searchd_controller.cpp

@@ -157,13 +157,27 @@ private slots:
         catalog.entries[timeId].capabilityIds = {QStringLiteral("shell.time.set")};
         QVERIFY(!buildSurfacePlan(catalog, configuration));
     }
-    void notificationBellPlanHonorsPlacementAndBuiltinAuthority()
+
+    void statusWidgetPlanHonorsPlacementAndBuiltinAuthority_data()
     {
+        QTest::addColumn<QString>("widget");
+        QTest::addColumn<QString>("component");
+        QTest::addColumn<QString>("factory");
+        QTest::newRow("bell") << QString::fromLatin1(notificationsDefaultInstanceId)
+                              << QString::fromLatin1(notificationsComponentId)
+                              << QString::fromLatin1(notificationsComponentFactory);
+        QTest::newRow("tray") << QString::fromLatin1(systemTrayDefaultInstanceId)
+                              << QString::fromLatin1(systemTrayComponentId)
+                              << QString::fromLatin1(systemTrayComponentFactory);
+    }
+
+    void statusWidgetPlanHonorsPlacementAndBuiltinAuthority()
+    {
+        QFETCH(QString, widget);
+        QFETCH(QString, component);
+        QFETCH(QString, factory);
         auto catalog = catalogSnapshotWithLauncher();
         auto configuration = configurationSnapshotWithLauncher();
-        const auto bell = QString::fromLatin1(notificationsDefaultInstanceId);
-        const auto component = QString::fromLatin1(notificationsComponentId);
-        const auto factory = QString::fromLatin1(notificationsComponentFactory);
         catalog.listedComponentIds.append(component);
         catalog.entries.insert(component, {
             .componentId = component,
@@ -176,32 +190,46 @@ private slots:
             .factory = factory,
         });
         configuration.components.insert(component, {.enabled = true, .packageDigest = digestB});
-        configuration.instances.insert(bell, {.componentId = component, .enabled = true});
-        configuration.barLayouts[QStringLiteral("main")].end = {bell};
+        configuration.instances.insert(widget, {.componentId = component, .enabled = true});
+        configuration.barLayouts[QStringLiteral("main")].end = {widget};
 
         const auto plan = buildSurfacePlan(catalog, configuration);
         QVERIFY2(plan, qPrintable(plan.errors.isEmpty() ? QString() : plan.errors.first().message));
-        QCOMPARE(plan.value->barLayouts.value(QStringLiteral("main")).end, QStringList{bell});
-        QCOMPARE(plan.value->instances.value(bell).factory, factory);
+        QCOMPARE(plan.value->barLayouts.value(QStringLiteral("main")).end, QStringList{widget});
+        QCOMPARE(plan.value->instances.value(widget).factory, factory);
         const auto artifact = makeSurfacePlanArtifact(*plan.value);
         QVERIFY(artifact);
         const auto parsed = parseSurfacePlan(artifact.value->bytes);
         QVERIFY(parsed);
         QCOMPARE(*parsed.value, *plan.value);
 
-        configuration.instances[bell].enabled = false;
+        configuration.components[component].enabled = false;
+        const auto dormant = buildSurfacePlan(catalog, configuration);
+        QVERIFY(dormant);
+        QVERIFY(!dormant.value->instances.contains(widget));
+        QVERIFY(dormant.value->barLayouts.value(QStringLiteral("main")).end.isEmpty());
+        configuration.components[component].enabled = true;
+        const auto restored = buildSurfacePlan(catalog, configuration);
+        QVERIFY(restored);
+        QCOMPARE(*restored.value, *plan.value);
+
+        configuration.instances[widget].enabled = false;
         const auto disabled = buildSurfacePlan(catalog, configuration);
         QVERIFY(disabled);
-        QVERIFY(!disabled.value->instances.contains(bell));
+        QVERIFY(!disabled.value->instances.contains(widget));
         QVERIFY(disabled.value->barLayouts.value(QStringLiteral("main")).end.isEmpty());
 
-        configuration.instances[bell].enabled = true;
-        configuration.instances[bell].settings = {{QStringLiteral("customCommand"), true}};
+        configuration.instances[widget].enabled = true;
+        configuration.instances[widget].settings = {{QStringLiteral("customCommand"), true}};
         QVERIFY(!buildSurfacePlan(catalog, configuration));
-        configuration.instances[bell].settings = {};
+        configuration.instances[widget].settings = {};
         catalog.entries[component].capabilityIds = {QString::fromLatin1(launcherOpenCapability)};
         QVERIFY(!buildSurfacePlan(catalog, configuration));
         catalog.entries[component].capabilityIds.clear();
+        catalog.entries[component].factory = factory == QLatin1StringView(systemTrayComponentFactory)
+            ? QString::fromLatin1(notificationsComponentFactory) : QString::fromLatin1(systemTrayComponentFactory);
+        QVERIFY(!buildSurfacePlan(catalog, configuration));
+        catalog.entries[component].factory = factory;
         catalog.entries[component].origin = QStringLiteral("user");
         QVERIFY(!buildSurfacePlan(catalog, configuration));
     }
