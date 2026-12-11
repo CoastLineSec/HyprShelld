@@ -64,7 +64,10 @@ qt_add_qml_module(
         BarWidgetSlot.qml
         NotificationButton.qml
         SystemTrayWidget.qml
+        TrayArtwork.qml
+        TrayOrder.js
         TrayButton.qml
+        TrayActions.qml
         TrayPanel.qml
         NotificationCenter.qml
         BarSampleButton.qml

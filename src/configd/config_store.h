@@ -59,6 +59,22 @@ struct NightLightConfig final {
                          const NightLightConfig &) = default;
 };
 
+struct TrayPreferences final {
+  quint32 visibleLimit = ConfigValues::defaultTrayVisibleLimit;
+  quint32 iconSpacing = ConfigValues::defaultTrayIconSpacing;
+  QString expansion = ConfigValues::defaultTrayExpansion;
+  QString tint = ConfigValues::defaultTrayTint;
+  quint32 tintStrength = ConfigValues::defaultTrayTintStrength;
+  QStringList order;
+  QStringList hidden;
+
+  [[nodiscard]] bool isValid() const {
+    return ConfigValues::isValidTrayAppearance(visibleLimit, iconSpacing, expansion, tint, tintStrength) &&
+           ConfigValues::isValidTrayIds(order) && ConfigValues::isValidTrayIds(hidden);
+  }
+  friend bool operator==(const TrayPreferences &, const TrayPreferences &) = default;
+};
+
 struct ConfigState final {
   quint32 barHeight = ConfigValues::defaultBarHeight;
   QString standaloneBarOutput;
@@ -75,6 +91,7 @@ struct ConfigState final {
   quint32 dockIconSize = ConfigValues::defaultDockIconSize;
   quint32 dockItemSpacing = ConfigValues::defaultDockItemSpacing;
   QStringList dockPinnedDesktopIds;
+  TrayPreferences tray;
   bool notificationHistoryEnabled = false;
   bool hideLockScreenNotifications = true;
   bool connectedFrameEnabled = false;

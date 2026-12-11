@@ -6849,6 +6849,211 @@ TestCase {
         compare(dialog.savedSettings, original);
     }
 
+    function traySettingsFixture(width = 720) {
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem, {width});
+        enableCoreSettings(page);
+        enableWorkspaceSettings(page);
+        page.trayPreferencesSupported = true;
+        page.trayPreferences = {
+            visibleLimit: 0, iconSpacing: 8, expansion: "popup", tint: "none",
+            tintStrength: 70, order: [], hidden: []
+        };
+        page.widgetCatalog = [{id: "tray", name: "System Tray", origin: "system",
+            packageDigest: "aa", runtime: {factory: "system-tray"}}];
+        page.widgetSnapshot = {
+            instances: {tray: {componentId: "tray", enabled: true, settings: {}}},
+            components: {tray: {packageDigest: "aa", enabled: true}},
+            layouts: {bars: {main: {regions: {start: [], center: [], end: ["tray"]}}}}
+        };
+        return page;
+    }
+
+    function test_traySettingsAppearanceAndPreview() {
+        const page = traySettingsFixture();
+        const limit = findChild(page, "trayVisibleLimit");
+        const spacing = findChild(page, "trayIconSpacing");
+        const mode = findChild(page, "trayExpansion");
+        const tint = findChild(page, "trayTint");
+        const strength = findChild(page, "trayTintStrength");
+        const reset = findChild(page, "trayReset");
+        const sample = findChild(page, "systemTrayWidget");
+        verify(!sample.interactive && !sample.client && !sample.organizer);
+        compare([limit.from, limit.to, limit.value], [0, 20, 0]);
+        compare([spacing.from, spacing.to, spacing.value], [0, 20, 8]);
+        compare([strength.from, strength.to, strength.value], [0, 100, 70]);
+        compare(findChild(page, "trayVisibleReadout").text, "Auto");
+        verify(findChild(page, "trayHelp").text.includes("Hold the right mouse button"));
+        verify(!reset.enabled && !strength.visible);
+        const writes = [];
+        page.trayAppearanceRequested.connect((visibleLimit, iconSpacing, expansion, tint, tintStrength) => {
+            writes.push([visibleLimit, iconSpacing, expansion, tint, tintStrength]);
+            page.trayPreferences = Object.assign({}, page.trayPreferences,
+                {visibleLimit, iconSpacing, expansion, tint, tintStrength});
+        });
+        limit.value = 1;
+        limit.moved();
+        compare(writes[0], [1, 8, "popup", "none", 70]);
+        compare(sample.maximumIcons, 1);
+        verify(sample.overflowing);
+        spacing.value = 20;
+        spacing.moved();
+        compare(sample.preferences.iconSpacing, 20);
+        mode.activated(1);
+        verify(sample.inlineMode);
+        tint.activated(1);
+        verify(!strength.visible);
+        compare(sample.preferences.tint, "monochrome");
+        tint.activated(2);
+        verify(strength.visible);
+        strength.value = 0;
+        strength.moved();
+        tint.activated(3);
+        compare(writes[6], [1, 20, "inline", "secondary", 0]);
+        compare(findChild(page, "trayTintReadout").text, "0%");
+        compare(sample.preferences.tintStrength, 0);
+        verify(strength.visible && reset.enabled);
+        findChild(page, "resetTrayTintStrength").click();
+        findChild(page, "resetTrayVisibleLimit").click();
+        compare(writes[8], [0, 20, "inline", "secondary", 70]);
+        compare(sample.maximumIcons, 10);
+        mode.activated(1);
+        compare(writes.length, 9);
+        let resets = 0;
+        page.trayResetRequested.connect(() => ++resets);
+        reset.click();
+        compare(resets, 1);
+    }
+
+    function test_traySettingsDragPreviewsAndCommitsOnRelease() {
+        const page = traySettingsFixture();
+        const slider = findChild(page, "trayIconSpacing");
+        const sample = findChild(page, "systemTrayWidget");
+        const viewport = findChild(page, "barOptionsScrollView").contentItem;
+        waitForRendering(page);
+        const writes = [];
+        let accepting = true;
+        page.trayAppearanceRequested.connect((limit, iconSpacing) => {
+            writes.push(iconSpacing);
+            if (accepting)
+                page.trayPreferences = Object.assign({}, page.trayPreferences, {iconSpacing});
+        });
+        viewport.contentY = slider.mapToItem(viewport.contentItem, 0, 0).y - 12;
+        const y = slider.height / 2;
+        mousePress(slider, slider.width * 0.4, y);
+        mouseMove(slider, slider.width * 0.8, y, 15, Qt.LeftButton);
+        verify(slider.pressed);
+        const draft = Math.round(slider.value);
+        verify(draft > 8);
+        compare(sample.preferences.iconSpacing, draft);
+        compare(page.trayPreferences.iconSpacing, 8);
+        compare(writes, []);
+        mouseRelease(slider, slider.width * 0.8, y);
+        compare(writes, [draft]);
+        compare(page.trayPreferences.iconSpacing, draft);
+        slider.forceActiveFocus();
+        keyClick(Qt.Key_Home);
+        compare(sample.preferences.iconSpacing, 0);
+        accepting = false;
+        keyClick(Qt.Key_End);
+        compare(writes, [draft, 0, 20]);
+        compare(slider.value, 0);
+        compare(sample.preferences.iconSpacing, 0);
+    }
+
+    function test_traySettingsAvailabilityAndRecovery() {
+        const page = traySettingsFixture();
+        const help = findChild(page, "trayHelp");
+        const error = findChild(page, "trayError");
+        const spacing = findChild(page, "trayIconSpacing");
+        const tint = findChild(page, "trayTint");
+        const reset = findChild(page, "trayReset");
+        const original = Object.assign({}, page.trayPreferences, {iconSpacing: 0, tint: "primary"});
+        page.trayPreferences = original;
+        let requests = 0;
+        page.trayAppearanceRequested.connect(() => ++requests);
+        for (const key of ["coreBusy", "componentBusy", "coreServiceAvailable",
+                           "componentCatalogAvailable", "trayPreferencesSupported"]) {
+            page[key] = !page[key];
+            verify(!spacing.enabled && !tint.enabled && !reset.enabled, key);
+            tint.activated(1);
+            compare(requests, 0);
+            page[key] = !page[key];
+            verify(spacing.enabled && tint.enabled && reset.enabled, key);
+        }
+        const enabled = page.widgetSnapshot;
+        page.widgetSnapshot = Object.assign({}, enabled, {
+            components: {tray: {packageDigest: "aa", enabled: false}}
+        });
+        verify(!spacing.enabled && !reset.enabled);
+        verify(help.text.includes("Enable System Tray"));
+        compare(page.trayPreferences, original);
+        page.widgetSnapshot = enabled;
+        verify(spacing.enabled && tint.enabled && reset.enabled);
+        compare(spacing.value, 0);
+        compare(tint.currentText, "Primary");
+        tint.currentIndex = 3;
+        tint.activated(3);
+        page.trayErrorText = "Could not save <b>tray</b> preferences.";
+        compare(requests, 1);
+        verify(error.visible);
+        compare(error.textFormat, Text.PlainText);
+        compare(error.text, page.trayErrorText);
+        compare(tint.currentText, "Primary");
+        page.trayErrorText = "";
+        verify(!error.visible);
+    }
+
+    function test_traySettingsRestoreAndReset() {
+        const page = traySettingsFixture(423);
+        const order = ["mail", "preview-chat", "offline"];
+        const hidden = ["<b>offline</b>", "preview-cloud"];
+        page.trayPreferences = Object.assign({}, page.trayPreferences, {order, hidden});
+        const card = findChild(page, "systemTraySettings");
+        const scroll = findChild(page, "barOptionsScrollView").contentItem;
+        const sample = findChild(page, "systemTrayWidget");
+        compare(sample.preferences.order, []);
+        compare(sample.preferences.hidden, []);
+        verify(!sample.client);
+        tryVerify(() => card.y > scroll.height && findChild(page, "trayHiddenId-0") !== null);
+        const configure = findChild(page, "barConfigureTray-tray");
+        verify(configure.visible && configure.enabled);
+        configure.click();
+        tryVerify(() => scroll.contentY > 0 && card.mapToItem(scroll, 0, 0).y < scroll.height);
+        for (const name of ["trayVisibleLimit", "trayIconSpacing", "trayExpansion", "trayTint", "trayReset"]) {
+            const control = findChild(card, name);
+            const position = control.mapToItem(card, 0, 0);
+            verify(position.x >= 0 && position.x + control.width <= card.width + 0.01, name);
+        }
+        compare(findChild(page, "trayHiddenId-0").textFormat, Text.PlainText);
+        const changes = [];
+        page.trayOrganizationRequested.connect((nextOrder, nextHidden, expectedOrder, expectedHidden) =>
+            changes.push([nextOrder, nextHidden, expectedOrder, expectedHidden]));
+        findChild(page, "trayRestore-0").click();
+        compare(changes.length, 1);
+        compare(changes[0], [order, ["preview-cloud"], order, hidden]);
+        compare(page.trayPreferences.hidden, hidden);
+        let resets = 0;
+        page.trayResetRequested.connect(() => ++resets);
+        const reset = findChild(page, "trayReset");
+        const dialog = findChild(page, "trayResetDialog");
+        reset.click();
+        tryCompare(dialog, "visible", true);
+        dialog.reject();
+        tryCompare(dialog, "visible", false);
+        compare(resets, 0);
+        reset.click();
+        tryCompare(dialog, "visible", true);
+        page.trayPreferences = Object.assign({}, page.trayPreferences, {hidden: ["preview-cloud"]});
+        tryCompare(dialog, "visible", false);
+        compare(resets, 0);
+        reset.click();
+        tryCompare(dialog, "visible", true);
+        findChild(dialog, "trayConfirmReset").click();
+        tryCompare(dialog, "visible", false);
+        compare(resets, 1);
+    }
+
     function test_trayPreviewUsesSamples_data() {
         return ["top", "bottom", "left", "right"].map(edge => ({tag: edge, edge}));
     }

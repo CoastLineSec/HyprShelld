@@ -377,7 +377,10 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameNotificationBanner.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NotificationButton.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SystemTrayWidget.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/TrayArtwork.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/TrayOrder.js"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/TrayButton.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/TrayActions.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/TrayPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NotificationCenter.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameOutlinePath.js"
@@ -489,6 +492,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/WorkspaceRuleSummaryList.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/WorkspacesPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/WorkspaceSwitcherSettings.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/SystemTraySettings.qml"
 )
 
 # The static checker needs two declarations missing from Quickshell 0.3.x.
@@ -2959,10 +2963,13 @@ set_tests_properties("qml-calendar-views-basic" PROPERTIES ENVIRONMENT "TZ=Ameri
 # Pin the generic platform theme as well as the scale: the host's desktop
 # theme can hide minimum-window layout failures with smaller font metrics.
 foreach(scale IN ITEMS 1 1.25)
-    foreach(area IN ITEMS search-result settings-compact)
+    foreach(area IN ITEMS search-result settings-compact tray-artwork)
         if(area STREQUAL "search-result")
             set(input_file tst_search_result_geometry.qml)
             set(selectors)
+        elseif(area STREQUAL "tray-artwork")
+            set(input_file tst_system_tray.qml)
+            set(selectors SystemTray::test_tintFitsScaledScreen)
         else()
             set(input_file tst_settings_page.qml)
             set(selectors

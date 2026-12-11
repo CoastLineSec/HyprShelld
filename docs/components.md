@@ -24,7 +24,9 @@ also separate the two parts and move or hide either one. The hour format, region
 clocks. [Date & Time widget](time.md#customize-the-date--time-widget)
 
 Enable **System Tray** in **Bar Widgets** to show status icons from running
-apps. Its position is saved in **Settings → Bar → Widget order**. See
+apps. Move the widget in **Settings → Bar → Widget order**. Choose
+**Configure** there to change icon spacing, color and overflow, or to
+restore hidden apps. See
 [Use the system tray](bar.md#use-the-system-tray).
 
 Enable **Notifications** in **Bar Widgets** to show the bell in its saved

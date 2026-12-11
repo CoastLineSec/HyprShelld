@@ -22,8 +22,9 @@
 namespace HyprShelld {
 namespace {
 
+constexpr auto trayFormatVersion = 40;
+constexpr auto formatVersion = trayFormatVersion;
 constexpr auto controlStyleFormatVersion = 39;
-constexpr auto formatVersion = controlStyleFormatVersion;
 constexpr auto timeFormatSharingFormatVersion = 38;
 constexpr auto automaticTimeZoneFormatVersion = 37;
 constexpr auto standaloneBarVisibilityFormatVersion = 36;
@@ -197,6 +198,34 @@ bool parseSchedule(const QJsonValue &value, ScheduleConfig &schedule) {
   return true;
 }
 
+bool parseTrayIds(const QJsonValue &value, QStringList &ids) {
+  const auto array = value.toArray();
+  if (!value.isArray() || array.size() > ConfigValues::maximumTrayIds)
+    return false;
+  for (const auto &id : array)
+    ids.append(id.toString());
+  return ConfigValues::isValidTrayIds(ids);
+}
+
+bool parseTray(const QJsonObject &object, TrayPreferences &tray) {
+  const auto limit = object.value(QStringLiteral("visibleLimit")).toInteger(-1);
+  const auto spacing = object.value(QStringLiteral("iconSpacing")).toInteger(-1);
+  const auto expansion = object.value(QStringLiteral("expansion")).toString();
+  const auto tint = object.value(QStringLiteral("tint")).toString();
+  const auto strength = object.value(QStringLiteral("tintStrength")).toInteger(-1);
+  if (object.size() != 7 ||
+      !ConfigValues::isValidTrayAppearance(limit, spacing, expansion, tint, strength) ||
+      !parseTrayIds(object.value(QStringLiteral("order")), tray.order) ||
+      !parseTrayIds(object.value(QStringLiteral("hidden")), tray.hidden))
+    return false;
+  tray.visibleLimit = static_cast<quint32>(limit);
+  tray.iconSpacing = static_cast<quint32>(spacing);
+  tray.expansion = expansion;
+  tray.tint = tint;
+  tray.tintStrength = static_cast<quint32>(strength);
+  return true;
+}
+
 QByteArray serialize(
     const ConfigState &state,
     const std::optional<LegacyWorkspaceSettings> &legacyWorkspaceSettings) {
@@ -222,6 +251,15 @@ QByteArray serialize(
   object.insert(QStringLiteral("dockIconSize"), static_cast<int>(state.dockIconSize));
   object.insert(QStringLiteral("dockItemSpacing"), static_cast<int>(state.dockItemSpacing));
   object.insert(QStringLiteral("dockPinnedDesktopIds"), QJsonArray::fromStringList(state.dockPinnedDesktopIds));
+  object.insert(QStringLiteral("tray"), QJsonObject{
+      {QStringLiteral("visibleLimit"), static_cast<int>(state.tray.visibleLimit)},
+      {QStringLiteral("iconSpacing"), static_cast<int>(state.tray.iconSpacing)},
+      {QStringLiteral("expansion"), state.tray.expansion},
+      {QStringLiteral("tint"), state.tray.tint},
+      {QStringLiteral("tintStrength"), static_cast<int>(state.tray.tintStrength)},
+      {QStringLiteral("order"), QJsonArray::fromStringList(state.tray.order)},
+      {QStringLiteral("hidden"), QJsonArray::fromStringList(state.tray.hidden)},
+  });
   object.insert(QStringLiteral("notificationHistoryEnabled"), state.notificationHistoryEnabled);
   object.insert(QStringLiteral("hideLockScreenNotifications"), state.hideLockScreenNotifications);
   object.insert(QStringLiteral("connectedFrameEnabled"), state.connectedFrameEnabled);
@@ -680,7 +718,8 @@ ReadResult readSnapshot(const QString &path) {
       version != standaloneBarAutoHideFormatVersion &&
       version != standaloneBarVisibilityFormatVersion &&
       version != automaticTimeZoneFormatVersion &&
-      version != timeFormatSharingFormatVersion && version != controlStyleFormatVersion) {
+      version != timeFormatSharingFormatVersion && version != controlStyleFormatVersion &&
+      version != trayFormatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -836,6 +875,10 @@ ReadResult readSnapshot(const QString &path) {
               .error = QStringLiteral("Invalid dock item spacing in %1").arg(path)};
     }
     state.dockItemSpacing = static_cast<quint32>(spacing);
+  }
+  if (version >= trayFormatVersion && !parseTray(object.value(QStringLiteral("tray")).toObject(), state.tray)) {
+    return {.status = FileStatus::Damaged,
+            .error = QStringLiteral("Invalid system tray preferences in %1").arg(path)};
   }
   if (version >= orderedDockPinsFormatVersion) {
     const auto pins = object.value(QStringLiteral("dockPinnedDesktopIds"));
@@ -1328,6 +1371,10 @@ bool ConfigStore::persist(
     error = QStringLiteral("Invalid dock item spacing");
     return false;
   }
+  if (!current.tray.isValid() || !next.tray.isValid()) {
+    error = QStringLiteral("Invalid system tray preferences");
+    return false;
+  }
   if (!ConfigValues::isValidFrameRailThickness(current.frameRailThickness) ||
       !ConfigValues::isValidFrameRailThickness(next.frameRailThickness)) {
     error = QStringLiteral("Invalid frame rail thickness");
@@ -1423,6 +1470,10 @@ bool ConfigStore::retireLegacyWorkspaceSettings(const ConfigState &state,
                                                 QString &error) const {
   if (!DockPin::isValidList(state.dockPinnedDesktopIds)) {
     error = QStringLiteral("Invalid pinned dock application");
+    return false;
+  }
+  if (!state.tray.isValid()) {
+    error = QStringLiteral("Invalid system tray preferences");
     return false;
   }
   if (!validateDisplayLayout(state, error))

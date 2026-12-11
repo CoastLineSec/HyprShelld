@@ -13,6 +13,7 @@ Frame {
     required property bool writable
     signal moveRequested(string region, string instanceId, int step)
     signal configureTimeRequested(string instanceId)
+    signal configureTrayRequested()
     signal splitClockRequested(string instanceId)
     signal combineClocksRequested(string anchorId, string peerId)
     signal clockVisibilityRequested(string instanceId, bool visible)
@@ -231,15 +232,22 @@ Frame {
                             Layout.minimumWidth: 0
                             Layout.preferredWidth: 0
                             Layout.preferredHeight: childrenRect.height
-                            visible: row.modelData.factory === "time"
+                            visible: row.modelData.factory === "time" || row.modelData.factory === "system-tray"
                             spacing: 4
 
                             ShellButton {
-                                objectName: "barConfigureTime-" + row.modelData.id
-                                enabled: root.writable && row.modelData.available && !root.order?.protectedLayout
+                                readonly property bool tray: row.modelData.factory === "system-tray"
+                                objectName: (tray ? "barConfigureTray-" : "barConfigureTime-") + row.modelData.id
+                                enabled: tray ? row.modelData.available
+                                    : root.writable && row.modelData.available && !root.order?.protectedLayout
                                 text: qsTr("Configure…")
                                 Accessible.name: qsTr("Configure %1").arg(row.modelData.name)
-                                onClicked: root.configureTimeRequested(row.modelData.id)
+                                onClicked: {
+                                    if (tray)
+                                        root.configureTrayRequested();
+                                    else
+                                        root.configureTimeRequested(row.modelData.id);
+                                }
                             }
                             ShellButton {
                                 id: clockPlacement

@@ -46,6 +46,8 @@ class ConfigClient final : public QObject {
   Q_PROPERTY(uint minimumDockItemSpacing READ minimumDockItemSpacing CONSTANT)
   Q_PROPERTY(uint maximumDockItemSpacing READ maximumDockItemSpacing CONSTANT)
   Q_PROPERTY(uint defaultDockItemSpacing READ defaultDockItemSpacing CONSTANT)
+  Q_PROPERTY(QVariantMap trayPreferences READ trayPreferences NOTIFY trayPreferencesChanged)
+  Q_PROPERTY(bool trayPreferencesSupported READ trayPreferencesSupported NOTIFY trayPreferencesSupportedChanged)
   Q_PROPERTY(uint frameRailThickness READ frameRailThickness NOTIFY frameRailThicknessChanged)
   Q_PROPERTY(bool frameRailThicknessSupported READ frameRailThicknessSupported NOTIFY frameRailThicknessSupportChanged)
   Q_PROPERTY(uint minimumFrameRailThickness READ minimumFrameRailThickness CONSTANT)
@@ -296,6 +298,8 @@ public:
   [[nodiscard]] uint minimumDockItemSpacing() const;
   [[nodiscard]] uint maximumDockItemSpacing() const;
   [[nodiscard]] uint defaultDockItemSpacing() const;
+  [[nodiscard]] QVariantMap trayPreferences() const;
+  [[nodiscard]] bool trayPreferencesSupported() const;
   [[nodiscard]] uint frameRailThickness() const;
   [[nodiscard]] bool frameRailThicknessSupported() const;
   [[nodiscard]] uint minimumFrameRailThickness() const;
@@ -459,6 +463,13 @@ public:
   Q_INVOKABLE void resetDockIconSize();
   Q_INVOKABLE void setDockItemSpacing(uint spacing);
   Q_INVOKABLE void resetDockItemSpacing();
+  Q_INVOKABLE bool isValidTrayId(const QString &id) const;
+  Q_INVOKABLE void setTrayAppearance(uint limit, uint spacing, const QString &expansion,
+                                     const QString &tint, uint strength);
+  Q_INVOKABLE void setTrayOrganization(const QStringList &order, const QStringList &hidden,
+                                       const QStringList &expectedOrder,
+                                       const QStringList &expectedHidden);
+  Q_INVOKABLE void resetTrayPreferences();
   Q_INVOKABLE void setFrameRailThickness(uint thickness);
   Q_INVOKABLE void resetFrameRailThickness();
   Q_INVOKABLE void setFrameInnerRadius(uint radius);
@@ -562,6 +573,8 @@ signals:
   void dockIconSizeSupportedChanged();
   void dockItemSpacingChanged();
   void dockItemSpacingSupportedChanged();
+  void trayPreferencesChanged();
+  void trayPreferencesSupportedChanged();
   void frameRailThicknessChanged();
   void frameRailThicknessSupportChanged();
   void frameInnerRadiusChanged();
@@ -625,6 +638,7 @@ private:
   [[nodiscard]] bool applyProperties(const QVariantMap &properties,
                                      bool requireComplete);
   bool canEditDockPins();
+  bool canEditTrayPreferences();
   void beginMutation(const QDBusPendingCall &call, const QString &operation);
   void drainRememberedColors();
   [[nodiscard]] bool sharedPresentationMutationAllowed(const QString &expectedRevision,
@@ -670,6 +684,8 @@ private:
   bool dockIconSizeSupported_ = false;
   uint dockItemSpacing_;
   bool dockItemSpacingSupported_ = false;
+  QVariantMap trayPreferences_;
+  bool trayPreferencesSupported_ = false;
   uint frameRailThickness_;
   bool frameRailThicknessSupported_ = false;
   uint frameInnerRadius_;

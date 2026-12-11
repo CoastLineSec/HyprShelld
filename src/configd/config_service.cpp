@@ -127,6 +127,13 @@ bool ConfigService::hideLockScreenNotifications() const { return state_.hideLock
 bool ConfigService::connectedFrameEnabled() const { return state_.connectedFrameEnabled; }
 uint ConfigService::dockIconSize() const { return state_.dockIconSize; }
 uint ConfigService::dockItemSpacing() const { return state_.dockItemSpacing; }
+uint ConfigService::trayVisibleLimit() const { return state_.tray.visibleLimit; }
+uint ConfigService::trayIconSpacing() const { return state_.tray.iconSpacing; }
+QString ConfigService::trayExpansion() const { return state_.tray.expansion; }
+QString ConfigService::trayTint() const { return state_.tray.tint; }
+uint ConfigService::trayTintStrength() const { return state_.tray.tintStrength; }
+QStringList ConfigService::trayOrder() const { return state_.tray.order; }
+QStringList ConfigService::trayHidden() const { return state_.tray.hidden; }
 uint ConfigService::frameRailThickness() const { return state_.frameRailThickness; }
 uint ConfigService::frameInnerRadius() const { return state_.frameInnerRadius; }
 
@@ -510,6 +517,48 @@ qulonglong ConfigService::SetDockIconSize(uint size) {
 
 qulonglong ConfigService::ResetDockIconSize() {
   return SetDockIconSize(ConfigValues::defaultDockIconSize);
+}
+
+qulonglong ConfigService::SetTrayAppearance(uint limit, uint spacing, const QString &expansion,
+                                            const QString &tint, uint strength) {
+  if (!ConfigValues::isValidTrayAppearance(limit, spacing, expansion, tint, strength)) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidTrayAppearance"),
+                QStringLiteral("Invalid system tray appearance"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.tray.visibleLimit = limit;
+  next.tray.iconSpacing = spacing;
+  next.tray.expansion = expansion;
+  next.tray.tint = tint;
+  next.tray.tintStrength = strength;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::SetTrayOrganization(const QStringList &order, const QStringList &hidden,
+                                              const QStringList &expectedOrder,
+                                              const QStringList &expectedHidden) {
+  if (!ConfigValues::isValidTrayIds(order) || !ConfigValues::isValidTrayIds(hidden) ||
+      !ConfigValues::isValidTrayIds(expectedOrder) || !ConfigValues::isValidTrayIds(expectedHidden)) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidTrayOrganization"),
+                QStringLiteral("Invalid or duplicate system tray application IDs"));
+    return state_.revision;
+  }
+  if (expectedOrder != state_.tray.order || expectedHidden != state_.tray.hidden) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.TrayOrganizationChanged"),
+                QStringLiteral("The system tray changed. Review the saved icons before retrying."));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.tray.order = order;
+  next.tray.hidden = hidden;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::ResetTrayPreferences() {
+  auto next = state_;
+  next.tray = {};
+  return persistSharedPreferences(std::move(next));
 }
 
 qulonglong ConfigService::SetDockItemSpacing(uint spacing) {
@@ -2068,6 +2117,15 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   }
   if (state_.dockIconSize != previous.dockIconSize) {
     changed.insert(QStringLiteral("DockIconSize"), state_.dockIconSize);
+  }
+  if (state_.tray != previous.tray) {
+    changed.insert(QStringLiteral("TrayVisibleLimit"), trayVisibleLimit());
+    changed.insert(QStringLiteral("TrayIconSpacing"), trayIconSpacing());
+    changed.insert(QStringLiteral("TrayExpansion"), trayExpansion());
+    changed.insert(QStringLiteral("TrayTint"), trayTint());
+    changed.insert(QStringLiteral("TrayTintStrength"), trayTintStrength());
+    changed.insert(QStringLiteral("TrayOrder"), trayOrder());
+    changed.insert(QStringLiteral("TrayHidden"), trayHidden());
   }
   if (state_.dockItemSpacing != previous.dockItemSpacing) {
     changed.insert(QStringLiteral("DockItemSpacing"), state_.dockItemSpacing);

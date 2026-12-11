@@ -15,6 +15,7 @@ ColumnLayout {
     required property int savedValue
     required property int defaultValue
     property string errorText: ""
+    property var formatValue: value => qsTr("%1 px").arg(value)
     property alias minimumValue: slider.from
     property alias maximumValue: slider.to
     property alias sliderName: slider.objectName
@@ -38,7 +39,7 @@ ColumnLayout {
         }
         Label {
             id: readout
-            text: qsTr("%1 px").arg(Math.round(slider.value))
+            text: root.formatValue(Math.round(slider.value))
             color: ShellTheme.onSurfaceMuted
         }
     }
@@ -56,6 +57,7 @@ ColumnLayout {
             enabled: root.editable
             onVisualFocusChanged: { if (visualFocus) root.keyboardFocusRequested(slider); }
             Accessible.name: root.title
+            Accessible.description: readout.text
 
             function commit(next: int) {
                 if (enabled && next !== root.savedValue)

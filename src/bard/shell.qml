@@ -137,7 +137,7 @@ ShellRoot {
         const sameTrigger = popoutSource === source && popoutTrigger === trigger;
         if (!sameTrigger || !popoutOpen) {
             const tray = trigger as TrayButton;
-            if (kind === BarWidgetPopout.Tray && tray && !tray.overflow) {
+            if (kind === BarWidgetPopout.Tray && tray && !tray.overflow && !tray.organizing) {
                 if (!TrayClient.openMenu(tray.token))
                     return;
             } else if (popoutKind === BarWidgetPopout.Tray) {
@@ -165,7 +165,10 @@ ShellRoot {
     readonly property TrayButton trayAnchor: popoutTrigger as TrayButton
     readonly property bool trayAnchorValid: popoutKind !== BarWidgetPopout.Tray
         || (!!trayAnchor && trayAnchor.visible && TrayClient.available
-            && (trayAnchor.overflow ? trayAnchor.overflowItems.length > 0
+            && (trayAnchor.organizing ? (trayAnchor.overflow
+                ? trayAnchor.overflowItems.some(row => row.token === trayAnchor.organizeToken)
+                : trayAnchor.token === trayAnchor.organizeToken)
+                : trayAnchor.overflow ? trayAnchor.overflowItems.length > 0
                 && (!TrayClient.menuToken || trayAnchor.overflowItems.some(row => row.token === TrayClient.menuToken))
                 : trayAnchor.token === TrayClient.menuToken))
     function checkTrayAnchor() {

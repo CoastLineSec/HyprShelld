@@ -2321,6 +2321,15 @@ ApplicationWindow {
 
                     widgetSnapshot: ComponentConfigClient.snapshot
                     widgetCatalog: ComponentManagerClient.components
+                    trayPreferences: ConfigClient.trayPreferences
+                    trayPreferencesSupported: ConfigClient.trayPreferencesSupported
+                    trayErrorText: ConfigClient.lastErrorOperation === "tray-preferences"
+                        ? ConfigClient.lastErrorMessage : ""
+                    onTrayAppearanceRequested: (limit, spacing, expansion, tint, strength) =>
+                        ConfigClient.setTrayAppearance(limit, spacing, expansion, tint, strength)
+                    onTrayOrganizationRequested: (order, hidden, expectedOrder, expectedHidden) =>
+                        ConfigClient.setTrayOrganization(order, hidden, expectedOrder, expectedHidden)
+                    onTrayResetRequested: ConfigClient.resetTrayPreferences()
                     onWidgetOrderSaveRequested: snapshot => ComponentConfigClient.replaceSnapshot(snapshot)
 
                     connectedFrameEnabled: ConfigClient.connectedFrameEnabled

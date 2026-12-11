@@ -52,6 +52,12 @@ Page {
     property bool coreServiceAvailable: false
     property bool coreBusy: false
     property string coreErrorText: ""
+    property var trayPreferences: ({})
+    property bool trayPreferencesSupported: false
+    property string trayErrorText: ""
+    signal trayAppearanceRequested(int limit, int spacing, string expansion, string tint, int strength)
+    signal trayOrganizationRequested(var order, var hidden, var expectedOrder, var expectedHidden)
+    signal trayResetRequested()
     property string coreRecoveryState: ""
     property bool componentServiceAvailable: false
     property bool componentCatalogAvailable: false
@@ -460,6 +466,7 @@ Page {
 
                     objectName: "barPreview"
                     widgetOrder: root.widgetOrder
+                    trayPreferences: traySettings.previewPreferences
                     Layout.fillWidth: true
                     Layout.preferredHeight: 286
                     Layout.minimumHeight: 286
@@ -883,6 +890,12 @@ Page {
                     Layout.fillWidth: true
                     order: root.widgetOrder
                     onConfigureTimeRequested: instanceId => clockEditor.edit(instanceId)
+                    onConfigureTrayRequested: {
+                        const viewport = barOptionsScrollView.contentItem as Flickable;
+                        if (viewport)
+                            viewport.contentY = Math.max(0, Math.min(traySettings.y - 12, viewport.contentHeight - viewport.height));
+                        traySettings.forceActiveFocus(Qt.TabFocusReason);
+                    }
                     writable: root.componentWritable && !root.componentBusy
                     onSplitClockRequested: instanceId => {
                         const next = WidgetOrder.splitClock(root.widgetSnapshot, root.widgetOrder, instanceId, TimeWidgetSettings.newInstanceId());
@@ -1560,6 +1573,32 @@ Page {
                                 onClicked: root.resetSharedBorder()
                             }
                         }
+                    }
+                }
+
+                SystemTraySettings {
+                    id: traySettings
+                    Layout.fillWidth: true
+                    preferences: root.trayPreferences
+                    widgetOrder: root.widgetOrder
+                    supported: root.trayPreferencesSupported
+                    serviceAvailable: root.coreServiceAvailable
+                    busy: root.coreBusy || root.componentBusy
+                    errorText: root.trayErrorText
+                    onAppearanceRequested: (limit, spacing, expansion, tint, strength) =>
+                        root.trayAppearanceRequested(limit, spacing, expansion, tint, strength)
+                    onOrganizationRequested: (order, hidden, expectedOrder, expectedHidden) =>
+                        root.trayOrganizationRequested(order, hidden, expectedOrder, expectedHidden)
+                    onResetRequested: root.trayResetRequested()
+                    onKeyboardFocusRequested: control => {
+                        const viewport = barOptionsScrollView.contentItem as Flickable;
+                        if (!viewport)
+                            return;
+                        const top = control.mapToItem(viewport.contentItem, 0, 0).y;
+                        if (top < viewport.contentY)
+                            viewport.contentY = top;
+                        else if (top + control.height > viewport.contentY + viewport.height)
+                            viewport.contentY = top + control.height - viewport.height;
                     }
                 }
 
